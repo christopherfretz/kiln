@@ -20,10 +20,12 @@
 24:45-24:46  type  'T' -> T@24:16 in=(anonymous)@24:52
 24:31-24:37  template  'Select' -> Select@23:7 in=(anonymous)@24:52
 25:24-25:30  redecl  'choose' -> choose@24:24 in=choose@25:24
-keys  key=alias:A@11:34<type-parameter-0-0, Fixed> rows=1 unaccounted=0
+keys  key=alias:A@11:34<type-parameter-0-0, Fixed> rows=1 unaccounted=0 cert=1
 keys  key=alias:A@11:34<type-parameter-0-0, Fixed> place=written:template@13:3
 keys  key=alias:A@11:34<type-parameter-0-0, Fixed> place=written:template@14:35
+keys  key=alias:A@11:34<type-parameter-0-0, Fixed> made=spec:11:50-11:54 type 'type' -> Fixed::type@10:22 spec=A@11:34
 keys  key=alias:A@11:34<type-parameter-0-0, Fixed> root[0]=int
-keys  key=alias:Select@23:7<false, type-parameter-0-0, int> rows=1 unaccounted=0
+keys  key=alias:Select@23:7<false, type-parameter-0-0, int> rows=1 unaccounted=0 cert=1
 keys  key=alias:Select@23:7<false, type-parameter-0-0, int> place=written:template@24:31
+keys  key=alias:Select@23:7<false, type-parameter-0-0, int> made=spec:23:45-23:51 template 'Select' -> Choice<false>::Select@20:39 spec=Select@23:7
 keys  key=alias:Select@23:7<false, type-parameter-0-0, int> root[0]=int

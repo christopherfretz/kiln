@@ -49,30 +49,35 @@
 26:28-26:31  type  'Tag' -> ops::Tag@11:8 q=26:23 in=static_assert@26:1 routes=qual(ops@10:11->ops::Tag@11:8)
 26:16-26:22  nns  'HasNeg' -> HasNeg@22:40 in=static_assert@26:1
 26:34-26:39  expr  'value' -> HasNeg<ops::Tag>::value@22:71 q=26:16 in=static_assert@26:1
-keys  key=alias:Add@17:25<empty_ns::Empty> rows=3 unaccounted=0 failed
+keys  key=alias:Add@17:25<empty_ns::Empty> rows=3 unaccounted=0 failed cert=1
 keys  key=alias:Add@17:25<empty_ns::Empty> fail=sema_invalid_operands at=17:49
 keys  key=alias:Add@17:25<empty_ns::Empty> place=subst:partial:HasAdd@21:26<empty_ns::Empty, void>
-keys  key=alias:Add@17:25<ops::Tag> rows=3 unaccounted=0 failed
+keys  key=alias:Add@17:25<empty_ns::Empty> made=spec:17:40-17:43 expr 'val' -> val<empty_ns::Empty>@16:21 found=val@16:21 spec=Add@17:25 adl-ns= routes=ord(::->val@16:21)
+keys  key=alias:Add@17:25<empty_ns::Empty> made=spec:17:51-17:54 expr 'val' -> val<empty_ns::Empty>@16:21 found=val@16:21 spec=Add@17:25 adl-ns= routes=ord(::->val@16:21)
+keys  key=alias:Add@17:25<ops::Tag> rows=3 unaccounted=0 failed cert=1
 keys  key=alias:Add@17:25<ops::Tag> fail=sema_invalid_operands at=17:49
 keys  key=alias:Add@17:25<ops::Tag> place=subst:partial:HasAdd@21:26<ops::Tag, void>
-keys  key=alias:Neg@18:25<ops::Tag> rows=2 unaccounted=0 failed
+keys  key=alias:Add@17:25<ops::Tag> made=spec:17:40-17:43 expr 'val' -> val<ops::Tag>@16:21 found=val@16:21 spec=Add@17:25 adl-ns= routes=ord(::->val@16:21)
+keys  key=alias:Add@17:25<ops::Tag> made=spec:17:51-17:54 expr 'val' -> val<ops::Tag>@16:21 found=val@16:21 spec=Add@17:25 adl-ns= routes=ord(::->val@16:21)
+keys  key=alias:Neg@18:25<ops::Tag> rows=2 unaccounted=0 failed cert=1
 keys  key=alias:Neg@18:25<ops::Tag> fail=sema_invalid_unary_operand at=18:40
 keys  key=alias:Neg@18:25<ops::Tag> place=subst:partial:HasNeg@23:26<ops::Tag, void>
-keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> rows=0 unaccounted=0 failed
+keys  key=alias:Neg@18:25<ops::Tag> made=spec:18:41-18:44 expr 'val' -> val<ops::Tag>@16:21 found=val@16:21 spec=Neg@18:25 adl-ns= routes=ord(::->val@16:21)
+keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> fail=child child=alias:Add@17:25<empty_ns::Empty>
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> delegation=alias:Add@17:25<empty_ns::Empty>
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> place=written:nns@24:16
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> root[0]=empty_ns::Empty
 keys  key=partial:HasAdd@21:26<empty_ns::Empty, void> root[1]=failed
-keys  key=partial:HasAdd@21:26<ops::Tag, void> rows=0 unaccounted=0 failed
+keys  key=partial:HasAdd@21:26<ops::Tag, void> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:HasAdd@21:26<ops::Tag, void> fail=child child=alias:Add@17:25<ops::Tag>
 keys  key=partial:HasAdd@21:26<ops::Tag, void> delegation=alias:Add@17:25<ops::Tag>
 keys  key=partial:HasAdd@21:26<ops::Tag, void> place=written:nns@25:16
 keys  key=partial:HasAdd@21:26<ops::Tag, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasAdd@21:26<ops::Tag, void> root[0]=ops::Tag
 keys  key=partial:HasAdd@21:26<ops::Tag, void> root[1]=failed
-keys  key=partial:HasNeg@23:26<ops::Tag, void> rows=0 unaccounted=0 failed
+keys  key=partial:HasNeg@23:26<ops::Tag, void> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:HasNeg@23:26<ops::Tag, void> fail=child child=alias:Neg@18:25<ops::Tag>
 keys  key=partial:HasNeg@23:26<ops::Tag, void> delegation=alias:Neg@18:25<ops::Tag>
 keys  key=partial:HasNeg@23:26<ops::Tag, void> place=written:nns@26:16

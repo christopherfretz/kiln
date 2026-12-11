@@ -189,6 +189,9 @@ impl Sema<'_, '_> {
         poi: Loc,
     ) -> Result<DeclId, ()> {
         let extent = self.begin_extent(tmpl);
+        if extent {
+            self.note_var_template_bit(tmpl);
+        }
         let mut created = None;
         let result = self.instantiate_var_spec_decl_extent(
             tmpl,
@@ -245,6 +248,9 @@ impl Sema<'_, '_> {
         let spec = self.builder().var_spec(tmpl, args, canonical, QualType::ERROR, pspec);
         *created = Some(spec);
         self.set_extent_entity(extent, spec);
+        // The template's own declaration reads are the specialization's
+        // (spec/ast.md §18.14.11, WP-5062).
+        self.link_template_extent(tmpl);
         if !partial_attempts.is_empty() {
             for &a in &partial_attempts {
                 self.record_spec_partial_attempt(spec, a.key());

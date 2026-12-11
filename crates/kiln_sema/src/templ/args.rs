@@ -863,6 +863,9 @@ impl Sema<'_, '_> {
             // [basic.link]/14: a type-constraint's concept-name names its
             // concept (a TU-local one in a module interface, WP-1855).
             self.module_note_use(self.ast.first(concept), loc);
+            // It reads the concept's definition (spec/ast.md §18.14.11,
+            // WP-5062).
+            self.probe_named_extent(concept);
         }
         if !full {
             if written || self.kind_of(concept) != DeclKind::Concept {
@@ -1470,7 +1473,7 @@ impl Sema<'_, '_> {
             if let Some(d) = nttp_deleg {
                 let refs = &self.ast.written_refs;
                 let committed = refs.subst_key_of(d.kind, d.template, d.args, d.extra).is_some();
-                if committed || !refs.is_delegation_trivial(&self.ast, d) {
+                if committed || !self.delegation_trivial(d) {
                     nttp_key = self.key_scope_open_with_region(
                         d.kind,
                         d.template,
@@ -2895,7 +2898,7 @@ impl Sema<'_, '_> {
                 // A repeated substitution holds a Skip scope so its rows stay
                 // keyed, its outcome is checked for divergence, and failed
                 // child defaults link to enclosing attempts.
-                if committed || retargetable_default || !refs.is_delegation_trivial(&self.ast, d) {
+                if committed || retargetable_default || !self.delegation_trivial(d) {
                     default_key = self.key_scope_open_with_region(
                         d.kind, d.template, source, d.args, d.extra, None,
                     );

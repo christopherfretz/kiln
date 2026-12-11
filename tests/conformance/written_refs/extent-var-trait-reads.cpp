@@ -11,8 +11,8 @@
 // not one of its own parameters (C: a member of a class whose base reads
 // an unkeyed noexcept) is not re-evaluated and still charges. When the
 // reader's own operand goes through that member (D), the variable reads
-// nothing unkeyed and the reader relies on `HT<T>` through its charged
-// `base-clause` key, exactly as the raw trait does (E).
+// nothing unkeyed and the reader's lookup of `type` reads `HT<T>`'s
+// uncertified base choice and charges (rule L), as the raw trait does (E).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-trait-reads.refs

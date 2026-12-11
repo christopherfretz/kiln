@@ -18,9 +18,9 @@
 22:50-22:52  nns  'id' -> lib::id@10:27 q=22:43 in=(anonymous)@22:83 routes=qual(other@12:11->other::id@13:14)
 22:76-22:80  type  'type' -> (dependent) q=22:50 in=(anonymous)@22:83 dep-lookup=type-member
 24:22-24:23  expr  'q' -> user::q@23:5 in=user::use_q@24:5 adl-ns= routes=ord(user@16:11->user::q@23:5)
-keys  key=deduce:user::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:user::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:user::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=22:65
 keys  key=deduce:user::q(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@24:22
-keys  key=deduce:user::u(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:user::u(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:user::u(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=18:56
 keys  key=deduce:user::u(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@20:22

@@ -15,8 +15,8 @@
 26:19-26:22  type  'Str' -> Str@14:8 in=SRef::operator=@26:39
 26:8-26:15  nns  'is_same' -> is_same@18:36 in=SRef::operator=@26:39
 26:25-26:30  expr  'value' -> (dependent) q=26:8 in=SRef::operator=@26:39 dep-lookup=type-member
-26:25-26:30  expr  'value' -> is_same<SRef, Str>::value@18:68 key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 failed
-26:25-26:30  expr  'value' -> is_same<const SRef &, Str>::value@18:68 key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 failed
+26:25-26:30  expr  'value' -> is_same<SRef, Str>::value@18:68 key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 failed
+26:25-26:30  expr  'value' -> is_same<const SRef &, Str>::value@18:68 key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 failed
 26:32-26:36  type  'SRef' -> SRef@21:8 in=SRef::operator=@26:39 how=injected
 26:3-26:7  template  'ei_t' -> ei_t@17:41 in=SRef::operator=@26:39
 26:49-26:50  type  'T' -> T@25:19 in=(anonymous)@26:53
@@ -60,34 +60,34 @@
 78:9-78:11  expr  'ip' -> ip@75:20 in=use@74:6
 79:9-79:12  expr  'cip' -> cip@76:50 in=use@74:6
 80:9-80:10  expr  'd' -> d@77:14 in=use@74:6
-keys  key=alias:ei_t@17:41<false, SRef> rows=1 unaccounted=0 failed
+keys  key=alias:ei_t@17:41<false, SRef> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ei_t@17:41<false, SRef> fail=sema_typename_nested_not_found at=17:67
-keys  key=alias:ei_t@17:41<false, SRef> place=subst:deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0
-keys  key=alias:ei_t@17:41<false, SRef> place=subst:deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0
-keys  key=alias:ei_t@17:41<false, void> rows=1 unaccounted=0 failed
+keys  key=alias:ei_t@17:41<false, SRef> place=subst:deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0
+keys  key=alias:ei_t@17:41<false, SRef> place=subst:deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0
+keys  key=alias:ei_t@17:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ei_t@17:41<false, void> fail=sema_typename_nested_not_found at=17:67
 keys  key=alias:ei_t@17:41<false, void> place=subst:deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><DefBox>#default1/e0
 keys  key=alias:ei_t@17:41<false, void> place=subst:deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const DefBox &>#default1/e0
-keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><DefBox>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><DefBox>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><DefBox>#default1/e0 fail=child child=alias:ei_t@17:41<false, void>
 keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><DefBox>#default1/e0 delegation=alias:ei_t@17:41<false, void>
 keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><DefBox>#default1/e0 place=written:type@67:3
 keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><DefBox>#default1/e0 place=unplaced reason=unrecorded-selection
-keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const DefBox &>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const DefBox &>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const DefBox &>#default1/e0 fail=child child=alias:ei_t@17:41<false, void>
 keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const DefBox &>#default1/e0 delegation=alias:ei_t@17:41<false, void>
 keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const DefBox &>#default1/e0 place=written:type@67:3
 keys  key=deduce:DefBox::DefBox(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><const DefBox &>#default1/e0 place=unplaced reason=unrecorded-selection
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 rows=1 unaccounted=0 failed
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 fail=child child=alias:ei_t@17:41<false, SRef>
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 delegation=alias:ei_t@17:41<false, SRef>
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 place=written:type@31:3
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 place=written:type@43:3
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 place=unplaced reason=unrecorded-selection
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 rows=1 unaccounted=0 failed
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 fail=child child=alias:ei_t@17:41<false, SRef>
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 delegation=alias:ei_t@17:41<false, SRef>
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=written:type@31:3
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=written:type@43:3
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 fail=child child=alias:ei_t@17:41<false, SRef>
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 delegation=alias:ei_t@17:41<false, SRef>
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 place=written:type@31:3
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 place=written:type@43:3
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><SRef>#signature/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 fail=child child=alias:ei_t@17:41<false, SRef>
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 delegation=alias:ei_t@17:41<false, SRef>
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=written:type@31:3
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=written:type@43:3
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=unplaced reason=unrecorded-selection
 token-less  22:22  builtin-conversion -> (builtin) in=SRef::Data@22:15 how=builtin

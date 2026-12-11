@@ -771,13 +771,13 @@ kiln_meta.h:572:74-572:78  member  'data' -> (dependent) in=std::define_static_o
 27:21-27:25  nns  'meta' -> std::meta@kiln_meta.h:153:16 q=27:16 in=static_assert@27:1 routes=qual(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 27:27-27:41  expr  'can_substitute' -> std::meta::can_substitute<std::initializer_list<info>>@kiln_meta.h:172:16 found=std::meta::can_substitute@kiln_meta.h:172:16 q=27:21 in=static_assert@27:1 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::can_substitute@kiln_meta.h:172:16)
 27:60-27:65  type  'Empty' -> Empty@11:8 in=static_assert@27:1
-keys  key=alias:AliasType@12:25<Empty> rows=1 unaccounted=0 failed
+keys  key=alias:AliasType@12:25<Empty> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:AliasType@12:25<Empty> fail=sema_typename_nested_not_found at=12:49
 keys  key=alias:AliasType@12:25<Empty> place=unplaced reason=const-eval
-keys  key=default:DefaultType@13:54<Empty>#1 rows=1 unaccounted=0 failed
+keys  key=default:DefaultType@13:54<Empty>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:DefaultType@13:54<Empty>#1 fail=sema_typename_nested_not_found at=13:41
 keys  key=default:DefaultType@13:54<Empty>#1 place=unplaced reason=const-eval
-keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 rows=0 unaccounted=0
+keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 place=written:template@kiln_meta.h:170:16
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 place=written:template@kiln_meta.h:293:16
 keys  key=default:std::vector@kiln_meta.h:64:7<std::meta::info>#1 place=written:template@kiln_meta.h:310:16

@@ -160,7 +160,12 @@ template <class T> constexpr T cv20 = sizeof(LBC) == 1 ? 1 : 2;
 template <class T> using CA20 = IC<T, cv20<T>>;
 using ca20 = CA20<int>;
 
-// 3. Known gaps (`unaccounted=0` while the value flips).
+// 3. Former gaps, held by the member and namespace-scope declaration
+// extents (WP-5068, WP-5062): a function template's body, default argument
+// and default member initializer, a member enumerator (`g11`-`g14`), a
+// non-template function's body read by a key directly (`g17`). Known gaps
+// (`unaccounted=0` while the value flips): that body called by a variable
+// template's initializer (`g15`, `g16`).
 template <class T> constexpr int f11() { return X(S{}).v; }
 template <class T> using G11 = IC<int, f11<T>()>;
 using g11 = G11<int>;

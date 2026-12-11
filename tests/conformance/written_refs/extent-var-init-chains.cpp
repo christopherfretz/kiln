@@ -78,7 +78,10 @@ constexpr Ag g14{m};
 template <class T> using V14 = IC<int, g14.a + 0 * sizeof(T)>;
 using v14 = V14<int>;
 
-// 2. Clean twins: complete.
+// 2. Clean twins: complete, but for the reads over `D6C` of a class
+// template's static data member or a variable template (`cv5`-`cv7`),
+// which the namespace-scope declaration's constant-evaluation walk charges
+// (conservative, WP-5062).
 constexpr int cm = X(SC{}).v;
 constexpr int cn1 = cm;
 template <class T> using CV1 = IC<int, cn1 + 0 * sizeof(T)>;
@@ -116,9 +119,13 @@ constexpr Ag cg14{cm};
 template <class T> using CV14 = IC<int, cg14.a + 0 * sizeof(T)>;
 using cv14 = CV14<int>;
 
-// 3. Known gaps (`unaccounted=0` while the value flips).
-// A satisfaction answered from the cache charges no reader, on any holder;
-// order-dependent: `v1` checks `Cm<D6>` first.
+// 3. Former gaps, held by the namespace-scope declaration extents (WP-5062):
+// a satisfaction answered from the cache (`c1`; the class stays order-
+// dependent where no extent holds the first check) and a local variable of
+// a non-template constexpr function (`b14`). Known gap (`unaccounted=0`
+// while the value flips): a class template's non-type default template
+// argument (`d16`).
+// `v1` checks `Cm<D6>` first.
 template <class U> concept Cm = requires(U *p) { X(p).v; } && X((U *)nullptr).v == 1;
 template <class T> constexpr T cv1v = Cm<D6> ? 1 : 2;
 template <class T> constexpr T cv2v = Cm<D6> ? 1 : 2;

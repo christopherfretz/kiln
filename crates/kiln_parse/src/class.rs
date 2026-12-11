@@ -1124,11 +1124,24 @@ impl Parser<'_, '_> {
     /// The function-body of the function definition `f` ([dcl.fct.def.general],
     /// [class.base.init]), at `:`, `try` or `{`; `ctor` if `f` declares a
     /// constructor.
+    pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
+        // A body is not part of a namespace-scope declaration unless it
+        // deduces the function's return type (spec/ast.md §18.14.11,
+        // WP-5062). A `constexpr` body is read by every constant evaluation
+        // that calls the function: its body extent records what it reads.
+        let suspended = self.s.act_on_start_definition_body(f);
+        self.s.act_on_start_body_extent(f);
+        self.parse_function_definition_body(f, ctor);
+        self.s.act_on_finish_body_extent(f);
+        self.s.act_on_finish_definition_body(suspended);
+    }
+
+    /// [`Self::parse_function_definition`] within its extents.
     #[allow(
         clippy::too_many_lines,
         reason = "parses function body with constructor init, try block, and ConstexprBody region"
     )]
-    pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
+    fn parse_function_definition_body(&mut self, f: DeclId, ctor: bool) {
         // function-try-block ([except.pre]/1): `try ctor-initializer?
         // compound-statement handler-seq` (clang `ParseFunctionTryBlock`).
         let fn_try = self.eat_kw(Kw::Try);
@@ -2081,9 +2094,13 @@ impl Parser<'_, '_> {
         self.member_ref_mark = self.s.written_ref_mark();
         // The member's first token (spec/ast.md §19.3).
         let read_mark = self.s.decl_read_scope_mark();
+        // In a class template's definition, each member-declaration is an
+        // extent of its own (spec/ast.md §18.14.11).
+        self.s.act_on_start_member_declaration();
         self.ext_lead();
         self.parse_member_declaration_inner();
         self.ext_drop_lead();
+        self.s.act_on_finish_member_declaration();
         self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
     }

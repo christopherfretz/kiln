@@ -189,9 +189,7 @@ impl Sema<'_, '_> {
         // §18.14.11, WP-5055; lazily formed members, M3); M1 stamps the node
         // with the holder that received every event.
         let e = self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen);
-        if crate::written_keys::trait_reads_extents(t) {
-            self.stamp_trait_holder(e);
-        }
+        self.stamp_trait_holder(e);
         e
     }
 

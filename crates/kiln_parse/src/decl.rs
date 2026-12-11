@@ -372,12 +372,47 @@ impl Parser<'_, '_> {
                 }
             }
             if !self.at_kw(Kw::Extern) {
+                self.s.act_on_start_namespace_decl();
                 self.parse_simple_declaration(DeclaratorContext::File, true);
+                self.s.act_on_finish_namespace_decl();
                 return;
             }
             self.parse_linkage_spec_with(attrs);
             return;
         }
+        // A declaration that declares entities is accounted through its
+        // own extent, from its head (spec/ast.md §18.14.11, WP-5062); a
+        // namespace, linkage-specification or export block is not one
+        // (each declaration in it is).
+        let own_extent = self.declares_at_namespace_scope();
+        if own_extent {
+            self.s.act_on_start_namespace_decl();
+        }
+        self.parse_external_declaration_dispatch(ctx, loc);
+        if own_extent {
+            self.s.act_on_finish_namespace_decl();
+        }
+    }
+
+    /// Whether the namespace-scope declaration at the current token
+    /// declares entities of its own: not a namespace definition, a
+    /// linkage specification, an export declaration, a `static_assert`,
+    /// a consteval block, an asm declaration or an empty declaration.
+    fn declares_at_namespace_scope(&self) -> bool {
+        match (Self::punct_of(self.tok()), self.kw()) {
+            (Some(Punct::Semi | Punct::RBrace), _)
+            | (_, Some(Kw::Namespace | Kw::StaticAssert | Kw::Export | Kw::Asm)) => false,
+            (_, Some(Kw::Inline)) => self.kw_of(self.peek(1)) != Some(Kw::Namespace),
+            (_, Some(Kw::Extern)) => {
+                !matches!(self.peek(1).kind, TokKind::StringLit(_) | TokKind::RawStringLit(_))
+            }
+            _ => !self.at_consteval_block(),
+        }
+    }
+
+    /// The dispatch of [`Self::parse_external_declaration_inner`] on the
+    /// declaration's first token.
+    fn parse_external_declaration_dispatch(&mut self, ctx: ExternalDeclCtx, loc: Loc) {
         match (Self::punct_of(self.tok()), self.kw()) {
             (Some(Punct::Semi), _) => self.extra_semi_outside_function(loc),
             (Some(Punct::RBrace), _) => {
@@ -6482,6 +6517,12 @@ impl Parser<'_, '_> {
         // (spec/ast.md §18.3).
         let wmark = self.s.written_ref_mark();
         let mut ds = self.parse_decl_specifiers(ctx);
+        let file_scope = ctx == DeclaratorContext::File;
+        if file_scope {
+            // Every declarator reads the decl-specifiers (spec/ast.md
+            // §18.14.11, WP-5062).
+            self.s.act_on_namespace_decl_specifiers();
+        }
         let ds_place = self.s.performer_from_type_head(ds.type_head);
         let specs_end = self.ext_specs_end(start);
         let mut tmpl_group = self.template_group(tmpl_kind);
@@ -6737,6 +6778,9 @@ impl Parser<'_, '_> {
             {
                 first_decomp = Some((b.lbracket, v));
             }
+            if file_scope {
+                self.s.act_on_namespace_declarator_init(v);
+            }
             let init = self.parse_declarator_initializer(&d, v, ds_place);
             self.s.end_delayed_access_to(level, v);
             self.s.claim_written_refs(wmark, v);
@@ -6750,6 +6794,9 @@ impl Parser<'_, '_> {
                 self.ext_declarator(Some(x), &d, specs_end);
                 self.ext_attrs(x, ds.attrs.iter().chain(&d.attrs));
                 named.push(x);
+            }
+            if file_scope {
+                self.s.act_on_namespace_declarator(v);
             }
             if init.is_err() {
                 decls.extend(v);

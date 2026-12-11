@@ -416,7 +416,16 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// not written in snapshots, which changes only the schema hash.
 /// Version 309 (WP-5001) carries the passed `Deduction` step identities
 /// (`subst_deduction_passed`) in written references.
-pub(crate) const FORMAT_VERSION: u32 = 309;
+/// Version 310 (WP-5071) adds the `sema_using_dependent_value_is_type`
+/// diagnostic id, which changes only the schema hash.
+/// Version 311 (WP-5087) carries the made-by links of template-keyed rows
+/// (`subst_spec_made_by`, `subst_token_less_made_by`) in written
+/// references; `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason.
+/// Version 312 (WP-5068) adds `TemplState::sat_memo_miss`, the cached
+/// satisfaction checks whose computation charged a holder.
+/// Version 313 (WP-5075) adds `TemplState::body_miss`, the `constexpr`
+/// functions whose parsed body read an unproved part.
+pub(crate) const FORMAT_VERSION: u32 = 313;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -649,9 +658,11 @@ const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 /// The producer's policy for evidence from failed substitution attempts:
 /// `4` (WP-4981) links and `PLACE_INCOMPLETE` flags for keys of every kind,
 /// including `PlaceIncomplete::ClassDefinition`, not only `Deduction` and
-/// `PartialMatch` (the snapshot schema is unchanged).
+/// `PartialMatch` (the snapshot schema is unchanged); `5` (WP-5087) the
+/// made-by links of template-keyed rows, a keyless run's template-keyed
+/// rows marked `unkeyed`, and `PlaceIncomplete::ParentOmitted`.
 const ATTEMPT_EVIDENCE: &str = "written-reference attempt evidence";
-const ATTEMPT_EVIDENCE_POLICY: &str = "4";
+const ATTEMPT_EVIDENCE_POLICY: &str = "5";
 
 /// The producer always recorded origins of instantiated member-template defaults.
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";

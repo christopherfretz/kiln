@@ -126,55 +126,75 @@ constraint-dependent-construction.h:56:15-56:25  concept  'StableInit' -> Stable
 constraint-dependent-construction.h:56:51-56:52  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:56:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
 constraint-dependent-construction.h:56:54-56:55  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:56:51 in=static_assert@constraint-dependent-construction.h:56:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
 constraint-dependent-construction.h:56:35-56:50  concept  'UnevaluatedInit' -> UnevaluatedInit@constraint-dependent-construction.h:55:27 in=static_assert@constraint-dependent-construction.h:56:1
-keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> rows=1 unaccounted=0 cert=0
+keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> delegation=sat:aggregate@constraint-dependent-construction.h:24:51<N::X>
 keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> place=written:concept@constraint-dependent-construction.h:45:43
+keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> made=spec:constraint-dependent-construction.h:39:50-constraint-dependent-construction.h:39:59 expr 'aggregate' -> aggregate<N::X>@constraint-dependent-construction.h:24:51 found=aggregate@constraint-dependent-construction.h:24:51 spec=Aggr@constraint-dependent-construction.h:39:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->aggregate@constraint-dependent-construction.h:24:51)
 keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> rows=1 unaccounted=0 cert=0
+keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> delegation=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X>
 keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> place=written:concept@constraint-dependent-construction.h:45:29
+keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> made=spec:constraint-dependent-construction.h:38:50-constraint-dependent-construction.h:38:59 expr 'ctor_body' -> ctor_body<N::X>@constraint-dependent-construction.h:23:50 found=ctor_body@constraint-dependent-construction.h:23:50 spec=Body@constraint-dependent-construction.h:38:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_body@constraint-dependent-construction.h:23:50)
 keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> rows=1 unaccounted=0 cert=0
+keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> delegation=sat:closure@constraint-dependent-construction.h:27:61<N::X>
 keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> place=written:concept@constraint-dependent-construction.h:45:84
+keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> made=spec:constraint-dependent-construction.h:42:53-constraint-dependent-construction.h:42:60 expr 'closure' -> closure<N::X>@constraint-dependent-construction.h:27:61 found=closure@constraint-dependent-construction.h:27:61 spec=Closure@constraint-dependent-construction.h:42:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->closure@constraint-dependent-construction.h:27:61)
 keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> rows=1 unaccounted=0 cert=0
+keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> delegation=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X>
 keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> place=written:concept@constraint-dependent-construction.h:45:57
+keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> made=spec:constraint-dependent-construction.h:40:49-constraint-dependent-construction.h:40:61 expr 'ctor_default' -> ctor_default<N::X>@constraint-dependent-construction.h:25:51 found=ctor_default@constraint-dependent-construction.h:25:51 spec=Dmi@constraint-dependent-construction.h:40:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_default@constraint-dependent-construction.h:25:51)
 keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> rows=1 unaccounted=0
+keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> place=subst:sat:closure@constraint-dependent-construction.h:27:61<N::X>
+keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> made=spec:constraint-dependent-construction.h:2:52-constraint-dependent-construction.h:2:55 expr 'bar' -> N::bar@constraint-dependent-construction.h:30:20 spec=HasBar@constraint-dependent-construction.h:2:27 how=adl adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=adl-ns(N@constraint-dependent-construction.h:1:11->N::bar@constraint-dependent-construction.h:30:20)
 keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> rows=1 unaccounted=0 cert=0
+keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> delegation=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X>
 keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> place=written:concept@constraint-dependent-construction.h:45:15
+keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> made=spec:constraint-dependent-construction.h:37:50-constraint-dependent-construction.h:37:59 expr 'ctor_init' -> ctor_init<N::X>@constraint-dependent-construction.h:22:53 found=ctor_init@constraint-dependent-construction.h:22:53 spec=Init@constraint-dependent-construction.h:37:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_init@constraint-dependent-construction.h:22:53)
 keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> rows=1 unaccounted=0 cert=0
+keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> delegation=sat:nested@constraint-dependent-construction.h:26:61<N::X>
 keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> place=written:concept@constraint-dependent-construction.h:45:70
+keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> made=spec:constraint-dependent-construction.h:41:50-constraint-dependent-construction.h:41:56 expr 'nested' -> nested<N::X>@constraint-dependent-construction.h:26:61 found=nested@constraint-dependent-construction.h:26:61 spec=Nest@constraint-dependent-construction.h:41:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->nested@constraint-dependent-construction.h:26:61)
 keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> rows=1 unaccounted=0
+keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> place=written:concept@constraint-dependent-construction.h:56:15
+keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> made=spec:constraint-dependent-construction.h:54:52-constraint-dependent-construction.h:54:53 member 'b' -> Stable<N::X>::b@constraint-dependent-construction.h:51:8 spec=StableInit@constraint-dependent-construction.h:54:27
 keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> root[0]=Stable<X>{}.b
-keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> rows=0 unaccounted=0
+keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> place=written:concept@constraint-dependent-construction.h:56:35
 keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> root[0]=requires { }
-keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> rows=1 unaccounted=1
+keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> place=spec:expr@constraint-dependent-construction.h:39:50 in=Aggr@constraint-dependent-construction.h:39:27
+keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> made=spec:constraint-dependent-construction.h:24:44-constraint-dependent-construction.h:24:45 member 'b' -> Aggregate<N::X>::b@constraint-dependent-construction.h:12:43 spec=aggregate@constraint-dependent-construction.h:24:51
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> root[0]=Aggregate<X>{...}.b
 keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> unaccounted-misses=1
-keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> rows=1 unaccounted=1
+keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> rows=1 unaccounted=1 cert=0
+keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> delegation=sat:HasBar@constraint-dependent-construction.h:2:27<N::X>
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> place=spec:expr@constraint-dependent-construction.h:42:53 in=Closure@constraint-dependent-construction.h:42:27
+keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> made=spec:constraint-dependent-construction.h:27:53-constraint-dependent-construction.h:27:54 operator '(' -> closure(type-parameter-0-0)::(lambda)::operator()@constraint-dependent-construction.h:27:29 spec=closure@constraint-dependent-construction.h:27:61 how=member routes=none search=operator():member+conversions
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> root[0]=...()
 keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> unaccounted-misses=1
-keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> rows=1 unaccounted=1
+keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> place=spec:expr@constraint-dependent-construction.h:38:50 in=Body@constraint-dependent-construction.h:38:27
+keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> made=spec:constraint-dependent-construction.h:23:43-constraint-dependent-construction.h:23:44 member 'b' -> Assigned<N::X>::b@constraint-dependent-construction.h:9:8 spec=ctor_body@constraint-dependent-construction.h:23:50
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> root[0]=Assigned<X>{}.b
 keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> unaccounted-misses=1
-keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> rows=1 unaccounted=1
+keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> place=spec:expr@constraint-dependent-construction.h:40:49 in=Dmi@constraint-dependent-construction.h:40:27
+keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> made=spec:constraint-dependent-construction.h:25:44-constraint-dependent-construction.h:25:45 member 'b' -> Defaulted<N::X>::b@constraint-dependent-construction.h:14:8 spec=ctor_default@constraint-dependent-construction.h:25:51
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> root[0]=Defaulted<X>{}.b
 keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> unaccounted-misses=1
-keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> rows=1 unaccounted=1
+keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> place=spec:expr@constraint-dependent-construction.h:37:50 in=Init@constraint-dependent-construction.h:37:27
+keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> made=spec:constraint-dependent-construction.h:22:46-constraint-dependent-construction.h:22:47 member 'b' -> Initialized<N::X>::b@constraint-dependent-construction.h:5:8 spec=ctor_init@constraint-dependent-construction.h:22:53
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> root[0]=Initialized<X>{}.b
 keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> unaccounted-misses=1
-keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=1
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=1 cert=0
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> place=spec:expr@constraint-dependent-construction.h:41:50 in=Nest@constraint-dependent-construction.h:41:27
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> root[0]=Nested(Initialized<X>{}).b
 keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> unaccounted-misses=1

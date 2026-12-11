@@ -14,8 +14,9 @@
 // placeholder-return member bodies and member alias templates, section 5
 // derived-to-base tests (the base side alone reads no definition), section 6
 // re-opened extents of a class that has already missed. Known gaps
-// (`unaccounted=0` while the value flips) end sections 3 and 4: namespace
-// scope, a class template's definition (base-query initializations: 3).
+// (`unaccounted=0` while the value flips): none; the former ones in
+// sections 3 and 4 charge (namespace scope, a class template's definition,
+// base-query initializations).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-declarations.refs
@@ -137,11 +138,11 @@ using cp3 = TC<LNC>;
 struct LB { void f() { (void)sizeof(Tr<long>::type); } };
 using cp4 = TC<LB>;
 
-// 3. Known gaps (`unaccounted=0` while the value flips): a namespace-scope
-//    function found by ADL, a namespace-scope alias used as a member's
-//    return type, a namespace-scope lambda's return type. Charged (WP-5058,
-//    the variable's initialization has a read set): two initializations whose
-//    constructor choice is a base query of a missed class (g4, g5).
+// 3. A namespace-scope function found by ADL, alias used as a member's
+//    return type and lambda's return type charge (declaration extents).
+//    Two initializations whose constructor choice is a base query of a
+//    missed class (g4, g5) charge too (WP-5058, the variable's
+//    initialization has a read set).
 struct Tg {};
 TrB<long>::type adl_g(Tg);
 template <class T> using AdlG = decltype(adl_g(T{}));
@@ -172,8 +173,8 @@ using g5 = A58b<Hold>;
 //    `decltype(auto)`, `-> auto`, `operator auto`, a hidden friend, a
 //    member function template) decides the member's declared type: it
 //    replays under the class's re-opened extent, in a nested and a local
-//    class too. The key of a member alias template consults its class's
-//    bit: a non-template class's or an explicit specialization's.
+//    class too. A member alias template's key consults its own bit and a
+//    non-template class's or an explicit specialization's.
 template <class T> using RetG = decltype(((T *)0)->g(0));
 template <class T> using AdlH = decltype(adl_h(T{}));
 template <class T> using MAT = typename T::template mty<int>;
@@ -242,17 +243,20 @@ struct DLm {
   }
 };
 using cq14 = Ret<DLm>;
-// Known gaps (`unaccounted=0` while the value flips): an out-of-line
-// definition of a placeholder member and a namespace-scope alias template
-// (namespace-scope declarations); a class template's non-dependent member
-// alias template and member typedef (read at the template's definition, in
-// no extent); a member alias template of an implicit instantiation (its
-// class's bit is not linked: it is class-wide).
+// An out-of-line definition of a placeholder member charges (its
+// declaration's extent). A namespace-scope alias template's declaration is
+// its pattern's, as its head is: charged (WP-5068). So are a class
+// template's non-dependent member alias template and member typedef (their
+// pattern's declaration extent) and a member alias template of an implicit
+// instantiation (its own bit).
 struct DS { auto f() const; };
 auto DS::f() const { return TrB<long>::type{}; }
 using gq1 = Ret<DS>;
 template <class U> using NG = TrB<long>::type;
 using gq2 = NG<int>;
+// Charged, no longer gaps (extent-class-template-members.cpp): a class
+// template's non-dependent member alias template and typedef (its pattern's
+// extent), an implicit instantiation's member alias template (its own bit).
 template <class T> struct MTq { template <class U> using mtq = TrB<long>::type; };
 using gq3 = MTq<int>::mtq<int>;
 template <class T> struct MX { using type = TrB<long>::type; };
