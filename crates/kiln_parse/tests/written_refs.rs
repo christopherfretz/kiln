@@ -39736,3 +39736,61 @@ namespace n2 {
     }
 }
 
+/// WP-5102: a failed or rejected `Deduction` key accounts the values its
+/// substitution reads by constant evaluation. In
+/// `deduction-value-reads.cpp`, `SV<long>::value` rests on the unkeyed
+/// `noexcept(W<long>())`; with `W`'s noexcept over `sizeof(int)` every
+/// deduction over it fails and its key charges, over `sizeof(long)` they
+/// succeed and commit no key, while the keyed callers charge in both twins.
+/// Controls (`fc`, `fx`, `fd`) stay complete in both.
+#[test]
+fn wp5102_deduction_value_reads_flip_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/deduction-value-reads.cpp");
+    const FAILED: [&str; 6] = [
+        "deduce:f<long>",
+        "deduce:h<long>",
+        "deduce:g<long>",
+        "deduce:fo<long>",
+        "deduce:outer<long>",
+        "deduce:d<long, Value",
+    ];
+    const CONTROLS: [&str; 3] = ["deduce:fc<int>", "deduce:fx<int>", "deduce:fd<NoDef>"];
+    for compat in [19, 22] {
+        for size in ["int", "long"] {
+            let twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let (accounts, dump) = key_accounts("deduction_value_reads.cpp", &twin, compat);
+            let ctx = format!("sizeof({size}) compat {compat}: {accounts:?}\n{dump}");
+            for label in FAILED {
+                let want = (size == "int").then_some(Some(1));
+                let got = accounts
+                    .iter()
+                    .find(|(k, _)| {
+                        *k == label || (label.ends_with("Value") && k.starts_with(label))
+                    })
+                    .map(|(_, v)| *v);
+                assert_eq!(got, want, "{label} {ctx}");
+            }
+            for label in CONTROLS {
+                assert_eq!(accounts.get(label), Some(&Some(0)), "{label} {ctx}");
+            }
+            for label in ["alias:R<long>", "alias:Both<long>"] {
+                assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
+            }
+            if size == "int" {
+                // `BR` and `P` delegate to the failed `g` key, which charges.
+                for caller in ["key=alias:BR@", "key=partial:P@"] {
+                    assert!(
+                        dump.lines()
+                            .any(|l| l.contains(caller) && l.contains("delegation=deduce:g(")),
+                        "{caller} {ctx}"
+                    );
+                }
+            } else {
+                for label in ["alias:BR<long>", "partial:P<long, int>"] {
+                    assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
+                }
+            }
+        }
+    }
+}

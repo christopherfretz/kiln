@@ -15805,3 +15805,143 @@ static_assert(s::value);
         }
     }
 }
+
+/// WP-5102 (spec/ast.md §18.14.11): a failed `Deduction` key charges the
+/// values its substitution reads by constant evaluation, and so do the
+/// callers delegating to it, identically whether the templates come from
+/// the main file, a `-include` header, a PCH prefix, or a module
+/// interface (BMI declaration image and replay), at compat 19 and 22. The
+/// `warm` prefix forms the failing deductions in the header first, so the
+/// consumer's keys replay the memoized specializations.
+#[test]
+#[allow(clippy::too_many_lines, reason = "PCH and BMI carry across prefixes and compat 19/22")]
+fn wp5102_failed_deduction_value_reads_carry() {
+    fn keys(s: &str) -> Vec<&str> {
+        s.lines()
+            .filter(|l| {
+                [
+                    "keys  key=deduce:",
+                    "keys  key=alias:BR@",
+                    "keys  key=alias:R@",
+                    "keys  key=partial:P@",
+                ]
+                .iter()
+                .any(|p| l.starts_with(p))
+            })
+            .map(|l| l.split_once(" place=").map_or(l, |(k, _)| k))
+            .collect()
+    }
+    fn account<'a>(ks: &[&'a str], prefix: &str) -> Option<&'a str> {
+        ks.iter()
+            .find(|l| l.starts_with(prefix) && l.contains(" rows="))
+            .and_then(|l| l.split(" unaccounted=").nth(1))
+    }
+    let dir = scratch("wp5102-deduction-value-reads");
+    let prelude = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T> struct SV { static constexpr int value = __is_same(typename TrB<T>::type, Meta) ? 1 : 2; };
+template <class T> auto f(T) -> typename EI<SV<T>::value == 1, int>::type;
+long f(...);
+template <class T, class = typename EI<SV<T>::value == 1, int>::type> int g(T);
+long g(...);
+template <class T, int N = SV<T>::value, class = typename EI<N == 1, int>::type> int d(T);
+long d(...);
+template <class T> using R = decltype(f(T()));
+template <class T> using BR = decltype(g(T()));
+template <class T, class = int> struct P { static constexpr int v = 2; };
+template <class T> struct P<T, decltype(g(T()))> { static constexpr int v = 1; };
+";
+    let main = "\
+using F1 = decltype(f(1L));
+using G1 = decltype(g(1L));
+using D1 = decltype(d(1L));
+using R1 = R<long>;
+using BR1 = BR<long>;
+static_assert(P<long>::v == 2);
+static_assert(__is_same(F1, long) && __is_same(G1, long) && __is_same(D1, long));
+";
+    let prefixes: &[(&str, &str)] = &[
+        ("cold", ""),
+        (
+            "warm",
+            "static_assert(sizeof(f(1L)) + sizeof(g(1L)) + sizeof(d(1L)) == 3 * sizeof(long));\n",
+        ),
+    ];
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let flags = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+        let run = |args: &[&str]| {
+            let out = kiln_verified(&dir, &[&flags[..], args].concat());
+            assert_eq!(out.code, 0, "{compat} {args:?}\n{}", out.stderr);
+            out
+        };
+        let ctag = &compat[compat.len() - 2..];
+        let one = format!("one_{ctag}.cpp");
+        std::fs::write(dir.join(&one), format!("{prelude}{main}")).unwrap();
+        let single = run(&[&dump[..], &[one.as_str()]].concat());
+        let sk = keys(&single.stdout);
+        for k in ["keys  key=deduce:f(", "keys  key=deduce:g(", "keys  key=deduce:d("] {
+            assert_eq!(account(&sk, k), Some("1 failed"), "{compat} {k}: {sk:#?}");
+        }
+        assert_eq!(account(&sk, "keys  key=alias:R@"), Some("1"), "{compat}: {sk:#?}");
+        for caller in ["keys  key=alias:BR@", "keys  key=partial:P@"] {
+            assert!(
+                sk.iter().any(|l| l.starts_with(caller) && l.contains("delegation=deduce:g(")),
+                "{compat} {caller}: {sk:#?}"
+            );
+        }
+        for &(label, prefix) in prefixes {
+            let hdr = format!("h_{label}_{ctag}.hpp");
+            let src = format!("m_{label}_{ctag}.cpp");
+            let mod_name = format!("dv_{label}_{ctag}");
+            let cppm = format!("{mod_name}.cppm");
+            let imp = format!("imp_{label}_{ctag}.cpp");
+            let pch_file = format!("p_{label}_{ctag}.pch");
+            let pcm = format!("{mod_name}.pcm");
+            let header = format!("{prelude}{prefix}");
+            std::fs::write(dir.join(&hdr), &header).unwrap();
+            std::fs::write(dir.join(&src), main).unwrap();
+            std::fs::write(
+                dir.join(&cppm),
+                format!("export module {mod_name};\nexport {{\n{header}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join(&imp), format!("import {mod_name};\n{main}")).unwrap();
+
+            let text = run(&[&dump[..], &["-include", &hdr, &src]].concat());
+            run(&["-fkiln-written-refs", "-x", "c++-header", &hdr, "-o", &pch_file]);
+            let pch = run(&[&dump[..], &["-include-pch", &pch_file, &src]].concat());
+            assert!(pch.stderr.contains("snapshot-timing: restore"), "{}", pch.stderr);
+            assert_eq!(pch.stdout, text.stdout, "{compat} {label}: PCH dump differs from -include");
+            let tk = keys(&text.stdout);
+            for k in ["keys  key=deduce:f(", "keys  key=deduce:g(", "keys  key=deduce:d("] {
+                assert_eq!(account(&tk, k), Some("1 failed"), "{compat} {label} {k}: {tk:#?}");
+            }
+
+            let image =
+                ["-fkiln-written-refs", "-fkiln-bmi-image", "--precompile", "-x", "c++-module"];
+            run(&[&image[..], &[cppm.as_str(), "-o", pcm.as_str()]].concat());
+            let mod_arg = format!("-fmodule-file={mod_name}={pcm}");
+            let bmi = run(&[&dump[..], &["-fkiln-bmi-image", mod_arg.as_str(), &imp]].concat());
+            let replay = run(&[&dump[..], &[mod_arg.as_str(), &imp]].concat());
+            assert_eq!(bmi.stdout, replay.stdout, "{compat} {label}: BMI image vs replay");
+            let bk = keys(&bmi.stdout);
+            assert_eq!(bk.len(), tk.len(), "{compat} {label}: {bk:#?} vs {tk:#?}");
+            for k in [
+                "keys  key=deduce:f(",
+                "keys  key=deduce:g(",
+                "keys  key=deduce:d(",
+                "keys  key=alias:R@",
+            ] {
+                assert_eq!(account(&bk, k), account(&tk, k), "{compat} {label} {k}: {bk:#?}");
+            }
+        }
+    }
+}
