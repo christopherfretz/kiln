@@ -656,8 +656,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         match root {
             EvalRoot::Expr(e) => self.note_key_constexpr_eval(e),
             EvalRoot::Noted | EvalRoot::Continuation => {}
-            EvalRoot::Var(v) => self.reach_part(crate::written_keys::OnDemandPart::Initializer, v),
-            EvalRoot::Call(func) => self.reach_part(crate::written_keys::OnDemandPart::Body, func),
+            EvalRoot::Var(v) => self.with_body_extents_hidden(|this| {
+                this.reach_part(crate::written_keys::OnDemandPart::Initializer, v);
+            }),
+            EvalRoot::Call(func) => self.with_body_extents_hidden(|this| {
+                this.reach_part(crate::written_keys::OnDemandPart::Body, func);
+            }),
         }
         let Some(mut oven) = self.oven.take() else {
             unreachable!("sema evaluated a constant while its Oven was out (outside ensure_body)")

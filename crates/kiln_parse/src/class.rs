@@ -1124,11 +1124,21 @@ impl Parser<'_, '_> {
     /// The function-body of the function definition `f` ([dcl.fct.def.general],
     /// [class.base.init]), at `:`, `try` or `{`; `ctor` if `f` declares a
     /// constructor.
+    pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
+        // A `constexpr` body is read by every constant evaluation that calls
+        // the function: its body extent records what it reads (spec/ast.md
+        // §18.14.11).
+        self.s.act_on_start_body_extent(f);
+        self.parse_function_definition_body(f, ctor);
+        self.s.act_on_finish_body_extent(f);
+    }
+
+    /// [`Self::parse_function_definition`] under the body extent.
     #[allow(
         clippy::too_many_lines,
         reason = "parses function body with constructor init, try block, and ConstexprBody region"
     )]
-    pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
+    fn parse_function_definition_body(&mut self, f: DeclId, ctor: bool) {
         // function-try-block ([except.pre]/1): `try ctor-initializer?
         // compound-statement handler-seq` (clang `ParseFunctionTryBlock`).
         let fn_try = self.eat_kw(Kw::Try);

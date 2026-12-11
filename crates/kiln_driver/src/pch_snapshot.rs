@@ -423,7 +423,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// references; `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason.
 /// Version 312 (WP-5068) adds `TemplState::sat_memo_miss`, the cached
 /// satisfaction checks whose computation charged a holder.
-pub(crate) const FORMAT_VERSION: u32 = 312;
+/// Version 313 (WP-5075) adds `TemplState::body_miss`, the `constexpr`
+/// functions whose parsed body read an unproved part.
+pub(crate) const FORMAT_VERSION: u32 = 313;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
