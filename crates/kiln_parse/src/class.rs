@@ -1135,10 +1135,6 @@ impl Parser<'_, '_> {
     /// The function-body of the function definition `f` ([dcl.fct.def.general],
     /// [class.base.init]), at `:`, `try` or `{`; `ctor` if `f` declares a
     /// constructor.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "parses function body with constructor init, try block, and ConstexprBody region"
-    )]
     pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
         // The body of a templated function, ctor-initializers included, is
         // a read scope: its non-dependent parts are resolved here, once,
@@ -1149,6 +1145,11 @@ impl Parser<'_, '_> {
         self.s.end_part_reads(reads, kiln_sema::PartRead::Body, Some(f));
     }
 
+    /// `parse_function_definition` inside the body's read scope.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "parses function body with constructor init, try block, and ConstexprBody region"
+    )]
     fn parse_function_definition_parts(&mut self, f: DeclId, ctor: bool) {
         // function-try-block ([except.pre]/1): `try ctor-initializer?
         // compound-statement handler-seq` (clang `ParseFunctionTryBlock`).
