@@ -15913,7 +15913,11 @@ Which lookup is a row's:
   once the `::` is consumed, after `X<int>` is instantiated, and takes
   the later mark (`marks-nns.cpp`). A builtin function declared on its
   first use (`Sema::lookup_builtin`) notes again once declared, so the
-  mark admits it. A row takes the note under the end of its range.
+  mark admits it, and so does an inheriting constructor declarator
+  (`using B::B;`) once the base's implicit constructors are declared
+  (`inheriting_using`): its row names the first constructor it inherits,
+  which may be one of them. A row takes the note under the end of its
+  range.
 - **Own notes.** A lookup that runs once the parser has left its token
   notes under the token's start (`Sema::note_lookup_mark_at`): an
   operator's lookup (`try_overloaded_operator`, a dependent operator's

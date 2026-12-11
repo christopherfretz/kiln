@@ -846,6 +846,10 @@ impl Sema<'_, '_> {
         ] {
             self.ensure_implicit(base, k);
         }
+        // The base's constructors are looked up now, once its implicit ones
+        // are declared: the declarator's mark admits the one its row names
+        // (spec/ast.md §18.17.1, as a builtin declared on its first use).
+        self.note_lookup_mark();
         let own: Vec<DeclId> = self.ast.constructors(class).iter().collect();
         let mut inherited = self.inheritable_ctors(base);
         if self.reverse_using_shadows {
