@@ -13783,7 +13783,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   written; a generic lambda's non-dependent body reads are otherwise charged only when they are the
   translation unit's first read of that part. A call through a `constexpr` variable or static data
   member holding a closure charges whatever the body reads (conservative: a clean closure charges
-  too), so it is no evidence for that boundary. A class template's member declarations are held by
+  too), so it is no evidence for that boundary. A constant evaluation that calls a function walks its
+  body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
+  lambda in a template-head default argument and a generic lambda's body (other than one in a concept
+  definition) charge the key that evaluates the call, conservatively. A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument, a name bound before its declaration's bit exists, and an
@@ -13792,12 +13795,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   remaining "not held" clauses (the generic call operator template included). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
-  `constexpr` function body, a generic lambda's body, a class template's static member), which no bit
-  records. Open (WP-5113): a type trait the walk counts as proved (a T1/T2 trait evaluated under the
-  declaration's extent, such as `__is_nothrow_constructible`, `__is_nothrow_assignable` or
-  `__is_nothrow_destructible`) and `sizeof` or `alignof` over a fixed-layout class trust the bits of
-  the classes they read, so over a class whose facts came from a "not held" read they are complete
-  while the value flips.
+  template-head default argument, a concept definition), which no bit records. A type trait the walk
+  counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
+  `__is_nothrow_constructible`, `__is_nothrow_assignable` or `__is_nothrow_destructible`) and `sizeof`
+  or `alignof` over a fixed-layout class whose facts came from a `constexpr` function's or a generic
+  lambda's body charge through the body closure (WP-4641), conservatively, at namespace scope and in a
+  class's static member alike; WP-5113 names no open path among these forms (each pinned by a test).
   **Constexpr bodies** (WP-4641). A constant evaluation reads the bodies of
   the functions it calls, and a body is no declaration of its class, so the
   parsed definition of a `constexpr` or `consteval` function has a body

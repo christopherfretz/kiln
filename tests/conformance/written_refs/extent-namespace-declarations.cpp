@@ -17,8 +17,9 @@
 // introducer through its declarator and, for a deduced return type, its
 // body. Each `k` row charges (its value flips with `W`'s `noexcept`); the
 // `c` rows are clean twins, which stay complete; `o` rows are conservative
-// charges (no flip). Known gaps (`g` rows, `unaccounted=0` while the
-// value flips): constexpr and generic lambda bodies (see `g7`, `g45`).
+// charges (no flip). The `g` rows, constexpr and generic lambda bodies
+// (see `g7`, `g45`), were known gaps; they charge through the body closure
+// of the evaluation that calls them (WP-4641), conservatively.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-namespace-declarations.refs
@@ -272,11 +273,12 @@ using c43 = Ret<UK>;
 template <class F> using Inv = decltype((void)(*(F *)0)(), true);
 using o44 = Inv<decltype(lamv)>;
 
-// Known gap (`g45`..`g47`): a generic lambda's call operator is a
-// template, and its body's non-dependent reads charge only when they are
-// the translation unit's first read of that part. `vb` read
-// `noexcept(W<long>())` first, so these calls are complete while their
-// values flip, under a written and a deduced return type alike.
+// `g45`..`g47`: a generic lambda's call operator is a template, and its
+// body's non-dependent reads charge only when they are the translation
+// unit's first read of that part. `vb` read `noexcept(W<long>())` first, but
+// a constant evaluation that calls the operator walks its body (WP-4641), so
+// these calls charge, conservatively, under a written and a deduced return
+// type alike.
 inline auto lg1 = [](auto) -> bool { return noexcept(W<long>()); };
 template <class T> using G1 = IC<bool, decltype(lg1){}(0) && sizeof(T)>;
 using g45 = G1<int>;
@@ -285,8 +287,8 @@ using g46 = G1V<int>;
 inline auto lg3 = [](auto) { return noexcept(W<long>()); };
 template <class T> using G3V = IC<bool, lg3(0) && sizeof(T)>;
 using g47 = G3V<int>;
-// The same gap for a closure returned from an inline function (`g48`);
-// the non-generic twin (`k49`) charges. A call through a constexpr static
+// The same for a closure returned from an inline function (`g48`); the
+// non-generic twin (`k49`) charges. A call through a constexpr static
 // data member (`k50`) or a constexpr variable template (`k51`) holding a
 // generic lambda charges, conservatively (a clean closure there charges
 // too). The other positions are pinned in

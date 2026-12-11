@@ -100,7 +100,10 @@ using gA13 = XA13<int>;
 // default argument, a concept definition). In `gB9`, `gB12`, `gB13` (and
 // `gB16h`) the satisfaction key under the reader is charged; the reader
 // itself is complete. A class template's members (`gB1`-`gB3`, `gB5`-`gB7`)
-// are held by their member extents (WP-5068) and charge.
+// are held by their member extents (WP-5068) and charge; so do a
+// `constexpr` function template's default argument (`gB8`) and a lambda in
+// a template-head default argument (`gB11`), through the body closure of
+// the evaluation that calls them (WP-4641).
 template <class T> struct K1 { static constexpr bool k = vb; };
 template <class T> using XB1 = IC<bool, K1<T>::k>;
 using gB1 = XB1<int>;
@@ -155,8 +158,10 @@ using gB13 = XB13<int>;
 // after `vb`'s earlier read: a namespace-scope variable, a `static inline`
 // member, a data member's closure type, a member alias, a namespace-scope
 // alias of the closure type, a closure returned from an inline function, a
-// default template argument and a concept definition. A call through a
-// `constexpr` variable or static data member holding the closure charges
+// default template argument and a concept definition. A constant
+// evaluation that calls the operator walks its body (WP-4641), so all but
+// the concept definition's (`gB16h`) charge, conservatively. A call through
+// a `constexpr` variable or static data member holding the closure charges
 // (`kSG`, `kLC`), conservatively: a clean closure charges too (`oLCC`).
 inline auto l16 = [](auto...) -> bool { return noexcept(W<long>()); };
 template <class T> using XB16A = IC<bool, l16() && sizeof(T)>;
@@ -256,10 +261,12 @@ using kR5 = XR5<int>;
 using TR6 = IC<bool, noexcept(PF())>;
 struct UR6 { TR6 f() const; };
 using kR6 = Ret<UR6>;
-// Open (WP-5113): a type trait the walk counts as proved (a nothrow trait
-// evaluated under the declaration's extent) and `sizeof` over a fixed-layout
-// class trust the bits of the classes they read, so over a class whose fact
-// came from a read no bit holds they are complete while the value flips.
+// A type trait the walk counts as proved (a nothrow trait evaluated under
+// the declaration's extent) and `sizeof` over a fixed-layout class whose fact
+// came from a `constexpr` function's body or a generic lambda's body charge
+// through the body closure (WP-4641), conservatively: at namespace scope
+// (`gS1`..`gS7`, `kS9`, `kS10`) and in a class's static member (`kS8`,
+// `kS11`, `kS12`).
 constexpr bool s1 = sizeof(PL) == 1;
 template <class T> using XS1 = IC<bool, s1 && sizeof(T)>;
 using gS1 = XS1<int>;
@@ -278,3 +285,19 @@ struct PB : PF {};
 using TA7 = IC<bool, __is_nothrow_constructible(PB)>;
 struct UA7 { TA7 f() const; };
 using gS7 = Ret<UA7>;
+struct HC8 { static constexpr bool b = __is_nothrow_constructible(PF); };
+template <class T> using XS8 = IC<bool, HC8::b && sizeof(T)>;
+using kS8 = XS8<int>;
+constexpr bool s9 = __is_nothrow_constructible(PG);
+template <class T> using XS9 = IC<bool, s9 && sizeof(T)>;
+using kS9 = XS9<int>;
+struct PGL { char a[gl(0) ? 1 : 2]; };
+constexpr bool s10 = sizeof(PGL) == 1;
+template <class T> using XS10 = IC<bool, s10 && sizeof(T)>;
+using kS10 = XS10<int>;
+struct HG11 { static constexpr bool b = __is_nothrow_constructible(PG); };
+template <class T> using XS11 = IC<bool, HG11::b && sizeof(T)>;
+using kS11 = XS11<int>;
+struct HL12 { static constexpr bool b = sizeof(PL) == 1; };
+template <class T> using XS12 = IC<bool, HL12::b && sizeof(T)>;
+using kS12 = XS12<int>;

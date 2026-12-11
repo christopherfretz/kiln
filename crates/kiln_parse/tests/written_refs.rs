@@ -39124,8 +39124,12 @@ using u6 = Ctor<T6, Src2>;
 /// elaborated-type-specifier); and the conservative charges `Ret<UD>` and
 /// `AD<int>` (a `constexpr` variable whose initializer missed, read only for
 /// its type or address) and `Inv<..>` (the invocability of a closure whose
-/// body missed), charged while their values do not flip.
-const WP5062_NS_CHARGED: [&str; 48] = [
+/// body missed), charged while their values do not flip. Last, a constexpr
+/// function's body read by a constant evaluation (`CF<int>`) and a generic
+/// lambda's body whose call operator is specialized after its declaration
+/// ended (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
+/// inline function), charged through the body closure (WP-4641).
+const WP5062_NS_CHARGED: [&str; 53] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -39174,6 +39178,11 @@ const WP5062_NS_CHARGED: [&str; 48] = [
     "alias:NBS<int>",
     "alias:Ret<UN7>",
     "alias:NH<int>",
+    "alias:CF<int>",
+    "alias:G1<int>",
+    "alias:G1V<int>",
+    "alias:G3V<int>",
+    "alias:P1<int>",
 ];
 /// Their clean twins, the bodies a written return type keeps out, the clean
 /// declarator of a declaration whose other declarator reads, and a variable
@@ -39182,17 +39191,8 @@ const WP5062_NS_CHARGED: [&str; 48] = [
 /// body under a written return type missed (`Ret<UL>`, `Ret<ULV>`,
 /// `Ret<UK>`, the closure type), calls of a body that did not miss
 /// (`CLZC<int>`, `CLPC<int>`), an alias over a clean type named as a
-/// qualifier (`Ret<UN4>`); and the known gaps, a constexpr function's body
-/// read by a constant evaluation (`CF<int>`) and a generic lambda's body
-/// whose call operator is specialized after its declaration ended
-/// (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
-/// inline function), complete while their values flip.
-const WP5062_NS_COMPLETE: [&str; 25] = [
-    "alias:CF<int>",
-    "alias:P1<int>",
-    "alias:G1<int>",
-    "alias:G1V<int>",
-    "alias:G3V<int>",
+/// qualifier (`Ret<UN4>`).
+const WP5062_NS_COMPLETE: [&str; 20] = [
     "alias:CLZC<int>",
     "alias:CLPC<int>",
     "alias:Ret<ULV>",
@@ -39350,10 +39350,13 @@ static_assert(k64::value == {yes});
 /// through a `constexpr` variable holding a closure (conservative, a clean
 /// one included), an unevaluated operand over a class (by default-deny:
 /// conservative over a clean class, and over a class whose member missed
-/// or whose fact came from a read no bit holds), and the satisfaction keys
+/// or whose fact came from a read no bit holds), the satisfaction keys
 /// under the readers of a requires-clause or concept that reads outside
-/// every extent.
-const WP5062_COVERAGE_CHARGED: [&str; 35] = [
+/// every extent, and, through the body closure (WP-4641), the readers of a
+/// class member's declaration, of a `constexpr` function's or generic
+/// lambda's body, and of a proved trait or `sizeof` over a class whose fact
+/// such a body formed.
+const WP5062_COVERAGE_CHARGED: [&str; 54] = [
     "alias:Ret<UA1>",
     "alias:Ret<UA2>",
     "alias:Ret<UA3>",
@@ -39389,29 +39392,13 @@ const WP5062_COVERAGE_CHARGED: [&str; 35] = [
     "alias:XB5<int>",
     "alias:XB6<int>",
     "alias:XB7<int>",
-];
-/// Its keys complete under both values: the clean twin, and the readers of
-/// the open paths (the rule's two "not held" clauses and the paths outside
-/// it, WP-5111 and WP-5113), complete while their values flip.
-const WP5062_COVERAGE_COMPLETE: [&str; 26] = [
-    "alias:Ret<UC1>",
     "alias:XS1<int>",
     "alias:XS2<int>",
     "alias:XS3<int>",
     "alias:XS4<int>",
     "alias:Ret<UA7>",
-    "alias:XA10<E9>",
-    "alias:XA11<int>",
-    "alias:XA11S<int>",
-    "alias:XA12<Meta>",
-    "alias:XB4<int>",
-    "alias:XB4B<int>",
     "alias:XB8<int>",
-    "alias:XB9<int>",
-    "alias:XB10<int>",
     "alias:XB11<int>",
-    "alias:XB12<int>",
-    "alias:XB13<int>",
     "alias:XB16A<int>",
     "alias:XB16B<int>",
     "alias:XB16C<int>",
@@ -39419,6 +39406,27 @@ const WP5062_COVERAGE_COMPLETE: [&str; 26] = [
     "alias:XB16E<int>",
     "alias:XB16F<int>",
     "alias:XB16G<int>",
+    "alias:XS8<int>",
+    "alias:XS9<int>",
+    "alias:XS10<int>",
+    "alias:XS11<int>",
+    "alias:XS12<int>",
+];
+/// Its keys complete under both values: the clean twin, and the readers of
+/// the open paths (the rule's two "not held" clauses and the paths outside
+/// it, WP-5111), complete while their values flip.
+const WP5062_COVERAGE_COMPLETE: [&str; 12] = [
+    "alias:Ret<UC1>",
+    "alias:XA10<E9>",
+    "alias:XA11<int>",
+    "alias:XA11S<int>",
+    "alias:XA12<Meta>",
+    "alias:XB4<int>",
+    "alias:XB4B<int>",
+    "alias:XB9<int>",
+    "alias:XB10<int>",
+    "alias:XB12<int>",
+    "alias:XB13<int>",
     "alias:XB16H<int>",
 ];
 
@@ -39458,6 +39466,8 @@ static_assert(kR1::value == {yes} && kR2::value == {yes} && kR3::value == {yes})
 static_assert(kR4::value == {yes} && kR5::value == {yes} && kR6::value == {yes});
 static_assert(gS1::value == {yes} && gS2::value == {yes} && gS3::value == {yes});
 static_assert(gS4::value == {yes} && gS7::value == {yes});
+static_assert(kS8::value == {yes} && kS9::value == {yes} && kS10::value == {yes});
+static_assert(kS11::value == {yes} && kS12::value == {yes});
 static_assert(oLCC::value);
 "
             );
