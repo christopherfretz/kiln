@@ -4151,7 +4151,7 @@ impl Substituter<'_, '_, '_> {
                 self.sema.check_using_declarator_access(Some(q), name, loc);
             }
             let reverse = std::mem::replace(&mut self.sema.reverse_using_shadows, resolved);
-            let r = self.sema.instantiate_class_using(q, name, loc, inheriting);
+            let r = self.sema.instantiate_class_using(q, name, loc, inheriting, !resolved);
             self.sema.reverse_using_shadows = reverse;
             if multi && let Some(u) = r {
                 self.sema.ast.templates.set_instantiated_from(u, m);

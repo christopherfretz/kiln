@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 309)
+u32 FORMAT_VERSION                      little-endian (now 310)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -461,6 +461,10 @@ Version 309 (WP-5001) carries `subst_deduction_passed`, the passed
 `Deduction` step identities with their region sets, and
 `subst_deduction_failed_regions`, the regions the carried `Deduce`-step
 `Failed` keys failed in, in `WrittenRefsSection` (spec/ast.md §18.14.12).
+
+Version 310 (WP-5071) adds the `sema_using_dependent_value_is_type`
+diagnostic id (a dependent using-declarator without `typename` that names
+a type once instantiated); it changes only the schema hash.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

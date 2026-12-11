@@ -416,7 +416,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// not written in snapshots, which changes only the schema hash.
 /// Version 309 (WP-5001) carries the passed `Deduction` step identities
 /// (`subst_deduction_passed`) in written references.
-pub(crate) const FORMAT_VERSION: u32 = 309;
+/// Version 310 (WP-5071) adds the `sema_using_dependent_value_is_type`
+/// diagnostic id, which changes only the schema hash.
+pub(crate) const FORMAT_VERSION: u32 = 310;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

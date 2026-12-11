@@ -157,7 +157,7 @@ impl Sema<'_, '_> {
         if let Some(class) = self.member_spec_class()
             && qk != DeclKind::Enum
         {
-            return self.class_using_declarator(class, q, name, name_loc, using_loc, false);
+            return self.class_using_declarator(class, q, name, name_loc, using_loc, false, false);
         }
         let dependent = self.dependent_qualifier(q);
         if self.in_local_scope() && dependent {
@@ -188,7 +188,13 @@ impl Sema<'_, '_> {
             return Some(d);
         }
         self.unrepeated_enum_using(q.ctx, name, name_loc)?;
-        let found = self.lookup_qualified_written(q.ctx, name, LookupKind::All, name_loc);
+        // A class's injected-class-name is one of its members, so it is
+        // found too ([class.pre]/2, [class.member.lookup]).
+        let found = if qk == DeclKind::CXXRecord {
+            self.lookup_using_target(q.ctx, name)
+        } else {
+            self.lookup_qualified_written(q.ctx, name, LookupKind::All, name_loc)
+        };
         // [namespace.udecl]/8: at namespace or block scope a
         // using-declarator may name a class member only if it is an
         // enumerator.
@@ -200,7 +206,11 @@ impl Sema<'_, '_> {
                 self.diag(DiagId::sema_using_decl_can_not_refer_to_class_member, name_loc);
             if let Some(&t) = found.decls.first() {
                 let k = self.kind_of(t);
-                if is_type_kind(k) {
+                // The qualifier's own injected-class-name (`using M::M;`)
+                // names its constructors, not a member type
+                // ([class.qual]/2): no alias note, as clang.
+                let own_name = self.ast.first(t) == self.ast.first(q.ctx);
+                if is_type_kind(k) && !own_name {
                     msg =
                         msg.with_note(self.diag(DiagId::note_using_decl_class_member_alias, q.loc));
                 } else if k == DeclKind::Var {
@@ -358,7 +368,7 @@ impl Sema<'_, '_> {
         if let Some(q) = qual
             && !self.is_dependent_ctx(q.ctx)
         {
-            let found = self.lookup_qualified_dn(q.ctx, name, LookupKind::All);
+            let found = self.lookup_using_target(q.ctx, name);
             if let Some(&t) = found.decls.iter().find(|&&d| {
                 let k = self.kind_of(self.ast.using_target(d).unwrap_or(d));
                 !is_type_kind(k) && !is_tag_kind(k)
@@ -396,8 +406,10 @@ impl Sema<'_, '_> {
     /// qualifier's last component (`using B::B;`, [class.qual]/2) or the
     /// nominated class's own name (WP-724), the constructors of a direct
     /// base (WP-114). A dependent qualifier makes
-    /// an `UnresolvedUsingValue` redone at instantiation.
+    /// an `UnresolvedUsingValue` redone at instantiation, where
+    /// `dependent_value` is set.
     #[allow(clippy::too_many_lines, reason = "one arm per using-declarator form")]
+    #[allow(clippy::too_many_arguments, reason = "the declarator and how it is redone")]
     fn class_using_declarator(
         &mut self,
         class: DeclId,
@@ -406,6 +418,7 @@ impl Sema<'_, '_> {
         name_loc: Loc,
         using_loc: Loc,
         force_inheriting: bool,
+        dependent_value: bool,
     ) -> Option<DeclId> {
         let qk = self.kind_of(q.ctx);
         if matches!(qk, DeclKind::Namespace | DeclKind::TranslationUnit) {
@@ -517,7 +530,11 @@ impl Sema<'_, '_> {
             return Some(self.inheriting_using(class, q, name_loc));
         }
         self.declare_implicit_named(q.ctx, name);
-        let found = self.lookup_qualified_dn(q.ctx, name, LookupKind::All);
+        // Class member lookup ([class.member.lookup]): a base's
+        // injected-class-name is found as a member ([class.pre]/2; `using
+        // M::B;` with `M` derived from `B`). It is not `M`'s own name, so
+        // it names the class, not constructors ([class.qual]/2).
+        let found = self.lookup_using_target(q.ctx, name);
         // [class.member.lookup]/7: an ambiguous lookup set is ill-formed,
         // for a using-declarator's name too (clang
         // `LookupQualifiedName`, then `DiagnoseAmbiguousLookup`).
@@ -529,6 +546,19 @@ impl Sema<'_, '_> {
                 .diag(DiagId::sema_no_member, name_loc)
                 .arg(self.decl_name_str(name))
                 .arg(self.qualifier_desc(q.ctx));
+            self.emit(msg);
+            return None;
+        }
+        // [temp.res.general]/5: a dependent using-declarator without
+        // `typename` that names a type once instantiated is ill-formed
+        // (clang `err_using_dependent_value_is_type`, for one type found).
+        if dependent_value
+            && let [t] = found.decls[..]
+            && is_type_kind(self.kind_of(t))
+        {
+            let msg = self
+                .diag(DiagId::sema_using_dependent_value_is_type, name_loc)
+                .with_note(self.diag(DiagId::note_using_decl_target, self.ast.decls.get(t).loc()));
             self.emit(msg);
             return None;
         }
@@ -578,16 +608,18 @@ impl Sema<'_, '_> {
     /// replayed in the instantiation being defined ([temp.inst]/3):
     /// `inheriting` when the pattern's declarator named the base's
     /// constructors (`using B<T>::B;`, `using T::T;`, `using __base::__base;`),
-    /// which the substituted qualifier may no longer spell.
+    /// which the substituted qualifier may no longer spell; `dependent`
+    /// when the pattern's was an `UnresolvedUsingValue` (no `typename`).
     pub(crate) fn instantiate_class_using(
         &mut self,
         q: Qualifier,
         name: DeclName,
         name_loc: Loc,
         inheriting: bool,
+        dependent: bool,
     ) -> Option<DeclId> {
         let class = self.member_spec_class()?;
-        self.class_using_declarator(class, q, name, name_loc, name_loc, inheriting)
+        self.class_using_declarator(class, q, name, name_loc, name_loc, inheriting, dependent)
     }
 
     /// Whether `base` is a direct base class of `class`.
@@ -818,6 +850,10 @@ impl Sema<'_, '_> {
         ] {
             self.ensure_implicit(base, k);
         }
+        // The base's constructors are looked up now, once its implicit ones
+        // are declared: the declarator's mark admits the one its row names
+        // (spec/ast.md §18.17.1, as a builtin declared on its first use).
+        self.note_lookup_mark();
         let own: Vec<DeclId> = self.ast.constructors(class).iter().collect();
         let mut inherited = self.inheritable_ctors(base);
         if self.reverse_using_shadows {
