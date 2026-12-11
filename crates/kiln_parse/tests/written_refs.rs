@@ -39841,20 +39841,24 @@ namespace n2 {
 /// Controls (`fc`, `fx`, `fd`) stay complete in both.
 #[test]
 fn wp5102_deduction_value_reads_flip_twins() {
-    const FAILED: [&str; 6] = [
+    const FAILED: [&str; 8] = [
         "deduce:f<long>",
         "deduce:h<long>",
         "deduce:g<long>",
         "deduce:fo<long>",
         "deduce:outer<long>",
         "deduce:d<long, Value",
+        "deduce:fb<long>",
+        "deduce:fbd<long>",
     ];
-    const CONTROLS: [&str; 5] = [
+    const CONTROLS: [&str; 7] = [
         "deduce:fc<int>",
         "deduce:fx<int>",
         "deduce:fd<NoDef>",
         "deduce:fs<NoDef>",
         "deduce:b3<long>",
+        "deduce:fbp<long>",
+        "deduce:fbdp<long>",
     ];
     let src = include_str!("../../../tests/conformance/written_refs/deduction-value-reads.cpp");
     for compat in [19, 22] {

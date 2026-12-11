@@ -5,7 +5,9 @@
 // flips and each deduction below succeeds, so each failed key charges
 // (`unaccounted=1`) wherever the read sits: the trailing return type, a
 // parameter type, a type default, a non-type default, and a callee deduced
-// in the signature (both the inner and the outer key). The keyed callers
+// in the signature (both the inner and the outer key), and a value a partial
+// specialization selects (`vb`, read from the trailing return type in `fb`
+// and from a default in `fbd`). The keyed callers
 // charge too: `R` through the callee's signature, `BR` and the partial
 // specialization of `P` through their delegation to the failed key.
 // Controls that stay complete: a value that is a pure expression of the
@@ -13,7 +15,9 @@
 // with a complete `var-init` key of its own (`SVd`, delegated to from a
 // non-type default in `fd` and from the trailing return type in `fs`), a
 // call with a complete `constexpr-body` key of its own (`cfn`, delegated
-// to from the trailing return type in `b3`), and a clean sibling deduction
+// to from the trailing return type in `b3`), a value a partial
+// specialization selects whose `noexcept` operand is proven (`vbp`, read in
+// `fbp` and `fbdp`), and a clean sibling deduction
 // next to a charged one in one alias (`fc` in `Both`). The answers are checked at the end against `Yes`, so the twin
 // over `sizeof(long)` differs only in `W`.
 //@ std: c++20
@@ -54,6 +58,19 @@ template <class T> auto outer(T t) -> decltype(fo(t), 0);
 long outer(...);
 using O1 = decltype(outer(1L));
 
+// A value a partial specialization selects, from the signature and from a
+// default.
+template <class T> struct Tr {};
+template <> struct Tr<long> { using type = void; };
+template <class T, class = void> constexpr int vb = 9;
+template <class T> constexpr int vb<T, typename Tr<T>::type> = noexcept(W<T>()) ? 1 : 2;
+template <class T> auto fb(T) -> typename EI<vb<T> == 1, int>::type;
+long fb(...);
+template <class T, typename EI<vb<T> == 1, bool>::type = true> int fbd(T);
+long fbd(...);
+using FB1 = decltype(fb(1L));
+using FBD1 = decltype(fbd(1L));
+
 // Keyed callers.
 template <class T> using R = decltype(f(T()));
 template <class T> using BR = decltype(g(T()));
@@ -87,6 +104,14 @@ static_assert(__is_same(decltype(fd(Tag<NoDef>(1))), long));
 static_assert(__is_same(decltype(fd(Tag<int>(1))), int));
 static_assert(__is_same(decltype(fs(Tag<NoDef>(1))), long));
 static_assert(__is_same(decltype(b3(1L)), long) && __is_same(decltype(b3(1)), int));
+void Wn() noexcept;
+template <class T, class = void> constexpr int vbp = 9;
+template <class T> constexpr int vbp<T, typename Tr<T>::type> = noexcept(Wn()) ? 2 : 1;
+template <class T> auto fbp(T) -> typename EI<vbp<T> == 1, int>::type;
+long fbp(...);
+template <class T, typename EI<vbp<T> == 1, bool>::type = true> int fbdp(T);
+long fbdp(...);
+static_assert(__is_same(decltype(fbp(1L)), long) && __is_same(decltype(fbdp(1L)), long));
 template <class A, class B> struct Pair {};
 template <class T> using Both = Pair<decltype(f(T())), decltype(fc(0))>;
 using Both1 = Both<long>;
@@ -100,3 +125,4 @@ static_assert(__is_same(G1, Pickd<Yes>) && __is_same(D1, Pickd<Yes>));
 static_assert(__is_same(O1, Pickd<Yes>) && __is_same(R1, Pickd<Yes>));
 static_assert(__is_same(BR1, Pickd<Yes>) && P1 == (Yes ? 1 : 2));
 static_assert(__is_same(Both1, Pair<Pickd<Yes>, long>));
+static_assert(__is_same(FB1, Pickd<Yes>) && __is_same(FBD1, Pickd<Yes>));

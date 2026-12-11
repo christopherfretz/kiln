@@ -1244,11 +1244,6 @@ pub(crate) struct KeyScopes {
     /// verification must not commit new keys or bump parse-local census
     /// counters.
     pub(crate) shadow_alias_replays: u32,
-    /// Set when a delegation reaches a recording `Deduction` scope the holder
-    /// walk passed (WP-5102): `Sema::reach_part` reads it to keep a
-    /// part a tee delegated for from also charging that tee when the holder
-    /// itself (an entity extent) records no delegation.
-    tee_delegated: bool,
     /// Successful concrete alias and default substitutions observed by the verifier.
     /// Absent unless written-reference verification was requested.
     pub(crate) completed_substitutions: Option<FxHashSet<SubstDelegation>>,
@@ -6160,10 +6155,8 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let outer = std::mem::replace(&mut self.key_scopes.tee_delegated, false);
-        let proved = self.part_proved_for_holder(kind, entity, holder);
-        let teed = std::mem::replace(&mut self.key_scopes.tee_delegated, outer);
-        if proved {
+        let mut teed = false;
+        if self.part_proved_for_holder(kind, entity, holder, &mut teed) {
             return;
         }
         let ev = match kind {
@@ -6177,26 +6170,39 @@ impl Sema<'_, '_> {
             | OnDemandPart::ExceptionSpec => ExtentChargeEvent::MemberPart,
             OnDemandPart::Annotation => ExtentChargeEvent::NodeKind,
         };
-        // The recording `Deduction` scopes the walk passed took the part's
-        // delegation (WP-5102): the holder (an entity extent, which
-        // records none) charges, and they do not, as they would not with
-        // no extent open, where the innermost of them is the holder.
+        // The recording `Deduction` scopes the walk passed took the
+        // delegation that accounts the part itself (WP-5102): the holder
+        // (an entity extent, which records none) charges, and they do not,
+        // as they would not with no extent open, where the innermost of
+        // them is the holder.
         self.note_extent_miss_with(None, ev, !teed, None);
     }
 
     fn record_delegation_on_holder(&mut self, holder: ExtentHolder, d: SubstDelegation) -> bool {
-        // The recording `Deduction` scopes the holder walk passes take the
-        // delegation too (WP-5102), whether or not the holder can: the
-        // same read gives a deduction the same delegation inside an entity
-        // extent as outside one, where the scope is the holder, so a
-        // repeat agrees with the first run.
+        let mut teed = false;
+        self.record_read_delegation(holder, d, &mut teed)
+    }
+
+    /// Records delegation `d` on `holder`, and on the recording `Deduction`
+    /// scopes the holder walk passes (WP-5102), whether or not the holder
+    /// can take it: the same read gives a deduction the same delegation
+    /// inside an entity extent as outside one, where the scope is the
+    /// holder, so a repeat agrees with the first run. Sets `teed` when
+    /// those scopes took it. A caller whose `d` accounts the read it is
+    /// charging for passes that on, so the read's charge is not copied to
+    /// them; a delegation raised along the way for another read (a partial
+    /// selection, a nested evaluation) does not.
+    fn record_read_delegation(
+        &mut self,
+        holder: ExtentHolder,
+        d: SubstDelegation,
+        teed: &mut bool,
+    ) -> bool {
         let (_, tees) = self.extent_holder_tees();
         for &id in &tees {
             self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
         }
-        if !tees.is_empty() {
-            self.key_scopes.tee_delegated = true;
-        }
+        *teed |= !tees.is_empty();
         self.record_delegation_on_holder_only(holder, d)
     }
 
@@ -6238,11 +6244,15 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether `holder` has the part proved or delegated; `teed` is set when
+    /// the delegation that accounts the part reached the walk's tees
+    /// ([`Self::record_read_delegation`]).
     fn part_proved_for_holder(
         &mut self,
         kind: OnDemandPart,
         entity: DeclId,
         holder: ExtentHolder,
+        teed: &mut bool,
     ) -> bool {
         match kind {
             OnDemandPart::Body | OnDemandPart::ReturnTypeDeduction => {
@@ -6250,7 +6260,7 @@ impl Sema<'_, '_> {
                     return true;
                 }
                 if let Some(d) = self.collect_constexpr_body_delegation(entity)
-                    && self.record_delegation_on_holder(holder, d)
+                    && self.record_read_delegation(holder, d, teed)
                 {
                     return true;
                 }
@@ -6295,12 +6305,12 @@ impl Sema<'_, '_> {
                     }
                 }
                 if let Some(d) = self.collect_var_init_delegation(entity)
-                    && self.record_delegation_on_holder(holder, d)
+                    && self.record_read_delegation(holder, d, teed)
                 {
                     return true;
                 }
                 if let Some(d) = self.var_concept_delegation(entity)
-                    && self.record_delegation_on_holder(holder, d)
+                    && self.record_read_delegation(holder, d, teed)
                 {
                     return true;
                 }
@@ -7231,12 +7241,14 @@ impl Sema<'_, '_> {
         let key_args = self.holder_own_args(holder);
         // Recording `Deduction` scopes the walk passes (WP-5102) take every
         // charge as an expression: the walk does not stop at the first one.
-        let teed = !self.extent_holder_tees().1.is_empty();
+        let has_tees = !self.extent_holder_tees().1.is_empty();
         let mut pending = self.take_walk_stack(root);
         while let Some(e) = pending.pop() {
             let mut descend = true;
             let mut charge: Option<ExtentChargeEvent> = None;
-            let outer = std::mem::replace(&mut self.key_scopes.tee_delegated, false);
+            // Set by the delegation that accounts `e` itself, when the tees
+            // took it ([`Self::record_read_delegation`]).
+            let mut delegated = false;
             match self.ast.exprs.get(e).kind() {
                 // (a) Unevaluated operand forms: not descended; charge unless proved.
                 ExprKind::RequiresExpr
@@ -7270,7 +7282,7 @@ impl Sema<'_, '_> {
                     if self.kind_of(decl).is_function() {
                         if self.has_dependent_constexpr_definition(decl) {
                             if let Some(d) = self.collect_constexpr_body_delegation(decl)
-                                && self.record_delegation_on_holder(holder, d)
+                                && self.record_read_delegation(holder, d, &mut delegated)
                             {
                                 // Delegated.
                             } else {
@@ -7283,7 +7295,7 @@ impl Sema<'_, '_> {
                         match self.var_template_init_account(e, key_args) {
                             VarInitAccount::Complete => {}
                             VarInitAccount::Delegate(deleg) => {
-                                if !self.record_delegation_on_holder(holder, deleg)
+                                if !self.record_read_delegation(holder, deleg, &mut delegated)
                                     && !self.reevaluate_trait_initializer(decl)
                                 {
                                     charge = Some(ExtentChargeEvent::VarInit);
@@ -7306,7 +7318,7 @@ impl Sema<'_, '_> {
                         && self.has_dependent_constexpr_definition(f)
                     {
                         if let Some(d) = self.collect_constexpr_body_delegation(f)
-                            && self.record_delegation_on_holder(holder, d)
+                            && self.record_read_delegation(holder, d, &mut delegated)
                         {
                             // Delegated.
                         } else {
@@ -7335,7 +7347,7 @@ impl Sema<'_, '_> {
                     {
                         if !self.is_polymorphic_template_spec_type(ty)
                             && let Some(d) = self.collect_constexpr_body_delegation(dtor)
-                            && self.record_delegation_on_holder(holder, d)
+                            && self.record_read_delegation(holder, d, &mut delegated)
                         {
                             // Delegated.
                         } else {
@@ -7364,11 +7376,10 @@ impl Sema<'_, '_> {
                     charge = Some(ExtentChargeEvent::NodeKind);
                 }
             }
-            // A delegation the tees took for `e` accounts it for them.
-            let delegated = std::mem::replace(&mut self.key_scopes.tee_delegated, outer);
+            // The delegation the tees took for `e` accounts it for them.
             if let Some(ev) = charge {
                 self.note_extent_miss_with(Some(e), ev, !delegated, None);
-                if !teed && matches!(holder, ExtentHolder::Extent | ExtentHolder::Attempt) {
+                if !has_tees && matches!(holder, ExtentHolder::Extent | ExtentHolder::Attempt) {
                     break;
                 }
             }

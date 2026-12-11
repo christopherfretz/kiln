@@ -13483,8 +13483,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   it over, so a read in the signature delegates to the read value's
   complete key exactly as one in a default template argument does. A copy
   of a charge carries its expression, which the scope accounts at close as
-  a key holder does, and a charge whose delegation the scope took is not
-  copied; a constant-evaluation walk under an extent or attempt holder
+  a key holder does, and a charge is not copied when the scope took the
+  delegation that accounts that read itself (a committed `VarInit`,
+  `ConstexprBody` or concept key of the value read); one raised along the
+  way for another read (the partial specialization a variable template
+  read selects, a nested evaluation) does not stand in for it, so a value
+  a partial selects charges from the signature as from a default; a
+  constant-evaluation walk under an extent or attempt holder
   goes on past its first charge while such a scope takes copies. At close,
   a failed key also links the `VarInit` / `ConstexprBody` delegations of
   its constexpr lookups (one miss when one has no committed key). When the
