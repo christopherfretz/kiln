@@ -37804,7 +37804,7 @@ static_assert(Q6C::k() && __is_same(cz1, Meta) && __is_same(cz2, Meta) && U7C::k
 /// initialization's read set charges, the clean controls, and the known
 /// gaps (other template definition parts and non-template function
 /// bodies, complete while the value flips).
-const WP5058_VAR_CHARGED: [&str; 13] = [
+const WP5058_VAR_CHARGED: [&str; 16] = [
     "alias:A1<int>",
     "alias:A2<Hold>",
     "alias:A3<int>",
@@ -37818,8 +37818,11 @@ const WP5058_VAR_CHARGED: [&str; 13] = [
     "alias:A11<int>",
     "alias:A12<int>",
     "alias:A13<int>",
+    "alias:A18<int>",
+    "alias:A19<int>",
+    "alias:A20<int>",
 ];
-const WP5058_VAR_COMPLETE: [&str; 11] = [
+const WP5058_VAR_COMPLETE: [&str; 14] = [
     "alias:CA1<int>",
     "alias:CA2<Hold>",
     "alias:CA3<int>",
@@ -37831,6 +37834,9 @@ const WP5058_VAR_COMPLETE: [&str; 11] = [
     "alias:CA11<int>",
     "alias:CA12<int>",
     "alias:CA13<int>",
+    "alias:CA18<int>",
+    "alias:CA19<int>",
+    "alias:CA20<int>",
 ];
 const WP5058_VAR_GAPS: [&str; 7] = [
     "alias:G11<int>",
@@ -37850,8 +37856,10 @@ const WP5058_VAR_GAPS: [&str; 7] = [
 /// instantiated), a partial specialization, a trait in the initializer
 /// (T3 traits reading bases or layout included, in a variable template and
 /// in a namespace-scope variable), a namespace-scope variable and a static
-/// data member of a non-template class. The clean twins and a structural
-/// trait (`__is_class`) stay complete; the known gaps read
+/// data member of a non-template class; a trait or `sizeof` over a class
+/// whose base a charged `BaseClause` key picked charges too. The clean
+/// twins and a structural trait (`__is_class`) stay complete; the known
+/// gaps read
 /// `unaccounted=0`. At both compat levels, under the verifier.
 #[test]
 fn wp5058_var_init_read_sets_charge() {
@@ -37888,6 +37896,8 @@ static_assert(a5::value == {v} && a6::value == {v} && a7::value == ({v} == 1));
 static_assert(a8::value == {v} && a9::value == {v} && a10::value == {v});
 static_assert(a11::value == {v} && a12::value == {v} && a13::value == ({v} == 1));
 static_assert(ca11::value == 1 && ca12::value == 1 && ca13::value);
+static_assert(a18::value == {v} && a19::value == {v} && a20::value == {v});
+static_assert(ca18::value == 1 && ca19::value == 1 && ca20::value == 1);
 static_assert(ca1::value == 1 && ca2::value == 1 && ca3::value == 1 && ca8::value == 1);
 static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *) && ck1::value);
 static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
@@ -37909,6 +37919,36 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+        }
+    }
+}
+
+/// WP-5058 r3: `__builtin_structured_binding_size` in a variable's
+/// initialization notes its operand like every trait but a structural or
+/// qualifier one, so a base picked by a charged `BaseClause` key charges a
+/// key reading the variable (a variable template, a namespace-scope
+/// variable); the twins over a base picked by `__is_same` stay complete.
+/// The value flips with `sizeof(T) == sizeof(int)`. Compat 22 only: clang
+/// 19 does not have the builtin.
+#[test]
+fn wp5058_var_init_structured_binding_size_charges() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads-sbs.cpp");
+    for (size, v) in [("int", 2), ("long", 1)] {
+        let mut twin =
+            src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+        let _ = writeln!(
+            twin,
+            "static_assert(s1::value == {v} && s2::value == {v} && cs1::value == 1 && cs2::value == 1);"
+        );
+        let (accounts, dump) = key_accounts("var_init_sbs.cpp", &twin, 22);
+        for (label, want) in [
+            ("alias:S1<int>", 1),
+            ("alias:S2<int>", 1),
+            ("alias:CS1<int>", 0),
+            ("alias:CS2<int>", 0),
+        ] {
+            assert_eq!(accounts.get(label), Some(&Some(want)), "{label} sizeof({size}):\n{dump}");
         }
     }
 }

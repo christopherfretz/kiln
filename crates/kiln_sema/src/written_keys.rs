@@ -259,6 +259,41 @@ pub(crate) fn trait_reads_extents(t: TypeTrait) -> bool {
     matches!(trait_family(t), TraitFamily::ClassProperty | TraitFamily::Operation)
 }
 
+/// How a builtin trait evaluated inside a variable's initialization read
+/// scope is accounted (spec/ast.md §18.14.11, WP-5058).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum VarInitTraitRead {
+    /// A structural or qualifier trait ([`is_pure_type_trait`]): reads no
+    /// class definition; the gates are suspended while it is evaluated.
+    Pure,
+    /// Reads its operands' definitions (completion bits, bases, fields,
+    /// layout, selected members) and what it forms on them: every operand
+    /// is noted, so its subobject walk decides, and the gates note the
+    /// rest.
+    Operands,
+    /// Reads what no read set stands for (`__is_complete_type`: where the
+    /// unit completes a class): the variable is charged.
+    Charge,
+}
+
+/// The [`VarInitTraitRead`] of trait `t`. The pure list and the operand
+/// readers are explicit; any other trait, including one added later and
+/// not yet classified, charges, so none can read complete by default.
+pub(crate) fn var_init_trait_read(t: TypeTrait) -> VarInitTraitRead {
+    use TypeTrait as T;
+    match trait_family(t) {
+        TraitFamily::Pure => VarInitTraitRead::Pure,
+        TraitFamily::ClassProperty | TraitFamily::Operation => VarInitTraitRead::Operands,
+        TraitFamily::Charged => match t {
+            T::IsPointerInterconvertibleBaseOf
+            | T::IsLayoutCompatible
+            | T::IsStructural
+            | T::StructuredBindingSize => VarInitTraitRead::Operands,
+            _ => VarInitTraitRead::Charge,
+        },
+    }
+}
+
 /// The holder a non-dependent T1 / T2 trait was evaluated under (WP-5033
 /// M1): a recording key scope (index, serial), an entity extent (serial) or
 /// a deduction attempt (serial, default-argument part).
@@ -1107,9 +1142,10 @@ pub(crate) struct KeyScopes {
     /// The number of open read scopes (trait evaluations and variable
     /// initializations): the gates' one test.
     class_read_depth: std::cell::Cell<u32>,
-    /// The number of open variable initialization read scopes (WP-5058):
-    /// a trait scope closing inside one hands its reads on to it.
-    var_read_scopes: u32,
+    /// The open variable initialization read scopes (WP-5058), innermost
+    /// last: whether each was charged outright ([`VarInitTraitRead::Charge`]).
+    /// A trait scope closing inside one hands its reads on to it.
+    var_read_scopes: Vec<std::cell::Cell<bool>>,
     /// The class extents re-opened for late-parsed member declaration
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
@@ -4968,7 +5004,7 @@ impl Sema<'_, '_> {
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
-        if self.key_scopes.var_read_scopes != 0 {
+        if !self.key_scopes.var_read_scopes.is_empty() {
             // A variable initialization this evaluation is part of read
             // the same classes (WP-5058).
             self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
@@ -5003,10 +5039,52 @@ impl Sema<'_, '_> {
                 break;
             }
             if !missed {
-                missed = self.operand_walk(c, 0).missed;
+                missed = self.operand_walk(c, 0).missed
+                    || (!link && self.base_clause_charged_in_closure(c));
             }
         }
         missed
+    }
+
+    /// Whether a class of the subobject closure of class `c` (its bases and
+    /// class-typed fields, transitively) has a `BaseClause` key that is not
+    /// complete (WP-5058): its bases were selected by a substitution the
+    /// key did not prove, so a read of the class's layout or bases can
+    /// change with it. A variable initialization's drain consults it beside
+    /// the subobject walk; a key reading the class delegates instead.
+    fn base_clause_charged_in_closure(&self, c: DeclId) -> bool {
+        let ast = &self.ast;
+        let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+        let mut work = vec![ast.first(c)];
+        while let Some(cur) = work.pop() {
+            if !seen.insert(cur) {
+                continue;
+            }
+            if seen.len() > 256 {
+                return true;
+            }
+            if let Some((template, args)) = self.base_clause_key_identity(cur)
+                && let Some(k) =
+                    ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)
+                && ast.written_refs.subst_key(k).unaccounted() != Some(0)
+            {
+                return true;
+            }
+            let Some(def) = ast.definition(cur) else { continue };
+            for b in ast.decls.bases(def, &ast.lists) {
+                if let Some(r) = self.subobject_class(b.ty) {
+                    work.push(r);
+                }
+            }
+            for m in ast.members(def) {
+                if self.kind_of(m) == DeclKind::Field
+                    && let Some(r) = ast.decls.get(m).ty().and_then(|t| self.subobject_class(t))
+                {
+                    work.push(r);
+                }
+            }
+        }
+        false
     }
 
     /// Opens a variable initialization read scope (WP-5058): from here to
@@ -5021,7 +5099,7 @@ impl Sema<'_, '_> {
         let mark = self.key_scopes.class_reads.borrow().len();
         let depth = self.key_scopes.class_read_depth.get();
         self.key_scopes.class_read_depth.set(depth + 1);
-        self.key_scopes.var_read_scopes += 1;
+        self.key_scopes.var_read_scopes.push(std::cell::Cell::new(false));
         Some(VarInitReads { mark })
     }
 
@@ -5053,9 +5131,13 @@ impl Sema<'_, '_> {
         let Some(r) = r else { return };
         let depth = self.key_scopes.class_read_depth.get();
         self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
-        self.key_scopes.var_read_scopes = self.key_scopes.var_read_scopes.saturating_sub(1);
+        let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
+        if charged {
+            // The enclosing initialization reads this variable's value.
+            self.charge_var_init_reads();
+        }
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
-        if self.drain_class_reads(&mut reads, false) {
+        if self.drain_class_reads(&mut reads, false) || charged {
             let _ = self.insert_extent_miss(self.ast.first(var));
             if matches!(self.extent_holder(), ExtentHolder::Key(_)) {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
@@ -5066,19 +5148,50 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Suspends the gates for the evaluation of trait `t` when it is a
-    /// structural or qualifier trait ([`is_pure_type_trait`]), which reads
-    /// no class definition, inside a variable's initialization read scope
-    /// (WP-5058): a key over the trait itself is proved outright, so the
-    /// variable records nothing either. Every other trait keeps the gates:
-    /// a T3 trait (`__is_pointer_interconvertible_base_of`, ...) reads its
-    /// operands' bases or layout and is accounted by the variable's read
-    /// set. Returns the depth to hand back to [`Self::resume_class_reads`].
-    pub(crate) fn suspend_class_reads_for_trait(&self, t: TypeTrait) -> Option<u32> {
-        if self.key_scopes.var_read_scopes == 0 || !is_pure_type_trait(t) {
+    /// Accounts the evaluation of builtin trait `t` on `operands` inside a
+    /// variable's initialization read scope (WP-5058), by
+    /// [`var_init_trait_read`]: a pure trait suspends the gates (a key
+    /// over it is proved outright, so the variable records nothing
+    /// either); an operand reader notes every operand, so each operand's
+    /// subobject walk decides, and keeps the gates for what the
+    /// evaluation forms; anything else charges the variable. Returns the
+    /// depth to hand back to [`Self::resume_class_reads`].
+    pub(crate) fn var_init_trait_reads(&self, t: TypeTrait, operands: &[QualType]) -> Option<u32> {
+        if self.key_scopes.var_read_scopes.is_empty() {
             return None;
         }
-        Some(self.key_scopes.class_read_depth.replace(0))
+        match var_init_trait_read(t) {
+            VarInitTraitRead::Pure => Some(self.key_scopes.class_read_depth.replace(0)),
+            VarInitTraitRead::Operands => {
+                for &q in operands {
+                    self.note_type_read(q);
+                }
+                None
+            }
+            VarInitTraitRead::Charge => {
+                self.charge_var_init_reads();
+                None
+            }
+        }
+    }
+
+    /// Notes type `q`, the operand of a builtin that reads its layout
+    /// (`sizeof`, `alignof`, `__datasizeof`, `__builtin_offsetof`,
+    /// `typeid`, `__builtin_bit_cast`), for an open variable
+    /// initialization read scope (WP-5058): the class's subobject walk
+    /// decides, as for a trait operand.
+    pub(crate) fn note_var_init_type_read(&self, q: QualType) {
+        if !self.key_scopes.var_read_scopes.is_empty() {
+            self.note_type_read(q);
+        }
+    }
+
+    /// Charges the innermost open variable initialization read scope
+    /// outright (WP-5058): its variable enters `extent_miss` when it ends.
+    fn charge_var_init_reads(&self) {
+        if let Some(innermost) = self.key_scopes.var_read_scopes.last() {
+            innermost.set(true);
+        }
     }
 
     /// Ends a [`Self::suspend_class_reads_for_trait`] suspension.
@@ -13935,6 +14048,37 @@ mod tests {
 
     /// WP-4509: semantic completion without a key, or with an invalid root,
     /// must trigger the independent Satisfaction verification diagnostics.
+
+    /// WP-5058 r3: in a variable's initialization only the pure list reads
+    /// complete; the operand readers are explicit and every other trait
+    /// (`__is_complete_type`, one added later) charges.
+    #[test]
+    fn var_init_trait_read_defaults_to_charge() {
+        use super::{
+            VarInitTraitRead, is_pure_type_trait, trait_reads_extents, var_init_trait_read,
+        };
+        use kiln_ast::expr::TypeTrait as T;
+        for &t in T::all() {
+            let want = if is_pure_type_trait(t) {
+                VarInitTraitRead::Pure
+            } else if trait_reads_extents(t)
+                || matches!(
+                    t,
+                    T::IsPointerInterconvertibleBaseOf
+                        | T::IsLayoutCompatible
+                        | T::IsStructural
+                        | T::StructuredBindingSize
+                )
+            {
+                VarInitTraitRead::Operands
+            } else {
+                VarInitTraitRead::Charge
+            };
+            assert_eq!(var_init_trait_read(t), want, "{t:?}");
+        }
+        assert_eq!(var_init_trait_read(T::IsClass), VarInitTraitRead::Pure);
+        assert_eq!(var_init_trait_read(T::IsCompleteType), VarInitTraitRead::Charge);
+    }
     #[test]
     fn verifies_missing_satisfaction_keys_and_atomic_roots() {
         use kiln_ast::written_refs::{RootSlot, SubstAccountCommit, SubstDelegation, SubstOutcome};

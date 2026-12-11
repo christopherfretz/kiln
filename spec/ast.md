@@ -13446,10 +13446,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   where it is written (a variable template's or a class template's static data member's pattern
   included, whose non-dependent parts are resolved there once for every specialization) and where it
   is instantiated, and the trait gates below note the classes it reads, through overload resolution
-  and conversions as well as through its operands (a trait evaluated inside it adds its reads, a T3 trait's
-  reads of its operands' bases and layout included; a structural or qualifier trait, such as
-  `__is_class`, is proved outright, reads no class definition and suspends the gates). When
-  the subobject walk of a read class misses, the variable enters `extent_miss` (a key holding the
+  and conversions as well as through its operands. A builtin trait evaluated inside it is accounted
+  by construction: a structural or qualifier trait on the pure list (`is_pure_type_trait`, such as
+  `__is_class`) reads no class definition and suspends the gates; every other trait on an explicit
+  operand list (T1, T2, `__is_pointer_interconvertible_base_of`, `__is_layout_compatible`,
+  `__builtin_is_structural`, `__builtin_structured_binding_size`) notes all its operands and keeps the
+  gates for what it forms; any other trait (`__is_complete_type`, and a trait added later until it is
+  classified) charges the variable outright. `sizeof`, `alignof`, `__datasizeof`,
+  `__builtin_offsetof`, `typeid` and `__builtin_bit_cast` note their type operands the same way. A
+  noted class misses when its subobject walk misses or when a class of its subobject closure has a
+  `BaseClause` key that is not complete (a base picked by an unproved substitution, `struct L :
+  H<long>` for `H : Pick<noexcept(W<T>()), Meta, Other>::type`). When a read class misses, or the
+  scope was charged, the variable enters `extent_miss` (a key holding the
   initialization, its `VarInit` key, is charged too; an extent is not, since every read of the value
   consults the bit), and its initializer is not proved, whatever its type, for the variable and for
   every specialization instantiated from it: a constructor chosen by a base query of a missed class

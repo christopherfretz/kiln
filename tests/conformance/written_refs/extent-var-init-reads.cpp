@@ -15,9 +15,11 @@
 // and `__is_layout_compatible`, in a variable template and in a
 // namespace-scope variable, included), a namespace-scope variable, a
 // static data member of a non-template class and a variable template
-// reading one of those charge; the same shapes over a clean class, a
-// sibling variable, a pointer's size and a structural trait that reads no
-// class definition (`__is_class(D6)`) stay complete. Known gaps
+// reading one of those charge. Every trait but a structural or qualifier
+// one notes its operands, as `sizeof` does, so a base picked by a charged
+// `BaseClause` key (`LB`) charges too. The same shapes over a clean class,
+// a sibling variable, a pointer's size and a structural trait that reads
+// no class definition (`__is_class(D6)`) stay complete. Known gaps
 // (`unaccounted=0` while the value flips): the
 // non-dependent parts of other template definition parts (a function
 // template's body, a default argument, a default member initializer, an
@@ -51,6 +53,14 @@ template <class T> struct TrFC { using type = typename Pick<__is_same(T, long), 
 struct F6 { TrF<long>::type a; };
 struct F6C { TrFC<long>::type a; };
 struct FI { int a; };
+// A base picked in a base clause (`HB<long>`'s `BaseClause` key charges)
+// and by a pure base clause (`HBC`).
+struct OB { int b; };
+template <class T> struct HB : Pick<noexcept(W<T>()), Meta, OB>::type {};
+template <class T> struct HBC : Pick<__is_same(T, long), Meta, OB>::type {};
+struct LB : HB<long> {};
+struct LBC : HBC<long> {};
+struct FE {};
 
 // 1. Charged (`unaccounted=1`).
 template <class T> constexpr T v1 = X(S{}).v;
@@ -93,6 +103,15 @@ using a12 = A12<int>;
 template <class T> constexpr bool v13 = __is_layout_compatible(F6, FI);
 template <class T> using A13 = IC<bool, v13<T>>;
 using a13 = A13<int>;
+template <class T> constexpr T v18 = __is_layout_compatible(LB, FE) ? 1 : 2;
+template <class T> using A18 = IC<T, v18<T>>;
+using a18 = A18<int>;
+constexpr int n19 = __is_layout_compatible(LB, FE) ? 1 : 2;
+template <class T> using A19 = IC<int, n19 + 0 * sizeof(T)>;
+using a19 = A19<int>;
+template <class T> constexpr T v20 = sizeof(LB) == 1 ? 1 : 2;
+template <class T> using A20 = IC<T, v20<T>>;
+using a20 = A20<int>;
 
 // 2. Complete (`unaccounted=0`): the same shapes over the clean `D6C`, a
 //    sibling variable that reads no missed class, and a pointer's size (a
@@ -130,6 +149,15 @@ using ca12 = CA12<int>;
 template <class T> constexpr bool cv13 = __is_layout_compatible(F6C, FI);
 template <class T> using CA13 = IC<bool, cv13<T>>;
 using ca13 = CA13<int>;
+template <class T> constexpr T cv18 = __is_layout_compatible(LBC, FE) ? 1 : 2;
+template <class T> using CA18 = IC<T, cv18<T>>;
+using ca18 = CA18<int>;
+constexpr int cn19 = __is_layout_compatible(LBC, FE) ? 1 : 2;
+template <class T> using CA19 = IC<int, cn19 + 0 * sizeof(T)>;
+using ca19 = CA19<int>;
+template <class T> constexpr T cv20 = sizeof(LBC) == 1 ? 1 : 2;
+template <class T> using CA20 = IC<T, cv20<T>>;
+using ca20 = CA20<int>;
 
 // 3. Known gaps (`unaccounted=0` while the value flips).
 template <class T> constexpr int f11() { return X(S{}).v; }

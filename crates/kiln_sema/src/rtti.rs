@@ -89,6 +89,12 @@ impl Sema<'_, '_> {
             Ok(e) => Ok(self.resolve_single_overload_candidate(e)),
             Err(t) => Err(t),
         };
+        // A polymorphic operand's dynamic type is a variable
+        // initialization's read (WP-5058).
+        self.note_var_init_type_read(match operand {
+            Ok(e) => self.ast.exprs.get(e).ty(),
+            Err(t) => t,
+        });
         let kids: Vec<ExprId> = operand.ok().into_iter().collect();
         let Some((std, info)) = self.std_type_info() else {
             self.error(DiagId::sema_need_header_before_typeid, loc);
