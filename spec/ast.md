@@ -13484,7 +13484,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
   template specialization as for a class specialization (an Alias key records an attempt edge to each
-  attempt key instead, WP-4649). In a constant evaluation
+  attempt key instead, WP-4649). **A charged child placed under its parent.** A recording key that
+  closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
+  delegation to every attempt key homed in it and placed at its `Subst` place (§18.14.12) whose
+  account is not zero, unless a delegation it already records reaches that key. A consumer following
+  the parent's delegations thus reaches every charge placed under it, on the parent's success and
+  failure alike: before this rule an Alias key whose substitution selected an accepted partial
+  specialization with a miss (`template <class T> using A = IC<int, H<T>::value>;`) committed with
+  account zero and no edge to the `PartialMatch` key, since an Alias key has no row-based value
+  accounting and only a failed attempt records an attempt edge. A child that is not read for the
+  parent's value (a discarded operand, an unselected branch, a `sizeof`) is still delegated to:
+  over-reporting is allowed. A successful deduction commits no key; its attempts are placed at the
+  call's row instead. In a constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
   **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits
@@ -13655,7 +13666,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   caller before the default's rows are rekeyed (WP-4636).
   Accepted-side evidence through a substituted function return type, an
   alias-template key or a typedef that depends on a partial's value is
-  covered separately by WP-4649.
+  covered separately by WP-4649; an alias-template key reaches an accepted
+  partial selected during its substitution through the delegation above.
   These rules are the coverage of dependence that a definition-time
   binding hides: would-be-dependent spellings in constraint regions
   (WP-4529), reads of value-dependent variables through resolved
@@ -14260,7 +14272,9 @@ when lookup reached an unusable declaration and `naming=` when available.
 A failed key prints
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
-and `delegation=<header>` for a linked edge to or from a committed attempt.
+and `delegation=<header>` for a linked edge to or from a committed attempt,
+or to a key whose account is not zero (a charge a consumer reaches only
+through that edge).
 A deduction header uses the function template's semantic signature,
 template head and constraints, followed by the key arguments and
 `#<step>[<index>]/e<count>`.

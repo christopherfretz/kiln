@@ -15805,3 +15805,123 @@ static_assert(s::value);
         }
     }
 }
+
+/// The `alias:` and `partial:` key lines of a written-refs dump (their
+/// accounts and their printed delegations), source positions removed.
+fn subst_child_lines(dump: &str) -> Vec<String> {
+    let mut out: Vec<String> = dump
+        .lines()
+        .filter(|l| l.starts_with("keys  key=alias:") || l.starts_with("keys  key=partial:"))
+        .filter(|l| l.contains(" rows=") || l.contains(" delegation="))
+        .map(|l| {
+            let mut s = String::new();
+            let mut rest = l;
+            while let Some(at) = rest.find('@') {
+                s.push_str(&rest[..at]);
+                // `@<line>:<col>`, or `@<file>:<line>:<col>` for another file.
+                rest = &rest[at + 1..];
+                rest = &rest[rest.find('<').unwrap_or(rest.len())..];
+            }
+            s.push_str(rest);
+            s
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// spec/ast.md §18.14.11: an alias template that selects an accepted
+/// partial specialization whose own account is not zero delegates to that
+/// `PartialMatch` key, whether the selection happens in the consumer or was
+/// already made in a PCH prefix or a module interface (a warm selection the
+/// alias links): a consumer reaches the charge through the same delegation
+/// as one file, and the clean twin stays complete.
+#[test]
+fn subst_child_charges_carry_through_pch_and_bmi() {
+    let dir = scratch("subst-child-charges-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T> struct SV { static constexpr int value = __is_same(typename TrB<T>::type, Meta) ? 1 : 2; };
+template <class T, class = void> struct HA { static constexpr int value = 2; };
+template <class T> struct HA<T, typename EI<SV<T>::value == 2, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T, class = void> struct HW { static constexpr int value = 2; };
+template <class T> struct HW<T, typename EI<SV<T>::value == 2, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T, class = void> struct HAC { static constexpr int value = 2; };
+template <class T> struct HAC<T, typename EI<__is_same(typename TrC<T>::type, Meta), void>::type> {
+  static constexpr int value = 1;
+};
+static_assert(HW<long>::value == 1);
+";
+    let consumer = "\
+template <class T> using AA = IC<int, HA<T>::value>;
+template <class T> using AW = IC<int, HW<T>::value>;
+template <class T> using AAC = IC<int, HAC<T>::value>;
+static_assert(AA<long>::value == 1 && AW<long>::value == 1 && AAC<long>::value == 1);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = subst_child_lines(&run(&[&dump[..], &["one.cpp"]].concat()));
+    for want in [
+        "keys  key=alias:AA<long> delegation=partial:HA<long, void>",
+        "keys  key=alias:AW<long> delegation=partial:HW<long, void>",
+        "keys  key=alias:AAC<long> rows=1 unaccounted=0",
+        "keys  key=partial:HA<long, void> rows=3 unaccounted=1",
+        "keys  key=partial:HW<long, void> rows=3 unaccounted=1",
+    ] {
+        assert!(one.iter().any(|l| l == want), "{want}: {one:#?}");
+    }
+    assert!(
+        !one.iter().any(|l| l.starts_with("keys  key=alias:AAC<long> delegation=")),
+        "{one:#?}"
+    );
+    let consumer_lines = |v: Vec<String>| -> Vec<String> {
+        v.into_iter().filter(|l| l.starts_with("keys  key=alias:A")).collect()
+    };
+    let want = consumer_lines(one);
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch = subst_child_lines(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(consumer_lines(pch), want, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        subst_child_lines(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(consumer_lines(via_image), want, "module consumer (image)");
+    let via_replay =
+        subst_child_lines(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(consumer_lines(via_replay), want, "module consumer (replay)");
+}
