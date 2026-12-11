@@ -19,8 +19,7 @@ use crate::conv;
 use crate::declspec::{Chunk, DeclSpec, Declarator};
 use crate::init::{Designator, InitItem, InitList, InitValue, Initializer};
 use crate::overload::{
-    Candidate, CandidateFailure, CandidateKind, IcsOptions, OverloadCandidateSet, OvlOutcome,
-    SetKind,
+    CandidateFailure, CandidateKind, IcsOptions, OverloadCandidateSet, OvlOutcome, SetKind,
 };
 use crate::templ::args::{LevelMode, MultiLevelArgs};
 use crate::templ::deduce::{DeducedArgs, Tdk};
@@ -2496,7 +2495,7 @@ impl Sema<'_, '_> {
         template: Option<DeclId>,
     ) {
         self.ovl.stats.candidates += 1;
-        let mut c = Candidate::new(pattern, g, CandidateKind::Function);
+        let mut c = self.new_candidate(pattern, g, CandidateKind::Function);
         let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
         c.ics = start..start;
         c.template = template;

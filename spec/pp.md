@@ -913,6 +913,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     pub fn macros(&self) -> &MacroTable;
     pub fn attr_macros(&self) -> (u32, &[AttrMacro]); // WP-234, see below
     pub fn record(&self) -> Option<&PpRecord>;        // WP-2110, see below
+    pub fn take_record(&mut self) -> Option<Box<PpRecord>>; // WP-4966, see below
     pub fn callbacks(&mut self) -> &mut dyn PpCallbacks;
     pub fn source_manager(&self) -> &'a SourceManager;
     pub fn interner(&self) -> &'a Interner;
@@ -1060,7 +1061,10 @@ exists, and `#pragma pop_macro` and a restored prefix fire nothing.
 `PpOptions::pp_record_scope: PpRecordScope` (`Full` default, or
 `Structure`, WP-3729), read by `Preprocessor::new`.
 `Preprocessor::record()` is then `Some(&PpRecord)` (whose `scope()`
-reports which scope it holds); otherwise `None`. Recording off costs one
+reports which scope it holds); otherwise `None`.
+`Preprocessor::take_record()` moves the record out (WP-4966), for a
+client that keeps it after the preprocessor is gone: recording stops, and
+`record()` and `take_record()` are `None` from then on. Recording off costs one
 branch per site and changes nothing; on (in either scope) or off, the
 tokens, the diagnostics, the `-E` output and every `Loc` are the same
 (recording makes no source-manager entry and no buffer). The driver sets
@@ -1098,11 +1102,14 @@ things happened:
   `Provenance::EMPTY`.
 - **Parameter uses** (`param_uses(d, p)`): each body token naming
   parameter `p`, as `Use { tok, kind, in_va_opt }` with kind `Plain`,
-  `Stringized` (operand of `#`, or inside `#__VA_OPT__(...)`) or
-  `PasteOperand` (next to a `##` paste operator). The classifier is
-  `expand.rs`'s, by the same rules as substitution (a parameter directly
-  inside `__VA_OPT__( )` is `Plain`; the `##` before a `__VA_OPT__` pastes
-  its first result token).
+  `Stringized` (operand of `#` — even if also adjacent to `##` — or a
+  non-paste parameter inside `#__VA_OPT__(...)`) or `PasteOperand` (next
+  to a `##` or `%:%:` paste operator, including inside `#__VA_OPT__(...)`,
+  WP-5003). The classifier is `expand.rs`'s, by the same rules as
+  substitution (a parameter directly inside `__VA_OPT__( )` is `Plain`;
+  a non-paste parameter inside `#__VA_OPT__( )` is `Stringized`,
+  substituted pre-expanded before stringizing; the `##` before a
+  `__VA_OPT__` pastes its first result token).
 - **Expansions** (`exps()`, `exp(e)`): one per expansion, the empty ones
   and the builtin ones included. Per expansion: `def`; `name`, the name
   token's location; `end`, the location of the `)` (the name, for an
@@ -1808,6 +1815,26 @@ replacement-list token every fate carries the expansion of its
 definition it belongs to; the others carry `None`.
 `fates_of_made(sm, made)` gives the fates of a token made at `made` (a
 location `made()` answers for, at its base) the same way.
+`fates_of_copy(sm, copy)` (WP-5024) gives the fates of one copy of a
+written token in an expansion's result (a macro location `origin`
+answers `Arg` or `Body` for, such as a carried `Forwarded`'s `first`),
+walked from that copy in the stream the expansion's result is read in:
+the written token's fates for that copy alone. Empty for another
+location and on a `Structure` record.
+`delivered_before(sm, at) -> Option<DeliveredBefore>` (WP-5025, KM-3)
+says what the client received just before the token it received at
+`at`, from the delivery log, never from the file: `Run` when `at` is not
+the first token of its delivered run (one buffer range or expansion
+entry, only white space between its tokens, a line end included), so
+the token before it is the one written before it there; `Token(l)` at a
+run's start, `l` the last token of the run delivered just before it
+(`run_prev`), which can be a body token before a parameter use, the
+previous argument's last token past an empty argument (which delivers
+none), a token of another expansion, or the file token before an
+invocation, a directive line between the two being no token; and
+`Start` for the unit's first delivered token. `None` when `at` was not
+delivered (an invocation's name, a parameter, a directive's token) or
+the record is not `Full`. O(log runs) per query, from the index below.
 
 The walk follows a token through the streams preprocessing reads: the
 top level (what the client receives), a directive's line, and the
@@ -1822,8 +1849,10 @@ argument, where each plain use of the parameter copies it and the copy
 is followed in the invocation's stream (no plain use: `Dropped`). A
 collected argument token is followed through each use of its parameter
 in the result, in replacement-list order: `#x` gives `Stringized`, an
-operand of `##` gives the copy, followed, and the plain uses give the
-pre-expansion walk once (a token consumed in the pre-expansion,
+operand of `##` (`PasteOperand`, including inside `#__VA_OPT__( )`,
+WP-5003) gives the unexpanded copy, followed, and the plain uses
+(including non-paste `Stringized` uses inside `#__VA_OPT__( )`) give
+the pre-expansion walk once (a token consumed in the pre-expansion,
 `Invoked`, is reported once however many uses copy the result). A copy
 is found by its parameter token's location and its spelling in the
 source manager's argument entries; nothing is stored per token.
@@ -1858,9 +1887,15 @@ Invariants (checked by `check_fates` and the tests below):
   entered, uses in replacement-list order). Recording changes no token,
   diagnostic or `Loc`; the logs and the index count in `bytes()`.
 
+A `_Pragma` operand substituted from a parameter (`#define PR(x)
+_Pragma(x)`) is found through its argument entry, so its written token is
+`Directive { the _Pragma }` (WP-5024; it was `Unrecorded`). The literal
+that `#x` makes for `_Pragma(#x)` is not yet found that way:
+`fates_of_made` gives `Unrecorded` for it.
+
 No fates: a location that is no written token's start, text in a
 skipped group, a definition's operators and parameters, a macro
-location (use `fates_of_made`), a `Structure` record. `Unrecorded`
+location (use `fates_of_made` or `fates_of_copy`), a `Structure` record. `Unrecorded`
 covers a `REGROUPED` invocation's arguments, a definition of source
 `Restored` (restored or imported), the record's gaps `RESTORED`,
 `LOC_SPACE_EXHAUSTED` and `TRUNCATED` (appended to every list), a copy
@@ -1877,13 +1912,26 @@ and each argument-ending `,` of every function-like invocation, whether
 each expansion that tested `__VA_OPT__` took it, and each directive's
 `#` and end of line. The rest comes from the tables above and the
 source manager's argument entries, in an index built on the first query
-and rebuilt when the record has grown. Not carried by a PCH snapshot
-(the field is `#[snap(skip)]`, `FORMAT_VERSION` 294 for the schema): a
-prefix restored without a record is `RESTORED`, so every list ends with
-`Unrecorded`; a record carried with the snapshot keeps its tables but
-not the prefix's logs, so a walk through the prefix's delivered tokens,
-punctuation or `__VA_OPT__` ends in `Unrecorded` (the prefix's tokens are
-not received in the consuming run).
+and rebuilt when the record has grown (it keeps, per delivered run, the
+previous run's last token in delivery order: `run_prev`, one location
+per run). Carried by a PCH snapshot with
+the record (WP-5043, `FORMAT_VERSION` 306; the index is not carried, the
+first query builds it): a record carried with the snapshot answers
+through the prefix exactly as the compile with the header as `-include`
+(the restore keeps every `Loc`, `FileId`, `Symbol` and row index, so the
+logs need no remapping), and is complete. The restore checks the logs
+against the restored source manager: every `ExpIx` in range; every
+carried location (each `(` and `,`, both ends of each directive line and
+of each run, the end of the last delivered token) allocated in it; a
+directive line's `#` a file location at or before its end, both in one
+buffer range (the range the directive was lexed in, a virtual prefix's,
+an overlay's or an included file's alike; `#line` changes presumed
+positions, not locations; the recording logs no other line); and a
+run's ends in one buffer range or expansion entry, in order. A damaged
+log refuses the snapshot, which replays the header. A prefix restored
+without a record is `RESTORED` (cause `not-carried`, "Coverage"), so
+every list ends with `Unrecorded`. The logs add about 21% to a recording
+PCH's record (spec/pch.md version 306).
 Cost on the all-headers unit (every libc++ header, `-std=c++26
 -stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
 19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to
@@ -1904,6 +1952,118 @@ counts those with a written place; `written` counts the places checked:
 those places, every argument token and every copied replacement-list
 token of a file-source definition that was expanded), with a
 `fates-mismatch <at> <loc>` line per mismatch (`PpRecord::dump_fates`).
+
+**Carried fates (WP-5024, KM-4).** `carried(sm, def, tok) -> impl
+ExactSizeIterator<Item = (ExpIx, Carried)>` answers, for a position `tok`
+of a definition's replacement list (its body index, as in `body_tokens`),
+what became, in each expansion of `def`, of the first token the position
+put into the expansion's result: what a token inserted in front of it
+would precede. `carried_positions(def)` lists the positions: every
+parameter use (`param_uses`: plain, the `x` of `#x`, a paste operand, inside
+`__VA_OPT__`) and every plain token that is the first operand of a `##`
+chain (`a` of `a ## b ## c`; `b` and `c` only as parameters; the `,` of
+`, ## __VA_ARGS__`). An object-like macro has only chain positions. For
+another `tok`, a definition never expanded, or a `Structure` record the
+iterator is empty; otherwise it has exactly one entry per expansion of
+`def` (`exps_of`), in expansion order. A parameter used twice, or used
+both pasted and plain, is two positions. `carried_at(sm, def, tok, exp)
+-> Option<Carried>` is that iterator's entry for `exp` alone, found in
+O(log n) in the expansions of `def` (`None` exactly when the iterator
+has no entry for `exp`). `Carried` is:
+- `Delivered { first, count }`: the client received the position's
+  first token at `first` (after rescan), and `count` tokens in all whose
+  spelling passes through the position's argument copies, including those
+  a rescan invocation substituted from them (`RAW(p ID(2),)` with `x ## y`
+  delivers `p` and `2`: count 2). A chain operand's count is 1.
+- `Empty`: the position put nothing in: an empty argument, one that
+  pre-expands to nothing for a plain use, an omitted variadic argument, a
+  parameter in a taken `__VA_OPT__` whose argument is empty.
+- `Dropped { exp }`: the tokens vanish: an untaken `__VA_OPT__` (`exp` is
+  the expansion), the GNU comma removed with an omitted `__VA_ARGS__`, or
+  tokens forwarded as an argument of `exp` whose parameter no use
+  substitutes (for a pre-expanded argument: no plain use).
+- `Stringized { made }` / `Pasted { made }`: the made string literal of
+  `#x` (also for an empty argument), or the token a `##` (or `#__VA_OPT__`)
+  made from it.
+- `Forwarded { exp, arg, first }`: collected as argument `arg` of the
+  invocation `exp` on rescan, or left in argument `arg` of the invocation
+  `exp` whose argument pre-expansion ran this expansion. The uses of that
+  parameter in `exp`'s definition answer for the argument
+  (`carried_at(sm, def(exp), use, exp)`), one level at a time: for its
+  first token, which need not be the position's (`F(x)` defined as
+  `G(1 + x)`: `G`'s answer is for the `1`). `first: Option<Loc>` is the
+  copy of the position's first token in that argument (the `x`'s copy, not
+  the `1`); `fates_of_copy(sm, first)` gives that copy's fates, exact for
+  an insertion in front of the position wherever its tokens sit in the
+  argument. `None` has exactly one meaning: the position contributes no
+  token to the argument. It never means "not recorded" (that is
+  `Unrecorded`); a position that put no token into the expansion's result
+  answers `Empty`, so the present derivation always gives `Some`.
+- `Invoked { exp }`: the first token names, or is the `(`, `,` or `)`
+  of, the invocation `exp` (a parameter naming a function-like macro, or
+  rescan turning the position's own tokens into one: `RAW(ID(2),)`), or
+  is a builtin's operand; no `first` or `count`, the received tokens come
+  from `exp`.
+- `Directive { exp }`: consumed by a directive (`#if F(1)`, `_Pragma`'s
+  string operand; `exp` as in the fate `Directive`).
+- `Unrecorded`: data is missing: the record is `LOC_SPACE_EXHAUSTED` or
+  `TRUNCATED`, the expansion or a forwarding invocation is `REGROUPED`,
+  `__VA_OPT__` was tested without a recorded outcome, or the first token
+  is a PCH prefix's (below).
+
+Derived, with nothing stored per expansion: a parameter use's first token
+is the lowest of the source manager's argument entries whose expansion
+point is the parameter's token in the expansion's body entry (raw and
+pre-expanded copies have distinct points), a chain operand's its instance
+in the body entry; one step of the fates walk (`ctx_of`) from it decides
+the answer. While recording, each delivered run also counts its tokens
+(+4 bytes per run), which gives `count` (`<bits/stdc++.h>`, C++26,
+release: `bytes()` 17,307,255 to 17,569,399, +1.5%; time and peak RSS
+within noise, with the record on and off); the fates index gains the
+argument entries by spelling location (12 bytes per entry), built on the
+first query.
+
+`check_fates` checks carried fates (`FateCheck::carried`, a
+`CarriedCheck`) on every position of every expanded definition: C1, one
+entry per expansion in order; C2, from the received tokens alone, a
+received token that is a position's first token is exactly that entry's
+`Delivered { first }`, and no other answer has one; C3, `count` is the
+number of received tokens whose spelling chain passes through the
+position's argument entries; every `Forwarded`'s `first` is the
+position's first token (the lowest argument entry's copy, or the chain
+operand's instance; `None` exactly when the position has no copy, so a
+`None` beside a copy the argument received is a mismatch) and lies in
+argument `arg` of `exp` (one of its collected tokens, or the expansion
+ran in that argument's pre-expansion); and every `Forwarded` chain is
+re-queried, looking up the answers already computed (linear in the
+answers), until each answer is not `Forwarded`: an invocation or argument out of
+range, a parameter with no use, or a re-query without an entry for the
+invocation counts as `forward_dangling`, a revisit as `forward_cycles`.
+`entries` and `unrecorded` count the answers.
+
+PCH: the fate logs are carried with the record (WP-5043, "Fates"), so
+an expansion in the prefix answers as in the compile with the header as
+`-include`, its delivered first tokens included, and the carried `Full`
+record is complete. `check_fates` counts a delivery in one of the
+prefix's runs (the runs carried, counted at the restore) as received:
+those tokens were received when the PCH was built, not in this run. A
+delivery whose `spelled_in` is not a written place (`File`, `Arg`,
+`Body`; e.g. a virtual prefix's text, which a restored source manager
+cannot verify) is not checked, as such a received token is not. BMI:
+header units are replayed as source, so their expansions answer as the
+main file's; a named module's purview is not preprocessed by an importer
+(spec/modules.md §11.11).
+
+Dump: `-fkiln-dump-pp-record=fates` adds, after the `fate` lines, `carried
+<def-key> t<tok> exp <exp-key> <carried>` for every position of every
+file-source definition that was expanded, where `<carried>` is
+`delivered <loc> <count>`, `empty`, `dropped <exp-key>`, `stringized
+<loc>`, `pasted <loc>`, `forwarded <exp-key> a<i> <first>` (`<first>` a
+`<loc>`, or `-` for `None`), `invoked <exp-key>`,
+`directive <exp-key>` or `unrecorded`; and after `fates-check`, `carried-check
+entries <n> unrecorded <n> mismatches <n> forward-dangling <n>
+forward-cycles <n>` with a `carried-mismatch <def-key> t<tok> exp <exp-key>`
+line per mismatch.
 
 **Keys and stability.** The record stores translation-unit-local `Loc`s
 and indices; it does not compute keys. These are stable: the same input
@@ -2006,9 +2166,22 @@ directive with its outcome, every inclusion directive met inside a
 skipped conditional group, and the include context of every location.
 Gaps are never silent:
 `gaps()` (`is_complete()`) has `RESTORED` when a PCH snapshot without
-a record (stage 4) or a preprocessor-state record was installed, or a
+a record (stage 4) or a preprocessor-state record was installed, a
+`Full` consumer restored a `Structure` record, or a
 definition was met that the record did not see made (registered when
-first met, source `Restored`), `IMPORTED` when a module's unit was built
+first met, source `Restored`); a `Full` record carried with a PCH
+snapshot is complete (its fate logs are carried, WP-5043).
+`PpRecord::restored_why()` (a `RestoredWhy`, WP-5043) names each cause,
+empty exactly when `RESTORED` is not set: `NOT_CARRIED` (`not-carried`:
+a snapshot restored without its record, the prefix's rows absent),
+`STRUCTURE_PREFIX` (`structure-prefix`: a `Full` consumer of a
+`Structure` PCH, the prefix's macro tables absent), `STATE_RECORD`
+(`state-record`: `install_state`, its macros without rows) and
+`UNSEEN_DEFINITION` (`unseen-definition`: a definition met unseen); the
+dump's last line names them, `record incomplete: restored (<name>,
+...)`, in that order. The causes are carried with the record and checked
+on restore (a cause without `RESTORED`, or `RESTORED` without one,
+refuses the snapshot). `IMPORTED` when a module's unit was built
 from its declaration image, or a header unit's macros were met that the
 record did not see made (stage 4),
 `SHADOW_INCOMPLETE` (shadow preprocessing could not follow part of the
@@ -2017,7 +2190,7 @@ run; "Shadow preprocessing"), and
 inclusion could not get its own locations (two inclusions may then share
 `Loc`s, and `inclusion_of` cannot tell them apart). Under `RESTORED` the
 conditionals, inclusions, skipped inclusions and `#pragma once` of the restored prefix are
-absent too, and a skip (`SkippedGuard`, `SkippedOnce`) may come from a
+absent too (unless the record was carried: `RecordCarry::Restored`), and a skip (`SkippedGuard`, `SkippedOnce`) may come from a
 guard or once mark of the prefix; so are the prefix's condition
 reads, queries and stack events, and a `Pop` of a name pushed in the
 prefix has no `push_of`.
@@ -2055,13 +2228,18 @@ place of the PCH, table for table and index for index (definitions and
 their parameters, expansions, arguments, entries, `#undef`s,
 conditionals, inclusions, skipped inclusions, instances, once marks, made rows, reads,
 queries, stack events, nesting): the producer reads the same
-predefines and `-include`s in the same order. What differs is the
+predefines and `-include`s in the same order, and the prefix's fate logs
+are carried too (WP-5043, undoing WP-5024's contract change, which had
+made such a carried `Full` record `RESTORED` because they were not): the
+record is complete and its dump ends `record complete`, as the
+`-include` compile's does. A carried `Structure` record (fates are
+`Full` only) is complete too. What differs is the
 `Loc` values (the producer laid the prefix out after an empty main
 file, the consumer's own run after its main file), so the equality is
 the dump's, whose keys are `file:offset`. Recording is not part of a
 PCH's identity (spec/pch.md): a recording consumer of a snapshot built
 without the record restores it all the same, its record is `RESTORED`
-(the prefix's rows absent), and `-v` notes `snapshot restored without
+(cause `not-carried`: the prefix's rows absent), and `-v` notes `snapshot restored without
 its preprocessing record`; a consumer that does not record skips the
 record's bytes. Shadow preprocessing's tables are not carried
 (`FORMAT_VERSION` 217 for the skipped field): a consumer with it on
@@ -2359,8 +2537,333 @@ goldens under `tests/conformance/cpp.replace/record`, `cpp.cond/record`,
 `cpp.embed/record`; fates (WP-4967): `crates/kiln_pp/tests/pp_record_fates.rs`
 (F1 on a mixed unit, per construct and on `<bits/stdc++.h>`, F2 to F6,
 `Unrecorded` on a regrouped invocation and a restored state, structure
-scope) and the goldens under `tests/conformance/cpp.replace/fates` (one
-per KM-1 case).
+scope, and `qualifiers_in_paste_and_forwarding_macros` for WP-5022) and
+the goldens under `tests/conformance/cpp.replace/fates` (one per KM-1
+case). Carried through a PCH (WP-5043): `crates/kiln_pp/tests/pp_record.rs`
+(`carry` compares the restored record byte for byte with the producer's
+and every fate and F1 answer; `damaged_record_refused` takes a damaged
+fate log; each `RestoredWhy` cause), `crates/kiln_pp/src/record/fates.rs`
+(`damaged_fate_logs_refuse_the_record`),
+`crates/kiln_driver/src/pch_record_carry_tests.rs` (every KM-1, KM-2,
+KM-4 and KM-5 query keyed by `file:offset`, equal between `-include h.h`
+and `-include-pch h.pch`: nested expansions, argument copies, `#`, `##`,
+`__VA_OPT__`, the GNU comma, `#undef` and redefinition, `push_macro` and
+`pop_macro`, the prefix's last run) and
+`crates/kiln_driver/tests/pp_record_carry.rs`
+(`purview_rows_are_the_interface_compiles`).
+
+#### Written ranges (WP-4966)
+
+`PpRecord::written_range(sm, span) -> Result<Written, NoWritten>` gives
+the bytes a token span is written as, and where, in one answer, so that
+a tooling client can edit a name written in file text, in an argument's
+text or in a replacement list. `span` is half-open, from the first
+token's location to the end of the last (the locations the parser
+received). `Written { file, lo, hi, place }` names the bytes `[lo, hi)`
+of `sm.text(file)`; `place` is `Place::File`, `Place::Arg { exp, arg }`
+or `Place::Body { def, toks: (first, last) }`.
+
+- **W1.** `Ok` means that replacing the bytes `[lo, hi)` replaces
+  exactly the span's tokens, at every landing of them, and nothing else,
+  where an invocation the bytes take in whole stands for its result. The
+  place is found in two steps:
+  1. *Where the tokens are written.* While both ends lie in one use of
+     one parameter they move to their immediate spelling
+     (`editable_file_range` rule 4), level by level; the walk ends in file
+     text (both ends file locations: `File`, or `Arg` after a move),
+     in one replacement-list entry (`Body`: the bytes are that part of the
+     `#define`, inside its replacement list, holding no newline other
+     than the one of a line splice), or in no place. So a span that is a
+     whole expansion made of one argument gives the argument's bytes
+     (`ID(foo)` with `#define ID(x) x` gives `foo`), and one that is a
+     whole replacement list gives the list (`M()` with `#define M()
+     a::b::c` gives `a::b::c`).
+  2. Failing that, *the file bytes `editable_file_range` gives* (rules
+     1-3) for the ends at the innermost level of step 1 that has some:
+     the query maps each level's ends by `editable_range`'s rules 1-5
+     (without its volatile-event refusal so step 2's file-byte checks
+     still distinguish `Directive` for `_Pragma` vs `Made` for
+     `__COUNTER__`), the last level first (it moves no further there, as
+     step 1 did not). The bytes take in whole invocations, whose results
+     are their tokens (`2 + ONE + 4` with `#define ONE 1`; `NS::f` with
+     `#define NS a`; the whole expansion of `TWICE(x) x + x`;
+     `{a, USE(__LINE__), b}` whatever `USE` made or dropped, unless it
+     used `__COUNTER__` or ran a `_Pragma`, W2). A whole expansion of
+     one argument gives the argument's bytes here too (`ID(a + ONE)`
+     with `#define ID(x) x` gives `a + ONE`, as `ID(foo)` gives `foo`);
+     where the rules give no bytes at the argument's level, those of an
+     outer level (`ID(z + CAT(x,y))` gives the invocation: no paste
+     result's end maps to its invocation). `File`, or `Arg` (W3).
+  What each landing then is (delivered, stringized, pasted, dropped,
+  invoked) is not this query's answer; the bytes are the only written
+  copy of the span's tokens.
+- **W2.** Refusals, `NoWritten`, where neither step gives bytes, or the
+  bytes found fail a check:
+  - `Made`: no bytes, and the first or the last token of the span is
+    spelled in scratch space (a `#` or `##` result, a builtin's, `_Pragma`
+    text, `#embed` bytes): `Lv` of `CAT(L, v)` (the paste's entry has no
+    file range), `"t"` of `S(t)` with `#define S(x) q #x r`, the `3` of
+    `#define LN __LINE__ + 1`. A token in scratch space between the ends
+    is no refusal when the bytes take in the invocation that made it.
+    Also: the file bytes take in a `__COUNTER__` that was expanded
+    (written in them, or from an invocation or argument written in them,
+    also one expanded in an argument and then dropped, `USE(__COUNTER__)`
+    with `#define USE(x) K(x)` and `#define K(x) 0`; the whole span
+    `__COUNTER__` too): replacing them would change every later value.
+    One in an argument that is never expanded (`DROP(__COUNTER__)` with
+    `#define DROP(x)`) was not used. `_Pragma` and `__COUNTER__` are the
+    volatile events of shadow preprocessing (V1 below).
+  - `Mixed`: no bytes, and no end in scratch space: tokens written in two
+    places (`legacy::T` of `#define M(T) legacy::T::f`; part of an
+    expansion and file text, `b::g` with `#define NS2 a::b`; argument
+    tokens next to body tokens) or a replacement-list range holding text
+    that is none of its tokens (a parameter, a `#` or `##` operation,
+    `__VA_OPT__` markup, a macro invoked on rescan of the range, `a xy b`
+    of `#define R a CAT(x,y) b + 1`).
+  - `NotAFile`: the bytes are not a source file's (the predefines and
+    `<command line>`, a declaration image, a buffer whose text is not the
+    file's, a definition that `spelled_in` gives `Outside` for). A whole
+    expansion of such a definition is its invocation's bytes.
+  - `Directive`: the file bytes meet a directive's bytes or a skipped
+    group's ("Directive bytes" below), or take in a `_Pragma` that ran
+    (written in them, or from an invocation or argument written in
+    them: replacing them would drop the pragma, and a `push_macro` whose
+    `pop_macro` changes later tokens with it; one in an argument that is
+    dropped unexpanded never ran); a replacement-list range holds a
+    newline that is not a splice (a block comment across lines); or a
+    move of rule 4 or the body is an expansion flagged `IN_DIRECTIVE`.
+  - `Regrouped`: a move of rule 4 goes through an expansion flagged
+    `REGROUPED`.
+  - `Unknown`: an empty, inverted or invalid span; a `Structure` record;
+    a record flagged `TRUNCATED` or `LOC_SPACE_EXHAUSTED`; a location of
+    a restored snapshot prefix under `RESTORED` (that is not `Directive`
+    or `Made`: the events of a prefix refuse a span after the restore as
+    they do in the compile without it; a prefix whose `Full` record was
+    carried answers as the compile without the snapshot, WP-5043); a macro entry
+    the record did not see made.
+
+  Order: `Unknown` for the record and span. Then step 1: move by move,
+  `Regrouped` and `Directive` for the move's expansion (final: step 2 is
+  not tried); at an end in a macro entry, `Made` (an `#embed` or made
+  entry) or `Unknown`; for file text `Made` (scratch space), `Mixed` (two
+  file entries), `Directive` (directive bytes, a `_Pragma` that ran),
+  `Made` (a `__COUNTER__` used), `Unknown` (snapshot prefix under
+`RESTORED`), `NotAFile`,
+  `Unknown` (offsets); for a body range `Unknown`, `Regrouped`/`Directive`,
+  `NotAFile`, `Mixed`, then `Directive` for a newline. Any other refusal
+  of step 1 goes on to step 2, whose bytes get the checks of file text,
+  whose refusal is the answer. Without bytes, the refusal of step 1, with
+  `Mixed` read as `Made` when an end is in scratch space.
+- **W3.** `Arg.exp` is the innermost invocation written in that file
+  whose argument holds the bytes. In step 1 it is the last move's
+  (`ID(ID(L::v))` gives the inner `ID`; `#define APPLY F` with
+  `APPLY(L::v)` gives `F`'s expansion); in step 2, the innermost of the
+  moves before the level whose argument, as recorded (`args`), is file
+  text holding the bytes: with `#define F(x) (x)`, the result `(m)` of
+  the inner invocation in `F(F(m) * 4)` gives the outer `F`'s argument
+  bytes `F(m)`, its `m` the inner one's `m`, `(m) * 4` the outer's
+  `F(m) * 4`; with `#define G(x) x`, `m * 4` of `G(G(m) * 4)` gives the
+  outer's `G(m) * 4`.
+  `arg` is that argument's index. An argument written in another macro's
+  replacement list ends in that list: `Body` of that definition.
+  `Body.toks` are the inclusive body token indices of `def` the bytes
+  cover (`#define M() a::b::c` gives `0..4`).
+- **W4.** The place agrees with `spelled_in` of every token of the span:
+  `File(l)`, `Arg(l)` or `Body(def, l)`, with `l` in the bytes; or, for
+  `File` and `Arg`, the token comes from an invocation the bytes take in
+  (stepping out of its expansions, an argument to its immediate spelling
+  and a replacement list to its invocation, reaches the bytes).
+
+**Directive bytes.** The preprocessor records the bytes of each
+directive it reads, as it reads it (not by lexing the text again): from
+the start of the directive's line, just after the last line terminator
+the lexer skipped as white space (LF, CR, CR LF; one in a block comment,
+a literal or a line splice continues the line), so the blanks, comments
+(`/*` newline `*/ #ifdef FOO`), line splices and white-space characters
+(U+00A0 as itself or as a universal character name) before its `#` or
+`%:` are in; through its `Eod` and the line terminator there (the
+terminator ends the directive's line: replacing bytes that hold it
+joins the next line to the directive). A module directive's run to the
+end of its `;`. Every directive the preprocessor recognizes is recorded:
+conditionals, `#include`, `#embed`, `#define`, `#pragma`, `#line`,
+`#error`, `#warning`, null and unknown directives, those met in a
+skipped group, and those in macro arguments; a line passed through as
+text in assembler-with-cpp is not. The bytes of a skipped group, from the
+`#` of the directive that starts skipping to the end of the one that
+ends it, are recorded too: no token of them is output. A span's bytes
+start at its first token and end at the end of its last, so bytes that
+end on the line before a directive or start on the line after it do not
+meet it (nor join, nor remove, a directive line); the span's first token
+in a directive meets it. Where the lexer has read past a directive's
+line when it starts (a token pushed back), its bytes start at its `#`.
+The bytes are carried by a PCH snapshot (a span in the restored prefix
+meeting them is `Directive`; one that does not is `Unknown`). Every
+source file whose text a `File` or `Arg` answer gives was read by this
+record or the restored one: the predefines, the command line and
+declaration images are `NotAFile`, and a prefix whose record was not
+carried (or not whole: `RESTORED`) is `Unknown`.
+
+**Volatile events.** Whenever a `_Pragma` runs or a `__COUNTER__` is
+expanded, the preprocessor collects every file location where it is
+written or taken in: from its token's location, a replacement list steps
+to its invocation's name, an argument both to where it is written and to
+its parameter's use, deduplicating visited macro locations until file
+locations (at most 4096 unique steps; the outermost invocation is always
+kept). A span's file bytes take in the event exactly when they hold one
+of them: the bytes take in an invocation by holding its name. Every such
+file location is recorded on `SourceManager` (`record_volatile_locs`,
+carried by snapshots, spec/pch.md version 297, WP-4976), so
+`SourceManager::editable_range` and `editable_file_range` also refuse
+non-empty spans taking in a running `_Pragma` or an expanded
+`__COUNTER__` across rules 1–4 even when the preprocessing record is off.
+While recording (`Full`), for a `_Pragma` the first byte of each is also
+a row of the record's directive bytes, and for a `__COUNTER__` each is
+also kept in its sorted `counter_at` table. Both are carried by a
+snapshot (spec/pch.md version 295) and by the record's own encoding, so a
+span taking in an event of a restored prefix is `Directive` or `Made` as
+it is live, never `Unknown` or `Ok`; restoring checks the table is sorted
+file locations.
+
+Cost: one entry lookup per end and move of rule 4, and, when step 1
+gives no place, one `editable_range` per level; per directive read, one
+`(Loc, Loc)` row (8 bytes; rows touching the one before are joined, so
+consecutive directive lines are one row), carried by a snapshot; per
+`_Pragma` run, a row per file location (8 bytes, carried); per
+`__COUNTER__` expanded, a `Loc` per file location (4 bytes, kept sorted
+by insertion; carried); and, built on the first query and rebuilt when the record
+grew, a sorted table of every expansion's name location (4 bytes an
+expansion; a replacement-list range must not hold an invocation) and the
+directive rows sorted and joined (8 bytes each); each table a binary
+search per query. All are counted in `bytes()`; the query tables are not
+carried by a snapshot (a skipped field, rebuilt from the carried rows).
+Recording adds no work per output token.
+The query changes no token, diagnostic or `Loc`, and no existing query's
+answer. Tests: `crates/kiln_pp/tests/pp_record_written.rs` (KR4 cases
+1–6, 13 and 14 with the place printed, `ID(foo)`, `#define M() a::b::c`,
+a name split by a splice in a `#define`, an argument written in a body,
+file bytes taking in an invocation (`2 + ONE + 4`), an invocation inside
+an argument (`F(F(m) * 4)`), a whole expansion of one argument taking in
+an invocation (`ID(a + ONE)`), one test for each refusal, a `_Pragma`
+that ran and a `__COUNTER__` used (in the file, from a macro, in an
+argument, dropped), directives after
+a literal continued by a splice with blanks or CR LF, after a lone CR,
+after a multi-line comment and after a non-breaking space in each
+spelling, a raw string literal holding `#`, `%:`, a splice before `#`,
+prefixed literals, `??/` in comments, skipped groups, the lines around a
+directive, a snapshot's prefix, `Made` only for an end, and scratch-space
+tokens in whole invocations; every `Ok` is checked against `spelled_in`,
+every answer against the record encoded and decoded, and every span of
+the `_Pragma` and `__COUNTER__` sources too; a prefix with both, restored
+from a snapshot, refusing every span as the compile without it does;
+`take_record`; `qualifiers_in_paste_and_forwarding_macros`, WP-5022),
+`crates/kiln_driver/src/pch_snapshot.rs`
+(`written_range_volatile_events_survive_real_pch_restore`: the same
+through a real `.pch` against `-include`) and
+`crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
+
+**Replacement-list token spans (`PpRecord::body_tokens`, WP-5023).**
+`PpRecord::body_tokens(sm, def, first, last) -> Option<Written>` returns
+the source bytes `[lo, hi)` of body tokens `first..=last` (inclusive,
+0-based indices into `def.def.body`) in macro definition `def`'s
+replacement list, with `place = Place::Body { def, toks: (first, last) }`.
+Unlike `written_range`, it queries the definition directly rather than an
+expansion span, so it accepts any contiguous slice of replacement-list
+tokens—including `#`, `##` (and digraphs `%:` / `%:%:`), parameter
+names, `__VA_OPT__`, and bodies spanning line continuations (`\` +
+newline, including splices inside a token)—without changing any answer of
+`written_range`. It returns `None` when the record is not `PpRecordScope::Full`
+(`Structure` does not record definitions), `def` is out of range,
+`first > last`, `last >= def.def.body.len()` (including empty bodies),
+the record hit `LOC_SPACE_EXHAUSTED`, `def` did not come from a source
+file (`DefSource::File` or `DefSource::ForcedInclude` (`DefSource::is_file`)
+with `spelling_has_current_source`, refusing
+builtins, predefines, `-D`, and buffers without current disk-backed
+source text), or
+the end locations do not span a valid byte range in one file entry.
+Because `MacroDef::body` already preserves every token's file span across
+snapshot serialization, `body_tokens` requires no additional serialized
+state and works identically on definitions restored from a disk-backed
+PCH snapshot, as well as concurrently across
+threads. Tests: `crates/kiln_pp/tests/pp_record_written.rs`
+(`body_tokens_covers_object_function_continuations_ops_bounds_and_non_file`,
+`body_tokens_survives_snapshot_prefix_restore`) and
+`crates/kiln_driver/src/pch_snapshot.rs`
+(`body_tokens_survives_real_pch_restore`).
+
+#### Thread safety (WP-4975)
+
+A tooling client shares one record with worker threads, reading it
+lazily from several at once. The contract:
+
+- **Sync types.** `PpRecord` is `Send + Sync`, and so is everything it
+  holds and hands out: `MacroDef` (a record's `Definition::def` is an
+  `Arc<MacroDef>`, shared with the macro table) and every row type.
+  `SourceManager` (spec/source.md) is `Send + Sync` too. Compile-time
+  assertions in `record.rs`, in `kiln_source`'s `manager.rs`, and in
+  `tests/pp_record_sync.rs` keep them so. The `Preprocessor` is neither:
+  recording happens on one thread, through `&mut PpRecord`, so no query
+  runs while the record changes.
+- **Concurrent queries.** Every `&self` method of `PpRecord` may run on
+  any number of threads at once on one record, each with the source
+  manager it was recorded with. That covers `written_range`, `spelled_in`,
+  `origin`, `cond_at`, `reads`, `group`, the row accessors, `bytes`, and
+  `SourceManager::editable_range` and `editable_file_range`.
+- **Determinism.** An answer depends only on the record, the source
+  manager and the arguments. It does not depend on the thread, on the
+  order of queries, or on which query came first and built an index: a
+  concurrent answer equals the single-threaded one. `audit_reads` counts
+  every call exactly once, whatever the threads (a relaxed atomic). After
+  any set of queries, `bytes()` is the same whatever the threads that made
+  them.
+- **Lazy indexes.** The tables a query builds on first use (the
+  written-range tables, the argument-position index of `origin`, the
+  `cond_at` index, the index of `reads`) are each a `OnceLock`. The first
+  query builds the index inside
+  `get_or_init`, which publishes exactly one build. A query racing it
+  waits for that build and reads it, and nothing else runs while it
+  waits: no client code, and no other index. Recording drops an index
+  whenever it grows the tables the index was built from (rows added, the
+  last directive row extended), except that `origin`'s argument-position
+  index is append-only: once built during live recording, `arg()` extends
+  it in place with each new argument row in O(new argument length)
+  instead of discarding and rebuilding it. A query made while recording
+  (`Preprocessor::record()` between tokens) therefore sees an index of
+  the tables as they are at that point without quadratic rebuilds. A
+  debug assertion catches an index used with tables that grew since it
+  was built; a release build then builds one for that query alone, so the
+  answer is never stale.
+- **No interior mutability besides these.** The record's `RecordFlags`
+  are an atomic byte and its read counter an atomic `u64`. A
+  definition's preprocessor state (disabled while it expands, used, may
+  be redefined after `push_macro`) is three atomic bools. All use
+  `Relaxed`. Only the thread that is recording writes them, and another
+  thread reads them only after the record was handed to it, which is a
+  happens-before edge. A relaxed load or store of a byte is a plain one.
+  Nothing in the record is a `Cell`, a `RefCell` or an `Rc`, and no
+  `unsafe impl` is involved.
+
+Cost on the single-threaded path: the work per token is the same. Each
+macro name the preprocessor meets still clones its definition's pointer,
+now an `Arc` (an atomic increment and decrement where an `Rc`'s were
+plain), recording drops an index (one load) per expansion and per
+directive, and `arg()` checks whether `origin`'s argument-position index
+is already built (one load, no work unless live queries built it, in
+which case it appends only the new row). `bytes()` is unchanged: an `Arc`'s counts take the room of an
+`Rc`'s. On `bench/pp/headers.cpp` (`-E`, 15 interleaved runs of each
+build), the median of the paired time ratios is 1.005 wall and 1.004
+user time without the record, and 1.009 wall and 1.021 user time with
+`-fkiln-pp-record` (about 1.0 s), within the spread between runs.
+`bytes()` is 332388661 before and after. Tests:
+`crates/kiln_pp/tests/pp_record_sync.rs` (8 threads asking a fresh
+record, four times, every question: every run of up to five output
+tokens and every byte of the main file, for `written_range`,
+`editable_range`, `spelled_in`, `origin` and `cond_at`, with every place
+and every refusal among the answers; `reads` of every conditional and
+`#line` row; the first questions race to build each index. Every answer
+equals the single-threaded one, and `audit_reads` and `bytes()` agree.
+The test also queries while recording, after every token) and the
+`record::lazy` unit tests (8 racing first uses build once, `reset`
+builds again).
 
 ### Shadow preprocessing (WP-3906)
 

@@ -305,6 +305,9 @@ impl Sema<'_, '_> {
         // call's resolution made before it is described (WP-3959).
         if wspec {
             self.ast.written_refs.watch_spec_last(named);
+            // The call's argument count, for a repeat of its key scope's
+            // substitution (WP-4997).
+            self.key_scope_note_call_args(named, args.len());
         }
         let collecting = self.push_attempt_collector();
         let r = self
@@ -806,7 +809,7 @@ impl Sema<'_, '_> {
                     // `ovl_fail_bad_conversion`), in `add_candidate`'s
                     // sequence slots.
                     self.ovl.stats.candidates += 1;
-                    let mut c = super::Candidate::new(pattern, found, kind);
+                    let mut c = self.new_candidate(pattern, found, kind);
                     let (slot, arg) = if lead {
                         (
                             i,
@@ -842,7 +845,7 @@ impl Sema<'_, '_> {
                     return;
                 }
                 self.ovl.stats.candidates += 1;
-                let mut c = super::Candidate::new(pattern, found, kind);
+                let mut c = self.new_candidate(pattern, found, kind);
                 let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
                 c.ics = start..start;
                 c.template = Some(ft);

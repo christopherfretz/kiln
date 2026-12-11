@@ -677,7 +677,7 @@ unit tests/conformance/cpp.pragma/clang-attribute-push.cpp f82b4a41526c3b3e
 unit tests/conformance/cpp.pragma/clang-optimize-ir.cpp f0128e1cf7ca2538 CXXConstructExpr=8/8 DeclRefExpr=5/83 ImplicitCastExpr=5/68
 unit tests/conformance/cpp.pragma/clang-section-ir.cpp a8ef2d97c3faea72 CXXConstructExpr=1/1 DeclRefExpr=1/7 ImplicitCastExpr=1/5
 unit tests/conformance/cpp.pragma/clang-section-templates-ir.cpp 1164a479c7f50ff6 CXXConstructExpr=2/2
-unit tests/conformance/cpp.pragma/comment-macro-ir.cpp 2ae92fe0fd5ec040
+unit tests/conformance/cpp.pragma/comment-macro-ir.cpp 2ae92fe0fd5ec040 IntegerLiteral=2/2
 unit tests/conformance/cpp.pragma/diagnostic-ignored-pedantic-grouped-extension.cpp 05607ef74e0a8037
 unit tests/conformance/cpp.pragma/fenv-access-fold-warnings.cpp 7145c0ce397821d7
 unit tests/conformance/cpp.pragma/fenv-round-warning.cpp f920a3d15bf9b456
@@ -694,24 +694,24 @@ unit tests/conformance/cpp.pragma/ir-fenv-round-default-args.cpp f99772a26cb357e
 unit tests/conformance/cpp.pragma/ir-float-control-pop-eval-method-x86-64.cpp 6c863bc866eb4eb9
 unit tests/conformance/cpp.pragma/ir-float-control-pop-eval-method.cpp 4a705c836c3680e5
 unit tests/conformance/cpp.pragma/late-parse-pragmas-ir.cpp 99aee91791e3c121
-unit tests/conformance/cpp.pragma/omp-no-expand.cpp a00304d41e486e0c
+unit tests/conformance/cpp.pragma/omp-no-expand.cpp a00304d41e486e0c IntegerLiteral=2/3
 unit tests/conformance/cpp.pragma/options-align-diags.cpp c1ab039e25f5b9db
 unit tests/conformance/cpp.pragma/pack-apply.cpp 91e586a891ad13ac
 unit tests/conformance/cpp.pragma/pack-diags.cpp 98ee280bc7f11f59
-unit tests/conformance/cpp.pragma/pack-late-parse.cpp 45692955c1facdb6 CXXDefaultInitExpr=1/1 CXXThisExpr=2/2 DeclRefExpr=7/12 ImplicitCastExpr=7/81
+unit tests/conformance/cpp.pragma/pack-late-parse.cpp 45692955c1facdb6 CXXDefaultInitExpr=1/1 CXXThisExpr=2/2 CompoundStmt=1/38 DeclRefExpr=7/12 ImplicitCastExpr=7/81
 unit tests/conformance/cpp.pragma/pack-macro-diags.cpp 5879ef1d19455892
 unit tests/conformance/cpp.pragma/pack-macro-expand.cpp 72cb6b92e1885dee
 unit tests/conformance/cpp.pragma/pack-options-align.cpp 2f5be0728f40a053
 unit tests/conformance/cpp.pragma/pack-syntax.cpp d0ea29ce5538440e
 unit tests/conformance/cpp.pragma/pack-unterminated.cpp 1cc649165f6ad3dc
-unit tests/conformance/cpp.pragma/pragma-lazy-expand.cpp 548edf53ef053984
+unit tests/conformance/cpp.pragma/pragma-lazy-expand.cpp 548edf53ef053984 BinaryOperator=1/2 CompoundStmt=1/2 IntegerLiteral=1/4
 unit tests/conformance/cpp.pragma/redefine-extname-diags.cpp 0a5b16c8b7f36e56
 unit tests/conformance/cpp.pragma/redefine-extname-ir.cpp 61bd863eb7943f11
 unit tests/conformance/cpp.pragma/redefine-extname.cpp 015bfd6bb21c4b8f
 unit tests/conformance/cpp.pragma/stdc.cpp 43abd36961686d09
 unit tests/conformance/cpp.pragma/unknown-pragma.cpp be36d0402a2921fd
 unit tests/conformance/cpp.pragma/unused-diags.cpp 25e481fec468a666 ArrayInitIndexExpr=1/1 ArrayInitLoopExpr=1/1 ArraySubscriptExpr=3/3 ImplicitCastExpr=2/4 OpaqueValueExpr=1/1
-unit tests/conformance/cpp.pragma/unused-macro.cpp 70a4427e066494c4 CXXConstructExpr=1/1
+unit tests/conformance/cpp.pragma/unused-macro.cpp 70a4427e066494c4 CXXConstructExpr=1/1 CompoundStmt=1/4 IntegerLiteral=2/17
 unit tests/conformance/cpp.pragma/unused-warning-order.cpp c0bd8300a5cdd15b
 unit tests/conformance/cpp.pragma/used-but-marked-unused-enclosing.cpp 0b12fb4f289e396d DeclRefExpr=3/28 ImplicitCastExpr=3/30
 unit tests/conformance/cpp.pragma/used-but-marked-unused-off-by-default.cpp 7ceee4234b4b58ca
@@ -728,7 +728,7 @@ unit tests/conformance/cpp.predefined/template-parameters-macro-cxx23.cpp 742932
 unit tests/conformance/cpp.predefined/timestamp-file-time.cpp a2b2e324edad7abd
 unit tests/conformance/cpp.predefined/wp-preprocessor-args.cpp 1117616b8c2288ec
 unit tests/conformance/cpp.replace/gnu-comma-paste-location.cpp 60e5bfd77d8d0323 DeclRefExpr=3/3 ImplicitCastExpr=3/3
-unit tests/conformance/cpp.replace/record/builtins.cpp 1e5d4da431e5f47a
+unit tests/conformance/cpp.replace/record/builtins.cpp 1e5d4da431e5f47a IntegerLiteral=1/2
 unit tests/conformance/cpp.replace/record/command-line-other.cpp f24c4a59e41333e6
 unit tests/conformance/cpp.replace/record/command-line.cpp 1b101f8a6b3e12da
 unit tests/conformance/cpp.replace/record/declare.cpp eac987f27514d8b2

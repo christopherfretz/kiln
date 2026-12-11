@@ -1,4 +1,3 @@
-spec-miss  52:57 spec=PDepAgg@52:27 frame=discarded-no-key
 16:3-16:8  type  'Inner' -> Inner@11:8 in=Agg::inner@16:9
 32:10-32:13  type  'Agg' -> Agg@14:8 in=(anonymous)@32:13
 33:11-33:16  type  'Other' -> Other@21:8 in=(anonymous)@33:16
@@ -43,6 +42,9 @@ spec-miss  52:57 spec=PDepAgg@52:27 frame=discarded-no-key
 52:35-52:36  type  'T' -> T@52:17 in=PDepAgg@52:27
 52:54-52:55  type  'T' -> T@52:17 in=PDepAgg@52:27
 52:57-52:58  designator  'a' -> (dependent) in=PDepAgg@52:27
+52:57-52:58  designator  'a' -> (unresolved) key=partial:PDepAgg@52:27<NonAgg, void> failed
+52:57-52:58  designator  'a' -> (unresolved) key=partial:PDepAgg@52:27<Other, void> failed
+52:57-52:58  designator  'a' -> (unresolved) key=partial:PDepAgg@52:27<int, void> failed
 52:57-52:58  designator  'a' -> Agg::a@15:7 key=partial:PDepAgg@52:27<Agg, void>
 52:38-52:44  template  'void_t' -> void_t@9:27 in=PDepAgg@52:27
 52:27-52:34  spec-target  'PDepAgg' -> PDepAgg@49:41 in=PDepAgg@52:27
@@ -127,13 +129,33 @@ spec-miss  52:57 spec=PDepAgg@52:27 frame=discarded-no-key
 105:1-105:4  type  'Agg' -> Agg@14:8 in=use_dep@105:5
 105:22-105:25  type  'Agg' -> Agg@14:8 in=use_dep@105:5
 105:15-105:21  expr  'dep_fn' -> dep_fn<Agg>@91:22 found=dep_fn@91:22 in=use_dep@105:5 adl-ns= routes=ord(::->dep_fn@91:22)
-keys  key=default:PReq@62:64<S>#1 rows=2 unaccounted=0
+keys  key=default:PReq@62:64<S>#1 rows=2 unaccounted=1
+keys  key=default:PReq@62:64<S>#1 place=written:nns@99:15
 keys  key=default:PReq@62:64<S>#1 root[0]=true
+keys  key=default:PReq@62:64<S>#1 unaccounted-misses=1
 keys  key=partial:PDepAgg@52:27<Agg, void> rows=1 unaccounted=0
 keys  key=partial:PDepAgg@52:27<Agg, void> place=written:nns@94:15
 keys  key=partial:PDepAgg@52:27<Agg, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PDepAgg@52:27<Agg, void> root[0]=Agg
 keys  key=partial:PDepAgg@52:27<Agg, void> root[1]=void_t<decltype(Agg{1, {...}, {...}})>
+keys  key=partial:PDepAgg@52:27<NonAgg, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDepAgg@52:27<NonAgg, void> fail=sema_designated_init_non_aggregate at=52:57
+keys  key=partial:PDepAgg@52:27<NonAgg, void> place=written:nns@96:15
+keys  key=partial:PDepAgg@52:27<NonAgg, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PDepAgg@52:27<NonAgg, void> root[0]=NonAgg
+keys  key=partial:PDepAgg@52:27<NonAgg, void> root[1]=failed
+keys  key=partial:PDepAgg@52:27<Other, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDepAgg@52:27<Other, void> fail=sema_field_designator_unknown at=52:57
+keys  key=partial:PDepAgg@52:27<Other, void> place=written:nns@97:15
+keys  key=partial:PDepAgg@52:27<Other, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PDepAgg@52:27<Other, void> root[0]=Other
+keys  key=partial:PDepAgg@52:27<Other, void> root[1]=void_t<decltype(Other{...})>
+keys  key=partial:PDepAgg@52:27<int, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDepAgg@52:27<int, void> fail=sema_designated_init_non_aggregate at=52:57
+keys  key=partial:PDepAgg@52:27<int, void> place=written:nns@95:15
+keys  key=partial:PDepAgg@52:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PDepAgg@52:27<int, void> root[0]=int
+keys  key=partial:PDepAgg@52:27<int, void> root[1]=failed
 keys  key=partial:PDesig@41:8<S, void> rows=13 unaccounted=0
 keys  key=partial:PDesig@41:8<S, void> place=written:nns@93:15
 keys  key=partial:PDesig@41:8<S, void> place=unplaced reason=unrecorded-selection
