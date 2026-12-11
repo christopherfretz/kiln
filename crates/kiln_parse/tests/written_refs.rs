@@ -39890,7 +39890,7 @@ fn key_closures(
 /// placed at `subst:` under them, with their own account: charged through
 /// their delegations, complete on their own account except `FL`, which a
 /// charged default argument it delegates to charges as well.
-const SUBST_CHILD_CHARGED: [(&str, u16); 16] = [
+const SUBST_CHILD_CHARGED: [(&str, u16); 18] = [
     ("alias:K2<int>", 0),
     ("default:DS<int>", 0),
     ("partial:PS<int, void>", 0),
@@ -39907,10 +39907,12 @@ const SUBST_CHILD_CHARGED: [(&str, u16); 16] = [
     ("alias:AP2<int>", 0),
     ("alias:AW2<int>", 0),
     ("alias:AZ2<int>", 0),
+    ("alias:AF<int>", 0),
+    ("alias:AG<int>", 0),
 ];
 
 /// Their clean twins, and the reads that cannot reach the selection.
-const SUBST_CHILD_COMPLETE: [&str; 14] = [
+const SUBST_CHILD_COMPLETE: [&str; 16] = [
     "alias:K2C<int>",
     "default:DSC<int>",
     "partial:PSC<int, void>",
@@ -39925,20 +39927,23 @@ const SUBST_CHILD_COMPLETE: [&str; 14] = [
     "alias:AP2C<int>",
     "alias:AW2C<int>",
     "alias:AZ2C<int>",
+    "alias:AFC<int>",
+    "alias:AGC<int>",
 ];
 
-/// A charged child key placed at `subst:` under a parent key (a concept-id
+/// A charged child key placed under a parent key (a concept-id
 /// under an alias, a default, a partial match and a concept; an alias under
 /// a partial match, failing and succeeding; a default under an alias; an
 /// accepted partial specialization under an alias, an alias in an alias and
 /// a function template's return type; a partial match charged one level
 /// down, through the concept-id it delegates to, selected by an alias cold,
-/// warm and inside an expression) passes its charge to the parent
+/// warm and inside an expression; a partial match selected by a successful
+/// deduction, placed at an alias's call row) passes its charge to the parent
 /// through a delegation edge, and the dump prints that delegation; the clean
 /// twins stay complete. With `W`'s `noexcept` over `sizeof(int)` and over
 /// `sizeof(long)`, every charged parent's value flips (clang 19's and 22's,
 /// checked by the static assertions) while it stays charged, at compat 19
-/// and 22.
+/// and 22. A memoized deduction (`AH`) is a known gap (WP-5107).
 #[test]
 fn subst_child_charges_reach_their_parent() {
     use std::fmt::Write as _;
@@ -39959,6 +39964,8 @@ static_assert(AA<long>::value == {b} && AA2<long>::value == {b} && decltype(fe(0
 static_assert(AAC<long>::value == 1 && AAC2<long>::value == 1 && decltype(fec(0L))::value == 1);
 static_assert(AP2<int>::value == {a} && AW2<int>::value == {a} && AZ2<int>::value == {a});
 static_assert(AP2C<int>::value == 1 && AW2C<int>::value == 1 && AZ2C<int>::value == 1);
+static_assert(AF<int>::value == {a} && AG<int>::value == {a} && AH<int>::value == {a});
+static_assert(AFC<int>::value == 1 && AGC<int>::value == 1);
 "
             );
             let (keys, dump) = key_closures("subst_child_charges.cpp", &twin, compat);
@@ -39971,6 +39978,11 @@ static_assert(AP2C<int>::value == 1 && AW2C<int>::value == 1 && AZ2C<int>::value
             for label in SUBST_CHILD_COMPLETE {
                 assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
             }
+            // Known gap (WP-5107): `AH` calls `fh` after its deduction for
+            // the same arguments was memoized, which places no attempt at
+            // `AH`'s call row, so `AH` stays complete while its value flips.
+            let gap = "alias:AH<int>";
+            assert_eq!(keys.get(gap), Some(&(Some(0), false)), "{}", at(gap));
         }
     }
 }

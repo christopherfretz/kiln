@@ -16165,6 +16165,12 @@ template <class T> struct PXW<T, typename EI<Cw<Wrap<T>>, void>::type> { static 
 template <class T, class = void> struct PXC { static constexpr int value = 2; };
 template <class T> struct PXC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };
 static_assert(PXW<int>::value == 2);
+template <class T, class = void> struct PF { static constexpr int value = 2; };
+template <class T> struct PF<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PFC { static constexpr int value = 2; };
+template <class T> struct PFC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PF<T>::value> fd(T);
+template <class T> IC<int, PFC<T>::value> fdc(T);
 ";
 
 /// spec/ast.md §18.14.11: an alias template that selects a partial
@@ -16172,7 +16178,9 @@ static_assert(PXW<int>::value == 2);
 /// the concept-id it delegates to) delegates to that `PartialMatch` key, whether the selection happens in the consumer or was
 /// already made in a PCH prefix or a module interface (a warm selection the
 /// alias links): a consumer reaches the charge through the same delegation
-/// as one file, and the clean twin stays complete.
+/// as one file, and the clean twin stays complete. A partial specialization
+/// selected by a successful deduction in the consumer (placed at the alias's
+/// call row) is delegated to the same way.
 #[test]
 fn subst_child_charges_carry_through_pch_and_bmi() {
     let dir = scratch("subst-child-charges-carry");
@@ -16186,6 +16194,9 @@ template <class T> using AW2 = IC<int, PXW<T>::value>;
 template <class T> using AP2C = IC<int, PXC<T>::value>;
 static_assert(AA<long>::value == 1 && AW<long>::value == 1 && AAC<long>::value == 1);
 static_assert(AP2<int>::value == 2 && AW2<int>::value == 2 && AP2C<int>::value == 1);
+template <class T> using AF = IC<int, decltype(fd(T()))::value + 0>;
+template <class T> using AFC = IC<int, decltype(fdc(T()))::value + 0>;
+static_assert(AF<int>::value == 2 && AFC<int>::value == 1);
 ";
     std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
     std::fs::write(dir.join("h.h"), shared).unwrap();
@@ -16219,10 +16230,12 @@ static_assert(AP2<int>::value == 2 && AW2<int>::value == 2 && AP2C<int>::value =
         "keys  key=alias:AP2<int> delegation=partial:PX<int, void>",
         "keys  key=alias:AW2<int> delegation=partial:PXW<int, void>",
         "keys  key=alias:AP2C<int> rows=1 unaccounted=0",
+        "keys  key=alias:AF<int> delegation=partial:PF<int, void>",
+        "keys  key=alias:AFC<int> rows=3 unaccounted=0",
     ] {
         assert!(one.iter().any(|l| l == want), "{want}: {one:#?}");
     }
-    for clean in ["AAC<long>", "AP2C<int>"] {
+    for clean in ["AAC<long>", "AP2C<int>", "AFC<int>"] {
         let edge = format!("keys  key=alias:{clean} delegation=");
         assert!(!one.iter().any(|l| l.starts_with(&edge)), "{one:#?}");
     }

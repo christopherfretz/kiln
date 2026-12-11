@@ -15,7 +15,9 @@
 // stay complete; a discarded read over-reports. Section 5: a child charged
 // one level down (its own account is zero, a concept-id it delegates to is
 // charged) still passes the charge up: a partial match selected by an alias
-// cold, already selected (warm) and read inside an expression.
+// cold, already selected (warm) and read inside an expression. Section 6:
+// the attempts of a successful deduction, placed at the call's row in an
+// alias; a memoized deduction is a known gap (WP-5107).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: subst-child-charges.refs
@@ -133,3 +135,39 @@ template <class T> using AZ2 = IC<int, PY<T>::value + 0>;
 template <class T> using AZ2C = IC<int, PYC<T>::value + 0>;
 static_assert(AP2<int>::value + AP2C<int>::value + AW2<int>::value + AW2C<int>::value > 0);
 static_assert(AZ2<int>::value + AZ2C<int>::value > 0);
+
+// 6. A successful deduction commits no key: the attempts its signature
+// substitution makes are placed at the call's row in the enclosing alias,
+// which delegates to the charged ones. `fs` is the SFINAE form (with the
+// `int` value its deduction fails). `AH` calls `fh` after it was deduced for
+// the same arguments: the memoized deduction does not place its attempts
+// again, a known gap (WP-5107).
+template <class T, class = void> struct PF { static constexpr int value = 2; };
+template <class T> struct PF<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PFC { static constexpr int value = 2; };
+template <class T> struct PFC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T> IC<int, PF<T>::value> fd(T);
+template <class T> IC<int, PFC<T>::value> fdc(T);
+template <class T> using AF = IC<int, decltype(fd(T()))::value + 0>;
+template <class T> using AFC = IC<int, decltype(fdc(T()))::value + 0>;
+template <class T, class = void> struct PG { static constexpr int value = 2; };
+template <class T> struct PG<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PGC { static constexpr int value = 2; };
+template <class T> struct PGC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T> typename EI<PG<T>::value == 1, IC<int, 1>>::type fs(T);
+IC<int, 2> fs(...);
+template <class T> typename EI<PGC<T>::value == 1, IC<int, 1>>::type fsc(T);
+IC<int, 2> fsc(...);
+template <class T> using AG = IC<int, decltype(fs(T()))::value + 0>;
+template <class T> using AGC = IC<int, decltype(fsc(T()))::value + 0>;
+template <class T, class = void> struct PH { static constexpr int value = 2; };
+template <class T> struct PH<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PH<T>::value> fh(T);
+static_assert(decltype(fh(0))::value > 0);
+template <class T> using AH = IC<int, decltype(fh(T()))::value + 0>;
+static_assert(AF<int>::value + AFC<int>::value + AG<int>::value + AGC<int>::value > 0);
+static_assert(AH<int>::value > 0);

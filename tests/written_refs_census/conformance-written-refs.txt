@@ -8,7 +8,7 @@ failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 372  unswept:spec-replay 2
 written-rows-under-declared-performer=38
 extent-charges: a=222 b=133 c=163 d=241 e=32 f=0 g=480 h=126
-kind=alias keys=539 complete=335 no-account=0 rows=363 unkeyed=8 failed=39 rejected=0 diverged=3
+kind=alias keys=544 complete=340 no-account=0 rows=378 unkeyed=8 failed=39 rejected=0 diverged=3
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 203  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
@@ -23,7 +23,7 @@ kind=constexpr-body keys=11 complete=11 no-account=0 rows=24 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=274 complete=219 no-account=0 rows=350 unkeyed=0 failed=270 rejected=4 diverged=50
+kind=deduce keys=275 complete=220 no-account=0 rows=353 unkeyed=0 failed=271 rejected=4 diverged=50
   unaccounted by role:   expr 3  operator 2
   unaccounted by reason: silent 0  miss 1  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 5
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -38,7 +38,7 @@ kind=nttp-type keys=84 complete=58 no-account=0 rows=101 unkeyed=1 failed=4 reje
   unaccounted by reason: silent 0  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=560 complete=441 no-account=0 rows=613 unkeyed=0 failed=173 rejected=0 diverged=0
+kind=partial keys=565 complete=446 no-account=0 rows=618 unkeyed=0 failed=176 rejected=0 diverged=0
   unaccounted by role:   expr 16  member 1  nns 3  operator 14  template 2  type 13
   unaccounted by reason: silent 48  miss 118  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25

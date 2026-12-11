@@ -13490,8 +13490,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   template specialization as for a class specialization (an Alias key records an attempt edge to each
   attempt key instead, WP-4649). **A charged child placed under its parent.** A recording key that
   closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
-  delegation to every attempt key homed in it and placed at its `Subst` place (§18.14.12) whose
-  closure is charged, unless a delegation it already records reaches that key. A child's closure is
+  delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
+  recorded (§18.14.12) whose closure is charged, unless a delegation it already records reaches that key. A child's closure is
   charged when following its delegation records from it reaches a key, the child included, whose
   account is not zero, or a `Deduction` key that a passed step recorded in another order would mark
   `diverged` (a failed one, or one rejected at the `Default` step), so the edge does not depend on
@@ -13505,7 +13505,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   accounting and only a failed attempt records an attempt edge. A child that is not read for the
   parent's value (a discarded operand, an unselected branch, a `sizeof`) is still delegated to:
   over-reporting is allowed. A successful deduction commits no key; its attempts are placed at the
-  call's row instead. In a constant evaluation
+  call's row instead, and when that row is one an enclosing recording key recorded they are that
+  key's children like those at its `Subst` place (in `template <class T> using A = IC<int,
+  decltype(f(T()))::value + 0>;`, `A` delegates to a charged partial match `f`'s signature selects).
+  A call whose deduction is memoized places no attempt (§18.14.12): a known limit, WP-5107. In a
+  constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
   **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits
@@ -14746,7 +14750,10 @@ special-member, type-trait, and partial-specialization match attempts:
   A memoized **successful** deduction hit is not counted as a reuse of nested
   `PartialMatch` keys: its result is identical by construction, and any
   selection change at the repeat call appears directly as a written-ref
-  difference at the call row itself.
+  difference at the call row itself. Nor does the hit re-link the attempt
+  keys its signature placed, so a recording key whose call hits the memo
+  records no delegation to a charged one (§18.14.11): a known limit,
+  WP-5107.
 - **Rollback and rekeying:** `truncate`, `drop_specs_since`, `update_spec`,
   `pin_token_less_since`, `replace_token_less_cause_since`,
   `drop_token_less_matching`, `rekey_token_less_since`, and `claim_range`

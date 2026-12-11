@@ -2522,11 +2522,8 @@ impl Sema<'_, '_> {
         // recorded (a call's row: a successful deduction commits no key and
         // its attempts are placed there) as well as those the close places
         // at `Subst(s)`.
-        let placed = s
-            .attempt_keys
-            .iter()
-            .chain(s.sfinae_attempt_keys.iter())
-            .filter(|a| a.home == home);
+        let placed =
+            s.attempt_keys.iter().chain(s.sfinae_attempt_keys.iter()).filter(|a| a.home == home);
         let mut children: Vec<SubstKeyId> = Vec::new();
         for a in placed {
             if !children.contains(&a.key) {
