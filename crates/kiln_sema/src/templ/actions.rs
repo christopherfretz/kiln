@@ -1900,7 +1900,7 @@ impl Sema<'_, '_> {
     /// type) does not make the specialization dependent ([temp.dep.type]/8
     /// speaks of dependent arguments; clang's
     /// `anyDependentTemplateArguments` tests the canonical arguments).
-    fn template_id_dependent(&self, name: TemplateNameId, list: ArgListId) -> bool {
+    pub(super) fn template_id_dependent(&self, name: TemplateNameId, list: ArgListId) -> bool {
         let canon_list = self.ast.types.canonical_args(list);
         (self.ast.types.arg_list_flags(canon_list) | self.ast.types.template_name_flags(name))
             .intersects(TypeFlags::DEPENDENT | TypeFlags::UNEXPANDED_PACK)

@@ -76,6 +76,18 @@ struct LeadingOccurrences {
     positions: FxHashMap<Loc, usize>,
 }
 
+/// The part of a function declaration's own type
+/// ([`Substituter::own_fn_decl`]) whose substitution failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnFnPart {
+    /// The return type, leading or trailing.
+    Return,
+    /// A parameter type, or the parameters' checks.
+    Params,
+    /// The exception specification.
+    ExcSpec,
+}
+
 /// One substitution (clang's `TemplateInstantiator`, §5.2).
 #[allow(clippy::struct_excessive_bools)]
 pub struct Substituter<'s, 'a, 'sm> {
@@ -188,6 +200,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// when its return and parameter types take their written
     /// occurrences by its declaration's rules (§5.8).
     pub(crate) own_fn_decl: Option<DeclId>,
+    /// The part of the [`Self::own_fn_decl`] function type whose
+    /// substitution failed, set only when it fails (§18.14.12 of
+    /// spec/ast.md, WP-5001: the region a failed `Deduce` step records).
+    pub(crate) own_fn_failed: Option<OwnFnPart>,
     /// The Swift parameter ABIs of substituted function types are not
     /// checked (`checkExtParameterInfos`): clang 22 compares a
     /// declaration's or an address's deduced function type with the
@@ -303,6 +319,16 @@ impl std::fmt::Debug for Substituter<'_, '_, '_> {
 }
 
 impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
+    /// `e`, noting first that `part` of the function declaration's own
+    /// type failed when `own` ([`Self::own_fn_failed`]).
+    #[cold]
+    pub(crate) fn own_failed(&mut self, own: bool, part: OwnFnPart, e: SubstFail) -> SubstFail {
+        if own {
+            self.own_fn_failed = Some(part);
+        }
+        e
+    }
+
     /// A substituter for `args`.
     pub fn new(sema: &'s mut Sema<'a, 'sm>, args: &'s MultiLevelArgs) -> Self {
         Substituter {
@@ -335,6 +361,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             written_locs: true,
             own_fn_type: false,
             own_fn_decl: None,
+            own_fn_failed: None,
             skip_param_abis: false,
             as_callee: false,
             dtor_template_name: false,

@@ -151,4 +151,4 @@ keys  key=partial:Rebind@9:8<Allocator, int, void> place=written:nns@15:25
 keys  key=partial:Rebind@9:8<Allocator, int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[0]=Allocator
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[1]=int
-keys  key=partial:Rebind@9:8<Allocator, int, void> root[2]=Void<typename Allocator::template Allocator::template rebind<int>::other>
+keys  key=partial:Rebind@9:8<Allocator, int, void> root[2]=Void<typename Allocator::template rebind<int>::other>

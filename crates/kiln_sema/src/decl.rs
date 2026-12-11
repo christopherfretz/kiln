@@ -13016,6 +13016,9 @@ impl Sema<'_, '_> {
                     if use_ == TagUse::Reference {
                         // clang's recovery: the tag found is the one named.
                         self.mark_type_referenced(p);
+                        let injected = (self.clang_compat < 22 || is_friend_ref)
+                            && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
+                        self.diagnose_type_name_use(p, nloc, injected);
                         return p;
                     }
                     // clang's recovery (`ActOnTag`): a declaration with the
@@ -13071,8 +13074,11 @@ impl Sema<'_, '_> {
                     // injected-class-names (own, enclosing, inherited, or
                     // class-qualified) to the attribute-less implicit record
                     // and emits no availability diagnostic; clang 22 diagnoses
-                    // non-friend tag references on the class itself. Explicit
-                    // instantiation tag lookup emits no availability warning.
+                    // the class itself for non-friend references, while
+                    // qualified friend tags (`friend struct C::C;`) keep the
+                    // injected-class-name suppression in both clang 19 and 22.
+                    // Explicit instantiation tag lookup emits no availability
+                    // warning.
                     if !is_explicit_inst_ref {
                         let injected = (self.clang_compat < 22 || is_friend_ref)
                             && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
@@ -13557,7 +13563,7 @@ impl Sema<'_, '_> {
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
-                if !ambiguous {
+                if !ambiguous && !non_tag {
                     let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
                     self.diagnose_type_name_use(p, nloc, injected);
                 }
@@ -13572,7 +13578,8 @@ impl Sema<'_, '_> {
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
             if !ambiguous {
-                self.diagnose_type_name_use(p, nloc, false);
+                let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
+                self.diagnose_type_name_use(p, nloc, injected);
             }
         }
         let mut h = DeclHead::new(ns, DeclName::ident(n), nloc);
