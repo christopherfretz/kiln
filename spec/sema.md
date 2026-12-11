@@ -963,7 +963,8 @@ translation unit that fails costs about what it costs clang:
 - **Lookup kinds:** `Ordinary` (non-tags hide tags,
   [basic.scope.hiding]/2), `Tag`, `Nested` (the name before `::`:
   namespaces, namespace aliases and types) and `All` (a
-  using-declarator's target: every declaration, no hiding).
+  using-declarator's target: every declaration, no hiding; a class's
+  injected-class-name only through `lookup_using_target`, §4.8).
 - **Namespace aliases** are resolved wherever a namespace is expected:
   `classify_name` reports an alias as `NameClass::Namespace` of the
   aliased namespace, and `act_on_nested_name` resolves an alias
@@ -6627,7 +6628,15 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
   - The name must be qualified: `using declaration requires a
     qualified name`.
   - The target is looked up with `LookupKind::All` in the qualifier's
-    context.
+    context. In a class qualifier the search also finds
+    injected-class-names (`Sema::lookup_using_target`): a class's
+    injected-class-name is one of its members ([class.pre]/2), so class
+    member lookup ([class.member.lookup]) finds a base's, hidden by a
+    member of that name in a class nearer the qualifier and ambiguous
+    (`member 'TO' found in multiple base classes of different types`)
+    when two base specializations of one template supply it. A
+    declaration-matching `All` lookup (a qualified tag or friend
+    declaration) does not see injected-class-names.
   - Nothing found: `no member named 'x' in namespace 'N'`, unless the
     declaration has `[[clang::using_if_exists]]` (§4.5). Then an
     `UnresolvedUsingIfExists` declaration is introduced in place of a
@@ -6946,6 +6955,14 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     BC::B;` with `typedef B<char> BC`, `using std::regex::basic_regex;`;
     `class_using_declarator`;
     `class.qual/p2-injected-class-name-after-typedef-run.cpp`).
+  - (WP-5071) Any other name that finds a base's injected-class-name
+    (`using M::B;` in a class derived from `M`, itself derived from `B`;
+    `using Mid::TO;` with `Mid` derived from `TO<Mid, int>`) is not the
+    nominated class's own name, so [class.qual]/2 does not apply: the
+    declarator names the class `B` (the specialization), a type member
+    of the class, and its access is the base's injected-class-name's
+    (a private base's is inaccessible, `'B' is a private member of
+    'B'`). Tests: `namespace.udecl/base-injected-class-name*.cpp`.
 - **`using enum`** ([enum.udecl]): `act_on_using_enum(qual, class, name,
   name_loc)` takes the parser's classification of the (possibly
   qualified) name.

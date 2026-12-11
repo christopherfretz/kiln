@@ -1003,15 +1003,18 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let found = self.lookup_qualified_dn(q.ctx, name, LookupKind::All);
+        let found = self.lookup_using_target(q.ctx, name);
         let Some(naming) = found.naming else { return };
         // clang names the members through an object of the current class
         // (`setBaseObjectType` in `BuildUsingDeclaration`), so a derived
         // class may redeclare a protected base member ([class.protected]).
         let object = Some(self.ast.first(self.ctx));
         for (i, &d) in found.decls.iter().enumerate() {
+            // The qualifier's own injected-class-name names its
+            // constructors ([class.qual]/2); a base's is a member of that
+            // base, checked as one ([class.pre]/2, WP-5071).
             if self.kind_of(d) == DeclKind::CXXConstructor
-                || self.injected_class(d, naming).is_some()
+                || self.injected_class(d, naming).is_some_and(|c| same_class(self, c, naming))
             {
                 continue;
             }

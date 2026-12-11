@@ -188,7 +188,13 @@ impl Sema<'_, '_> {
             return Some(d);
         }
         self.unrepeated_enum_using(q.ctx, name, name_loc)?;
-        let found = self.lookup_qualified_written(q.ctx, name, LookupKind::All, name_loc);
+        // A class's injected-class-name is one of its members, so it is
+        // found too ([class.pre]/2, [class.member.lookup]).
+        let found = if qk == DeclKind::CXXRecord {
+            self.lookup_using_target(q.ctx, name)
+        } else {
+            self.lookup_qualified_written(q.ctx, name, LookupKind::All, name_loc)
+        };
         // [namespace.udecl]/8: at namespace or block scope a
         // using-declarator may name a class member only if it is an
         // enumerator.
@@ -358,7 +364,7 @@ impl Sema<'_, '_> {
         if let Some(q) = qual
             && !self.is_dependent_ctx(q.ctx)
         {
-            let found = self.lookup_qualified_dn(q.ctx, name, LookupKind::All);
+            let found = self.lookup_using_target(q.ctx, name);
             if let Some(&t) = found.decls.iter().find(|&&d| {
                 let k = self.kind_of(self.ast.using_target(d).unwrap_or(d));
                 !is_type_kind(k) && !is_tag_kind(k)
@@ -517,7 +523,11 @@ impl Sema<'_, '_> {
             return Some(self.inheriting_using(class, q, name_loc));
         }
         self.declare_implicit_named(q.ctx, name);
-        let found = self.lookup_qualified_dn(q.ctx, name, LookupKind::All);
+        // Class member lookup ([class.member.lookup]): a base's
+        // injected-class-name is found as a member ([class.pre]/2; `using
+        // M::B;` with `M` derived from `B`). It is not `M`'s own name, so
+        // it names the class, not constructors ([class.qual]/2).
+        let found = self.lookup_using_target(q.ctx, name);
         // [class.member.lookup]/7: an ambiguous lookup set is ill-formed,
         // for a using-declarator's name too (clang
         // `LookupQualifiedName`, then `DiagnoseAmbiguousLookup`).
