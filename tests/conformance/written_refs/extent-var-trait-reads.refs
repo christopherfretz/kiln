@@ -104,8 +104,6 @@
 68:88-68:92  type  'type' -> (dependent) q=68:81 in=ctor_t_v@68:42 dep-lookup=type-member
 68:88-68:92  type  'type' -> PD::type@66:19 spec=ctor_t_v<long>@68:42 naming=HT<long>@67:27
 68:88-68:92  type  'type' -> PI::type@64:19 spec=ctor_t_v<int>@68:42 naming=HT<int>@67:27
-68:88-68:92  type  'type' -> PD::type@66:19 key=var-init:ctor_t_v@68:42<long> naming=HT<long>@67:27
-68:88-68:92  type  'type' -> PI::type@64:19 key=var-init:ctor_t_v@68:42<int> naming=HT<int>@67:27
 70:35-70:36  type  'T' -> T@69:17 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
 70:26-70:34  expr  'ctor_t_v' -> ctor_t_v@68:42 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
 70:39-70:43  type  'Meta' -> Meta@26:8 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
@@ -281,10 +279,6 @@ keys  key=partial:Pick@25:37<false, PI, PD> place=subst:base-clause:HT@67:27<lon
 keys  key=partial:Pick@25:37<false, PI, PD> root[0]=false
 keys  key=partial:Pick@25:37<false, PI, PD> root[1]=PI
 keys  key=partial:Pick@25:37<false, PI, PD> root[2]=PD
-keys  key=var-init:ctor_t_v@68:42<int> rows=1 unaccounted=0
-keys  key=var-init:ctor_t_v@68:42<int> place=unplaced reason=unswept:spec-replay
-keys  key=var-init:ctor_t_v@68:42<long> rows=1 unaccounted=0
-keys  key=var-init:ctor_t_v@68:42<long> place=unplaced reason=unswept:spec-replay
 keys  key=var-init:ctor_v@34:54<Del, pack<>...> rows=0 unaccounted=0
 keys  key=var-init:ctor_v@34:54<Del, pack<>...> place=unplaced reason=unswept:spec-replay
 keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> rows=0 unaccounted=0
