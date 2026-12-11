@@ -23,7 +23,7 @@ template <class T, bool V = PureTd<T>::same::value> struct DefPureTd {
 };
 
 // 2. BaseClause holds its own unproven operand: reader of `Bc<T>::value`
-// stays complete (`unaccounted=0`), while `base-clause:Bc<int>` charges.
+// is complete (`unaccounted=0`), delegating to `base-clause:Bc<int>` (charged).
 template <class T> struct Bc : IC<bool, noexcept(W<T>())> {};
 template <class T, bool V = Bc<T>::value> struct DefBcReader {
   static constexpr bool value = V;

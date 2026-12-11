@@ -14571,6 +14571,168 @@ static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2)
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
+/// WP-5062 (spec/ast.md §18.14.11): a namespace-scope declaration's extent
+/// puts what it declares in `extent_miss`, which a PCH and a module
+/// interface carry, so a consumer whose keys read those entities (a
+/// function found by ADL, an alias read as a member's return type, a
+/// lambda's closure, an alias template's pattern, a function template's
+/// return type, a variable's value, an enumerator, a concept, a structured
+/// binding through its decomposition variable, the call operator of a
+/// closure whose body under a written return type missed, called through a
+/// copy or a prvalue of the closure type) gives the same
+/// accounts as one file and as `-include`: charged over the missed
+/// declarations, complete over the clean twins.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one source, five consumers, one table")]
+fn wp5062_namespace_declaration_extents_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5062-ns-decl-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+struct Meta {};
+template <bool B> struct Dt {};
+template <class T> struct TrB { Dt<noexcept(W<T>())> d; using type = Meta; };
+template <class T> struct TrBC { Dt<__is_same(T, long)> d; using type = Meta; };
+struct Tg {};
+TrB<long>::type adl_g(Tg);
+struct TgC {};
+TrBC<long>::type adl_gc(TgC);
+using GT = TrB<long>::type;
+using GTC = TrBC<long>::type;
+inline auto lam = []() -> TrB<long>::type { return {}; };
+inline auto lamc = []() -> TrBC<long>::type { return {}; };
+template <class U> using NG = TrB<long>::type;
+template <class U> using NGC = TrBC<long>::type;
+template <class U> TrB<long>::type ft(U);
+constexpr bool vb = noexcept(W<long>());
+constexpr bool vbc = sizeof(TrBC<long>::type) == 1;
+enum E { en = noexcept(W<long>()) };
+template <class T> concept Cn = sizeof(typename TrB<long>::type) == 1 && sizeof(T) > 0;
+template <class T> struct Box { T t; };
+auto [sb] = Box<TrB<long>::type>{};
+auto [sbc] = Box<TrBC<long>::type>{};
+inline auto lamv = []() -> bool { return noexcept(W<long>()); };
+inline auto lamvc = []() -> bool { return sizeof(TrBC<long>::type) == 1; };
+";
+    let consumer = "\
+template <class T> using AdlG = decltype(adl_g(T{}));
+template <class T> using AdlGC = decltype(adl_gc(T{}));
+template <class T> using Ret = decltype(((T *)0)->f());
+template <class F> using Call = decltype((*(F *)0)());
+template <class T> using FT = decltype(ft(T{}));
+template <class T> using VB = IC<bool, vb && sizeof(T)>;
+template <class T> using VBC = IC<bool, vbc && sizeof(T)>;
+template <class T> using EN = IC<int, en + sizeof(T) * 0>;
+template <class T> using CN = IC<bool, Cn<T>>;
+struct UG { GT f() const; };
+struct UGC { GTC f() const; };
+using k1 = AdlG<Tg>;
+using c1 = AdlGC<TgC>;
+using k2 = Ret<UG>;
+using c2 = Ret<UGC>;
+using k3 = Call<decltype(lam)>;
+using c3 = Call<decltype(lamc)>;
+using k4 = NG<int>;
+using c4 = NGC<int>;
+using k5 = FT<int>;
+using k6 = VB<int>;
+using c6 = VBC<int>;
+using k7 = EN<int>;
+using k8 = CN<int>;
+template <class T> using DB = decltype((T{}, sb));
+template <class T> using DBC = decltype((T{}, sbc));
+using k9 = DB<int>;
+using c9 = DBC<int>;
+static_assert(__is_same(k9, Meta &) && __is_same(c9, Meta &));
+constexpr auto lamz = decltype(lamv){};
+constexpr auto lamzc = decltype(lamvc){};
+template <class T> using CLZ = IC<bool, lamz() && sizeof(T)>;
+template <class T> using CLZC = IC<bool, lamzc() && sizeof(T)>;
+template <class T> using CLP = IC<bool, decltype(lamv){}() && sizeof(T)>;
+template <class T> using CLPC = IC<bool, decltype(lamvc){}() && sizeof(T)>;
+struct ULV { decltype(lamv) f() const; };
+using k10 = CLZ<int>;
+using c10 = CLZC<int>;
+using k11 = CLP<int>;
+using c11 = CLPC<int>;
+using c12 = Ret<ULV>;
+static_assert(!k10::value && c10::value && !k11::value && c11::value);
+static_assert(__is_same(c12, decltype(lamv)));
+static_assert(__is_same(k1, Meta) && __is_same(c1, Meta) && __is_same(k2, Meta));
+static_assert(__is_same(c2, Meta) && __is_same(k3, Meta) && __is_same(c3, Meta));
+static_assert(__is_same(k4, Meta) && __is_same(c4, Meta) && __is_same(k5, Meta));
+static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let charged = |k: &str| {
+        one.get(k).and_then(|a| a.rsplit_once(" unaccounted=")).map(|(_, a)| a.to_owned())
+    };
+    for k in [
+        "AdlG<Tg>", "Ret<UG>", "NG<int>", "FT<int>", "VB<int>", "EN<int>", "CN<int>", "DB<int>",
+        "CLZ<int>", "CLP<int>",
+    ] {
+        assert_eq!(charged(k).as_deref(), Some("1"), "{k}: {one:?}");
+    }
+    for k in [
+        "AdlGC<TgC>",
+        "Ret<UGC>",
+        "NGC<int>",
+        "VBC<int>",
+        "DBC<int>",
+        "CLZC<int>",
+        "CLPC<int>",
+        "Ret<ULV>",
+    ] {
+        assert_eq!(charged(k).as_deref(), Some("0"), "{k}: {one:?}");
+    }
+    let lambda = |var: &str| {
+        one.iter()
+            .find(|(k, _)| k.starts_with("Call<") && k.contains(&format!("{var}::")))
+            .and_then(|(_, a)| a.rsplit_once(" unaccounted="))
+            .map(|(_, a)| a.to_owned())
+    };
+    assert_eq!(lambda("lam").as_deref(), Some("1"), "{one:?}");
+    assert_eq!(lambda("lamc").as_deref(), Some("0"), "{one:?}");
+    let included = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(included, one, "-include");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
 /// WP-5068 (spec/ast.md §18.14.11): the members of class templates are
 /// accounted one by one, and the bits that record it (a member alias
 /// template of an instantiation, a pattern whose definition read a missed
@@ -16749,6 +16911,225 @@ static_assert(s::value);
             let via_replay = accounts(&["-fmodule-file=m=m.pcm", "import.cpp"]);
             assert_eq!(via_replay, one, "{at}: module consumer (replay)");
         }
+    }
+}
+
+/// The prefix (PCH, `-include`, module interface) of
+/// [`wp5074_base_choice_reads_carry_through_pch_and_bmi`].
+const WP5074_CARRY_SHARED: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+struct MB { static constexpr int v = 1; };
+struct OB { static constexpr int v = 2; };
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct TrBC { using type = typename Pick<__is_same(T, long), Meta, Other>::type; };
+template <class T> using Cm = IC<bool, __is_convertible(T *, Meta *)>;
+template <class T> using Cv = IC<bool, __is_convertible(T *, MB *)>;
+template <class T> using Mv = IC<int, T::v>;
+template <class T> using MemOwn = typename T::own;
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> using NoexW = Pick<noexcept(W<T>()), unsigned char, unsigned long>;
+Meta pick(Meta *);
+Other pick(...);
+template <class T> using Pk = decltype(pick((T *)0));
+template <class T> struct S10 : TrB<T>::type {};
+template <class T> struct S9 : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+template <class T> struct SV : Pick<noexcept(W<T>()), MB, OB>::type {};
+template <class T> struct O { struct In : TrB<T>::type {}; };
+template <class T> struct S8 : TrB<T>::type { using own = int; };
+template <class T> struct S10C : TrBC<T>::type {};
+template <class T> struct SVC : Pick<__is_same(T, long), MB, OB>::type {};
+template <class C> struct C2 {
+  typedef typename NoexW<C>::type size_type;
+  operator typename Pick<(sizeof(size_type) > 1), Meta, Other>::type() const;
+};
+constexpr int z10 = sizeof(S10<long>);
+constexpr int z9 = sizeof(S9<long>);
+constexpr int zv = sizeof(SV<long>);
+constexpr int zo = sizeof(O<long>::In);
+constexpr int z8 = sizeof(S8<long>);
+constexpr int zc10 = sizeof(S10C<long>);
+constexpr int zcv = sizeof(SVC<long>);
+constexpr int zc2 = sizeof(C2<long>);
+namespace bm {
+struct BMB {
+  operator Meta() const;
+  template <class U> friend Meta adlt(const U &) { return {}; }
+};
+} // namespace bm
+namespace bo {
+struct BOB {
+  template <class U> friend Other adlt(const U &) { return {}; }
+};
+} // namespace bo
+template <class T> T &&dv();
+Meta bpick(const bm::BMB *);
+Other bpick(const void *);
+Meta icf(Meta);
+Other icf(...);
+template <class X> using RPtr = decltype(bpick(static_cast<X *>(nullptr)));
+template <class X> using RBo = IC<bool, __is_base_of(bm::BMB, X)>;
+template <class X> using RCv = IC<bool, __is_convertible(X, Meta)>;
+template <class X> using RAdt = decltype(adlt(dv<X &>()));
+template <class X> using RIc = decltype(icf(dv<X &>()));
+template <class T> struct Bi : Pick<noexcept(W<T>()), bm::BMB, bo::BOB>::type {};
+template <class T> struct BCi : Pick<__is_same(T, long), bm::BMB, bo::BOB>::type {};
+template <class T> struct BDn : Bi<T> {};
+constexpr int zbi = sizeof(Bi<long>);
+constexpr int zbci = sizeof(BCi<long>);
+constexpr int zbd = sizeof(BDn<long>);
+template <class T> constexpr bool dc = __is_constructible(T);
+template <class X> using RO = typename X::own;
+template <class T> struct VK : TrB<T>::type { using own = T; VK() requires dc<own> = default; };
+template <class T> struct VI : TrB<T>::type { using own = T; VI() requires dc<own> = default; };
+constexpr int zvi = sizeof(VI<long>);
+template <class T> struct VC2 : TrB<T>::type {
+  using own = T;
+  VC2() requires dc<own> && __is_convertible(VC2 *, Meta *) = default;
+};
+template <class T> struct VC3 : TrB<T>::type {
+  using own = T;
+  VC3() requires dc<own> && __is_convertible(VC3 *, Meta *) = default;
+};
+template <class X> using DC = IC<bool, __is_constructible(X)>;
+constexpr int zc3 = sizeof(VC3<long>);
+";
+
+/// Its consumer.
+const WP5074_CARRY_CONSUMER: &str = "\
+using a1 = Cm<S10<long>>;
+using a2 = Cv<S9<long>>;
+using a3 = Mv<SV<long>>;
+using a4 = Cm<O<long>::In>;
+struct D10 : S10<long> {};
+using a5 = Cm<D10>;
+using a6 = Pk<S10<long>>;
+using a7 = Conv<C2<long>, Meta>;
+using o1 = MemOwn<S8<long>>;
+using c1 = Cm<S10C<long>>;
+using c2 = Mv<SVC<long>>;
+using c3 = Pk<S10C<long>>;
+static_assert(!a1::value && !a2::value && a3::value == 2 && !a4::value && !a5::value);
+static_assert(__is_same(a6, Other) && a7::value && __is_same(o1, int));
+static_assert(c1::value && c2::value == 1 && __is_same(c3, Meta));
+using b1 = RPtr<Bi<long>>;
+using b2 = RBo<Bi<long>>;
+using b3 = RCv<Bi<long>>;
+using b4 = RAdt<Bi<long>>;
+using b5 = RIc<Bi<long>>;
+using b6 = RPtr<BDn<long>>;
+using b7 = RAdt<BDn<long>>;
+using d1 = RPtr<BCi<long>>;
+using d2 = RAdt<BCi<long>>;
+using d3 = RCv<BCi<long>>;
+static_assert(__is_same(b1, Other) && !b2::value && !b3::value && __is_same(b4, Other));
+static_assert(__is_same(b5, Other) && __is_same(b6, Other) && __is_same(b7, Other));
+static_assert(__is_same(d1, Meta) && __is_same(d2, Meta) && d3::value);
+using e1 = RO<VK<long>>;
+using e2 = RO<VI<long>>;
+static_assert(__is_same(e1, long) && __is_same(e2, long));
+using e3 = DC<VC2<long>>;
+using e4 = DC<VC3<long>>;
+static_assert(!e3::value && !e4::value);
+";
+
+/// WP-5074 (spec/ast.md §18.14.11): the base-specifier choices of the
+/// implicit instantiations a PCH prefix or a module interface made (their
+/// `BaseClause` keys) and the extent of a class whose member typedef read a
+/// missed alias key are carried, so a consumer's trait over such a class or
+/// over a class derived from it, its overload resolution converting through
+/// the chosen base, its member found in the chosen base and the conversion
+/// function reading the typedef charge as in one file and under `-include`;
+/// so do the other readers of the class's completion (rule B: a
+/// derived-to-base conversion, `__is_base_of`, an inherited conversion
+/// function, argument-dependent lookup through a chosen base's hidden
+/// friend), on the class and on a class derived from it. A member the class
+/// declares itself, also named by a defaulted constructor's requires-clause
+/// (`VK`, `VI`), and the clean twins stay complete; a requires-clause that
+/// converts the class through its chosen base charges the constructibility
+/// trait (`VC2`, `VC3`).
+#[test]
+fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5074-base-choice-carry");
+    let (shared, consumer) = (WP5074_CARRY_SHARED, WP5074_CARRY_CONSUMER);
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let std = "-std=c++20";
+        let keys = "-fkiln-written-ref-keys";
+        let dump = [std, compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+        let want = [
+            ("Cm<S10<long>>", "0 unaccounted=1"),
+            ("Cv<S9<long>>", "0 unaccounted=1"),
+            ("Mv<SV<long>>", "1 unaccounted=1"),
+            ("Cm<O<long>::In>", "0 unaccounted=1"),
+            ("Cm<D10>", "0 unaccounted=1"),
+            ("Pk<S10<long>>", "1 unaccounted=1"),
+            ("Conv<C2<long>, Meta>", "0 unaccounted=1"),
+            ("MemOwn<S8<long>>", "1 unaccounted=0"),
+            ("Cm<S10C<long>>", "0 unaccounted=0"),
+            ("Mv<SVC<long>>", "1 unaccounted=0"),
+            ("Pk<S10C<long>>", "1 unaccounted=0"),
+            ("RPtr<Bi<long>>", "1 unaccounted=1"),
+            ("RBo<Bi<long>>", "0 unaccounted=1"),
+            ("RCv<Bi<long>>", "0 unaccounted=1"),
+            ("RAdt<Bi<long>>", "2 unaccounted=1"),
+            ("RIc<Bi<long>>", "2 unaccounted=1"),
+            ("RPtr<BDn<long>>", "1 unaccounted=1"),
+            ("RAdt<BDn<long>>", "2 unaccounted=1"),
+            ("RPtr<BCi<long>>", "1 unaccounted=0"),
+            ("RAdt<BCi<long>>", "2 unaccounted=0"),
+            ("RCv<BCi<long>>", "0 unaccounted=0"),
+            ("RO<VK<long>>", "1 unaccounted=0"),
+            ("RO<VI<long>>", "1 unaccounted=0"),
+            ("DC<VC2<long>>", "0 unaccounted=1"),
+            ("DC<VC3<long>>", "0 unaccounted=1"),
+        ];
+        for (k, a) in want {
+            assert_eq!(one.get(k).map(String::as_str), Some(a), "{k} {compat}: {one:?}");
+        }
+        let include =
+            trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+        assert_eq!(include, one, "-include {compat}");
+        let _ = run(&[std, compat, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch =
+            trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+        assert_eq!(pch, one, "PCH consumer {compat}");
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[std, compat, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_image =
+            trait_key_accounts(&run(
+                &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+            ));
+        assert_eq!(via_image, one, "module consumer (image) {compat}");
+        let _ = run(&[std, compat, keys, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_replay =
+            trait_key_accounts(&run(
+                &[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+            ));
+        assert_eq!(via_replay, one, "module consumer (replay) {compat}");
     }
 }
 

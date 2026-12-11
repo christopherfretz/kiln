@@ -254,7 +254,7 @@ macro_rules! sema_fields {
             order: [sections, ext_vector_typedefs, lambda_mangle, anon_namespaces,
                 typo_count, failures, access_checks, splice_fast, cfg_out, has_contracts],
             diag: [no_sanitize_not_global, attr_spellings, traits, exc_disabled_seen,
-                exc_disabled_pattern, call_recovery, nns_start, no_builtin_pending,
+                exc_disabled_pattern, call_recovery, nns_start, nns_shadowed_typedef, no_builtin_pending,
                 shadow_ctor, refs_minus_assign, attr_macros, handler_type_locs,
                 type_spec_locs, inline_fn_begin_locs, ref_locs, inner_chunk_locs,
                 pending_chunk_loc, constexpr_begin_locs, constinit_locs, empty_loop_bodies,

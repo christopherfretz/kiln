@@ -863,6 +863,9 @@ impl Sema<'_, '_> {
             // [basic.link]/14: a type-constraint's concept-name names its
             // concept (a TU-local one in a module interface, WP-1855).
             self.module_note_use(self.ast.first(concept), loc);
+            // It reads the concept's definition (spec/ast.md §18.14.11,
+            // WP-5062).
+            self.probe_named_extent(concept);
         }
         if !full {
             if written || self.kind_of(concept) != DeclKind::Concept {

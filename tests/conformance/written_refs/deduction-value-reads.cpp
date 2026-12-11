@@ -15,10 +15,12 @@
 // with a complete `var-init` key of its own (`SVd`, delegated to from a
 // non-type default in `fd` and from the trailing return type in `fs`), a
 // call with a complete `constexpr-body` key of its own (`cfn`, delegated
-// to from the trailing return type in `b3`), a value a partial
+// to from the trailing return type in `b3`), and a clean sibling deduction
+// next to a charged one in one alias (`fc` in `Both`). A value a partial
 // specialization selects whose `noexcept` operand is proven (`vbp`, read in
-// `fbp` and `fbdp`), and a clean sibling deduction
-// next to a charged one in one alias (`fc` in `Both`). The answers are checked at the end against `Yes`, so the twin
+// `fbp` and `fbdp`) charges in both twins: the partial specialization's
+// namespace-scope declaration extent charges the `noexcept` operator
+// (conservative, WP-5062). The answers are checked at the end against `Yes`, so the twin
 // over `sizeof(long)` differs only in `W`.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
