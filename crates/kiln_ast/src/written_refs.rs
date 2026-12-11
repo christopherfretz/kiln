@@ -25,6 +25,8 @@ use crate::types::TypeNames;
 
 #[path = "written_refs_carry.rs"]
 mod carry;
+#[path = "written_refs_made_by.rs"]
+mod made_by;
 #[path = "written_refs_marks.rs"]
 mod marks;
 #[path = "written_refs_ns_layout.rs"]
@@ -34,6 +36,7 @@ mod search;
 #[path = "written_refs_subst.rs"]
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
+pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
     LookupMark, MARK_BLOCK_DIRECTIVE_VISIBLE, MARK_IMPORTED, MARK_MAX, MARK_NO_CONTEXT,
     RefDirective,
@@ -1815,6 +1818,10 @@ struct SubstTable {
     /// The sub-switch (`-fkiln-written-ref-keys`); effective only while
     /// the table is on.
     on: bool,
+    /// Bumped whenever a committed key's account grows or a key gains an
+    /// attempt edge: a memo of certification verdicts
+    /// ([`WrittenRefs::subst_certified`]) taken at another epoch is stale.
+    account_epoch: u32,
     /// The committed keys, in commit order; each names a run of `rows`.
     keys: Vec<SubstKey>,
     /// The keyed rows, one contiguous run per key.
@@ -1940,6 +1947,12 @@ struct SubstTable {
     /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
+    /// The makers of each template-keyed ordinary row: the committed keys
+    /// whose run recorded it (§18.14.12, WP-5087). Empty when keys are off.
+    spec_made_by: FxHashMap<SpecRefId, made_by::MadeBy>,
+    /// The makers of each token-less row held by a template (§18.15,
+    /// WP-5087). Empty when keys are off.
+    token_less_made_by: FxHashMap<TokenLessId, made_by::MadeBy>,
     /// The attempt events an instantiation keeps as an insertion-ordered set,
     /// by instantiated entity (first declaration) and the point a reuse
     /// reaches them (§18.9.3, WP-4987, WP-4999). Empty when keys are off.
@@ -2453,11 +2466,15 @@ pub enum PlaceIncomplete {
     /// definition is replayed (a base clause or a member declaration), where
     /// no row owns it (WP-4981).
     ClassDefinition = 8,
+    /// A carried key whose enclosing attempt (`SelectionPlace::Subst`) was
+    /// left out of a module image or did not import: its chain of places
+    /// is cut, so it proves nothing (§18.14.12, WP-5087).
+    ParentOmitted = 9,
 }
 
 impl PlaceIncomplete {
     /// All variants in severity order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Unplaced,
         Self::UnsweptTypeHead,
         Self::UnsweptSpecReplay,
@@ -2467,6 +2484,7 @@ impl PlaceIncomplete {
         Self::ConstEval,
         Self::DeductionGuide,
         Self::ClassDefinition,
+        Self::ParentOmitted,
     ];
 
     /// Decodes a wire discriminant from an image (`None` for unknown bytes).
@@ -2482,6 +2500,7 @@ impl PlaceIncomplete {
             6 => Some(Self::ConstEval),
             7 => Some(Self::DeductionGuide),
             8 => Some(Self::ClassDefinition),
+            9 => Some(Self::ParentOmitted),
             _ => None,
         }
     }
@@ -2531,6 +2550,7 @@ impl PlaceIncomplete {
             Self::ConstEval => Some("const-eval"),
             Self::DeductionGuide => Some("deduction-guide"),
             Self::ClassDefinition => Some("class-definition"),
+            Self::ParentOmitted => Some("parent-omitted"),
         }
     }
 }
@@ -2644,7 +2664,7 @@ impl SubstKind {
 /// How a keyed substitution completed (spec/ast.md §18.14.1): not part
 /// of a key's identity (one identity has one outcome).
 /// Closed list of extent-accounting charge events (§18.14.11, WP-5026),
-/// matching design §4 letters `(a)`..`(h)`.
+/// matching design §4 letters `(a)`..`(h)`, and `(i)`, `(j)` (WP-5068).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub enum ExtentChargeEvent {
@@ -2664,11 +2684,15 @@ pub enum ExtentChargeEvent {
     ExtentSummary = 6,
     /// `(h)` charging child key scope closed without a committed key after a charge (X4).
     UncommittedScope = 7,
+    /// `(i)` child key committed or reused under an extent, not certified (rule K).
+    ChildKey = 8,
+    /// `(j)` class member lookup that found a member whose own bit is set (rule M).
+    MemberBit = 9,
 }
 
 impl ExtentChargeEvent {
-    /// All events in letter order `a`..`h`.
-    pub const ALL: [Self; 8] = [
+    /// All events in letter order `a`..`j`.
+    pub const ALL: [Self; 10] = [
         Self::Unevaluated,
         Self::VarInit,
         Self::FunctionBody,
@@ -2677,9 +2701,11 @@ impl ExtentChargeEvent {
         Self::NodeKind,
         Self::ExtentSummary,
         Self::UncommittedScope,
+        Self::ChildKey,
+        Self::MemberBit,
     ];
 
-    /// Single-letter census label (`a`..`h`).
+    /// Single-letter census label (`a`..`j`).
     #[must_use]
     pub const fn letter(self) -> char {
         match self {
@@ -2691,6 +2717,8 @@ impl ExtentChargeEvent {
             Self::NodeKind => 'f',
             Self::ExtentSummary => 'g',
             Self::UncommittedScope => 'h',
+            Self::ChildKey => 'i',
+            Self::MemberBit => 'j',
         }
     }
 }
@@ -3051,6 +3079,10 @@ pub const SUBST_NO_ACCOUNT: u16 = u16::MAX;
 /// Maximum saturating value for [`SubstKey::unaccounted`] (`0xFFFE`;
 /// `0xFFFF` is reserved for [`SUBST_NO_ACCOUNT`]).
 pub const SUBST_UNACCOUNTED_MAX: u16 = u16::MAX - 1;
+
+/// The keys one closure walk ([`WrittenRefs::subst_closures_charged`]) visits
+/// before it reports every start charged.
+pub const SUBST_CLOSURE_LIMIT: usize = 1024;
 
 /// Which syntactic part of a template pattern a [`RegionSpan`] covers
 /// (spec/ast.md §18.14, WP-4245).
@@ -5217,6 +5249,7 @@ impl WrittenRefs {
             self.specs[i].flags |= SPEC_DEAD;
             let merged = SpecRefId::from_index(j as usize);
             self.rekey_selection_place(SelectionPlace::Spec(id), SelectionPlace::Spec(merged));
+            self.merge_spec_made_by(id, merged);
             return merged;
         }
         self.specs[i] = new;
@@ -5543,6 +5576,8 @@ impl WrittenRefs {
         for i in mark as usize..self.specs.len() {
             let r = self.specs[i];
             if r.flags & SPEC_DEAD == 0 && r.spec == from {
+                // A row of the specialization is not template-keyed.
+                self.forget_spec_made_by(SpecRefId::from_index(i));
                 let _ = self.update_spec(SpecRefId::from_index(i), |r| {
                     r.spec = to;
                     r.unkeyed = 0;
@@ -6029,6 +6064,7 @@ impl WrittenRefs {
             crate::expr::note_search_steps(1);
             let r = self.token_less[i];
             if r.flags & TOKEN_LESS_DEAD == 0 && r.spec == Some(from) {
+                self.forget_token_less_made_by(TokenLessId::from_index(i));
                 if self.token_less_seen.get(&r) == Some(&(i as u32)) {
                     self.token_less_seen.remove(&r);
                 }
@@ -7029,7 +7065,8 @@ impl WrittenRefs {
                 self.dump_keyed(r, v, &head, ast, keys, &pos, &canon_decl, &mut out);
             }
         }
-        self.dump_key_blocks(ast, sm, keys, &names, &pos, &mut out);
+        let made = self.made_by_lines(ast, sm, &canon, &pos, &canon_decl);
+        self.dump_key_blocks(ast, sm, keys, &names, (&pos, &made), &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
         self.dump_divergences(sm, main, &pos, &decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);
@@ -7046,6 +7083,85 @@ impl WrittenRefs {
             }
             None => ("?".to_owned(), 0, 0),
         }
+    }
+
+    /// The text of token-less row `r` after `token-less  ` (§18.15.4):
+    /// position, role, binding, holder, `spec=` and lookup fields. Returns
+    /// the binding's and the specialization's spellings (sort keys).
+    #[allow(clippy::type_complexity, reason = "the dump's paired printers")]
+    fn write_token_less_row(
+        &self,
+        r: &TokenLessSelection,
+        ast: &crate::Ast,
+        (names, canon): (&crate::diag_names::DiagNames<'_>, &crate::diag_names::DiagNames<'_>),
+        pos: &dyn Fn(Loc) -> String,
+        (decl, canon_decl): (&dyn Fn(DeclId, &mut String), &dyn Fn(DeclId, &mut String)),
+        l: &mut String,
+    ) -> (String, String) {
+        l.push_str(&pos(r.loc));
+        l.push_str("  ");
+        l.push_str(r.role.spelling());
+        if r.role.is_indexed() {
+            let _ = write!(l, "[{}]", r.index);
+        }
+        l.push_str(" -> ");
+        let use_canon = r.spec.is_some();
+        let fmt_names = if use_canon { canon } else { names };
+        let fmt_decl: &dyn Fn(DeclId, &mut String) = if use_canon { canon_decl } else { decl };
+        let entity_start = l.len();
+        match r.entity {
+            Some(d) => {
+                if !ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_some() {
+                    Self::write_spec_decl(d, ast, fmt_names, pos, l);
+                } else {
+                    fmt_decl(d, l);
+                }
+            }
+            None if r.flags & TOKEN_LESS_DEPENDENT != 0 => l.push_str("(dependent)"),
+            None if r.how == RefLookup::Builtin => l.push_str("(builtin)"),
+            None => l.push_str("(none)"),
+        }
+        let entity_str = l[entity_start..].to_owned();
+        if let Some(f) = r.found {
+            l.push_str(" found=");
+            fmt_decl(f, l);
+        }
+        // The holder, as an entry's `in=` (§18.6, §18.15.4).
+        match r.holder {
+            Some(h) if h == ast.tu => l.push_str(" in=(tu)"),
+            Some(h) => {
+                l.push_str(" in=");
+                if !ast.decls.get(h).kind().is_function() && ast.spec_info(h).is_some() {
+                    Self::write_spec_decl(h, ast, fmt_names, pos, l);
+                } else {
+                    fmt_decl(h, l);
+                }
+            }
+            None => {}
+        }
+        let spec_str = if let Some(s) = r.spec {
+            l.push_str(" spec=");
+            let spec_start = l.len();
+            Self::write_spec_decl(s, ast, canon, pos, l);
+            l[spec_start..].to_owned()
+        } else {
+            String::new()
+        };
+        dump_rewrite_flags(r.flags, l);
+        if r.how != RefLookup::None {
+            l.push_str(" how=");
+            l.push_str(r.how.spelling());
+        }
+        if let Some(u) = r.udir {
+            dump_udir(u, ast, fmt_names, pos, l);
+        }
+        if let Some(set) = self.token_less_adl_set(r) {
+            dump_adl(set, ast, pos, fmt_decl, l);
+        }
+        if let Some(rs) = r.routes {
+            self.dump_routes(rs, ast, fmt_names, pos, fmt_decl, l);
+        }
+        (entity_str, spec_str)
     }
 
     /// The token-less selections section (§18.15.4), sorted so instantiation
@@ -7068,69 +7184,8 @@ impl WrittenRefs {
         let mut lines: Vec<(TokenLessSortKey, String)> = Vec::new();
         for r in self.token_less_selections() {
             let mut l = String::from("token-less  ");
-            l.push_str(&pos(r.loc));
-            l.push_str("  ");
-            l.push_str(r.role.spelling());
-            if r.role.is_indexed() {
-                let _ = write!(l, "[{}]", r.index);
-            }
-            l.push_str(" -> ");
-            let use_canon = r.spec.is_some();
-            let fmt_names = if use_canon { canon } else { names };
-            let fmt_decl: &dyn Fn(DeclId, &mut String) = if use_canon { canon_decl } else { decl };
-            let entity_start = l.len();
-            match r.entity {
-                Some(d) => {
-                    if !ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_some() {
-                        Self::write_spec_decl(d, ast, fmt_names, pos, &mut l);
-                    } else {
-                        fmt_decl(d, &mut l);
-                    }
-                }
-                None if r.flags & TOKEN_LESS_DEPENDENT != 0 => l.push_str("(dependent)"),
-                None if r.how == RefLookup::Builtin => l.push_str("(builtin)"),
-                None => l.push_str("(none)"),
-            }
-            let entity_str = l[entity_start..].to_owned();
-            if let Some(f) = r.found {
-                l.push_str(" found=");
-                fmt_decl(f, &mut l);
-            }
-            // The holder, as an entry's `in=` (§18.6, §18.15.4).
-            match r.holder {
-                Some(h) if h == ast.tu => l.push_str(" in=(tu)"),
-                Some(h) => {
-                    l.push_str(" in=");
-                    if !ast.decls.get(h).kind().is_function() && ast.spec_info(h).is_some() {
-                        Self::write_spec_decl(h, ast, fmt_names, pos, &mut l);
-                    } else {
-                        fmt_decl(h, &mut l);
-                    }
-                }
-                None => {}
-            }
-            let spec_str = if let Some(s) = r.spec {
-                l.push_str(" spec=");
-                let spec_start = l.len();
-                Self::write_spec_decl(s, ast, canon, pos, &mut l);
-                l[spec_start..].to_owned()
-            } else {
-                String::new()
-            };
-            dump_rewrite_flags(r.flags, &mut l);
-            if r.how != RefLookup::None {
-                l.push_str(" how=");
-                l.push_str(r.how.spelling());
-            }
-            if let Some(u) = r.udir {
-                dump_udir(u, ast, fmt_names, pos, &mut l);
-            }
-            if let Some(set) = self.token_less_adl_set(r) {
-                dump_adl(set, ast, pos, fmt_decl, &mut l);
-            }
-            if let Some(rs) = r.routes {
-                self.dump_routes(rs, ast, fmt_names, pos, fmt_decl, &mut l);
-            }
+            let (entity_str, spec_str) =
+                self.write_token_less_row(r, ast, (names, canon), pos, (decl, canon_decl), &mut l);
             l.push('\n');
             let (f, ln, col) = loc_key(r.loc);
             lines.push(((f, ln, col, r.role as u8, r.index, spec_str, entity_str), l));
@@ -7276,6 +7331,60 @@ impl WrittenRefs {
         }
     }
 
+    /// The text of `specs()` row `sid` of entry `r` after its head: the
+    /// binding, `found=`, `spec=` and the lookup fields that tell two rows
+    /// apart (§18.9.5).
+    #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
+    fn write_spec_row_tail(
+        &self,
+        r: &WrittenRef,
+        sid: SpecRefId,
+        sr: &SpecRef,
+        ast: &crate::Ast,
+        (names, marks): (&crate::diag_names::DiagNames<'_>, Option<&marks::MarkPrinter>),
+        pos: &dyn Fn(Loc) -> String,
+        decl: &dyn Fn(DeclId, &mut String),
+        l: &mut String,
+    ) {
+        match sr.entity {
+            Some(d) => decl(d, l),
+            None if sr.flags & SPEC_BUILTIN != 0 => l.push_str("(builtin)"),
+            None => l.push_str("(unresolved)"),
+        }
+        if let Some(f) = sr.found {
+            l.push_str(" found=");
+            decl(f, l);
+        }
+        l.push_str(" spec=");
+        Self::write_spec_decl(sr.spec, ast, names, pos, l);
+        Self::dump_naming_class(sr.entity, sr.naming_class, ast, names, pos, l);
+        dump_rewrite_flags(sr.flags, l);
+        if sr.how != sr.default_how(r) {
+            l.push_str(" how=");
+            l.push_str(sr.how.spelling());
+        }
+        if let Some(u) = sr.udir {
+            dump_udir(u, ast, names, pos, l);
+        }
+        if let Some(set) = self.spec_adl_set(sr) {
+            dump_adl(set, ast, pos, decl, l);
+        }
+        if let Some(rs) = sr.routes {
+            self.dump_routes(rs, ast, names, pos, decl, l);
+        }
+        if let Some(s) = self.spec_search(sid) {
+            self.dump_search(s, ast, pos, decl, l);
+        }
+        // The instantiation's argument-dependent lookup mark
+        // (§18.17.4).
+        if let Some(m) = marks
+            && let Some(&w) = self.marks.spec_rows.get(sid.index())
+            && w != MARK_NO_CONTEXT
+        {
+            m.write("adl-mark", w, ast, pos, l);
+        }
+    }
+
     /// The per-specialization lines of entry `r` (`rows`), each starting
     /// with `head` (the entry's positions, role and spelling), sorted and
     /// without duplicates (§18.9.5).
@@ -7295,43 +7404,7 @@ impl WrittenRefs {
             .iter()
             .map(|&(sid, sr)| {
                 let mut l = head.to_owned();
-                match sr.entity {
-                    Some(d) => decl(d, &mut l),
-                    None if sr.flags & SPEC_BUILTIN != 0 => l.push_str("(builtin)"),
-                    None => l.push_str("(unresolved)"),
-                }
-                if let Some(f) = sr.found {
-                    l.push_str(" found=");
-                    decl(f, &mut l);
-                }
-                l.push_str(" spec=");
-                Self::write_spec_decl(sr.spec, ast, names, pos, &mut l);
-                Self::dump_naming_class(sr.entity, sr.naming_class, ast, names, pos, &mut l);
-                dump_rewrite_flags(sr.flags, &mut l);
-                if sr.how != sr.default_how(r) {
-                    l.push_str(" how=");
-                    l.push_str(sr.how.spelling());
-                }
-                if let Some(u) = sr.udir {
-                    dump_udir(u, ast, names, pos, &mut l);
-                }
-                if let Some(set) = self.spec_adl_set(sr) {
-                    dump_adl(set, ast, pos, decl, &mut l);
-                }
-                if let Some(rs) = sr.routes {
-                    self.dump_routes(rs, ast, names, pos, decl, &mut l);
-                }
-                if let Some(s) = self.spec_search(sid) {
-                    self.dump_search(s, ast, pos, decl, &mut l);
-                }
-                // The instantiation's argument-dependent lookup mark
-                // (§18.17.4).
-                if let Some(m) = marks
-                    && let Some(&w) = self.marks.spec_rows.get(sid.index())
-                    && w != MARK_NO_CONTEXT
-                {
-                    m.write("adl-mark", w, ast, pos, &mut l);
-                }
+                self.write_spec_row_tail(r, sid, sr, ast, (names, marks), pos, decl, &mut l);
                 l.push('\n');
                 l
             })

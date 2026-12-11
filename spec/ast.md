@@ -13490,7 +13490,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   read selects, a nested evaluation) does not stand in for it, so a value
   a partial selects charges from the signature as from a default; a
   constant-evaluation walk under an extent or attempt holder
-  goes on past its first charge while such a scope takes copies. At close,
+  goes on past its first charge while such a scope takes copies. A
+  base-choice or member-bit read (rules L and M), queued with its holder
+  until that holder closes, is queued for each such scope too (the
+  signature extent's own scope included) and charges it when applied,
+  unless the scope recorded the delegation to the class's `BaseClause` key;
+  without this, a failed deduction whose signature finds a member through a
+  missed base choice stayed complete while its value flipped. A succeeded
+  deduction hands what it took to the holder that ran it (rule K), so that
+  holder relies on a delegation copied to the scope as well. At close,
   a failed key also links the `VarInit` / `ConstexprBody` delegations of
   its constexpr lookups (one miss when one has no committed key). When the
   failure is at the signature or after it and the scope did not substitute
@@ -13507,7 +13515,24 @@ Over-reporting is acceptable; under-reporting is a defect.
   entity extent raises a charge with keys on and carried in PCH snapshots and
   module declaration images), so a deduction or completion request that finds
   it already formed, or memoized as failed, charges exactly as the first did.
-  **Extents.** The computation of a key's value is accounted by extent (WP-5026;
+  **Holder totality** (WP-5068; `docs/design/wp-5068-holder-total-accounting.md`). Every read made while
+  a holder H (a key scope, an extent, a deduced-default attempt) is open ends as exactly one of: a row
+  or an edge that a consumer follows from H; a charge on H; or a listed exemption with a proof that the
+  read cannot change H's result. Nothing is not an outcome. An extent publishes one bit and no edges, so
+  every edge-shaped read under an extent (a child key, a delegation, an attempt) is resolved into that
+  bit before the extent ends. The consumer's verdict on a key is **certified**: its own account is zero,
+  every delegation it records is certified (with no committed target, only a trivial one), and every key
+  attempted at its own selection place is certified (the greatest fixpoint: a cycle adds no uncertainty
+  of its own). **Order independence** (rule O): the account of a holder is a function of what the holder
+  consumed, never of what the unit had already computed. A memoized result carries its answer (a bit, or
+  a key with an account); every consumer reads that answer where it takes the result, whether or not
+  this consumption computed it: a reused committed key and an alias or satisfaction cache hit take the
+  same edge as a first substitution (the satisfaction cache keeps a miss bit, which a hit reads); a
+  class being defined is not excused from its members' bits; a member extent reads child keys, sibling
+  members and the pattern bit; an on-demand part's bit is read on a memo hit at every holder kind, not
+  only where the part is computed. Each holder kind is tested by an order twin: the same reader once as
+  the unit's first consumer of the result and once after an unrelated earlier consumer, with identical
+  accounts. **Extents.** The computation of a key's value is accounted by extent (WP-5026;
   `docs/design/wp-5026-extent-accounting.md`). An extent is a key scope, an entity
   extent (the completion of a class specialization: partial selection, base clause and member declarations;
   the declaration of a function or variable specialization) or an on-demand part (a function body and a
@@ -13522,12 +13547,45 @@ Over-reporting is acceptable; under-reporting is a defect.
   declared type in its pattern is not dependent either: the value of an object of a dependent type also
   comes from its class's default member initializers, selected constructor and (for a polymorphic class
   template specialization) overriders, and from a conversion function, which are proved only by the same
-  rules, part by part. A scope that closes without a key after it recorded a charge
-  charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
-  every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
+  rules, part by part. A scope that closes without a key after it recorded a charge charges its parent.
+  A scope that commits or reuses a key under an extent charges that extent unless the key is certified:
+  its account is zero and every delegation and attempt edge it records is certified in turn (rule K). A
+  keyed substitution relied on with no recording key owner is a pending edge of the innermost extent,
+  resolved when the extent ends; a succeeded deduction, which commits nothing, hands its delegations and
+  misses to the holder that ran it. The one exemption is the `BaseClause` key of the extent's own class.
+  A key thus relies on other work only through an edge it records, an entity whose bit it reads, or a
+  proved part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
   template specialization as for a class specialization (an Alias key records an attempt edge to each
-  attempt key instead, WP-4649). In a constant evaluation
+  attempt key instead, WP-4649). **A charged child placed under its parent.** A recording key that
+  closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
+  delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
+  recorded (§18.14.12) whose closure is charged, unless a delegation it already records reaches that key. A child's closure is
+  charged when following its delegation records from it reaches a key, the child included, whose
+  account is not zero, or a `Deduction` key that a passed step recorded in another order would mark
+  `diverged` (a failed one, or one rejected at the `Default` step), so the edge does not depend on
+  which ran first. A child whose own account is zero but whose charge is one level down or deeper (a
+  partial match whose miss is in the concept-id it delegates to) is thus delegated to. The close
+  walks the keys its unreached children reach once, together; past 1024 keys every such child is
+  delegated to. A consumer following the parent's delegations thus reaches every charge placed under
+  it (at its `Subst` place or at a row it recorded), on the parent's success and failure alike,
+  except for the known limits below (WP-5107): before this rule an Alias key whose substitution selected an accepted partial
+  specialization with a miss (`template <class T> using A = IC<int, H<T>::value>;`) committed with
+  account zero and no edge to the `PartialMatch` key, since an Alias key has no row-based value
+  accounting and only a failed attempt records an attempt edge. A child that is not read for the
+  parent's value (a discarded operand, an unselected branch, a `sizeof`) is still delegated to:
+  over-reporting is allowed. A successful deduction commits no key; its attempts are placed at the
+  call's row instead, and when that row is one an enclosing recording key recorded they are that
+  key's children like those at its `Subst` place (in `template <class T> using A = IC<int,
+  decltype(f(T()))::value + 0>;`, `A` delegates to a charged partial match `f`'s signature selects).
+  Known limits (WP-5107), where a parent whose value depends on a charged selection records no
+  edge to it: an attempt placed at a row of a successful deduction nested in another keyless
+  successful deduction (a call in a function template's signature or default template argument,
+  itself called from the parent), since neither deduction commits a key; an attempt placed in an
+  entity home (a class template specialization's member declaration, such as the return type of a
+  static member function the parent calls); and a call whose deduction is memoized, which places
+  no attempt (§18.14.12), including a second alias making the same call as a first. In a
+  constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
   **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits
@@ -13655,18 +13713,170 @@ Over-reporting is acceptable; under-reporting is a defect.
   closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
   class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
   holder below (a nested class charges its enclosing class), so every key that reads the class charges,
-  through the completion link (X3) or the walk, a trait or not. The aliased type of a member alias
-  template is one of its class's declarations: the alias's key links the class (X3) when it opens, so it
-  charges when the class, one accounted through its declaration extent (a non-template class, an
-  explicit specialization), is in `extent_miss`, or, under the class's own open extent, when that
-  extent has already missed. Not covered (known gaps): reads made by a declaration at namespace scope
-  (an out-of-line definition of a placeholder member included), non-dependent reads in a template's
-  definition (a class template's non-dependent member alias template or typedef), which are in no
-  extent, and a member alias template of an implicitly instantiated class, whose class-wide bit is not
-  linked. A
-  specialization's own completion is linked as for any other read, so a reader
-  of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
-  that charge). The account never depends on which implicit members unrelated code declared before: a
+  through the completion link (X3) or the walk, a trait or not. A class in a dependent context (a
+  class template's or partial specialization's definition, a member class template, a class nested in
+  one) has the same declaration extent, so the reads its definition makes non-dependently (a member
+  typedef, a static member's type or value, a field, a member function's signature, a conversion
+  function, a base class, an enumerator, a nested class) put the pattern in `extent_miss`; a class
+  instantiated from a pattern in `extent_miss` (a member class template of a non-template class
+  included, `MT::In<int>`) charges its own extent when its instantiation starts (WP-5068). Members are
+  accounted one by one, so that a sibling's miss charges only the members that read it. Each member
+  declaration of a class in a dependent context is a member extent nested in the class's: a miss
+  there (or a written reference in it to a pattern member that missed, as an alias template naming
+  `bad<U>`) puts the members it declares in `extent_miss`. Each member an instantiation declares is
+  also a member extent: the substitution of the class's arguments into it, its pattern being in
+  `extent_miss`, and a sibling member it names (through the instantiation's lookup of an instantiated
+  declaration) whose own extent missed charge it. A member's own bit is read wherever the member is
+  reached: a class member lookup that finds it (a using-declaration's shadow carries the
+  using-declaration's bit) and the lookup of an instantiated declaration charge the innermost holder,
+  whatever the state of the class (rule M). Class member lookup itself reads base-specifier
+  choices ([class.member.lookup]): a search that does not find the name in a class's own scope goes
+  on into that class's bases, so it reads that class's base-specifier choice, whatever the lookup form
+  (a qualified name, a member access `.m`/`.f()`/`->`, the class-scope step of an unqualified name, a
+  lookup made while a helper alias such as `GetT<X> = typename X::type` is substituted, the lookup of
+  a key at namespace scope). Whatever the search finds, and whatever its form (an unqualified name's
+  class-scope step that finds nothing included: a choice that brought the name in would hide the outer
+  declaration; a failed qualified lookup: it would flip a substitution failure), each class it went
+  through whose choice is missed charges the innermost open holder (rule L; H1: the innermost key,
+  extent or deduced-default attempt); the member extents around a key are charged by rule K when that
+  key closes. A lookup whose answer only decides a diagnostic (the template-parameter shadow check)
+  records no read (examples of rule L: `S5<long>::rd<char>` naming `typename S5::type`, `S5::v` or
+  `S5::template t<U>`, a member access
+  `decl<SC&>().m`, `GetT<SB>` inside `SB<long>::rd`, and `GetT<SN<long>>` itself). A class's choice is
+  missed when its committed `BaseClause` key is not certified (its own account, or a delegation it
+  records, for example the alias that names the base), or, with no committed key (a
+  key a module image left out included), when its pattern has an impure base-clause; a declared class
+  (non-template, explicit specialization) carries its bases in its own declaration extent instead. A key
+  that already records the delegation to that class's `BaseClause` key (WP-4986) is not charged again;
+  the edges a closing key binds are recorded before its queued reads are applied. This is decided by the
+  recorded edge, never by the key's kind: a key that runs a deduction whose rows carry no such edge is
+  charged (a static member whose initializer selects a partial specialization whose match reads
+  `Tr<T>::value` inherited from a base chosen through a missed specialization). A name found in the
+  class's own scope, or in a nearer class that hides the chosen base, never enters the chosen base, so
+  that choice is not read (a using-declaration is a member: what its own declaration read charges
+  through its member extent); a class whose bases are non-dependent or pure, or whose choice is fully
+  keyed, charges nothing; and so does a reader of the class's completion alone (D2 below). The reads
+  are taken at the lookup and applied before the next holder closes (`Sema::drain_base_choice_reads`),
+  each class's answer memoized once the class is complete. A member alias template, a member typedef
+  or any member of a dependent context so charged enters `extent_miss`, which a PCH and a module image
+  carry (an instantiated member with no declaration word of its own as its class and the pattern
+  member it was instantiated from, `member_extent_miss`, marked again when the importer builds the
+  class), so a member of a nested class instantiated later, in this unit or in one that imports it,
+  that names the typedef charges; any other member (a static data member, a function, an enumerator, a
+  field, a member class) is remembered for the unit only, its miss being also the class's, which is
+  carried. The class's extent takes the miss of every member except a member typedef, alias or alias
+  template of an implicit instantiation: such a member is read only by name (rule M) or by enumeration,
+  so its miss sets its own bit and the class's member flag, which a reader that enumerates members reads
+  together with the class's bit. The aliased type of a member alias template is one of its
+  class's declarations: the alias's key consults the alias template's own bit, and links the class
+  (X3) when it opens, so it charges when the alias template is in `extent_miss`, when the class, one
+  accounted through its declaration extent (a non-template class, an explicit specialization), is,
+  or, under the class's own open extent, when that extent has already missed. A member alias template
+  that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
+  helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
+  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. Head
+  reads: the rule L and rule M reads logged since the defining head of a template began (template heads
+  open, no instantiation running) are its pattern's, for a template formed through the
+  template-declaration path (`Sema::finish_template_pattern`) or a templated class whose extent
+  `begin_class_extent` opens. A class template's, member class template's or partial specialization's
+  are replayed into its class extent when that opens; a function or alias template's into an extent of
+  the pattern when the template is formed; a variable template's, with its initializer's, when its head
+  ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
+  P), by the lookups that find it (rule M) and by the instantiation of a variable template's
+  specialization. Known limits of head reads, later work (WP-5106, the template head as a holder): a
+  default template argument written on another declaration than the defining one (an out-of-line
+  member class template, a forward declaration, a function template redeclaration that adds it) is not
+  replayed; rule K reads in a head, an aliased type, a declaration or a variable initializer (a missed
+  alias key committed under it) are not logged; rule M reads at namespace scope (a member whose own
+  declaration missed, found from a namespace-scope template's head, aliased type or initializer) are not
+  charged; a variable template partial specialization's head and initializer and a concept's constraint
+  expression are not replayed; an explicit specialization's template-argument list, in a class or at
+  namespace scope, is not replayed. Not a head read, and also a known limit: a
+  call that uses a member function's default function argument (a complete-class context, parsed after
+  the class's members, of a member function or member function template) does not read what that
+  default argument read, so its reader is not charged by a missed base choice it found. Reads made by a non-template
+  declaration at namespace scope and by an out-of-line definition of a placeholder member have no bit
+  yet.
+  **Constexpr bodies** (WP-4641). A constant evaluation reads the bodies of
+  the functions it calls, and a body is no declaration of its class, so the
+  parsed definition of a `constexpr` or `consteval` function has a body
+  extent of its own, from the start of its function-body (a
+  ctor-initializer and a function-try-block included) to its end, wherever
+  the definition is written (in its class, out of line, at namespace scope,
+  in a template's definition, where it records what the body reads
+  non-dependently, for every specialization), and so has the instantiated
+  body of a `constexpr` function template specialization or class template
+  member. It records only what the body reads: a specialization whose
+  extent missed, an unproved exception specification, a trait's read set.
+  What an evaluation in the body (a speculative fold, a local constant)
+  cannot prove is no read of the body, and every key that evaluates the
+  function proves it again through the body closure below: under a body
+  extent, the root walk, its closure and an evaluation's on-demand parts
+  charge the holder below the body extents (a class extent re-opened for a
+  placeholder member's body, an enclosing key or attempt, as without body
+  extents), and with no such holder they do not run, so neither a lambda,
+  `new`, `__func__` nor a function template call in a body puts its
+  function in `body_miss`, and parsing a body walks no callee closure. A
+  miss there puts the defining function's first declaration in
+  `body_miss`, which a PCH and a module image carry, and is also observed
+  by the holder below (a class extent re-opened for a placeholder member's
+  body keeps its charge, an enclosing body charges). The body of a function that is not `constexpr`
+  has no body extent, as it is never evaluated (a member body that names a
+  missed specialization still leaves its class complete). A function named
+  in an evaluated root (called, constructed, destroyed, its address taken)
+  whose body or whose pattern's body is in `body_miss` charges, whether or
+  not its definition is dependent and whether or not it has a committed
+  `ConstexprBody` key; such a key is itself charged when its pattern's body
+  is. A function whose definition is not dependent, which the root walk
+  otherwise leaves transparent (the same code for every argument), is
+  walked with the bodies it reaches, each once per evaluation (its body
+  closure). The closure charges what the root walk charges: an unproved
+  unevaluated form (a class-property or operation trait in a body was
+  evaluated under its body extent, which took its read set; any other
+  trait is an unevaluated form), a variable read with an unproved
+  initializer, a function whose definition is dependent and whose body is
+  not instantiated yet (unless its committed key is delegated to: the
+  evaluation instantiates it), an unproved default argument or default
+  member initializer, an object of a polymorphic class template
+  specialization, a function in `body_miss`, and a statement it does not
+  list (a coroutine, `asm`, a computed `goto`). It walks the proved default
+  arguments and default member initializers the root uses, every function a
+  body names (an instantiated specialization's body as any other, its
+  reads recorded by its own body extent; a member specialization's body not
+  instantiated yet in its pattern's, which names the same functions), the
+  destructors of the local variables and subobjects it
+  destroys, and, for a polymorphic class it constructs, the virtual members
+  of the class and its bases (a virtual call through a non-template
+  function). It is bounded by 4096 statement and expression nodes, a
+  property of the call graph: a key whose evaluation reaches a larger
+  closure charges (a fail-closed over-charge), the function itself not
+  being in `body_miss`. Cost, with keys on only (without
+  `-fkiln-written-ref-keys` no body extent opens and no closure is
+  walked): the closure is walked again by every evaluation that reaches
+  it, linear in the evaluations and bounded by the cap; parsing a body
+  walks none (its speculative folds run no walk). On a chain of
+  `constexpr` functions each calling the previous one, the parse with no
+  key is within measurement noise of what it was without body extents
+  (125 to 4000 functions), and 50 keys each evaluating a closure just
+  under the cap (225 functions) make the parse about 1.5 times as costly,
+  about 2 ms per key in a debug build; past the cap the walk stops at
+  the cap. On real code (all the libstdc++ headers, LLVM's support
+  library) the difference is within measurement noise. A per-function memo of the
+  closure's verdict, kept until a miss is recorded, is planned follow-up
+  work. `body_miss` is fixed at the body's definition, so the account
+  does not depend on whether the call's value was computed before
+  (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  Not covered: a lambda's call operator defined outside every `constexpr`
+  body (a namespace-scope lambda), and a namespace-scope variable's
+  initializer. A
+  specialization's own completion is linked as for any other read, so a reader of `KeyedBase<int>` whose
+  `BaseClause` key is charged is still complete (D2: the class's own key holds that charge). Known
+  limits: a reader of the class's completion that reads the base choice with no lookup (a conversion to
+  a base, `__is_base_of`/`__is_convertible`, argument-dependent lookup through an associated base's
+  friend, an inherited conversion function) is not charged by it (rule B, later work); a child key's
+  account that grows after an extent resolved it as certified is not seen again; a base reader with no
+  completion request is not charged (the read audit that would find it is later work); a child key relied on while it is still open (a
+  cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
   would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default
@@ -13698,7 +13908,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   caller before the default's rows are rekeyed (WP-4636).
   Accepted-side evidence through a substituted function return type, an
   alias-template key or a typedef that depends on a partial's value is
-  covered separately by WP-4649.
+  covered separately by WP-4649; an alias-template key reaches an accepted
+  partial selected during its substitution through the delegation above.
   These rules are the coverage of dependence that a definition-time
   binding hides: would-be-dependent spellings in constraint regions
   (WP-4529), reads of value-dependent variables through resolved
@@ -13866,7 +14077,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   `attempt_limit`), so plain `census` and `census --verify` produce
   byte-identical census output and mode-independent memory-report counts
   (WP-4815, WP-4829).
-  The normal written-reference dump names unaccounted region entries by location,
+  The dump prints each key's verdict (`cert=1` certified, `cert=0` not) after its account, and every
+  delegation it records (`delegation=`), not only a failed key's; the census adds a `certified=` column,
+  and the ratchet is on `certified` (WP-5068). The normal written-reference dump names unaccounted
+  region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
   The census also counts short-circuited dependent lookups whose written
@@ -14326,7 +14540,9 @@ when lookup reached an unusable declaration and `naming=` when available.
 A failed key prints
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
-and `delegation=<header>` for a linked edge to or from a committed attempt.
+and `delegation=<header>` for a linked edge to or from a committed attempt,
+or to a key whose closure is charged (§18.14.11: a charge a consumer
+reaches only through that edge).
 A deduction header uses the function template's semantic signature,
 template head and constraints, followed by the key arguments and
 `#<step>[<index>]/e<count>`.
@@ -14730,6 +14946,13 @@ special-member, type-trait, and partial-specialization match attempts:
      declaration, the innermost instantiation frame being
      `ClassInstantiation` or `MemberClass` — where no row owns it. Never set
      on a `Deduction` or `PartialMatch` key.
+  10. `ParentOmitted` (tag `9`, dump `place=unplaced reason=parent-omitted`,
+     WP-5087): a key of any kind placed at `Subst(outer)` whose enclosing key
+     `outer` was left out of a module declaration image, or did not import
+     from it. Only an image sets it: the exporter gives it to the child when
+     it drops the `Subst(outer)` link, and the importer when a `place_attempts`
+     tag-`3` link names a parent key that did not import. The child's chain
+     is cut, so it proves nothing (see "Nested attempts and made-by links").
 
   Every `Deduction` or `PartialMatch` key where `subst_place_incomplete(key)`
   is `Some(_)` (carrying `PLACE_INCOMPLETE` for any reason — including
@@ -14765,7 +14988,10 @@ special-member, type-trait, and partial-specialization match attempts:
   A memoized **successful** deduction hit is not counted as a reuse of nested
   `PartialMatch` keys: its result is identical by construction, and any
   selection change at the repeat call appears directly as a written-ref
-  difference at the call row itself.
+  difference at the call row itself. Nor does the hit re-link the attempt
+  keys its signature placed, so a recording key whose call hits the memo
+  (a second alias making the same call as a first, among others) records
+  no delegation to a charged one (§18.14.11): a known limit, WP-5107.
 - **Rollback and rekeying:** `truncate`, `drop_specs_since`, `update_spec`,
   `pin_token_less_since`, `replace_token_less_cause_since`,
   `drop_token_less_matching`, `rekey_token_less_since`, and `claim_range`
@@ -14780,16 +15006,20 @@ special-member, type-trait, and partial-specialization match attempts:
   `place=unplaced` (for `Unplaced`) or `place=unplaced reason=<reason>` (for
   `unswept:type-head`, `unswept:spec-replay`, `unswept:hook`,
   `unswept:ambient`, `unrecorded-selection`, `const-eval`,
-  `deduction-guide`, or `class-definition`) when `subst_place_incomplete(key)` is
-  `Some(_)`.
+  `deduction-guide`, `class-definition`, or `parent-omitted`) when
+  `subst_place_incomplete(key)` is `Some(_)`. Since WP-5087 a key block also
+  prints one `keys  key=<header> made=<row>` line per template-keyed row the
+  key made (see "Nested attempts and made-by links"), after its places.
   Non-keys dumps (`-fkiln-dump-written-refs` without `-fkiln-written-ref-keys`)
   are unchanged. Under `-fkiln-dump-written-ref-census`, `dump_subst_census`
   also prints per-reason `census-place-incomplete <reason> <count>` counts
   (over `Deduction` and `PartialMatch` keys only), per kind and reason
   `census-subst-place-incomplete <kind> <reason> <count>` counts over the
   other kinds (WP-4981; reported by the keys sweep, not ratcheted, any
-  `unplaced` failing it), and
-  `census-written-rows-under-declared-performer <count>`.
+  `unplaced` failing it),
+  `census-written-rows-under-declared-performer <count>`, and (WP-5087)
+  `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>` and
+  `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`.
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links
@@ -14862,7 +15092,8 @@ special-member, type-trait, and partial-specialization match attempts:
     home); `unswept:type-head` (a `TypeHead` performer
     with no row or a misheaded one); `const-eval` and `deduction-guide` (the
     exempt homes); and `unplaced`, a defect (below). It never carries
-    `unrecorded-selection`, which only attempts derive.
+    `unrecorded-selection`, which only attempts derive. A key of any kind
+    read from a module image can also carry `parent-omitted` (WP-5087).
   - *Per kind* (where a key of each kind is placed; any kind can carry any of
     the reasons above instead):
     - `Alias`: placed where the alias template-id is written (`written`,
@@ -14884,6 +15115,98 @@ special-member, type-trait, and partial-specialization match attempts:
     place, reason, delegation and row they had; only these keys derive
     `UnrecordedSelection`, and only they are counted by
     `census-place-incomplete` and its ratchet.
+- **Nested attempts and made-by links (WP-5087):** a refactoring client
+  that accepts a lost outer attempt (its place, the call, compares equal)
+  must be able to account for the records that attempt made inside its own
+  substitution: its nested keys, and the template-keyed rows its run
+  recorded. Both are linked to the outer attempt; nothing else is.
+  - *Nested keys:* a key substituted, cached or repeated inside another
+    keyed substitution is placed at `Subst(outer)` of the innermost enclosing
+    key (the rules above). A key whose places are all `Subst(_)` is
+    *nested*; its *chain* is the graph of those places read transitively. A
+    chain ends at a construct (some key on it has a place that is not
+    `Subst`), at a reason (no construct is reached and some key on it has a
+    `PLACE_INCOMPLETE` reason), at a cycle, or dead (a key on it has no
+    place at all). The last two are defects. For example, a failed deduction
+    `h<int>` that substitutes the alias `is_detected<has_f_t, int>`, whose
+    partial-specialization match of `detector` substitutes `has_f_t<int>`,
+    gives the chain `alias has_f_t<int> -> partial detector<...> -> alias
+    is_detected<...> -> deduce h<int> -> written:expr` (the call), one
+    `place=subst:<header>` line per link
+    (tests/conformance/written_refs/nested-attempt-made-by.cpp). A key's
+    identity is unchanged: a nested attempt shared by two outer attempts, or
+    reused by a cache hit or a `Skip` repeat, is one record with one
+    `Subst(outer)` place per outer attempt, and the keys nested below a
+    reused key reach the new outer attempt through it. Places are a set,
+    printed sorted by the header printer, so they never depend on which
+    outer attempt ran first, and they name no internal id. A chain is no
+    deeper than the nesting of key scopes, which the instantiation depth
+    limit bounds. A key's end is the best end its chain reaches (construct,
+    then reason, then cycle, then dead), computed per strongly connected
+    component of the places, O(keys + links), so it does not depend on key
+    order; readers treat a cycle as failing closed.
+  - *Made-by links:* an ordinary row keyed by a template rather than a
+    specialization (§18.9.2: an alias template's, a default argument's
+    template's, a constraint's template's or an NTTP type's template's row,
+    one per distinct resolution, with no arguments) and a token-less row held
+    by such a template (§18.15, `spec=<template>`) that bind a declaration or
+    a builtin keep the set of committed keys whose run recorded them:
+    `WrittenRefs::subst_spec_made_by(row)` and
+    `WrittenRefs::subst_token_less_made_by(id) -> &[SubstKeyId]`, sorted,
+    each key once (`spec_template_keyed(row)` and
+    `token_less_template_keyed(id)` give the kind bits, `None` for a row that
+    is not template-keyed). The links are made when a key scope closes, from
+    the rows the scope recorded: a scope that commits or repeats its key
+    (`KeyMode::Skip`) links them to that key. A cache hit that replays an
+    alias or constraint memo re-records each row under its natural owner:
+    the row is noted as template-keyed with the kind it had when the memo
+    captured it (under an alias guide, the guide's kind), whatever path
+    first recorded it, and linked to the key of the hit (the alias type-id
+    or satisfaction key it is for), else to the replaying scope's key, else
+    marked. An NTTP type substituted while matching a template template
+    argument records its rows as a `PriorArgSubstitution` frame would, as
+    made-by rows of its kind. So the set does not depend on which use came
+    first: a template used through CTAD and then by name gets the same
+    makers as the reverse order. A row recorded
+    with no key to link to gets its `unkeyed` mark
+    (`SpecRef::unkeyed`, or the token-less row's own mark) instead: a
+    scope that closed without a key (whatever its outcome), a row recorded
+    with no key scope open (alias-template CTAD guide building), or a row
+    whose every maker a rollback or an image dropped. A row a `Skip` repeat
+    adds that its first run did not record (one a redeclaration since then
+    makes visible) keeps its `unkeyed` mark, since no recording run
+    accounted for it, and is also linked to the key it repeats, so the set
+    does not depend on whether the verifier re-ran the attempt. A row is therefore
+    *made* (some maker), *unkeyed* (no maker, a mark), or *unattributed*
+    (neither), a defect. A merge of two equal rows (`update_spec`) keeps the
+    union; a rekey to a specialization drops the links; `truncate` remaps
+    them through the compacted keys.
+  - *Dump:* in the key block of each maker, one line per row it made,
+    sorted and deduplicated: `keys  key=<header> made=spec:<lo>-<hi> <role>
+    '<text>' -> <row>`, where `<row>` is the row's full `specs()` line tail
+    (entity, `found=`, `spec=`, routes and the other fields that make rows
+    distinct), or `made=tokenless:<row>` with the token-less row's dump line.
+  - *Census:* `census-nested-place` counts the nested keys by chain end;
+    `census-operand-rows` counts the template-keyed rows that bind a
+    declaration or a builtin as `made`, `unkeyed` or `unattributed`; a row
+    of a template declaration that binds but no path noted as template-keyed
+    also counts as `unattributed` (except in a table that restored a PCH
+    prefix or imported a module image made without keys, whose rows could
+    not be noted and whose `Unrecorded` key gap already fails them closed). The keys sweep and `cargo xtask
+    written-refs census` fail on any `cycle`, `dead` or `unattributed`, and
+    `census --check` ratchets `unkeyed` and `reason` like the unaccounted
+    cells: a rise needs `--update` and a reason.
+  - *Verifier:* `KILN_VERIFY_WRITTEN_REFS=1` reports a nested key whose
+    chain is a cycle or dead, an unattributed row, and a row of a template
+    declaration that was never noted as template-keyed.
+  - *Consumer contract:* a record present on one side only is accounted
+    with its outer attempts when every key it is linked to (its `Subst`
+    places, or a row's makers) is an attempt accepted as lost or is itself
+    accounted, recursively, and the row has no `unkeyed` mark. Everything
+    else fails closed: any `PLACE_INCOMPLETE` reason on the chain
+    (`parent-omitted` included), a cycle, a dead chain, `diverged`, an
+    `unkeyed` mark, and a producer without the links (keys off, or a PCH or
+    image older than the versions below).
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 293`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
@@ -14894,7 +15217,16 @@ special-member, type-trait, and partial-specialization match attempts:
   (PCH identity `written-reference attempt evidence` policy `4`,
   `IMAGE_VERSION = 190`) the links and flags of
   every key kind are carried and validated (a key in range, of any kind) and
-  `place_incomplete` adds tag `8` (`ClassDefinition`).
+  `place_incomplete` adds tag `8` (`ClassDefinition`). Since WP-5087 (PCH
+  `FORMAT_VERSION = 311`, attempt-evidence policy `5`, `IMAGE_VERSION =
+  198`) PCH snapshots carry `subst_spec_made_by` and
+  `subst_token_less_made_by` (each row's kind bits, marks and sorted makers,
+  strictly sorted by row, token-less ids renumbered with the live rows) and
+  module images carry `made_by` (`(tag, row, kind, unkeyed, keys)`, tag `1`
+  a `specs()` row and `2` a token-less row, strictly sorted, keys strictly
+  sorted image key indices). A maker left out of the image, or one that
+  does not import, gives the row its `unkeyed` mark. `place_incomplete` adds
+  tag `9` (`ParentOmitted`).
 
 ### 18.15 Token-less selections (WP-3706)
 

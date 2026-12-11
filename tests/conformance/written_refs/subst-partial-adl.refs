@@ -24,12 +24,12 @@
 31:28-31:29  type  'U' -> n::U@20:8 q=31:25 in=static_assert@31:1 routes=qual(n@17:11->n::U@20:8)
 31:16-31:24  nns  'can_swap' -> can_swap@23:41 in=static_assert@31:1
 31:32-31:37  expr  'value' -> can_swap<n::U>::value@24:25 q=31:16 in=static_assert@31:1
-keys  key=partial:can_swap@27:8<n::S, void> rows=3 unaccounted=0
+keys  key=partial:can_swap@27:8<n::S, void> rows=3 unaccounted=0 cert=1
 keys  key=partial:can_swap@27:8<n::S, void> place=written:nns@30:15
 keys  key=partial:can_swap@27:8<n::S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:can_swap@27:8<n::S, void> root[0]=n::S
 keys  key=partial:can_swap@27:8<n::S, void> root[1]=decltype(swap(declval<n::S &>(), declval<n::S &>()))
-keys  key=partial:can_swap@27:8<n::U, void> rows=3 unaccounted=0 failed
+keys  key=partial:can_swap@27:8<n::U, void> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:can_swap@27:8<n::U, void> fail=sema_ovl_no_viable_function_in_call at=27:29
 keys  key=partial:can_swap@27:8<n::U, void> place=written:nns@31:16
 keys  key=partial:can_swap@27:8<n::U, void> place=unplaced reason=unrecorded-selection

@@ -74,39 +74,41 @@
 69:33-69:38  expr  'value' -> IC<bool, true>::value@12:22 q=69:15 in=static_assert@69:1
 70:16-70:27  nns  'UseNttpConv' -> UseNttpConv@68:8 in=static_assert@70:1
 70:35-70:40  expr  'value' -> IC<bool, false>::value@12:22 q=70:16 in=static_assert@70:1
-keys  key=base-clause:UseNttpClass@49:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseNttpClass@49:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseNttpClass@49:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseNttpClass@49:8<int> root[0]=IC<bool, HasNttpClass<int>::value>
 keys  key=base-clause:UseNttpClass@49:8<int> unaccounted-misses=1
-keys  key=base-clause:UseNttpClass@49:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseNttpClass@49:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseNttpClass@49:8<long> delegation=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1
 keys  key=base-clause:UseNttpClass@49:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseNttpClass@49:8<long> root[0]=IC<bool, HasNttpClass<long>::value>
 keys  key=base-clause:UseNttpClass@49:8<long> unaccounted-misses=1
-keys  key=base-clause:UseNttpConv@68:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseNttpConv@68:8<int> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:UseNttpConv@68:8<int> delegation=nttp-type:HasNttpConv@60:8<int>#1
 keys  key=base-clause:UseNttpConv@68:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseNttpConv@68:8<int> root[0]=IC<bool, HasNttpConv<int, 0>::value>
 keys  key=base-clause:UseNttpConv@68:8<int> unaccounted-misses=1
-keys  key=base-clause:UseNttpConv@68:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseNttpConv@68:8<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:UseNttpConv@68:8<long> delegation=nttp-type:HasNttpConv@60:8<long>#1
 keys  key=base-clause:UseNttpConv@68:8<long> delegation=deduce:HasNttpConv<long, BoolLit<long>{}>::test(typename EI<false, type-parameter-0-0>::type *) -> char template<type-parameter-0-0><int>#deduce/e1
 keys  key=base-clause:UseNttpConv@68:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseNttpConv@68:8<long> root[0]=IC<bool, HasNttpConv<long, 0>::value>
 keys  key=base-clause:UseNttpConv@68:8<long> unaccounted-misses=1
-keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 rows=0 unaccounted=1 failed
+keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 rows=0 unaccounted=1 failed cert=0
 keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 fail=sema_expr_not_cce
 keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 place=spec:expr@46:36 in=HasNttpClass<long>@41:8
 keys  key=deduce:HasNttpClass<long>::test(typename StructTarg<type-parameter-0-0, (int)0>::type *) -> char template<type-parameter-0-0><ConvNttp<long>>#deduce/e1 unaccounted-misses=1
-keys  key=deduce:HasNttpConv<long, BoolLit<long>{}>::test(typename EI<false, type-parameter-0-0>::type *) -> char template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 failed
+keys  key=deduce:HasNttpConv<long, BoolLit<long>{}>::test(typename EI<false, type-parameter-0-0>::type *) -> char template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:HasNttpConv<long, BoolLit<long>{}>::test(typename EI<false, type-parameter-0-0>::type *) -> char template<type-parameter-0-0><int>#deduce/e1 fail=sema_typename_nested_not_found at=62:39
 keys  key=deduce:HasNttpConv<long, BoolLit<long>{}>::test(typename EI<false, type-parameter-0-0>::type *) -> char template<type-parameter-0-0><int>#deduce/e1 place=spec:expr@65:36 in=HasNttpConv<long, BoolLit<long>{}>@60:8
 keys  key=deduce:HasNttpConv<long, BoolLit<long>{}>::test(typename EI<false, type-parameter-0-0>::type *) -> char template<type-parameter-0-0><int>#deduce/e1 unaccounted-misses=1
-keys  key=nttp-type:HasNttpConv@60:8<int>#1 rows=0 unaccounted=0
+keys  key=nttp-type:HasNttpConv@60:8<int>#1 rows=0 unaccounted=0 cert=1
 keys  key=nttp-type:HasNttpConv@60:8<int>#1 place=subst:base-clause:UseNttpConv@68:8<int>
 keys  key=nttp-type:HasNttpConv@60:8<int>#1 root[0]=BoolLit<int>
-keys  key=nttp-type:HasNttpConv@60:8<long>#1 rows=0 unaccounted=0
+keys  key=nttp-type:HasNttpConv@60:8<long>#1 rows=0 unaccounted=0 cert=1
 keys  key=nttp-type:HasNttpConv@60:8<long>#1 place=subst:base-clause:UseNttpConv@68:8<long>
 keys  key=nttp-type:HasNttpConv@60:8<long>#1 root[0]=BoolLit<long>
-keys  key=partial:EI@24:8<true, int> rows=0 unaccounted=0
+keys  key=partial:EI@24:8<true, int> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@24:8<true, int> place=spec:expr@65:36 in=HasNttpConv<int, BoolLit<int>{}>@60:8
 keys  key=partial:EI@24:8<true, int> root[0]=true
 keys  key=partial:EI@24:8<true, int> root[1]=int

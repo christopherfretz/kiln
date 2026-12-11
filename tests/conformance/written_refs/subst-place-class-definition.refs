@@ -57,38 +57,43 @@
 44:16-44:22  nns  'holder' -> mini::holder@24:27 q=44:10 in=legacy::use@42:5 routes=qual(mini@13:11->mini::holder@24:27)
 44:32-44:45  nns  'constructible' -> mini::holder<lib::P>::constructible@25:9 q=44:16 in=legacy::use@42:5
 44:47-44:52  expr  'value' -> mini::bool_constant<true>::value@14:64 q=44:32 in=legacy::use@42:5
-keys  key=alias:mini::bool_c@15:25<false> rows=0 unaccounted=0
+keys  key=alias:mini::bool_c@15:25<false> rows=0 unaccounted=0 cert=1
 keys  key=alias:mini::bool_c@15:25<false> place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<>...>
 keys  key=alias:mini::bool_c@15:25<false> root[0]=bool_constant<false>
-keys  key=alias:mini::bool_c@15:25<true> rows=0 unaccounted=0
+keys  key=alias:mini::bool_c@15:25<true> rows=0 unaccounted=0 cert=1
 keys  key=alias:mini::bool_c@15:25<true> place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
 keys  key=alias:mini::bool_c@15:25<true> root[0]=bool_constant<true>
-keys  key=alias:mini::enable_if_t@22:41<true, void> rows=1 unaccounted=0
+keys  key=alias:mini::enable_if_t@22:41<true, void> rows=1 unaccounted=0 cert=1
 keys  key=alias:mini::enable_if_t@22:41<true, void> place=written:template@43:9
+keys  key=alias:mini::enable_if_t@22:41<true, void> made=spec:22:81-22:85 type 'type' -> mini::enable_if<true>::type@21:54 spec=mini::enable_if_t@22:41
 keys  key=alias:mini::enable_if_t@22:41<true, void> root[0]=typename enable_if<true, void>::type
-keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> rows=0 unaccounted=0
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> rows=0 unaccounted=0 cert=1
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> delegation=alias:mini::bool_c@15:25<false>
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> place=subst:default:mini::base@23:61<lib::P>#1
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> root[0]=bool_c<__is_constructible(lib::P)>
-keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> rows=0 unaccounted=0
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> rows=0 unaccounted=0 cert=1
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> delegation=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0
+keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> delegation=alias:mini::bool_c@15:25<true>
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> place=subst:base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...>
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> place=unplaced reason=class-definition
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> root[0]=bool_c<__is_constructible(lib::P, lib::P)>
-keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> rows=0 unaccounted=0
+keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> delegation=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> place=unplaced reason=class-definition
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> root[0]=is_constructible_impl<lib::P, lib::P>
-keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 fail=sema_typename_nested_not_found at=34:42
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=spec-entry:mem-init@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=tokenless:type-query@17:38 in=mini::is_constructible_impl@17:7
-keys  key=default:mini::base@23:61<lib::P>#1 rows=0 unaccounted=0
+keys  key=default:mini::base@23:61<lib::P>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:mini::base@23:61<lib::P>#1 delegation=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...>
 keys  key=default:mini::base@23:61<lib::P>#1 place=unplaced reason=class-definition
 keys  key=default:mini::base@23:61<lib::P>#1 root[0]=mini::is_constructible_impl<lib::P>
-keys  key=default:mini::base@23:61<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:mini::base@23:61<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:mini::base@23:61<type-parameter-0-0>#1 place=written:base@24:36
 keys  key=default:mini::base@23:61<type-parameter-0-0>#1 root[0]=mini::is_constructible_impl<T>
-keys  key=partial:mini::enable_if@21:27<true, void> rows=0 unaccounted=0
+keys  key=partial:mini::enable_if@21:27<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:mini::enable_if@21:27<true, void> place=subst:alias:mini::enable_if_t@22:41<true, void>
 keys  key=partial:mini::enable_if@21:27<true, void> root[0]=true
 keys  key=partial:mini::enable_if@21:27<true, void> root[1]=void

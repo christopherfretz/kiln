@@ -160,68 +160,97 @@
 88:29-88:34  expr  'value' -> DefOwnV<int>::value@74:25 q=88:15 in=static_assert@88:1
 88:39-88:46  nns  'DefOwnV' -> DefOwnV@73:64 in=static_assert@88:1
 88:56-88:61  expr  'value' -> DefOwnV<double>::value@74:25 q=88:39 in=static_assert@88:1
-keys  key=alias:AliasFixedExc@64:26<int> rows=2 unaccounted=0
+keys  key=alias:AliasFixedExc@64:26<int> rows=2 unaccounted=0 cert=1
 keys  key=alias:AliasFixedExc@64:26<int> place=written:template@85:25
+keys  key=alias:AliasFixedExc@64:26<int> made=spec:64:51-64:52 operator '&' -> (builtin) spec=AliasFixedExc@64:26 how=builtin
+keys  key=alias:AliasFixedExc@64:26<int> made=spec:64:65-64:66 expr 'f' -> FixedExc<int>::f@61:8 spec=AliasFixedExc@64:26
 keys  key=alias:AliasFixedExc@64:26<int> root[0]=decltype(&FixedExc<int>::f)
-keys  key=alias:AliasNoExc@65:26<int> rows=2 unaccounted=0
+keys  key=alias:AliasNoExc@65:26<int> rows=2 unaccounted=0 cert=1
 keys  key=alias:AliasNoExc@65:26<int> place=written:template@86:25
+keys  key=alias:AliasNoExc@65:26<int> made=spec:65:48-65:49 operator '&' -> (builtin) spec=AliasNoExc@65:26 how=builtin
+keys  key=alias:AliasNoExc@65:26<int> made=spec:65:62-65:63 expr 'g' -> FixedExc<int>::g@62:8 spec=AliasNoExc@65:26
 keys  key=alias:AliasNoExc@65:26<int> root[0]=decltype(&FixedExc<int>::g)
-keys  key=alias:AliasOwnV@72:26<double> rows=1 unaccounted=0
+keys  key=alias:AliasOwnV@72:26<double> rows=1 unaccounted=0 cert=1
 keys  key=alias:AliasOwnV@72:26<double> place=written:nns@87:41
+keys  key=alias:AliasOwnV@72:26<double> made=spec:72:62-72:66 type 'type' -> OwnVHolder<double>::type@70:9 spec=AliasOwnV@72:26
 keys  key=alias:AliasOwnV@72:26<double> root[0]=typename OwnVHolder<double>::type
-keys  key=alias:AliasOwnV@72:26<int> rows=1 unaccounted=0
+keys  key=alias:AliasOwnV@72:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:AliasOwnV@72:26<int> place=written:nns@87:15
+keys  key=alias:AliasOwnV@72:26<int> made=spec:72:62-72:66 type 'type' -> OwnVHolder<int>::type@70:9 spec=AliasOwnV@72:26
 keys  key=alias:AliasOwnV@72:26<int> root[0]=typename OwnVHolder<int>::type
-keys  key=alias:AliasPureTd@20:26<int> rows=1 unaccounted=0
+keys  key=alias:AliasPureTd@20:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:AliasPureTd@20:26<int> place=written:template@77:25
+keys  key=alias:AliasPureTd@20:26<int> made=spec:20:60-20:64 type 'type' -> PureTd<int>::type@17:9 spec=AliasPureTd@20:26
 keys  key=alias:AliasPureTd@20:26<int> root[0]=typename PureTd<int>::type
-keys  key=alias:AliasStaticAssert@53:26<int> rows=1 unaccounted=0
+keys  key=alias:AliasStaticAssert@53:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:AliasStaticAssert@53:26<int> place=written:template@83:25
+keys  key=alias:AliasStaticAssert@53:26<int> made=spec:53:76-53:80 type 'type' -> WithStaticAssert<int>::type@51:9 spec=AliasStaticAssert@53:26
 keys  key=alias:AliasStaticAssert@53:26<int> root[0]=typename WithStaticAssert<int>::type
-keys  key=alias:AliasStaticAssert@53:26<long> rows=1 unaccounted=0
+keys  key=alias:AliasStaticAssert@53:26<long> rows=1 unaccounted=0 cert=1
 keys  key=alias:AliasStaticAssert@53:26<long> place=written:template@83:67
+keys  key=alias:AliasStaticAssert@53:26<long> made=spec:53:76-53:80 type 'type' -> WithStaticAssert<long>::type@51:9 spec=AliasStaticAssert@53:26
 keys  key=alias:AliasStaticAssert@53:26<long> root[0]=typename WithStaticAssert<long>::type
-keys  key=base-clause:Bc@27:27<int> rows=0 unaccounted=1
+keys  key=base-clause:Bc@27:27<int> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Bc@27:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:Bc@27:27<int> root[0]=IC<bool, noexcept(W<int>())>
 keys  key=base-clause:Bc@27:27<int> unaccounted-misses=1
-keys  key=base-clause:Bc@27:27<long> rows=0 unaccounted=1
+keys  key=base-clause:Bc@27:27<long> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Bc@27:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:Bc@27:27<long> root[0]=IC<bool, noexcept(W<long>())>
 keys  key=base-clause:Bc@27:27<long> unaccounted-misses=1
-keys  key=default:DefBcReader@28:50<int>#1 rows=1 unaccounted=0
+keys  key=default:DefBcReader@28:50<int>#1 rows=1 unaccounted=0 cert=0
+keys  key=default:DefBcReader@28:50<int>#1 delegation=base-clause:Bc@27:27<int>
 keys  key=default:DefBcReader@28:50<int>#1 place=written:nns@79:15
+keys  key=default:DefBcReader@28:50<int>#1 made=spec:28:36-28:41 expr 'value' -> IC<bool, true>::value@12:56 spec=DefBcReader@28:50 naming=Bc<int>@27:27
 keys  key=default:DefBcReader@28:50<int>#1 root[0]=true
-keys  key=default:DefBcReader@28:50<long>#1 rows=1 unaccounted=0
+keys  key=default:DefBcReader@28:50<long>#1 rows=1 unaccounted=0 cert=0
+keys  key=default:DefBcReader@28:50<long>#1 delegation=base-clause:Bc@27:27<long>
 keys  key=default:DefBcReader@28:50<long>#1 place=written:nns@79:43
+keys  key=default:DefBcReader@28:50<long>#1 made=spec:28:36-28:41 expr 'value' -> IC<bool, false>::value@12:56 spec=DefBcReader@28:50 naming=Bc<long>@27:27
 keys  key=default:DefBcReader@28:50<long>#1 root[0]=false
-keys  key=default:DefNonDepBody@44:78<int>#1 rows=2 unaccounted=0
+keys  key=default:DefNonDepBody@44:78<int>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:DefNonDepBody@44:78<int>#1 place=written:nns@82:15
+keys  key=default:DefNonDepBody@44:78<int>#1 made=spec:44:37-44:56 expr 'nondep_body_deduced' -> nondep_body_deduced<int>@40:25 found=nondep_body_deduced@40:25 spec=DefNonDepBody@44:78 adl-ns= routes=ord(::->nondep_body_deduced@40:25)
+keys  key=default:DefNonDepBody@44:78<int>#1 made=spec:44:64-44:69 expr 'value' -> IC<int, 5>::value@12:56 spec=DefNonDepBody@44:78 routes=member(IC<int, 5>@12:32->IC<int, 5>::value@12:56)
 keys  key=default:DefNonDepBody@44:78<int>#1 root[0]=5
-keys  key=default:DefNonDepBody@44:78<long>#1 rows=2 unaccounted=0
+keys  key=default:DefNonDepBody@44:78<long>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:DefNonDepBody@44:78<long>#1 place=written:nns@82:49
+keys  key=default:DefNonDepBody@44:78<long>#1 made=spec:44:37-44:56 expr 'nondep_body_deduced' -> nondep_body_deduced<long>@40:25 found=nondep_body_deduced@40:25 spec=DefNonDepBody@44:78 adl-ns= routes=ord(::->nondep_body_deduced@40:25)
+keys  key=default:DefNonDepBody@44:78<long>#1 made=spec:44:64-44:69 expr 'value' -> IC<int, 5>::value@12:56 spec=DefNonDepBody@44:78 routes=member(IC<int, 5>@12:32->IC<int, 5>::value@12:56)
 keys  key=default:DefNonDepBody@44:78<long>#1 root[0]=5
-keys  key=default:DefNonDepDefault@34:56<int>#1 rows=1 unaccounted=0
+keys  key=default:DefNonDepDefault@34:56<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:DefNonDepDefault@34:56<int>#1 place=written:nns@80:15
+keys  key=default:DefNonDepDefault@34:56<int>#1 made=spec:34:28-34:42 expr 'nondep_default' -> nondep_default<int>@33:34 found=nondep_default@33:34 spec=DefNonDepDefault@34:56 adl-ns= routes=ord(::->nondep_default@33:34)
 keys  key=default:DefNonDepDefault@34:56<int>#1 root[0]=7
-keys  key=default:DefNonDepDefault@34:56<long>#1 rows=1 unaccounted=0
+keys  key=default:DefNonDepDefault@34:56<long>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:DefNonDepDefault@34:56<long>#1 place=written:nns@80:52
+keys  key=default:DefNonDepDefault@34:56<long>#1 made=spec:34:28-34:42 expr 'nondep_default' -> nondep_default<long>@33:34 found=nondep_default@33:34 spec=DefNonDepDefault@34:56 adl-ns= routes=ord(::->nondep_default@33:34)
 keys  key=default:DefNonDepDefault@34:56<long>#1 root[0]=7
-keys  key=default:DefOwnV@73:64<double>#1 rows=2 unaccounted=0
+keys  key=default:DefOwnV@73:64<double>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:DefOwnV@73:64<double>#1 place=written:nns@88:39
+keys  key=default:DefOwnV@73:64<double>#1 made=spec:73:44-73:48 nns 'type' -> OwnVHolder<double>::type@70:9 spec=DefOwnV@73:64
+keys  key=default:DefOwnV@73:64<double>#1 made=spec:73:50-73:55 expr 'value' -> IC<bool, false>::value@12:56 spec=DefOwnV@73:64
 keys  key=default:DefOwnV@73:64<double>#1 root[0]=false
-keys  key=default:DefOwnV@73:64<int>#1 rows=2 unaccounted=0
+keys  key=default:DefOwnV@73:64<int>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:DefOwnV@73:64<int>#1 place=written:nns@88:15
+keys  key=default:DefOwnV@73:64<int>#1 made=spec:73:44-73:48 nns 'type' -> OwnVHolder<int>::type@70:9 spec=DefOwnV@73:64
+keys  key=default:DefOwnV@73:64<int>#1 made=spec:73:50-73:55 expr 'value' -> IC<bool, true>::value@12:56 spec=DefOwnV@73:64
 keys  key=default:DefOwnV@73:64<int>#1 root[0]=true
-keys  key=default:DefPureTd@21:60<int>#1 rows=2 unaccounted=0
+keys  key=default:DefPureTd@21:60<int>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:DefPureTd@21:60<int>#1 place=written:nns@78:15
+keys  key=default:DefPureTd@21:60<int>#1 made=spec:21:40-21:44 nns 'same' -> PureTd<int>::same@18:9 spec=DefPureTd@21:60
+keys  key=default:DefPureTd@21:60<int>#1 made=spec:21:46-21:51 expr 'value' -> IC<bool, true>::value@12:56 spec=DefPureTd@21:60
 keys  key=default:DefPureTd@21:60<int>#1 root[0]=true
-keys  key=default:DefPureTd@21:60<long>#1 rows=2 unaccounted=0
+keys  key=default:DefPureTd@21:60<long>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:DefPureTd@21:60<long>#1 place=written:nns@78:41
+keys  key=default:DefPureTd@21:60<long>#1 made=spec:21:40-21:44 nns 'same' -> PureTd<long>::same@18:9 spec=DefPureTd@21:60
+keys  key=default:DefPureTd@21:60<long>#1 made=spec:21:46-21:51 expr 'value' -> IC<bool, false>::value@12:56 spec=DefPureTd@21:60
 keys  key=default:DefPureTd@21:60<long>#1 root[0]=false
-keys  key=default:DefStaticAssert@55:8<int>#1 rows=1 unaccounted=0
+keys  key=default:DefStaticAssert@55:8<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:DefStaticAssert@55:8<int>#1 place=written:nns@84:15
+keys  key=default:DefStaticAssert@55:8<int>#1 made=spec:54:69-54:73 type 'type' -> WithStaticAssert<int>::type@51:9 spec=DefStaticAssert@55:8
 keys  key=default:DefStaticAssert@55:8<int>#1 root[0]=true
-keys  key=default:DefStaticAssert@55:8<long>#1 rows=1 unaccounted=0
+keys  key=default:DefStaticAssert@55:8<long>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:DefStaticAssert@55:8<long>#1 place=written:nns@84:47
+keys  key=default:DefStaticAssert@55:8<long>#1 made=spec:54:69-54:73 type 'type' -> WithStaticAssert<long>::type@51:9 spec=DefStaticAssert@55:8
 keys  key=default:DefStaticAssert@55:8<long>#1 root[0]=false
