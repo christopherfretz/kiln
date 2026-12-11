@@ -70,7 +70,7 @@
 57:55-57:56  expr  'c' -> c@57:34 in=(anonymous)@57:101
 57:80-57:81  nns  'C' -> C@57:17 in=(anonymous)@57:101
 57:83-57:91  type  'iterator' -> (dependent) q=57:80 in=(anonymous)@57:101 dep-lookup=type-member
-57:83-57:91  type  'iterator' -> (unresolved) key=deduce:lib::dep_d(type-parameter-0-0 &&, typename template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 naming=lib::O@12:8 failed
+57:83-57:91  type  'iterator' -> (unresolved) key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 naming=lib::O@12:8 failed
 57:68-57:70  nns  'In' -> (dependent) q=specifier:57:46 in=(anonymous)@57:101 dep-lookup=type-member
 57:94-57:98  type  'type' -> (dependent) q=57:68 in=(anonymous)@57:101 dep-lookup=type-member
 59:26-59:31  expr  'dep_d' -> lib::dep_d@58:5 in=lib::use_dep_d@59:5 how=both adl-ns=lib@11:11 adl-cls=lib::O@12:8 adl-bring=lib@11:11<-lib::O@12:8 routes=ord(lib@11:11->lib::dep_d@58:5),adl-ns(lib@11:11->lib::dep_d@58:5)
@@ -89,9 +89,9 @@ keys  key=deduce:lib::d(type-parameter-0-0 &&, typename lib::O::In<typename type
 keys  key=deduce:lib::dc(type-parameter-0-0 &&, typename lib::O::Nested::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed
 keys  key=deduce:lib::dc(type-parameter-0-0 &&, typename lib::O::Nested::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=39:90
 keys  key=deduce:lib::dc(type-parameter-0-0 &&, typename lib::O::Nested::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@41:23
-keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 rows=1 unaccounted=0 failed
-keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 fail=sema_typename_nested_not_found at=57:83
-keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 place=written:expr@59:26
+keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 fail=sema_typename_nested_not_found at=57:83
+keys  key=deduce:lib::dep_d(type-parameter-0-0 &&, typename decltype(function-parameter-0-0:type-parameter-0-0 &&)::template In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><lib::O>#signature/e0 place=written:expr@59:26
 keys  key=deduce:lib::dm(type-parameter-0-0 &&, typename lib::O::Mid<typename type-parameter-0-0::iterator>::Deep::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed
 keys  key=deduce:lib::dm(type-parameter-0-0 &&, typename lib::O::Mid<typename type-parameter-0-0::iterator>::Deep::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=43:83
 keys  key=deduce:lib::dm(type-parameter-0-0 &&, typename lib::O::Mid<typename type-parameter-0-0::iterator>::Deep::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@45:23

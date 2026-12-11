@@ -247,7 +247,7 @@ keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[1]=v
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> place=subst:sat:CTT@failed-partial-special-ids.cpp:134:27<X>
 keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[0]=X
-keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[1]=void_t<UseTT<X::template X::Box>>
+keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[1]=void_t<UseTT<X::template Box>>
 keys  key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X> rows=1 unaccounted=0
 keys  key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X> place=written:concept@failed-partial-special-ids.cpp:138:15
 keys  key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X> made=spec:failed-partial-special-ids.cpp:123:61-failed-partial-special-ids.cpp:123:62 expr 'v' -> PDtorDecltype<X>::v@failed-partial-special-ids.cpp:41:25 spec=CDtorDecltype@failed-partial-special-ids.cpp:123:27

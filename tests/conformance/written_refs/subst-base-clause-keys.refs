@@ -121,7 +121,7 @@
 71:53-71:54  nns  'T' -> T@71:16 in=pick_sfinae@71:24
 71:56-71:59  expr  'tag' -> (dependent) q=71:53 in=pick_sfinae@71:24 dep-lookup=type-member
 71:56-71:59  expr  'tag' -> HasTag::tag@75:38 spec=pick_sfinae<HasTag>@71:24
-71:56-71:59  expr  'tag' -> (unresolved) key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 naming=NoTag@76:8 failed
+71:56-71:59  expr  'tag' -> (unresolved) key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 naming=NoTag@76:8 failed
 71:61-71:68  type  'TrueTag' -> TrueTag@45:8 in=pick_sfinae@71:24
 71:59-71:60  operator  ',' -> (dependent) in=pick_sfinae@71:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 71:59-71:60  operator  ',' -> (builtin) spec=pick_sfinae<HasTag>@71:24 how=builtin adl-ns=:: adl-cls=TrueTag@45:8 adl-bring=::<-TrueTag@45:8 routes=none search=operator,:unqualified+adl()
@@ -231,7 +231,7 @@ keys  key=base-clause:DecltypeSfinae@73:26<HasTag> rows=1 unaccounted=0
 keys  key=base-clause:DecltypeSfinae@73:26<HasTag> place=unplaced reason=class-definition
 keys  key=base-clause:DecltypeSfinae@73:26<HasTag> root[0]=decltype(pick_sfinae<HasTag>(0))
 keys  key=base-clause:DecltypeSfinae@73:26<NoTag> rows=1 unaccounted=0
-keys  key=base-clause:DecltypeSfinae@73:26<NoTag> delegation=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
+keys  key=base-clause:DecltypeSfinae@73:26<NoTag> delegation=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
 keys  key=base-clause:DecltypeSfinae@73:26<NoTag> place=unplaced reason=class-definition
 keys  key=base-clause:DecltypeSfinae@73:26<NoTag> root[0]=decltype(pick_sfinae<NoTag>(0))
 keys  key=base-clause:EmptyBase@25:26<Empty> rows=0 unaccounted=0
@@ -265,9 +265,9 @@ keys  key=base-clause:SizeBase@18:26<int> root[0]=BoolBase<sizeof(int) == sizeof
 keys  key=base-clause:TrivBase@28:26<Empty> rows=0 unaccounted=0
 keys  key=base-clause:TrivBase@28:26<Empty> place=unplaced reason=class-definition
 keys  key=base-clause:TrivBase@28:26<Empty> root[0]=BoolBase<__is_trivially_copyable(Empty)>
-keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 rows=1 unaccounted=0 failed
-keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 fail=sema_no_member at=71:56
-keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26
+keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 fail=sema_no_member at=71:56
+keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 rows=1 unaccounted=0
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 place=written:template@117:1
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 made=spec:95:44-95:49 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldAdl@95:58 naming=ImpureAdlBase<adl_ns::S>@94:26
@@ -301,7 +301,7 @@ keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 place=written:template@113:
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 made=spec:74:45-74:50 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeSfinae@74:59 naming=DecltypeSfinae<HasTag>@73:26
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 root[0]=true
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 rows=1 unaccounted=0
-keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 place=written:template@114:1
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 made=spec:74:45-74:50 expr 'value' -> FalseTag::value@46:41 spec=HoldDecltypeSfinae@74:59 naming=DecltypeSfinae<NoTag>@73:26
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 root[0]=false

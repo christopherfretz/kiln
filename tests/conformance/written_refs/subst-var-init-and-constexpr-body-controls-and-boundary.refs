@@ -67,7 +67,7 @@
 92:38-92:44  expr  'format' -> (dependent) q=92:35 in=(anonymous)@92:47 dep-lookup=type-member
 92:38-92:44  expr  'format' -> MultiOverloadProvider<char *>::format@83:15 spec=HasMultiProvider<char *const &>::test<MultiOverloadProvider<char *>>@92:15
 92:38-92:44  expr  'format' -> MultiOverloadProvider<int>::format@79:15 spec=HasMultiProvider<const int &>::test<MultiOverloadProvider<int>>@92:15
-92:38-92:44  expr  'format' -> (unresolved) key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 naming=MultiOverloadProvider<long>@76:8 failed
+92:38-92:44  expr  'format' -> (unresolved) key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 naming=MultiOverloadProvider<long>@76:8 failed
 92:34-92:35  operator  '&' -> (dependent) in=(anonymous)@92:47 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 92:34-92:35  operator  '&' -> (builtin) spec=HasMultiProvider<char *const &>::test<MultiOverloadProvider<char *>>@92:15 how=builtin routes=none
 92:34-92:35  operator  '&' -> (builtin) spec=HasMultiProvider<const int &>::test<MultiOverloadProvider<int>>@92:15 how=builtin routes=none
@@ -105,10 +105,10 @@
 119:35-119:36  nns  'U' -> U@118:19 in=(anonymous)@119:42
 119:38-119:39  expr  'f' -> (dependent) q=119:35 in=(anonymous)@119:42 dep-lookup=type-member
 119:38-119:39  expr  'f' -> NtProv<int>::f@109:15 spec=HasNtMember<int>::test<NtProv<int>>@119:15
-119:38-119:39  expr  'f' -> NtProv<long>::f@113:15 key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 failed
+119:38-119:39  expr  'f' -> NtProv<long>::f@113:15 key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 failed
 119:34-119:35  operator  '&' -> (dependent) in=(anonymous)@119:42 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 119:34-119:35  operator  '&' -> (builtin) spec=HasNtMember<int>::test<NtProv<int>>@119:15 how=builtin routes=none
-119:34-119:35  operator  '&' -> (builtin) key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 how=builtin routes=none failed
+119:34-119:35  operator  '&' -> (builtin) key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 how=builtin routes=none failed
 119:20-119:28  template  'SameDecl' -> SameDecl@73:8 in=(anonymous)@119:42
 122:49-122:50  type  'T' -> T@115:17 in=HasNtMember::value@122:21
 122:42-122:48  template  'NtProv' -> NtProv@106:8 in=HasNtMember::value@122:21
@@ -287,14 +287,14 @@ keys  key=base-clause:UseMultiProvider@99:8<const int &> rows=1 unaccounted=0
 keys  key=base-clause:UseMultiProvider@99:8<const int &> place=unplaced reason=class-definition
 keys  key=base-clause:UseMultiProvider@99:8<const int &> root[0]=IC<bool, HasMultiProvider<const int &>::value>
 keys  key=base-clause:UseMultiProvider@99:8<long> rows=1 unaccounted=0
-keys  key=base-clause:UseMultiProvider@99:8<long> delegation=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1
+keys  key=base-clause:UseMultiProvider@99:8<long> delegation=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1
 keys  key=base-clause:UseMultiProvider@99:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseMultiProvider@99:8<long> root[0]=IC<bool, HasMultiProvider<long>::value>
 keys  key=base-clause:UseNtMember@125:8<int> rows=1 unaccounted=0
 keys  key=base-clause:UseNtMember@125:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseNtMember@125:8<int> root[0]=IC<bool, HasNtMember<int>::value>
 keys  key=base-clause:UseNtMember@125:8<long> rows=1 unaccounted=0
-keys  key=base-clause:UseNtMember@125:8<long> delegation=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1
+keys  key=base-clause:UseNtMember@125:8<long> delegation=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1
 keys  key=base-clause:UseNtMember@125:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseNtMember@125:8<long> root[0]=IC<bool, HasNtMember<long>::value>
 keys  key=base-clause:UseSingleG@169:8<int> rows=1 unaccounted=0
@@ -311,12 +311,12 @@ keys  key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, int> rows=
 keys  key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, int> place=unplaced reason=unswept:spec-replay
 keys  key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, long> rows=3 unaccounted=0
 keys  key=constexpr-body:call_nt_single_g@165:16<const BothFunctor &, long> place=unplaced reason=unswept:spec-replay
-keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 rows=1 unaccounted=0 failed
-keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 fail=sema_no_member at=92:38
-keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 place=spec:expr@96:15 in=HasMultiProvider<long>@88:8
-keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
-keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
-keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 place=spec:expr@122:37 in=HasNtMember<long>@116:8
+keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 fail=sema_no_member at=92:38
+keys  key=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1 place=spec:expr@96:15 in=HasMultiProvider<long>@88:8
+keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1 place=spec:expr@122:37 in=HasNtMember<long>@116:8
 keys  key=partial:CondT@34:8<false, int, long> rows=0 unaccounted=0
 keys  key=partial:CondT@34:8<false, int, long> place=spec-entry:nns@178:24 in=BoundaryProv<long>@177:8
 keys  key=partial:CondT@34:8<false, int, long> place=unplaced reason=unrecorded-selection
@@ -356,12 +356,12 @@ keys  key=var-init:HasMultiProvider::value@95:21<char *const &> place=unplaced r
 keys  key=var-init:HasMultiProvider::value@95:21<const int &> rows=1 unaccounted=0
 keys  key=var-init:HasMultiProvider::value@95:21<const int &> place=unplaced reason=class-definition
 keys  key=var-init:HasMultiProvider::value@95:21<long> rows=1 unaccounted=0
-keys  key=var-init:HasMultiProvider::value@95:21<long> delegation=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::test(SameDecl<void (*)(const int &, OutStream &, StrView), (<dependent type>)&HasMultiProvider<const int &>::(enclosing function)::type-parameter-0-0::format> *) -> char template<type-parameter-0-0>::type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1
+keys  key=var-init:HasMultiProvider::value@95:21<long> delegation=deduce:HasMultiProvider<long>::test(SameDecl<void (*)(const long &, OutStream &, StrView), (<dependent type>)&type-parameter-0-0::format> *) -> char template<type-parameter-0-0><MultiOverloadProvider<long, void>>#deduce/e1
 keys  key=var-init:HasMultiProvider::value@95:21<long> place=unplaced reason=class-definition
 keys  key=var-init:HasNtMember::value@122:21<int> rows=1 unaccounted=0
 keys  key=var-init:HasNtMember::value@122:21<int> place=unplaced reason=class-definition
 keys  key=var-init:HasNtMember::value@122:21<long> rows=1 unaccounted=0
-keys  key=var-init:HasNtMember::value@122:21<long> delegation=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasNtMember<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1
+keys  key=var-init:HasNtMember::value@122:21<long> delegation=deduce:HasNtMember<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><NtProv<long>>#deduce/e1
 keys  key=var-init:HasNtMember::value@122:21<long> place=unplaced reason=class-definition
 token-less  96:52  builtin-conversion -> (builtin) in=HasMultiProvider::value@95:21 spec=HasMultiProvider<char *const &>@88:8 how=builtin
 token-less  96:52  builtin-conversion -> (builtin) in=HasMultiProvider::value@95:21 spec=HasMultiProvider<const int &>@88:8 how=builtin
