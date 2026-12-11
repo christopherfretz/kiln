@@ -319,6 +319,91 @@
 113:19-113:24  expr  'value' -> IC<int, 8>::value@16:56 q=113:15 in=static_assert@113:1
 113:44-113:46  nns  'CB' -> CB@107:27 in=static_assert@113:1
 113:54-113:59  expr  'value' -> IC<int, 8>::value@16:56 q=113:44 in=static_assert@113:1
+120:36-120:37  type  'T' -> T@120:17 in=EI@120:27
+120:27-120:29  spec-target  'EI' -> EI@119:42 in=EI@120:27
+120:54-120:55  type  'T' -> T@120:17 in=EI::type@120:47
+122:30-122:31  type  'T' -> T@122:17 in=PR@122:27
+122:48-122:49  type  'T' -> T@122:17 in=PR@122:27
+122:45-122:47  nns  'SN' -> SN@33:41 in=PR@122:27
+122:52-122:57  expr  'value' -> (dependent) q=122:45 in=PR@122:27 dep-lookup=type-member
+122:52-122:57  expr  'value' -> SN<long>::value@33:67 key=partial:PR@122:27<long, void> failed
+122:58-122:60  operator  '==' -> (dependent) in=PR@122:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+122:58-122:60  operator  '==' -> (builtin) key=partial:PR@122:27<long, void> how=builtin routes=none failed
+122:42-122:44  nns  'EI' -> EI@119:42 in=PR@122:27
+122:65-122:69  type  'type' -> (dependent) q=122:42 in=PR@122:27 dep-lookup=type-member
+122:65-122:69  type  'type' -> (unresolved) key=partial:PR@122:27<long, void> naming=EI<false>@119:42 failed
+122:27-122:29  spec-target  'PR' -> PR@121:41 in=PR@122:27
+125:46-125:47  type  'T' -> T@125:17 in=FL@125:26
+125:43-125:45  nns  'SN' -> SN@33:41 in=FL@125:26
+125:50-125:55  expr  'value' -> (dependent) q=125:43 in=FL@125:26 dep-lookup=type-member
+125:50-125:55  expr  'value' -> SN<long>::value@33:67 spec=FL@125:26
+125:50-125:55  expr  'value' -> SN<long>::value@33:67 key=alias:FL@125:26<long> failed
+125:56-125:58  operator  '==' -> (dependent) in=FL@125:26 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+125:56-125:58  operator  '==' -> (builtin) spec=FL@125:26 how=builtin routes=none
+125:56-125:58  operator  '==' -> (builtin) key=alias:FL@125:26<long> how=builtin routes=none failed
+125:40-125:42  nns  'EI' -> EI@119:42 in=FL@125:26
+125:63-125:67  type  'type' -> (dependent) q=125:40 in=FL@125:26 dep-lookup=type-member
+125:63-125:67  type  'type' -> (unresolved) key=alias:FL@125:26<long> naming=EI<false>@119:42 failed
+127:30-127:31  type  'T' -> T@127:17 in=HF@127:27
+127:36-127:37  type  'T' -> T@127:17 in=HF@127:27
+127:33-127:35  template  'FL' -> FL@125:26 in=HF@127:27
+127:27-127:29  spec-target  'HF' -> HF@126:41 in=HF@127:27
+128:28-128:29  type  'T' -> T@128:17 in=(anonymous)@128:29
+128:49-128:50  type  'T' -> T@128:17 in=fd@128:25
+128:46-128:48  nns  'SN' -> SN@33:41 in=fd@128:25
+128:53-128:58  expr  'value' -> (dependent) q=128:46 in=fd@128:25 dep-lookup=type-member
+128:53-128:58  expr  'value' -> SN<long>::value@33:67 key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 failed
+128:59-128:61  operator  '==' -> (dependent) in=fd@128:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+128:59-128:61  operator  '==' -> (builtin) key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 how=builtin routes=none failed
+128:43-128:45  nns  'EI' -> EI@119:42 in=fd@128:25
+128:71-128:75  type  'type' -> (dependent) q=128:43 in=fd@128:25 dep-lookup=type-member
+128:71-128:75  type  'type' -> (unresolved) key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@119:42 failed
+130:15-130:17  nns  'PR' -> PR@121:41 in=static_assert@130:1
+130:25-130:30  expr  'value' -> PR<long>::value@121:67 q=130:15 in=static_assert@130:1
+130:48-130:50  nns  'HF' -> HF@126:41 in=static_assert@130:1
+130:58-130:63  expr  'value' -> HF<long>::value@126:67 q=130:48 in=static_assert@130:1
+131:34-131:36  expr  'fd' -> fd@129:6 in=static_assert@131:1 adl-ns= routes=ord(::->fd@129:6)
+133:31-133:32  type  'T' -> T@133:17 in=PRC@133:27
+133:49-133:50  type  'T' -> T@133:17 in=PRC@133:27
+133:46-133:48  nns  'CN' -> CN@102:72 in=PRC@133:27
+133:53-133:58  expr  'value' -> (dependent) q=133:46 in=PRC@133:27 dep-lookup=type-member
+133:53-133:58  expr  'value' -> CN<long>::value@103:24 key=partial:PRC@133:27<long, void> failed
+133:59-133:61  operator  '==' -> (dependent) in=PRC@133:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+133:59-133:61  operator  '==' -> (builtin) key=partial:PRC@133:27<long, void> how=builtin routes=none failed
+133:43-133:45  nns  'EI' -> EI@119:42 in=PRC@133:27
+133:66-133:70  type  'type' -> (dependent) q=133:43 in=PRC@133:27 dep-lookup=type-member
+133:66-133:70  type  'type' -> (unresolved) key=partial:PRC@133:27<long, void> naming=EI<false>@119:42 failed
+133:27-133:30  spec-target  'PRC' -> PRC@132:41 in=PRC@133:27
+136:47-136:48  type  'T' -> T@136:17 in=FLC@136:26
+136:44-136:46  nns  'CN' -> CN@102:72 in=FLC@136:26
+136:51-136:56  expr  'value' -> (dependent) q=136:44 in=FLC@136:26 dep-lookup=type-member
+136:51-136:56  expr  'value' -> CN<long>::value@103:24 spec=FLC@136:26
+136:51-136:56  expr  'value' -> CN<long>::value@103:24 key=alias:FLC@136:26<long> failed
+136:57-136:59  operator  '==' -> (dependent) in=FLC@136:26 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+136:57-136:59  operator  '==' -> (builtin) spec=FLC@136:26 how=builtin routes=none
+136:57-136:59  operator  '==' -> (builtin) key=alias:FLC@136:26<long> how=builtin routes=none failed
+136:41-136:43  nns  'EI' -> EI@119:42 in=FLC@136:26
+136:64-136:68  type  'type' -> (dependent) q=136:41 in=FLC@136:26 dep-lookup=type-member
+136:64-136:68  type  'type' -> (unresolved) key=alias:FLC@136:26<long> naming=EI<false>@119:42 failed
+138:31-138:32  type  'T' -> T@138:17 in=HFC@138:27
+138:38-138:39  type  'T' -> T@138:17 in=HFC@138:27
+138:34-138:37  template  'FLC' -> FLC@136:26 in=HFC@138:27
+138:27-138:30  spec-target  'HFC' -> HFC@137:41 in=HFC@138:27
+139:29-139:30  type  'T' -> T@139:17 in=(anonymous)@139:30
+139:50-139:51  type  'T' -> T@139:17 in=fdc@139:25
+139:47-139:49  nns  'CN' -> CN@102:72 in=fdc@139:25
+139:54-139:59  expr  'value' -> (dependent) q=139:47 in=fdc@139:25 dep-lookup=type-member
+139:54-139:59  expr  'value' -> CN<long>::value@103:24 key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 failed
+139:60-139:62  operator  '==' -> (dependent) in=fdc@139:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+139:60-139:62  operator  '==' -> (builtin) key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 how=builtin routes=none failed
+139:44-139:46  nns  'EI' -> EI@119:42 in=fdc@139:25
+139:72-139:76  type  'type' -> (dependent) q=139:44 in=fdc@139:25 dep-lookup=type-member
+139:72-139:76  type  'type' -> (unresolved) key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@119:42 failed
+141:15-141:18  nns  'PRC' -> PRC@132:41 in=static_assert@141:1
+141:26-141:31  expr  'value' -> PRC<long>::value@132:68 q=141:15 in=static_assert@141:1
+141:40-141:43  nns  'HFC' -> HFC@137:41 in=static_assert@141:1
+141:51-141:56  expr  'value' -> HFC<long>::value@137:68 q=141:40 in=static_assert@141:1
+142:34-142:37  expr  'fdc' -> fdc@140:6 in=static_assert@142:1 adl-ns= routes=ord(::->fdc@140:6)
 keys  key=alias:AA@63:26<long> rows=1 unaccounted=1
 keys  key=alias:AA@63:26<long> place=written:template@74:12
 keys  key=alias:AA@63:26<long> root[0]=IC<int, AT<long>::value>
@@ -378,6 +463,15 @@ keys  key=alias:AV@64:26<long> rows=0 unaccounted=1
 keys  key=alias:AV@64:26<long> place=written:template@75:12
 keys  key=alias:AV@64:26<long> root[0]=IC<int, vt>
 keys  key=alias:AV@64:26<long> unaccounted-misses=1
+keys  key=alias:FL@125:26<long> rows=3 unaccounted=1 failed
+keys  key=alias:FL@125:26<long> fail=sema_typename_nested_not_found at=125:63
+keys  key=alias:FL@125:26<long> delegation=default:SN@33:41<long>#1
+keys  key=alias:FL@125:26<long> place=subst:partial:HF@127:27<long, void>
+keys  key=alias:FL@125:26<long> unaccounted-misses=1
+keys  key=alias:FLC@136:26<long> rows=3 unaccounted=0 failed
+keys  key=alias:FLC@136:26<long> fail=sema_typename_nested_not_found at=136:64
+keys  key=alias:FLC@136:26<long> delegation=default:CN@102:72<long>#1
+keys  key=alias:FLC@136:26<long> place=subst:partial:HFC@138:27<long, void>
 keys  key=base-clause:B@83:27<long> rows=1 unaccounted=1
 keys  key=base-clause:B@83:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:B@83:27<long> root[0]=IC<int, SN<long>::value>
@@ -387,13 +481,25 @@ keys  key=base-clause:CB@107:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:CB@107:27<long> root[0]=IC<int, CN<long>::value>
 keys  key=constexpr-body:fn@52:48<long, 2> rows=0 unaccounted=0
 keys  key=constexpr-body:fn@52:48<long, 2> place=unplaced reason=unswept:spec-replay
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=128:71
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=default:SN@33:41<long>#1
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@131:34
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=0 failed
+keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=139:72
+keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=default:CN@102:72<long>#1
+keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@142:34
 keys  key=default:AT@50:40<long>#1 rows=1 unaccounted=1
 keys  key=default:AT@50:40<long>#1 place=subst:alias:AA@63:26<long>
 keys  key=default:AT@50:40<long>#1 root[0]=2
 keys  key=default:AT@50:40<long>#1 unaccounted-misses=1
 keys  key=default:CN@102:72<long>#1 rows=2 unaccounted=0
 keys  key=default:CN@102:72<long>#1 place=subst:alias:ACN@106:26<long>
+keys  key=default:CN@102:72<long>#1 place=subst:alias:FLC@136:26<long>
 keys  key=default:CN@102:72<long>#1 place=subst:base-clause:CB@107:27<long>
+keys  key=default:CN@102:72<long>#1 place=subst:deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0
+keys  key=default:CN@102:72<long>#1 place=subst:partial:PRC@133:27<long, void>
 keys  key=default:CN@102:72<long>#1 root[0]=8
 keys  key=default:CT@99:59<long>#1 rows=1 unaccounted=0
 keys  key=default:CT@99:59<long>#1 place=subst:alias:ACT@105:26<long>
@@ -416,10 +522,13 @@ keys  key=default:SI@42:41<long>#1 root[0]=2
 keys  key=default:SI@42:41<long>#1 unaccounted-misses=1
 keys  key=default:SN@33:41<long>#1 rows=1 unaccounted=1
 keys  key=default:SN@33:41<long>#1 place=subst:alias:AN@56:26<long>
+keys  key=default:SN@33:41<long>#1 place=subst:alias:FL@125:26<long>
 keys  key=default:SN@33:41<long>#1 place=subst:base-clause:B@83:27<long>
+keys  key=default:SN@33:41<long>#1 place=subst:deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0
 keys  key=default:SN@33:41<long>#1 place=subst:default:D@85:50<long>#1
 keys  key=default:SN@33:41<long>#1 place=subst:nttp-type:N@90:57<long>#1
 keys  key=default:SN@33:41<long>#1 place=subst:partial:P@87:27<long, void>
+keys  key=default:SN@33:41<long>#1 place=subst:partial:PR@122:27<long, void>
 keys  key=default:SN@33:41<long>#1 place=subst:sat:C1@84:28<long>
 keys  key=default:SN@33:41<long>#1 place=unplaced reason=unswept:spec-replay
 keys  key=default:SN@33:41<long>#1 root[0]=2
@@ -449,12 +558,41 @@ keys  key=nttp-type:N@90:57<long>#1 rows=1 unaccounted=1
 keys  key=nttp-type:N@90:57<long>#1 place=written:nns@94:40
 keys  key=nttp-type:N@90:57<long>#1 root[0]=IC<int, SN<long>::value>
 keys  key=nttp-type:N@90:57<long>#1 unaccounted-misses=1
+keys  key=partial:HF@127:27<long, void> rows=0 unaccounted=0 failed
+keys  key=partial:HF@127:27<long, void> fail=child child=alias:FL@125:26<long>
+keys  key=partial:HF@127:27<long, void> delegation=alias:FL@125:26<long>
+keys  key=partial:HF@127:27<long, void> place=written:nns@130:48
+keys  key=partial:HF@127:27<long, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:HF@127:27<long, void> root[0]=long
+keys  key=partial:HF@127:27<long, void> root[1]=failed
+keys  key=partial:HFC@138:27<long, void> rows=0 unaccounted=0 failed
+keys  key=partial:HFC@138:27<long, void> fail=child child=alias:FLC@136:26<long>
+keys  key=partial:HFC@138:27<long, void> delegation=alias:FLC@136:26<long>
+keys  key=partial:HFC@138:27<long, void> place=written:nns@141:40
+keys  key=partial:HFC@138:27<long, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:HFC@138:27<long, void> root[0]=long
+keys  key=partial:HFC@138:27<long, void> root[1]=failed
 keys  key=partial:P@87:27<long, void> rows=1 unaccounted=1
 keys  key=partial:P@87:27<long, void> place=written:nns@94:15
 keys  key=partial:P@87:27<long, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@87:27<long, void> root[0]=long
 keys  key=partial:P@87:27<long, void> root[1]=decltype(void(IC<int, SN<long>::value>{}))
 keys  key=partial:P@87:27<long, void> unaccounted-misses=1
+keys  key=partial:PR@122:27<long, void> rows=3 unaccounted=1 failed
+keys  key=partial:PR@122:27<long, void> fail=sema_typename_nested_not_found at=122:65
+keys  key=partial:PR@122:27<long, void> delegation=default:SN@33:41<long>#1
+keys  key=partial:PR@122:27<long, void> place=written:nns@130:15
+keys  key=partial:PR@122:27<long, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PR@122:27<long, void> root[0]=long
+keys  key=partial:PR@122:27<long, void> root[1]=failed
+keys  key=partial:PR@122:27<long, void> unaccounted-misses=1
+keys  key=partial:PRC@133:27<long, void> rows=3 unaccounted=0 failed
+keys  key=partial:PRC@133:27<long, void> fail=sema_typename_nested_not_found at=133:66
+keys  key=partial:PRC@133:27<long, void> delegation=default:CN@102:72<long>#1
+keys  key=partial:PRC@133:27<long, void> place=written:nns@141:15
+keys  key=partial:PRC@133:27<long, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:PRC@133:27<long, void> root[0]=long
+keys  key=partial:PRC@133:27<long, void> root[1]=failed
 keys  key=partial:Pick@19:37<false, Meta, Other> rows=0 unaccounted=0
 keys  key=partial:Pick@19:37<false, Meta, Other> place=spec-entry:nns@22:55 in=TrB<long>@22:27
 keys  key=partial:Pick@19:37<false, Meta, Other> place=unplaced reason=unrecorded-selection
@@ -474,3 +612,7 @@ token-less  93:52  builtin-conversion -> (builtin) in=static_assert@93:1 how=bui
 token-less  102:39  builtin-conversion -> (builtin) in=CN@102:72 spec=CN@102:72 how=builtin
 token-less  113:19  builtin-conversion -> (builtin) in=static_assert@113:1 how=builtin
 token-less  113:54  builtin-conversion -> (builtin) in=static_assert@113:1 how=builtin
+token-less  130:34  builtin-conversion -> (builtin) in=static_assert@130:1 how=builtin
+token-less  130:67  builtin-conversion -> (builtin) in=static_assert@130:1 how=builtin
+token-less  131:15  builtin-conversion -> (builtin) in=static_assert@131:1 how=builtin
+token-less  131:51  builtin-conversion -> (builtin) in=static_assert@131:1 how=builtin

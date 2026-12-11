@@ -111,3 +111,32 @@ using c1 = ACT<long>;
 using c2 = ACN<long>;
 static_assert(e1::value == 1 && e2::value == 2 && c1::value == 1);
 static_assert(c2::value == sizeof(long) && CB<long>::value == sizeof(long));
+
+// 4. A key that fails after filling the default is charged as well: a
+// partial match, an alias in a partial specialization's argument, and a
+// function template deduction, passed or failed. Over a clean default they
+// stay complete.
+template <bool B, class T = void> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+template <class T, class = void> struct PR { static constexpr int value = 0; };
+template <class T> struct PR<T, typename EI<SN<T>::value == 1>::type> {
+  static constexpr int value = 1;
+};
+template <class T> using FL = typename EI<SN<T>::value == 1>::type;
+template <class T, class = void> struct HF { static constexpr int value = 0; };
+template <class T> struct HF<T, FL<T>> { static constexpr int value = 1; };
+template <class T> auto fd(T) -> typename EI<SN<T>::value == 1, int>::type;
+long fd(...);
+static_assert(PR<long>::value == (EXP == 1) && HF<long>::value == (EXP == 1));
+static_assert(__is_same(decltype(fd(1L)), int) == (EXP == 1));
+template <class T, class = void> struct PRC { static constexpr int value = 0; };
+template <class T> struct PRC<T, typename EI<CN<T>::value == 4>::type> {
+  static constexpr int value = 1;
+};
+template <class T> using FLC = typename EI<CN<T>::value == 4>::type;
+template <class T, class = void> struct HFC { static constexpr int value = 0; };
+template <class T> struct HFC<T, FLC<T>> { static constexpr int value = 1; };
+template <class T> auto fdc(T) -> typename EI<CN<T>::value == 4, int>::type;
+long fdc(...);
+static_assert(PRC<long>::value == 0 && HFC<long>::value == 0);
+static_assert(__is_same(decltype(fdc(1L)), long));

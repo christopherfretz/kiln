@@ -39438,8 +39438,10 @@ struct M : B { friend class B; };
 /// The keys of `extent-default-template-arg.cpp` that fill a charged default
 /// template argument (WP-5085): every default kind read through an alias,
 /// then the default filled under a base-clause, satisfaction, nested
-/// default, partial-match and non-type parameter type key.
-const WP5085_CHARGED: [&str; 16] = [
+/// default, partial-match and non-type parameter type key, then a partial
+/// match and an alias that fail with `sizeof(int)` and pass with
+/// `sizeof(long)`.
+const WP5085_CHARGED: [&str; 18] = [
     "alias:AN<long>",
     "alias:ATy<long>",
     "alias:ATt<long>",
@@ -39456,11 +39458,18 @@ const WP5085_CHARGED: [&str; 16] = [
     "default:D<long>",
     "partial:P<long, void>",
     "nttp-type:N<long>",
+    "partial:PR<long, void>",
+    "alias:FL<long>",
 ];
+/// Its function template deduction filling the charged default: it fails
+/// with `sizeof(int)` and is charged; with `sizeof(long)` it passes and
+/// records no key.
+const WP5085_CHARGED_FAILED: [&str; 1] = ["deduce:fd<long>"];
 /// Its keys that stay complete: an explicit argument where the default
 /// would go (`SN<T, 1>`, and `SN<T, 2>`, the specialization the default
-/// formed), and defaults reading only keyed specializations.
-const WP5085_COMPLETE: [&str; 7] = [
+/// formed), and defaults reading only keyed specializations, also under a
+/// failing partial match, alias and deduction.
+const WP5085_COMPLETE: [&str; 11] = [
     "alias:AE<long>",
     "alias:AE2<long>",
     "alias:ACT<long>",
@@ -39468,14 +39477,18 @@ const WP5085_COMPLETE: [&str; 7] = [
     "base-clause:CB<long>",
     "default:CT<long>",
     "default:CN<long>",
+    "partial:PRC<long, void>",
+    "alias:FLC<long>",
+    "partial:HFC<long, void>",
+    "deduce:fdc<long>",
 ];
 
 /// WP-5085 value-flip twins (spec/ast.md §18.14.11): with `W`'s `noexcept`
 /// over `sizeof(int)` and over `sizeof(long)` every default the file fills
 /// flips (`EXP`, the value clang 19 and 22 give, checked by the static
-/// assertions), and every key that fills one charges both ways, at both
-/// compat levels and under the verifier; the explicit-argument and clean
-/// controls answer the same and stay complete.
+/// assertions), and every key that fills one charges both ways, whether it
+/// completes or fails, at both compat levels and under the verifier; the
+/// explicit-argument and clean controls answer the same and stay complete.
 #[test]
 fn wp5085_default_template_arg_readers_value_flip_twins() {
     let src =
@@ -39491,6 +39504,14 @@ fn wp5085_default_template_arg_readers_value_flip_twins() {
                 assert_eq!(
                     accounts.get(label),
                     Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5085_CHARGED_FAILED {
+                let expected = if size == "int" { Some(&Some(1)) } else { None };
+                assert_eq!(
+                    accounts.get(label),
+                    expected,
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
