@@ -4097,10 +4097,23 @@ impl Sema<'_, '_> {
             sfinae_attempt_keys,
         );
         self.recycle_key_scope(s);
-        for d in handed_delegations {
+        self.hand_off_deduction(handed_delegations, handed_misses, key);
+        key
+    }
+
+    /// Rule K after a `Deduction` scope closed: a succeeded deduction's
+    /// delegations and misses go to the holder that ran it, and a committed
+    /// key is a child key of that holder.
+    fn hand_off_deduction(
+        &mut self,
+        delegations: Vec<SubstDelegation>,
+        misses: bool,
+        key: Option<SubstKeyId>,
+    ) {
+        for d in delegations {
             self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
         }
-        if handed_misses {
+        if misses {
             self.note_extent_miss(None, ExtentChargeEvent::ChildKey);
         }
         if let Some(k) = key
@@ -4115,7 +4128,6 @@ impl Sema<'_, '_> {
             };
             self.conserve_child_key(Some(k), identity);
         }
-        key
     }
 
     /// Records the steps a function template deduction of `template` (its

@@ -2535,25 +2535,23 @@ fn rejected_substitutions_preserve_lookup_misses() {
                         let accounts: Vec<_> = dump
                             .lines()
                             .filter(|line| line.starts_with(&prefix) && line.contains(" rows="))
+                            .map(wr_no_cert)
                             .collect();
                         assert_eq!(accounts.len(), 2, "{dump}");
-                        let failed =
-                            accounts.iter().find(|line| wr_no_cert(line).ends_with(" failed"));
+                        let failed = accounts.iter().find(|line| line.ends_with(" failed"));
                         if proof {
                             assert!(failed.is_none(), "{dump}");
                         } else {
                             assert!(
-                                failed.is_some_and(|line| {
-                                    wr_no_cert(line).ends_with(" unaccounted=0 failed")
-                                }),
+                                failed.is_some_and(|line| line.ends_with(" unaccounted=0 failed")),
                                 "{dump}"
                             );
                         }
                         assert!(
                             accounts
                                 .iter()
-                                .filter(|line| !wr_no_cert(line).ends_with(" failed"))
-                                .all(|line| wr_no_cert(line).ends_with(" unaccounted=0")),
+                                .filter(|line| !line.ends_with(" failed"))
+                                .all(|line| line.ends_with(" unaccounted=0")),
                             "{dump}"
                         );
                     }
@@ -38300,7 +38298,7 @@ const WP5068_HOLDER_RULE_B: [&str; 8] = [
     "alias:G3<char>",
 ];
 
-const WP5068_HOLDER_ASSERTS: &str = r#"// flip
+const WP5068_HOLDER_ASSERTS: &str = r"// flip
 static_assert(__is_same(f8a::type, {exp}));
 static_assert(__is_same(f8b, {exp}));
 static_assert(__is_same(f8c::type, {exp}));
@@ -38438,7 +38436,7 @@ static_assert(ag1c::value == true);
 static_assert(ag2c::value == true);
 static_assert(__is_same(n1, {exp}));
 static_assert(__is_same(n1c, Meta));
-"#;
+";
 
 /// WP-5068 round 4 (spec/ast.md §18.14.11): holder totality. With `W`'s
 /// `noexcept` over `sizeof(int)` and over `sizeof(long)`, every shape of
@@ -38503,7 +38501,7 @@ fn wp5068_holder_totality_value_flip_twins() {
 const WP5068_ORDER_TWINS: [(&str, &str, &str, &str, &str); 6] = [
     (
         "sd2",
-        r#"template <class T> struct SD2 {
+        r"template <class T> struct SD2 {
   using mine = typename TrB<T>::type;
   template <class U> using rd = Pick<sizeof(U) == 1, GetMine<SD2>, int>;
 };
@@ -38511,28 +38509,28 @@ template <class T> struct SD2C {
   using mine = typename TrBC<T>::type;
   template <class U> using rd = Pick<sizeof(U) == 1, GetMine<SD2C>, int>;
 };
-"#,
-        r#"using d1a = SD2<long>::rd<char>;
+",
+        r"using d1a = SD2<long>::rd<char>;
 using d1b = GetMine<SD2<long>>;
 using d1ac = SD2C<long>::rd<char>;
 using d1bc = GetMine<SD2C<long>>;
-"#,
-        r#"using d1b = GetMine<SD2<long>>;
+",
+        r"using d1b = GetMine<SD2<long>>;
 using d1a = SD2<long>::rd<char>;
 using d1bc = GetMine<SD2C<long>>;
 using d1ac = SD2C<long>::rd<char>;
-"#,
-        r#"// flip
+",
+        r"// flip
 static_assert(__is_same(d1a::type, {exp}));
 static_assert(__is_same(d1b, {exp}));
 // clean
 static_assert(__is_same(d1ac::type, Meta));
 static_assert(__is_same(d1bc, Meta));
-"#,
+",
     ),
     (
         "agw",
-        r#"struct Ag1 { int a; };
+        r"struct Ag1 { int a; };
 struct Ag2 { int a, b; };
 template <class T> concept KAgg = requires { T{{1, 2}, 3}; };
 template <class T> using KAg = IC<bool, KAgg<T>>;
@@ -38540,8 +38538,8 @@ template <class T> struct Agw : Pick<__is_same(typename TrB<T>::type, Meta), Ag2
 template <class T> struct AgM { typename Pick<__is_same(typename TrB<T>::type, Meta), Ag2, Ag1>::type b; int x; };
 template <class T> struct Agc : Pick<__is_same(typename TrBC<T>::type, Meta), Ag2, Ag1>::type { int x; };
 template <class T> struct AgMc { typename Pick<__is_same(typename TrBC<T>::type, Meta), Ag2, Ag1>::type b; int x; };
-"#,
-        r#"using ag1 = KAg<Agw<long>>;
+",
+        r"using ag1 = KAg<Agw<long>>;
 using ag2 = KAg<AgM<long>>;
 using ag1c = KAg<Agc<long>>;
 using ag2c = KAg<AgMc<long>>;
@@ -38549,8 +38547,8 @@ static_assert(KAgg<Agw<long>> || true);
 static_assert(KAgg<AgM<long>> || true);
 static_assert(KAgg<Agc<long>> || true);
 static_assert(KAgg<AgMc<long>> || true);
-"#,
-        r#"static_assert(KAgg<Agw<long>> || true);
+",
+        r"static_assert(KAgg<Agw<long>> || true);
 static_assert(KAgg<AgM<long>> || true);
 static_assert(KAgg<Agc<long>> || true);
 static_assert(KAgg<AgMc<long>> || true);
@@ -38558,18 +38556,18 @@ using ag1 = KAg<Agw<long>>;
 using ag2 = KAg<AgM<long>>;
 using ag1c = KAg<Agc<long>>;
 using ag2c = KAg<AgMc<long>>;
-"#,
-        r#"// flip
+",
+        r"// flip
 static_assert(ag1::value == {m});
 static_assert(ag2::value == {m});
 // clean
 static_assert(ag1c::value == true);
 static_assert(ag2c::value == true);
-"#,
+",
     ),
     (
         "alias",
-        r#"template <class T> struct SU9 {
+        r"template <class T> struct SU9 {
   using mine = TA<T>;
   template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
 };
@@ -38577,22 +38575,22 @@ template <class T> struct SU9C {
   using mine = TAC<T>;
   template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
 };
-"#,
-        r#"using su9 = SU9<long>::rd<char>;
+",
+        r"using su9 = SU9<long>::rd<char>;
 using su9b = GetMine<SU9<long>>;
 using su9c = SU9C<long>::rd<char>;
 using su9bc = GetMine<SU9C<long>>;
 using pre = TA<long>;
 using prec = TAC<long>;
-"#,
-        r#"using pre = TA<long>;
+",
+        r"using pre = TA<long>;
 using prec = TAC<long>;
 using su9 = SU9<long>::rd<char>;
 using su9b = GetMine<SU9<long>>;
 using su9c = SU9C<long>::rd<char>;
 using su9bc = GetMine<SU9C<long>>;
-"#,
-        r#"// flip
+",
+        r"// flip
 static_assert(__is_same(su9::type, {exp}));
 static_assert(__is_same(su9b, {exp}));
 static_assert(__is_same(pre, {exp}));
@@ -38600,11 +38598,11 @@ static_assert(__is_same(pre, {exp}));
 static_assert(__is_same(su9c::type, Meta));
 static_assert(__is_same(su9bc, Meta));
 static_assert(__is_same(prec, Meta));
-"#,
+",
     ),
     (
         "sat",
-        r#"template <class X> concept IsM = __is_same(TA<X>, Meta);
+        r"template <class X> concept IsM = __is_same(TA<X>, Meta);
 template <class X> concept IsMC = __is_same(TAC<X>, Meta);
 template <class T> struct SB4 {
   using mine = IC<bool, IsM<T>>;
@@ -38614,22 +38612,22 @@ template <class T> struct SB4C {
   using mine = IC<bool, IsMC<T>>;
   template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
 };
-"#,
-        r#"using b4a = SB4<long>::rd<char>;
+",
+        r"using b4a = SB4<long>::rd<char>;
 using b4b = GetMine<SB4<long>>;
 using b4ac = SB4C<long>::rd<char>;
 using b4bc = GetMine<SB4C<long>>;
 constexpr bool pre = IsM<long>;
 constexpr bool prec = IsMC<long>;
-"#,
-        r#"constexpr bool pre = IsM<long>;
+",
+        r"constexpr bool pre = IsM<long>;
 constexpr bool prec = IsMC<long>;
 using b4a = SB4<long>::rd<char>;
 using b4b = GetMine<SB4<long>>;
 using b4ac = SB4C<long>::rd<char>;
 using b4bc = GetMine<SB4C<long>>;
-"#,
-        r#"// flip
+",
+        r"// flip
 static_assert(b4a::type::value == {m});
 static_assert(b4b::value == {m});
 static_assert(pre == {m});
@@ -38637,11 +38635,11 @@ static_assert(pre == {m});
 static_assert(b4ac::type::value == true);
 static_assert(b4bc::value == true);
 static_assert(prec == true);
-"#,
+",
     ),
     (
         "part",
-        r#"template <class T> struct SXp {
+        r"template <class T> struct SXp {
   using mine = IC<bool, noexcept(W<T>())>;
   template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
 };
@@ -38649,49 +38647,49 @@ template <class T> struct SXpC {
   using mine = IC<bool, noexcept(T())>;
   template <class U> using rd = Pick<sizeof(U) == 1, mine, int>;
 };
-"#,
-        r#"using xpa = SXp<long>::rd<char>;
+",
+        r"using xpa = SXp<long>::rd<char>;
 using xpb = GetMine<SXp<long>>;
 using xpac = SXpC<long>::rd<char>;
 using xpbc = GetMine<SXpC<long>>;
 constexpr bool pre = noexcept(W<long>());
-"#,
-        r#"constexpr bool pre = noexcept(W<long>());
+",
+        r"constexpr bool pre = noexcept(W<long>());
 using xpa = SXp<long>::rd<char>;
 using xpb = GetMine<SXp<long>>;
 using xpac = SXpC<long>::rd<char>;
 using xpbc = GetMine<SXpC<long>>;
-"#,
-        r#"// flip
+",
+        r"// flip
 static_assert(xpa::type::value == {m});
 static_assert(xpb::value == {m});
 static_assert(pre == {m});
 // clean
 static_assert(xpac::type::value == true);
 static_assert(xpbc::value == true);
-"#,
+",
     ),
     (
         "cls",
-        r#"template <class T> struct SNk : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type { using own = int; };
+        r"template <class T> struct SNk : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type { using own = int; };
 template <class T> struct SNkC : Pick<__is_same(typename TrBC<T>::type, Meta), MB, OB>::type { using own = int; };
-"#,
-        r#"using ka = MemT<SNk<long>>;
+",
+        r"using ka = MemT<SNk<long>>;
 using kac = MemT<SNkC<long>>;
 using pre = SNk<long>::own;
 using prec = SNkC<long>::own;
-"#,
-        r#"using pre = SNk<long>::own;
+",
+        r"using pre = SNk<long>::own;
 using prec = SNkC<long>::own;
 using ka = MemT<SNk<long>>;
 using kac = MemT<SNkC<long>>;
-"#,
-        r#"// flip
+",
+        r"// flip
 static_assert(__is_same(ka, {exp}));
 // clean
 static_assert(__is_same(kac, Meta));
 static_assert(__is_same(pre, int) && __is_same(prec, int));
-"#,
+",
     ),
 ];
 

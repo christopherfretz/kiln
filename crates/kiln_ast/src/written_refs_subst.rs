@@ -2374,6 +2374,30 @@ impl WrittenRefs {
         }
     }
 
+    /// The header line of key `id`'s block: `keys  <key> rows=<n>
+    /// unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`.
+    fn key_header_line(&self, id: SubstKeyId, key: &str, certified: bool) -> String {
+        let k = self.subst_key(id);
+        let mut l = format!("keys  {key} rows={}", k.rows.1);
+        match k.unaccounted() {
+            Some(u) => {
+                let _ = write!(l, " unaccounted={u}");
+            }
+            None => l.push_str(" unaccounted=?"),
+        }
+        let foreign = self.subst_foreign(id);
+        if foreign != 0 {
+            let _ = write!(l, " foreign={foreign}");
+        }
+        if self.subst_diverged(id) {
+            l.push_str(" diverged");
+        }
+        l.push_str(k.outcome.suffix());
+        let _ = write!(l, " cert={}", u8::from(certified));
+        l.push('\n');
+        l
+    }
+
     /// The `keys` block (§18.14.6, WP-4245 §5.5), after the entries: per key
     /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`
     /// (`unaccounted=?` when no account is available; `cert` the consumer's
@@ -2397,23 +2421,7 @@ impl WrittenRefs {
             .subst_keys()
             .map(|(id, k)| {
                 let key = format!("key={}", headers[id.index()]);
-                let mut l = format!("keys  {key} rows={}", k.rows.1);
-                match k.unaccounted() {
-                    Some(u) => {
-                        let _ = write!(l, " unaccounted={u}");
-                    }
-                    None => l.push_str(" unaccounted=?"),
-                }
-                let foreign = self.subst_foreign(id);
-                if foreign != 0 {
-                    let _ = write!(l, " foreign={foreign}");
-                }
-                if self.subst_diverged(id) {
-                    l.push_str(" diverged");
-                }
-                l.push_str(k.outcome.suffix());
-                let _ = write!(l, " cert={}", u8::from(certified[id.index()]));
-                l.push('\n');
+                let l = self.key_header_line(id, &key, certified[id.index()]);
                 let mut body = String::new();
                 self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
