@@ -1,21 +1,21 @@
 files=1
 spec-misses=0
 spec-misses by frame:  none
-withheld-run=8279
+withheld-run=8274
 inert-key-commits=134
 dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 577  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=67
-extent-charges: a=27 b=235 c=343 d=119 e=40 f=1 g=1775 h=61
-kind=alias keys=1988 complete=1882 no-account=0 rows=1677 unkeyed=36 failed=138 rejected=0 diverged=0
+extent-charges: a=27 b=244 c=421 d=131 e=40 f=0 g=838 h=65
+kind=alias keys=1988 complete=1885 no-account=0 rows=1677 unkeyed=36 failed=138 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 106  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 103  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=base-clause keys=1471 complete=1403 no-account=0 rows=707 unkeyed=0
+kind=base-clause keys=1471 complete=1407 no-account=0 rows=707 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 68  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 64  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 2  short-circuit 0
   foreign: 0  expanded: 0
 kind=constexpr-body keys=7 complete=7 no-account=0 rows=3 unkeyed=0
@@ -66,7 +66,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=16 no-account=0 tus=1 template=std::__detail::__weakly_eq_cmp_with
   kind=alias unaccounted=15 no-account=0 tus=1 template=std::chrono::duration::__divide
   kind=alias unaccounted=15 no-account=0 tus=1 template=std::chrono::duration::__is_harmonic
-  kind=base-clause unaccounted=14 no-account=0 tus=1 template=std::is_convertible
+  kind=base-clause unaccounted=13 no-account=0 tus=1 template=std::is_convertible
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::incrementable_traits
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::indirectly_readable_traits
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::span::span<_Type, _Extent>
@@ -78,15 +78,15 @@ unaccounted leaves by template family:
   kind=sat unaccounted=9 no-account=0 tus=1 template=std::ranges::__access::_Begin::operator()
   kind=sat unaccounted=9 no-account=0 tus=1 template=std::ranges::__access::_End::operator()
   kind=sat unaccounted=9 no-account=0 tus=1 template=std::ranges::__swap::__adl_swap
-  kind=alias unaccounted=8 no-account=0 tus=1 template=std::__is_constructible_impl
   kind=base-clause unaccounted=8 no-account=0 tus=1 template=std::__parse_int::_Power
   kind=base-clause unaccounted=8 no-account=0 tus=1 template=std::common_type
   kind=sat unaccounted=8 no-account=0 tus=1 template=std::__detail::__partially_ordered_with
   kind=sat unaccounted=8 no-account=0 tus=1 template=std::ranges::__access::__member_end
   kind=sat unaccounted=8 no-account=0 tus=1 template=std::sized_sentinel_for
-  kind=alias unaccounted=7 no-account=0 tus=1 template=std::__is_nothrow_constructible_impl
   kind=alias unaccounted=7 no-account=0 tus=1 template=std::common_type_t
   kind=alias unaccounted=7 no-account=0 tus=1 template=std::ratio_divide
+  kind=alias unaccounted=6 no-account=0 tus=1 template=std::__is_constructible_impl
+  kind=alias unaccounted=6 no-account=0 tus=1 template=std::__is_nothrow_constructible_impl
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::__detail::__iter_with_nested_types
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::contiguous_iterator
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::integral
@@ -114,7 +114,6 @@ unaccounted leaves by template family:
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::__is_nt_invocable_impl
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::unique_ptr::__safe_conversion_up
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__common_ref_impl
-  kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__format::_Seq_sink
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__is_nothrow_new_constructible_impl
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__is_swappable
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__ratio_less_impl_1

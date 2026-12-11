@@ -199,7 +199,7 @@
 153:16-153:20  type  'Src2' -> Src2@49:8 in=(anonymous)@153:20
 153:22-153:26  type  'Name' -> Name@150:8 in=(anonymous)@153:27
 154:13-154:15  base  'B1' -> B1@153:8 in=T1@154:8
-154:24-154:26  nns  'B1' -> B1@153:8 in=T1::T1@154:28 how=injected
+154:24-154:26  nns  'B1' -> B1@153:8 found=B1@153:8 in=T1::T1@154:28 how=injected
 154:28-154:30  using-decl  'B1' -> B1::B1@153:13 q=154:24 in=T1::T1@154:28
 155:19-155:21  type  'T1' -> T1@154:8 in=d2@155:7
 155:12-155:18  template  'NtCtor' -> NtCtor@147:26 in=d2@155:7
