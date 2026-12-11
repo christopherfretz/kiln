@@ -13539,18 +13539,9 @@ static_assert(ca1::value == 1 && ca2::value == 1 && ca8::value == 1 && pre == 2 
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
-/// WP-5078 (spec/ast.md §18.14.11): a template definition part whose
-/// non-dependent read missed a class marks its owner in `extent_miss` (a
-/// function template's body, a default argument, a default member
-/// initializer, an enumerator) or `exc_spec_miss` (an exception
-/// specification) where it is written, and a PCH and a module interface
-/// carry both, so a consumer whose keys reuse the part gives the same
-/// accounts as one file: each shape over the missed `D6` charges, its twin
-/// over the clean `D6C` stays complete.
-#[test]
-fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
-    let dir = scratch("wp5078-part-reads-carry");
-    let shared = "\
+/// The prefix of `wp5078_part_read_sets_carry_through_pch_and_bmi`: each
+/// definition part reads the missed `D6` or the clean `D6C`.
+const WP5078_CARRY_PREFIX: &str = "\
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 template <bool B, class A, class B2> struct Pick { using type = A; };
@@ -13582,7 +13573,8 @@ template <class T> struct CE4 { enum { v = X(SC{}).v }; };
 template <class T> struct CZ5 { CZ5() noexcept(noexcept(Y(SC{}))); };
 constexpr int ch6(int x = X(SC{}).v) { return x; }
 ";
-    let consumer = "\
+/// Its consumer: a key reusing each part.
+const WP5078_CARRY_CONSUMER: &str = "\
 template <class T> using A1 = IC<int, M1<T>::g()>;
 template <class T> using A2 = IC<int, M2<T>::g()>;
 template <class T> using A3 = IC<int, Q3<T>{}.m>;
@@ -13612,6 +13604,19 @@ static_assert(!a5::value && a6::value == 2);
 static_assert(ca1::value == 1 && ca2::value == 1 && ca3::value == 1 && ca4::value == 1);
 static_assert(ca5::value && ca6::value == 1);
 ";
+
+/// WP-5078 (spec/ast.md §18.14.11): a template definition part whose
+/// non-dependent read missed a class marks its owner in `extent_miss` (a
+/// function template's body, a default argument, a default member
+/// initializer, an enumerator) or `exc_spec_miss` (an exception
+/// specification) where it is written, and a PCH and a module interface
+/// carry both, so a consumer whose keys reuse the part gives the same
+/// accounts as one file: each shape over the missed `D6` charges, its twin
+/// over the clean `D6C` stays complete.
+#[test]
+fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5078-part-reads-carry");
+    let (shared, consumer) = (WP5078_CARRY_PREFIX, WP5078_CARRY_CONSUMER);
     std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
     std::fs::write(dir.join("h.h"), shared).unwrap();
     std::fs::write(dir.join("use.cpp"), consumer).unwrap();
