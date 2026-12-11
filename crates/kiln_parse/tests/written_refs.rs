@@ -38853,6 +38853,85 @@ fn wp5068_holder_totality_order_twins() {
     }
 }
 
+/// Known gaps (spec/ast.md §18.14.11, later work, WP-5106): template-head
+/// reads that are not charged yet. Each key of `extent-head-gaps.cpp` flips
+/// its value with `W`'s `noexcept` (checked by [`WP5068_HEAD_GAP_ASSERTS`])
+/// yet is certified in both worlds; a fix flips these pins deliberately.
+const WP5068_HEAD_GAPS: [&str; 14] = [
+    // F14: a default written on another declaration than the defining one.
+    "alias:GA<char>",
+    "alias:GA2<char>",
+    "alias:GA3<char>",
+    // F15: rule K (the missed alias key `TA<long>`) in a head, an aliased
+    // type, a declaration or a variable initializer.
+    "alias:GB2<char>",
+    "alias:GB6<char>",
+    "alias:GF3<char>",
+    "alias:GF4<char>",
+    // F16: rule M at namespace scope.
+    "alias:GH1<char>",
+    "alias:GH2<char>",
+    "alias:GH3<char>",
+    // F17: a variable template partial specialization and a concept.
+    "alias:GC1<char>",
+    "alias:GC2<char>",
+    // F18: an explicit specialization's template-argument list.
+    "alias:GF5<Other>",
+    "alias:GD1<Other>",
+];
+
+/// The value flips of `extent-head-gaps.cpp`: `{exp}` is the world's chosen
+/// type, `{e}` its `v`, `{m}` whether `v == 1`, `{o}` whether the explicit
+/// specialization for `Other` is chosen.
+const WP5068_HEAD_GAP_ASSERTS: &str = r"
+static_assert(__is_same(ga, {exp}) && __is_same(ga2, {exp}) && __is_same(ga3, {exp}));
+static_assert(__is_same(gb2, {exp}) && gb6::value == {e});
+static_assert(__is_same(gf3, {exp}) && __is_same(gf4, {exp}));
+static_assert(__is_same(gh1, {exp}) && __is_same(gh2, {exp}) && gh3::value == {e});
+static_assert(__is_same(nr::type, {exp}));
+static_assert(gc1::value == {e} && gc2::value == {m});
+static_assert(gf5::value == {o} && gd1::value == {o});
+";
+
+/// WP-5068 round 6: the known head gaps (WP-5106) stay certified in both
+/// worlds at compat 19 and 22 while their values flip; the twin read in a
+/// member alias template of a non-template class (`NR::rd`) charges.
+#[test]
+fn wp5068_head_gaps_pinned_open() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-head-gaps.cpp");
+    for compat in [19, 22] {
+        for (size, exp, e, m, o) in
+            [("int", "Other", "2", "false", "1"), ("long", "Meta", "1", "true", "0")]
+        {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            twin.push_str(
+                &WP5068_HEAD_GAP_ASSERTS
+                    .replace("{exp}", exp)
+                    .replace("{e}", e)
+                    .replace("{m}", m)
+                    .replace("{o}", o),
+            );
+            let (_, dump) = key_accounts("head_gaps.cpp", &twin, compat);
+            let certs = wp5068_certs(&dump);
+            for label in WP5068_HEAD_GAPS {
+                // Known gap, WP-5106: certified although the value flips.
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            let lines = wp5068_key_lines(&dump);
+            assert_eq!(
+                lines.get("alias:NR::rd<char>").map(String::as_str),
+                Some("0 unaccounted=1 cert=0"),
+                "NR::rd<char> sizeof({size}) compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
 /// WP-5055 r3 F6: the extent re-opened for a placeholder member's body is
 /// ended whatever the body does: a deduction that fails (recursion, an
 /// undeclared name, a braced list, conflicting returns), a body cut short,

@@ -1,0 +1,111 @@
+// Template-head reads that are not charged yet (spec/ast.md §18.14.11, known
+// limits). A template's head reads are its pattern's only for rule L and rule
+// M reads logged since the defining head of a template formed through the
+// template-declaration path or a class extent. Each shape below reads a
+// missed base choice (`SN<long>`'s base follows `W`'s `noexcept`), so its
+// value flips with `W` (Other over `sizeof(int)`, Meta over `sizeof(long)`),
+// yet its reader is certified in both worlds: known gap, WP-5106 (the
+// template head as a holder). The tests pin `cert=1` so that a fix flips them
+// deliberately. `NR::rd<char>` is the twin that charges today.
+//@ std: c++20
+//@ args: -fkiln-written-ref-keys
+//@ written-refs: extent-head-gaps.refs
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> T &&decl() noexcept;
+template <class X> using GetMine = typename X::mine;
+struct MB {
+  static constexpr int v = 1;
+  using q = Meta;
+  using type = Meta;
+};
+struct OB {
+  static constexpr int v = 2;
+  using type = Other;
+};
+using q = Other;
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+constexpr int zz = sizeof(SN<long>);
+template <class T> using TA = typename TrB<T>::type;
+
+// F14. A default template argument written on another declaration than the
+// defining one: an out-of-line member class template (GA), a forward
+// declaration (GA2), a function template redeclaration (GA3). Known gap,
+// WP-5106.
+struct NA : SN<long> { template <class U, class V = type> struct In; };
+template <class U, class V> struct NA::In { using mine = V; };
+template <class U> using GA = GetMine<typename NA::template In<U>>;
+using ga = GA<char>;
+template <class U, class V = SN<long>::type> struct In2;
+template <class U, class V> struct In2 { using mine = V; };
+template <class U> using GA2 = GetMine<In2<U>>;
+using ga2 = GA2<char>;
+template <class U, class V> V fa3(U);
+template <class U, class V = SN<long>::type> V fa3(U);
+template <class U> using GA3 = decltype(fa3(decl<U>()));
+using ga3 = GA3<char>;
+
+// F15. Rule K in a head, an aliased type, a declaration or a variable
+// initializer: the missed alias key `TA<long>` committed under it. Known
+// gap, WP-5106.
+struct NB2 { template <class U, class V = TA<long>> struct In { using mine = V; }; };
+template <class U> using GB2 = GetMine<typename NB2::template In<U>>;
+using gb2 = GB2<char>;
+template <class U> constexpr int vb6 = __is_same(TA<long>, Meta) ? 1 : 2;
+template <class U> using GB6 = IC<int, vb6<U>>;
+using gb6 = GB6<char>;
+template <class U> TA<long> ff3(U);
+template <class U> using GF3 = decltype(ff3(decl<U>()));
+using gf3 = GF3<char>;
+template <class U> using AF4 = Pick<sizeof(U) == 1, TA<long>, int>;
+template <class U> using GF4 = typename AF4<U>::type;
+using gf4 = GF4<char>;
+
+// F16. Rule M at namespace scope: a member whose own declaration missed
+// (`NF8::t`, `NF8::k`) found from a namespace-scope template's aliased type,
+// head or initializer. Known gap, WP-5106. The same read in a member alias
+// template of a non-template class (`NR::rd`) charges.
+struct NF8 : SN<long> {
+  using t = q;
+  static constexpr int k = v;
+};
+template <class U> using GH1 = typename Pick<sizeof(U) == 1, NF8::t, int>::type;
+using gh1 = GH1<char>;
+template <class U, class V = NF8::t> V fh2(U);
+template <class U> using GH2 = decltype(fh2(decl<U>()));
+using gh2 = GH2<char>;
+template <class U> constexpr int vh3 = NF8::k;
+template <class U> using GH3 = IC<int, vh3<U>>;
+using gh3 = GH3<char>;
+struct NR { template <class U> using rd = Pick<sizeof(U) == 1, NF8::t, int>; };
+using nr = NR::rd<char>;
+
+// F17. A variable template partial specialization's initializer (GC1) and a
+// concept's constraint expression (GC2) are not replayed. Known gap,
+// WP-5106.
+template <class U> constexpr int vc1 = 0;
+template <class U> constexpr int vc1<U *> = SN<long>::v;
+template <class U> using GC1 = IC<int, vc1<U *>>;
+using gc1 = GC1<char>;
+template <class U> concept CC2 = (SN<long>::v == 1);
+template <class U> using GC2 = IC<bool, CC2<U>>;
+using gc2 = GC2<char>;
+
+// F18. An explicit specialization's template-argument list, in a class (GF5)
+// and at namespace scope (GD1): it decides which specialization a reader
+// gets. Known gap, WP-5106.
+struct NF5 : SN<long> {
+  template <class X> struct In { static constexpr int val = 0; };
+  template <> struct In<type> { static constexpr int val = 1; };
+};
+template <class U> using GF5 = IC<int, NF5::In<U>::val>;
+using gf5 = GF5<Other>;
+template <class X> struct ES { static constexpr int val = 0; };
+template <> struct ES<SN<long>::type> { static constexpr int val = 1; };
+template <class U> using GD1 = IC<int, ES<U>::val>;
+using gd1 = GD1<Other>;

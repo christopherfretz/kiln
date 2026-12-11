@@ -13695,16 +13695,29 @@ Over-reporting is acceptable; under-reporting is a defect.
   or, under the class's own open extent, when that extent has already missed. A member alias template
   that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
   helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
-  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. What a
-  template's head reads (its default template arguments, a partial specialization's template-argument
-  list) is its pattern's, wherever the template is declared: a class template's or partial
-  specialization's head reads are replayed into its class extent when that opens; a function or alias
-  template's head and declaration reads, and a variable template's head, declaration and initializer
-  reads, are replayed into an extent of the pattern when the template declaration is formed (a variable
-  template's when its head ends), whose miss puts the pattern and its template in `extent_miss`, read by
-  its keys (rule P), by the lookups that find it (rule M) and by the instantiation of a variable
-  template's specialization. Not covered: reads made by a non-template declaration at namespace scope
-  and by an out-of-line definition of a placeholder member have no bit yet. A
+  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. Head
+  reads: the rule L and rule M reads logged since the defining head of a template began (template heads
+  open, no instantiation running) are its pattern's, for a template formed through the
+  template-declaration path (`Sema::finish_template_pattern`) or a templated class whose extent
+  `begin_class_extent` opens. A class template's, member class template's or partial specialization's
+  are replayed into its class extent when that opens; a function or alias template's into an extent of
+  the pattern when the template is formed; a variable template's, with its initializer's, when its head
+  ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
+  P), by the lookups that find it (rule M) and by the instantiation of a variable template's
+  specialization. Known limits of head reads, later work (WP-5106, the template head as a holder): a
+  default template argument written on another declaration than the defining one (an out-of-line
+  member class template, a forward declaration, a function template redeclaration that adds it) is not
+  replayed; rule K reads in a head, an aliased type, a declaration or a variable initializer (a missed
+  alias key committed under it) are not logged; rule M reads at namespace scope (a member whose own
+  declaration missed, found from a namespace-scope template's head, aliased type or initializer) are not
+  charged; a variable template partial specialization's head and initializer and a concept's constraint
+  expression are not replayed; an explicit specialization's template-argument list, in a class or at
+  namespace scope, is not replayed. Not a head read, and also a known limit: a
+  call that uses a member function's default function argument (a complete-class context, parsed after
+  the class's members, of a member function or member function template) does not read what that
+  default argument read, so its reader is not charged by a missed base choice it found. Reads made by a non-template
+  declaration at namespace scope and by an out-of-line definition of a placeholder member have no bit
+  yet. A
   specialization's own completion is linked as for any other read, so a reader of `KeyedBase<int>` whose
   `BaseClause` key is charged is still complete (D2: the class's own key holds that charge). Known
   limits: a reader of the class's completion that reads the base choice with no lookup (a conversion to

@@ -17,7 +17,7 @@
 //   substitutes when it opens (section 5).
 // - Section 6 pins shapes owned elsewhere (base readers without a member
 //   lookup); section 7 a namespace-scope template's head read.
-// - Head reads: what a template's head reads is its pattern's (section 9).
+// - Head reads: rule L/M reads in a defining head are the pattern's (section 9).
 // The tests read the consumer verdict (`cert=` in the dump): a flip shape is
 // not certified in either world, its clean twin is.
 //@ std: c++20
@@ -658,14 +658,14 @@ using ag2c = KAg<AgMc<long>>;
 static_assert(KAgg<Agc<long>> || true);
 static_assert(KAgg<AgMc<long>> || true);
 
-// 9. Head reads: what a template's head reads (a default template argument
-//    found through a chosen base) and what a variable template's initializer
-//    reads are its pattern's, read by every key that substitutes it (rule P)
-//    and by every lookup that finds it (rule M): a member class template of
-//    a non-template class with a type and a non-type default, the same
-//    member of a class template's instantiation, a member function
-//    template's default seen through `decltype`, and a member variable
-//    template's initializer. `NH2b` reads the same name in the body.
+// 9. Head reads: rule L and M reads in a template's defining head (a default
+//    template argument found through a chosen base) and in a variable
+//    template's initializer are its pattern's, read by every key that
+//    substitutes it (rule P) and every lookup that finds it (rule M): a member
+//    class template of a non-template class with a type and a non-type default,
+//    the same member of a class template's instantiation, a member function
+//    template's default seen through `decltype`, a member variable template's
+//    initializer. `NH2b` reads it in the body. Gaps: extent-head-gaps.cpp.
 struct NH2 : SN<long> { template <class U, class V = type> struct In { using mine = V; }; };
 struct NH2b : SN<long> { template <class U> struct In { using mine = type; }; };
 struct NH6 : SN<long> { template <class U, int V = v> struct In { static constexpr int val = V; }; };
