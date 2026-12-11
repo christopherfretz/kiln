@@ -79,30 +79,30 @@
 37:59-37:61  template  'G3' -> G3@23:27 in=static_assert@37:1
 38:34-38:58  expr  'requires_explicit_second' -> requires_explicit_second@29:15 in=static_assert@38:1
 38:70-38:92  expr  'requires_deduced_first' -> requires_deduced_first@28:5 in=static_assert@38:1
-keys  key=alias:GA3@25:7<n::Other> rows=0 unaccounted=0
+keys  key=alias:GA3@25:7<n::Other> rows=0 unaccounted=0 cert=1
 keys  key=alias:GA3@25:7<n::Other> place=written:template@28:1
 keys  key=alias:GA3@25:7<n::Other> place=written:template@29:1
 keys  key=alias:GA3@25:7<n::Other> root[0]=G3<n::Other>
-keys  key=alias:GA3@25:7<n::S> rows=0 unaccounted=0
+keys  key=alias:GA3@25:7<n::S> rows=0 unaccounted=0 cert=1
 keys  key=alias:GA3@25:7<n::S> place=written:template@26:1
 keys  key=alias:GA3@25:7<n::S> place=written:template@27:1
 keys  key=alias:GA3@25:7<n::S> root[0]=G3<n::S>
-keys  key=alias:GA4@17:26<n::Other> rows=1 unaccounted=0
+keys  key=alias:GA4@17:26<n::Other> rows=1 unaccounted=0 cert=1
 keys  key=alias:GA4@17:26<n::Other> place=written:template@20:1
 keys  key=alias:GA4@17:26<n::Other> place=written:template@21:1
 keys  key=alias:GA4@17:26<n::Other> made=spec:17:54-17:55 type 'X' -> n::Other::X@12:30 spec=GA4@17:26
 keys  key=alias:GA4@17:26<n::Other> root[0]=G4<void_t<typename n::Other::X>, n::Other>
-keys  key=alias:GA4@17:26<n::S> rows=1 unaccounted=0
+keys  key=alias:GA4@17:26<n::S> rows=1 unaccounted=0 cert=1
 keys  key=alias:GA4@17:26<n::S> place=written:template@18:1
 keys  key=alias:GA4@17:26<n::S> place=written:template@19:1
 keys  key=alias:GA4@17:26<n::S> made=spec:17:54-17:55 type 'X' -> n::S::X@11:26 spec=GA4@17:26
 keys  key=alias:GA4@17:26<n::S> root[0]=G4<void_t<typename n::S::X>, n::S>
-keys  key=sat:GA3@25:7<n::Other> rows=1 unaccounted=0
+keys  key=sat:GA3@25:7<n::Other> rows=1 unaccounted=0 cert=1
 keys  key=sat:GA3@25:7<n::Other> place=written:template@28:1
 keys  key=sat:GA3@25:7<n::Other> place=written:template@29:1
 keys  key=sat:GA3@25:7<n::Other> made=spec:24:52-24:53 type 'X' -> n::Other::X@12:30 spec=GA3@25:7
 keys  key=sat:GA3@25:7<n::Other> root[0]=requires { }
-keys  key=sat:GA3@25:7<n::S> rows=1 unaccounted=0
+keys  key=sat:GA3@25:7<n::S> rows=1 unaccounted=0 cert=1
 keys  key=sat:GA3@25:7<n::S> place=written:template@26:1
 keys  key=sat:GA3@25:7<n::S> place=written:template@27:1
 keys  key=sat:GA3@25:7<n::S> made=spec:24:52-24:53 type 'X' -> n::S::X@11:26 spec=GA3@25:7

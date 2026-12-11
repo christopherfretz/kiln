@@ -311,237 +311,237 @@
 103:34-103:43  concept  'SatField1' -> SatField1@80:28 in=static_assert@103:1
 104:15-104:24  concept  'SatField2' -> SatField2@81:28 in=static_assert@104:1
 104:34-104:43  concept  'SatField2' -> SatField2@81:28 in=static_assert@104:1
-keys  key=alias:AliasArray1@47:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasArray1@47:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasArray1@47:26<int> place=written:template@85:22
 keys  key=alias:AliasArray1@47:26<int> made=spec:47:70-47:74 type 'type' -> ArrayBoundHolder<int>::type@21:9 spec=AliasArray1@47:26
 keys  key=alias:AliasArray1@47:26<int> root[0]=typename ArrayBoundHolder<int>::type
 keys  key=alias:AliasArray1@47:26<int> unaccounted-misses=1
-keys  key=alias:AliasArray1@47:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasArray1@47:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasArray1@47:26<long> place=written:template@85:65
 keys  key=alias:AliasArray1@47:26<long> made=spec:47:70-47:74 type 'type' -> ArrayBoundHolder<long>::type@21:9 spec=AliasArray1@47:26
 keys  key=alias:AliasArray1@47:26<long> root[0]=typename ArrayBoundHolder<long>::type
 keys  key=alias:AliasArray1@47:26<long> unaccounted-misses=1
-keys  key=alias:AliasArray2@48:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasArray2@48:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasArray2@48:26<int> place=written:template@86:22
 keys  key=alias:AliasArray2@48:26<int> made=spec:48:70-48:74 type 'type' -> ArrayBoundHolder<int>::type@21:9 spec=AliasArray2@48:26
 keys  key=alias:AliasArray2@48:26<int> root[0]=typename ArrayBoundHolder<int>::type
 keys  key=alias:AliasArray2@48:26<int> unaccounted-misses=1
-keys  key=alias:AliasArray2@48:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasArray2@48:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasArray2@48:26<long> place=written:template@86:65
 keys  key=alias:AliasArray2@48:26<long> made=spec:48:70-48:74 type 'type' -> ArrayBoundHolder<long>::type@21:9 spec=AliasArray2@48:26
 keys  key=alias:AliasArray2@48:26<long> root[0]=typename ArrayBoundHolder<long>::type
 keys  key=alias:AliasArray2@48:26<long> unaccounted-misses=1
-keys  key=alias:AliasField1@53:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasField1@53:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasField1@53:26<int> place=written:nns@91:15
 keys  key=alias:AliasField1@53:26<int> made=spec:53:62-53:66 type 'type' -> HasField<int>::type@41:9 spec=AliasField1@53:26
 keys  key=alias:AliasField1@53:26<int> root[0]=typename HasField<int>::type
 keys  key=alias:AliasField1@53:26<int> unaccounted-misses=1
-keys  key=alias:AliasField1@53:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasField1@53:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasField1@53:26<long> place=written:nns@91:43
 keys  key=alias:AliasField1@53:26<long> made=spec:53:62-53:66 type 'type' -> HasField<long>::type@41:9 spec=AliasField1@53:26
 keys  key=alias:AliasField1@53:26<long> root[0]=typename HasField<long>::type
 keys  key=alias:AliasField1@53:26<long> unaccounted-misses=1
-keys  key=alias:AliasField2@54:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasField2@54:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasField2@54:26<int> place=written:nns@92:15
 keys  key=alias:AliasField2@54:26<int> made=spec:54:62-54:66 type 'type' -> HasField<int>::type@41:9 spec=AliasField2@54:26
 keys  key=alias:AliasField2@54:26<int> root[0]=typename HasField<int>::type
 keys  key=alias:AliasField2@54:26<int> unaccounted-misses=1
-keys  key=alias:AliasField2@54:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasField2@54:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasField2@54:26<long> place=written:nns@92:43
 keys  key=alias:AliasField2@54:26<long> made=spec:54:62-54:66 type 'type' -> HasField<long>::type@41:9 spec=AliasField2@54:26
 keys  key=alias:AliasField2@54:26<long> root[0]=typename HasField<long>::type
 keys  key=alias:AliasField2@54:26<long> unaccounted-misses=1
-keys  key=alias:AliasMemberClass1@51:26<int> rows=2 unaccounted=1
+keys  key=alias:AliasMemberClass1@51:26<int> rows=2 unaccounted=1 cert=0
 keys  key=alias:AliasMemberClass1@51:26<int> place=written:nns@89:15
 keys  key=alias:AliasMemberClass1@51:26<int> made=spec:51:65-51:70 nns 'Inner' -> Outer<int>::Inner@29:10 spec=AliasMemberClass1@51:26
 keys  key=alias:AliasMemberClass1@51:26<int> made=spec:51:72-51:76 type 'type' -> Outer<int>::Inner::type@30:11 spec=AliasMemberClass1@51:26
 keys  key=alias:AliasMemberClass1@51:26<int> root[0]=typename Outer<int>::Inner::type
 keys  key=alias:AliasMemberClass1@51:26<int> unaccounted-misses=1
-keys  key=alias:AliasMemberClass1@51:26<long> rows=2 unaccounted=1
+keys  key=alias:AliasMemberClass1@51:26<long> rows=2 unaccounted=1 cert=0
 keys  key=alias:AliasMemberClass1@51:26<long> place=written:nns@89:49
 keys  key=alias:AliasMemberClass1@51:26<long> made=spec:51:65-51:70 nns 'Inner' -> Outer<long>::Inner@29:10 spec=AliasMemberClass1@51:26
 keys  key=alias:AliasMemberClass1@51:26<long> made=spec:51:72-51:76 type 'type' -> Outer<long>::Inner::type@30:11 spec=AliasMemberClass1@51:26
 keys  key=alias:AliasMemberClass1@51:26<long> root[0]=typename Outer<long>::Inner::type
 keys  key=alias:AliasMemberClass1@51:26<long> unaccounted-misses=1
-keys  key=alias:AliasMemberClass2@52:26<int> rows=2 unaccounted=1
+keys  key=alias:AliasMemberClass2@52:26<int> rows=2 unaccounted=1 cert=0
 keys  key=alias:AliasMemberClass2@52:26<int> place=written:nns@90:15
 keys  key=alias:AliasMemberClass2@52:26<int> made=spec:52:65-52:70 nns 'Inner' -> Outer<int>::Inner@29:10 spec=AliasMemberClass2@52:26
 keys  key=alias:AliasMemberClass2@52:26<int> made=spec:52:72-52:76 type 'type' -> Outer<int>::Inner::type@30:11 spec=AliasMemberClass2@52:26
 keys  key=alias:AliasMemberClass2@52:26<int> root[0]=typename Outer<int>::Inner::type
 keys  key=alias:AliasMemberClass2@52:26<int> unaccounted-misses=1
-keys  key=alias:AliasMemberClass2@52:26<long> rows=2 unaccounted=1
+keys  key=alias:AliasMemberClass2@52:26<long> rows=2 unaccounted=1 cert=0
 keys  key=alias:AliasMemberClass2@52:26<long> place=written:nns@90:49
 keys  key=alias:AliasMemberClass2@52:26<long> made=spec:52:65-52:70 nns 'Inner' -> Outer<long>::Inner@29:10 spec=AliasMemberClass2@52:26
 keys  key=alias:AliasMemberClass2@52:26<long> made=spec:52:72-52:76 type 'type' -> Outer<long>::Inner::type@30:11 spec=AliasMemberClass2@52:26
 keys  key=alias:AliasMemberClass2@52:26<long> root[0]=typename Outer<long>::Inner::type
 keys  key=alias:AliasMemberClass2@52:26<long> unaccounted-misses=1
-keys  key=alias:AliasTypedef1@45:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTypedef1@45:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTypedef1@45:26<int> place=written:nns@83:15
 keys  key=alias:AliasTypedef1@45:26<int> made=spec:45:69-45:73 type 'type' -> TypedefHolder<int>::type@15:9 spec=AliasTypedef1@45:26
 keys  key=alias:AliasTypedef1@45:26<int> root[0]=typename TypedefHolder<int>::type
 keys  key=alias:AliasTypedef1@45:26<int> unaccounted-misses=1
-keys  key=alias:AliasTypedef1@45:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTypedef1@45:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTypedef1@45:26<long> place=written:nns@83:45
 keys  key=alias:AliasTypedef1@45:26<long> made=spec:45:69-45:73 type 'type' -> TypedefHolder<long>::type@15:9 spec=AliasTypedef1@45:26
 keys  key=alias:AliasTypedef1@45:26<long> root[0]=typename TypedefHolder<long>::type
 keys  key=alias:AliasTypedef1@45:26<long> unaccounted-misses=1
-keys  key=alias:AliasTypedef2@46:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTypedef2@46:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTypedef2@46:26<int> place=written:nns@84:15
 keys  key=alias:AliasTypedef2@46:26<int> made=spec:46:69-46:73 type 'type' -> TypedefHolder<int>::type@15:9 spec=AliasTypedef2@46:26
 keys  key=alias:AliasTypedef2@46:26<int> root[0]=typename TypedefHolder<int>::type
 keys  key=alias:AliasTypedef2@46:26<int> unaccounted-misses=1
-keys  key=alias:AliasTypedef2@46:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTypedef2@46:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTypedef2@46:26<long> place=written:nns@84:45
 keys  key=alias:AliasTypedef2@46:26<long> made=spec:46:69-46:73 type 'type' -> TypedefHolder<long>::type@15:9 spec=AliasTypedef2@46:26
 keys  key=alias:AliasTypedef2@46:26<long> root[0]=typename TypedefHolder<long>::type
 keys  key=alias:AliasTypedef2@46:26<long> unaccounted-misses=1
-keys  key=alias:AliasVarDecl1@49:26<int> rows=0 unaccounted=1
+keys  key=alias:AliasVarDecl1@49:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:AliasVarDecl1@49:26<int> place=written:nns@87:15
 keys  key=alias:AliasVarDecl1@49:26<int> root[0]=decltype(var_decl)
 keys  key=alias:AliasVarDecl1@49:26<int> unaccounted-misses=1
-keys  key=alias:AliasVarDecl1@49:26<long> rows=0 unaccounted=1
+keys  key=alias:AliasVarDecl1@49:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:AliasVarDecl1@49:26<long> place=written:nns@87:45
 keys  key=alias:AliasVarDecl1@49:26<long> root[0]=decltype(var_decl)
 keys  key=alias:AliasVarDecl1@49:26<long> unaccounted-misses=1
-keys  key=alias:AliasVarDecl2@50:26<int> rows=0 unaccounted=1
+keys  key=alias:AliasVarDecl2@50:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:AliasVarDecl2@50:26<int> place=written:nns@88:15
 keys  key=alias:AliasVarDecl2@50:26<int> root[0]=decltype(var_decl)
 keys  key=alias:AliasVarDecl2@50:26<int> unaccounted-misses=1
-keys  key=alias:AliasVarDecl2@50:26<long> rows=0 unaccounted=1
+keys  key=alias:AliasVarDecl2@50:26<long> rows=0 unaccounted=1 cert=0
 keys  key=alias:AliasVarDecl2@50:26<long> place=written:nns@88:45
 keys  key=alias:AliasVarDecl2@50:26<long> root[0]=decltype(var_decl)
 keys  key=alias:AliasVarDecl2@50:26<long> unaccounted-misses=1
-keys  key=base-clause:BaseTypedef1@75:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseTypedef1@75:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseTypedef1@75:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseTypedef1@75:27<int> root[0]=TypedefHolder<int>::type
 keys  key=base-clause:BaseTypedef1@75:27<int> unaccounted-misses=1
-keys  key=base-clause:BaseTypedef1@75:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseTypedef1@75:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseTypedef1@75:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseTypedef1@75:27<long> root[0]=TypedefHolder<long>::type
 keys  key=base-clause:BaseTypedef1@75:27<long> unaccounted-misses=1
-keys  key=base-clause:BaseTypedef2@76:27<int> rows=1 unaccounted=1
+keys  key=base-clause:BaseTypedef2@76:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseTypedef2@76:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseTypedef2@76:27<int> root[0]=TypedefHolder<int>::type
 keys  key=base-clause:BaseTypedef2@76:27<int> unaccounted-misses=1
-keys  key=base-clause:BaseTypedef2@76:27<long> rows=1 unaccounted=1
+keys  key=base-clause:BaseTypedef2@76:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:BaseTypedef2@76:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:BaseTypedef2@76:27<long> root[0]=TypedefHolder<long>::type
 keys  key=base-clause:BaseTypedef2@76:27<long> unaccounted-misses=1
-keys  key=default:DefMemberClass1@68:66<int>#1 rows=3 unaccounted=1
+keys  key=default:DefMemberClass1@68:66<int>#1 rows=3 unaccounted=1 cert=0
 keys  key=default:DefMemberClass1@68:66<int>#1 place=written:nns@97:15
 keys  key=default:DefMemberClass1@68:66<int>#1 made=spec:68:39-68:44 nns 'Inner' -> Outer<int>::Inner@29:10 spec=DefMemberClass1@68:66
 keys  key=default:DefMemberClass1@68:66<int>#1 made=spec:68:46-68:50 nns 'type' -> Outer<int>::Inner::type@30:11 spec=DefMemberClass1@68:66
 keys  key=default:DefMemberClass1@68:66<int>#1 made=spec:68:52-68:57 expr 'value' -> IC<bool, true>::value@9:56 spec=DefMemberClass1@68:66
 keys  key=default:DefMemberClass1@68:66<int>#1 root[0]=true
 keys  key=default:DefMemberClass1@68:66<int>#1 unaccounted-misses=1
-keys  key=default:DefMemberClass1@68:66<long>#1 rows=3 unaccounted=1
+keys  key=default:DefMemberClass1@68:66<long>#1 rows=3 unaccounted=1 cert=0
 keys  key=default:DefMemberClass1@68:66<long>#1 place=written:nns@97:47
 keys  key=default:DefMemberClass1@68:66<long>#1 made=spec:68:39-68:44 nns 'Inner' -> Outer<long>::Inner@29:10 spec=DefMemberClass1@68:66
 keys  key=default:DefMemberClass1@68:66<long>#1 made=spec:68:46-68:50 nns 'type' -> Outer<long>::Inner::type@30:11 spec=DefMemberClass1@68:66
 keys  key=default:DefMemberClass1@68:66<long>#1 made=spec:68:52-68:57 expr 'value' -> IC<bool, false>::value@9:56 spec=DefMemberClass1@68:66
 keys  key=default:DefMemberClass1@68:66<long>#1 root[0]=false
 keys  key=default:DefMemberClass1@68:66<long>#1 unaccounted-misses=1
-keys  key=default:DefMemberClass2@71:66<int>#1 rows=3 unaccounted=1
+keys  key=default:DefMemberClass2@71:66<int>#1 rows=3 unaccounted=1 cert=0
 keys  key=default:DefMemberClass2@71:66<int>#1 place=written:nns@98:15
 keys  key=default:DefMemberClass2@71:66<int>#1 made=spec:71:39-71:44 nns 'Inner' -> Outer<int>::Inner@29:10 spec=DefMemberClass2@71:66
 keys  key=default:DefMemberClass2@71:66<int>#1 made=spec:71:46-71:50 nns 'type' -> Outer<int>::Inner::type@30:11 spec=DefMemberClass2@71:66
 keys  key=default:DefMemberClass2@71:66<int>#1 made=spec:71:52-71:57 expr 'value' -> IC<bool, true>::value@9:56 spec=DefMemberClass2@71:66
 keys  key=default:DefMemberClass2@71:66<int>#1 root[0]=true
 keys  key=default:DefMemberClass2@71:66<int>#1 unaccounted-misses=1
-keys  key=default:DefMemberClass2@71:66<long>#1 rows=3 unaccounted=1
+keys  key=default:DefMemberClass2@71:66<long>#1 rows=3 unaccounted=1 cert=0
 keys  key=default:DefMemberClass2@71:66<long>#1 place=written:nns@98:47
 keys  key=default:DefMemberClass2@71:66<long>#1 made=spec:71:39-71:44 nns 'Inner' -> Outer<long>::Inner@29:10 spec=DefMemberClass2@71:66
 keys  key=default:DefMemberClass2@71:66<long>#1 made=spec:71:46-71:50 nns 'type' -> Outer<long>::Inner::type@30:11 spec=DefMemberClass2@71:66
 keys  key=default:DefMemberClass2@71:66<long>#1 made=spec:71:52-71:57 expr 'value' -> IC<bool, false>::value@9:56 spec=DefMemberClass2@71:66
 keys  key=default:DefMemberClass2@71:66<long>#1 root[0]=false
 keys  key=default:DefMemberClass2@71:66<long>#1 unaccounted-misses=1
-keys  key=default:DefTypedef1@56:67<int>#1 rows=2 unaccounted=1
+keys  key=default:DefTypedef1@56:67<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DefTypedef1@56:67<int>#1 place=written:nns@93:15
 keys  key=default:DefTypedef1@56:67<int>#1 made=spec:56:47-56:51 nns 'type' -> TypedefHolder<int>::type@15:9 spec=DefTypedef1@56:67
 keys  key=default:DefTypedef1@56:67<int>#1 made=spec:56:53-56:58 expr 'value' -> IC<bool, true>::value@9:56 spec=DefTypedef1@56:67
 keys  key=default:DefTypedef1@56:67<int>#1 root[0]=true
 keys  key=default:DefTypedef1@56:67<int>#1 unaccounted-misses=1
-keys  key=default:DefTypedef1@56:67<long>#1 rows=2 unaccounted=1
+keys  key=default:DefTypedef1@56:67<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DefTypedef1@56:67<long>#1 place=written:nns@93:43
 keys  key=default:DefTypedef1@56:67<long>#1 made=spec:56:47-56:51 nns 'type' -> TypedefHolder<long>::type@15:9 spec=DefTypedef1@56:67
 keys  key=default:DefTypedef1@56:67<long>#1 made=spec:56:53-56:58 expr 'value' -> IC<bool, false>::value@9:56 spec=DefTypedef1@56:67
 keys  key=default:DefTypedef1@56:67<long>#1 root[0]=false
 keys  key=default:DefTypedef1@56:67<long>#1 unaccounted-misses=1
-keys  key=default:DefTypedef2@59:67<int>#1 rows=2 unaccounted=1
+keys  key=default:DefTypedef2@59:67<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DefTypedef2@59:67<int>#1 place=written:nns@94:15
 keys  key=default:DefTypedef2@59:67<int>#1 made=spec:59:47-59:51 nns 'type' -> TypedefHolder<int>::type@15:9 spec=DefTypedef2@59:67
 keys  key=default:DefTypedef2@59:67<int>#1 made=spec:59:53-59:58 expr 'value' -> IC<bool, true>::value@9:56 spec=DefTypedef2@59:67
 keys  key=default:DefTypedef2@59:67<int>#1 root[0]=true
 keys  key=default:DefTypedef2@59:67<int>#1 unaccounted-misses=1
-keys  key=default:DefTypedef2@59:67<long>#1 rows=2 unaccounted=1
+keys  key=default:DefTypedef2@59:67<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DefTypedef2@59:67<long>#1 place=written:nns@94:43
 keys  key=default:DefTypedef2@59:67<long>#1 made=spec:59:47-59:51 nns 'type' -> TypedefHolder<long>::type@15:9 spec=DefTypedef2@59:67
 keys  key=default:DefTypedef2@59:67<long>#1 made=spec:59:53-59:58 expr 'value' -> IC<bool, false>::value@9:56 spec=DefTypedef2@59:67
 keys  key=default:DefTypedef2@59:67<long>#1 root[0]=false
 keys  key=default:DefTypedef2@59:67<long>#1 unaccounted-misses=1
-keys  key=default:DefVarDecl1@62:66<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVarDecl1@62:66<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefVarDecl1@62:66<int>#1 place=written:nns@95:15
 keys  key=default:DefVarDecl1@62:66<int>#1 made=spec:62:52-62:57 expr 'value' -> IC<bool, true>::value@9:56 spec=DefVarDecl1@62:66 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
 keys  key=default:DefVarDecl1@62:66<int>#1 root[0]=true
 keys  key=default:DefVarDecl1@62:66<int>#1 unaccounted-misses=1
-keys  key=default:DefVarDecl1@62:66<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVarDecl1@62:66<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefVarDecl1@62:66<long>#1 place=written:nns@95:43
 keys  key=default:DefVarDecl1@62:66<long>#1 made=spec:62:52-62:57 expr 'value' -> IC<bool, false>::value@9:56 spec=DefVarDecl1@62:66 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
 keys  key=default:DefVarDecl1@62:66<long>#1 root[0]=false
 keys  key=default:DefVarDecl1@62:66<long>#1 unaccounted-misses=1
-keys  key=default:DefVarDecl2@65:66<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVarDecl2@65:66<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefVarDecl2@65:66<int>#1 place=written:nns@96:15
 keys  key=default:DefVarDecl2@65:66<int>#1 made=spec:65:52-65:57 expr 'value' -> IC<bool, true>::value@9:56 spec=DefVarDecl2@65:66 routes=member(IC<bool, true>@9:32->IC<bool, true>::value@9:56)
 keys  key=default:DefVarDecl2@65:66<int>#1 root[0]=true
 keys  key=default:DefVarDecl2@65:66<int>#1 unaccounted-misses=1
-keys  key=default:DefVarDecl2@65:66<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVarDecl2@65:66<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefVarDecl2@65:66<long>#1 place=written:nns@96:43
 keys  key=default:DefVarDecl2@65:66<long>#1 made=spec:65:52-65:57 expr 'value' -> IC<bool, false>::value@9:56 spec=DefVarDecl2@65:66 routes=member(IC<bool, false>@9:32->IC<bool, false>::value@9:56)
 keys  key=default:DefVarDecl2@65:66<long>#1 root[0]=false
 keys  key=default:DefVarDecl2@65:66<long>#1 unaccounted-misses=1
-keys  key=sat:SatField1@80:28<int> rows=2 unaccounted=1
+keys  key=sat:SatField1@80:28<int> rows=2 unaccounted=1 cert=0
 keys  key=sat:SatField1@80:28<int> place=written:concept@103:15
 keys  key=sat:SatField1@80:28<int> made=spec:80:53-80:57 nns 'type' -> HasField<int>::type@41:9 spec=SatField1@80:28
 keys  key=sat:SatField1@80:28<int> made=spec:80:59-80:64 expr 'value' -> IC<bool, true>::value@9:56 spec=SatField1@80:28
 keys  key=sat:SatField1@80:28<int> root[0]=HasField<int>::type::value
 keys  key=sat:SatField1@80:28<int> unaccounted-misses=1
-keys  key=sat:SatField1@80:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatField1@80:28<long> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatField1@80:28<long> place=written:concept@103:34
 keys  key=sat:SatField1@80:28<long> made=spec:80:53-80:57 nns 'type' -> HasField<long>::type@41:9 spec=SatField1@80:28
 keys  key=sat:SatField1@80:28<long> made=spec:80:59-80:64 expr 'value' -> IC<bool, false>::value@9:56 spec=SatField1@80:28
 keys  key=sat:SatField1@80:28<long> root[0]=HasField<long>::type::value
 keys  key=sat:SatField1@80:28<long> unaccounted-misses=1
-keys  key=sat:SatField2@81:28<int> rows=2 unaccounted=1
+keys  key=sat:SatField2@81:28<int> rows=2 unaccounted=1 cert=0
 keys  key=sat:SatField2@81:28<int> place=written:concept@104:15
 keys  key=sat:SatField2@81:28<int> made=spec:81:53-81:57 nns 'type' -> HasField<int>::type@41:9 spec=SatField2@81:28
 keys  key=sat:SatField2@81:28<int> made=spec:81:59-81:64 expr 'value' -> IC<bool, true>::value@9:56 spec=SatField2@81:28
 keys  key=sat:SatField2@81:28<int> root[0]=HasField<int>::type::value
 keys  key=sat:SatField2@81:28<int> unaccounted-misses=1
-keys  key=sat:SatField2@81:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatField2@81:28<long> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatField2@81:28<long> place=written:concept@104:34
 keys  key=sat:SatField2@81:28<long> made=spec:81:53-81:57 nns 'type' -> HasField<long>::type@41:9 spec=SatField2@81:28
 keys  key=sat:SatField2@81:28<long> made=spec:81:59-81:64 expr 'value' -> IC<bool, false>::value@9:56 spec=SatField2@81:28
 keys  key=sat:SatField2@81:28<long> root[0]=HasField<long>::type::value
 keys  key=sat:SatField2@81:28<long> unaccounted-misses=1
-keys  key=sat:SatTypedef1@78:28<int> rows=2 unaccounted=1
+keys  key=sat:SatTypedef1@78:28<int> rows=2 unaccounted=1 cert=0
 keys  key=sat:SatTypedef1@78:28<int> place=written:concept@101:15
 keys  key=sat:SatTypedef1@78:28<int> made=spec:78:60-78:64 nns 'type' -> TypedefHolder<int>::type@15:9 spec=SatTypedef1@78:28
 keys  key=sat:SatTypedef1@78:28<int> made=spec:78:66-78:71 expr 'value' -> IC<bool, true>::value@9:56 spec=SatTypedef1@78:28
 keys  key=sat:SatTypedef1@78:28<int> root[0]=TypedefHolder<int>::type::value
 keys  key=sat:SatTypedef1@78:28<int> unaccounted-misses=1
-keys  key=sat:SatTypedef1@78:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatTypedef1@78:28<long> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatTypedef1@78:28<long> place=written:concept@101:36
 keys  key=sat:SatTypedef1@78:28<long> made=spec:78:60-78:64 nns 'type' -> TypedefHolder<long>::type@15:9 spec=SatTypedef1@78:28
 keys  key=sat:SatTypedef1@78:28<long> made=spec:78:66-78:71 expr 'value' -> IC<bool, false>::value@9:56 spec=SatTypedef1@78:28
 keys  key=sat:SatTypedef1@78:28<long> root[0]=TypedefHolder<long>::type::value
 keys  key=sat:SatTypedef1@78:28<long> unaccounted-misses=1
-keys  key=sat:SatTypedef2@79:28<int> rows=2 unaccounted=1
+keys  key=sat:SatTypedef2@79:28<int> rows=2 unaccounted=1 cert=0
 keys  key=sat:SatTypedef2@79:28<int> place=written:concept@102:15
 keys  key=sat:SatTypedef2@79:28<int> made=spec:79:60-79:64 nns 'type' -> TypedefHolder<int>::type@15:9 spec=SatTypedef2@79:28
 keys  key=sat:SatTypedef2@79:28<int> made=spec:79:66-79:71 expr 'value' -> IC<bool, true>::value@9:56 spec=SatTypedef2@79:28
 keys  key=sat:SatTypedef2@79:28<int> root[0]=TypedefHolder<int>::type::value
 keys  key=sat:SatTypedef2@79:28<int> unaccounted-misses=1
-keys  key=sat:SatTypedef2@79:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:SatTypedef2@79:28<long> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:SatTypedef2@79:28<long> place=written:concept@102:36
 keys  key=sat:SatTypedef2@79:28<long> made=spec:79:60-79:64 nns 'type' -> TypedefHolder<long>::type@15:9 spec=SatTypedef2@79:28
 keys  key=sat:SatTypedef2@79:28<long> made=spec:79:66-79:71 expr 'value' -> IC<bool, false>::value@9:56 spec=SatTypedef2@79:28

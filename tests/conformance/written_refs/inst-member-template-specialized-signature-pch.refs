@@ -240,7 +240,7 @@ member-specialized-signature.h:51:25-51:31  redecl  'params' -> Packed<int, long
 19:30-19:42  expr  'with_default' -> Member<Input>::with_default<In2>@member-specialized-signature.h:37:30 found=Member<Input>::with_default@member-specialized-signature.h:37:30 q=19:15 in=static_assert@19:1
 19:70-19:73  type  'In2' -> In2@member-specialized-signature.h:5:8 in=static_assert@19:1
 19:60-19:69  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=static_assert@19:1
-keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> rows=3 unaccounted=?
+keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> rows=3 unaccounted=? cert=0
 keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> place=written:expr@13:18
 keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> made=spec:member-specialized-signature.h:16:44-member-specialized-signature.h:16:45 type 'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
 keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> made=spec:member-specialized-signature.h:16:59-member-specialized-signature.h:16:60 type 'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33

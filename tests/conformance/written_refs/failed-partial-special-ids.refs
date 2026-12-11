@@ -183,136 +183,136 @@
 144:16-144:19  concept  'CTT' -> CTT@134:27 in=static_assert@144:1
 144:42-144:43  type  'X' -> X@18:8 in=static_assert@144:1
 144:27-144:41  concept  'CMemberPartial' -> CMemberPartial@135:27 in=static_assert@144:1
-keys  key=partial:Holder<int>::Inner@117:10<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:Holder<int>::Inner@117:10<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:Holder<int>::Inner@117:10<X, void> fail=sema_typename_nested_not_found at=117:38
 keys  key=partial:Holder<int>::Inner@117:10<X, void> place=subst:sat:CMemberPartial@135:27<X>
 keys  key=partial:Holder<int>::Inner@117:10<X, void> root[0]=X
 keys  key=partial:Holder<int>::Inner@117:10<X, void> root[1]=failed
-keys  key=partial:PDtorDecltype@40:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorDecltype@40:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtorDecltype@40:8<X, void> fail=sema_typename_nested_not_found at=40:72
 keys  key=partial:PDtorDecltype@40:8<X, void> place=subst:sat:CDtorDecltype@123:27<X>
 keys  key=partial:PDtorDecltype@40:8<X, void> root[0]=X
 keys  key=partial:PDtorDecltype@40:8<X, void> root[1]=failed
-keys  key=partial:PDtorLate@52:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorLate@52:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtorLate@52:8<X, void> fail=sema_dtor_name_undeclared at=52:47
 keys  key=partial:PDtorLate@52:8<X, void> place=subst:sat:CDtorLate@125:27<X>
 keys  key=partial:PDtorLate@52:8<X, void> root[0]=X
 keys  key=partial:PDtorLate@52:8<X, void> root[1]=failed
-keys  key=partial:PDtorLateTmpl@64:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorLateTmpl@64:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtorLateTmpl@64:8<X, void> fail=sema_no_member at=64:51
 keys  key=partial:PDtorLateTmpl@64:8<X, void> place=subst:sat:CDtorLateTmpl@127:27<X>
 keys  key=partial:PDtorLateTmpl@64:8<X, void> root[0]=X
 keys  key=partial:PDtorLateTmpl@64:8<X, void> root[1]=failed
-keys  key=partial:PDtorQual@58:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorQual@58:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtorQual@58:8<X, void> fail=sema_typename_nested_not_found at=58:51
 keys  key=partial:PDtorQual@58:8<X, void> not-reached=after-failure at=58:55
 keys  key=partial:PDtorQual@58:8<X, void> place=subst:sat:CDtorQual@126:27<X>
 keys  key=partial:PDtorQual@58:8<X, void> root[0]=X
 keys  key=partial:PDtorQual@58:8<X, void> root[1]=failed
-keys  key=partial:PDtorWrap@46:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtorWrap@46:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtorWrap@46:8<X, void> fail=sema_typename_nested_not_found at=46:70
 keys  key=partial:PDtorWrap@46:8<X, void> place=subst:sat:CDtorWrap@124:27<X>
 keys  key=partial:PDtorWrap@46:8<X, void> root[0]=X
 keys  key=partial:PDtorWrap@46:8<X, void> root[1]=failed
-keys  key=partial:PMemOpTmpl@101:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PMemOpTmpl@101:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PMemOpTmpl@101:8<X, void> fail=sema_no_member at=101:56
 keys  key=partial:PMemOpTmpl@101:8<X, void> place=subst:sat:CMemOpTmpl@133:27<X>
 keys  key=partial:PMemOpTmpl@101:8<X, void> root[0]=X
 keys  key=partial:PMemOpTmpl@101:8<X, void> root[1]=failed
-keys  key=partial:POpBase@89:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpBase@89:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:POpBase@89:8<X, void> fail=sema_qualified_member_of_unrelated at=89:53
 keys  key=partial:POpBase@89:8<X, void> place=subst:sat:COpBase@131:27<X>
 keys  key=partial:POpBase@89:8<X, void> root[0]=X
 keys  key=partial:POpBase@89:8<X, void> root[1]=failed
-keys  key=partial:POpEq@83:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpEq@83:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:POpEq@83:8<X, void> fail=sema_no_member at=83:45
 keys  key=partial:POpEq@83:8<X, void> place=subst:sat:COpEq@130:27<X>
 keys  key=partial:POpEq@83:8<X, void> root[0]=X
 keys  key=partial:POpEq@83:8<X, void> root[1]=failed
-keys  key=partial:POpNew@77:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpNew@77:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:POpNew@77:8<X, void> fail=sema_no_member at=77:38
 keys  key=partial:POpNew@77:8<X, void> not-reached=after-failure at=77:34
 keys  key=partial:POpNew@77:8<X, void> place=subst:sat:COpNew@129:27<X>
 keys  key=partial:POpNew@77:8<X, void> root[0]=X
 keys  key=partial:POpNew@77:8<X, void> root[1]=failed
-keys  key=partial:POpPlus@71:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpPlus@71:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:POpPlus@71:8<X, void> fail=sema_no_member at=71:39
 keys  key=partial:POpPlus@71:8<X, void> not-reached=after-failure at=71:35
 keys  key=partial:POpPlus@71:8<X, void> place=subst:sat:COpPlus@128:27<X>
 keys  key=partial:POpPlus@71:8<X, void> root[0]=X
 keys  key=partial:POpPlus@71:8<X, void> root[1]=failed
-keys  key=partial:POpTmpl@95:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:POpTmpl@95:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:POpTmpl@95:8<X, void> fail=sema_no_member at=95:48
 keys  key=partial:POpTmpl@95:8<X, void> not-reached=after-failure at=95:35
 keys  key=partial:POpTmpl@95:8<X, void> place=subst:sat:COpTmpl@132:27<X>
 keys  key=partial:POpTmpl@95:8<X, void> root[0]=X
 keys  key=partial:POpTmpl@95:8<X, void> root[1]=failed
-keys  key=partial:PTT@108:8<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:PTT@108:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PTT@108:8<X, void> fail=sema_no_member at=108:40
 keys  key=partial:PTT@108:8<X, void> place=subst:sat:CTT@134:27<X>
 keys  key=partial:PTT@108:8<X, void> root[0]=X
 keys  key=partial:PTT@108:8<X, void> root[1]=failed
-keys  key=sat:CDtorDecltype@123:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorDecltype@123:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CDtorDecltype@123:27<X> delegation=partial:PDtorDecltype@40:8<X, void>
 keys  key=sat:CDtorDecltype@123:27<X> place=written:concept@142:16
 keys  key=sat:CDtorDecltype@123:27<X> made=spec:123:61-123:62 expr 'v' -> PDtorDecltype<X>::v@38:78 spec=CDtorDecltype@123:27
 keys  key=sat:CDtorDecltype@123:27<X> root[0]=PDtorDecltype<X>::v
-keys  key=sat:CDtorLate@125:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorLate@125:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CDtorLate@125:27<X> delegation=partial:PDtorLate@52:8<X, void>
 keys  key=sat:CDtorLate@125:27<X> place=written:concept@142:54
 keys  key=sat:CDtorLate@125:27<X> made=spec:125:53-125:54 expr 'v' -> PDtorLate<X>::v@50:74 spec=CDtorLate@125:27
 keys  key=sat:CDtorLate@125:27<X> root[0]=PDtorLate<X>::v
-keys  key=sat:CDtorLateTmpl@127:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorLateTmpl@127:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CDtorLateTmpl@127:27<X> delegation=partial:PDtorLateTmpl@64:8<X, void>
 keys  key=sat:CDtorLateTmpl@127:27<X> place=written:concept@142:88
 keys  key=sat:CDtorLateTmpl@127:27<X> made=spec:127:61-127:62 expr 'v' -> PDtorLateTmpl<X>::v@62:78 spec=CDtorLateTmpl@127:27
 keys  key=sat:CDtorLateTmpl@127:27<X> root[0]=PDtorLateTmpl<X>::v
-keys  key=sat:CDtorQual@126:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorQual@126:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CDtorQual@126:27<X> delegation=partial:PDtorQual@58:8<X, void>
 keys  key=sat:CDtorQual@126:27<X> place=written:concept@142:71
 keys  key=sat:CDtorQual@126:27<X> made=spec:126:53-126:54 expr 'v' -> PDtorQual<X>::v@56:74 spec=CDtorQual@126:27
 keys  key=sat:CDtorQual@126:27<X> root[0]=PDtorQual<X>::v
-keys  key=sat:CDtorWrap@124:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CDtorWrap@124:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CDtorWrap@124:27<X> delegation=partial:PDtorWrap@46:8<X, void>
 keys  key=sat:CDtorWrap@124:27<X> place=written:concept@142:37
 keys  key=sat:CDtorWrap@124:27<X> made=spec:124:53-124:54 expr 'v' -> PDtorWrap<X>::v@44:74 spec=CDtorWrap@124:27
 keys  key=sat:CDtorWrap@124:27<X> root[0]=PDtorWrap<X>::v
-keys  key=sat:CMemOpTmpl@133:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CMemOpTmpl@133:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CMemOpTmpl@133:27<X> delegation=partial:PMemOpTmpl@101:8<X, void>
 keys  key=sat:CMemOpTmpl@133:27<X> place=written:concept@143:88
 keys  key=sat:CMemOpTmpl@133:27<X> made=spec:133:55-133:56 expr 'v' -> PMemOpTmpl<X>::v@99:75 spec=CMemOpTmpl@133:27
 keys  key=sat:CMemOpTmpl@133:27<X> root[0]=PMemOpTmpl<X>::v
-keys  key=sat:CMemberPartial@135:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CMemberPartial@135:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CMemberPartial@135:27<X> delegation=partial:Holder<int>::Inner@117:10<X, void>
 keys  key=sat:CMemberPartial@135:27<X> place=written:concept@144:27
 keys  key=sat:CMemberPartial@135:27<X> made=spec:135:67-135:68 expr 'v' -> Holder<int>::Inner<X>::v@115:72 spec=CMemberPartial@135:27
 keys  key=sat:CMemberPartial@135:27<X> root[0]=Holder<int>::Inner<X>::v
-keys  key=sat:COpBase@131:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpBase@131:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:COpBase@131:27<X> delegation=partial:POpBase@89:8<X, void>
 keys  key=sat:COpBase@131:27<X> place=written:concept@143:58
 keys  key=sat:COpBase@131:27<X> made=spec:131:49-131:50 expr 'v' -> POpBase<X>::v@87:72 spec=COpBase@131:27
 keys  key=sat:COpBase@131:27<X> root[0]=POpBase<X>::v
-keys  key=sat:COpEq@130:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpEq@130:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:COpEq@130:27<X> delegation=partial:POpEq@83:8<X, void>
 keys  key=sat:COpEq@130:27<X> place=written:concept@143:45
 keys  key=sat:COpEq@130:27<X> made=spec:130:45-130:46 expr 'v' -> POpEq<X>::v@81:70 spec=COpEq@130:27
 keys  key=sat:COpEq@130:27<X> root[0]=POpEq<X>::v
-keys  key=sat:COpNew@129:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpNew@129:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:COpNew@129:27<X> delegation=partial:POpNew@77:8<X, void>
 keys  key=sat:COpNew@129:27<X> place=written:concept@143:31
 keys  key=sat:COpNew@129:27<X> made=spec:129:47-129:48 expr 'v' -> POpNew<X>::v@75:71 spec=COpNew@129:27
 keys  key=sat:COpNew@129:27<X> root[0]=POpNew<X>::v
-keys  key=sat:COpPlus@128:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpPlus@128:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:COpPlus@128:27<X> delegation=partial:POpPlus@71:8<X, void>
 keys  key=sat:COpPlus@128:27<X> place=written:concept@143:16
 keys  key=sat:COpPlus@128:27<X> made=spec:128:49-128:50 expr 'v' -> POpPlus<X>::v@69:72 spec=COpPlus@128:27
 keys  key=sat:COpPlus@128:27<X> root[0]=POpPlus<X>::v
-keys  key=sat:COpTmpl@132:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:COpTmpl@132:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:COpTmpl@132:27<X> delegation=partial:POpTmpl@95:8<X, void>
 keys  key=sat:COpTmpl@132:27<X> place=written:concept@143:73
 keys  key=sat:COpTmpl@132:27<X> made=spec:132:49-132:50 expr 'v' -> POpTmpl<X>::v@93:72 spec=COpTmpl@132:27
 keys  key=sat:COpTmpl@132:27<X> root[0]=POpTmpl<X>::v
-keys  key=sat:CTT@134:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CTT@134:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CTT@134:27<X> delegation=partial:PTT@108:8<X, void>
 keys  key=sat:CTT@134:27<X> place=written:concept@144:16
 keys  key=sat:CTT@134:27<X> made=spec:134:41-134:42 expr 'v' -> PTT<X>::v@106:68 spec=CTT@134:27

@@ -37,20 +37,20 @@
 25:30-25:32  base  'IC' -> IC@20:31 in=W@25:26
 26:16-26:17  nns  'W' -> W@25:26 in=static_assert@26:1
 26:24-26:29  expr  'value' -> IC<bool, false>::value@20:55 q=26:16 in=static_assert@26:1
-keys  key=base-clause:W@25:26<int> rows=1 unaccounted=1
+keys  key=base-clause:W@25:26<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:W@25:26<int> delegation=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1
 keys  key=base-clause:W@25:26<int> delegation=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1
 keys  key=base-clause:W@25:26<int> delegation=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1
 keys  key=base-clause:W@25:26<int> place=unplaced reason=class-definition
 keys  key=base-clause:W@25:26<int> root[0]=IC<bool, cf<int>(Tag{})>
 keys  key=base-clause:W@25:26<int> unaccounted-misses=1
-keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=15:46
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@23:18 in=cf<int>@22:34
-keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=16:46
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@23:51 in=cf<int>@22:34
-keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=17:46
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@18:49 in=X<int>@18:26
 token-less  23:64  builtin-conversion -> (builtin) in=cf@22:34 how=builtin

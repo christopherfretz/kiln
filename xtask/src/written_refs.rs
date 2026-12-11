@@ -74,6 +74,9 @@ pub(crate) struct KindStats {
     pub rows: u64,
     pub unkeyed: u64,
     pub complete: u64,
+    /// Keys a consumer certifies (own account zero and every edge
+    /// certified, spec/ast.md §18.14.11); `keys - certified` is ratcheted.
+    pub certified: u64,
     pub no_account: u64,
     pub failed: u64,
     pub rejected: u64,
@@ -138,7 +141,7 @@ pub(crate) struct CensusReport {
     /// Number of written rows pushed while a declared performer was open in the same home.
     pub written_rows_under_declared_performer: u64,
     /// Extent-accounting charge counts for events (a)–(h) (spec/ast.md §18.14.11, WP-5026).
-    pub extent_charges: [u64; 8],
+    pub extent_charges: [u64; 10],
     /// Where the `Subst` chains of nested keys end: `construct`, `reason`,
     /// `cycle`, `dead` (spec/ast.md §18.14.12, WP-5087).
     pub nested_place: [u64; 4],
@@ -896,6 +899,8 @@ impl CensusReport {
                             "f" => Some(5),
                             "g" => Some(6),
                             "h" => Some(7),
+                            "i" => Some(8),
+                            "j" => Some(9),
                             _ => None,
                         }
                     {
@@ -923,6 +928,7 @@ impl CensusReport {
             let mut kind = String::new();
             let mut rows = 0u64;
             let mut complete = 0u64;
+            let mut certified = 0u64;
             let mut no_account = 0u64;
             let mut foreign = 0u64;
             let mut expanded = 0u64;
@@ -946,6 +952,7 @@ impl CensusReport {
                     "kind" => v.clone_into(&mut kind),
                     "rows" => rows = v.parse().unwrap_or(0),
                     "complete" => complete = v.parse().unwrap_or(0),
+                    "certified" => certified = v.parse().unwrap_or(0),
                     "no_account" => no_account = v.parse().unwrap_or(0),
                     "foreign" => foreign = v.parse().unwrap_or(0),
                     "expanded" => expanded = v.parse().unwrap_or(0),
@@ -981,6 +988,7 @@ impl CensusReport {
             st.keys += 1;
             st.rows += rows;
             st.complete += complete;
+            st.certified += certified;
             st.no_account += no_account;
             st.foreign += foreign;
             st.expanded += expanded;
@@ -1071,8 +1079,8 @@ impl CensusReport {
             let ec = self.extent_charges;
             let _ = writeln!(
                 out,
-                "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={}",
-                ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7],
+                "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
+                ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
             );
         }
         if self.nested_place.iter().any(|&n| n != 0) {
@@ -1092,8 +1100,8 @@ impl CensusReport {
         for (kind, st) in &self.kinds {
             let _ = write!(
                 out,
-                "kind={kind} keys={} complete={} no-account={} rows={} unkeyed={}",
-                st.keys, st.complete, st.no_account, st.rows, st.unkeyed
+                "kind={kind} keys={} complete={} certified={} no-account={} rows={} unkeyed={}",
+                st.keys, st.complete, st.certified, st.no_account, st.rows, st.unkeyed
             );
             if st.failed != 0 || st.rejected != 0 || st.diverged != 0 {
                 let _ = write!(
@@ -1352,6 +1360,8 @@ impl CensusReport {
                             "f" => Some(5),
                             "g" => Some(6),
                             "h" => Some(7),
+                            "i" => Some(8),
+                            "j" => Some(9),
                             _ => None,
                         }
                     {
@@ -1375,6 +1385,7 @@ impl CensusReport {
                         "rows" => st.rows = v.parse().unwrap_or(0),
                         "unkeyed" => st.unkeyed = v.parse().unwrap_or(0),
                         "complete" => st.complete = v.parse().unwrap_or(0),
+                        "certified" => st.certified = v.parse().unwrap_or(0),
                         "no-account" => st.no_account = v.parse().unwrap_or(0),
                         "failed" => st.failed = v.parse().unwrap_or(0),
                         "rejected" => st.rejected = v.parse().unwrap_or(0),
@@ -1511,6 +1522,11 @@ impl CensusReport {
         for (kind, got) in &self.kinds {
             let base = baseline.kinds.get(kind).cloned().unwrap_or_default();
             let pairs = [
+                (
+                    "uncertified",
+                    got.keys.saturating_sub(got.certified),
+                    base.keys.saturating_sub(base.certified),
+                ),
                 ("no-account", got.no_account, base.no_account),
                 ("silent", got.reason_silent, base.reason_silent),
                 ("miss", got.reason_miss, base.reason_miss),
@@ -3442,12 +3458,12 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
     #[test]
     fn extent_charges_ingest_and_round_trip() {
         let mut rep = CensusReport { files: 2, ..Default::default() };
-        rep.ingest("census-extent-charges a=3 b=1 c=0 d=4 e=2 f=0 g=5 h=6\n");
-        rep.ingest("census-extent-charges a=2 b=0 c=7 d=1 e=0 f=0 g=1 h=2\n");
-        assert_eq!(rep.extent_charges, [5, 1, 7, 5, 2, 0, 6, 8]);
+        rep.ingest("census-extent-charges a=3 b=1 c=0 d=4 e=2 f=0 g=5 h=6 i=1 j=0\n");
+        rep.ingest("census-extent-charges a=2 b=0 c=7 d=1 e=0 f=0 g=1 h=2 i=3 j=4\n");
+        assert_eq!(rep.extent_charges, [5, 1, 7, 5, 2, 0, 6, 8, 4, 4]);
         let formatted = rep.format_text();
         assert!(
-            formatted.contains("extent-charges: a=5 b=1 c=7 d=5 e=2 f=0 g=6 h=8\n"),
+            formatted.contains("extent-charges: a=5 b=1 c=7 d=5 e=2 f=0 g=6 h=8 i=4 j=4\n"),
             "{formatted}"
         );
         let parsed = CensusReport::parse_text(&formatted).expect("parse");

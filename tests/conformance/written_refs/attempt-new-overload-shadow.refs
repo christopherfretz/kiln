@@ -13,16 +13,16 @@
 31:12-31:14  nns  'pa' -> pa@16:11 in=b@31:6 routes=ord(::->pa@28:11)
 31:16-31:17  type  'K' -> pa::K@17:8 q=31:12 in=b@31:6 routes=qual(pa@16:11->pa::K@17:8)
 31:10-31:11  expr  'r' -> r<pa::K>@26:35 found=r@26:35 in=b@31:6 adl-ns= routes=ord(::->r@26:35)
-keys  key=alias:G@22:26<pa::K> rows=1 unaccounted=0 failed
+keys  key=alias:G@22:26<pa::K> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:G@22:26<pa::K> fail=sema_ovl_no_viable_function_in_call at=22:39
 keys  key=alias:G@22:26<pa::K> place=subst:deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1
 keys  key=alias:G@22:26<pa::K> place=subst:deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1
 keys  key=alias:G@22:26<pa::K> made=tokenless:22:53  builtin-conversion -> (builtin) in=G@22:26 spec=G@22:26 how=builtin
-keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 fail=child child=alias:G@22:26<pa::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 delegation=alias:G@22:26<pa::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 place=written:expr@27:10
-keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 fail=child child=alias:G@22:26<pa::K>
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 delegation=alias:G@22:26<pa::K>
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 place=written:expr@31:10

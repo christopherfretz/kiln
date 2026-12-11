@@ -73,29 +73,29 @@
 101:13-101:15  nns  'fn' -> fn@92:11 in=f2@101:6 routes=ord(::->fn@100:11)
 101:17-101:18  type  'K' -> fn::K@93:8 q=101:13 in=f2@101:6 routes=qual(fn@92:11->fn::K@93:8)
 101:11-101:12  expr  'f' -> f<fn::K>@98:35 found=f@98:35 in=f2@101:6 adl-ns= routes=ord(::->f@98:35)
-keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 fail=sema_ovl_no_viable_function_in_call at=37:45
 keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 place=tokenless:converting-ctor@39:31
 keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 place=tokenless:converting-ctor@41:31
 keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 place=written:type@39:25
 keys  key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 place=written:type@41:25
-keys  key=deduce:b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><bn::K>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><bn::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><bn::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=49:37
 keys  key=deduce:b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><bn::K>#default1/e1 place=written:expr@51:11
 keys  key=deduce:b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><bn::K>#default1/e1 place=written:expr@53:11
-keys  key=deduce:c(int) -> bool template<type-parameter-0-0, type-parameter-0-1><cn::K>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:c(int) -> bool template<type-parameter-0-0, type-parameter-0-1><cn::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:c(int) -> bool template<type-parameter-0-0, type-parameter-0-1><cn::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=60:37
 keys  key=deduce:c(int) -> bool template<type-parameter-0-0, type-parameter-0-1><cn::K>#default1/e1 place=written:expr@62:11
 keys  key=deduce:c(int) -> bool template<type-parameter-0-0, type-parameter-0-1><cn::K>#default1/e1 place=written:expr@64:11
-keys  key=deduce:d(int) -> bool template<type-parameter-0-0, type-parameter-0-1><dn::K>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:d(int) -> bool template<type-parameter-0-0, type-parameter-0-1><dn::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:d(int) -> bool template<type-parameter-0-0, type-parameter-0-1><dn::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=71:37
 keys  key=deduce:d(int) -> bool template<type-parameter-0-0, type-parameter-0-1><dn::K>#default1/e1 place=written:expr@73:11
 keys  key=deduce:d(int) -> bool template<type-parameter-0-0, type-parameter-0-1><dn::K>#default1/e1 place=written:expr@75:11
-keys  key=deduce:e(int) -> bool template<type-parameter-0-0, type-parameter-0-1><en::K>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:e(int) -> bool template<type-parameter-0-0, type-parameter-0-1><en::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:e(int) -> bool template<type-parameter-0-0, type-parameter-0-1><en::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=82:37
 keys  key=deduce:e(int) -> bool template<type-parameter-0-0, type-parameter-0-1><en::K>#default1/e1 place=written:expr@84:11
 keys  key=deduce:e(int) -> bool template<type-parameter-0-0, type-parameter-0-1><en::K>#default1/e1 place=written:expr@89:11
-keys  key=deduce:f(int) -> bool template<type-parameter-0-0, type-parameter-0-1><fn::K>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:f(int) -> bool template<type-parameter-0-0, type-parameter-0-1><fn::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(int) -> bool template<type-parameter-0-0, type-parameter-0-1><fn::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=97:37
 keys  key=deduce:f(int) -> bool template<type-parameter-0-0, type-parameter-0-1><fn::K>#default1/e1 place=written:expr@101:11
 keys  key=deduce:f(int) -> bool template<type-parameter-0-0, type-parameter-0-1><fn::K>#default1/e1 place=written:expr@99:11

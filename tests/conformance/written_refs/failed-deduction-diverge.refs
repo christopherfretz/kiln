@@ -17,7 +17,7 @@ spec-miss  12:60 spec=probe@12:24 frame=committed-repeat
 22:34-22:39  expr  'probe' -> probe@13:6 in=static_assert@22:1 adl-ns=ns@8:11 adl-cls=ns::Tag@9:8 adl-bring=ns@8:11<-ns::Tag@9:8 routes=ord(::->probe@13:6)
 22:40-22:42  nns  'ns' -> ns@8:11 in=static_assert@22:1 routes=ord(::->ns@17:11)
 22:44-22:47  type  'Tag' -> ns::Tag@9:8 q=22:40 in=static_assert@22:1 routes=qual(ns@8:11->ns::Tag@9:8)
-keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , second_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , second_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , second_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 fail=sema_undeclared_var_use at=12:47
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , second_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 place=written:expr@15:20
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , second_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 place=written:expr@21:19

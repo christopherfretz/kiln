@@ -134,169 +134,169 @@
 123:40-123:50  concept  'CWQualConv' -> CWQualConv@102:27 in=static_assert@123:1
 124:27-124:34  type  'Missing' -> Missing@13:8 in=static_assert@124:1
 124:16-124:26  concept  'CAImplConv' -> CAImplConv@103:27 in=static_assert@124:1
-keys  key=alias:ADtor@70:25<AmbBases> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<AmbBases> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ADtor@70:25<AmbBases> fail=sema_ambiguous_member_types at=70:52
 keys  key=alias:ADtor@70:25<AmbBases> place=subst:sat:CADtor@95:27<AmbBases>
 keys  key=alias:ADtor@70:25<AmbBases> made=tokenless:70:48  builtin-conversion -> (builtin) in=ADtor@70:25 spec=ADtor@70:25 how=builtin
-keys  key=alias:ADtor@70:25<Missing> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<Missing> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ADtor@70:25<Missing> fail=sema_dtor_name_undeclared at=70:52
 keys  key=alias:ADtor@70:25<Missing> place=subst:sat:CADtor@95:27<Missing>
 keys  key=alias:ADtor@70:25<Missing> made=tokenless:70:48  builtin-conversion -> (builtin) in=ADtor@70:25 spec=ADtor@70:25 how=builtin
-keys  key=alias:ADtor@70:25<NonType> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<NonType> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ADtor@70:25<NonType> fail=sema_dtor_name_undeclared at=70:52
 keys  key=alias:ADtor@70:25<NonType> place=subst:sat:CADtor@95:27<NonType>
 keys  key=alias:ADtor@70:25<NonType> made=tokenless:70:48  builtin-conversion -> (builtin) in=ADtor@70:25 spec=ADtor@70:25 how=builtin
-keys  key=alias:ADtor@70:25<SameBases> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<SameBases> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ADtor@70:25<SameBases> fail=sema_dtor_type_mismatch at=70:52
 keys  key=alias:ADtor@70:25<SameBases> place=subst:sat:CADtor@95:27<SameBases>
 keys  key=alias:ADtor@70:25<SameBases> made=tokenless:70:48  builtin-conversion -> (builtin) in=ADtor@70:25 spec=ADtor@70:25 how=builtin
-keys  key=alias:ADtor@70:25<WrongType> rows=1 unaccounted=0 failed
+keys  key=alias:ADtor@70:25<WrongType> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ADtor@70:25<WrongType> fail=sema_dtor_type_mismatch at=70:52
 keys  key=alias:ADtor@70:25<WrongType> place=subst:sat:CADtor@95:27<WrongType>
 keys  key=alias:ADtor@70:25<WrongType> made=tokenless:70:48  builtin-conversion -> (builtin) in=ADtor@70:25 spec=ADtor@70:25 how=builtin
-keys  key=alias:ADtorTmpl@78:25<WrongTmpl> rows=1 unaccounted=0 failed
+keys  key=alias:ADtorTmpl@78:25<WrongTmpl> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ADtorTmpl@78:25<WrongTmpl> fail=sema_no_member at=78:56
 keys  key=alias:ADtorTmpl@78:25<WrongTmpl> place=subst:sat:CADtorTmpl@98:27<WrongTmpl>
 keys  key=alias:ADtorTmpl@78:25<WrongTmpl> made=tokenless:78:52  builtin-conversion -> (builtin) in=ADtorTmpl@78:25 spec=ADtorTmpl@78:25 how=builtin
-keys  key=alias:AMemConv@81:25<Missing> rows=1 unaccounted=0 failed
+keys  key=alias:AMemConv@81:25<Missing> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:AMemConv@81:25<Missing> fail=sema_typename_nested_not_found at=81:84
 keys  key=alias:AMemConv@81:25<Missing> not-reached=after-failure at=81:63
 keys  key=alias:AMemConv@81:25<Missing> place=subst:sat:CAMemConv@99:27<Missing>
 keys  key=alias:AMemConv@81:25<Missing> made=tokenless:81:51  builtin-conversion -> (builtin) in=AMemConv@81:25 spec=AMemConv@81:25 how=builtin
-keys  key=alias:AQualConv@86:25<Missing> rows=1 unaccounted=0 failed
+keys  key=alias:AQualConv@86:25<Missing> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:AQualConv@86:25<Missing> fail=sema_typename_nested_not_found at=86:71
 keys  key=alias:AQualConv@86:25<Missing> not-reached=after-failure at=86:50
 keys  key=alias:AQualConv@86:25<Missing> not-reached=after-failure at=86:46
 keys  key=alias:AQualConv@86:25<Missing> place=subst:sat:CAQualConv@101:27<Missing>
-keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> rows=1 unaccounted=0 failed
+keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> fail=sema_typename_nested_not_found at=92:78
 keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> not-reached=after-failure at=92:57
 keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> not-reached=after-failure at=92:44
 keys  key=alias:ImplHolder<Missing>::AImpl@92:27<Missing> place=subst:sat:CAImplConv@103:27<Missing>
-keys  key=default:WDtor@71:61<AmbBases>#1 rows=1 unaccounted=0 failed
+keys  key=default:WDtor@71:61<AmbBases>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:WDtor@71:61<AmbBases>#1 fail=sema_ambiguous_member_types at=71:48
 keys  key=default:WDtor@71:61<AmbBases>#1 place=subst:sat:CWDtor@96:27<AmbBases>
 keys  key=default:WDtor@71:61<AmbBases>#1 made=tokenless:71:44  builtin-conversion -> (builtin) in=WDtor@71:61 spec=WDtor@71:61 how=builtin
-keys  key=default:WDtor@71:61<Missing>#1 rows=1 unaccounted=0 failed
+keys  key=default:WDtor@71:61<Missing>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:WDtor@71:61<Missing>#1 fail=sema_dtor_name_undeclared at=71:48
 keys  key=default:WDtor@71:61<Missing>#1 place=subst:sat:CWDtor@96:27<Missing>
 keys  key=default:WDtor@71:61<Missing>#1 made=tokenless:71:44  builtin-conversion -> (builtin) in=WDtor@71:61 spec=WDtor@71:61 how=builtin
-keys  key=default:WDtor@71:61<SameBases>#1 rows=1 unaccounted=0 failed
+keys  key=default:WDtor@71:61<SameBases>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:WDtor@71:61<SameBases>#1 fail=sema_dtor_type_mismatch at=71:48
 keys  key=default:WDtor@71:61<SameBases>#1 place=subst:sat:CWDtor@96:27<SameBases>
 keys  key=default:WDtor@71:61<SameBases>#1 made=tokenless:71:44  builtin-conversion -> (builtin) in=WDtor@71:61 spec=WDtor@71:61 how=builtin
-keys  key=default:WDtor@71:61<WrongType>#1 rows=1 unaccounted=0 failed
+keys  key=default:WDtor@71:61<WrongType>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:WDtor@71:61<WrongType>#1 fail=sema_dtor_type_mismatch at=71:48
 keys  key=default:WDtor@71:61<WrongType>#1 place=subst:sat:CWDtor@96:27<WrongType>
 keys  key=default:WDtor@71:61<WrongType>#1 made=tokenless:71:44  builtin-conversion -> (builtin) in=WDtor@71:61 spec=WDtor@71:61 how=builtin
-keys  key=default:WMemConv@83:8<Missing>#1 rows=1 unaccounted=0 failed
+keys  key=default:WMemConv@83:8<Missing>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:WMemConv@83:8<Missing>#1 fail=sema_typename_nested_not_found at=82:77
 keys  key=default:WMemConv@83:8<Missing>#1 not-reached=after-failure at=82:56
 keys  key=default:WMemConv@83:8<Missing>#1 place=subst:sat:CWMemConv@100:27<Missing>
 keys  key=default:WMemConv@83:8<Missing>#1 made=tokenless:82:44  builtin-conversion -> (builtin) in=WMemConv@83:8 spec=WMemConv@83:8 how=builtin
-keys  key=default:WQualConv@87:74<Missing>#1 rows=1 unaccounted=0 failed
+keys  key=default:WQualConv@87:74<Missing>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:WQualConv@87:74<Missing>#1 fail=sema_typename_nested_not_found at=87:63
 keys  key=default:WQualConv@87:74<Missing>#1 not-reached=after-failure at=87:42
 keys  key=default:WQualConv@87:74<Missing>#1 not-reached=after-failure at=87:38
 keys  key=default:WQualConv@87:74<Missing>#1 place=subst:sat:CWQualConv@102:27<Missing>
-keys  key=partial:PDtor@75:26<AmbBases, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtor@75:26<AmbBases, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtor@75:26<AmbBases, void> fail=sema_ambiguous_member_types at=75:61
 keys  key=partial:PDtor@75:26<AmbBases, void> place=subst:sat:CPDtor@97:27<AmbBases>
 keys  key=partial:PDtor@75:26<AmbBases, void> root[0]=AmbBases
 keys  key=partial:PDtor@75:26<AmbBases, void> root[1]=failed
-keys  key=partial:PDtor@75:26<Missing, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtor@75:26<Missing, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtor@75:26<Missing, void> fail=sema_dtor_name_undeclared at=75:61
 keys  key=partial:PDtor@75:26<Missing, void> place=subst:sat:CPDtor@97:27<Missing>
 keys  key=partial:PDtor@75:26<Missing, void> root[0]=Missing
 keys  key=partial:PDtor@75:26<Missing, void> root[1]=failed
-keys  key=partial:PDtor@75:26<SameBases, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtor@75:26<SameBases, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtor@75:26<SameBases, void> fail=sema_dtor_type_mismatch at=75:61
 keys  key=partial:PDtor@75:26<SameBases, void> place=subst:sat:CPDtor@97:27<SameBases>
 keys  key=partial:PDtor@75:26<SameBases, void> root[0]=SameBases
 keys  key=partial:PDtor@75:26<SameBases, void> root[1]=failed
-keys  key=partial:PDtor@75:26<WrongType, void> rows=1 unaccounted=0 failed
+keys  key=partial:PDtor@75:26<WrongType, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PDtor@75:26<WrongType, void> fail=sema_dtor_type_mismatch at=75:61
 keys  key=partial:PDtor@75:26<WrongType, void> place=subst:sat:CPDtor@97:27<WrongType>
 keys  key=partial:PDtor@75:26<WrongType, void> root[0]=WrongType
 keys  key=partial:PDtor@75:26<WrongType, void> root[1]=failed
-keys  key=sat:CADtor@95:27<AmbBases> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<AmbBases> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CADtor@95:27<AmbBases> delegation=alias:ADtor@70:25<AmbBases>
 keys  key=sat:CADtor@95:27<AmbBases> place=written:concept@120:16
 keys  key=sat:CADtor@95:27<AmbBases> root[0]=requires { }
-keys  key=sat:CADtor@95:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<Missing> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CADtor@95:27<Missing> delegation=alias:ADtor@70:25<Missing>
 keys  key=sat:CADtor@95:27<Missing> place=written:concept@116:16
 keys  key=sat:CADtor@95:27<Missing> root[0]=requires { }
-keys  key=sat:CADtor@95:27<NonType> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<NonType> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CADtor@95:27<NonType> delegation=alias:ADtor@70:25<NonType>
 keys  key=sat:CADtor@95:27<NonType> place=written:concept@118:16
 keys  key=sat:CADtor@95:27<NonType> root[0]=requires { }
-keys  key=sat:CADtor@95:27<SameBases> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<SameBases> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CADtor@95:27<SameBases> delegation=alias:ADtor@70:25<SameBases>
 keys  key=sat:CADtor@95:27<SameBases> place=written:concept@119:16
 keys  key=sat:CADtor@95:27<SameBases> root[0]=requires { }
-keys  key=sat:CADtor@95:27<WrongType> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtor@95:27<WrongType> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CADtor@95:27<WrongType> delegation=alias:ADtor@70:25<WrongType>
 keys  key=sat:CADtor@95:27<WrongType> place=written:concept@117:16
 keys  key=sat:CADtor@95:27<WrongType> root[0]=requires { }
-keys  key=sat:CADtorTmpl@98:27<WrongTmpl> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CADtorTmpl@98:27<WrongTmpl> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CADtorTmpl@98:27<WrongTmpl> delegation=alias:ADtorTmpl@78:25<WrongTmpl>
 keys  key=sat:CADtorTmpl@98:27<WrongTmpl> place=written:concept@121:16
 keys  key=sat:CADtorTmpl@98:27<WrongTmpl> root[0]=requires { }
-keys  key=sat:CAImplConv@103:27<Missing> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CAImplConv@103:27<Missing> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CAImplConv@103:27<Missing> delegation=alias:ImplHolder<Missing>::AImpl@92:27<Missing>
 keys  key=sat:CAImplConv@103:27<Missing> place=written:concept@124:16
 keys  key=sat:CAImplConv@103:27<Missing> made=spec:103:84-103:89 template 'AImpl' -> ImplHolder<Missing>::AImpl@92:27 spec=CAImplConv@103:27
 keys  key=sat:CAImplConv@103:27<Missing> root[0]=requires { }
-keys  key=sat:CAMemConv@99:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CAMemConv@99:27<Missing> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CAMemConv@99:27<Missing> delegation=alias:AMemConv@81:25<Missing>
 keys  key=sat:CAMemConv@99:27<Missing> place=written:concept@122:16
 keys  key=sat:CAMemConv@99:27<Missing> root[0]=requires { }
-keys  key=sat:CAQualConv@101:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CAQualConv@101:27<Missing> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CAQualConv@101:27<Missing> delegation=alias:AQualConv@86:25<Missing>
 keys  key=sat:CAQualConv@101:27<Missing> place=written:concept@123:16
 keys  key=sat:CAQualConv@101:27<Missing> root[0]=requires { }
-keys  key=sat:CPDtor@97:27<AmbBases> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CPDtor@97:27<AmbBases> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CPDtor@97:27<AmbBases> delegation=partial:PDtor@75:26<AmbBases, void>
 keys  key=sat:CPDtor@97:27<AmbBases> place=written:concept@120:58
 keys  key=sat:CPDtor@97:27<AmbBases> made=spec:97:46-97:47 expr 'v' -> PDtor<AmbBases>::v@73:25 spec=CPDtor@97:27
 keys  key=sat:CPDtor@97:27<AmbBases> root[0]=PDtor<AmbBases>::v
-keys  key=sat:CPDtor@97:27<Missing> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CPDtor@97:27<Missing> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CPDtor@97:27<Missing> delegation=partial:PDtor@75:26<Missing, void>
 keys  key=sat:CPDtor@97:27<Missing> place=written:concept@116:56
 keys  key=sat:CPDtor@97:27<Missing> made=spec:97:46-97:47 expr 'v' -> PDtor<Missing>::v@73:25 spec=CPDtor@97:27
 keys  key=sat:CPDtor@97:27<Missing> root[0]=PDtor<Missing>::v
-keys  key=sat:CPDtor@97:27<SameBases> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CPDtor@97:27<SameBases> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CPDtor@97:27<SameBases> delegation=partial:PDtor@75:26<SameBases, void>
 keys  key=sat:CPDtor@97:27<SameBases> place=written:concept@119:60
 keys  key=sat:CPDtor@97:27<SameBases> made=spec:97:46-97:47 expr 'v' -> PDtor<SameBases>::v@73:25 spec=CPDtor@97:27
 keys  key=sat:CPDtor@97:27<SameBases> root[0]=PDtor<SameBases>::v
-keys  key=sat:CPDtor@97:27<WrongType> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:CPDtor@97:27<WrongType> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CPDtor@97:27<WrongType> delegation=partial:PDtor@75:26<WrongType, void>
 keys  key=sat:CPDtor@97:27<WrongType> place=written:concept@117:60
 keys  key=sat:CPDtor@97:27<WrongType> made=spec:97:46-97:47 expr 'v' -> PDtor<WrongType>::v@73:25 spec=CPDtor@97:27
 keys  key=sat:CPDtor@97:27<WrongType> root[0]=PDtor<WrongType>::v
-keys  key=sat:CWDtor@96:27<AmbBases> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWDtor@96:27<AmbBases> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CWDtor@96:27<AmbBases> delegation=default:WDtor@71:61<AmbBases>#1
 keys  key=sat:CWDtor@96:27<AmbBases> place=written:concept@120:37
 keys  key=sat:CWDtor@96:27<AmbBases> root[0]=requires { }
-keys  key=sat:CWDtor@96:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWDtor@96:27<Missing> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CWDtor@96:27<Missing> delegation=default:WDtor@71:61<Missing>#1
 keys  key=sat:CWDtor@96:27<Missing> place=written:concept@116:36
 keys  key=sat:CWDtor@96:27<Missing> root[0]=requires { }
-keys  key=sat:CWDtor@96:27<SameBases> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWDtor@96:27<SameBases> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CWDtor@96:27<SameBases> delegation=default:WDtor@71:61<SameBases>#1
 keys  key=sat:CWDtor@96:27<SameBases> place=written:concept@119:38
 keys  key=sat:CWDtor@96:27<SameBases> root[0]=requires { }
-keys  key=sat:CWDtor@96:27<WrongType> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWDtor@96:27<WrongType> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CWDtor@96:27<WrongType> delegation=default:WDtor@71:61<WrongType>#1
 keys  key=sat:CWDtor@96:27<WrongType> place=written:concept@117:38
 keys  key=sat:CWDtor@96:27<WrongType> root[0]=requires { }
-keys  key=sat:CWMemConv@100:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWMemConv@100:27<Missing> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CWMemConv@100:27<Missing> delegation=default:WMemConv@83:8<Missing>#1
 keys  key=sat:CWMemConv@100:27<Missing> place=written:concept@122:39
 keys  key=sat:CWMemConv@100:27<Missing> root[0]=requires { }
-keys  key=sat:CWQualConv@102:27<Missing> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CWQualConv@102:27<Missing> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:CWQualConv@102:27<Missing> delegation=default:WQualConv@87:74<Missing>#1
 keys  key=sat:CWQualConv@102:27<Missing> place=written:concept@123:40
 keys  key=sat:CWQualConv@102:27<Missing> root[0]=requires { }

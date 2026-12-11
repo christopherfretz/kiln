@@ -334,214 +334,214 @@
 141:58-141:63  expr  'value' -> DefLambda<long>::value@112:25 q=141:41 in=static_assert@141:1
 142:16-142:27  concept  'SatBadAlias' -> SatBadAlias@121:28 in=static_assert@142:1
 142:37-142:48  concept  'SatBadAlias' -> SatBadAlias@121:28 in=static_assert@142:1
-keys  key=alias:AliasExc@83:26<int> rows=2 unaccounted=1
+keys  key=alias:AliasExc@83:26<int> rows=2 unaccounted=1 cert=0
 keys  key=alias:AliasExc@83:26<int> place=written:template@135:25
 keys  key=alias:AliasExc@83:26<int> made=spec:83:46-83:47 operator '&' -> (builtin) spec=AliasExc@83:26 how=builtin
 keys  key=alias:AliasExc@83:26<int> made=spec:83:59-83:60 expr 'f' -> ExcHost<int>::f@81:8 spec=AliasExc@83:26
 keys  key=alias:AliasExc@83:26<int> root[0]=decltype(&ExcHost<int>::f)
 keys  key=alias:AliasExc@83:26<int> unaccounted-misses=1
-keys  key=alias:AliasExc@83:26<long> rows=2 unaccounted=1
+keys  key=alias:AliasExc@83:26<long> rows=2 unaccounted=1 cert=0
 keys  key=alias:AliasExc@83:26<long> place=written:template@136:25
 keys  key=alias:AliasExc@83:26<long> made=spec:83:46-83:47 operator '&' -> (builtin) spec=AliasExc@83:26 how=builtin
 keys  key=alias:AliasExc@83:26<long> made=spec:83:59-83:60 expr 'f' -> ExcHost<long>::f@81:8 spec=AliasExc@83:26
 keys  key=alias:AliasExc@83:26<long> root[0]=decltype(&ExcHost<long>::f)
 keys  key=alias:AliasExc@83:26<long> unaccounted-misses=1
-keys  key=alias:AliasFnPtr@95:26<int> rows=3 unaccounted=1
+keys  key=alias:AliasFnPtr@95:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:AliasFnPtr@95:26<int> place=written:nns@139:15
 keys  key=alias:AliasFnPtr@95:26<int> made=spec:95:48-95:56 expr 'apply_fn' -> apply_fn@91:16 spec=AliasFnPtr@95:26 adl-ns= routes=ord(::->apply_fn@91:16)
 keys  key=alias:AliasFnPtr@95:26<int> made=spec:95:57-95:58 operator '&' -> (builtin) spec=AliasFnPtr@95:26 how=builtin routes=none
 keys  key=alias:AliasFnPtr@95:26<int> made=spec:95:58-95:62 expr 'g_fn' -> g_fn<int>@90:35 found=g_fn@90:35 spec=AliasFnPtr@95:26 routes=ord(::->g_fn@90:35)
 keys  key=alias:AliasFnPtr@95:26<int> root[0]=IC<bool, apply_fn(&g_fn<int>)>
 keys  key=alias:AliasFnPtr@95:26<int> unaccounted-misses=1
-keys  key=alias:AliasFnPtr@95:26<long> rows=3 unaccounted=1
+keys  key=alias:AliasFnPtr@95:26<long> rows=3 unaccounted=1 cert=0
 keys  key=alias:AliasFnPtr@95:26<long> place=written:nns@139:42
 keys  key=alias:AliasFnPtr@95:26<long> made=spec:95:48-95:56 expr 'apply_fn' -> apply_fn@91:16 spec=AliasFnPtr@95:26 adl-ns= routes=ord(::->apply_fn@91:16)
 keys  key=alias:AliasFnPtr@95:26<long> made=spec:95:57-95:58 operator '&' -> (builtin) spec=AliasFnPtr@95:26 how=builtin routes=none
 keys  key=alias:AliasFnPtr@95:26<long> made=spec:95:58-95:62 expr 'g_fn' -> g_fn<long>@90:35 found=g_fn@90:35 spec=AliasFnPtr@95:26 routes=ord(::->g_fn@90:35)
 keys  key=alias:AliasFnPtr@95:26<long> root[0]=IC<bool, apply_fn(&g_fn<long>)>
 keys  key=alias:AliasFnPtr@95:26<long> unaccounted-misses=1
-keys  key=alias:AliasTdConv@28:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdConv@28:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTdConv@28:26<int> place=written:nns@125:15
 keys  key=alias:AliasTdConv@28:26<int> made=spec:28:60-28:64 type 'type' -> TdConv<int>::type@20:9 spec=AliasTdConv@28:26
 keys  key=alias:AliasTdConv@28:26<int> root[0]=typename TdConv<int>::type
 keys  key=alias:AliasTdConv@28:26<int> unaccounted-misses=1
-keys  key=alias:AliasTdConv@28:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdConv@28:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTdConv@28:26<long> place=written:nns@125:43
 keys  key=alias:AliasTdConv@28:26<long> made=spec:28:60-28:64 type 'type' -> TdConv<long>::type@20:9 spec=AliasTdConv@28:26
 keys  key=alias:AliasTdConv@28:26<long> root[0]=typename TdConv<long>::type
 keys  key=alias:AliasTdConv@28:26<long> unaccounted-misses=1
-keys  key=alias:AliasTdCtor@45:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdCtor@45:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTdCtor@45:26<int> place=written:nns@128:15
 keys  key=alias:AliasTdCtor@45:26<int> made=spec:45:60-45:64 type 'type' -> TdCtor<int>::type@37:9 spec=AliasTdCtor@45:26
 keys  key=alias:AliasTdCtor@45:26<int> root[0]=typename TdCtor<int>::type
 keys  key=alias:AliasTdCtor@45:26<int> unaccounted-misses=1
-keys  key=alias:AliasTdCtor@45:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdCtor@45:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTdCtor@45:26<long> place=written:nns@128:43
 keys  key=alias:AliasTdCtor@45:26<long> made=spec:45:60-45:64 type 'type' -> TdCtor<long>::type@37:9 spec=AliasTdCtor@45:26
 keys  key=alias:AliasTdCtor@45:26<long> root[0]=typename TdCtor<long>::type
 keys  key=alias:AliasTdCtor@45:26<long> unaccounted-misses=1
-keys  key=alias:AliasTdNsdmi@77:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdNsdmi@77:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTdNsdmi@77:26<int> place=written:nns@134:15
 keys  key=alias:AliasTdNsdmi@77:26<int> made=spec:77:62-77:66 type 'type' -> TdNsdmi<int>::type@69:9 spec=AliasTdNsdmi@77:26
 keys  key=alias:AliasTdNsdmi@77:26<int> root[0]=typename TdNsdmi<int>::type
 keys  key=alias:AliasTdNsdmi@77:26<int> unaccounted-misses=1
-keys  key=alias:AliasTdNsdmi@77:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdNsdmi@77:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTdNsdmi@77:26<long> place=written:nns@134:44
 keys  key=alias:AliasTdNsdmi@77:26<long> made=spec:77:62-77:66 type 'type' -> TdNsdmi<long>::type@69:9 spec=AliasTdNsdmi@77:26
 keys  key=alias:AliasTdNsdmi@77:26<long> root[0]=typename TdNsdmi<long>::type
 keys  key=alias:AliasTdNsdmi@77:26<long> unaccounted-misses=1
-keys  key=alias:AliasTdOp@61:26<int> rows=1 unaccounted=1
+keys  key=alias:AliasTdOp@61:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTdOp@61:26<int> place=written:nns@131:15
 keys  key=alias:AliasTdOp@61:26<int> made=spec:61:56-61:60 type 'type' -> TdOp<int>::type@53:9 spec=AliasTdOp@61:26
 keys  key=alias:AliasTdOp@61:26<int> root[0]=typename TdOp<int>::type
 keys  key=alias:AliasTdOp@61:26<int> unaccounted-misses=1
-keys  key=alias:AliasTdOp@61:26<long> rows=1 unaccounted=1
+keys  key=alias:AliasTdOp@61:26<long> rows=1 unaccounted=1 cert=0
 keys  key=alias:AliasTdOp@61:26<long> place=written:nns@131:41
 keys  key=alias:AliasTdOp@61:26<long> made=spec:61:56-61:60 type 'type' -> TdOp<long>::type@53:9 spec=AliasTdOp@61:26
 keys  key=alias:AliasTdOp@61:26<long> root[0]=typename TdOp<long>::type
 keys  key=alias:AliasTdOp@61:26<long> unaccounted-misses=1
-keys  key=default:DefExc@85:8<int>#1 rows=2 unaccounted=1
+keys  key=default:DefExc@85:8<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DefExc@85:8<int>#1 place=written:nns@137:15
 keys  key=default:DefExc@85:8<int>#1 made=spec:84:48-84:49 operator '&' -> (builtin) spec=DefExc@85:8 how=builtin
 keys  key=default:DefExc@85:8<int>#1 made=spec:84:61-84:62 expr 'f' -> ExcHost<int>::f@81:8 spec=DefExc@85:8
 keys  key=default:DefExc@85:8<int>#1 root[0]=true
 keys  key=default:DefExc@85:8<int>#1 unaccounted-misses=1
-keys  key=default:DefExc@85:8<long>#1 rows=2 unaccounted=1
+keys  key=default:DefExc@85:8<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DefExc@85:8<long>#1 place=written:nns@137:38
 keys  key=default:DefExc@85:8<long>#1 made=spec:84:48-84:49 operator '&' -> (builtin) spec=DefExc@85:8 how=builtin
 keys  key=default:DefExc@85:8<long>#1 made=spec:84:61-84:62 expr 'f' -> ExcHost<long>::f@81:8 spec=DefExc@85:8
 keys  key=default:DefExc@85:8<long>#1 root[0]=false
 keys  key=default:DefExc@85:8<long>#1 unaccounted-misses=1
-keys  key=default:DefFnPtr@92:56<int>#1 rows=3 unaccounted=1
+keys  key=default:DefFnPtr@92:56<int>#1 rows=3 unaccounted=1 cert=0
 keys  key=default:DefFnPtr@92:56<int>#1 place=written:nns@138:15
 keys  key=default:DefFnPtr@92:56<int>#1 made=spec:92:29-92:37 expr 'apply_fn' -> apply_fn@91:16 spec=DefFnPtr@92:56 adl-ns= routes=ord(::->apply_fn@91:16)
 keys  key=default:DefFnPtr@92:56<int>#1 made=spec:92:38-92:39 operator '&' -> (builtin) spec=DefFnPtr@92:56 how=builtin routes=none
 keys  key=default:DefFnPtr@92:56<int>#1 made=spec:92:39-92:43 expr 'g_fn' -> g_fn<int>@90:35 found=g_fn@90:35 spec=DefFnPtr@92:56 routes=ord(::->g_fn@90:35)
 keys  key=default:DefFnPtr@92:56<int>#1 root[0]=true
 keys  key=default:DefFnPtr@92:56<int>#1 unaccounted-misses=1
-keys  key=default:DefFnPtr@92:56<long>#1 rows=3 unaccounted=1
+keys  key=default:DefFnPtr@92:56<long>#1 rows=3 unaccounted=1 cert=0
 keys  key=default:DefFnPtr@92:56<long>#1 place=written:nns@138:40
 keys  key=default:DefFnPtr@92:56<long>#1 made=spec:92:29-92:37 expr 'apply_fn' -> apply_fn@91:16 spec=DefFnPtr@92:56 adl-ns= routes=ord(::->apply_fn@91:16)
 keys  key=default:DefFnPtr@92:56<long>#1 made=spec:92:38-92:39 operator '&' -> (builtin) spec=DefFnPtr@92:56 how=builtin routes=none
 keys  key=default:DefFnPtr@92:56<long>#1 made=spec:92:39-92:43 expr 'g_fn' -> g_fn<long>@90:35 found=g_fn@90:35 spec=DefFnPtr@92:56 routes=ord(::->g_fn@90:35)
 keys  key=default:DefFnPtr@92:56<long>#1 root[0]=false
 keys  key=default:DefFnPtr@92:56<long>#1 unaccounted-misses=1
-keys  key=default:DefLambda@111:8<int>#1 rows=1 unaccounted=1
+keys  key=default:DefLambda@111:8<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefLambda@111:8<int>#1 place=written:nns@141:15
 keys  key=default:DefLambda@111:8<int>#1 made=spec:110:73-110:74 operator '(' -> (lambda)::operator()@110:30 spec=DefLambda@111:8 how=member routes=none search=operator():member+conversions
 keys  key=default:DefLambda@111:8<int>#1 root[0]=true
 keys  key=default:DefLambda@111:8<int>#1 unaccounted-misses=1
-keys  key=default:DefLambda@111:8<long>#1 rows=1 unaccounted=1
+keys  key=default:DefLambda@111:8<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefLambda@111:8<long>#1 place=written:nns@141:41
 keys  key=default:DefLambda@111:8<long>#1 made=spec:110:73-110:74 operator '(' -> (lambda)::operator()@110:30 spec=DefLambda@111:8 how=member routes=none search=operator():member+conversions
 keys  key=default:DefLambda@111:8<long>#1 root[0]=false
 keys  key=default:DefLambda@111:8<long>#1 unaccounted-misses=1
-keys  key=default:DefVirt@105:65<int>#1 rows=1 unaccounted=1
+keys  key=default:DefVirt@105:65<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefVirt@105:65<int>#1 place=written:nns@140:15
 keys  key=default:DefVirt@105:65<int>#1 made=spec:105:29-105:38 expr 'call_virt' -> call_virt@104:16 spec=DefVirt@105:65 how=both adl-ns=:: adl-cls=PolyDerived@101:27,PolyBase@98:8 adl-bring=::<-PolyDerived@101:27,PolyBase@98:8 routes=ord(::->call_virt@104:16),adl-ns(::->call_virt@104:16)
 keys  key=default:DefVirt@105:65<int>#1 made=tokenless:105:39  builtin-conversion -> (builtin) in=DefVirt@105:65 spec=DefVirt@105:65 how=builtin
 keys  key=default:DefVirt@105:65<int>#1 root[0]=true
 keys  key=default:DefVirt@105:65<int>#1 unaccounted-misses=1
-keys  key=default:DefVirt@105:65<long>#1 rows=1 unaccounted=1
+keys  key=default:DefVirt@105:65<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DefVirt@105:65<long>#1 place=written:nns@140:39
 keys  key=default:DefVirt@105:65<long>#1 made=spec:105:29-105:38 expr 'call_virt' -> call_virt@104:16 spec=DefVirt@105:65 how=both adl-ns=:: adl-cls=PolyDerived@101:27,PolyBase@98:8 adl-bring=::<-PolyDerived@101:27,PolyBase@98:8 routes=ord(::->call_virt@104:16),adl-ns(::->call_virt@104:16)
 keys  key=default:DefVirt@105:65<long>#1 made=tokenless:105:39  builtin-conversion -> (builtin) in=DefVirt@105:65 spec=DefVirt@105:65 how=builtin
 keys  key=default:DefVirt@105:65<long>#1 root[0]=false
 keys  key=default:DefVirt@105:65<long>#1 unaccounted-misses=1
-keys  key=default:DirectConv@22:66<int>#1 rows=0 unaccounted=1
+keys  key=default:DirectConv@22:66<int>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:DirectConv@22:66<int>#1 place=written:nns@123:15
 keys  key=default:DirectConv@22:66<int>#1 made=tokenless:22:47  conversion-function -> Conv<int>::operator bool@16:13 in=DirectConv@22:66 spec=DirectConv@22:66 how=member
 keys  key=default:DirectConv@22:66<int>#1 root[0]=true
 keys  key=default:DirectConv@22:66<int>#1 unaccounted-misses=1
-keys  key=default:DirectConv@22:66<long>#1 rows=0 unaccounted=1
+keys  key=default:DirectConv@22:66<long>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:DirectConv@22:66<long>#1 place=written:nns@123:42
 keys  key=default:DirectConv@22:66<long>#1 made=tokenless:22:47  conversion-function -> Conv<long>::operator bool@16:13 in=DirectConv@22:66 spec=DirectConv@22:66 how=member
 keys  key=default:DirectConv@22:66<long>#1 root[0]=false
 keys  key=default:DirectConv@22:66<long>#1 unaccounted-misses=1
-keys  key=default:DirectCtor@39:49<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectCtor@39:49<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DirectCtor@39:49<int>#1 place=written:nns@126:15
 keys  key=default:DirectCtor@39:49<int>#1 made=spec:39:39-39:40 member 'b' -> Ctor<int>::b@32:8 spec=DirectCtor@39:49
 keys  key=default:DirectCtor@39:49<int>#1 root[0]=true
 keys  key=default:DirectCtor@39:49<int>#1 unaccounted-misses=1
-keys  key=default:DirectCtor@39:49<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectCtor@39:49<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DirectCtor@39:49<long>#1 place=written:nns@126:42
 keys  key=default:DirectCtor@39:49<long>#1 made=spec:39:39-39:40 member 'b' -> Ctor<long>::b@32:8 spec=DirectCtor@39:49
 keys  key=default:DirectCtor@39:49<long>#1 root[0]=false
 keys  key=default:DirectCtor@39:49<long>#1 unaccounted-misses=1
-keys  key=default:DirectNsdmi@71:50<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectNsdmi@71:50<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DirectNsdmi@71:50<int>#1 place=written:nns@132:15
 keys  key=default:DirectNsdmi@71:50<int>#1 made=spec:71:40-71:41 member 'b' -> Nsdmi<int>::b@65:8 spec=DirectNsdmi@71:50
 keys  key=default:DirectNsdmi@71:50<int>#1 root[0]=true
 keys  key=default:DirectNsdmi@71:50<int>#1 unaccounted-misses=1
-keys  key=default:DirectNsdmi@71:50<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectNsdmi@71:50<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DirectNsdmi@71:50<long>#1 place=written:nns@132:43
 keys  key=default:DirectNsdmi@71:50<long>#1 made=spec:71:40-71:41 member 'b' -> Nsdmi<long>::b@65:8 spec=DirectNsdmi@71:50
 keys  key=default:DirectNsdmi@71:50<long>#1 root[0]=false
 keys  key=default:DirectNsdmi@71:50<long>#1 unaccounted-misses=1
-keys  key=default:DirectOp@55:51<int>#1 rows=1 unaccounted=1
+keys  key=default:DirectOp@55:51<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DirectOp@55:51<int>#1 place=written:nns@129:15
 keys  key=default:DirectOp@55:51<int>#1 made=spec:55:40-55:41 operator '(' -> OpCall<int>::operator()@49:18 spec=DirectOp@55:51 how=member routes=none search=operator():member+conversions
 keys  key=default:DirectOp@55:51<int>#1 root[0]=true
 keys  key=default:DirectOp@55:51<int>#1 unaccounted-misses=1
-keys  key=default:DirectOp@55:51<long>#1 rows=1 unaccounted=1
+keys  key=default:DirectOp@55:51<long>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:DirectOp@55:51<long>#1 place=written:nns@129:40
 keys  key=default:DirectOp@55:51<long>#1 made=spec:55:40-55:41 operator '(' -> OpCall<long>::operator()@49:18 spec=DirectOp@55:51 how=member routes=none search=operator():member+conversions
 keys  key=default:DirectOp@55:51<long>#1 root[0]=false
 keys  key=default:DirectOp@55:51<long>#1 unaccounted-misses=1
-keys  key=default:SigConv@25:68<int>#1 rows=2 unaccounted=1
+keys  key=default:SigConv@25:68<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:SigConv@25:68<int>#1 place=written:nns@124:15
 keys  key=default:SigConv@25:68<int>#1 made=spec:25:38-25:46 expr 'sig_conv' -> sig_conv<int>@18:59 found=sig_conv@18:59 spec=SigConv@25:68 adl-ns= routes=ord(::->sig_conv@18:59)
 keys  key=default:SigConv@25:68<int>#1 made=spec:25:54-25:59 expr 'value' -> IC<bool, true>::value@11:56 spec=SigConv@25:68 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
 keys  key=default:SigConv@25:68<int>#1 root[0]=true
 keys  key=default:SigConv@25:68<int>#1 unaccounted-misses=1
-keys  key=default:SigConv@25:68<long>#1 rows=2 unaccounted=1
+keys  key=default:SigConv@25:68<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:SigConv@25:68<long>#1 place=written:nns@124:39
 keys  key=default:SigConv@25:68<long>#1 made=spec:25:38-25:46 expr 'sig_conv' -> sig_conv<long>@18:59 found=sig_conv@18:59 spec=SigConv@25:68 adl-ns= routes=ord(::->sig_conv@18:59)
 keys  key=default:SigConv@25:68<long>#1 made=spec:25:54-25:59 expr 'value' -> IC<bool, false>::value@11:56 spec=SigConv@25:68 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
 keys  key=default:SigConv@25:68<long>#1 root[0]=false
 keys  key=default:SigConv@25:68<long>#1 unaccounted-misses=1
-keys  key=default:SigCtor@42:68<int>#1 rows=2 unaccounted=1
+keys  key=default:SigCtor@42:68<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:SigCtor@42:68<int>#1 place=written:nns@127:15
 keys  key=default:SigCtor@42:68<int>#1 made=spec:42:38-42:46 expr 'sig_ctor' -> sig_ctor<int>@35:42 found=sig_ctor@35:42 spec=SigCtor@42:68 adl-ns= routes=ord(::->sig_ctor@35:42)
 keys  key=default:SigCtor@42:68<int>#1 made=spec:42:54-42:59 expr 'value' -> IC<bool, true>::value@11:56 spec=SigCtor@42:68 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
 keys  key=default:SigCtor@42:68<int>#1 root[0]=true
 keys  key=default:SigCtor@42:68<int>#1 unaccounted-misses=1
-keys  key=default:SigCtor@42:68<long>#1 rows=2 unaccounted=1
+keys  key=default:SigCtor@42:68<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:SigCtor@42:68<long>#1 place=written:nns@127:39
 keys  key=default:SigCtor@42:68<long>#1 made=spec:42:38-42:46 expr 'sig_ctor' -> sig_ctor<long>@35:42 found=sig_ctor@35:42 spec=SigCtor@42:68 adl-ns= routes=ord(::->sig_ctor@35:42)
 keys  key=default:SigCtor@42:68<long>#1 made=spec:42:54-42:59 expr 'value' -> IC<bool, false>::value@11:56 spec=SigCtor@42:68 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
 keys  key=default:SigCtor@42:68<long>#1 root[0]=false
 keys  key=default:SigCtor@42:68<long>#1 unaccounted-misses=1
-keys  key=default:SigNsdmi@74:69<int>#1 rows=2 unaccounted=1
+keys  key=default:SigNsdmi@74:69<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:SigNsdmi@74:69<int>#1 place=written:nns@133:15
 keys  key=default:SigNsdmi@74:69<int>#1 made=spec:74:38-74:47 expr 'sig_nsdmi' -> sig_nsdmi<int>@67:43 found=sig_nsdmi@67:43 spec=SigNsdmi@74:69 adl-ns= routes=ord(::->sig_nsdmi@67:43)
 keys  key=default:SigNsdmi@74:69<int>#1 made=spec:74:55-74:60 expr 'value' -> IC<bool, true>::value@11:56 spec=SigNsdmi@74:69 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
 keys  key=default:SigNsdmi@74:69<int>#1 root[0]=true
 keys  key=default:SigNsdmi@74:69<int>#1 unaccounted-misses=1
-keys  key=default:SigNsdmi@74:69<long>#1 rows=2 unaccounted=1
+keys  key=default:SigNsdmi@74:69<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:SigNsdmi@74:69<long>#1 place=written:nns@133:40
 keys  key=default:SigNsdmi@74:69<long>#1 made=spec:74:38-74:47 expr 'sig_nsdmi' -> sig_nsdmi<long>@67:43 found=sig_nsdmi@67:43 spec=SigNsdmi@74:69 adl-ns= routes=ord(::->sig_nsdmi@67:43)
 keys  key=default:SigNsdmi@74:69<long>#1 made=spec:74:55-74:60 expr 'value' -> IC<bool, false>::value@11:56 spec=SigNsdmi@74:69 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
 keys  key=default:SigNsdmi@74:69<long>#1 root[0]=false
 keys  key=default:SigNsdmi@74:69<long>#1 unaccounted-misses=1
-keys  key=default:SigOp@58:66<int>#1 rows=2 unaccounted=1
+keys  key=default:SigOp@58:66<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:SigOp@58:66<int>#1 place=written:nns@130:15
 keys  key=default:SigOp@58:66<int>#1 made=spec:58:38-58:44 expr 'sig_op' -> sig_op<int>@51:44 found=sig_op@51:44 spec=SigOp@58:66 adl-ns= routes=ord(::->sig_op@51:44)
 keys  key=default:SigOp@58:66<int>#1 made=spec:58:52-58:57 expr 'value' -> IC<bool, true>::value@11:56 spec=SigOp@58:66 routes=member(IC<bool, true>@11:32->IC<bool, true>::value@11:56)
 keys  key=default:SigOp@58:66<int>#1 root[0]=true
 keys  key=default:SigOp@58:66<int>#1 unaccounted-misses=1
-keys  key=default:SigOp@58:66<long>#1 rows=2 unaccounted=1
+keys  key=default:SigOp@58:66<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:SigOp@58:66<long>#1 place=written:nns@130:37
 keys  key=default:SigOp@58:66<long>#1 made=spec:58:38-58:44 expr 'sig_op' -> sig_op<long>@51:44 found=sig_op@51:44 spec=SigOp@58:66 adl-ns= routes=ord(::->sig_op@51:44)
 keys  key=default:SigOp@58:66<long>#1 made=spec:58:52-58:57 expr 'value' -> IC<bool, false>::value@11:56 spec=SigOp@58:66 routes=member(IC<bool, false>@11:32->IC<bool, false>::value@11:56)
 keys  key=default:SigOp@58:66<long>#1 root[0]=false
 keys  key=default:SigOp@58:66<long>#1 unaccounted-misses=1
-keys  key=sat:SatBadAlias@121:28<int> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:SatBadAlias@121:28<int> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:SatBadAlias@121:28<int> place=written:concept@142:16
 keys  key=sat:SatBadAlias@121:28<int> root[0]=requires { }
 keys  key=sat:SatBadAlias@121:28<int> unaccounted-delegation=alias:BadAlias@119:7<int>
 keys  key=sat:SatBadAlias@121:28<int> unaccounted-misses=1
-keys  key=sat:SatBadAlias@121:28<long> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:SatBadAlias@121:28<long> rows=0 unaccounted=2 unsatisfied cert=0
 keys  key=sat:SatBadAlias@121:28<long> place=written:concept@142:37
 keys  key=sat:SatBadAlias@121:28<long> root[0]=requires { }
 keys  key=sat:SatBadAlias@121:28<long> unaccounted-delegation=alias:BadAlias@119:7<long>

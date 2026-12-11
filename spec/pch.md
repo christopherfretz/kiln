@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 311)
+u32 FORMAT_VERSION                      little-endian (now 312)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -471,6 +471,10 @@ Version 311 (WP-5087) carries `subst_spec_made_by` and
 row's kind bits, `unkeyed` marks and sorted maker keys, strictly sorted by
 row), in `WrittenRefsSection`, and knows `PlaceIncomplete::ParentOmitted`
 (tag 9) (spec/ast.md §18.14.12).
+Version 312 (WP-5068) carries `sat_memo_miss` in the template state: the
+cached satisfaction checks whose computation charged a holder, so a cache
+hit after the prefix charges as the first check did (spec/ast.md §18.14.11,
+rule O).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

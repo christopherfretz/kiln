@@ -19,11 +19,12 @@
 25:1-25:7  template  'holder' -> holder@22:62 in=h@25:14
 26:22-26:23  expr  'h' -> h@25:14 in=static_assert@26:1
 26:24-26:25  member  'u' -> holder<n::S>::u@23:5 in=static_assert@26:1
-keys  key=default:holder@22:62<n::S>#1 rows=1 unaccounted=0
+keys  key=default:holder@22:62<n::S>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:holder@22:62<n::S>#1 delegation=partial:trait@19:27<n::S, void>
 keys  key=default:holder@22:62<n::S>#1 place=written:template@25:1
 keys  key=default:holder@22:62<n::S>#1 made=spec:22:49-22:53 type 'type' -> trait<n::S>::type@20:9 spec=holder@22:62
 keys  key=default:holder@22:62<n::S>#1 root[0]=typename trait<n::S>::type
-keys  key=partial:trait@19:27<n::S, void> rows=2 unaccounted=0
+keys  key=partial:trait@19:27<n::S, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:trait@19:27<n::S, void> place=subst:default:holder@22:62<n::S>#1
 keys  key=partial:trait@19:27<n::S, void> root[0]=n::S
 keys  key=partial:trait@19:27<n::S, void> root[1]=decltype(void(pick(val<n::S>())))

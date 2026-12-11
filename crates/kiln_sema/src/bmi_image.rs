@@ -224,7 +224,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 198 (WP-5087) carries the made-by links of template-keyed rows
 /// (`made_by`) after `exc_spec_miss` in `refs`, and the `place_incomplete`
 /// tag 9 (`ParentOmitted`) for a key whose enclosing attempt is left out.
-pub(crate) const IMAGE_VERSION: u32 = 198;
+/// Version 199 (WP-5068) carries `member_extent_miss` in `refs`: the missed
+/// members of instantiated classes that have no word of their own.
+pub(crate) const IMAGE_VERSION: u32 = 199;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6561,8 +6563,10 @@ impl Sema<'_, '_> {
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
             let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);
             for (key, deleg) in entries {
+                // Trivial as the alias key's own decision reads it (rule P
+                // included, spec/ast.md §18.14.11).
                 if self.ast.written_refs.subst_delegation_key(deleg).is_none()
-                    && !self.ast.written_refs.is_delegation_trivial(&self.ast, deleg)
+                    && !self.delegation_trivial(deleg)
                 {
                     let _ = self.inst.alias_cache.remove(&key);
                     let _ = self.written_memos.rhs.remove(&key);

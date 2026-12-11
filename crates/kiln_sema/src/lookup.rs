@@ -315,6 +315,11 @@ struct LeafWalk {
     /// Classes searched (their own members looked up), for the
     /// complexity bound's test ([`Sema::class_member_search_visits`]).
     visits: usize,
+    /// The classes whose own scope did not declare the name, so that the
+    /// search went on into their base-specifiers: the lookup reads each
+    /// one's base-specifier choice (spec/ast.md §18.14.11,
+    /// [`Sema::note_base_choice_reads`]).
+    through: Vec<DeclId>,
     /// A [`LookupKind::All`] search that also finds injected-class-names
     /// ([`Sema::lookup_using_target_walk`]).
     injected_all: bool,
@@ -550,6 +555,7 @@ impl Sema<'_, '_> {
         let found = self.lookup_in_class_with(ctx, name, LookupKind::All, false, true);
         if !found.decls.is_empty() {
             self.note_attempt_bound_lookup();
+            self.note_member_bits_read(&found.decls, &found.found);
         }
         (found, p)
     }
@@ -1651,6 +1657,7 @@ impl Sema<'_, '_> {
         let found = self.lookup_in_class_with(c, name, kind, false, false);
         if !found.decls.is_empty() {
             self.note_attempt_bound_lookup();
+            self.note_member_bits_read(&found.decls, &found.found);
         }
         found
     }
@@ -1670,7 +1677,11 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
     ) -> Found {
-        self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty(), false)
+        let found = self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty(), false);
+        if !found.decls.is_empty() {
+            self.note_member_bits_read(&found.decls, &found.found);
+        }
+        found
     }
 
     /// Whether base class `b` is a dependent base here: a class declared
@@ -1683,6 +1694,9 @@ impl Sema<'_, '_> {
             && !self.encloses(b, self.ctx)
     }
 
+    /// The class member search of `name` in `c`: a qualified name, a
+    /// member access, a class-specific operator, or the class-scope step
+    /// of an unqualified lookup (which goes on to the enclosing scopes).
     fn lookup_in_class_with(
         &self,
         c: DeclId,
@@ -1692,7 +1706,15 @@ impl Sema<'_, '_> {
         injected_all: bool,
     ) -> Found {
         let def = self.ast.definition(c).unwrap_or(c);
-        let Some(hit) = self.class_hit(def, name, kind, skip_dependent_bases, injected_all) else {
+        let mut st = LeafWalk { injected_all, ..LeafWalk::default() };
+        let hit = self.class_hit(def, name, kind, skip_dependent_bases, &mut st);
+        // The search read the base-specifier choice of every class it went
+        // through (spec/ast.md §18.14.11, rule L), whatever it found and
+        // whatever its form: an unqualified name's class-scope step that
+        // finds nothing read it too (a choice that brought the name in
+        // would hide the outer declaration).
+        self.note_base_choice_reads(&st.through);
+        let Some(hit) = hit else {
             return Found { naming: Some(def), ..Found::default() };
         };
         let mut found = hit.found;
@@ -1759,10 +1781,9 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
         skip_dependent_bases: bool,
-        injected_all: bool,
+        st: &mut LeafWalk,
     ) -> Option<ClassHit> {
-        let mut st = LeafWalk { injected_all, ..LeafWalk::default() };
-        let mut leaves = self.class_leaves(def, name, kind, 0, skip_dependent_bases, &mut st);
+        let mut leaves = self.class_leaves(def, name, kind, 0, skip_dependent_bases, st);
         self.remove_dominated(&mut leaves);
         let mut it = leaves.into_iter();
         let (found, path, _) = it.next()?;
@@ -1867,6 +1888,9 @@ impl Sema<'_, '_> {
         }
         let Some(rec) = self.ast.decls.record(def) else { return Vec::new() };
         let idx: Vec<u32> = self.ast.lists.get(rec.bases).to_vec();
+        if !idx.is_empty() {
+            st.through.push(def);
+        }
         let specs: Vec<kiln_ast::decl::BaseSpec> =
             self.ast.decls.bases(def, &self.ast.lists).copied().collect();
         let cut_above = std::mem::replace(&mut st.cut, false);

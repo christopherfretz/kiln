@@ -421,7 +421,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 311 (WP-5087) carries the made-by links of template-keyed rows
 /// (`subst_spec_made_by`, `subst_token_less_made_by`) in written
 /// references; `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason.
-pub(crate) const FORMAT_VERSION: u32 = 311;
+/// Version 312 (WP-5068) adds `TemplState::sat_memo_miss`, the cached
+/// satisfaction checks whose computation charged a holder.
+pub(crate) const FORMAT_VERSION: u32 = 312;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -407,6 +407,12 @@ pub(super) struct RefsRec {
     /// Carried `TemplState::exc_spec_miss` functions (declaration words,
     /// strictly sorted; spec/ast.md §18.14.11, WP-5033).
     exc_spec_miss: Vec<u32>,
+    /// Carried `TemplState::extent_miss` members of instantiated classes
+    /// that have no declaration word of their own (a member alias template
+    /// of a class instantiated in the module): `(class, pattern member)`
+    /// words, strictly sorted. The importer marks the class's member
+    /// instantiated from the pattern member (spec/ast.md §18.14.11).
+    member_extent_miss: Vec<(u32, u32)>,
     /// The caller events of the carried instantiations (§18.9.3, WP-4987),
     /// strictly sorted by `(entity, reach)`.
     inst_caller_events: Vec<InstCallerRec>,
@@ -1447,6 +1453,23 @@ impl Writer<'_, '_, '_> {
         extent_miss.sort_unstable();
         extent_miss.dedup();
         out.extent_miss = extent_miss;
+        let mut member_extent_miss: Vec<(u32, u32)> = self
+            .s
+            .templ
+            .extent_miss
+            .iter()
+            .filter(|&&d| self.ref_word(d).is_none())
+            .filter_map(|&d| {
+                let class = self.s.ast.decls.get(d).ctx()?;
+                let pattern = self.s.ast.instantiated_from(d)?;
+                let c = self.ref_word(class).filter(|&w| w != LEX_TU)?;
+                let p = self.ref_word(self.s.ast.first(pattern)).filter(|&w| w != LEX_TU)?;
+                Some((c, p))
+            })
+            .collect();
+        member_extent_miss.sort_unstable();
+        member_extent_miss.dedup();
+        out.member_extent_miss = member_extent_miss;
         let mut exc_spec_miss: Vec<u32> = self
             .s
             .templ
@@ -2373,8 +2396,17 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     for &w in &t.exc_spec_miss {
         b.u32(w);
     }
-    b.len(t.made_by.len());
-    for m in &t.made_by {
+    encode_made_by(b, &t.made_by);
+    b.len(t.member_extent_miss.len());
+    for &(c, m) in &t.member_extent_miss {
+        b.u32(c);
+        b.u32(m);
+    }
+}
+
+fn encode_made_by(b: &mut Wr, rows: &[MadeByRec]) {
+    b.len(rows.len());
+    for m in rows {
         b.u8(m.tag);
         b.u32(m.row);
         b.u8(m.kind);
@@ -2836,6 +2868,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             keys.push(r.u32()?);
         }
         t.made_by.push(MadeByRec { tag, row, kind, unkeyed, keys });
+    }
+    for _ in 0..r.count(8)? {
+        t.member_extent_miss.push((r.u32()?, r.u32()?));
     }
     Ok(())
 }
@@ -3328,6 +3363,11 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_exc_spec_miss = (t.keys_on || t.exc_spec_miss.is_empty())
         && t.exc_spec_miss.windows(2).all(|w| w[0] < w[1])
         && t.exc_spec_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
+    let ok_member_extent_miss = (t.keys_on || t.member_extent_miss.is_empty())
+        && t.member_extent_miss.windows(2).all(|w| w[0] < w[1])
+        && t.member_extent_miss
+            .iter()
+            .all(|&(c, m)| c != LEX_TU && m != LEX_TU && word_ok(c) && word_ok(m));
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -3356,6 +3396,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_made_by
         && ok_extent_miss
         && ok_exc_spec_miss
+        && ok_member_extent_miss
         && ok_proto_params
     {
         Ok(())
@@ -3998,6 +4039,23 @@ impl Sema<'_, '_> {
         for &w in &t.exc_spec_miss {
             if let Some(d) = dec(w) {
                 let _ = self.insert_exc_spec_miss(self.ast.first(d));
+            }
+        }
+        // The class was built again with its members: mark the one
+        // instantiated from the pattern member.
+        for &(c, m) in &t.member_extent_miss {
+            if let (Some(class), Some(pattern)) = (dec(c), dec(m)) {
+                let pattern = self.ast.first(pattern);
+                let made: Vec<DeclId> = self
+                    .ast
+                    .members(class)
+                    .filter(|&x| {
+                        self.ast.instantiated_from(x).map(|p| self.ast.first(p)) == Some(pattern)
+                    })
+                    .collect();
+                for x in made {
+                    let _ = self.insert_extent_miss(self.ast.first(x));
+                }
             }
         }
         for &[friend_rec, head_idx, start, len] in &t.friend_head_refs {
@@ -6579,6 +6637,30 @@ mod tests {
         table(&mut bad).keys.clear();
         table(&mut bad).made_by[0].keys.clear();
         check_bad("made-by links with keys_on=false", bad);
+
+        // member_extent_miss round-trip and validation.
+        let mut with_member = img.clone();
+        table(&mut with_member).member_extent_miss = vec![(0, 0)];
+        assert_eq!(decode(&encode(&with_member)), Ok(with_member.clone()));
+
+        let mut bad = with_member.clone();
+        table(&mut bad).member_extent_miss = vec![(0, 0), (0, 0)];
+        check_bad("duplicate member_extent_miss", bad);
+
+        let mut bad = with_member.clone();
+        table(&mut bad).member_extent_miss = vec![(LEX_TU, 0)];
+        check_bad("LEX_TU in member_extent_miss", bad);
+
+        let mut bad = with_member.clone();
+        table(&mut bad).member_extent_miss = vec![(0, 9999)];
+        check_bad("out-of-range member_extent_miss", bad);
+
+        let mut bad = with_member;
+        table(&mut bad).keys_on = false;
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        table(&mut bad).keys.clear();
+        check_bad("non-empty member_extent_miss with keys_on=false", bad);
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of carried instantiations

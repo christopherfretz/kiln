@@ -90,11 +90,19 @@ impl Sema<'_, '_> {
             if self.eval_replay.is_some() {
                 self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
             }
+            self.read_sat_memo_bit(key);
             self.record_sat_result(id, hint_decl, hint_args);
             return id;
         }
+        let account = self.begin_memo_account(key.0);
         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
+        let charged = self.end_memo_account(account);
         if cacheable && should_cache {
+            if charged {
+                let _ = self.templ.sat_memo_miss.insert(key);
+            } else {
+                let _ = self.templ.sat_memo_miss.remove(&key);
+            }
             self.inst.concepts.sat_cache.0.insert(key, id);
             if let Some(facts) = facts {
                 self.written_memos.satisfaction.insert(key, facts);
@@ -106,6 +114,24 @@ impl Sema<'_, '_> {
 
     /// A carried answer can predate key recording. Replay its first keyed
     /// check while preserving normal hits for committed and trivial targets.
+    /// Rule O (spec/ast.md §18.14.11): a cached satisfaction whose
+    /// computation charged charges its reader, unless a committed
+    /// `Satisfaction` key carries the answer (the reader's edge to it).
+    fn read_sat_memo_bit(&mut self, key: (DeclId, ArgListId)) {
+        if self.templ.sat_memo_miss.is_empty() || !self.templ.sat_memo_miss.contains(&key) {
+            return;
+        }
+        let target = SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: self.ast.first(key.0),
+            args: key.1,
+            extra: 0,
+        };
+        if self.ast.written_refs.subst_delegation_key(target).is_none() {
+            self.note_extent_miss(None, kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
     fn cached_answer_needs_satisfaction_key(&self, key: (DeclId, ArgListId), id: SatId) -> bool {
         let refs = &self.ast.written_refs;
         if !refs.subst_keys_on() || self.key_scopes.image_builds != 0 {
@@ -130,8 +156,7 @@ impl Sema<'_, '_> {
         };
         // An existing key cannot be recorded again. Its account still
         // governs delegation completeness even when its cached answer is used.
-        refs.subst_delegation_key(target).is_none()
-            && !refs.is_delegation_trivial(&self.ast, target)
+        refs.subst_delegation_key(target).is_none() && !self.delegation_trivial(target)
     }
 
     /// Records a satisfaction answer from `id` into the active reader's

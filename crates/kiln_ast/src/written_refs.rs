@@ -1818,6 +1818,10 @@ struct SubstTable {
     /// The sub-switch (`-fkiln-written-ref-keys`); effective only while
     /// the table is on.
     on: bool,
+    /// Bumped whenever a committed key's account grows or a key gains an
+    /// attempt edge: a memo of certification verdicts
+    /// ([`WrittenRefs::subst_certified`]) taken at another epoch is stale.
+    account_epoch: u32,
     /// The committed keys, in commit order; each names a run of `rows`.
     keys: Vec<SubstKey>,
     /// The keyed rows, one contiguous run per key.
@@ -2660,7 +2664,7 @@ impl SubstKind {
 /// How a keyed substitution completed (spec/ast.md §18.14.1): not part
 /// of a key's identity (one identity has one outcome).
 /// Closed list of extent-accounting charge events (§18.14.11, WP-5026),
-/// matching design §4 letters `(a)`..`(h)`.
+/// matching design §4 letters `(a)`..`(h)`, and `(i)`, `(j)` (WP-5068).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub enum ExtentChargeEvent {
@@ -2680,11 +2684,15 @@ pub enum ExtentChargeEvent {
     ExtentSummary = 6,
     /// `(h)` charging child key scope closed without a committed key after a charge (X4).
     UncommittedScope = 7,
+    /// `(i)` child key committed or reused under an extent, not certified (rule K).
+    ChildKey = 8,
+    /// `(j)` class member lookup that found a member whose own bit is set (rule M).
+    MemberBit = 9,
 }
 
 impl ExtentChargeEvent {
-    /// All events in letter order `a`..`h`.
-    pub const ALL: [Self; 8] = [
+    /// All events in letter order `a`..`j`.
+    pub const ALL: [Self; 10] = [
         Self::Unevaluated,
         Self::VarInit,
         Self::FunctionBody,
@@ -2693,9 +2701,11 @@ impl ExtentChargeEvent {
         Self::NodeKind,
         Self::ExtentSummary,
         Self::UncommittedScope,
+        Self::ChildKey,
+        Self::MemberBit,
     ];
 
-    /// Single-letter census label (`a`..`h`).
+    /// Single-letter census label (`a`..`j`).
     #[must_use]
     pub const fn letter(self) -> char {
         match self {
@@ -2707,6 +2717,8 @@ impl ExtentChargeEvent {
             Self::NodeKind => 'f',
             Self::ExtentSummary => 'g',
             Self::UncommittedScope => 'h',
+            Self::ChildKey => 'i',
+            Self::MemberBit => 'j',
         }
     }
 }

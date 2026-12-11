@@ -18,7 +18,7 @@
 21:38-21:39  nns  'n' -> n@7:11 in=(anonymous)@21:46 routes=ord(::->n@17:11)
 21:41-21:45  type  'List' -> n::List@8:8 q=21:38 in=(anonymous)@21:46 routes=qual(n@7:11->n::List@8:8)
 21:31-21:34  template  'Sel' -> Sel@14:8 in=(anonymous)@21:46
-keys  key=default:Sel@14:8<type-parameter-0-0, n::List>#2 rows=2 unaccounted=1 diverged
+keys  key=default:Sel@14:8<type-parameter-0-0, n::List>#2 rows=2 unaccounted=1 diverged cert=0
 keys  key=default:Sel@14:8<type-parameter-0-0, n::List>#2 place=written:template@15:31
 keys  key=default:Sel@14:8<type-parameter-0-0, n::List>#2 place=written:template@21:31
 keys  key=default:Sel@14:8<type-parameter-0-0, n::List>#2 made=spec:13:52-13:53 expr 'f' -> n::f@18:6 spec=Sel@14:8 how=adl adl-ns=n@7:11 adl-cls=n::List@8:8 adl-bring=n@7:11<-n::List@8:8 routes=adl-ns(n@7:11->n::f@18:6)

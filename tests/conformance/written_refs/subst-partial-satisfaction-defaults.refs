@@ -47,18 +47,19 @@
 30:28-30:30  nns  'n1' -> n1@12:11 in=static_assert@30:1 routes=ord(::->n1@12:11)
 30:32-30:33  type  'A' -> n1::A@13:8 q=30:28 in=static_assert@30:1 routes=qual(n1@12:11->n1::A@13:8)
 30:15-30:27  concept  'NestedCaller' -> NestedCaller@26:27 in=static_assert@30:1
-keys  key=sat:Nested@25:36<n1::A, (no value)> rows=0 unaccounted=1
+keys  key=sat:Nested@25:36<n1::A, (no value)> rows=0 unaccounted=1 cert=0
 keys  key=sat:Nested@25:36<n1::A, (no value)> place=subst:sat:NestedCaller@26:27<n1::A>
 keys  key=sat:Nested@25:36<n1::A, (no value)> root[0]=true
 keys  key=sat:Nested@25:36<n1::A, (no value)> unaccounted-misses=1
-keys  key=sat:NestedCaller@26:27<n1::A> rows=1 unaccounted=0
+keys  key=sat:NestedCaller@26:27<n1::A> rows=1 unaccounted=0 cert=0
+keys  key=sat:NestedCaller@26:27<n1::A> delegation=sat:Nested@25:36<n1::A, (no value)>
 keys  key=sat:NestedCaller@26:27<n1::A> place=written:concept@30:15
 keys  key=sat:NestedCaller@26:27<n1::A> root[0]=true
-keys  key=sat:TypeCaller@23:27<n1::A> rows=1 unaccounted=1
+keys  key=sat:TypeCaller@23:27<n1::A> rows=1 unaccounted=1 cert=0
 keys  key=sat:TypeCaller@23:27<n1::A> place=written:concept@28:15
 keys  key=sat:TypeCaller@23:27<n1::A> root[0]=true
 keys  key=sat:TypeCaller@23:27<n1::A> unaccounted-misses=1
-keys  key=sat:ValueCaller@24:27<n1::A> rows=1 unaccounted=1
+keys  key=sat:ValueCaller@24:27<n1::A> rows=1 unaccounted=1 cert=0
 keys  key=sat:ValueCaller@24:27<n1::A> place=written:concept@29:15
 keys  key=sat:ValueCaller@24:27<n1::A> root[0]=true
 keys  key=sat:ValueCaller@24:27<n1::A> unaccounted-misses=1

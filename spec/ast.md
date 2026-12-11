@@ -13468,7 +13468,24 @@ Over-reporting is acceptable; under-reporting is a defect.
   entity extent raises a charge with keys on and carried in PCH snapshots and
   module declaration images), so a deduction or completion request that finds
   it already formed, or memoized as failed, charges exactly as the first did.
-  **Extents.** The computation of a key's value is accounted by extent (WP-5026;
+  **Holder totality** (WP-5068; `docs/design/wp-5068-holder-total-accounting.md`). Every read made while
+  a holder H (a key scope, an extent, a deduced-default attempt) is open ends as exactly one of: a row
+  or an edge that a consumer follows from H; a charge on H; or a listed exemption with a proof that the
+  read cannot change H's result. Nothing is not an outcome. An extent publishes one bit and no edges, so
+  every edge-shaped read under an extent (a child key, a delegation, an attempt) is resolved into that
+  bit before the extent ends. The consumer's verdict on a key is **certified**: its own account is zero,
+  every delegation it records is certified (with no committed target, only a trivial one), and every key
+  attempted at its own selection place is certified (the greatest fixpoint: a cycle adds no uncertainty
+  of its own). **Order independence** (rule O): the account of a holder is a function of what the holder
+  consumed, never of what the unit had already computed. A memoized result carries its answer (a bit, or
+  a key with an account); every consumer reads that answer where it takes the result, whether or not
+  this consumption computed it: a reused committed key and an alias or satisfaction cache hit take the
+  same edge as a first substitution (the satisfaction cache keeps a miss bit, which a hit reads); a
+  class being defined is not excused from its members' bits; a member extent reads child keys, sibling
+  members and the pattern bit; an on-demand part's bit is read on a memo hit at every holder kind, not
+  only where the part is computed. Each holder kind is tested by an order twin: the same reader once as
+  the unit's first consumer of the result and once after an unrelated earlier consumer, with identical
+  accounts. **Extents.** The computation of a key's value is accounted by extent (WP-5026;
   `docs/design/wp-5026-extent-accounting.md`). An extent is a key scope, an entity
   extent (the completion of a class specialization: partial selection, base clause and member declarations;
   the declaration of a function or variable specialization) or an on-demand part (a function body and a
@@ -13483,9 +13500,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   declared type in its pattern is not dependent either: the value of an object of a dependent type also
   comes from its class's default member initializers, selected constructor and (for a polymorphic class
   template specialization) overriders, and from a conversion function, which are proved only by the same
-  rules, part by part. A scope that closes without a key after it recorded a charge
-  charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
-  every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
+  rules, part by part. A scope that closes without a key after it recorded a charge charges its parent.
+  A scope that commits or reuses a key under an extent charges that extent unless the key is certified:
+  its account is zero and every delegation and attempt edge it records is certified in turn (rule K). A
+  keyed substitution relied on with no recording key owner is a pending edge of the innermost extent,
+  resolved when the extent ends; a succeeded deduction, which commits nothing, hands its delegations and
+  misses to the holder that ran it. The one exemption is the `BaseClause` key of the extent's own class.
+  A key thus relies on other work only through an edge it records, an entity whose bit it reads, or a
+  proved part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
   template specialization as for a class specialization (an Alias key records an attempt edge to each
   attempt key instead, WP-4649). In a constant evaluation
@@ -13616,18 +13638,98 @@ Over-reporting is acceptable; under-reporting is a defect.
   closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
   class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
   holder below (a nested class charges its enclosing class), so every key that reads the class charges,
-  through the completion link (X3) or the walk, a trait or not. The aliased type of a member alias
-  template is one of its class's declarations: the alias's key links the class (X3) when it opens, so it
-  charges when the class, one accounted through its declaration extent (a non-template class, an
-  explicit specialization), is in `extent_miss`, or, under the class's own open extent, when that
-  extent has already missed. Not covered (known gaps): reads made by a declaration at namespace scope
-  (an out-of-line definition of a placeholder member included), non-dependent reads in a template's
-  definition (a class template's non-dependent member alias template or typedef), which are in no
-  extent, and a member alias template of an implicitly instantiated class, whose class-wide bit is not
-  linked. A
-  specialization's own completion is linked as for any other read, so a reader
-  of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
-  that charge). The account never depends on which implicit members unrelated code declared before: a
+  through the completion link (X3) or the walk, a trait or not. A class in a dependent context (a
+  class template's or partial specialization's definition, a member class template, a class nested in
+  one) has the same declaration extent, so the reads its definition makes non-dependently (a member
+  typedef, a static member's type or value, a field, a member function's signature, a conversion
+  function, a base class, an enumerator, a nested class) put the pattern in `extent_miss`; a class
+  instantiated from a pattern in `extent_miss` (a member class template of a non-template class
+  included, `MT::In<int>`) charges its own extent when its instantiation starts (WP-5068). Members are
+  accounted one by one, so that a sibling's miss charges only the members that read it. Each member
+  declaration of a class in a dependent context is a member extent nested in the class's: a miss
+  there (or a written reference in it to a pattern member that missed, as an alias template naming
+  `bad<U>`) puts the members it declares in `extent_miss`. Each member an instantiation declares is
+  also a member extent: the substitution of the class's arguments into it, its pattern being in
+  `extent_miss`, and a sibling member it names (through the instantiation's lookup of an instantiated
+  declaration) whose own extent missed charge it. A member's own bit is read wherever the member is
+  reached: a class member lookup that finds it (a using-declaration's shadow carries the
+  using-declaration's bit) and the lookup of an instantiated declaration charge the innermost holder,
+  whatever the state of the class (rule M). Class member lookup itself reads base-specifier
+  choices ([class.member.lookup]): a search that does not find the name in a class's own scope goes
+  on into that class's bases, so it reads that class's base-specifier choice, whatever the lookup form
+  (a qualified name, a member access `.m`/`.f()`/`->`, the class-scope step of an unqualified name, a
+  lookup made while a helper alias such as `GetT<X> = typename X::type` is substituted, the lookup of
+  a key at namespace scope). Whatever the search finds, and whatever its form (an unqualified name's
+  class-scope step that finds nothing included: a choice that brought the name in would hide the outer
+  declaration; a failed qualified lookup: it would flip a substitution failure), each class it went
+  through whose choice is missed charges the innermost open holder (rule L; H1: the innermost key,
+  extent or deduced-default attempt); the member extents around a key are charged by rule K when that
+  key closes. A lookup whose answer only decides a diagnostic (the template-parameter shadow check)
+  records no read (examples of rule L: `S5<long>::rd<char>` naming `typename S5::type`, `S5::v` or
+  `S5::template t<U>`, a member access
+  `decl<SC&>().m`, `GetT<SB>` inside `SB<long>::rd`, and `GetT<SN<long>>` itself). A class's choice is
+  missed when its committed `BaseClause` key is not certified (its own account, or a delegation it
+  records, for example the alias that names the base), or, with no committed key (a
+  key a module image left out included), when its pattern has an impure base-clause; a declared class
+  (non-template, explicit specialization) carries its bases in its own declaration extent instead. A key
+  that already records the delegation to that class's `BaseClause` key (WP-4986) is not charged again;
+  the edges a closing key binds are recorded before its queued reads are applied. This is decided by the
+  recorded edge, never by the key's kind: a key that runs a deduction whose rows carry no such edge is
+  charged (a static member whose initializer selects a partial specialization whose match reads
+  `Tr<T>::value` inherited from a base chosen through a missed specialization). A name found in the
+  class's own scope, or in a nearer class that hides the chosen base, never enters the chosen base, so
+  that choice is not read (a using-declaration is a member: what its own declaration read charges
+  through its member extent); a class whose bases are non-dependent or pure, or whose choice is fully
+  keyed, charges nothing; and so does a reader of the class's completion alone (D2 below). The reads
+  are taken at the lookup and applied before the next holder closes (`Sema::drain_base_choice_reads`),
+  each class's answer memoized once the class is complete. A member alias template, a member typedef
+  or any member of a dependent context so charged enters `extent_miss`, which a PCH and a module image
+  carry (an instantiated member with no declaration word of its own as its class and the pattern
+  member it was instantiated from, `member_extent_miss`, marked again when the importer builds the
+  class), so a member of a nested class instantiated later, in this unit or in one that imports it,
+  that names the typedef charges; any other member (a static data member, a function, an enumerator, a
+  field, a member class) is remembered for the unit only, its miss being also the class's, which is
+  carried. The class's extent takes the miss of every member except a member typedef, alias or alias
+  template of an implicit instantiation: such a member is read only by name (rule M) or by enumeration,
+  so its miss sets its own bit and the class's member flag, which a reader that enumerates members reads
+  together with the class's bit. The aliased type of a member alias template is one of its
+  class's declarations: the alias's key consults the alias template's own bit, and links the class
+  (X3) when it opens, so it charges when the alias template is in `extent_miss`, when the class, one
+  accounted through its declaration extent (a non-template class, an explicit specialization), is,
+  or, under the class's own open extent, when that extent has already missed. A member alias template
+  that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
+  helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
+  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. Head
+  reads: the rule L and rule M reads logged since the defining head of a template began (template heads
+  open, no instantiation running) are its pattern's, for a template formed through the
+  template-declaration path (`Sema::finish_template_pattern`) or a templated class whose extent
+  `begin_class_extent` opens. A class template's, member class template's or partial specialization's
+  are replayed into its class extent when that opens; a function or alias template's into an extent of
+  the pattern when the template is formed; a variable template's, with its initializer's, when its head
+  ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
+  P), by the lookups that find it (rule M) and by the instantiation of a variable template's
+  specialization. Known limits of head reads, later work (WP-5106, the template head as a holder): a
+  default template argument written on another declaration than the defining one (an out-of-line
+  member class template, a forward declaration, a function template redeclaration that adds it) is not
+  replayed; rule K reads in a head, an aliased type, a declaration or a variable initializer (a missed
+  alias key committed under it) are not logged; rule M reads at namespace scope (a member whose own
+  declaration missed, found from a namespace-scope template's head, aliased type or initializer) are not
+  charged; a variable template partial specialization's head and initializer and a concept's constraint
+  expression are not replayed; an explicit specialization's template-argument list, in a class or at
+  namespace scope, is not replayed. Not a head read, and also a known limit: a
+  call that uses a member function's default function argument (a complete-class context, parsed after
+  the class's members, of a member function or member function template) does not read what that
+  default argument read, so its reader is not charged by a missed base choice it found. Reads made by a non-template
+  declaration at namespace scope and by an out-of-line definition of a placeholder member have no bit
+  yet. A
+  specialization's own completion is linked as for any other read, so a reader of `KeyedBase<int>` whose
+  `BaseClause` key is charged is still complete (D2: the class's own key holds that charge). Known
+  limits: a reader of the class's completion that reads the base choice with no lookup (a conversion to
+  a base, `__is_base_of`/`__is_convertible`, argument-dependent lookup through an associated base's
+  friend, an inherited conversion function) is not charged by it (rule B, later work); a child key's
+  account that grows after an extent resolved it as certified is not seen again; a base reader with no
+  completion request is not charged (the read audit that would find it is later work); a child key relied on while it is still open (a
+  cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
   would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default
@@ -13827,7 +13929,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   `attempt_limit`), so plain `census` and `census --verify` produce
   byte-identical census output and mode-independent memory-report counts
   (WP-4815, WP-4829).
-  The normal written-reference dump names unaccounted region entries by location,
+  The dump prints each key's verdict (`cert=1` certified, `cert=0` not) after its account, and every
+  delegation it records (`delegation=`), not only a failed key's; the census adds a `certified=` column,
+  and the ratchet is on `certified` (WP-5068). The normal written-reference dump names unaccounted
+  region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
   The census also counts short-circuited dependent lookups whose written
