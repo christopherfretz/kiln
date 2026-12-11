@@ -13720,8 +13720,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   own. A wrong exemption would fail open, so the list is kept to these two. A class being defined, or
   a holder that is the class's own extent, is not charged by it (its bases are read by its own
   `BaseClause` key). Argument-dependent lookup enters bases without a completion request; it reads the
-  choice of each class whose bases it entered, and the declaration-extent bit of such a class (a member
-  class, a non-template class), since the associated classes and namespaces, and so the hidden friends
+  choice of each class whose bases it entered, and the declaration-extent bit of such a class that has
+  bases (a member class, a non-template class), since the associated classes and namespaces, and so the hidden friends
   found through a base, come from them. Known conservative charges, unchanged by rule
   B: the size and alignment of a class template specialization, its implicit members' exception
   specifications, aggregate initialization with a base element, and derived-to-base and dynamic casts

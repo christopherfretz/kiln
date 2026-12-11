@@ -4264,10 +4264,12 @@ impl Sema<'_, '_> {
     /// Rule B for argument-dependent lookup (spec/ast.md §18.14.11): it
     /// entered the bases of each class in `classes` (first declarations)
     /// without a completion request, so it reads their base-specifier
-    /// choices and, for a class whose bases its own declaration extent
+    /// choices and, for a class with bases that its own declaration extent
     /// substituted (a member class, a non-template class), that extent's
-    /// bit, as the completion link would. A class being defined is not
-    /// read (its friends and bases are its own extent's).
+    /// bit. A class without bases is not read through its bit: its hidden
+    /// friends are candidates whose own declarations overload resolution
+    /// reads. A class being defined is not read (its friends and bases are
+    /// its own extent's).
     pub(crate) fn note_adl_bases_read(&mut self, classes: &[DeclId]) {
         if classes.is_empty() || !self.records_written_refs() {
             return;
@@ -4276,7 +4278,16 @@ impl Sema<'_, '_> {
         let being_defined = |s: &Self, c: DeclId| {
             s.defining.iter().chain(&s.suspended_defining).any(|&x| s.ast.first(x) == c)
         };
-        if classes.iter().any(|&c| self.templ.extent_miss.contains(&c) && !being_defined(self, c)) {
+        let substituted_bases = |s: &Self, c: DeclId| {
+            s.ast
+                .definition_unaudited(c)
+                .is_some_and(|d| s.ast.decls.bases(d, &s.ast.lists).next().is_some())
+        };
+        if classes.iter().any(|&c| {
+            self.templ.extent_miss.contains(&c)
+                && substituted_bases(self, c)
+                && !being_defined(self, c)
+        }) {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
