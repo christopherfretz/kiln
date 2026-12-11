@@ -2913,7 +2913,12 @@ void run_unkeyable() { check_unkeyable_base<N::X>(); }
                                 let target =
                                     refs.subst_delegation_key(*edge).expect("constraint key");
                                 assert!(refs.is_delegation_linked(ast, *edge));
-                                assert_eq!(key.unaccounted(), Some(0));
+                                // Rule B (spec/ast.md §18.14.11): the call
+                                // `ub(u)` completes `LocalBase` and its
+                                // argument-dependent lookup enters the
+                                // unkeyable base choice, so the key charges
+                                // itself as well as through the delegation.
+                                assert_eq!(key.unaccounted(), Some(1));
                                 assert_eq!(refs.subst_key(target).outcome, outcome);
                                 assert_eq!(refs.subst_key(target).unaccounted(), Some(1));
                                 let bindings = refs
