@@ -37985,7 +37985,7 @@ static_assert(__is_same(guc5, Meta) && gzc5 == 2);
             }
             // A failed lookup into the base set reads the choice too; a
             // found one delegates its row to the base-clause key (WP-4986).
-            let gz5 = if m { 0 } else { 1 };
+            let gz5 = u8::from(!m);
             for (spec, u) in [("GZ5<long>", gz5), ("GZC5<long>", 0)] {
                 let row = format!("<{spec}, void> rows=1 unaccounted={u}");
                 assert!(
