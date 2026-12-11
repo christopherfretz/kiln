@@ -1,16 +1,16 @@
-files=451
+files=452
 spec-misses=18
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 2
-withheld-run=561
+withheld-run=562
 inert-key-commits=16
 dependent-no-account-commits=0
 failed-run-no-remark=2
-place-incomplete:  unrecorded-selection 298
+place-incomplete:  unrecorded-selection 299
 written-rows-under-declared-performer=38
-extent-charges: a=201 b=118 c=158 d=231 e=32 f=0 g=771 h=64
-kind=alias keys=526 complete=310 no-account=0 rows=337 unkeyed=8 failed=33 rejected=0 diverged=1
+extent-charges: a=201 b=118 c=178 d=232 e=34 f=0 g=781 h=64
+kind=alias keys=550 complete=322 no-account=0 rows=358 unkeyed=8 failed=33 rejected=0 diverged=1
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 215  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 227  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=286 complete=95 no-account=0 rows=250 unkeyed=0
@@ -38,7 +38,7 @@ kind=nttp-type keys=83 complete=58 no-account=0 rows=100 unkeyed=1 failed=4 reje
   unaccounted by reason: silent 0  miss 24  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=458 complete=359 no-account=0 rows=507 unkeyed=0 failed=120 rejected=0 diverged=0
+kind=partial keys=459 complete=360 no-account=0 rows=507 unkeyed=0 failed=120 rejected=0 diverged=0
   unaccounted by role:   expr 16  member 1  nns 3  operator 1  template 2  type 13
   unaccounted by reason: silent 35  miss 98  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
@@ -78,6 +78,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=12 no-account=0 tus=6 template=C
   kind=alias unaccounted=10 no-account=0 tus=2 template=Empty
   kind=alias unaccounted=8 no-account=0 tus=3 template=Ctor
+  kind=alias unaccounted=8 no-account=0 tus=1 template=FX
   kind=alias unaccounted=8 no-account=0 tus=2 template=MemT
   kind=default unaccounted=8 no-account=0 tus=4 template=D
   kind=alias unaccounted=6 no-account=0 tus=1 template=NtCtor0
@@ -139,6 +140,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=2 no-account=0 tus=2 template=EV
   kind=alias unaccounted=2 no-account=0 tus=2 template=Empty2
   kind=alias unaccounted=2 no-account=0 tus=2 template=EqTriv
+  kind=alias unaccounted=2 no-account=0 tus=2 template=FT
   kind=alias unaccounted=2 no-account=0 tus=2 template=InT
   kind=alias unaccounted=2 no-account=0 tus=1 template=N
   kind=alias unaccounted=2 no-account=0 tus=2 template=NtConv
@@ -384,7 +386,9 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=Complete
   kind=alias unaccounted=1 no-account=0 tus=1 template=Ctor0b
   kind=alias unaccounted=1 no-account=0 tus=1 template=EmptyIn
-  kind=alias unaccounted=1 no-account=0 tus=1 template=FT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=FF
+  kind=alias unaccounted=1 no-account=0 tus=1 template=FW
+  kind=alias unaccounted=1 no-account=0 tus=1 template=FY
   kind=alias unaccounted=1 no-account=0 tus=1 template=Inv
   kind=alias unaccounted=1 no-account=0 tus=1 template=MA::mty
   kind=alias unaccounted=1 no-account=0 tus=1 template=MD::mdty
