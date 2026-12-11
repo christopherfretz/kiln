@@ -19,3 +19,5 @@ kiln_snap.workspace = true
 workspace = true
 
 [dev-dependencies]
+# The WP-5059 bounded-work test in tests/written_refs.rs reads the work counter.
+kiln_sema = { workspace = true, features = ["inst-work-counter"] }

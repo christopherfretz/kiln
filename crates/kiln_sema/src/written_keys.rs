@@ -908,6 +908,38 @@ const TRAIT_INIT_REEVAL_CAP: u32 = 16;
 /// graph may hold. Past it the outermost one is exhausted.
 const TRAIT_INIT_BUDGET: usize = 64;
 
+// Per-thread count of trait-form initializer evaluations (WP-5059 r4):
+// every trait a re-evaluation runs, outermost or nested; a read reused from
+// the memo or cut by an exhaustion runs none. A measurement aid for the
+// bounded-work test, like the instantiation work counter: it exists in this
+// crate's unit tests and under the `inst-work-counter` feature, which
+// `kiln_parse` enables from its dev-dependencies; production builds compile
+// `bump_trait_init_work` to nothing.
+#[cfg(any(test, feature = "inst-work-counter"))]
+thread_local! {
+    static TRAIT_INIT_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Resets the current thread's trait-form initializer evaluation counter.
+#[cfg(any(test, feature = "inst-work-counter"))]
+#[doc(hidden)]
+pub fn reset_trait_init_work() {
+    TRAIT_INIT_WORK.with(|c| c.set(0));
+}
+
+/// Returns the current thread's trait-form initializer evaluation counter.
+#[cfg(any(test, feature = "inst-work-counter"))]
+#[doc(hidden)]
+pub fn trait_init_work() -> u64 {
+    TRAIT_INIT_WORK.with(std::cell::Cell::get)
+}
+
+#[inline]
+fn bump_trait_init_work() {
+    #[cfg(any(test, feature = "inst-work-counter"))]
+    TRAIT_INIT_WORK.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
 /// The kind of holder a trait-form initializer read charges (WP-5059 r3):
 /// what a read decides differently by holder kind (a delegation needs a key
 /// or an attempt; an alias key takes partial-match delegations; an attempt
@@ -5932,6 +5964,7 @@ impl Sema<'_, '_> {
             ctx: self.key_scopes.trait_init_ctx,
         });
         let mut attempts = AttemptBuf::new();
+        bump_trait_init_work();
         let (res, failure) = self.quiet_trait(|s| {
             s.eval_type_trait_reads_keeping(
                 init.trait_kind,

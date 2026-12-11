@@ -13708,9 +13708,11 @@ struct R {{
 /// `Bot` holds the missed `H<long>`: every holder that reads it is charged,
 /// and the holder-free memo of charged reads and the work budget keep the
 /// many holders of the reader's deduction from evaluating the graph again
-/// each. All finish well inside a time bound. The accounts are the same
-/// through a PCH, a module (image and replay) and when the middle of the
-/// chain was evaluated first.
+/// each. The accounts are the same through a PCH, a module (image and
+/// replay) and when the middle of the chain was evaluated first. The bound
+/// on the work is pinned by counting trait-form evaluations, in
+/// `wp5059_trait_initializer_work_is_bounded` (kiln_parse's
+/// tests/written_refs.rs); the time limit here only stops a hang.
 #[test]
 fn wp5059_trait_initializer_chain_is_bounded() {
     let dir = scratch("wp5059-trait-init-chain");
@@ -13725,7 +13727,7 @@ using s = Conv<Sel<int>, Meta>;
 static_assert(s::value);
 ";
     // Runs kiln++ under written-reference verification, failing when it
-    // does not finish within the bound.
+    // hangs.
     let run = |args: &[&str]| {
         let out_path = dir.join("out.txt");
         let mut child = Command::new(kilnpp())
