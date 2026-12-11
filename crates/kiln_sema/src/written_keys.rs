@@ -1035,6 +1035,13 @@ pub(crate) struct KeyScopes {
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
     pub(crate) image_builds: u32,
+    /// `alias_cache` entries inserted while `image_builds != 0` with
+    /// `-fkiln-written-ref-keys` on, paired with their `Alias` delegation
+    /// identity. Once the outermost image finishes importing its carried keys,
+    /// entries whose key was neither carried nor trivial are evicted so a
+    /// later use in the importer runs once in `Record` mode to create it
+    /// (WP-5006).
+    pub(crate) image_alias_cache: Vec<((DeclId, ArgListId), SubstDelegation)>,
     /// Active on-demand `constexpr` function body instantiations triggered by
     /// constant evaluation (`oven_bridge.rs`, WP-4996).
     pub(crate) constexpr_eval_instantiations: u32,
@@ -10783,20 +10790,28 @@ impl Sema<'_, '_> {
                 reach_short: &account.reach_short,
             },
         );
-        if let Some(key_id) = id
-            && self.key_scopes.failed_attempts.is_some()
-            && !s.shadow_failed
-            && !s.dependent_args
-            && s.kind != SubstKind::Satisfaction
-        {
-            let concrete = self
-                .ast
-                .written_refs
-                .subst_rows(key_id)
-                .iter()
-                .filter(|r| r.flags & SUBST_DEPENDENT == 0 && is_qualifying_subst_row(r))
-                .count() as u32;
-            self.note_attempt_committed_rows(concrete.saturating_add(s.concrete_dedup_hits));
+        if let Some(key_id) = id {
+            if account.unaccounted != SUBST_NO_ACCOUNT {
+                for &d in &s.delegations {
+                    if !self.ast.written_refs.is_delegation_linked(&self.ast, d) {
+                        self.ast.written_refs.note_subst_unlinked_delegation(key_id, d);
+                    }
+                }
+            }
+            if self.key_scopes.failed_attempts.is_some()
+                && !s.shadow_failed
+                && !s.dependent_args
+                && s.kind != SubstKind::Satisfaction
+            {
+                let concrete = self
+                    .ast
+                    .written_refs
+                    .subst_rows(key_id)
+                    .iter()
+                    .filter(|r| r.flags & SUBST_DEPENDENT == 0 && is_qualifying_subst_row(r))
+                    .count() as u32;
+                self.note_attempt_committed_rows(concrete.saturating_add(s.concrete_dedup_hits));
+            }
         }
         id
     }
@@ -18533,6 +18548,109 @@ mod tests {
                 }
             }
             assert!(s.ast.written_refs.misheaded_attempt_links().is_empty());
+        });
+    }
+
+    /// WP-4998: a key scope committed through Sema (`commit_recorded_key`) with
+    /// an unlinked delegation registers an unlinked-delegation waiter so that
+    /// committing the target key later in the same TU reverses the `+1`
+    /// unaccounted charge and keeps `report_written_ref_faults` clean.
+    #[test]
+    fn sema_commit_registers_unlinked_delegation_waiter() {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        with_diagnostics(|s, sink| {
+            let f = s.diags.sm().add_virtual("waiter.cpp", "a b".to_owned()).unwrap();
+            let lo = |off| s.diags.sm().loc(f, off);
+            let t = s.ast.tu;
+            let push_dep = |s: &mut Sema<'_, '_>, off: u32| {
+                s.ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(lo(off), lo(off + 1)),
+                        entity: None,
+                        found: None,
+                        enclosing: Some(t),
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Type,
+                        flags: REF_DEPENDENT,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on")
+            };
+            let e0 = push_dep(s, 0);
+            let e1 = push_dep(s, 2);
+            let args =
+                s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(kiln_ast::QualType::INT)]);
+            // Caller (`DefaultArg`) owns `e0`; target (`Alias`) owns `e1`
+            // (non-trivial because `e1` is `REF_DEPENDENT`).
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[
+                    RegionSpan { lo: 0, hi: 1, part: RegionPart::DefaultArg, index: 0 },
+                    RegionSpan { lo: 1, hi: 2, part: RegionPart::AliasType, index: 0 },
+                ],
+            );
+
+            // Commit the caller while its `Alias` delegation target has not
+            // been committed yet.
+            let caller_scope =
+                s.key_scope_open(SubstKind::DefaultArg, t, args, t.raw(), None).unwrap();
+            let caller_ref = sref(s, caller_scope.0);
+            s.key_scope_note_reach(caller_ref, e0);
+            let _ = s.key_scope_push(
+                caller_ref,
+                SubstRef {
+                    entry: e0,
+                    entity: Some(t),
+                    found: None,
+                    adl: None,
+                    routes: None,
+                    udir: None,
+                    naming_class: None,
+                    flags: 0,
+                    how: RefLookup::Unqualified,
+                },
+            );
+            s.key_scope_delegate_to(caller_scope, SubstKind::Alias, t, args, 0);
+            let caller_key = s.key_scope_close(caller_scope, true).unwrap();
+            assert_eq!(s.ast.written_refs.subst_key(caller_key).unaccounted(), Some(1));
+            s.report_written_ref_faults();
+            let before = sink.take();
+            assert!(
+                before.is_empty(),
+                "expected clean verification before target commit: {before:?}"
+            );
+
+            // Now commit the delegated `Alias` target through Sema with a
+            // numeric account: the caller's `+1` charge must reverse to `0`.
+            let target_scope = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
+            let target_ref = sref(s, target_scope.0);
+            s.key_scope_note_reach(target_ref, e1);
+            let _ = s.key_scope_push(
+                target_ref,
+                SubstRef {
+                    entry: e1,
+                    entity: Some(t),
+                    found: None,
+                    adl: None,
+                    routes: None,
+                    udir: None,
+                    naming_class: None,
+                    flags: 0,
+                    how: RefLookup::Unqualified,
+                },
+            );
+            let target_key = s.key_scope_close(target_scope, true).unwrap();
+            assert_eq!(s.ast.written_refs.subst_key(target_key).unaccounted(), Some(0));
+            assert_eq!(s.ast.written_refs.subst_key(caller_key).unaccounted(), Some(0));
+            s.report_written_ref_faults();
+            let after = sink.take();
+            assert!(
+                after.is_empty(),
+                "expected clean verification after target commit reverses caller waiter: {after:?}"
+            );
         });
     }
 

@@ -12544,9 +12544,12 @@ a cache. (A buffer holds one key's rows in recording order.) The order
 drops the key's region or the region of its template, or an entry in
 its rows, failure point, not-reached list or reach-short list. The remaining
 keys keep their order and are found again by identity. Their rows,
-root spans and slots, and account data are compacted. Expanded nodes
-of dropped entries also go. An edge to a removed attempt stays in
-its caller and charges one if it was previously accounted (§18.14.12).
+root spans and slots, and account data are compacted. Expanded nodes of dropped entries also go. An edge to any removed target
+key stays in its caller, charges one if that target previously had a numeric
+account (regardless of outcome, not only `Failed` or `Rejected` attempts),
+and registers an unlinked-delegation waiter so a subsequent commit of that
+target identity with a numeric account reverses the charge (§18.14.11,
+§18.14.12; WP-4998).
 No key is committed inside a tentative parse that is then rolled back
 past its template (debug-asserted).
 
@@ -12587,10 +12590,21 @@ argument lists are written as a declaration's written arguments are
 its operand's expression), and its nodes are those the image reaches.
 An importer that records keys maps each key and commits it (an identity
 it already has is kept as it is); one it cannot map is counted with the
-left-out ones. The matches the importer re-runs while it builds the
+left-out ones. Since WP-5006, key serialization emits carryable implicit
+specializations and specialization members on demand (`spec_rec` /
+`member_rec`) and runs before per-specialization rows are collected, so
+alias and NTTP-type keys whose rows name specialization members not
+otherwise referenced by declarations in the module (for instance, a
+member typedef substituted inside an alias used as an NTTP type) are
+carried whole together with their per-specialization rows rather than
+left out. The matches the importer re-runs while it builds the
 image's declarations are the unit's own: a scope opened meanwhile
 commits nothing, so the image's key, with its rows and root, is the one
-kept. Off, the section is skipped undecoded.
+kept. Any `alias_cache` entry populated while building a declaration
+image whose `Alias` key was neither carried nor trivial (e.g. a keys-off
+BMI or a genuinely uncarryable key) is evicted once the image finishes
+importing so a later use in the importer runs once in recording mode and
+commits its `Alias` key (WP-5006). Off, the section is skipped undecoded.
 
 **Key gaps.** `WrittenRefs::unrecorded()` (§18.10.3) gains three variants,
 listed only when the consumer records keys:
@@ -13661,6 +13675,18 @@ Over-reporting is acceptable; under-reporting is a defect.
     `concept = true`). A `Constraint` region containing a would-be-dependent
     entry cannot establish triviality. An unlinked delegation counts as
     unaccounted.
+    Because a delegation target can be committed after its caller (for example
+    when a target was left out of a module declaration image, dropped by
+    rollback, or deferred until later in the TU or a PCH consumer), a
+    committed key's stored `unaccounted()` can decrease in place when
+    `commit_subst_with_account` commits a target identity with a numeric
+    account: each waiting caller key's `unaccounted` decrements by 1 per
+    waiting edge (clamped below at `1` when `subst_diverged` is set, and
+    unchanged if the target commits with `SUBST_NO_ACCOUNT`). The transient
+    `unlinked_waiters` index is populated on live commits (`commit_recorded_key`),
+    BMI delegation reconciliation, and rollback truncation, and is rebuilt on
+    PCH snapshot restore (`Ast::get_written_refs`) without changing the
+    snapshot wire schema (WP-4998).
     A consumer certifying completeness must follow the delegation records
     recursively, requiring `unaccounted() == Some(0)` on every reached key.
     It can accept a missing target key only when
@@ -14163,8 +14189,11 @@ point on exactly the failed keys, its dependent entry and child bounds,
 the after-failure suffix, and the deduction step and parameter index.
 A native image that cannot carry a failure point leaves its whole key
 out and counts it. A carried caller retains its edge to an omitted
-attempt. If a previously accounted target is lost during image import
-or rollback, the caller charges one for that edge. An image that carries
+target. If a previously accounted target of any outcome is lost during
+image import or rollback, the caller charges one for that edge and
+registers an unlinked-delegation waiter; if the lost target is later
+committed with a numeric account, the caller reverses that `+1` charge
+(§18.14.11, WP-4998). An image that carries
 a diagnostic failure reason validates the ordered diagnostic table
 before interpreting its identifier.
 
