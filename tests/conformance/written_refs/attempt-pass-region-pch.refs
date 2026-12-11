@@ -34,14 +34,14 @@ attempt_pass_region_pch.h:13:18-13:20  expr  'fr' -> fr<r1::K>@attempt_pass_regi
 18:14-18:16  nns  'r1' -> r1@attempt_pass_region_pch.h:10:11 in=xr2@18:5 routes=ord(::->r1@17:11)
 18:18-18:19  type  'K' -> r1::K@attempt_pass_region_pch.h:10:23 q=18:14 in=xr2@18:5 routes=qual(r1@attempt_pass_region_pch.h:10:11->r1::K@attempt_pass_region_pch.h:10:23)
 18:11-18:13  expr  'fr' -> fr<r1::K>@attempt_pass_region_pch.h:12:24 found=fr@attempt_pass_region_pch.h:12:24 in=xr2@18:5 adl-ns= routes=ord(::->fr@attempt_pass_region_pch.h:12:24)
-keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=attempt_pass_region_pch.h:3:39
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:5:13
 keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:5:19
-keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 fail=sema_ovl_ambiguous_call at=attempt_pass_region_pch.h:11:36
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 place=written:expr@18:11
-keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=attempt_pass_region_pch.h:7:48
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:9:13
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:9:19

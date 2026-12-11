@@ -36,10 +36,10 @@
 50:18-50:20  nns  's4' -> s4@18:11 in=static_assert@50:1 routes=ord(::->s4@46:11)
 50:22-50:23  type  'K' -> s4::K@18:23 q=50:18 in=static_assert@50:1 routes=qual(s4@18:11->s4::K@18:23)
 50:15-50:17  expr  'r4' -> r4<s4::K, decltype(toJSON(*(const s4::K *)nullptr, 0))>@19:85 found=r4@19:85 in=static_assert@50:1 adl-ns= routes=ord(::->r4@19:85)
-keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 fail=sema_ovl_ambiguous_call at=10:37
 keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 place=written:expr@33:16
-keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 fail=sema_ovl_ambiguous_call at=15:37
 keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 place=written:expr@41:16
 token-less  10:56  builtin-conversion -> (builtin) in=r1@10:85 spec=r1<s1::K, int>@10:85 how=builtin

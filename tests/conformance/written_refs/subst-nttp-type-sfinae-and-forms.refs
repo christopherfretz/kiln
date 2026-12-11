@@ -162,103 +162,131 @@
 143:29-143:30  type  'A' -> n1::A@13:8 q=143:25 in=static_assert@143:1 routes=qual(n1@12:11->n1::A@13:8)
 143:15-143:24  nns  'ClassNttp' -> ClassNttp@140:8 in=static_assert@143:1
 143:37-143:38  expr  'v' -> ClassNttp<n1::A, S{42}>::v@141:26 q=143:15 in=static_assert@143:1
-keys  key=alias:ProbeAlias@55:7<Bad> rows=0 unaccounted=0 failed
+keys  key=alias:ProbeAlias@55:7<Bad> rows=0 unaccounted=0 failed cert=1
 keys  key=alias:ProbeAlias@55:7<Bad> fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=alias:ProbeAlias@55:7<Bad> delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=alias:ProbeAlias@55:7<Bad> place=subst:deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1
-keys  key=alias:ProbeAlias@55:7<n1::A> rows=0 unaccounted=0
+keys  key=alias:ProbeAlias@55:7<n1::A> rows=0 unaccounted=0 cert=1
+keys  key=alias:ProbeAlias@55:7<n1::A> delegation=nttp-type:NT@30:8<n1::A>#1
 keys  key=alias:ProbeAlias@55:7<n1::A> place=written:expr@64:15
+keys  key=alias:ProbeAlias@55:7<n1::A> made=tokenless:55:26  builtin-conversion -> (builtin) in=ProbeAlias@55:7 spec=ProbeAlias@55:7 how=builtin
 keys  key=alias:ProbeAlias@55:7<n1::A> root[0]=NT<n1::A, 0>
-keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 rows=0 unaccounted=0 failed
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 fail=child child=nttp-type:fn_explicit@83:15<Bad>#1
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 delegation=nttp-type:fn_explicit@83:15<Bad>#1
 keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 place=written:expr@91:15
-keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 fail=child child=alias:ProbeAlias@55:7<Bad>
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 delegation=alias:ProbeAlias@55:7<Bad>
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 place=written:expr@65:15
-keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 fail=child child=default:ProbeDefault@69:8<Bad>#1
 keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 delegation=default:ProbeDefault@69:8<Bad>#1
 keys  key=deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 place=written:expr@79:15
-keys  key=default:ProbeDefault@69:8<Bad>#1 rows=0 unaccounted=0 failed
+keys  key=default:ProbeDefault@69:8<Bad>#1 rows=0 unaccounted=0 failed cert=1
 keys  key=default:ProbeDefault@69:8<Bad>#1 fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=default:ProbeDefault@69:8<Bad>#1 delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=default:ProbeDefault@69:8<Bad>#1 place=subst:deduce:via_default(int, ProbeDefault<type-parameter-0-0, NT<type-parameter-0-0, (int)0>> *) -> int template<type-parameter-0-0><Bad>#deduce/e1
-keys  key=default:ProbeDefault@69:8<n1::A>#1 rows=0 unaccounted=0
+keys  key=default:ProbeDefault@69:8<n1::A>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:ProbeDefault@69:8<n1::A>#1 delegation=nttp-type:NT@30:8<n1::A>#1
 keys  key=default:ProbeDefault@69:8<n1::A>#1 place=written:expr@78:15
+keys  key=default:ProbeDefault@69:8<n1::A>#1 made=tokenless:68:34  builtin-conversion -> (builtin) in=ProbeDefault@69:8 spec=ProbeDefault@69:8 how=builtin
 keys  key=default:ProbeDefault@69:8<n1::A>#1 root[0]=NT<n1::A, 0>
-keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 place=written:template@71:32
 keys  key=default:ProbeDefault@69:8<type-parameter-0-0>#1 root[0]=NT<T, 0>
-keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 place=written:nns@143:15
+keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 made=spec:139:29-139:35 expr 'make_s' -> n1::make_s@19:3 spec=ClassNttp@140:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::make_s@19:3)
+keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 made=spec:139:36-139:38 expr 'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=ClassNttp@140:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 made=tokenless:139:36  builtin-conversion -> (builtin) in=ClassNttp@140:8 spec=ClassNttp@140:8 how=builtin
 keys  key=nttp-type:ClassNttp@140:8<n1::A>#1 root[0]=decltype(make_s(mk<A>()))
-keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 place=written:template@118:1
+keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 made=spec:113:34-113:35 expr 'f' -> n1::f@18:6 spec=DepConstrainedAuto@114:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 made=spec:113:36-113:38 expr 'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=DepConstrainedAuto@114:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 made=tokenless:113:36  builtin-conversion -> (builtin) in=DepConstrainedAuto@114:8 spec=DepConstrainedAuto@114:8 how=builtin
 keys  key=nttp-type:DepConstrainedAuto@114:8<n1::A>#1 root[0]=Same<decltype(f(mk<A>()))> auto
-keys  key=nttp-type:NT@30:8<Bad>#1 rows=2 unaccounted=0 failed
+keys  key=nttp-type:NT@30:8<Bad>#1 rows=2 unaccounted=0 failed cert=1
 keys  key=nttp-type:NT@30:8<Bad>#1 fail=sema_undeclared_var_use at=29:29
 keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:alias:ProbeAlias@55:7<Bad>
 keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:default:ProbeDefault@69:8<Bad>#1
 keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:nttp-type:NestedNT@95:8<Bad>#1
 keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:partial:ProbePartial@41:8<Bad, void>
 keys  key=nttp-type:NT@30:8<Bad>#1 place=subst:sat:ProbeSat@49:9<Bad>
-keys  key=nttp-type:NT@30:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:NT@30:8<Bad>#1 made=spec:29:31-29:33 expr 'mk' -> mk<Bad>@10:22 found=mk@10:22 spec=NT@30:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:NT@30:8<n1::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:alias:ProbeAlias@55:7<n1::A>
 keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:default:ProbeDefault@69:8<n1::A>#1
 keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:nttp-type:NestedNT@95:8<n1::A>#1
 keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:partial:ProbePartial@41:8<n1::A, void>
 keys  key=nttp-type:NT@30:8<n1::A>#1 place=subst:sat:ProbeSat@49:9<n1::A>
+keys  key=nttp-type:NT@30:8<n1::A>#1 made=spec:29:29-29:30 expr 'f' -> n1::f@18:6 spec=NT@30:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+keys  key=nttp-type:NT@30:8<n1::A>#1 made=spec:29:31-29:33 expr 'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=NT@30:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:NT@30:8<n1::A>#1 made=tokenless:29:31  builtin-conversion -> (builtin) in=NT@30:8 spec=NT@30:8 how=builtin
 keys  key=nttp-type:NT@30:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
-keys  key=nttp-type:NestedNT@95:8<Bad>#1 rows=0 unaccounted=0 failed
+keys  key=nttp-type:NestedNT@95:8<Bad>#1 rows=0 unaccounted=0 failed cert=1
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 not-reached=after-failure at=94:39
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=nttp-type:NestedNT@95:8<Bad>#1 place=subst:sat:ProbeNested@99:9<Bad>
-keys  key=nttp-type:NestedNT@95:8<n1::A>#1 rows=1 unaccounted=0
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 rows=1 unaccounted=0 cert=1
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 delegation=nttp-type:NT@30:8<n1::A>#1
 keys  key=nttp-type:NestedNT@95:8<n1::A>#1 place=subst:sat:ProbeNested@99:9<n1::A>
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 made=spec:94:39-94:43 type 'type' -> NT<n1::A, '\x00'>::type@31:11 spec=NestedNT@95:8
+keys  key=nttp-type:NestedNT@95:8<n1::A>#1 made=tokenless:94:35  builtin-conversion -> (builtin) in=NestedNT@95:8 spec=NestedNT@95:8 how=builtin
 keys  key=nttp-type:NestedNT@95:8<n1::A>#1 root[0]=typename NT<A, 0>::type
-keys  key=nttp-type:Pack@122:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:Pack@122:8<n1::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:Pack@122:8<n1::A>#1 place=written:nns@126:15
 keys  key=nttp-type:Pack@122:8<n1::A>#1 place=written:nns@127:15
+keys  key=nttp-type:Pack@122:8<n1::A>#1 made=spec:121:29-121:30 expr 'f' -> n1::f@18:6 spec=Pack@122:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+keys  key=nttp-type:Pack@122:8<n1::A>#1 made=spec:121:31-121:33 expr 'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=Pack@122:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:Pack@122:8<n1::A>#1 made=tokenless:121:31  builtin-conversion -> (builtin) in=Pack@122:8 spec=Pack@122:8 how=builtin
 keys  key=nttp-type:Pack@122:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
-keys  key=nttp-type:fn_explicit@83:15<Bad>#1 rows=2 unaccounted=0 failed
+keys  key=nttp-type:fn_explicit@83:15<Bad>#1 rows=2 unaccounted=0 failed cert=1
 keys  key=nttp-type:fn_explicit@83:15<Bad>#1 fail=sema_undeclared_var_use at=82:29
 keys  key=nttp-type:fn_explicit@83:15<Bad>#1 place=subst:deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2
-keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 place=written:expr@90:15
 keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 root[0]=decltype(f(mk<A>()))
-keys  key=partial:ProbePartial@41:8<Bad, void> rows=0 unaccounted=0 failed
+keys  key=partial:ProbePartial@41:8<Bad, void> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:ProbePartial@41:8<Bad, void> fail=child child=nttp-type:NT@30:8<Bad>#1
 keys  key=partial:ProbePartial@41:8<Bad, void> delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=partial:ProbePartial@41:8<Bad, void> place=written:nns@45:15
 keys  key=partial:ProbePartial@41:8<Bad, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ProbePartial@41:8<Bad, void> root[0]=Bad
 keys  key=partial:ProbePartial@41:8<Bad, void> root[1]=failed
-keys  key=partial:ProbePartial@41:8<n1::A, void> rows=0 unaccounted=0
+keys  key=partial:ProbePartial@41:8<n1::A, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:ProbePartial@41:8<n1::A, void> delegation=nttp-type:NT@30:8<n1::A>#1
 keys  key=partial:ProbePartial@41:8<n1::A, void> place=written:nns@44:15
 keys  key=partial:ProbePartial@41:8<n1::A, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[0]=n1::A
 keys  key=partial:ProbePartial@41:8<n1::A, void> root[1]=decltype((void)sizeof(NT<A, 0>))
-keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> rows=2 unaccounted=0
+keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> rows=2 unaccounted=0 cert=1
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> place=written:template@118:1
+keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> made=spec:113:34-113:35 expr 'f' -> n1::f@18:6 spec=DepConstrainedAuto@114:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@18:6)
+keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> made=spec:113:36-113:38 expr 'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=DepConstrainedAuto@114:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> made=tokenless:113:36  builtin-conversion -> (builtin) in=DepConstrainedAuto@114:8 spec=DepConstrainedAuto@114:8 how=builtin
 keys  key=sat:DepConstrainedAuto@114:8<n1::A, 'a'> root[0]=Same<decltype('a'), decltype(f(mk<n1::A>()))>
-keys  key=sat:ProbeNested@99:9<Bad> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:ProbeNested@99:9<Bad> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:ProbeNested@99:9<Bad> delegation=nttp-type:NestedNT@95:8<Bad>#1
 keys  key=sat:ProbeNested@99:9<Bad> place=written:concept@101:16
 keys  key=sat:ProbeNested@99:9<Bad> root[0]=requires { }
-keys  key=sat:ProbeNested@99:9<n1::A> rows=0 unaccounted=0
+keys  key=sat:ProbeNested@99:9<n1::A> rows=0 unaccounted=0 cert=1
+keys  key=sat:ProbeNested@99:9<n1::A> delegation=nttp-type:NestedNT@95:8<n1::A>#1
 keys  key=sat:ProbeNested@99:9<n1::A> place=written:concept@100:15
+keys  key=sat:ProbeNested@99:9<n1::A> made=tokenless:99:55  builtin-conversion -> (builtin) in=ProbeNested@99:9 spec=ProbeNested@99:9 how=builtin
 keys  key=sat:ProbeNested@99:9<n1::A> root[0]=requires { }
-keys  key=sat:ProbeSat@49:9<Bad> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:ProbeSat@49:9<Bad> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:ProbeSat@49:9<Bad> delegation=nttp-type:NT@30:8<Bad>#1
 keys  key=sat:ProbeSat@49:9<Bad> place=written:concept@51:16
 keys  key=sat:ProbeSat@49:9<Bad> root[0]=requires { }
-keys  key=sat:ProbeSat@49:9<n1::A> rows=0 unaccounted=0
+keys  key=sat:ProbeSat@49:9<n1::A> rows=0 unaccounted=0 cert=1
+keys  key=sat:ProbeSat@49:9<n1::A> delegation=nttp-type:NT@30:8<n1::A>#1
 keys  key=sat:ProbeSat@49:9<n1::A> place=written:concept@50:15
+keys  key=sat:ProbeSat@49:9<n1::A> made=tokenless:49:46  builtin-conversion -> (builtin) in=ProbeSat@49:9 spec=ProbeSat@49:9 how=builtin
 keys  key=sat:ProbeSat@49:9<n1::A> root[0]=requires { }
-keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> rows=0 unaccounted=0
+keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> rows=0 unaccounted=0 cert=1
 keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> place=written:template@117:1
 keys  key=sat:SimpleConstrainedAuto@112:8<n1::A, 0> root[0]=Integral<decltype(0)>
 token-less  29:31  builtin-conversion -> (builtin) in=NT@30:8 spec=NT@30:8 how=builtin

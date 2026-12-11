@@ -17,8 +17,8 @@
 // charged) still passes the charge up: a partial match selected by an alias
 // cold, already selected (warm) and read inside an expression. Section 6:
 // the attempts of a successful deduction, placed at the call's row in an
-// alias; a memoized deduction is a known gap (WP-5107). Section 7: further
-// known gaps (WP-5107): a deduction nested in another, a class template
+// alias; a memoized deduction. Section 7: charges one level down (rule K,
+// spec/ast.md §18.14.11): a deduction nested in another, a class template
 // specialization's member, a second alias making a memoized call.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -143,7 +143,7 @@ static_assert(AZ2<int>::value + AZ2C<int>::value > 0);
 // which delegates to the charged ones. `fs` is the SFINAE form (with the
 // `int` value its deduction fails). `AH` calls `fh` after it was deduced for
 // the same arguments: the memoized deduction does not place its attempts
-// again, a known gap (WP-5107).
+// again; rule K charges the alias through the deduction's own reads.
 template <class T, class = void> struct PF { static constexpr int value = 2; };
 template <class T> struct PF<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T, class = void> struct PFC { static constexpr int value = 2; };
@@ -174,16 +174,15 @@ template <class T> using AH = IC<int, decltype(fh(T()))::value + 0>;
 static_assert(AF<int>::value + AFC<int>::value + AG<int>::value + AGC<int>::value > 0);
 static_assert(AH<int>::value > 0);
 
-// 7. Known gaps (WP-5107): a charge one level down that no delegation
-// reaches. `AJ` and `AK` call a function whose successful deduction calls
-// `fj` (in its return type) or `fk` (in a default template argument): the
-// nested deduction commits no key and places its attempts at a row of the
-// outer one, which commits no key either. `CN`, `DO` and `HP` make that
-// call in a concept, a default argument and a partial specialization's
-// pattern. `AL` and `AL2` read a class template specialization's member,
-// whose declaration's attempts are placed in the specialization (an entity
-// home); with the `int` value `AL` is charged. `AM2` makes the call `AM`
-// made, whose deduction is memoized.
+// 7. A charge one level down that no delegation reaches, held by rule K.
+// `AJ` and `AK` call a function whose successful deduction calls `fj` (in
+// its return type) or `fk` (in a default template argument): the nested
+// deduction commits no key and places its attempts at a row of the outer
+// one, which commits no key either. `CN`, `DO` and `HP` make that call in
+// a concept, a default argument and a partial specialization's pattern.
+// `AL` and `AL2` read a class template specialization's member, whose
+// declaration's attempts are placed in the specialization (an entity
+// home). `AM2` makes the call `AM` made, whose deduction is memoized.
 template <class T, class = void> struct PJ { static constexpr int value = 2; };
 template <class T> struct PJ<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
 template <class T> IC<int, PJ<T>::value> fj(T);

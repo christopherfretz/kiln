@@ -32,14 +32,14 @@ attempt_pass_region_mod.cppm:15:31-15:33  expr  'fr' -> fr<rm::J>@attempt_pass_r
 19:13-19:15  nns  'rm' -> rm@attempt_pass_region_mod.cppm:2:18 in=xr@19:5 routes=ord(::->rm@16:11)
 19:17-19:18  type  'J' -> rm::J@attempt_pass_region_mod.cppm:4:8 q=19:13 in=xr@19:5 routes=qual(rm@attempt_pass_region_mod.cppm:2:18->rm::J@attempt_pass_region_mod.cppm:4:8)
 19:10-19:12  expr  'fr' -> fr<rm::J>@attempt_pass_region_mod.cppm:12:31 found=fr@attempt_pass_region_mod.cppm:12:31 in=xr@19:5 adl-ns= routes=ord(::->fr@attempt_pass_region_mod.cppm:12:31)
-keys  key=deduce:fp(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:fp(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fp(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::K>#deduce/e1 fail=sema_ovl_no_viable_function_in_call at=attempt_pass_region_mod.cppm:7:43
 keys  key=deduce:fp(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::K>#deduce/e1 place=tokenless:decl-init@attempt_pass_region_mod.cppm:13:21
 keys  key=deduce:fp(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::K>#deduce/e1 place=written:expr@attempt_pass_region_mod.cppm:13:40
-keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::J>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::J>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::J>#deduce/e1 fail=sema_ovl_ambiguous_call at=attempt_pass_region_mod.cppm:11:43
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><rm::J>#deduce/e1 place=written:expr@19:10
-keys  key=deduce:ft(int) -> decltype(h(type-parameter-0-0())) template<type-parameter-0-0><rm::K>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:ft(int) -> decltype(h(type-parameter-0-0())) template<type-parameter-0-0><rm::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:ft(int) -> decltype(h(type-parameter-0-0())) template<type-parameter-0-0><rm::K>#deduce/e1 fail=sema_undeclared_var_use at=attempt_pass_region_mod.cppm:9:52
 keys  key=deduce:ft(int) -> decltype(h(type-parameter-0-0())) template<type-parameter-0-0><rm::K>#deduce/e1 place=tokenless:decl-init@attempt_pass_region_mod.cppm:14:21
 keys  key=deduce:ft(int) -> decltype(h(type-parameter-0-0())) template<type-parameter-0-0><rm::K>#deduce/e1 place=written:expr@attempt_pass_region_mod.cppm:14:40

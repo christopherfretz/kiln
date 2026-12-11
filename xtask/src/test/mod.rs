@@ -903,6 +903,14 @@ fn keys_sweep_ratchet(
             parts.join("  ")
         );
     }
+    let np = rep.nested_place;
+    let or = rep.operand_rows;
+    let _ = writeln!(
+        text,
+        "written-ref-keys-sweep census: nested-place construct={} reason={} cycle={} dead={}  \
+         operand-rows made={} unkeyed={} unattributed={}",
+        np[0], np[1], np[2], np[3], or[0], or[1], or[2]
+    );
     // A non-attempt key kind (`Alias`, `DefaultArg`, `Satisfaction`,
     // `NttpType`) left `unplaced` is a defect in every run (WP-4981).
     for (kind_reason, n) in &rep.subst_place_incomplete {
@@ -924,6 +932,10 @@ fn keys_sweep_ratchet(
                 "written-ref-keys-sweep: observed {unplaced} `unplaced` key(s) (must be 0)"
             ));
         }
+        // A nested key with a cyclic or dead `Subst` chain, or a
+        // template-keyed row with neither a maker nor a mark (WP-5087);
+        // under conformance the suite checks below report these.
+        errs.extend(crate::written_refs::unattributed_nested_errs("written-ref-keys-sweep", rep));
         return errs;
     }
     // Only conformance tests have per-test ceilings.

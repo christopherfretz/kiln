@@ -27,9 +27,9 @@
 39:19-39:22  type  'C17' -> C17@37:8 in=k17@39:7
 39:13-39:18  template  'Empty' -> Empty@15:26 in=k17@39:7
 41:51-41:52  type  'T' -> T@41:17 in=W::W<T>@41:31
-42:66-42:67  type  'T' -> T@42:17 in=UnkA::tag@42:40
-42:64-42:65  template  'W' -> W@41:27 in=UnkA::tag@42:40
-42:46-42:48  template  'IC' -> IC@14:32 in=UnkA::tag@42:40
+42:54-42:55  type  'T' -> T@42:17 in=UnkA::tag@42:61
+42:52-42:53  template  'W' -> W@41:27 in=UnkA::tag@42:61
+42:34-42:36  template  'IC' -> IC@14:32 in=UnkA::tag@42:61
 43:62-43:63  type  'T' -> T@43:17 in=Ctor0@43:26
 43:34-43:36  template  'IC' -> IC@14:32 in=Ctor0@43:26
 44:56-44:57  type  'T' -> T@44:17 in=Sz@44:26
@@ -123,143 +123,152 @@
 101:13-101:18  template  'Empty' -> Empty@15:26 in=c12@101:7
 102:19-102:22  type  'C10' -> C10@30:8 in=c13@102:7
 102:13-102:18  template  'Empty' -> Empty@15:26 in=c13@102:7
-110:36-110:37  type  'T' -> T@110:17 in=Holder::t@110:38
-114:12-114:14  type  'CT' -> CT@112:27 in=(anonymous)@114:16 how=injected
-115:23-115:24  type  'T' -> T@112:17 in=CT::CT<T>@115:53
-115:46-115:47  type  'U' -> U@115:19 in=CT::CT<T>@115:53
-115:44-115:45  template  'W' -> W@41:27 in=CT::CT<T>@115:53
-115:56-115:58  type  'CT' -> CT@112:27 in=(anonymous)@115:60 how=injected
-116:23-116:25  type  'NM' -> NM@111:8 in=CT::CT<T>@118:3
-117:32-117:33  type  'V' -> V@116:19 in=CT::CT<T>@118:3
-117:25-117:31  template  'Holder' -> Holder@110:27 in=CT::CT<T>@118:3
-118:12-118:14  type  'CT' -> CT@112:27 in=(anonymous)@118:16 how=injected
-120:8-120:10  redecl  'NM' -> NM@111:8 in=NM@120:8
-121:3-121:5  template  'CT' -> CT@112:27 in=NM::c@121:11
-122:6-122:8  type  'NM' -> NM@111:8 in=(anonymous)@122:10 how=injected
-125:25-125:27  type  'NM' -> NM@111:8 in=h1@125:7
-125:18-125:24  template  'Holder' -> Holder@110:27 in=h1@125:7
-125:12-125:17  template  'Empty' -> Empty@15:26 in=h1@125:7
-126:26-126:28  type  'NM' -> NM@111:8 in=h2@126:7
-126:19-126:25  template  'Holder' -> Holder@110:27 in=h2@126:7
-126:12-126:18  template  'Empty2' -> Empty2@16:26 in=h2@126:7
-127:25-127:27  type  'NM' -> NM@111:8 in=h3@127:7
-127:18-127:24  template  'Holder' -> Holder@110:27 in=h3@127:7
-127:12-127:17  template  'Empty' -> Empty@15:26 in=h3@127:7
-128:18-128:20  type  'NM' -> NM@111:8 in=h4@128:7
-128:12-128:17  template  'Empty' -> Empty@15:26 in=h4@128:7
-keys  key=alias:Asg@47:26<G<int>> rows=0 unaccounted=1
+105:66-105:67  type  'T' -> T@105:17 in=UnkT::tag@105:40
+105:64-105:65  template  'W' -> W@41:27 in=UnkT::tag@105:40
+105:46-105:48  template  'IC' -> IC@14:32 in=UnkT::tag@105:40
+106:14-106:18  template  'UnkT' -> UnkT@105:27 in=NT2::u@106:25
+107:19-107:22  type  'NT2' -> NT2@106:8 in=c14@107:7
+107:13-107:18  template  'Empty' -> Empty@15:26 in=c14@107:7
+115:36-115:37  type  'T' -> T@115:17 in=Holder::t@115:38
+119:12-119:14  type  'CT' -> CT@117:27 in=(anonymous)@119:16 how=injected
+120:23-120:24  type  'T' -> T@117:17 in=CT::CT<T>@120:53
+120:46-120:47  type  'U' -> U@120:19 in=CT::CT<T>@120:53
+120:44-120:45  template  'W' -> W@41:27 in=CT::CT<T>@120:53
+120:56-120:58  type  'CT' -> CT@117:27 in=(anonymous)@120:60 how=injected
+121:23-121:25  type  'NM' -> NM@116:8 in=CT::CT<T>@123:3
+122:32-122:33  type  'V' -> V@121:19 in=CT::CT<T>@123:3
+122:25-122:31  template  'Holder' -> Holder@115:27 in=CT::CT<T>@123:3
+123:12-123:14  type  'CT' -> CT@117:27 in=(anonymous)@123:16 how=injected
+125:8-125:10  redecl  'NM' -> NM@116:8 in=NM@125:8
+126:3-126:5  template  'CT' -> CT@117:27 in=NM::c@126:11
+127:6-127:8  type  'NM' -> NM@116:8 in=(anonymous)@127:10 how=injected
+130:25-130:27  type  'NM' -> NM@116:8 in=h1@130:7
+130:18-130:24  template  'Holder' -> Holder@115:27 in=h1@130:7
+130:12-130:17  template  'Empty' -> Empty@15:26 in=h1@130:7
+131:26-131:28  type  'NM' -> NM@116:8 in=h2@131:7
+131:19-131:25  template  'Holder' -> Holder@115:27 in=h2@131:7
+131:12-131:18  template  'Empty2' -> Empty2@16:26 in=h2@131:7
+132:25-132:27  type  'NM' -> NM@116:8 in=h3@132:7
+132:18-132:24  template  'Holder' -> Holder@115:27 in=h3@132:7
+132:12-132:17  template  'Empty' -> Empty@15:26 in=h3@132:7
+133:18-133:20  type  'NM' -> NM@116:8 in=h4@133:7
+133:12-133:17  template  'Empty' -> Empty@15:26 in=h4@133:7
+keys  key=alias:Asg@47:26<G<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Asg@47:26<G<int>> place=written:template@72:12
 keys  key=alias:Asg@47:26<G<int>> root[0]=IC<bool, __is_assignable(G<int> &, const G<int> &)>
 keys  key=alias:Asg@47:26<G<int>> unaccounted-misses=1
-keys  key=alias:Asg@47:26<GC<int>> rows=0 unaccounted=0
+keys  key=alias:Asg@47:26<GC<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Asg@47:26<GC<int>> place=written:template@97:12
 keys  key=alias:Asg@47:26<GC<int>> root[0]=IC<bool, __is_assignable(GC<int> &, const GC<int> &)>
-keys  key=alias:Conv@48:26<G<int>> rows=0 unaccounted=1
+keys  key=alias:Conv@48:26<G<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@48:26<G<int>> place=written:template@73:12
 keys  key=alias:Conv@48:26<G<int>> root[0]=IC<bool, __is_convertible(G<int>, G<int>)>
 keys  key=alias:Conv@48:26<G<int>> unaccounted-misses=1
-keys  key=alias:Conv@48:26<GC<int>> rows=0 unaccounted=0
+keys  key=alias:Conv@48:26<GC<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@48:26<GC<int>> place=written:template@98:12
 keys  key=alias:Conv@48:26<GC<int>> root[0]=IC<bool, __is_convertible(GC<int>, GC<int>)>
-keys  key=alias:Ctor0@43:26<DF<int>> rows=0 unaccounted=1
+keys  key=alias:Ctor0@43:26<DF<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor0@43:26<DF<int>> place=written:template@68:12
 keys  key=alias:Ctor0@43:26<DF<int>> root[0]=IC<bool, __is_constructible(DF<int>)>
 keys  key=alias:Ctor0@43:26<DF<int>> unaccounted-misses=1
-keys  key=alias:Ctor0@43:26<DFC<int>> rows=0 unaccounted=0
+keys  key=alias:Ctor0@43:26<DFC<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor0@43:26<DFC<int>> place=written:template@93:12
 keys  key=alias:Ctor0@43:26<DFC<int>> root[0]=IC<bool, __is_constructible(DFC<int>)>
-keys  key=alias:Empty2@16:26<Holder<NM>> rows=0 unaccounted=1
-keys  key=alias:Empty2@16:26<Holder<NM>> place=written:template@126:12
+keys  key=alias:Empty2@16:26<Holder<NM>> rows=0 unaccounted=1 cert=0
+keys  key=alias:Empty2@16:26<Holder<NM>> place=written:template@131:12
 keys  key=alias:Empty2@16:26<Holder<NM>> root[0]=IC<bool, __is_empty(Holder<NM>)>
 keys  key=alias:Empty2@16:26<Holder<NM>> unaccounted-misses=1
-keys  key=alias:Empty@15:26<C10> rows=0 unaccounted=0
+keys  key=alias:Empty@15:26<C10> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@15:26<C10> place=written:template@102:13
 keys  key=alias:Empty@15:26<C10> root[0]=IC<bool, __is_empty(C10)>
-keys  key=alias:Empty@15:26<C16> rows=0 unaccounted=0
+keys  key=alias:Empty@15:26<C16> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@15:26<C16> place=written:template@38:13
 keys  key=alias:Empty@15:26<C16> root[0]=IC<bool, __is_empty(C16)>
-keys  key=alias:Empty@15:26<C17> rows=0 unaccounted=1
+keys  key=alias:Empty@15:26<C17> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty@15:26<C17> place=written:template@39:13
 keys  key=alias:Empty@15:26<C17> root[0]=IC<bool, __is_empty(C17)>
 keys  key=alias:Empty@15:26<C17> unaccounted-misses=1
-keys  key=alias:Empty@15:26<D<int>> rows=0 unaccounted=1
+keys  key=alias:Empty@15:26<D<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty@15:26<D<int>> place=written:template@65:12
 keys  key=alias:Empty@15:26<D<int>> root[0]=IC<bool, __is_empty(D<int>)>
 keys  key=alias:Empty@15:26<D<int>> unaccounted-misses=1
-keys  key=alias:Empty@15:26<DC<int>> rows=0 unaccounted=0
+keys  key=alias:Empty@15:26<DC<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@15:26<DC<int>> place=written:template@90:12
 keys  key=alias:Empty@15:26<DC<int>> root[0]=IC<bool, __is_empty(DC<int>)>
-keys  key=alias:Empty@15:26<DF<int>> rows=0 unaccounted=1
+keys  key=alias:Empty@15:26<DF<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty@15:26<DF<int>> place=written:template@66:12
 keys  key=alias:Empty@15:26<DF<int>> root[0]=IC<bool, __is_empty(DF<int>)>
 keys  key=alias:Empty@15:26<DF<int>> unaccounted-misses=1
-keys  key=alias:Empty@15:26<DFC<int>> rows=0 unaccounted=0
+keys  key=alias:Empty@15:26<DFC<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@15:26<DFC<int>> place=written:template@91:12
 keys  key=alias:Empty@15:26<DFC<int>> root[0]=IC<bool, __is_empty(DFC<int>)>
-keys  key=alias:Empty@15:26<DT<Clean>> rows=0 unaccounted=0
+keys  key=alias:Empty@15:26<DT<Clean>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@15:26<DT<Clean>> place=written:template@92:12
 keys  key=alias:Empty@15:26<DT<Clean>> root[0]=IC<bool, __is_empty(DT<Clean>)>
-keys  key=alias:Empty@15:26<DT<NB>> rows=0 unaccounted=1
+keys  key=alias:Empty@15:26<DT<NB>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty@15:26<DT<NB>> place=written:template@67:12
 keys  key=alias:Empty@15:26<DT<NB>> root[0]=IC<bool, __is_empty(DT<NB>)>
 keys  key=alias:Empty@15:26<DT<NB>> unaccounted-misses=1
-keys  key=alias:Empty@15:26<DU<int>> rows=0 unaccounted=1
+keys  key=alias:Empty@15:26<DU<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty@15:26<DU<int>> place=written:template@77:12
 keys  key=alias:Empty@15:26<DU<int>> root[0]=IC<bool, __is_empty(DU<int>)>
 keys  key=alias:Empty@15:26<DU<int>> unaccounted-misses=1
-keys  key=alias:Empty@15:26<G<int>> rows=0 unaccounted=1
+keys  key=alias:Empty@15:26<G<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty@15:26<G<int>> place=written:template@69:12
 keys  key=alias:Empty@15:26<G<int>> root[0]=IC<bool, __is_empty(G<int>)>
 keys  key=alias:Empty@15:26<G<int>> unaccounted-misses=1
-keys  key=alias:Empty@15:26<GC<int>> rows=0 unaccounted=0
+keys  key=alias:Empty@15:26<GC<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@15:26<GC<int>> place=written:template@94:12
 keys  key=alias:Empty@15:26<GC<int>> root[0]=IC<bool, __is_empty(GC<int>)>
-keys  key=alias:Empty@15:26<Holder<NM>> rows=0 unaccounted=1
-keys  key=alias:Empty@15:26<Holder<NM>> place=written:template@125:12
-keys  key=alias:Empty@15:26<Holder<NM>> place=written:template@127:12
+keys  key=alias:Empty@15:26<Holder<NM>> rows=0 unaccounted=1 cert=0
+keys  key=alias:Empty@15:26<Holder<NM>> place=written:template@130:12
+keys  key=alias:Empty@15:26<Holder<NM>> place=written:template@132:12
 keys  key=alias:Empty@15:26<Holder<NM>> root[0]=IC<bool, __is_empty(Holder<NM>)>
 keys  key=alias:Empty@15:26<Holder<NM>> unaccounted-misses=1
-keys  key=alias:Empty@15:26<NB> rows=0 unaccounted=1
+keys  key=alias:Empty@15:26<NB> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty@15:26<NB> place=written:template@75:12
 keys  key=alias:Empty@15:26<NB> root[0]=IC<bool, __is_empty(NB)>
 keys  key=alias:Empty@15:26<NB> unaccounted-misses=1
-keys  key=alias:Empty@15:26<NM> rows=0 unaccounted=1
-keys  key=alias:Empty@15:26<NM> place=written:template@128:12
+keys  key=alias:Empty@15:26<NM> rows=0 unaccounted=1 cert=0
+keys  key=alias:Empty@15:26<NM> place=written:template@133:12
 keys  key=alias:Empty@15:26<NM> root[0]=IC<bool, __is_empty(NM)>
 keys  key=alias:Empty@15:26<NM> unaccounted-misses=1
-keys  key=alias:Empty@15:26<Node> rows=0 unaccounted=0
+keys  key=alias:Empty@15:26<NT2> rows=0 unaccounted=0 cert=1
+keys  key=alias:Empty@15:26<NT2> place=written:template@107:13
+keys  key=alias:Empty@15:26<NT2> root[0]=IC<bool, __is_empty(NT2)>
+keys  key=alias:Empty@15:26<Node> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@15:26<Node> place=written:template@101:13
 keys  key=alias:Empty@15:26<Node> root[0]=IC<bool, __is_empty(Node)>
-keys  key=alias:Empty@15:26<PR> rows=0 unaccounted=0
+keys  key=alias:Empty@15:26<PR> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@15:26<PR> place=written:template@100:13
 keys  key=alias:Empty@15:26<PR> root[0]=IC<bool, __is_empty(PR)>
-keys  key=alias:EmptyIn@49:26<Out2<int>::In> rows=0 unaccounted=1
+keys  key=alias:EmptyIn@49:26<Out2<int>::In> rows=0 unaccounted=1 cert=0
 keys  key=alias:EmptyIn@49:26<Out2<int>::In> place=written:template@74:13
 keys  key=alias:EmptyIn@49:26<Out2<int>::In> root[0]=IC<bool, __is_empty(Out2<int>::In)>
 keys  key=alias:EmptyIn@49:26<Out2<int>::In> unaccounted-misses=1
-keys  key=alias:EmptyInC@50:26<Out3<int>::In> rows=0 unaccounted=0
+keys  key=alias:EmptyInC@50:26<Out3<int>::In> rows=0 unaccounted=0 cert=1
 keys  key=alias:EmptyInC@50:26<Out3<int>::In> place=written:template@99:13
 keys  key=alias:EmptyInC@50:26<Out3<int>::In> root[0]=IC<bool, __is_empty(Out3<int>::In)>
-keys  key=alias:Sz@44:26<D<int>> rows=0 unaccounted=1
+keys  key=alias:Sz@44:26<D<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Sz@44:26<D<int>> place=written:template@76:12
 keys  key=alias:Sz@44:26<D<int>> root[0]=IC<unsigned long, sizeof(D<int>)>
 keys  key=alias:Sz@44:26<D<int>> unaccounted-misses=1
-keys  key=alias:TC@45:26<D<int>> rows=0 unaccounted=1
+keys  key=alias:TC@45:26<D<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:TC@45:26<D<int>> place=written:template@70:12
 keys  key=alias:TC@45:26<D<int>> root[0]=IC<bool, __is_trivially_copyable(D<int>)>
 keys  key=alias:TC@45:26<D<int>> unaccounted-misses=1
-keys  key=alias:TC@45:26<DC<int>> rows=0 unaccounted=0
+keys  key=alias:TC@45:26<DC<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:TC@45:26<DC<int>> place=written:template@95:12
 keys  key=alias:TC@45:26<DC<int>> root[0]=IC<bool, __is_trivially_copyable(DC<int>)>
-keys  key=alias:Triv@46:26<G<int>> rows=0 unaccounted=1
+keys  key=alias:Triv@46:26<G<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Triv@46:26<G<int>> place=written:template@71:12
 keys  key=alias:Triv@46:26<G<int>> root[0]=IC<bool, __is_trivial(G<int>)>
 keys  key=alias:Triv@46:26<G<int>> unaccounted-misses=1
-keys  key=alias:Triv@46:26<GC<int>> rows=0 unaccounted=0
+keys  key=alias:Triv@46:26<GC<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Triv@46:26<GC<int>> place=written:template@96:12
 keys  key=alias:Triv@46:26<GC<int>> root[0]=IC<bool, __is_trivial(GC<int>)>
-keys  key=sat:CT<int>::CT@118:3<NM> rows=0 unaccounted=1
-keys  key=sat:CT<int>::CT@118:3<NM> place=written:template@121:3
-keys  key=sat:CT<int>::CT@118:3<NM> root[0]=__is_empty(Holder<NM>)
-keys  key=sat:CT<int>::CT@118:3<NM> root[1]=true
-keys  key=sat:CT<int>::CT@118:3<NM> unaccounted-misses=1
+keys  key=sat:CT<int>::CT@123:3<NM> rows=0 unaccounted=1 cert=0
+keys  key=sat:CT<int>::CT@123:3<NM> place=written:template@126:3
+keys  key=sat:CT<int>::CT@123:3<NM> root[0]=__is_empty(Holder<NM>)
+keys  key=sat:CT<int>::CT@123:3<NM> root[1]=true
+keys  key=sat:CT<int>::CT@123:3<NM> unaccounted-misses=1

@@ -28,27 +28,31 @@
 29:67-29:71  type  'diff' -> traits<char *>::diff@18:9 spec=diff_t@29:26
 29:67-29:71  type  'diff' -> traits<char *>::diff@18:9 key=alias:diff_t@29:26<char *>
 30:11-30:17  template  'diff_t' -> diff_t@29:26 in=D@30:7
-keys  key=alias:diff_t@29:26<char *> rows=2 unaccounted=0
+keys  key=alias:diff_t@29:26<char *> rows=2 unaccounted=0 cert=1
 keys  key=alias:diff_t@29:26<char *> delegation=partial:impl@26:8<char *, inc<char *>>
 keys  key=alias:diff_t@29:26<char *> place=written:template@30:11
+keys  key=alias:diff_t@29:26<char *> made=spec:29:61-29:65 nns 'type' -> impl<char *, inc<char *>>::type@23:49 spec=diff_t@29:26
+keys  key=alias:diff_t@29:26<char *> made=spec:29:67-29:71 type 'diff' -> traits<char *>::diff@18:9 spec=diff_t@29:26
 keys  key=alias:diff_t@29:26<char *> root[0]=typename impl<char *, inc<char *>>::type::diff
-keys  key=partial:impl@26:8<char *, inc<char *>> rows=0 unaccounted=0 failed
+keys  key=partial:impl@26:8<char *, inc<char *>> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:impl@26:8<char *, inc<char *>> fail=constraint
 keys  key=partial:impl@26:8<char *, inc<char *>> delegation=sat:impl@26:8@26:8<char *, inc<char *>>
 keys  key=partial:impl@26:8<char *, inc<char *>> place=subst:alias:diff_t@29:26<char *>
 keys  key=partial:impl@26:8<char *, inc<char *>> root[0]=char *
 keys  key=partial:impl@26:8<char *, inc<char *>> root[1]=inc<char *>
-keys  key=partial:traits@17:8<char *> rows=0 unaccounted=0
+keys  key=partial:traits@17:8<char *> rows=0 unaccounted=0 cert=1
+keys  key=partial:traits@17:8<char *> delegation=sat:traits@17:8@17:8<char>
 keys  key=partial:traits@17:8<char *> place=subst:alias:diff_t@29:26<char *>
 keys  key=partial:traits@17:8<char *> place=tokenless:type-query@22:19 in=primary@22:9
 keys  key=partial:traits@17:8<char *> root[0]=char *
-keys  key=sat:impl@26:8@26:8<char *, inc<char *>> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:impl@26:8@26:8<char *, inc<char *>> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:impl@26:8@26:8<char *, inc<char *>> delegation=sat:primary@22:9<char *>
 keys  key=sat:impl@26:8@26:8<char *, inc<char *>> place=written:template@30:11
 keys  key=sat:impl@26:8@26:8<char *, inc<char *>> root[0]=primary<char *>
-keys  key=sat:primary@22:9<char *> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:primary@22:9<char *> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:primary@22:9<char *> place=subst:sat:impl@26:8@26:8<char *, inc<char *>>
 keys  key=sat:primary@22:9<char *> root[0]=__is_base_of(base_traits<char *, void>, traits<char *>)
-keys  key=sat:traits@17:8@17:8<char> rows=0 unaccounted=0
+keys  key=sat:traits@17:8@17:8<char> rows=0 unaccounted=0 cert=1
 keys  key=sat:traits@17:8@17:8<char> place=unplaced reason=unswept:ambient
 keys  key=sat:traits@17:8@17:8<char> root[0]=is_obj
 token-less  22:19  type-query -> (none) in=primary@22:9 spec=primary@22:9

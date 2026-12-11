@@ -104,8 +104,6 @@
 68:88-68:92  type  'type' -> (dependent) q=68:81 in=ctor_t_v@68:42 dep-lookup=type-member
 68:88-68:92  type  'type' -> PD::type@66:19 spec=ctor_t_v<long>@68:42 naming=HT<long>@67:27
 68:88-68:92  type  'type' -> PI::type@64:19 spec=ctor_t_v<int>@68:42 naming=HT<int>@67:27
-68:88-68:92  type  'type' -> PD::type@66:19 key=var-init:ctor_t_v@68:42<long> naming=HT<long>@67:27
-68:88-68:92  type  'type' -> PI::type@64:19 key=var-init:ctor_t_v@68:42<int> naming=HT<int>@67:27
 70:35-70:36  type  'T' -> T@69:17 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
 70:26-70:34  expr  'ctor_t_v' -> ctor_t_v@68:42 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
 70:39-70:43  type  'Meta' -> Meta@26:8 in=SelT::operator typename Pick<ctor_t_v<T>, Meta, Other>::type@70:3
@@ -183,76 +181,80 @@
 89:19-89:24  expr  'value' -> IC<bool, true>::value@20:56 q=89:15 in=static_assert@89:1
 89:29-89:31  nns  'g2' -> g2@85:7 in=static_assert@89:1
 89:33-89:38  expr  'value' -> IC<bool, false>::value@20:56 q=89:29 in=static_assert@89:1
-keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> place=written:template@45:12
 keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> root[0]=IC<bool, __is_convertible(Sel<DT<int>>, Meta)>
 keys  key=alias:Conv@32:35<Sel<DT<int>>, Meta> unaccounted-misses=1
-keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> place=written:template@46:12
 keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> root[0]=IC<bool, __is_convertible(Sel<DT<long>>, Meta)>
 keys  key=alias:Conv@32:35<Sel<DT<long>>, Meta> unaccounted-misses=1
-keys  key=alias:Conv@32:35<Sel<HC<long>>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<Sel<HC<long>>, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@32:35<Sel<HC<long>>, Meta> place=written:template@44:12
 keys  key=alias:Conv@32:35<Sel<HC<long>>, Meta> root[0]=IC<bool, __is_convertible(Sel<HC<long>>, Meta)>
-keys  key=alias:Conv@32:35<Sel<int>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<Sel<int>, Meta> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@32:35<Sel<int>, Meta> place=written:template@43:12
 keys  key=alias:Conv@32:35<Sel<int>, Meta> root[0]=IC<bool, __is_convertible(Sel<int>, Meta)>
-keys  key=alias:Conv@32:35<SelR<int>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<SelR<int>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@32:35<SelR<int>, Meta> place=written:template@82:12
 keys  key=alias:Conv@32:35<SelR<int>, Meta> root[0]=IC<bool, __is_convertible(SelR<int>, Meta)>
-keys  key=alias:Conv@32:35<SelR<long>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<SelR<int>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@32:35<SelR<long>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@32:35<SelR<long>, Meta> place=written:template@83:12
 keys  key=alias:Conv@32:35<SelR<long>, Meta> root[0]=IC<bool, __is_convertible(SelR<long>, Meta)>
-keys  key=alias:Conv@32:35<SelRaw<int>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<SelR<long>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@32:35<SelRaw<int>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@32:35<SelRaw<int>, Meta> place=written:template@84:12
 keys  key=alias:Conv@32:35<SelRaw<int>, Meta> root[0]=IC<bool, __is_convertible(SelRaw<int>, Meta)>
-keys  key=alias:Conv@32:35<SelRaw<long>, Meta> rows=0 unaccounted=0
+keys  key=alias:Conv@32:35<SelRaw<int>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@32:35<SelRaw<long>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@32:35<SelRaw<long>, Meta> place=written:template@85:12
 keys  key=alias:Conv@32:35<SelRaw<long>, Meta> root[0]=IC<bool, __is_convertible(SelRaw<long>, Meta)>
-keys  key=alias:Conv@32:35<SelT<int>, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@32:35<SelRaw<long>, Meta> unaccounted-misses=1
+keys  key=alias:Conv@32:35<SelT<int>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@32:35<SelT<int>, Meta> place=written:template@72:12
 keys  key=alias:Conv@32:35<SelT<int>, Meta> root[0]=IC<bool, __is_convertible(SelT<int>, Meta)>
 keys  key=alias:Conv@32:35<SelT<int>, Meta> unaccounted-misses=1
-keys  key=alias:Conv@32:35<SelT<long>, Meta> rows=0 unaccounted=1
+keys  key=alias:Conv@32:35<SelT<long>, Meta> rows=0 unaccounted=1 cert=0
 keys  key=alias:Conv@32:35<SelT<long>, Meta> place=written:template@73:12
 keys  key=alias:Conv@32:35<SelT<long>, Meta> root[0]=IC<bool, __is_convertible(SelT<long>, Meta)>
 keys  key=alias:Conv@32:35<SelT<long>, Meta> unaccounted-misses=1
-keys  key=alias:Copy@57:26<MA<DT<int>>> rows=0 unaccounted=1
+keys  key=alias:Copy@57:26<MA<DT<int>>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Copy@57:26<MA<DT<int>>> place=written:template@60:12
 keys  key=alias:Copy@57:26<MA<DT<int>>> root[0]=IC<bool, __is_constructible(MA<DT<int>>, const MA<DT<int>> &)>
 keys  key=alias:Copy@57:26<MA<DT<int>>> unaccounted-misses=1
-keys  key=alias:Copy@57:26<MA<DT<long>>> rows=0 unaccounted=1
+keys  key=alias:Copy@57:26<MA<DT<long>>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Copy@57:26<MA<DT<long>>> delegation=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0
 keys  key=alias:Copy@57:26<MA<DT<long>>> place=written:template@61:12
 keys  key=alias:Copy@57:26<MA<DT<long>>> root[0]=IC<bool, __is_constructible(MA<DT<long>>, const MA<DT<long>> &)>
 keys  key=alias:Copy@57:26<MA<DT<long>>> unaccounted-misses=1
-keys  key=alias:Copy@57:26<MA<HC<long>>> rows=0 unaccounted=0
+keys  key=alias:Copy@57:26<MA<HC<long>>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Copy@57:26<MA<HC<long>>> place=written:template@59:12
 keys  key=alias:Copy@57:26<MA<HC<long>>> root[0]=IC<bool, __is_constructible(MA<HC<long>>, const MA<HC<long>> &)>
-keys  key=alias:Copy@57:26<MA<int>> rows=0 unaccounted=0
+keys  key=alias:Copy@57:26<MA<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Copy@57:26<MA<int>> place=written:template@58:12
 keys  key=alias:Copy@57:26<MA<int>> root[0]=IC<bool, __is_constructible(MA<int>, const MA<int> &)>
-keys  key=base-clause:H@28:27<int> rows=1 unaccounted=1
+keys  key=base-clause:H@28:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@28:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:H@28:27<int> root[0]=Pick<noexcept(W<int>()), Meta, Other>::type
 keys  key=base-clause:H@28:27<int> unaccounted-misses=1
-keys  key=base-clause:H@28:27<long> rows=1 unaccounted=1
+keys  key=base-clause:H@28:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:H@28:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:H@28:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
 keys  key=base-clause:H@28:27<long> unaccounted-misses=1
-keys  key=base-clause:HT@67:27<int> rows=1 unaccounted=1
+keys  key=base-clause:HT@67:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:HT@67:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:HT@67:27<int> root[0]=Pick<noexcept(W<int>()), PI, PD>::type
 keys  key=base-clause:HT@67:27<int> unaccounted-misses=1
-keys  key=base-clause:HT@67:27<long> rows=1 unaccounted=1
+keys  key=base-clause:HT@67:27<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:HT@67:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:HT@67:27<long> root[0]=Pick<noexcept(W<long>()), PI, PD>::type
 keys  key=base-clause:HT@67:27<long> unaccounted-misses=1
-keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 fail=sema_typename_nested_not_found at=52:67
 keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 place=spec-entry:base@55:33 in=Opt<DT<long>>@55:27
 keys  key=deduce:Base<DT<long>>::Base(const Base<DT<long>> &, type-parameter-0-0[pack] &&...) -> void template<type-parameter-0-0[pack], (typename EnableIf<(<dependent type>)ctor_v<DT<long>, type-parameter-0-0[pack]...>, bool>::type)value-parameter-0-1><pack<>...>#default1/e0 place=subst:alias:Copy@57:26<MA<DT<long>>>
-keys  key=partial:EnableIf@36:27<true, bool> rows=0 unaccounted=0
+keys  key=partial:EnableIf@36:27<true, bool> rows=0 unaccounted=0 cert=1
 keys  key=partial:EnableIf@36:27<true, bool> place=spec-entry:base@55:33 in=Opt<DT<int>>@55:27
 keys  key=partial:EnableIf@36:27<true, bool> place=spec-entry:base@55:33 in=Opt<HC<long>>@55:27
 keys  key=partial:EnableIf@36:27<true, bool> place=spec-entry:base@55:33 in=Opt<int>@55:27
@@ -261,7 +263,7 @@ keys  key=partial:EnableIf@36:27<true, bool> place=subst:alias:Copy@57:26<MA<HC<
 keys  key=partial:EnableIf@36:27<true, bool> place=tokenless:type-query@57:42 in=Copy@57:26
 keys  key=partial:EnableIf@36:27<true, bool> root[0]=true
 keys  key=partial:EnableIf@36:27<true, bool> root[1]=bool
-keys  key=partial:Pick@25:37<false, Meta, Other> rows=0 unaccounted=0
+keys  key=partial:Pick@25:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@25:37<false, Meta, Other> place=spec-entry:nns@40:21 in=Sel<DT<long>>@39:27
 keys  key=partial:Pick@25:37<false, Meta, Other> place=spec-entry:nns@70:21 in=SelT<long>@69:27
 keys  key=partial:Pick@25:37<false, Meta, Other> place=spec-entry:nns@77:21 in=SelR<long>@76:27
@@ -275,23 +277,17 @@ keys  key=partial:Pick@25:37<false, Meta, Other> place=tokenless:type-query@32:5
 keys  key=partial:Pick@25:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@25:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@25:37<false, Meta, Other> root[2]=Other
-keys  key=partial:Pick@25:37<false, PI, PD> rows=0 unaccounted=0
+keys  key=partial:Pick@25:37<false, PI, PD> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@25:37<false, PI, PD> place=subst:alias:Conv@32:35<SelT<long>, Meta>
 keys  key=partial:Pick@25:37<false, PI, PD> place=subst:base-clause:HT@67:27<long>
 keys  key=partial:Pick@25:37<false, PI, PD> root[0]=false
 keys  key=partial:Pick@25:37<false, PI, PD> root[1]=PI
 keys  key=partial:Pick@25:37<false, PI, PD> root[2]=PD
-keys  key=var-init:ctor_t_v@68:42<int> rows=1 unaccounted=0
-keys  key=var-init:ctor_t_v@68:42<int> delegation=base-clause:HT@67:27<int>
-keys  key=var-init:ctor_t_v@68:42<int> place=unplaced reason=unswept:spec-replay
-keys  key=var-init:ctor_t_v@68:42<long> rows=1 unaccounted=0
-keys  key=var-init:ctor_t_v@68:42<long> delegation=base-clause:HT@67:27<long>
-keys  key=var-init:ctor_t_v@68:42<long> place=unplaced reason=unswept:spec-replay
-keys  key=var-init:ctor_v@34:54<Del, pack<>...> rows=0 unaccounted=0
+keys  key=var-init:ctor_v@34:54<Del, pack<>...> rows=0 unaccounted=0 cert=1
 keys  key=var-init:ctor_v@34:54<Del, pack<>...> place=unplaced reason=unswept:spec-replay
-keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> rows=0 unaccounted=0
+keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> rows=0 unaccounted=0 cert=1
 keys  key=var-init:ctor_v@34:54<HC<long>, pack<>...> place=unplaced reason=unswept:spec-replay
-keys  key=var-init:ctor_v@34:54<int, pack<>...> rows=0 unaccounted=0
+keys  key=var-init:ctor_v@34:54<int, pack<>...> rows=0 unaccounted=0 cert=1
 keys  key=var-init:ctor_v@34:54<int, pack<>...> place=unplaced reason=unswept:spec-replay
 token-less  32:51  type-query -> (none) in=Conv@32:35 spec=Conv@32:35
 token-less  57:42  type-query -> (none) in=Copy@57:26 spec=Copy@57:26

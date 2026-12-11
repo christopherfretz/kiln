@@ -2979,11 +2979,21 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// became (clang's `FindInstantiatedDecl`, §5.6): a local of the
     /// pattern, a member of an instantiated class, or `d` itself when it
     /// is not in a dependent context.
+    pub fn find_instantiated_decl(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        let x = self.find_instantiated_decl_inner(d, loc)?;
+        // A member being instantiated reads the sibling it names
+        // (spec/ast.md §18.14.11).
+        if x != d {
+            self.sema.note_sibling_named(x);
+        }
+        Ok(x)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "resolves instantiated declarations across local, member, and enclosing scopes"
     )]
-    pub fn find_instantiated_decl(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
+    fn find_instantiated_decl_inner(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
         let mapped = match self.locals.get(&d).copied() {
             Some(x) => Some(x),
             None if !self.enclosing_locals_seeded && !self.enclosing_fns.is_empty() => {
