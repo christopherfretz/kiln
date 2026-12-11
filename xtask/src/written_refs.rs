@@ -1491,6 +1491,16 @@ impl CensusReport {
                 baseline.shadow_repeat_mismatches, self.shadow_repeat_mismatches
             ));
         }
+        // Fail-closed counts may only fall (§18.14.12, WP-5087): a rise
+        // needs `--update` and a reason.
+        for (field, g, b) in [
+            ("operand-rows unkeyed", self.operand_rows[1], baseline.operand_rows[1]),
+            ("nested-place reason", self.nested_place[1], baseline.nested_place[1]),
+        ] {
+            if g > b {
+                errs.push(format!("{name}: {field} rose from {b} to {g}"));
+            }
+        }
         for frame in ["instantiation", "unknown"] {
             let g = self.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
             let b = baseline.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
@@ -2575,6 +2585,33 @@ census-nested-place construct=1 reason=0 cycle=0 dead=0
         assert!(errs[2].contains("3 `operand-rows unattributed`"), "{errs:?}");
         assert_eq!(UnsweptRatchet::check_gates_only("test", &bad).len(), 3);
         assert!(CensusReport::parse_text("nested-place: construct=1 loop=2\n").is_err());
+    }
+
+    /// WP-5087: `unkeyed` operand rows and nested keys ending at a `reason`
+    /// are ratcheted like the unaccounted cells: a rise over the baseline
+    /// fails `census --check`, a fall or a change of the other fields does
+    /// not.
+    #[test]
+    fn census_ratchets_unkeyed_rows_and_reason_ends() {
+        let rep = CensusReport {
+            files: 1,
+            nested_place: [5, 2, 0, 0],
+            operand_rows: [7, 3, 0],
+            ..Default::default()
+        };
+        assert!(rep.check_regressions(&rep, "test").is_empty());
+        let mut lower = rep.clone();
+        lower.operand_rows[1] = 2;
+        let errs = rep.check_regressions(&lower, "test");
+        assert_eq!(errs, ["test: operand-rows unkeyed rose from 2 to 3"]);
+        lower.nested_place[1] = 1;
+        let errs = rep.check_regressions(&lower, "test");
+        assert_eq!(errs.len(), 2, "{errs:?}");
+        assert!(errs[1].contains("nested-place reason rose from 1 to 2"), "{errs:?}");
+        let mut fewer = rep.clone();
+        fewer.operand_rows = [9, 1, 0];
+        fewer.nested_place = [9, 0, 0, 0];
+        assert!(fewer.check_regressions(&rep, "test").is_empty());
     }
 
     #[test]
