@@ -14871,9 +14871,12 @@ special-member, type-trait, and partial-specialization match attempts:
     with no key to link to gets its `unkeyed` mark
     (`SpecRef::unkeyed`, or the token-less row's own mark) instead: a
     scope that closed without a key (whatever its outcome), a row recorded
-    with no key scope open (alias-template CTAD guide building, a
-    `Skip` repeat after a redeclaration with no scope of its own), or a row
-    whose every maker a rollback or an image dropped. A row is therefore
+    with no key scope open (alias-template CTAD guide building), or a row
+    whose every maker a rollback or an image dropped. A row a `Skip` repeat
+    adds that its first run did not record (one a redeclaration since then
+    makes visible) keeps its `unkeyed` mark, since no recording run
+    accounted for it, and is also linked to the key it repeats, so the set
+    does not depend on whether the verifier re-ran the attempt. A row is therefore
     *made* (some maker), *unkeyed* (no maker, a mark), or *unattributed*
     (neither), a defect. A merge of two equal rows (`update_spec`) keeps the
     union; a rekey to a specialization drops the links; `truncate` remaps
