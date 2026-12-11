@@ -5291,9 +5291,10 @@ impl Sema<'_, '_> {
     }
 
     /// Closes a [`Self::begin_part_reads`] scope: when it missed, the
-    /// part's owner `owner` (the function, the parameter, the field or the
-    /// enumerator) records it, in `extent_miss`, or in `exc_spec_miss` for
-    /// an exception specification. Returns whether it missed, for a part
+    /// part's owner `owner` records it: the parameter, the field or the
+    /// enumerator in `extent_miss`, the function in `body_miss` for its
+    /// body (its `extent_miss` bit is its declaration's) or in
+    /// `exc_spec_miss` for an exception specification. Returns whether it missed, for a part
     /// whose owner is not declared yet (an exception specification parsed
     /// in its declarator, [`Self::note_exc_spec_read_miss`]).
     pub fn end_part_reads(
@@ -5304,10 +5305,14 @@ impl Sema<'_, '_> {
     ) -> bool {
         let missed = self.finish_read_scope(r);
         if missed && let Some(owner) = owner {
-            if part == PartRead::ExceptionSpec {
-                self.note_exc_spec_read_miss(owner);
-            } else {
-                let _ = self.insert_extent_miss(self.ast.first(owner));
+            match part {
+                PartRead::ExceptionSpec => self.note_exc_spec_read_miss(owner),
+                PartRead::Body => {
+                    let _ = self.templ.body_miss.insert(self.ast.first(owner));
+                }
+                PartRead::DefaultArg | PartRead::MemberInit | PartRead::Enumerator => {
+                    let _ = self.insert_extent_miss(self.ast.first(owner));
+                }
             }
         }
         missed
@@ -5353,12 +5358,10 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the written body of function pattern `pattern` read a
-    /// missed class ([`Self::end_part_reads`], WP-5078). A specialization's
-    /// own bit is its declaration's, not its body's: only the written
-    /// pattern is consulted.
+    /// missed class (`body_miss`, [`Self::end_part_reads`], WP-5078). Only
+    /// the written pattern is consulted.
     fn body_read_missed(&self, pattern: DeclId) -> bool {
-        !self.templ.extent_miss.is_empty()
-            && self.templ.extent_miss.contains(&self.ast.first(pattern))
+        !self.templ.body_miss.is_empty() && self.templ.body_miss.contains(&self.ast.first(pattern))
     }
 
     /// Whether the value of enumerator `d`, or of the pattern enumerator

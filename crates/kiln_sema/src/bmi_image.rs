@@ -216,7 +216,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (computed exception specifications that read an unproved part).
 /// Version 196 (WP-5001) carries the passed `Deduction` step identities
 /// (`key_passes`) after the outer-bound records in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 196;
+/// Version 197 (WP-5078) carries `TemplState::body_miss` in `refs` (templated
+/// function bodies that read a missed class).
+pub(crate) const IMAGE_VERSION: u32 = 197;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

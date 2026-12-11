@@ -450,6 +450,13 @@ pub struct TemplState {
     /// WP-5033 M3): reading the specification charges. Carried in PCH
     /// snapshots and module images.
     pub(crate) exc_spec_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Templated functions whose written body (ctor-initializers included)
+    /// read a missed class, keyed by first declaration (spec/ast.md
+    /// §18.14.11, WP-5078): a proof that reuses the body fails. Kept apart
+    /// from `extent_miss`, whose bit on a function stands for its
+    /// declaration extent (a candidate probes it). Carried in PCH snapshots
+    /// and module images.
+    pub(crate) body_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution
