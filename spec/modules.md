@@ -5178,7 +5178,20 @@ keys left out or not mapped. Since WP-5006, key serialization emits
 carryable implicit specializations and specialization members on demand
 before per-specialization rows are collected, so substitution keys whose
 rows reference specialization members not otherwise named by module
-declarations are carried whole without bumping `IMAGE_VERSION`. Since WP-4998
+declarations are carried whole without bumping `IMAGE_VERSION`. The
+per-specialization rows of a specialization the image carries are
+collected the same way, until no new record appears (a specialization
+emitted for one row has its own rows carried in turn): the importer
+builds a carried specialization while it reads the records and takes its
+rows from the image, so a row is not dropped for an entity, found
+declaration, naming class, ADL set or route member that no declaration
+of the unit names. A row of a carried specialization that names a
+declaration the image cannot carry even on demand (a member of a class
+specialization the image refuses, such as one with a default member
+initializer) is written as a miss of that specialization at the
+pattern entry's location (frame `instantiation`, spec/ast.md §18.9.4),
+so the importer still accounts for the name; the format is unchanged.
+Since WP-4998
 (`IMAGE_VERSION = 197`), bit 7 (`0x80`, `DELEG_LINKED`) of each carried
 delegation record's kind byte records whether that delegation was linked
 in the producer (`WrittenRefs::is_delegation_linked`, valid for every

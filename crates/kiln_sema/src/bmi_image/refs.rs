@@ -41,7 +41,7 @@ use kiln_ast::written_refs::{
     REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
     RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
     SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace, SpecRef, SpecRefId,
+    SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace, SpecMissFrame, SpecRef, SpecRefId,
     SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
     TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
     UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
@@ -1008,41 +1008,74 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
+    /// The per-specialization rows of the carried specializations.
+    ///
+    /// The importer builds a carried specialization while it reads the
+    /// records and takes its rows from the image, so a carried
+    /// specialization's row must not be dropped for a declaration it names
+    /// that no record names yet (a member of another implicit
+    /// specialization). Those are emitted on demand, as for substitution
+    /// keys, until no new record appears: a specialization emitted for one
+    /// row has its own rows carried in turn.
     fn ref_specs(
-        &self,
+        &mut self,
         map: &[u32],
         memos: &mut RefMemos,
         out: &mut RefsRec,
     ) -> W<FxHashMap<SpecRefId, u32>> {
         let t = &self.s.ast.written_refs;
+        let rows: Vec<(SpecRefId, SpecRef)> = t.specs().map(|(sid, s)| (sid, *s)).collect();
+        loop {
+            let before = self.recs.len();
+            for (_, s) in &rows {
+                if map[s.entry.index()] == NONE || self.ref_word(s.spec).is_none() {
+                    continue;
+                }
+                let _ = self.ref_key_opt(s.entity);
+                let _ = self.ref_key_opt(s.found);
+                let _ = self.ref_key_opt(s.naming_class);
+                if let Some(a) = s.adl {
+                    let _ = self.ref_key_set(a, memos, out);
+                }
+                if let Some(rs) = s.routes {
+                    let _ = self.ref_key_route_set(rs, memos, out);
+                }
+            }
+            if self.recs.len() == before {
+                break;
+            }
+        }
         let mut spec_map: FxHashMap<SpecRefId, u32> = FxHashMap::default();
-        for (sid, s) in t.specs() {
+        for (sid, s) in rows {
             let entry = map[s.entry.index()];
             if entry == NONE {
                 continue;
             }
             let adl = match s.adl {
-                Some(a) => self.ref_set(a, memos, out),
+                Some(a) => self.ref_key_set(a, memos, out),
                 None => Some(NONE),
             };
             let routes = match s.routes {
-                Some(rs) => self.ref_route_set(rs, memos, out),
+                Some(rs) => self.ref_key_route_set(rs, memos, out),
                 None => Some(NONE),
             };
             let words = (|| {
                 Some([
                     entry,
                     self.ref_word(s.spec)?,
-                    self.ref_opt(s.entity)?,
-                    self.ref_opt(s.found)?,
+                    self.ref_key_opt(s.entity)?,
+                    self.ref_key_opt(s.found)?,
                     adl?,
                     self.ref_opt(s.udir)?,
-                    self.ref_opt(s.naming_class)?,
+                    self.ref_key_opt(s.naming_class)?,
                     routes?,
                 ])
             })();
             // A specialization the image does not carry: the importer
-            // makes its rows again when it instantiates it.
+            // makes its rows again when it instantiates it. A carried one
+            // whose row names a declaration the image cannot carry even on
+            // demand gets a miss instead, so its instantiation in the
+            // importer accounts for the name (spec/ast.md §18.9.4).
             if let Some(words) = words {
                 spec_map.insert(sid, out.specs.len() as u32);
                 out.specs.push(SpecRec {
@@ -1051,6 +1084,9 @@ impl Writer<'_, '_, '_> {
                     how: s.how as u8,
                     unkeyed: s.unkeyed,
                 });
+            } else if let Some(spec) = self.ref_word(s.spec) {
+                let at = self.ref_loc(t.get(s.entry).range.lo)?;
+                out.spec_misses.push((spec, at, SpecMissFrame::Instantiation as u8));
             }
         }
         // A miss of a specialization the image does not carry is left
@@ -3155,9 +3191,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && friend_head_refs_ok(img, t, ne)
         && search_ok(t, nf, ns)
         && t.spec_misses.iter().all(|&(spec, _, frame)| {
-            spec != NONE
-                && d_ok(spec)
-                && kiln_ast::written_refs::SpecMissFrame::from_u8(frame).is_some()
+            spec != NONE && d_ok(spec) && SpecMissFrame::from_u8(frame).is_some()
         })
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
@@ -4069,7 +4103,7 @@ impl Sema<'_, '_> {
     ) {
         for &(spec, at, frame) in &t.spec_misses {
             if let Some(spec) = dec(spec)
-                && let Some(frame) = kiln_ast::written_refs::SpecMissFrame::from_u8(frame)
+                && let Some(frame) = SpecMissFrame::from_u8(frame)
             {
                 let m = kiln_ast::written_refs::SpecMiss { spec, at: loc(at), frame };
                 self.ast.written_refs.note_spec_miss(m);
