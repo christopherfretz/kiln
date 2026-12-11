@@ -39429,3 +39429,129 @@ struct M : B { friend class B; };
         });
     }
 }
+
+/// The chain (`dag` false) or DAG (`dag` true: each level's constructors
+/// read an `A` and a `B` twin) of [`wp5059_trait_initializer_work_is_bounded`]
+/// at `depth`, over a bottom class `Bot` holding `member`, with the reader
+/// `Conv<Sel<int>, Meta>`.
+fn wp5059_work_source(depth: u32, dag: bool, member: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::from(
+        "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+struct Meta {};
+struct Other {};
+template <int N> struct A {};
+template <int N> struct B {};
+template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B> struct Dt {};
+template <> struct Dt<false> { ~Dt() = delete; };
+template <class T>
+struct H : Pick<noexcept(W<T>()), Meta, Other>::type { Dt<noexcept(W<T>())> d; };
+template <class T> struct HC : Meta { T t; };
+",
+    );
+    let twin = if dag { format!(" Bot(B<{depth} + 1>);") } else { String::new() };
+    let _ = writeln!(out, "struct Bot {{ Bot(A<{depth} + 1>);{twin} {member} h; }};");
+    let guard = if dag {
+        "cv<typename Tgt<N>::type, A<N + 1>> && cv<typename Tgt<N>::type, B<N + 1>>"
+    } else {
+        "cv<typename Tgt<N>::type, A<N + 1>>"
+    };
+    let _ = write!(
+        out,
+        "\
+struct R;
+template <int N> struct Tgt {{ using type = typename Pick<(N < {depth}), R, Bot>::type; }};
+struct R {{
+  template <int N, typename EnableIf<{guard}, bool>::type = false>
+  R(A<N>);
+  R(A<{depth}>);
+"
+    );
+    if dag {
+        let _ = write!(
+            out,
+            "\
+  template <int N, typename EnableIf<{guard}, bool>::type = false>
+  R(B<N>);
+  R(B<{depth}>);
+"
+        );
+    }
+    out.push_str(
+        "\
+};
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> struct Sel {
+  operator typename Pick<cv<typename Pick<sizeof(T) != 0, R, Meta>::type, A<0>>, Meta,
+                         Other>::type() const;
+};
+using s = Conv<Sel<int>, Meta>;
+static_assert(s::value);
+",
+    );
+    out
+}
+
+/// WP-5059 r4 (spec/ast.md §18.14.11): the work of a trait-form
+/// initializer chain is bounded by the work budget, counted in trait-form
+/// evaluations (`kiln_sema::trait_init_work`), not in wall-clock time. A
+/// chain of 60 and a DAG of 30 whose bottom `Bot` holds the missed
+/// `H<long>` charge the reader `Conv<Sel<int>, Meta>`; each runs within a
+/// small multiple of the evaluations of its clean twin (the same graph
+/// over `HC<long>`), at compat 19 and 22: 93 and 94 against 32. Without
+/// the holder-free memo of charged reads and the budget, every holder of
+/// the reader's deduction evaluated the graph again: the chain ran 8687
+/// against 127, the DAG 27072 against 232.
+#[test]
+fn wp5059_trait_initializer_work_is_bounded() {
+    let handle = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let measure = |src: &str, compat: u32| -> (u64, String) {
+                let opts = ParseOptions {
+                    std: kiln_lex::Std::Cxx20,
+                    written_refs: true,
+                    written_ref_keys: true,
+                    verify_written_refs: true,
+                    clang_compat: compat,
+                    ..ParseOptions::default()
+                };
+                kiln_sema::reset_trait_init_work();
+                let mut account = String::new();
+                with_ast_options(src, &opts, 0, |ast, sm| {
+                    let dump = ast.written_refs.dump(ast, sm, None);
+                    account = dump
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("keys  key=alias:Conv@"))
+                        .filter(|l| l.contains("<Sel<int>, Meta>"))
+                        .find_map(|l| l.split_once(" rows=").map(|(_, a)| a.to_owned()))
+                        .unwrap_or_default();
+                });
+                (kiln_sema::trait_init_work(), account)
+            };
+            for compat in [19, 22] {
+                for (depth, dag) in [(60, false), (30, true)] {
+                    let at = format!("compat {compat} depth {depth} dag {dag}");
+                    let (clean, _) = measure(&wp5059_work_source(depth, dag, "HC<long>"), compat);
+                    let (charged, charged_account) =
+                        measure(&wp5059_work_source(depth, dag, "H<long>"), compat);
+                    assert!(clean > 0, "{at}: no trait-form evaluation");
+                    assert_eq!(charged_account, "0 unaccounted=1", "{at}: charged");
+                    assert!(
+                        charged <= 4 * clean,
+                        "{at}: the charged graph ran {charged} trait-form evaluations, \
+                         its clean twin {clean}"
+                    );
+                }
+            }
+        })
+        .expect("spawn");
+    handle.join().expect("join");
+}
