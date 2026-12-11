@@ -66,7 +66,14 @@ impl Sema<'_, '_> {
             )
             && !self.uninstantiated_exc.contains_key(&first)
             && !self.ctor_dtor_has_written_exc_spec(first);
-        if !unobservable_implicit_ctor_dtor {
+        // A deferred specification computed here is read through its lazy
+        // member extent (spec/ast.md §18.14.11, WP-5033 M3); any other is
+        // reached as an on-demand part.
+        let computes_here = !self.uninstantiated_exc.contains_key(&first)
+            && matches!(self.exc_of(first), ExcSpec::Deferred(_))
+            && depth <= MAX_DEPTH
+            && !self.unparsed_exc.contains(&first);
+        if !unobservable_implicit_ctor_dtor && !computes_here {
             self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, first);
         }
         if self.uninstantiated_exc.contains_key(&first) {
@@ -89,7 +96,7 @@ impl Sema<'_, '_> {
             // comparison's definition is located where it is defaulted, so
             // a reach replays it in the reach's context).
             let unit = self.sess_unit_begin_frameless();
-            let nothrow = self.resolve_cmp_exc(first);
+            let nothrow = self.resolve_cmp_exc(first, !unobservable_implicit_ctor_dtor);
             self.sess_window_end(crate::session::Key::Exc(first), unit);
             return nothrow;
         }
@@ -101,17 +108,23 @@ impl Sema<'_, '_> {
         } else {
             Vec::new()
         };
+        let bail = |s: &mut Self| {
+            if !unobservable_implicit_ctor_dtor {
+                s.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, first);
+            }
+            false
+        };
         let k = if inherited.is_empty() {
-            let Some(k) = self.special_kind_of(first) else { return false };
+            let Some(k) = self.special_kind_of(first) else { return bail(self) };
             k
         } else {
             SpecialKind::DefaultCtor
         };
-        let Some(ctx) = self.ast.decls.get(first).ctx() else { return false };
+        let Some(ctx) = self.ast.decls.get(first).ctx() else { return bail(self) };
         let class = self.class_def(ctx);
         let cflags = self.ast.decls.get(class).flags();
         if cflags.contains(DeclFlags::INVALID) || cflags.contains(DeclFlags::DEPENDENT_CTX) {
-            return false;
+            return bail(self);
         }
         // clang `EvaluateImplicitExceptionSpec`: under an
         // exception-specification context at the use (a nested one at the
@@ -126,13 +139,12 @@ impl Sema<'_, '_> {
         // In an evaluation session's run: a unit of its own, under its
         // exception-specification context (spec/eval-session.md §5.1).
         let unit = self.sess_unit_begin_synth();
-        if unobservable_implicit_ctor_dtor {
-            self.key_scopes.unobservable_exc_depth += 1;
-        }
+        // The computation is a lazy member extent (WP-5033 M3): it records
+        // a miss of every part it reads, and charges the holder below only
+        // when this read is observable.
+        let me = self.begin_member_extent(first, !unobservable_implicit_ctor_dtor);
         let nothrow = self.implicit_nothrow(first, class, k, &inherited, depth);
-        if unobservable_implicit_ctor_dtor {
-            self.key_scopes.unobservable_exc_depth -= 1;
-        }
+        self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
         self.sess_window_end(crate::session::Key::Exc(first), unit);
         if self.synth_noted.get() == self.synth.len() {
             self.synth_noted.set(0);
@@ -331,9 +343,11 @@ impl Sema<'_, '_> {
             }
             if k == K::DefaultCtor && self.field_has_nsdmi(fld) {
                 let init = self.ast.decls.field(fld).and_then(|x| x.init);
-                if init.is_none() {
-                    continue;
-                }
+                let Some(init_e) = init else { continue };
+                // The initializer and the specifications `can_throw` reads
+                // are parts of this computation (WP-5033 M3).
+                self.reach_part(crate::written_keys::OnDemandPart::DefaultMemberInit, fld);
+                self.trait_operation_walk(init_e, true);
                 if init.is_some_and(|e| self.can_throw(e)) && !visit(self, Callee::ThrowingInit) {
                     return false;
                 }

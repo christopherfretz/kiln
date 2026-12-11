@@ -13003,11 +13003,105 @@ Over-reporting is acceptable; under-reporting is a defect.
     operator lookup (member, unqualified, or ADL) can occur on such
     operands, while any enum or class operand and all
     `CXXOperatorCallExpr` / `CXXRewrittenBinaryOperator` nodes stay
-    fail-closed.
+    fail-closed; and
+  - **rule R3** (WP-5061; `npos = static_cast<size_type>(-1)`, outside
+    variable-template own-initializer checks): an explicit cast as above
+    whose written target type is a member typedef `M` of a class template
+    pattern `P` (a `Typedef` or `TypeAlias`, no qualifiers, not itself a
+    template) and whose concrete target type is the typedef `M'` of the
+    concrete class `C` with `instantiated_from(M') == M`, `M'` not in a
+    dependent context, and an arithmetic canonical type. The cast is then a
+    builtin conversion to a type `C` fixed when it instantiated `M'` (P2 of
+    `docs/design/wp-4996-keys-default-deny.md`), provided that substitution
+    is recorded: `M`'s written type, paired with `M'`'s substituted type at
+    each fixed position, is accepted by this closed grammar (each walk
+    bounded by depth 32 and 1024 steps; anything else fails closed):
+    - a non-instantiation-dependent type, or a non-pack template type
+      parameter;
+    - another member typedef of `P` or of a class enclosing `P` (a member
+      class of a class template), recursively, paired with its
+      instantiation in `C` or in the concrete class enclosing `C` that was
+      instantiated from it;
+    - a class template-id whose arguments pass (types by this grammar,
+      expressions that are not value-dependent or name a non-pack
+      non-type template parameter, values of non-dependent type); a type
+      parameter reads its argument from `C` or from an enclosing concrete
+      class paired as above. Every parameter past the written arguments
+      took its default, and the concrete argument there is fixed only
+      when that substitution is recorded, so each must pass: a trailing
+      pack is empty; a default used as written (not dependent and not a
+      retargetable template-id) is the same in every specialization;
+      otherwise, against the concrete template-id's full argument list
+      (one argument per parameter; an unpaired template-id fails closed),
+      the `DefaultArg` key for the canonical arguments before it must
+      have outcome `Substituted`, account `0` and recursively complete
+      delegations (so a nested default whose own key misses charges too),
+      and with no key the default's written form, paired with its
+      concrete argument, must itself pass this grammar (template
+      parameters only, no member typedef or type parameter read back
+      through a class). Defaults are never dropped: a default whose
+      substitution misses (`class U = typename Cond<noexcept(T()), ...>::type`,
+      `bool B = noexcept(T())`) flips the selected specialization and the
+      cast's type, and charges;
+    - an alias template-id, only when paired with the concrete alias
+      template-id of the same template, whose `Alias` key for the concrete
+      converted arguments (the alias type keeps its written arguments; its
+      identity has the defaults filled in) has outcome `Substituted`,
+      account `0`, and recursively complete delegations (no key: the
+      delegation is provably trivial), and whose arguments pass, defaults
+      included, as for a class template-id;
+    - `typename Q::n`, only when paired: the concrete type (through
+      `Elaborated`) is a member typedef `f` of a class `K` that is not in a
+      dependent context, and the qualifier `Q` (after at most a
+      non-dependent prefix) names `K` itself, read back at a fixed
+      position: a type parameter of `P`'s own template whose concrete
+      argument is canonically `K`; an own member typedef of `P`
+      (recursively recorded) whose instantiation is canonically `K`; a
+      class template-id of `K`'s template with passing arguments
+      (defaults checked against `K`'s arguments); or
+      `Q2::template t<...>` / `typename Q2::t` where `K` is named `t`,
+      `Q2` names `K`'s enclosing class, and the arguments of a member
+      class template-id pass the same way. `K` (and every class a qualifier
+      names on the way) must not rest on a partial match with a miss:
+      neither the accepted partial's `PartialMatch` key nor any rejected
+      partial's committed key for `K`'s arguments may be uncounted or
+      have a miss. The member typedef `f` is itself held to this grammar:
+      written directly in `K` (an explicit or non-template class, no
+      pattern) its type substituted nothing; instantiated from member `m`
+      of `K`'s pattern (the primary's or a partial specialization's
+      class), `m`'s written type paired with `f`'s type must pass it with
+      `(pattern of K, K)` in place of `(P, C)`, so a typedef in another
+      specialization whose own substitution charges (an alias key with a
+      miss, a missed partial match) charges the cast too. A member found
+      in a base of the named class and an alias template in a qualifier
+      fail closed;
+    - `typename Q::template t<A...>` used as a type, only when paired: the
+      concrete type (through `Elaborated`) is the alias template-id of a
+      member alias template named `t` of a class `K` as above that `Q`
+      names, with a complete `Alias` key for the concrete converted
+      arguments (as for alias template-ids) and passing arguments,
+      defaults included; any
+      other dependent template name used as a type fails closed;
+    - `Elaborated` with at most a namespace-only qualifier, `Paren`,
+      pointers, and references around these.
 
   A resolved enumerator follows
   the same rule, including an implicit value that counts up from an
-  earlier dependent initializer. For `BaseClause` (WP-4986), when a concrete
+  earlier dependent initializer, under **rule E1** (WP-5061;
+  `_S_local_capacity = 15 / sizeof(_CharT)`): a concrete enumerator whose
+  pattern value is value-dependent is proved when its enumeration's
+  pattern has no dependent fixed underlying type and every enumerator of
+  that pattern with a value-dependent value (the enumerator read and each
+  sibling, paired by position with the concrete enumeration's
+  enumerators, since the values fix the underlying and promoted type,
+  `[dcl.enum]/7`, `[conv.prom]/3`) counts from an initializer that,
+  paired with the concrete initializer written by an instantiation of the
+  same enumerator, is a pure value form above. Its only dependence is
+  then `sizeof`/`alignof` of fixed-layout arguments, literals, non-type
+  template parameters, and builtin operators; an enumerator reading
+  another enumerator or a variable, a call, `sizeof` of a class template
+  specialization, and a dependent fixed underlying type still charge.
+  For `BaseClause` (WP-4986), when a concrete
   class template specialization (primary, partial, or member class template)
   or depth-0 member class of a class template specialization instantiates a
   pattern base-clause (`Substituter::class_bases`, `RegionPart::BaseClause`
@@ -13055,8 +13149,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   `ConstexprBody`, where both pattern and concrete bodies are single-statement
   `CompoundStmt`s containing one `ReturnStmt` with an operand and no `ParmVar`
   reference) is built strictly from pure dependent value forms
-  (`is_pure_dependent_value_expr` with `closed = Some(ks)`) plus the closed
-  proof rules **R1** and **R2** below; every other form, including any future
+  (`is_pure_dependent_value_expr` with `closed = Some(ks)`, which includes
+  the cast rule **R3** and reads enumerators under **E1**, both WP-5061,
+  above) plus the closed proof rules **R1** and **R2** below; every other form, including any future
   expression or statement form, charges one miss. Every predicate below is a
   closed grammar over written declarations (returning `false` for every
   unlisted node kind at every recursion level and at the depth limit); no
@@ -13358,6 +13453,105 @@ Over-reporting is acceptable; under-reporting is a defect.
   attempt key instead, WP-4649). In a constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
+  **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits
+  above, a class-property trait (T1: `__is_empty`, `__is_final`, `__is_polymorphic`, `__is_abstract`,
+  `__is_aggregate`, the trivially/standard-layout/literal/destructible/relocatable traits,
+  `__has_trivial_*`, `__has_virtual_destructor`, `__has_unique_object_representations`,
+  `__is_base_of`, `__is_virtual_base_of`) and an operation trait (T2: `__is_constructible`,
+  `__is_assignable`, `__is_convertible`, `__is_invocable` and their nothrow/trivially forms,
+  `__reference_*_from_temporary`, `__has_nothrow_*`, `__builtin_*_synthesizes_from_spaceship`) read only extents:
+  operand class completions, the overload resolution, access and deletedness they perform, and the member
+  declarations, default arguments, default member initializers and exception specifications that this
+  forms. Such a non-dependent trait node is proved when it was evaluated under the same holder (key scope,
+  entity extent or deduced-default attempt, told apart by a per-holder serial) that is now walking it,
+  since that holder already received every charge of the evaluation; the closing proof of a `VarInit` or
+  `ConstexprBody` key accepts a trait evaluated under that key's own scope. A trait evaluated under any
+  other holder (a non-dependent trait of a template pattern, a repeat or blocked holder) still charges.
+  The evaluation records the classes it reads (WP-5055): its operands (through cv, references and
+  arrays, not through a pointer, member pointer or function type); both types of every conversion whose
+  user-defined conversions it enumerates or whose argument is a braced list (and an object argument's
+  type); the class and the lexical class (a friend) of every function it considers as a candidate;
+  every class whose completion it requests, whose bases it queries (the derived class of a derivation test,
+  whose definition and, through its subobject walk, its bases' definitions decide it; the base class
+  only when it is invalid or not complete at the query: otherwise only its identity is compared, since
+  a class that is not among the derived class's bases gives `false` whatever its definition, and one
+  that is is read by the derived class's walk), or whose special members or
+  definition bits it reads (an aggregate's class included); every class whose scope it enters to check a
+  constraint or instantiate a member (enclosing classes included); the class whose converting
+  constructors decide when a non-dependent parameter's conversion is checked; the associated classes of
+  an argument-dependent lookup, whose friends it reads; and the class of every temporary or deleted
+  object whose destructor a nothrow answer reads (in a default argument or default member initializer
+  the operation uses included). A pointee, signature or return class is thus read only where a
+  completion is requested, a base is queried or a call is formed. Template arguments are not looked
+  through, and dependent types are skipped. At its end each read class that has a definition
+  is linked as a completion of the holder (as a requested completion is) and charges when its subobject
+  walk misses: when it, or transitively a subobject class of it (a base, or the class of a non-static
+  data member, arrays peeled; a pointer or reference member is no subobject), is in `extent_miss`, when
+  that subobject closure is deeper than 16 (unproved, as for `sizeof`), or when a class of it cannot be
+  walked (incomplete, invalid, dependent, or a definition still being completed without an open extent
+  of its own). A class read through a conversion function's result, a converting constructor's
+  parameter or a candidate that lost or failed is thus charged although no operand names it, for a
+  `false` answer as for a `true` one. No trait answer is cached: every build of a trait node evaluates
+  it again and records its read set again, so reuse charges as the first evaluation did. Under
+  written-reference verification a build with debug assertions also audits each evaluation: a class
+  definition it looked up outside the subobject closure of its read set, outside the classes being
+  defined and outside the extents it opened is reported (`trait read outside its read set`) and
+  charges; lookups that read no class contents (naming a specialization, attribution hints, route and
+  digest bookkeeping) are not audited. Every class is walked, an
+  implicit instantiation included: its own entity extent does not summarize every class it is built on
+  (a class whose extent opens at its `}`, or one whose late declaration parts miss after the extent read
+  it). The walk is memoized per class for the unit, and its answer is a function of the class's
+  subobjects and `extent_miss` alone, so it never depends on what was walked before, and a PCH or module
+  consumer (which starts with no memo) gives the same answer: a class reached under its own open extent
+  (whose misses that extent takes) reads as missed iff that extent has already recorded a miss (a read
+  before the miss cannot depend on it) or the class is already in `extent_miss` (a re-opened class
+  extent, below: the earlier miss precedes the read; WP-5055 r4) and is not memoized, a missed answer is kept, and a class with a
+  memoized clean answer entering `extent_miss` drops every clean answer. A class no extent of its own
+  covers (a non-template class, an explicit or member specialization, a local class) is accounted like a
+  specialization with no arguments, through its declaration extent (WP-5055): the extent opens at the
+  class's head, before its base clause, and is kept through its completion at `}` (destructor and
+  eligible member selection, the implicit members declared at `}`, the defaulted members' deletedness);
+  the replay of its default arguments, exception specifications and default member initializers
+  re-opens it, its member bodies do not (a body is not a declaration), except the inline body of a
+  member or hidden friend declared with a placeholder return type (`auto`, `decltype(auto)`, `-> auto`,
+  `operator auto`, a member function template's included), whose deduction decides the member's
+  declared type: each such body replays under the re-opened extent (WP-5055 r3), and a body of a
+  member whose return type is written stays outside it. A re-opened extent keeps the class's earlier
+  miss: under it, the walk, the completion link (X3) and a member alias template's key read the class
+  as missed when it is already in `extent_miss`. Re-opening happens only at the end of the class's own
+  definition, after every earlier extent of the class has ended, in every unit that parses the class,
+  so the answer does not depend on reading order, and a PCH or module image (which records
+  `extent_miss`) never re-opens it. A class with no parsed head (a
+  closure type, a synthesized or reflection-defined class) opens it at its `}`. Every exit of the
+  class's definition ends the extent. A miss there puts the class in `extent_miss` and charges the
+  holder below (a nested class charges its enclosing class), so every key that reads the class charges,
+  through the completion link (X3) or the walk, a trait or not. The aliased type of a member alias
+  template is one of its class's declarations: the alias's key links the class (X3) when it opens, so it
+  charges when the class, one accounted through its declaration extent (a non-template class, an
+  explicit specialization), is in `extent_miss`, or, under the class's own open extent, when that
+  extent has already missed. Not covered (known gaps): reads made by a declaration at namespace scope
+  (an out-of-line definition of a placeholder member included), non-dependent reads in a template's
+  definition (a class template's non-dependent member alias template or typedef), which are in no
+  extent, and a member alias template of an implicitly instantiated class, whose class-wide bit is not
+  linked. A
+  specialization's own completion is linked as for any other read, so a reader
+  of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
+  that charge). The account never depends on which implicit members unrelated code declared before: a
+  class-property trait reads a lazily declared member only where it declares it when absent (the trivial
+  default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
+  would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default
+  constructor's deletedness) charges in every order. Member facts formed lazily after completion are
+  extents of their own: the declaration of an implicit member or inheriting constructor and an out-of-line defaulted comparison's deletedness
+  record a miss in `extent_miss`; an implicit or defaulted member's computed exception specification
+  records it in `exc_spec_miss` (carried in PCH snapshots and module declaration images like
+  `extent_miss`). Every overload candidate, selected destructor and cached inheriting constructor is
+  probed, so reuse charges as the first formation did, and a computed specification is proved only when
+  it is not in `exc_spec_miss`. A T2 evaluation also walks its built operation expression (unevaluated
+  operands skipped, at most 4096 nodes, else a charge): each default argument and default member
+  initializer is reached, and for a nothrow trait each named function's exception specification. The
+  traits `__is_complete_type`, `__builtin_is_structural`, `__is_layout_compatible`,
+  `__is_pointer_interconvertible_base_of`, `__builtin_structured_binding_size`, unlisted traits, array
+  and expression traits stay charged (T3).
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,

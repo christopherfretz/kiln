@@ -1838,6 +1838,13 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
             self.verify_completed_written_substitutions();
+            #[cfg(debug_assertions)]
+            self.report_stray_trait_reads();
+            let open = self.open_extent_count();
+            if open != 0 {
+                let msg = format!("{open} entity extent(s) open at the end of the unit");
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
         }
     }
 
@@ -4872,6 +4879,9 @@ impl Sema<'_, '_> {
         if !kiln_ast::assoc::is_class_kind(self.kind_of(class)) {
             return None;
         }
+        // Route bookkeeping, no read of the evaluation in progress (the
+        // trait read-set audit skips it, spec/ast.md §18.14.11).
+        let _quiet = kiln_ast::ast::audit_quiet();
         let target = raw.or(entity);
         let name = target.map(|d| self.ast.decls.get(d).name()).or(spelling)?;
         if name == DeclName::EMPTY {

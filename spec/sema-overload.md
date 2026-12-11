@@ -1207,12 +1207,48 @@ target `T` where `S` is `T` or derived from `T` is a non-viable candidate
 (`CandidateFailure::TrivialConversion`, clang `ovl_fail_trivial_conversion`;
 [class.conv.fct]/1, [over.ics.user]/4), checked after the object argument,
 the constraints and `explicit`, before the result: the copy or move
-constructor initializes such an object (spec/sema.md §6, WP-609). Overload
-resolution instantiates only the declaration of a conversion function
-template specialization (deduction and substitution of its type; a
-deduced return type is the one exception that needs the definition,
-[dcl.spec.auto]/12), never its definition; the definition is instantiated
-when the selected specialization is odr-used ([temp.inst]/11).
+constructor initializes such an object (spec/sema.md §6, WP-609).
+Whether a class is derived from another where the answer decides a
+conversion is `Sema::derived_from_at(derived, base, loc)` (clang
+`IsDerivedFrom(Loc, ..)`, WP-5056): the same class, or a class whose
+definition is already invalid, is derived from nothing and nothing is
+instantiated; otherwise derivation depends on completeness, so an
+undefined class template specialization `derived` (never `base`) is
+implicitly instantiated at `loc` ([temp.inst]/2), silently: errors in its
+definition are diagnosed with a "requested here" note at `loc`, an
+incomplete class is not. The answer, and `__is_convertible`'s, does not
+depend on whether the class was instantiated before. A class still being
+defined (or instantiated) answers by its base-clause; one whose
+instantiation has just failed is derived from nothing (clang's first test
+of such a class still answers by its bases: kiln differs only in the
+recovery after the diagnosed failure). Reference-relatedness
+([dcl.init.ref]/4) is `Sema::complete_derived`: the class must also be
+complete (clang `CompareReferenceRelationship`), so a class being defined
+binds no base reference (`__is_convertible(D&, const Meta&)` is false in
+`D`'s body; by value, its conversion to the base is a derived-to-base
+Conversion whose copy constructor then cannot bind it: "no viable
+conversion from 'D' to 'Meta'", as clang). `loc` is the begin of the
+source expression (the list's `{` for a list's single element of a class
+target, except clang 22's non-aggregate target: the element). The sites: the class to
+class conversion of `try_implicit_conversion` ([over.best.ics]/6),
+`ref_related` and the reference binding of `bind_reference`
+([dcl.init.ref]/4, `complete_derived`), the single element of a list
+converted to a class ([over.ics.list]/3) or initializing an aggregate
+([dcl.init.list]/3.2, and any class at `-fclang-compat<22`, DR1467 as clang
+19 applies it; both C++11 rules, not applied in C++03), a conversion
+function's result ([over.match.copy]/1.2: a class prvalue result must be
+complete, so one being defined is not viable, clang
+`AddConversionCandidate`), a copy-initialization from a class taking the
+constructors ([dcl.init.general]/16.6.2.1, `construct_from_class` and
+`ctor_overload`), the `_Atomic` class initialization extension, and the
+pointer ([conv.ptr]/3) and pointer-to-member ([conv.mem]/2: the TO class
+is the derived one) conversions. Ranking ([over.ics.rank]) and diagnostics
+keep the pure `is_derived_from`: the conversion being ranked completed the
+classes. Overload resolution instantiates only the declaration of a
+conversion function template specialization (deduction and substitution
+of its type; a deduced return type is the one exception that needs the
+definition, [dcl.spec.auto]/12), never its definition; the definition is
+instantiated when the selected specialization is odr-used ([temp.inst]/11).
 -Wclass-conversion ("will never be used") is reported only for a
 conversion function declared outside any template instantiation (clang
 suppresses it for instantiated members).

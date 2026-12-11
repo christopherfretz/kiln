@@ -154,6 +154,9 @@ impl Sema<'_, '_> {
         for x in chain.into_iter().rev() {
             let s = match self.kind_of(x) {
                 DeclKind::CXXRecord => {
+                    // A class whose scope the context enters is read
+                    // (trait read sets, spec/ast.md §18.14.11).
+                    self.note_class_read(x);
                     Scope::new(ScopeKind::Record, Some(self.ast.definition(x).unwrap_or(x)))
                 }
                 DeclKind::Namespace => Scope::new(ScopeKind::Namespace, Some(x)),
@@ -245,7 +248,14 @@ impl Sema<'_, '_> {
         self.deferred_call_refs = saved.deferred_call_refs;
         let inner = std::mem::replace(&mut self.special.pending_tid_uses, saved.pending_tid_uses);
         self.special.pending_tid_uses.extend(inner);
-        self.classes = self.suspended_classes.pop().unwrap_or_default();
+        let inner =
+            std::mem::replace(&mut self.classes, self.suspended_classes.pop().unwrap_or_default());
+        // A class build the context abandoned ends its declaration extent
+        // (spec/ast.md §18.14.11, WP-5055 addendum A1): the extent stack
+        // stays balanced.
+        for b in inner.into_iter().rev() {
+            self.end_class_extent(b.decl_extent, b.record);
+        }
         self.cleanup = saved.cleanup;
         self.extend_collector = saved.extend_collector;
         self.range_for_outer_depth = saved.outer_depth;
@@ -293,7 +303,9 @@ impl Sema<'_, '_> {
             return Err(());
         }
         if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
-            if self.ast.definition(s).is_some() && !self.defining.contains(&s) {
+            // Naming the specialization reads none of its contents (the
+            // trait read-set audit skips it, spec/ast.md §18.14.11).
+            if self.ast.definition_unaudited(s).is_some() && !self.defining.contains(&s) {
                 self.note_reused_partial_selection(s);
             }
             return Ok(s);
@@ -714,6 +726,7 @@ impl Sema<'_, '_> {
         };
         if let Some(k) = alias_key {
             self.key_scope_defer_parent(k, parent);
+            self.link_member_alias_class(tmpl);
         }
         // Names in the aliased type are looked up from the alias's own
         // context, not from the use ([temp.res.general]/1): `f<int>(t)`
@@ -2497,7 +2510,12 @@ impl Sema<'_, '_> {
                 let _ = self.special.cmp.lookups.insert(first, lookups);
             }
             let from = self.ast.decls.get(def).ctx().unwrap_or(self.ctx);
-            if self.check_defaulted_comparison(f, ck, from) {
+            // Its deletedness is a lazy member fact (spec/ast.md §18.14.11,
+            // WP-5033 M3): a miss charges its readers (`add_candidate`).
+            let me = self.begin_member_extent(f, true);
+            let invalid = self.check_defaulted_comparison(f, ck, from);
+            self.end_member_extent(me, Some(f), crate::written_keys::MemberFact::Declaration);
+            if invalid {
                 let _ = self.special.cmp.invalid.insert(first);
             } else {
                 self.define_defaulted_comparison(f, dl);

@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 306)
+u32 FORMAT_VERSION                      little-endian (now 307)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -445,6 +445,12 @@ the directive lines), its record's decode by about 1.5 ms within a
 175-260 ms restore, the consumer's peak RSS by about 2%. A PCH built
 without recording writes no record byte and is the same size as before
 (38,677,292 bytes): bench/pch, which does not record, is unchanged.
+
+Version 307 (WP-5033) adds `TemplState::exc_spec_miss`, the functions whose
+computed implicit or defaulted exception specification (a lazy member
+extent) read a part no written proof or key covers (spec/ast.md
+§18.14.11): a trait or key that reads the specification after the prefix
+charges as the first read did.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -11970,8 +11970,9 @@ void c(box &r, const char *v) { r = v; }
 /// `__is_constructible`, `__is_trivially_copyable`, signedness/destructibility
 /// helpers) and `decltype` call-deduction bases (`std::conjunction`,
 /// `std::disjunction`, `std::negation`) at both clang-compat 19 and 22.
-/// Since WP-5018 the keys whose base reads a non-pure builtin trait charge
-/// one miss each and every other account closes.
+/// Since WP-5033 a base that reads a class-property or operation builtin
+/// trait of a non-template class closes too; only `std::is_invocable_r`
+/// (which reads more than its trait) may still charge one miss.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -12030,32 +12031,21 @@ HoldInvoc<int> hinvoc;
         let stdout = String::from_utf8_lossy(&o.stdout);
         let stderr = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(0), "{std_flag} {compat} failed:\n{stderr}");
-        // WP-5018 / WP-5026 (§18.14.11, default-deny): a base-clause or alias
-        // whose argument is a non-pure builtin trait (`__is_empty`, `__is_final`,
-        // `__is_trivially_copyable`, `__is_constructible`, and with newer
-        // libstdc++ `__is_destructible`) or `std::is_invocable_r` charges its
-        // key one miss; callers delegate to it with no miss of their own.
+        // WP-5033 (§18.14.11): a base-clause or alias whose argument is a
+        // class-property or operation builtin trait (`__is_empty`,
+        // `__is_final`, `__is_trivially_copyable`, `__is_constructible`,
+        // `__is_destructible`) of a non-template class is proved by its
+        // holder and closes; `std::is_invocable_r` may still charge its key
+        // one miss, and callers delegate to it with no miss of their own.
         let trait_key = |l: &str| {
-            [
-                "base-clause:std::is_empty@",
-                "base-clause:std::is_final@",
-                "base-clause:std::is_trivially_copyable@",
-                "base-clause:std::is_constructible@",
-                "base-clause:std::is_destructible@",
-                "base-clause:std::is_invocable_r@",
-                "alias:std::__is_constructible_impl@",
-            ]
-            .iter()
-            .any(|k| l.strip_prefix("keys  key=").is_some_and(|r| r.starts_with(k)))
+            l.strip_prefix("keys  key=")
+                .is_some_and(|r| r.starts_with("base-clause:std::is_invocable_r@"))
         };
         for want in ["is_empty", "is_final", "is_trivially_copyable"] {
             let head = format!("keys  key=base-clause:std::{want}@");
             assert!(
-                stdout.lines().any(|l| l.starts_with(&head) && l.ends_with(" unaccounted=1"))
-                    && stdout
-                        .lines()
-                        .any(|l| l.starts_with(&head) && l.ends_with(" unaccounted-misses=1")),
-                "{std_flag} {compat}: expected a charged std::{want} base-clause key"
+                stdout.lines().any(|l| l.starts_with(&head) && l.ends_with(" unaccounted=0")),
+                "{std_flag} {compat}: expected a closed std::{want} base-clause key"
             );
         }
         let bad: Vec<&str> = stdout
@@ -13226,6 +13216,218 @@ static_assert(UseFn<int>::value && !UseFn<long>::value);
         &img_required,
     );
     assert_eq!(via_image, via_replay);
+}
+
+/// The trait keys of a `-fkiln-dump-written-refs` dump, as
+/// `alias:Name<args>` with locations dropped, and their accounts.
+fn trait_key_accounts(dump: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for l in dump.lines() {
+        let Some(rest) = l.strip_prefix("keys  key=alias:") else { continue };
+        let Some((head, account)) = rest.split_once(" rows=") else { continue };
+        let (Some(at), Some(args)) = (head.find('@'), head.find('<')) else { continue };
+        let _ = out.insert(format!("{}{}", &head[..at], &head[args..]), account.to_owned());
+    }
+    out
+}
+
+/// WP-5055 (spec/ast.md §18.14.11): a trait's read set is a function of the
+/// AST, `extent_miss` and the classes the evaluation reads, so a consumer
+/// that gets the classes and `extent_miss` from a PCH prefix or a module
+/// interface (its image and its replay) and evaluates the trait gives the
+/// same accounts as one file: a conversion function's result class, a
+/// converting constructor's parameter class and a derived-to-base pointee
+/// built on the missed `H<long>` charge, their clean twins stay complete.
+#[test]
+fn wp5055_trait_read_sets_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5055-trait-read-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B> struct Dt {};
+template <> struct Dt<false> { ~Dt() = delete; };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {
+  Dt<noexcept(W<T>())> d;
+};
+template <class T> struct HC : Meta { T t; };
+struct D : Meta { H<long> h; };
+struct Src { operator D() const noexcept; };
+struct Src2 {};
+struct P { P(Src2); H<long> h; };
+struct T2 { T2(P); };
+struct D6 : H<long> {};
+struct S6 { operator D6 *() const; };
+struct DC : Meta { HC<long> h; };
+struct SrcC { operator DC() const noexcept; };
+struct PC { PC(Src2); HC<long> h; };
+struct T2C { T2C(PC); };
+";
+    let consumer = "\
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
+using a1 = Conv<Src, Meta>;
+using a2 = Ctor<T2, Src2>;
+using a3 = Conv<S6, Meta *>;
+using c1 = Conv<SrcC, Meta>;
+using c2 = Ctor<T2C, Src2>;
+static_assert(!a1::value && !a2::value && !a3::value && c1::value && c2::value);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("Conv<Src, Meta>", "0 unaccounted=1"),
+        ("Ctor<T2, Src2>", "0 unaccounted=1"),
+        ("Conv<S6, Meta *>", "0 unaccounted=1"),
+        ("Conv<SrcC, Meta>", "0 unaccounted=0"),
+        ("Ctor<T2C, Src2>", "0 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
+/// WP-5055 addendum A1-A4 (spec/ast.md §18.14.11): a non-template class's
+/// declaration extent puts it in `extent_miss`, which a PCH and a module
+/// interface carry, so a consumer whose keys read the class (a trait over a
+/// converting constructor's parameter, a conversion result or a field; a
+/// member return type, a static member and a nested class's typedef read
+/// by non-trait keys) gives the same accounts as one file: charged over the
+/// missed member declarations, complete over the clean twins.
+/// (`Tr<long>` misses through its field's unkeyed `noexcept`; a member
+/// alias over a dependent nested type is avoided: an image consumer of a
+/// module that instantiates one fails the verifier on its own, also before
+/// WP-5055.)
+#[test]
+fn wp5055_class_declaration_extents_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5055-class-decl-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+struct Meta {};
+struct Other {};
+struct Src2 {};
+struct NT { NT(const NT &); };
+template <bool B> struct Dt {};
+template <class T> struct Tr { Dt<noexcept(W<T>())> d; using type = Src2; };
+template <class T> struct TrB { Dt<noexcept(W<T>())> d; using type = Meta; };
+template <class T> struct TrF { Dt<noexcept(W<T>())> d; using type = NT; };
+template <class T> struct TrC { Dt<__is_same(T, long)> d; using type = Src2; };
+struct T6 { T6(Tr<long>::type); };
+struct S5 { operator TrB<long>::type() const; };
+struct S8 { TrF<long>::type m; };
+struct S5b { TrB<long>::type f() const; };
+struct SM { static constexpr bool v = noexcept(W<long>()); };
+struct Out { struct In { using type = TrB<long>::type; }; };
+struct T6C { T6C(TrC<long>::type); };
+struct S5bC { TrC<long>::type f() const; };
+";
+    let consumer = "\
+template <class T, class A> using Ctor = IC<bool, __is_constructible(T, A)>;
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> using TC = IC<bool, __is_trivially_copyable(T)>;
+template <class T> using Ret = decltype(((T *)0)->f());
+template <class T> using SV = IC<bool, T::v>;
+template <class T> using InT = typename T::In::type;
+using u6 = Ctor<T6, Src2>;
+using u5 = Conv<S5, Meta>;
+using x1 = TC<S8>;
+using r5 = Ret<S5b>;
+using s1 = SV<SM>;
+using n2 = InT<Out>;
+using c6 = Ctor<T6C, Src2>;
+using cr5 = Ret<S5bC>;
+static_assert(u6::value && u5::value && !x1::value && !s1::value && c6::value);
+static_assert(__is_same(r5, Meta) && __is_same(n2, Meta) && __is_same(cr5, Src2));
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("Ctor<T6, Src2>", "0 unaccounted=1"),
+        ("Conv<S5, Meta>", "0 unaccounted=1"),
+        ("TC<S8>", "0 unaccounted=1"),
+        ("Ret<S5b>", "1 unaccounted=1"),
+        ("SV<SM>", "1 unaccounted=1"),
+        ("InT<Out>", "2 unaccounted=1"),
+        ("Ctor<T6C, Src2>", "0 unaccounted=0"),
+        ("Ret<S5bC>", "1 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
 /// WP-4999 (`spec/ast.md` §18.9.3, §18.10.1, §18.10.2): a keyless first

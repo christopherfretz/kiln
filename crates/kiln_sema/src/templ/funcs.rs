@@ -71,7 +71,7 @@ impl Sema<'_, '_> {
         let _ = self.templ.fn_spec_failed_gen.remove(&s);
         let _ = self.templ.fn_spec_failures.remove(&s);
         let _ = self.templ.fn_spec_unformed.remove(&s);
-        let _ = self.templ.extent_miss.remove(&self.ast.first(s));
+        self.remove_extent_miss(self.ast.first(s));
         let _ = self.templ.explicit_pending.remove(&s);
     }
 
