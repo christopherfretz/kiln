@@ -16128,16 +16128,8 @@ fn subst_child_lines(dump: &str) -> Vec<String> {
     out
 }
 
-/// spec/ast.md §18.14.11: an alias template that selects a partial
-/// specialization whose closure is charged (its own account, or through
-/// the concept-id it delegates to) delegates to that `PartialMatch` key, whether the selection happens in the consumer or was
-/// already made in a PCH prefix or a module interface (a warm selection the
-/// alias links): a consumer reaches the charge through the same delegation
-/// as one file, and the clean twin stays complete.
-#[test]
-fn subst_child_charges_carry_through_pch_and_bmi() {
-    let dir = scratch("subst-child-charges-carry");
-    let shared = "\
+/// The prefix or interface of [`subst_child_charges_carry_through_pch_and_bmi`].
+const SUBST_CHILD_CARRY_SHARED: &str = "\
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 template <bool B, class A, class B2> struct Pick { using type = A; };
@@ -16174,6 +16166,17 @@ template <class T, class = void> struct PXC { static constexpr int value = 2; };
 template <class T> struct PXC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };
 static_assert(PXW<int>::value == 2);
 ";
+
+/// spec/ast.md §18.14.11: an alias template that selects a partial
+/// specialization whose closure is charged (its own account, or through
+/// the concept-id it delegates to) delegates to that `PartialMatch` key, whether the selection happens in the consumer or was
+/// already made in a PCH prefix or a module interface (a warm selection the
+/// alias links): a consumer reaches the charge through the same delegation
+/// as one file, and the clean twin stays complete.
+#[test]
+fn subst_child_charges_carry_through_pch_and_bmi() {
+    let dir = scratch("subst-child-charges-carry");
+    let shared = SUBST_CHILD_CARRY_SHARED;
     let consumer = "\
 template <class T> using AA = IC<int, HA<T>::value>;
 template <class T> using AW = IC<int, HW<T>::value>;
