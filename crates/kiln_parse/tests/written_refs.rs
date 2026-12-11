@@ -39794,3 +39794,45 @@ fn wp5102_deduction_value_reads_flip_twins() {
         }
     }
 }
+
+/// WP-5102: a deduction inside a class completion (its entity extent holds
+/// the reads, and cannot take a delegation) and its repeat outside one
+/// (the `Deduction` scope is the holder) record the same edges, so the
+/// repeat does not mark the rejected key diverged. The shape is
+/// libstdc++'s `_Optional_base` in-place constructor, reached by the
+/// default and then the copy construction of `Opt<int>`.
+#[test]
+fn wp5102_deduction_delegation_agrees_inside_and_outside_extent() {
+    let src = "\
+template <class T, class... A> constexpr bool ic_v = __is_constructible(T, A...);
+template <bool B, class R = void> struct EI {};
+template <class R> struct EI<true, R> { using type = R; };
+template <bool B, class R = void> using EI_t = typename EI<B, R>::type;
+struct in_place_t {};
+template <class T> struct Base {
+  constexpr Base() = default;
+  template <class... A, EI_t<ic_v<T, A...>, bool> = false>
+  constexpr explicit Base(in_place_t, A &&...) {}
+  Base(const Base &) = default;
+};
+template <class T> struct Opt : Base<T> {
+  constexpr Opt() {}
+};
+Opt<int> c;
+Opt<int> d = c;
+";
+    for compat in [19, 22] {
+        let (_, _, dump) = parse_written_refs_checked("deduce_extent_repeat.cpp", src, compat, true);
+        let keys: Vec<&str> =
+            dump.lines().filter(|l| l.starts_with("keys  key=deduce:Base<int>::Base(")).collect();
+        assert!(
+            keys.iter().any(|l| l.contains(" rows=0 unaccounted=0 rejected")),
+            "compat {compat}:\n{dump}"
+        );
+        assert!(keys.iter().all(|l| !l.contains("diverged")), "compat {compat}:\n{dump}");
+        assert!(
+            keys.iter().any(|l| l.contains("delegation=var-init:ic_v@")),
+            "compat {compat}:\n{dump}"
+        );
+    }
+}

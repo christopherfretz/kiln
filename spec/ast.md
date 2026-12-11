@@ -13467,8 +13467,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   Every charge or committed-key delegation raised while a recording
   `Deduction` scope is open below the charge's holder is also recorded
   on that scope (each such scope gets its own copy; the holder keeps
-  its charge), and when no other holder is found the innermost such
-  scope is the holder. At close, a failed key also links the
+  its charge). A delegation is copied even when the holder is an
+  entity extent, which cannot take it, so a deduction inside a class
+  completion and its repeat outside one, where the scope itself is the
+  holder, record the same edges and the repeat does not diverge. When no
+  other holder is found the innermost such scope is the holder. At close, a failed key also links the
   `VarInit` / `ConstexprBody` delegations of its constexpr lookups (one
   miss when one has no committed key), and when the failure is at the
   signature or after it, a memoized function specialization whose

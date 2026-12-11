@@ -6091,17 +6091,16 @@ impl Sema<'_, '_> {
     }
 
     fn record_delegation_on_holder(&mut self, holder: ExtentHolder, d: SubstDelegation) -> bool {
-        let recorded = self.record_delegation_on_holder_only(holder, d);
-        if recorded {
-            // The recording `Deduction` scopes the holder walk passes take
-            // the delegation too (WP-5102); a holder that cannot take it
-            // charges instead, and the charge reaches them.
-            let (_, tees) = self.extent_holder_tees();
-            for id in tees {
-                self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
-            }
+        // The recording `Deduction` scopes the holder walk passes take the
+        // delegation too (WP-5102), whether or not the holder can: the
+        // same read gives a deduction the same delegation inside an entity
+        // extent as outside one, where the scope is the holder, so a
+        // repeat agrees with the first run.
+        let (_, tees) = self.extent_holder_tees();
+        for id in tees {
+            self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
         }
-        recorded
+        self.record_delegation_on_holder_only(holder, d)
     }
 
     fn record_delegation_on_holder_only(
