@@ -38859,11 +38859,9 @@ fn wp5068_holder_totality_order_twins() {
 /// reads that are not charged yet. Each key of `extent-head-gaps.cpp` flips
 /// its value with `W`'s `noexcept` (checked by [`WP5068_HEAD_GAP_ASSERTS`])
 /// yet is certified in both worlds; a fix flips these pins deliberately.
-const WP5068_HEAD_GAPS: [&str; 3] = [
+const WP5068_HEAD_GAPS: [&str; 2] = [
     // F14: a default written on a forward declaration of a class template.
     "alias:GA2<char>",
-    // F17: a variable template partial specialization's initializer.
-    "alias:GC1<char>",
     // F18: a namespace-scope explicit specialization's template-argument list.
     "alias:GD1<Other>",
 ];
@@ -38871,8 +38869,9 @@ const WP5068_HEAD_GAPS: [&str; 3] = [
 /// The head gaps of WP-5068 that the namespace-scope declaration extent
 /// (WP-5062) closes: it opens before the template head, so the head's reads
 /// are the declaration's, and the reader charges (`cert=0`) while its value
-/// flips.
-const WP5062_HEAD_GAPS_CLOSED: [&str; 11] = [
+/// flips. `GC1` charges since the declaration's base-choice reads are
+/// applied before its declarator is accounted (WP-5062 r9).
+const WP5062_HEAD_GAPS_CLOSED: [&str; 12] = [
     // F14: an out-of-line member class template, a function template
     // redeclaration.
     "alias:GA<char>",
@@ -38887,7 +38886,9 @@ const WP5062_HEAD_GAPS_CLOSED: [&str; 11] = [
     "alias:GH1<char>",
     "alias:GH2<char>",
     "alias:GH3<char>",
-    // F17: a concept's constraint expression.
+    // F17: a variable template partial specialization's initializer, a
+    // concept's constraint expression.
+    "alias:GC1<char>",
     "alias:GC2<char>",
     // F18: an explicit specialization's template-argument list in a class.
     "alias:GF5<Other>",
@@ -39494,6 +39495,65 @@ static_assert(oLCC::value);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+        }
+    }
+}
+
+/// The keys of `extent-namespace-declarator-base-reads.cpp` that charge
+/// (WP-5062 r9 F19): a base-choice read in a namespace-scope declaration's
+/// decl-specifiers, declarator or initializer, applied before the part that
+/// made it is accounted, and the two controls.
+const WP5062_DECLARATOR_BASE_CHARGED: [&str; 10] = [
+    "alias:XV2<int>",
+    "alias:XV1<int>",
+    "alias:Ret<U1>",
+    "alias:Ret<UF2>",
+    "alias:Ret<U4>",
+    "alias:XD1<int>",
+    "alias:XE2<int>",
+    "alias:Ret<UN>",
+    "alias:Ret<U3>",
+    "alias:XM<int>",
+];
+
+/// WP-5062 r9 F19: the base-choice reads a namespace-scope declaration makes
+/// (a member found through a specialization whose base choice missed) charge
+/// the declarator they belong to at compat 19 and 22 while their values
+/// flip, and the clean second declarator (`XD2<int>`) stays complete, under
+/// the verifier.
+#[test]
+fn wp5062_declarator_base_choice_reads_charge() {
+    use std::fmt::Write as _;
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/extent-namespace-declarator-base-reads.cpp"
+    );
+    for compat in [19, 22] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(kv2::value == ({yes} ? 5 : 6) && kv1::value == ({yes} ? 8 : 5));
+static_assert(__is_same(k1, int) == {yes} && __is_same(kf2, int) == {yes} && __is_same(k4, int) == {yes});
+static_assert(kd1::value == ({yes} ? 5 : 6) && cd2::value == 11);
+static_assert(ke2::value == ({yes} ? 8 : 5) && __is_same(kn, int) == {yes});
+static_assert(__is_same(k3, int) == {yes} && km::value == ({yes} ? 5 : 6));
+"
+            );
+            let (accounts, dump) = key_accounts("declarator_base_reads.cpp", &twin, compat);
+            for label in WP5062_DECLARATOR_BASE_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            assert_eq!(
+                accounts.get("alias:XD2<int>"),
+                Some(&Some(0)),
+                "XD2 sizeof({size}) compat {compat}:\n{dump}"
+            );
         }
     }
 }

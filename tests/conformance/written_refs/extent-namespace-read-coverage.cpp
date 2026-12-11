@@ -8,9 +8,13 @@
 // pattern at a point that is not itself a namespace-scope declaration
 // head, and the body of a call operator specialized after the declaration
 // containing its lambda-expression has ended. Those, and the other open
-// paths below, are `g` rows: `unaccounted=0` on the reader while the value
-// flips with `W`'s `noexcept`. `o` rows are conservative charges (no
-// flip); `c` rows are clean and complete.
+// paths below, are `g` rows. The ones still open (`gA10`..`gA13`, `gB4`,
+// `gB4b`, `gB9`, `gB10`, `gB12`, `gB13`, `gB16h`) are `unaccounted=0` on
+// the reader while the value flips with `W`'s `noexcept`; the other `g`
+// rows were open here and now charge through a class template's member
+// extents (WP-5068) or the body closure (WP-4641), and keep their names.
+// `o` rows are conservative charges (no flip); `c` rows are clean and
+// complete.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-namespace-read-coverage.refs
@@ -229,11 +233,11 @@ struct PQ3 { Pick<noexcept(W<long>()), int, char>::type x; };
 constexpr bool q3 = requires { sizeof(PQ3); } && sizeof(PQ3) == sizeof(int);
 template <class T> using XQ3 = IC<bool, q3 && sizeof(T)>;
 using kQ3 = XQ3<int>;
-// A class with no miss whose fact was formed through a read no bit holds (a
-// `constexpr` function body, a generic lambda's body, a class template's
-// static member): `noexcept`, a requires-expression or a trait the walk does
-// not count as proved over it charges by default-deny. A proved trait and
-// `sizeof` over it do not (the `gS` rows at the end).
+// A class with no miss whose fact was formed through a `constexpr` function
+// body, a generic lambda's body or a class template's static member (held by
+// its member extent, WP-5068): `noexcept`, a requires-expression or a trait
+// the walk does not count as proved over it charges by default-deny. A
+// proved trait and `sizeof` over it charge too (the `gS` rows at the end).
 constexpr bool fb() { return noexcept(W<long>()); }
 struct PF { PF() noexcept(fb()); };
 constexpr bool r1 = noexcept(PF());

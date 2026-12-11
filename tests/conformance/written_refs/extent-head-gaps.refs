@@ -216,9 +216,11 @@ keys  key=alias:GB6@62:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:GB6@62:26<char> place=written:template@63:13
 keys  key=alias:GB6@62:26<char> root[0]=IC<int, vb6>
 keys  key=alias:GB6@62:26<char> unaccounted-misses=1
-keys  key=alias:GC1@95:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:GC1@95:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:GC1@95:26<char> delegation=partial:vc1@94:34<char *>
 keys  key=alias:GC1@95:26<char> place=written:template@96:13
 keys  key=alias:GC1@95:26<char> root[0]=IC<int, vc1>
+keys  key=alias:GC1@95:26<char> unaccounted-misses=1
 keys  key=alias:GC2@98:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:GC2@98:26<char> delegation=sat:CC2@97:28<char>
 keys  key=alias:GC2@98:26<char> place=written:template@99:13
@@ -299,9 +301,10 @@ keys  key=partial:Pick@17:37<false, Meta, Other> place=unplaced reason=unrecorde
 keys  key=partial:Pick@17:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@17:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@17:37<false, Meta, Other> root[2]=Other
-keys  key=partial:vc1@94:34<char *> rows=0 unaccounted=0 cert=1
+keys  key=partial:vc1@94:34<char *> rows=0 unaccounted=1 cert=0
 keys  key=partial:vc1@94:34<char *> place=subst:alias:GC1@95:26<char>
 keys  key=partial:vc1@94:34<char *> root[0]=char *
+keys  key=partial:vc1@94:34<char *> unaccounted-misses=1
 keys  key=sat:CC2@97:28<char> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:CC2@97:28<char> place=subst:alias:GC2@98:26<char>
 keys  key=sat:CC2@97:28<char> root[0]=SN<long>::v == 1

@@ -13714,10 +13714,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   function template redeclaration, rule K reads in a head, an aliased type, a declaration or a variable
   initializer (a missed alias key committed under it), rule M reads at namespace scope (a member whose
   own declaration missed, found from a namespace-scope template's head, aliased type or initializer), a
-  concept's constraint expression, and an explicit specialization's template-argument list in a class.
+  concept's constraint expression, a variable template partial specialization's initializer, and an
+  explicit specialization's template-argument list in a class.
   Known limits of head reads, later work (WP-5106, the template head as a holder): a default template
   argument written on a class template's forward declaration, a variable template partial
-  specialization's head and initializer, and the template-argument list of a class's explicit
+  specialization's head, and the template-argument list of a class's explicit
   specialization at namespace scope are not replayed and not charged. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
@@ -13734,7 +13735,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   instantiation. A simple-declaration's decl-specifiers are read by each declarator, and a declarator's
   own part (its declarator and initializer) charges that declarator alone; a miss in the initializer
   alone is dropped for a variable whose type is written, complete, not `const` and not a reference, and
-  which is not `constexpr`, since no constant expression reads its value. A use charges where it names
+  which is not `constexpr`, since no constant expression reads its value. A base-choice read queued in
+  the declaration (rule L, a member found through a specialization whose base choice missed) is
+  applied to the extent at the end of the decl-specifiers, before an initializer and at the end of
+  each declarator, so it charges the part that made it. A use charges where it names
   such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
   an overload candidate, a concept-id, an alias template-id, and a typedef or alias written as a
   nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it

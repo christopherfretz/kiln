@@ -16526,6 +16526,8 @@ impl Sema<'_, '_> {
     /// every declarator reads them, each its own part besides.
     pub fn act_on_namespace_decl_specifiers(&mut self) {
         if let Some(i) = self.ns_decl_innermost() {
+            // The decl-specifiers' base-choice reads are every declarator's.
+            self.drain_base_choice_reads();
             let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
             self.key_scopes.ns_decls[i].head_missed = Some(missed);
         }
@@ -16537,6 +16539,8 @@ impl Sema<'_, '_> {
     /// ([`Self::initializer_read_by_uses`]).
     pub fn act_on_namespace_declarator_init(&mut self, v: Option<DeclId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
+        // The declarator's base-choice reads are not the initializer's.
+        self.drain_base_choice_reads();
         let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
         let read = v.is_none_or(|v| self.initializer_read_by_uses(v));
         self.key_scopes.ns_decls[i].at_init = Some((missed, read));
@@ -16565,6 +16569,9 @@ impl Sema<'_, '_> {
     /// state.
     pub fn act_on_namespace_declarator(&mut self, v: Option<DeclId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
+        // The base-choice reads the declarator made are applied before its
+        // part is accounted.
+        self.drain_base_choice_reads();
         let Some(head) = self.key_scopes.ns_decls[i].head_missed else { return };
         let at_init = self.key_scopes.ns_decls[i].at_init.take();
         let bodies = std::mem::take(&mut self.key_scopes.ns_decls[i].lambda_bodies);

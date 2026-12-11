@@ -4,7 +4,7 @@
 // missed base choice (`SN<long>`'s base follows `W`'s `noexcept`), so its
 // value flips with `W` (Other over `sizeof(int)`, Meta over `sizeof(long)`).
 // The namespace-scope declaration extent (WP-5062) opens before the template
-// head, so most of these readers charge (`cert=0`); `GA2`, `GC1` and `GD1`
+// head, so most of these readers charge (`cert=0`); `GA2` and `GD1`
 // are still certified in both worlds: known gap, WP-5106 (the template head
 // as a holder). The tests pin both so that a change flips them deliberately.
 // `NR::rd<char>` is the twin that charged before either.
@@ -88,8 +88,8 @@ struct NR { template <class U> using rd = Pick<sizeof(U) == 1, NF8::t, int>; };
 using nr = NR::rd<char>;
 
 // F17. A variable template partial specialization's initializer (GC1) and a
-// concept's constraint expression (GC2) are not replayed. GC2 charges
-// (WP-5062); GC1 is a known gap, WP-5106.
+// concept's constraint expression (GC2) are not replayed. Both charge
+// through the namespace-scope declaration extent (WP-5062).
 template <class U> constexpr int vc1 = 0;
 template <class U> constexpr int vc1<U *> = SN<long>::v;
 template <class U> using GC1 = IC<int, vc1<U *>>;
