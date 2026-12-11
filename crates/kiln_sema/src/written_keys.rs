@@ -6198,11 +6198,11 @@ impl Sema<'_, '_> {
         d: SubstDelegation,
         teed: &mut bool,
     ) -> bool {
-        let (_, tees) = self.extent_holder_tees();
-        for &id in &tees {
+        let (_, scopes) = self.extent_holder_tees();
+        for &id in &scopes {
             self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
         }
-        *teed |= !tees.is_empty();
+        *teed |= !scopes.is_empty();
         self.record_delegation_on_holder_only(holder, d)
     }
 
