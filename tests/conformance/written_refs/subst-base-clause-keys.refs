@@ -294,6 +294,7 @@ keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 place=written:template@113:
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 root[0]=true
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 rows=1 unaccounted=0
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=base-clause:DecltypeSfinae@73:26<NoTag>
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 place=written:template@114:1
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 root[0]=false
 keys  key=default:HoldEmpty@31:54<Empty>#1 rows=1 unaccounted=0

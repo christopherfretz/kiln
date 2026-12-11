@@ -16128,9 +16128,9 @@ fn subst_child_lines(dump: &str) -> Vec<String> {
     out
 }
 
-/// spec/ast.md §18.14.11: an alias template that selects an accepted
-/// partial specialization whose own account is not zero delegates to that
-/// `PartialMatch` key, whether the selection happens in the consumer or was
+/// spec/ast.md §18.14.11: an alias template that selects a partial
+/// specialization whose closure is charged (its own account, or through
+/// the concept-id it delegates to) delegates to that `PartialMatch` key, whether the selection happens in the consumer or was
 /// already made in a PCH prefix or a module interface (a warm selection the
 /// alias links): a consumer reaches the charge through the same delegation
 /// as one file, and the clean twin stays complete.
@@ -16162,12 +16162,27 @@ template <class T> struct HAC<T, typename EI<__is_same(typename TrC<T>::type, Me
   static constexpr int value = 1;
 };
 static_assert(HW<long>::value == 1);
+struct D6 : Pick<noexcept(W<long>()), Meta, Other>::type {};
+template <class U> struct Wrap { using type = D6; };
+template <class U> struct WrapC { using type = Meta; };
+template <class U> concept Cw = __is_base_of(Meta, typename U::type);
+template <class T, class = void> struct PX { static constexpr int value = 2; };
+template <class T> struct PX<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PXW { static constexpr int value = 2; };
+template <class T> struct PXW<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PXC { static constexpr int value = 2; };
+template <class T> struct PXC<T, typename EI<Cw<WrapC<T>>, void>::type> { static constexpr int value = 1; };
+static_assert(PXW<int>::value == 2);
 ";
     let consumer = "\
 template <class T> using AA = IC<int, HA<T>::value>;
 template <class T> using AW = IC<int, HW<T>::value>;
 template <class T> using AAC = IC<int, HAC<T>::value>;
+template <class T> using AP2 = IC<int, PX<T>::value>;
+template <class T> using AW2 = IC<int, PXW<T>::value>;
+template <class T> using AP2C = IC<int, PXC<T>::value>;
 static_assert(AA<long>::value == 1 && AW<long>::value == 1 && AAC<long>::value == 1);
+static_assert(AP2<int>::value == 2 && AW2<int>::value == 2 && AP2C<int>::value == 1);
 ";
     std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
     std::fs::write(dir.join("h.h"), shared).unwrap();
@@ -16198,13 +16213,16 @@ static_assert(AA<long>::value == 1 && AW<long>::value == 1 && AAC<long>::value =
         "keys  key=alias:AAC<long> rows=1 unaccounted=0",
         "keys  key=partial:HA<long, void> rows=3 unaccounted=1",
         "keys  key=partial:HW<long, void> rows=3 unaccounted=1",
+        "keys  key=alias:AP2<int> delegation=partial:PX<int, void>",
+        "keys  key=alias:AW2<int> delegation=partial:PXW<int, void>",
+        "keys  key=alias:AP2C<int> rows=1 unaccounted=0",
     ] {
         assert!(one.iter().any(|l| l == want), "{want}: {one:#?}");
     }
-    assert!(
-        !one.iter().any(|l| l.starts_with("keys  key=alias:AAC<long> delegation=")),
-        "{one:#?}"
-    );
+    for clean in ["AAC<long>", "AP2C<int>"] {
+        let edge = format!("keys  key=alias:{clean} delegation=");
+        assert!(!one.iter().any(|l| l.starts_with(&edge)), "{one:#?}");
+    }
     let consumer_lines = |v: Vec<String>| -> Vec<String> {
         v.into_iter().filter(|l| l.starts_with("keys  key=alias:A")).collect()
     };

@@ -316,6 +316,7 @@ keys  key=base-clause:DArDirect@23:26<void> rows=1 unaccounted=0
 keys  key=base-clause:DArDirect@23:26<void> place=unplaced reason=class-definition
 keys  key=base-clause:DArDirect@23:26<void> root[0]=Y<void, typename AR<void>::type>
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> rows=0 unaccounted=0
+keys  key=base-clause:DBadAlias@100:26<adl_ns::S> delegation=alias:bad_p_t@96:25<adl_ns::S>
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> place=unplaced reason=class-definition
 keys  key=base-clause:DBadAlias@100:26<adl_ns::S> root[0]=Y<adl_ns::S, bad_p_t<adl_ns::S>>
 keys  key=base-clause:DBadArg@99:26<adl_ns::S> rows=1 unaccounted=1
@@ -387,6 +388,7 @@ keys  key=default:HArDirect@68:54<void>#1 rows=1 unaccounted=0
 keys  key=default:HArDirect@68:54<void>#1 place=written:template@113:1
 keys  key=default:HArDirect@68:54<void>#1 root[0]=true
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 rows=1 unaccounted=0
+keys  key=default:HBadAlias@103:54<adl_ns::S>#1 delegation=base-clause:DBadAlias@100:26<adl_ns::S>
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 place=written:template@132:1
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 root[0]=true
 keys  key=default:HBadArg@102:52<adl_ns::S>#1 rows=1 unaccounted=0

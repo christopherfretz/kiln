@@ -12,7 +12,10 @@
 // accepted `PartialMatch` key, also inside another alias and a function
 // template's return type; clean twins select a fully keyed partial.
 // Section 4: reads that cannot reach the selection (`__is_same`, a pointer)
-// stay complete; a discarded read over-reports.
+// stay complete; a discarded read over-reports. Section 5: a child charged
+// one level down (its own account is zero, a concept-id it delegates to is
+// charged) still passes the charge up: a partial match selected by an alias
+// cold, already selected (warm) and read inside an expression.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: subst-child-charges.refs
@@ -107,3 +110,26 @@ template <class T> using AS = IC<int, __is_same(HB<T>, int) ? 2 : 1>;
 template <class T> using AP = IC<int, sizeof(HB<T> *) == sizeof(void *) ? 1 : 2>;
 template <class T> using AD = IC<int, ((void)HB<T>::value, 1)>;
 static_assert(AS<long>::value == 1 && AP<long>::value == 1 && AD<long>::value == 1);
+
+// 5. A partial match whose miss is in the concept-id it delegates to.
+// `PS<int>` and `PSC<int>` were selected in section 1.
+template <class T, class = void> struct PX { static constexpr int value = 2; };
+template <class T> struct PX<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PXC { static constexpr int value = 2; };
+template <class T> struct PXC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T, class = void> struct PY { static constexpr int value = 2; };
+template <class T> struct PY<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T, class = void> struct PYC { static constexpr int value = 2; };
+template <class T> struct PYC<T, typename EI<Cw<WrapC<T>>, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T> using AP2 = IC<int, PX<T>::value>;
+template <class T> using AP2C = IC<int, PXC<T>::value>;
+template <class T> using AW2 = IC<int, PS<T>::value>;
+template <class T> using AW2C = IC<int, PSC<T>::value>;
+template <class T> using AZ2 = IC<int, PY<T>::value + 0>;
+template <class T> using AZ2C = IC<int, PYC<T>::value + 0>;
+static_assert(AP2<int>::value + AP2C<int>::value + AW2<int>::value + AW2C<int>::value > 0);
+static_assert(AZ2<int>::value + AZ2C<int>::value > 0);

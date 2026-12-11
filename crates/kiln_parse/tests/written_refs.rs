@@ -39890,7 +39890,7 @@ fn key_closures(
 /// placed at `subst:` under them, with their own account: charged through
 /// their delegations, complete on their own account except `FL`, which a
 /// charged default argument it delegates to charges as well.
-const SUBST_CHILD_CHARGED: [(&str, u16); 13] = [
+const SUBST_CHILD_CHARGED: [(&str, u16); 16] = [
     ("alias:K2<int>", 0),
     ("default:DS<int>", 0),
     ("partial:PS<int, void>", 0),
@@ -39904,10 +39904,13 @@ const SUBST_CHILD_CHARGED: [(&str, u16); 13] = [
     ("alias:AA2<long>", 0),
     ("alias:AE<long>", 0),
     ("alias:AD<long>", 0),
+    ("alias:AP2<int>", 0),
+    ("alias:AW2<int>", 0),
+    ("alias:AZ2<int>", 0),
 ];
 
 /// Their clean twins, and the reads that cannot reach the selection.
-const SUBST_CHILD_COMPLETE: [&str; 11] = [
+const SUBST_CHILD_COMPLETE: [&str; 14] = [
     "alias:K2C<int>",
     "default:DSC<int>",
     "partial:PSC<int, void>",
@@ -39919,13 +39922,18 @@ const SUBST_CHILD_COMPLETE: [&str; 11] = [
     "partial:HAC<long, void>",
     "alias:AS<long>",
     "alias:AP<long>",
+    "alias:AP2C<int>",
+    "alias:AW2C<int>",
+    "alias:AZ2C<int>",
 ];
 
 /// A charged child key placed at `subst:` under a parent key (a concept-id
 /// under an alias, a default, a partial match and a concept; an alias under
 /// a partial match, failing and succeeding; a default under an alias; an
 /// accepted partial specialization under an alias, an alias in an alias and
-/// a function template's return type) passes its charge to the parent
+/// a function template's return type; a partial match charged one level
+/// down, through the concept-id it delegates to, selected by an alias cold,
+/// warm and inside an expression) passes its charge to the parent
 /// through a delegation edge, and the dump prints that delegation; the clean
 /// twins stay complete. With `W`'s `noexcept` over `sizeof(int)` and over
 /// `sizeof(long)`, every charged parent's value flips (clang 19's and 22's,
@@ -39949,6 +39957,8 @@ static_assert(HV<long>::value == ({b} == 2) && HF<long>::value == ({b} == 2));
 static_assert(HV2<long>::value == ({a} == 2));
 static_assert(AA<long>::value == {b} && AA2<long>::value == {b} && decltype(fe(0L))::value == {b});
 static_assert(AAC<long>::value == 1 && AAC2<long>::value == 1 && decltype(fec(0L))::value == 1);
+static_assert(AP2<int>::value == {a} && AW2<int>::value == {a} && AZ2<int>::value == {a});
+static_assert(AP2C<int>::value == 1 && AW2C<int>::value == 1 && AZ2C<int>::value == 1);
 "
             );
             let (keys, dump) = key_closures("subst_child_charges.cpp", &twin, compat);

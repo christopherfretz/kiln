@@ -75,6 +75,7 @@ keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> place=
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> place=unplaced reason=class-definition
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...> root[0]=bool_c<__is_constructible(lib::P, lib::P)>
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> rows=0 unaccounted=0
+keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> delegation=alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> place=unplaced reason=class-definition
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> root[0]=is_constructible_impl<lib::P, lib::P>
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 rows=1 unaccounted=0 failed

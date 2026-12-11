@@ -5,10 +5,10 @@ withheld-run=692
 inert-key-commits=18
 dependent-no-account-commits=0
 failed-run-no-remark=2
-place-incomplete:  unrecorded-selection 374  unswept:spec-replay 2
+place-incomplete:  unrecorded-selection 372  unswept:spec-replay 2
 written-rows-under-declared-performer=38
 extent-charges: a=222 b=133 c=163 d=241 e=32 f=0 g=480 h=126
-kind=alias keys=533 complete=329 no-account=0 rows=355 unkeyed=8 failed=39 rejected=0 diverged=3
+kind=alias keys=539 complete=335 no-account=0 rows=363 unkeyed=8 failed=39 rejected=0 diverged=3
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 203  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
@@ -38,7 +38,7 @@ kind=nttp-type keys=84 complete=58 no-account=0 rows=101 unkeyed=1 failed=4 reje
   unaccounted by reason: silent 0  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=556 complete=437 no-account=0 rows=609 unkeyed=0 failed=171 rejected=0 diverged=0
+kind=partial keys=560 complete=441 no-account=0 rows=613 unkeyed=0 failed=173 rejected=0 diverged=0
   unaccounted by role:   expr 16  member 1  nns 3  operator 14  template 2  type 13
   unaccounted by reason: silent 48  miss 118  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
