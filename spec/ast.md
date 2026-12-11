@@ -13713,7 +13713,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   (`typename S8<long>::own`). Rule B: a reader of the class's completion reads the base choice with it
   and is charged when the choice is missed (rule L's definition), whether the class was first
   instantiated under the reader or before it (by `sizeof`, a member use, a PCH prefix or a module
-  image): the completion link (`Sema::link_completion`) queues the read as a lookup does, for every
+  image): the completion link (`Sema::link_completion`) queues the read as a lookup does (one in a
+  template head is logged and replayed into the pattern's extent like a lookup's), for every
   caller, for the class and each of its direct and indirect bases (a class derived from a missed
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),

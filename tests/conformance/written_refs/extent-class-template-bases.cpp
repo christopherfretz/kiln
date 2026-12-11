@@ -18,7 +18,8 @@
 // formed or reused (rule K). Section 5: overload resolution converts a
 // pointer through the chosen base. Section 6: the other readers of the
 // completion, in three orders, through derived, partially specialized,
-// member and non-template classes, and argument-dependent lookup.
+// member and non-template classes, and argument-dependent lookup. Section 7:
+// a reader of the completion in a template head.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-template-bases.refs
@@ -242,3 +243,28 @@ using bc9 = RAdt<BPsC<long>>;
 using bw1 = ROwn<Bk<long>>;
 using bw2 = ROwn<Bi<long>>;
 using bw3 = ROwn<BCk<long>>;
+
+// 7. A reader of the completion in a template head (a default template
+//    argument converting through the chosen base in overload resolution) is
+//    the template's: replayed into its pattern's extent, it charges the keys
+//    that use the class template (`UHdP`), function template (`UHdF`) or
+//    alias template (`UHdA`, through its delegation) with that default; the
+//    clean twins stay complete.
+template <class U, class R = decltype(pick((S10<long> *)0))> struct HdP { using type = R; };
+template <class U, class R = decltype(pick((S10C<long> *)0))> struct HdPc { using type = R; };
+template <class U, class R = decltype(pick((S10<long> *)0))> R hdf();
+template <class U, class R = decltype(pick((S10C<long> *)0))> R hdfc();
+template <class U, class R = decltype(pick((S10<long> *)0))> using HdA = R;
+template <class U, class R = decltype(pick((S10C<long> *)0))> using HdAc = R;
+template <class X> using UHdP = typename HdP<X>::type;
+template <class X> using UHdPc = typename HdPc<X>::type;
+template <class X> using UHdF = decltype(hdf<X>());
+template <class X> using UHdFc = decltype(hdfc<X>());
+template <class X> using UHdA = HdA<X>;
+template <class X> using UHdAc = HdAc<X>;
+using hd1 = UHdP<char>;
+using hd2 = UHdPc<char>;
+using hd3 = UHdF<char>;
+using hd4 = UHdFc<char>;
+using hd5 = UHdA<char>;
+using hd6 = UHdAc<char>;

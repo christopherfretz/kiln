@@ -38908,8 +38908,9 @@ fn wp5074_key_graph(name: &str, src: &str, compat: u32) -> (Wp5074KeyGraph, Stri
 /// orders), a member typedef whose alias key missed, read by a conversion
 /// function (`C1`, `C2`), and section 6's readers of the completion (rule B)
 /// in three orders and through derived, partially specialized, member and
-/// non-template classes and argument-dependent lookup.
-const WP5074_BASES_CHARGED: [&str; 47] = [
+/// non-template classes and argument-dependent lookup, and section 7's
+/// reader of the completion in a template head.
+const WP5074_BASES_CHARGED: [&str; 49] = [
     "Cm<S10<long>>",
     "Cv<S9<long>>",
     "Base<Meta, S10<long>>",
@@ -38957,11 +38958,13 @@ const WP5074_BASES_CHARGED: [&str; 47] = [
     "RAdt<BDnt>",
     "RV<Bk<long>>",
     "RV<Bi<long>>",
+    "UHdP<char>",
+    "UHdF<char>",
 ];
 /// WP-5074: the clean twins, a pure and a non-dependent base, and a member
 /// the class declares itself (`MemOwn`, `ROwn`), which reads no base choice:
 /// its completion is requested only for the lookup.
-const WP5074_BASES_COMPLETE: [&str; 23] = [
+const WP5074_BASES_COMPLETE: [&str; 26] = [
     "Cm<S10C<long>>",
     "Cv<S9C<long>>",
     "Base<Meta, S10C<long>>",
@@ -38985,6 +38988,9 @@ const WP5074_BASES_COMPLETE: [&str; 23] = [
     "ROwn<Bk<long>>",
     "ROwn<Bi<long>>",
     "ROwn<BCk<long>>",
+    "UHdPc<char>",
+    "UHdFc<char>",
+    "UHdAc<char>",
 ];
 
 /// WP-5074 (spec/ast.md §18.14.11): the readers of a class template
@@ -39041,6 +39047,8 @@ static_assert(__is_same(d1, {exp}) && __is_same(d2, {exp}) && __is_same(d3, Meta
 static_assert(__is_same(bc1, Meta) && bc2::value && bc3::value && __is_same(bc6, Meta));
 static_assert(__is_same(bc7, Meta) && __is_same(bc8, Meta) && __is_same(bc9, Meta));
 static_assert(__is_same(bw1, int) && __is_same(bw2, int) && __is_same(bw3, int));
+static_assert(__is_same(hd1, {exp}) && __is_same(hd3, {exp}) && __is_same(hd5, {exp}));
+static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Meta));
 "
             );
             let (graph, dump) = wp5074_key_graph("base_choice_flip.cpp", &twin, compat);
@@ -39070,6 +39078,13 @@ static_assert(__is_same(bw1, int) && __is_same(bw2, int) && __is_same(bw3, int))
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+            // A head's reader reached through an alias template's
+            // delegation: not certified, its own account zero.
+            assert_eq!(
+                (accounts.get("UHdA<char>").map(String::as_str), certs.get("alias:UHdA<char>")),
+                (Some("0"), Some(&false)),
+                "UHdA sizeof({size}) compat {compat}:\n{dump}"
+            );
             for (default, base, own) in [
                 ("default:DefV<SV<long>>", "base-clause:SV<long>", 1),
                 ("default:DefV<SVb<int>>", "base-clause:SVb<int>", 1),
