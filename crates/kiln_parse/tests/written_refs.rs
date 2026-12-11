@@ -38014,7 +38014,7 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
 /// a function template body no key accounts for; a satisfaction, atomic
 /// constraint or alias template answered from its cache replays what its
 /// computation read, so a concept-id checked first charges as a cold one
-/// does, in both orders. Every row flips its value with `W`'s `noexcept`
+/// does, in both orders, in a variable's initialization and in a key. Every row flips its value with `W`'s `noexcept`
 /// (the static assertions); the clean twins over `D6C` keep theirs and stay
 /// complete. At both compat levels.
 #[test]
@@ -38042,21 +38042,26 @@ static_assert(v9::value == {v} && v10::value == ({v} == 1) && v11::value == {v})
 static_assert(v12::value == {v} && v13::value == {v} && w13::value == {v});
 static_assert(q1::value == {v} && q2::value == {v} && q3::value == {v} && q4::value == {v});
 static_assert(q5::value == {v} && q6::value == {v} && q7::value == {v} && q8::value == {v});
-static_assert(q9::value == {v} && q10::value == {v});
+static_assert(q9::value == {v} && q10::value == {v} && ks1::value == {v} && ks2::value == {v});
 static_assert(cv1::value == 1 && cv2::value == 1 && cv3::value == 1 && cv4::value == 1);
 static_assert(cv5::value == 1 && cv6::value == 1 && cv7::value == 1 && cv8::value == 1);
 static_assert(cv9::value == 1 && cv13::value == 1 && cw13::value == 1);
 static_assert(cq1::value == 1 && cq2::value == 1 && cq7::value == 1 && cq9::value == 1);
-static_assert(cq10::value == 1);
+static_assert(cq10::value == 1 && cks1::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("var_init_chains.cpp", &twin, compat);
             let at = |name: &str| format!("alias:{name}<int>");
             let rows =
                 charged.iter().map(|n| (at(n), 1)).chain(complete.iter().map(|n| (at(n), 0)));
-            for (label, want) in
-                rows.chain([("alias:SelA<D6>".into(), 1), ("alias:SelA<D6C>".into(), 0)])
-            {
+            let keys = [
+                ("alias:SelA<D6>", 1),
+                ("alias:SelA<D6C>", 0),
+                ("alias:KS1<D6>", 1),
+                ("alias:KS2<D6>", 1),
+                ("alias:KS1<D6C>", 0),
+            ];
+            for (label, want) in rows.chain(keys.map(|(l, w)| (l.to_owned(), w))) {
                 assert_eq!(
                     accounts.get(&label),
                     Some(&Some(want)),

@@ -11,7 +11,8 @@
 // a hit inside a variable's initialization replays what the computation
 // read, so a concept-id checked earlier (`static_assert` first) charges
 // as one checked here does, whichever of a variable template and a
-// namespace-scope variable reads it first; an atom that reads a charged
+// namespace-scope variable reads it first, and a key reading it (`KS1`)
+// charges as one computing it (`KS2`) does; an atom that reads a charged
 // variable charges the satisfaction. The same shapes over a class
 // whose base a complete key picked (`D6C`) stay complete.
 //@ std: c++20
@@ -173,6 +174,12 @@ using q8 = S8<int>;
 constexpr int s9 = C2<D6> ? 1 : 2;
 template <class T> using S9 = IC<int, s9 + 0 * sizeof(T)>;
 using q9 = S9<int>;
+// A key reading a satisfaction cached before it, and one computed in it.
+template <class T> using KS1 = IC<int, Cm<T> ? 1 : 2>;
+using ks1 = KS1<D6>;
+template <class U> concept Ck = __is_base_of(Meta, U);
+template <class T> using KS2 = IC<int, Ck<T> ? 1 : 2>;
+using ks2 = KS2<D6>;
 // A concept whose atom reads a charged variable, checked first.
 template <class U> concept Cv = (m == 1) && sizeof(U) > 0;
 static_assert(Cv<int> || true);
@@ -188,6 +195,7 @@ using cq1 = CS1<int>;
 constexpr int cs2 = Cm<D6C> ? 1 : 2;
 template <class T> using CS2 = IC<int, cs2 + 0 * sizeof(T)>;
 using cq2 = CS2<int>;
+using cks1 = KS1<D6C>;
 static_assert(Cw<WrapC<int>> || true);
 constexpr int cs7 = Cw<WrapC<int>> ? 1 : 2;
 template <class T> using CS7 = IC<int, cs7 + 0 * sizeof(T)>;
