@@ -25,7 +25,7 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBi
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, TypeTrait, UnaryOp};
 use kiln_ast::ids::ListId;
 use kiln_ast::names::DeclName;
-use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, Requirement, SpecKind};
+use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, NoexceptValue, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionStep,
@@ -7069,15 +7069,8 @@ impl Sema<'_, '_> {
                     // holder already charged it what it read.
                     let trait_proved = self.ast.exprs.get(e).kind() == ExprKind::TypeTraitExpr
                         && self.trait_evaluated_under(e, holder);
-                    // A namespace-scope declaration's own extent holds what
-                    // the operand reads; over classes with no miss there is
-                    // no unrecorded fact to deny (spec/ast.md §18.14.11).
-                    let plain_in_ns_decl = matches!(holder, ExtentHolder::Extent)
-                        && self.ns_decl_innermost().is_some()
-                        && self.unevaluated_operand_is_unmissed_plain(e);
                     if !deferred_to_closing_proof
                         && !trait_proved
-                        && !plain_in_ns_decl
                         && !self.unevaluated_operand_is_proven(e, owner_kind)
                     {
                         charge = Some(ExtentChargeEvent::Unevaluated);
@@ -7457,83 +7450,6 @@ impl Sema<'_, '_> {
         self.type_has_fixed_layout(referenced, &mut FxHashSet::default(), 0)
     }
 
-    /// Whether unevaluated operand `e` is formed only of literals,
-    /// parentheses, implicit conversions, constructions by a non-template
-    /// constructor, type operands and a parameterless requires-expression's
-    /// simple, type and unconstrained compound requirements, every type
-    /// involved having a fixed layout over non-template classes and
-    /// enumerations with no extent miss: each fact it reads was formed with
-    /// those definitions, whose own bits account for it.
-    fn unevaluated_operand_is_unmissed_plain(&self, e: ExprId) -> bool {
-        let ast = &self.ast;
-        let ex = &ast.exprs;
-        let mut seen = FxHashSet::default();
-        let mut stack = vec![e];
-        let mut budget = 256u32;
-        while let Some(x) = stack.pop() {
-            budget = match budget.checked_sub(1) {
-                Some(b) => b,
-                None => return false,
-            };
-            let mut types: Vec<QualType> = vec![ex.get(x).ty()];
-            match ex.get(x).kind() {
-                ExprKind::CXXNoexceptExpr
-                | ExprKind::ParenExpr
-                | ExprKind::ImplicitCastExpr
-                | ExprKind::IntegerLiteral
-                | ExprKind::CXXBoolLiteralExpr
-                | ExprKind::CXXScalarValueInitExpr => {}
-                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
-                    let ctor = ex.constructor(x);
-                    if ast.instantiated_from(ctor).is_some()
-                        || self.templ.extent_miss.contains(&ast.first(ctor))
-                    {
-                        return false;
-                    }
-                }
-                ExprKind::UnaryExprOrTypeTraitExpr => types.extend(ex.trait_type_arg(x)),
-                ExprKind::TypeTraitExpr => {
-                    types.extend(ast.lists.iter::<QualType>(ex.type_trait_args(x)));
-                }
-                ExprKind::RequiresExpr => {
-                    let Some(rq) = ast.requires_of(x) else { return false };
-                    if ast.lists.iter::<DeclId>(rq.params).next().is_some() {
-                        return false;
-                    }
-                    for r in ast.templates.requirements(rq) {
-                        match *r {
-                            Requirement::Simple(s)
-                            | Requirement::Compound { expr: s, constraint: None, .. } => {
-                                stack.push(s);
-                            }
-                            Requirement::Type(t, _) => types.push(t),
-                            _ => return false,
-                        }
-                    }
-                }
-                _ => return false,
-            }
-            if !types.into_iter().all(|t| self.type_is_unmissed_plain(t, &mut seen, 0)) {
-                return false;
-            }
-            if ex.get(x).kind() != ExprKind::RequiresExpr {
-                stack.extend(ex.children(x, &ast.lists));
-            }
-        }
-        true
-    }
-
-    /// [`Self::type_has_fixed_layout`], over classes and enumerations with
-    /// no extent miss.
-    fn type_is_unmissed_plain(
-        &self,
-        ty: QualType,
-        seen: &mut FxHashSet<DeclId>,
-        depth: u32,
-    ) -> bool {
-        self.fixed_layout_walk(ty, seen, depth, true)
-    }
-
     /// Whether `ty` has a layout fixed without instantiating a template
     /// record. A reference member is pointer-sized; an `_Atomic` type has
     /// its value type's layout.
@@ -7542,16 +7458,6 @@ impl Sema<'_, '_> {
         ty: QualType,
         seen: &mut FxHashSet<DeclId>,
         depth: u32,
-    ) -> bool {
-        self.fixed_layout_walk(ty, seen, depth, false)
-    }
-
-    fn fixed_layout_walk(
-        &self,
-        ty: QualType,
-        seen: &mut FxHashSet<DeclId>,
-        depth: u32,
-        unmissed: bool,
     ) -> bool {
         if depth > 16 {
             return false;
@@ -7567,17 +7473,11 @@ impl Sema<'_, '_> {
             | TypeView::MemberPointer { .. }
             | TypeView::Complex(_)
             | TypeView::Vector { .. } => true,
-            TypeView::Atomic(t) => self.fixed_layout_walk(t, seen, depth + 1, unmissed),
-            TypeView::ConstantArray(a) => self.fixed_layout_walk(a.elem, seen, depth + 1, unmissed),
-            TypeView::Enum(d) => {
-                ast.instantiated_from(d).is_none()
-                    && !(unmissed && self.templ.extent_miss.contains(&ast.first(d)))
-            }
+            TypeView::Atomic(t) => self.type_has_fixed_layout(t, seen, depth + 1),
+            TypeView::ConstantArray(a) => self.type_has_fixed_layout(a.elem, seen, depth + 1),
+            TypeView::Enum(d) => ast.instantiated_from(d).is_none(),
             TypeView::Record(d) => {
-                if ast.spec_info(d).is_some()
-                    || ast.instantiated_from(d).is_some()
-                    || (unmissed && self.templ.extent_miss.contains(&ast.first(d)))
-                {
+                if ast.spec_info(d).is_some() || ast.instantiated_from(d).is_some() {
                     return false;
                 }
                 let Some(def) = ast.definition(d) else { return false };
@@ -7587,13 +7487,15 @@ impl Sema<'_, '_> {
                 let bases_ok = ast
                     .decls
                     .bases(def, &ast.lists)
-                    .all(|b| self.fixed_layout_walk(b.ty, seen, depth + 1, unmissed));
+                    .all(|b| self.type_has_fixed_layout(b.ty, seen, depth + 1));
                 bases_ok
                     && ast.members(def).all(|m| {
                         self.kind_of(m) != DeclKind::Field
-                            || ast.decls.get(m).ty().is_some_and(|fty| {
-                                self.fixed_layout_walk(fty, seen, depth + 1, unmissed)
-                            })
+                            || ast
+                                .decls
+                                .get(m)
+                                .ty()
+                                .is_some_and(|fty| self.type_has_fixed_layout(fty, seen, depth + 1))
                     })
             }
             _ => false,

@@ -38274,10 +38274,12 @@ static_assert(k64::value == {yes});
 /// The keys of `extent-namespace-read-coverage.cpp` charged under both
 /// values: a typedef or alias named in a nested-name-specifier, a call
 /// through a `constexpr` variable holding a closure (conservative, a clean
-/// one included), an unevaluated operand over a class whose member missed,
-/// and the satisfaction keys under the readers of
-/// a requires-clause or concept that reads outside every extent.
-const WP5062_COVERAGE_CHARGED: [&str; 19] = [
+/// one included), an unevaluated operand over a class (by default-deny:
+/// conservative over a clean class, and over a class whose member missed
+/// or whose fact came from a read no bit holds), and the satisfaction keys
+/// under the readers of a requires-clause or concept that reads outside
+/// every extent.
+const WP5062_COVERAGE_CHARGED: [&str; 29] = [
     "alias:Ret<UA1>",
     "alias:Ret<UA2>",
     "alias:Ret<UA3>",
@@ -38293,21 +38295,26 @@ const WP5062_COVERAGE_CHARGED: [&str; 19] = [
     "alias:XQ1<int>",
     "alias:XQ2<int>",
     "alias:XQ3<int>",
+    "alias:XO1<int>",
+    "alias:XO2<int>",
+    "alias:XO3<int>",
+    "alias:Ret<UO4>",
+    "alias:XR1<int>",
+    "alias:XR2<int>",
+    "alias:XR3<int>",
+    "alias:XR4<int>",
+    "alias:XR5<int>",
+    "alias:Ret<UR6>",
     "sat:f9<int>",
     "sat:C12<int>",
     "sat:f13<int>",
     "sat:C16<int>",
 ];
-/// Its keys complete under both values: the clean twin, `noexcept`, a
-/// requires-expression and traits over classes with no miss, and the readers of
+/// Its keys complete under both values: the clean twin, and the readers of
 /// the open paths (the rule's two "not held" clauses and the paths outside
 /// it), complete while their values flip.
-const WP5062_COVERAGE_COMPLETE: [&str; 32] = [
+const WP5062_COVERAGE_COMPLETE: [&str; 28] = [
     "alias:Ret<UC1>",
-    "alias:XO1<int>",
-    "alias:XO2<int>",
-    "alias:XO3<int>",
-    "alias:Ret<UO4>",
     "alias:XA10<E9>",
     "alias:XA11<int>",
     "alias:XA11S<int>",
@@ -38366,8 +38373,10 @@ static_assert(__is_same(gB10, Meta) == {yes} && gB11::value == {yes} && gB12::va
 static_assert(__is_same(gB13, Meta) == {yes} && gB16a::value == {yes} && gB16b::value == {yes});
 static_assert(gB16c::value == {yes} && gB16d::value == {yes} && gB16e::value == {yes} && gB16f::value == {yes});
 static_assert(gB16g::value == {yes} && gB16h::value == {yes} && kSG::value == {yes} && kLC::value == {yes});
-static_assert(cO1::value && cO2::value && cO3::value && __is_same(cO4, IC<bool, true>));
+static_assert(oO1::value && oO2::value && oO3::value && __is_same(oO4, IC<bool, true>));
 static_assert(kQ1::value == {yes} && kQ2::value == {yes} && kQ3::value == {yes});
+static_assert(kR1::value == {yes} && kR2::value == {yes} && kR3::value == {yes});
+static_assert(kR4::value == {yes} && kR5::value == {yes} && kR6::value == {yes});
 static_assert(oLCC::value);
 "
             );

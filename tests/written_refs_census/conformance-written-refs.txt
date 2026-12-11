@@ -7,10 +7,10 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 371  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=243 b=135 c=202 d=267 e=45 f=14 g=812 h=126
-kind=alias keys=628 complete=368 no-account=0 rows=386 unkeyed=8 failed=35 rejected=0 diverged=3
+extent-charges: a=255 b=135 c=202 d=267 e=45 f=14 g=842 h=126
+kind=alias keys=634 complete=364 no-account=0 rows=387 unkeyed=8 failed=35 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 259  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 269  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=366 complete=127 no-account=0 rows=320 unkeyed=0
@@ -77,7 +77,7 @@ spec-misses by template:
   misses=1 tus=1 frame=committed-repeat template=q6n::V::V
   misses=1 tus=1 frame=committed-repeat template=q7
 unaccounted leaves by template family:
-  kind=alias unaccounted=35 no-account=0 tus=3 template=Ret
+  kind=alias unaccounted=37 no-account=0 tus=3 template=Ret
   kind=alias unaccounted=21 no-account=0 tus=4 template=Conv
   kind=nttp-type unaccounted=14 no-account=0 tus=7 template=N
   kind=alias unaccounted=13 no-account=0 tus=7 template=A
@@ -461,9 +461,17 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=XA9
   kind=alias unaccounted=1 no-account=0 tus=1 template=XLC
   kind=alias unaccounted=1 no-account=0 tus=1 template=XLCC
+  kind=alias unaccounted=1 no-account=0 tus=1 template=XO1
+  kind=alias unaccounted=1 no-account=0 tus=1 template=XO2
+  kind=alias unaccounted=1 no-account=0 tus=1 template=XO3
   kind=alias unaccounted=1 no-account=0 tus=1 template=XQ1
   kind=alias unaccounted=1 no-account=0 tus=1 template=XQ2
   kind=alias unaccounted=1 no-account=0 tus=1 template=XQ3
+  kind=alias unaccounted=1 no-account=0 tus=1 template=XR1
+  kind=alias unaccounted=1 no-account=0 tus=1 template=XR2
+  kind=alias unaccounted=1 no-account=0 tus=1 template=XR3
+  kind=alias unaccounted=1 no-account=0 tus=1 template=XR4
+  kind=alias unaccounted=1 no-account=0 tus=1 template=XR5
   kind=alias unaccounted=1 no-account=0 tus=1 template=XS<int>::xty
   kind=alias unaccounted=1 no-account=0 tus=1 template=XSG
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=D

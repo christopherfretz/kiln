@@ -193,21 +193,23 @@ using oLCC = XLCC<int>;
 
 // A `noexcept` operator, a requires-expression and two traits over
 // non-template classes with no miss, in a namespace-scope declaration: the
-// declaration's own extent holds what they read, so they do not charge it.
+// constant-evaluation walk's default-deny charges them (conservative, `o`
+// rows), since such a class's facts can come from reads no bit holds (the
+// `kR` rows below).
 struct PlainB {};
 struct PlainD : PlainB { int x; };
 constexpr bool n1 = noexcept(PlainD());
 template <class T> using XO1 = IC<bool, n1 && sizeof(T)>;
-using cO1 = XO1<int>;
+using oO1 = XO1<int>;
 constexpr bool n2 = requires { sizeof(PlainD); };
 template <class T> using XO2 = IC<bool, n2 && sizeof(T)>;
-using cO2 = XO2<int>;
+using oO2 = XO2<int>;
 constexpr bool n3 = __is_pointer_interconvertible_base_of(PlainB, PlainD);
 template <class T> using XO3 = IC<bool, n3 && sizeof(T)>;
-using cO3 = XO3<int>;
+using oO3 = XO3<int>;
 using T9 = IC<bool, __is_layout_compatible(PlainD, PlainD)>;
 struct UO4 { T9 f() const; };
-using cO4 = Ret<UO4>;
+using oO4 = Ret<UO4>;
 // A class whose constructor, member or field missed still charges.
 struct PQ1 { PQ1() noexcept(vb); };
 constexpr bool q1 = noexcept(PQ1());
@@ -221,3 +223,33 @@ struct PQ3 { Pick<noexcept(W<long>()), int, char>::type x; };
 constexpr bool q3 = requires { sizeof(PQ3); } && sizeof(PQ3) == sizeof(int);
 template <class T> using XQ3 = IC<bool, q3 && sizeof(T)>;
 using kQ3 = XQ3<int>;
+// A class with no miss whose fact was formed through a read no bit holds (a
+// `constexpr` function body, a generic lambda's body, a class template's
+// static member): an unevaluated operand over it charges by default-deny.
+constexpr bool fb() { return noexcept(W<long>()); }
+struct PF { PF() noexcept(fb()); };
+constexpr bool r1 = noexcept(PF());
+template <class T> using XR1 = IC<bool, r1 && sizeof(T)>;
+using kR1 = XR1<int>;
+struct PF2 { PF m; };
+constexpr bool r2 = noexcept(PF2());
+template <class T> using XR2 = IC<bool, r2 && sizeof(T)>;
+using kR2 = XR2<int>;
+struct PL { char a[fb() ? 1 : 2]; };
+struct PL1 { char a[1]; };
+constexpr bool r3 = __is_layout_compatible(PL, PL1);
+template <class T> using XR3 = IC<bool, r3 && sizeof(T)>;
+using kR3 = XR3<int>;
+inline auto gl = [](auto) -> bool { return noexcept(W<long>()); };
+struct PG { PG() noexcept(gl(0)); };
+constexpr bool r4 = noexcept(PG());
+template <class T> using XR4 = IC<bool, r4 && sizeof(T)>;
+using kR4 = XR4<int>;
+template <class T> struct KR5 { static constexpr bool k = noexcept(W<long>()); };
+struct PK { PK() noexcept(KR5<int>::k); };
+constexpr bool r5 = noexcept(PK());
+template <class T> using XR5 = IC<bool, r5 && sizeof(T)>;
+using kR5 = XR5<int>;
+using TR6 = IC<bool, noexcept(PF())>;
+struct UR6 { TR6 f() const; };
+using kR6 = Ret<UR6>;

@@ -13678,15 +13678,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   written; a generic lambda's non-dependent body reads are otherwise charged only when they are the
   translation unit's first read of that part. A call through a `constexpr` variable or static data
   member holding a closure charges whatever the body reads (conservative: a clean closure charges
-  too), so it is no evidence for that boundary. Open besides, outside the rule (each pinned by a test): an
+  too), so it is no evidence for that boundary. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument, a name bound before its declaration's bit exists, and an
   explicit or partial specialization declared by a missed argument. Planned: pattern bits for the
   "not held" clauses (one bit per pattern member declaration, the generic call operator template
-  included). In a namespace-scope declaration's own extent, the constant-evaluation walk raises no
-  default-deny event for an unevaluated operand (`noexcept`, a parameterless requires-expression,
-  a trait) formed only of literals, conversions and non-template constructions over types with a
-  fixed layout of non-template classes and enumerations with no miss: the extent holds what it
-  reads, and those classes' own bits account for the facts formed with them. A
+  included). An unevaluated operand (`noexcept`, a requires-expression, a trait) in a
+  namespace-scope declaration charges it by default-deny even over non-template classes with no
+  miss: such a class's facts can be formed through a "not held" read (a `constexpr` function body, a
+  generic lambda's body, a class template's static member), which no bit records. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a

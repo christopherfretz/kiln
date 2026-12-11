@@ -621,9 +621,9 @@ impl Sema<'_, '_> {
     /// named through a using-declaration is not diagnosed (clang checks
     /// the shadow). Every typedef or alias in the written type's sugar
     /// chain has its declaration extent read
-    /// ([`Sema::probe_named_extent`]). A class written as the component
-    /// is not diagnosed here (a known divergence: clang warns for a
-    /// deprecated class there too).
+    /// ([`Sema::probe_named_extent`]). A class or enumeration written as
+    /// the component is not diagnosed here; clang warns for a deprecated
+    /// one (WP-5112).
     pub fn act_on_nns_component_use(&mut self, n: kiln_ast::ids::NnsId, cc: Loc) {
         match self.ast.types.nns_view(n) {
             kiln_ast::types::Nns::Namespace { ns, .. } => self.act_on_namespace_name_use(ns, cc),
