@@ -19,11 +19,13 @@
 // one notes its operands, as `sizeof` does, so a base picked by a charged
 // `BaseClause` key (`LB`) charges too. The same shapes over a clean class,
 // a sibling variable, a pointer's size and a structural trait that reads
-// no class definition (`__is_class(D6)`) stay complete. Known gaps
-// (`unaccounted=0` while the value flips): the
-// non-dependent parts of other template definition parts (a function
-// template's body, a default argument, a default member initializer, an
-// enumerator) and a non-template constexpr function or constructor body.
+// no class definition (`__is_class(D6)`) stay complete. The other template
+// definition parts record their reads the same way (WP-5078): the
+// non-dependent parts of a function template's body, a default argument, a
+// default member initializer and an enumerator charge, their clean twins
+// stay complete (extent-part-reads.cpp has the other shapes). Known gaps
+// (`unaccounted=0` while the value flips): a non-template constexpr
+// function or constructor body.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-reads.refs
@@ -159,7 +161,8 @@ template <class T> constexpr T cv20 = sizeof(LBC) == 1 ? 1 : 2;
 template <class T> using CA20 = IC<T, cv20<T>>;
 using ca20 = CA20<int>;
 
-// 3. Known gaps (`unaccounted=0` while the value flips).
+// 3. Other template definition parts (WP-5078): charged (`unaccounted=1`)
+//    over `D6`, complete over `D6C`.
 template <class T> constexpr int f11() { return X(S{}).v; }
 template <class T> using G11 = IC<int, f11<T>()>;
 using g11 = G11<int>;
@@ -172,6 +175,21 @@ using g13 = G13<int>;
 template <class T> struct E14 { enum { v = X(S{}).v }; };
 template <class T> using G14 = IC<int, E14<T>::v>;
 using g14 = G14<int>;
+template <class T> constexpr int cf11() { return X(SC{}).v; }
+template <class T> using CG11 = IC<int, cf11<T>()>;
+using cg11 = CG11<int>;
+template <class T> constexpr int cf12(T, int x = X(SC{}).v) { return x; }
+template <class T> using CG12 = IC<int, cf12(T{})>;
+using cg12 = CG12<int>;
+template <class T> struct CQ13 { int m = X(SC{}).v; };
+template <class T> using CG13 = IC<int, CQ13<T>{}.m>;
+using cg13 = CG13<int>;
+template <class T> struct CE14 { enum { v = X(SC{}).v }; };
+template <class T> using CG14 = IC<int, CE14<T>::v>;
+using cg14 = CG14<int>;
+
+// 4. Known gaps (`unaccounted=0` while the value flips): a non-template
+//    constexpr function's or constructor's body.
 constexpr int fx() { return X(S{}).v; }
 template <class T> constexpr T v15 = fx();
 template <class T> using G15 = IC<T, v15<T>>;
