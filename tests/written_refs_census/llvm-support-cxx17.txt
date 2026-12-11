@@ -5,7 +5,7 @@ withheld-run=219213
 inert-key-commits=5531
 dependent-no-account-commits=0
 failed-run-no-remark=0
-place-incomplete:  unplaced 2  unrecorded-selection 30579  unswept:spec-replay 1000
+place-incomplete:  unrecorded-selection 30583  unswept:spec-replay 1000
 written-rows-under-declared-performer=1544
 extent-charges: a=27658 b=15730 c=9576 d=1662 e=8 f=0 g=22903 h=3691
 kind=alias keys=75687 complete=49717 no-account=0 rows=48047 unkeyed=914 failed=9837 rejected=0 diverged=0

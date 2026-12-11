@@ -1813,7 +1813,6 @@ fn unsupported_spelling_requests_have_distinct_refusals() {
         for (token, prefix, role, reason) in [
             ("N::f()", "N::", RefRole::Expr, R::NotLeader),
             ("x+x", "x", RefRole::Operator, R::NoNameToken),
-            ("CALLEE()", "", RefRole::Expr, R::InsideMacroInvocation),
             ("f(t)", "", RefRole::Expr, R::DependentName),
             ("S* self", "", RefRole::Type, R::InjectedClassName),
             ("b.member", "b.", RefRole::Member, R::NotNamespaceMember),
@@ -1823,6 +1822,11 @@ fn unsupported_spelling_requests_have_distinct_refusals() {
             let r = row(fe, src.find(token).unwrap() + prefix.len(), role);
             assert_eq!(requal_admissible(&session, r, target, true), Err(reason), "{token}");
         }
+        // KM-3: the name written in the object-like macro's body lands once,
+        // after `{`, so `#define CALLEE ::N::f` is certified.
+        let r = row(fe, src.find("CALLEE()").unwrap(), RefRole::Expr);
+        let path = requal_admissible(&session, r, target, true).unwrap();
+        assert_eq!(spell(fe.ast, &path, true), "::N::");
     });
 }
 
@@ -3857,3 +3861,5 @@ mod wp4968;
 mod wp4969;
 #[path = "ns_requal/wp4973.rs"]
 mod wp4973;
+#[path = "ns_requal/wp5025.rs"]
+mod wp5025;

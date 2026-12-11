@@ -36,7 +36,7 @@
 //! | `frames`, `markers`, `pending`, `include_depth` | transient, at rest | no file open, nothing queued |
 //! | `if_ndef`, `disable_expand`, `in_args`, `arg_preexpand`, `parsing_if`, `va_scope`, `in_directive`, `dir_eod`, `quiet_lex`, `imacros_discard` | transient, at rest | no directive, argument, `#if` or `-imacros` file being read |
 //! | `name_gate` | at rest | must be off (`-fkiln-bmi-image` is not supported with snapshots) |
-//! | `record` | carried apart | not a field of this root: the driver writes it after every root ([`Preprocessor::snap_put_record`], spec/pp.md "Preprocessing record", stage 4) when the producer recorded; a restore marks the consumer's record `RESTORED` until [`Preprocessor::snap_restore_record`] replaces it |
+//! | `record` | carried apart | not a field of this root: the driver writes it after every root ([`Preprocessor::snap_put_record`], spec/pp.md "Preprocessing record", stage 4) when the producer recorded; a restore marks the consumer's record `RESTORED` (`not-carried`) until [`Preprocessor::snap_restore_record`] replaces it with the prefix's, fate logs included |
 //! | `rec_cur`, `rec_builtin`, `rec_pragma`, `rec_scratch_depth`, `rec_inc`, `rec_inc_exp0`, `rec_import_at`, `rec_hu` | transient, at rest | the row being built: none between files |
 //! | `builtin_lits` | configuration + transient | kept when the consumer's options ask; the producer's entries are not carried (spec/ast.md §22.4) |
 //! | `shadow` | configuration + transient | the consumer's own; a restore makes every shadow binding unknown and marks the record `SHADOW_INCOMPLETE` (spec/pp.md "Shadow preprocessing") |
@@ -549,7 +549,8 @@ impl Preprocessor<'_, '_> {
             m.builtin_file = builtin_file;
         }
         if let Some(r) = &self.record {
-            r.set_plain_flag(crate::record::RecordFlags::RESTORED);
+            // Until `snap_restore_record` replaces it with the prefix's.
+            r.set_restored(crate::record::RestoredWhy::NOT_CARRIED);
         }
         self.shadow_incomplete();
         // A restored preprocessor is resuming after the PCH prefix rather
