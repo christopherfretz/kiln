@@ -1507,12 +1507,6 @@ pub(crate) struct KeyScopes {
     /// initializer's reads are taken over when that head ends
     /// ([`Sema::note_template_head_reads`]). Transient.
     pub(crate) head_vars: Vec<(usize, DeclId, DeclId)>,
-    /// The classes (first declarations) whose destructor and eligible
-    /// special members are being selected at their `}`
-    /// ([`Sema::selecting_own_specials`]): still incomplete there, as in
-    /// clang, so a completion of one of them is its own read and reads no
-    /// base choice (rule B, spec/ast.md §18.14.11). Transient.
-    pub(crate) own_specials: Vec<DeclId>,
     /// Memoized [`Sema::base_choice_missed`] answers of complete classes,
     /// valid for `base_choice_partials` partial specializations (purity
     /// depends on them). Transient.
@@ -4152,23 +4146,6 @@ impl Sema<'_, '_> {
         self.link_completion_as(spec, site, true);
     }
 
-    /// Runs `f`, the selection of class `r`'s destructor and eligible
-    /// special members at its `}` ([class.dtor]/4, [special]/6): the
-    /// constraints it checks may complete `r`, which is the class's own
-    /// read, not a reader of its base choices (rule B, spec/ast.md
-    /// §18.14.11).
-    pub(crate) fn selecting_own_specials<R>(
-        &mut self,
-        r: DeclId,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let r = self.ast.first(r);
-        self.key_scopes.own_specials.push(r);
-        let out = f(self);
-        self.key_scopes.own_specials.pop();
-        out
-    }
-
     /// [`Self::link_completion`] for a completion requested only to look a
     /// member up in the class (a nested-name-specifier, a member access),
     /// or by a base-specifier naming it: the class's base-specifier choice
@@ -4214,7 +4191,7 @@ impl Sema<'_, '_> {
                 self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
             }
         }
-        if reads_bases && !being_defined && !self.key_scopes.own_specials.contains(&spec) {
+        if reads_bases && !being_defined {
             self.note_completion_base_read(spec);
         }
         if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)

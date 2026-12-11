@@ -19,9 +19,9 @@
 // pointer through the chosen base. Section 6: the other readers of the
 // completion, in three orders, through derived, partially specialized,
 // member and non-template classes, and argument-dependent lookup. Section 7:
-// a reader of the completion in a template head. Section 8: the class's own
-// reads (its special members' selection, a member's requires-clause naming
-// the class's own member) stay complete.
+// a reader of the completion in a template head. Section 8: a member's
+// requires-clause naming the class's own member stays complete, one
+// converting the class through its chosen base charges.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-template-bases.refs
@@ -271,12 +271,12 @@ using hd4 = UHdFc<char>;
 using hd5 = UHdA<char>;
 using hd6 = UHdAc<char>;
 
-// 8. The class's own reads stay complete: a defaulted special member whose
-//    requires-clause names a member the class declares (`VK`, `VD`), checked
-//    when the class's special members are selected at its `}`, and a member
-//    function's requires-clause checked when a call or a member access finds
-//    it (`VF`, `VH`), map the member to the class's own (a lookup that never
-//    enters its bases). Both orders: `VI` is instantiated before its key.
+// 8. A requires-clause naming a member the class declares stays complete: a
+//    defaulted special member's (`VK`, `VD`), checked when the class's
+//    special members are selected at its `}`, and a member function's
+//    checked when a call or a member access finds it (`VF`, `VH`) map the
+//    member to the class's own (a lookup that never enters its bases). Both
+//    orders: `VI` is instantiated before its key.
 template <class T> constexpr bool dc = __is_constructible(T);
 template <class T> T &&vdv();
 template <class X> using RO = typename X::own;
@@ -296,3 +296,31 @@ using vo4 = RO<VF<long>>;
 using vo5 = RO<VD<long>>;
 using vg1 = RG<VF<long>>;
 using vh1 = RH<VH<long>>;
+// A requires-clause that converts the class through its chosen base reads
+// the choice when the special members are selected at its `}`: the
+// constructor's or destructor's constraint key charges (`VC2`, `VD2`, and
+// `VC3` instantiated before its key), and so do the traits whose value flips
+// with it (`DC`, `DD`). The class's own extent read that key, so a later
+// lookup of its own member charges too (`RO<VC2<long>>`), conservatively.
+template <class T> struct VC2 : TrB<T>::type {
+  using own = T;
+  VC2() requires dc<own> && __is_convertible(VC2 *, Meta *) = default;
+};
+template <class T> struct VC3 : TrB<T>::type {
+  using own = T;
+  VC3() requires dc<own> && __is_convertible(VC3 *, Meta *) = default;
+};
+template <class T> struct VD2 : TrB<T>::type {
+  using own = T;
+  ~VD2() requires dc<own> && __is_convertible(VD2 *, Meta *) = default;
+  ~VD2() = delete;
+};
+template <class X> using DC = IC<bool, __is_constructible(X)>;
+template <class X> using DD = IC<bool, __is_destructible(X)>;
+constexpr int zc3 = sizeof(VC3<long>);
+using vc1 = RO<VC2<long>>;
+using vc2 = DC<VC2<long>>;
+using vc3 = RO<VC3<long>>;
+using vc4 = DC<VC3<long>>;
+using vd1 = RO<VD2<long>>;
+using vd2 = DD<VD2<long>>;

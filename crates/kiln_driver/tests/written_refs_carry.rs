@@ -16268,6 +16268,16 @@ template <class X> using RO = typename X::own;
 template <class T> struct VK : TrB<T>::type { using own = T; VK() requires dc<own> = default; };
 template <class T> struct VI : TrB<T>::type { using own = T; VI() requires dc<own> = default; };
 constexpr int zvi = sizeof(VI<long>);
+template <class T> struct VC2 : TrB<T>::type {
+  using own = T;
+  VC2() requires dc<own> && __is_convertible(VC2 *, Meta *) = default;
+};
+template <class T> struct VC3 : TrB<T>::type {
+  using own = T;
+  VC3() requires dc<own> && __is_convertible(VC3 *, Meta *) = default;
+};
+template <class X> using DC = IC<bool, __is_constructible(X)>;
+constexpr int zc3 = sizeof(VC3<long>);
 ";
 
 /// Its consumer.
@@ -16303,6 +16313,9 @@ static_assert(__is_same(d1, Meta) && __is_same(d2, Meta) && d3::value);
 using e1 = RO<VK<long>>;
 using e2 = RO<VI<long>>;
 static_assert(__is_same(e1, long) && __is_same(e2, long));
+using e3 = DC<VC2<long>>;
+using e4 = DC<VC3<long>>;
+static_assert(!e3::value && !e4::value);
 ";
 
 /// WP-5074 (spec/ast.md §18.14.11): the base-specifier choices of the
@@ -16317,7 +16330,9 @@ static_assert(__is_same(e1, long) && __is_same(e2, long));
 /// function, argument-dependent lookup through a chosen base's hidden
 /// friend), on the class and on a class derived from it. A member the class
 /// declares itself, also named by a defaulted constructor's requires-clause
-/// (`VK`, `VI`: the class's own reads), and the clean twins stay complete.
+/// (`VK`, `VI`), and the clean twins stay complete; a requires-clause that
+/// converts the class through its chosen base charges the constructibility
+/// trait (`VC2`, `VC3`).
 #[test]
 fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
     let dir = scratch("wp5074-base-choice-carry");
@@ -16370,6 +16385,8 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
             ("RCv<BCi<long>>", "0 unaccounted=0"),
             ("RO<VK<long>>", "1 unaccounted=0"),
             ("RO<VI<long>>", "1 unaccounted=0"),
+            ("DC<VC2<long>>", "0 unaccounted=1"),
+            ("DC<VC3<long>>", "0 unaccounted=1"),
         ];
         for (k, a) in want {
             assert_eq!(one.get(k).map(String::as_str), Some(a), "{k} {compat}: {one:?}");

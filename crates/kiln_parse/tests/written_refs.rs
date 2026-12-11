@@ -38910,7 +38910,7 @@ fn wp5074_key_graph(name: &str, src: &str, compat: u32) -> (Wp5074KeyGraph, Stri
 /// in three orders and through derived, partially specialized, member and
 /// non-template classes and argument-dependent lookup, and section 7's
 /// reader of the completion in a template head.
-const WP5074_BASES_CHARGED: [&str; 49] = [
+const WP5074_BASES_CHARGED: [&str; 55] = [
     "Cm<S10<long>>",
     "Cv<S9<long>>",
     "Base<Meta, S10<long>>",
@@ -38960,6 +38960,12 @@ const WP5074_BASES_CHARGED: [&str; 49] = [
     "RV<Bi<long>>",
     "UHdP<char>",
     "UHdF<char>",
+    "DC<VC2<long>>",
+    "DC<VC3<long>>",
+    "DD<VD2<long>>",
+    "RO<VC2<long>>",
+    "RO<VC3<long>>",
+    "RO<VD2<long>>",
 ];
 /// WP-5074: the clean twins, a pure and a non-dependent base, and a member
 /// the class declares itself (`MemOwn`, `ROwn`), which reads no base choice:
@@ -39003,15 +39009,45 @@ const WP5074_BASES_COMPLETE: [&str; 33] = [
 ];
 
 /// WP-5074: the constraint keys of section 8's members, checked at the
-/// class's `}` or by a use: complete and certified.
-const WP5074_OWN_SAT_COMPLETE: [&str; 6] = [
-    "sat:VK<long>::VK<long>",
-    "sat:VI<long>::VI<long>",
-    "sat:VT<long>::VT<long>",
-    "sat:VD<long>::~VD<long>",
-    "sat:VF<long>::g<long>",
-    "sat:VH<long>::h<long>",
+/// class's `}` or by a use, and whether they charge: one naming only the
+/// class's own member is complete and certified, one converting the class
+/// through its chosen base charges.
+const WP5074_OWN_SAT: [(&str, bool); 9] = [
+    ("sat:VK<long>::VK<long>", false),
+    ("sat:VI<long>::VI<long>", false),
+    ("sat:VT<long>::VT<long>", false),
+    ("sat:VD<long>::~VD<long>", false),
+    ("sat:VF<long>::g<long>", false),
+    ("sat:VH<long>::h<long>", false),
+    ("sat:VC2<long>::VC2<long>", true),
+    ("sat:VC3<long>::VC3<long>", true),
+    ("sat:VD2<long>::~VD2<long>", true),
 ];
+
+/// Asserts [`WP5074_OWN_SAT`] over `dump`.
+fn wp5074_assert_own_sat(dump: &str, world: &str) {
+    let lines = wp5068_key_lines(dump);
+    for (key, charged) in WP5074_OWN_SAT {
+        let account = lines.get(key).map(String::as_str).unwrap_or_default();
+        assert!(
+            account.contains(&format!("unaccounted={}", u8::from(charged)))
+                && account.ends_with(&format!(" cert={}", u8::from(!charged))),
+            "{key} {world}: {account}\n{dump}"
+        );
+    }
+}
+
+/// WP-5074: section 8's static assertions in the world where `TrB<long>`
+/// chose `Meta` (`m`) or `Other`.
+fn wp5074_section8_asserts(m: bool) -> String {
+    format!(
+        "static_assert(__is_same(vo1, long) && __is_same(vo2, long) && __is_same(vo3, long));
+static_assert(__is_same(vo4, long) && __is_same(vo5, long) && __is_same(vg1, int) && __is_same(vh1, int));
+static_assert(vc2::value == {m} && vc4::value == {m} && vd2::value == {m});
+static_assert(__is_same(vc1, long) && __is_same(vc3, long) && __is_same(vd1, long));
+"
+    )
+}
 
 /// WP-5074 (spec/ast.md §18.14.11): the readers of a class template
 /// specialization's base-specifier choice charge member by member. With
@@ -39033,6 +39069,7 @@ fn wp5074_base_choice_readers_value_flip_twins() {
             let mut twin =
                 src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
             let (v, k5, exp) = if m { (1, 2, "Meta") } else { (2, 1, "Other") };
+            let s8 = wp5074_section8_asserts(m);
             let _ = write!(
                 twin,
                 "
@@ -39069,9 +39106,7 @@ static_assert(__is_same(bc7, Meta) && __is_same(bc8, Meta) && __is_same(bc9, Met
 static_assert(__is_same(bw1, int) && __is_same(bw2, int) && __is_same(bw3, int));
 static_assert(__is_same(hd1, {exp}) && __is_same(hd3, {exp}) && __is_same(hd5, {exp}));
 static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Meta));
-static_assert(__is_same(vo1, long) && __is_same(vo2, long) && __is_same(vo3, long));
-static_assert(__is_same(vo4, long) && __is_same(vo5, long) && __is_same(vg1, int) && __is_same(vh1, int));
-"
+{s8}"
             );
             let (graph, dump) = wp5074_key_graph("base_choice_flip.cpp", &twin, compat);
             let accounts = wp5068_alias_accounts(&dump);
@@ -39100,14 +39135,7 @@ static_assert(__is_same(vo4, long) && __is_same(vo5, long) && __is_same(vg1, int
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            let lines = wp5068_key_lines(&dump);
-            for key in WP5074_OWN_SAT_COMPLETE {
-                let account = lines.get(key).map(String::as_str).unwrap_or_default();
-                assert!(
-                    account.contains("unaccounted=0") && account.ends_with(" cert=1"),
-                    "{key} sizeof({size}) compat {compat}: {account}\n{dump}"
-                );
-            }
+            wp5074_assert_own_sat(&dump, &format!("sizeof({size}) compat {compat}"));
             // A head's reader reached through an alias template's
             // delegation: not certified, its own account zero.
             assert_eq!(
