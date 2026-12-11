@@ -39093,16 +39093,24 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
 /// gaps the declaration extents close charge (a satisfaction answered from
 /// the cache, `C1`; a local variable of a non-template constexpr function,
 /// `B14`). The gap flips and stays complete: a class template's non-type
-/// default template argument (`D16`). At both compat levels.
+/// default template argument (`D16`). WP-5058 r5: a variable of dependent
+/// type charges for a `noexcept` operator and for a call of a function
+/// template specialization (`N1`-`N4`, failing closed: their twins over a
+/// clean `noexcept` and body, `CN1`-`CN4`, charge too, conservative); a
+/// concept-id's satisfaction charges cold, warmed by a `static_assert`,
+/// and warmed by a variable template for a namespace-scope variable
+/// (`SA1`-`SA4`), with twins over `D6C` that stay complete. At both compat
+/// levels.
 #[test]
 fn wp5058_var_init_chains_charge() {
     use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-chains.cpp");
     let charged = [
         "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V14", "CV5", "CV6", "CV7", "C1",
-        "B14",
+        "B14", "N1", "N2", "N3", "N4", "CN1", "CN2", "CN3", "CN4", "SA1", "SA2", "SA3", "SA4",
     ];
-    let complete = ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "D16"];
+    let complete =
+        ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "D16", "CSA1", "CSA2", "CSA3", "CSA4"];
     for compat in [19, 22] {
         for (size, v) in [("int", 2), ("long", 1)] {
             let mut twin =
@@ -39117,6 +39125,10 @@ static_assert(cv1::value == 1 && cv2::value == 1 && cv3::value == 1 && cv4::valu
 static_assert(cv5::value == 1 && cv6::value == 1 && cv7::value == 1 && cv8::value == 1);
 static_assert(cv9::value == 1 && cv14::value == 1);
 static_assert(c1::value == {v} && d16::value == {v} && b14::value == {v});
+static_assert(n1v::value == {v} && n2v::value == {v} && n3v::value == {v} && n4v::value == {v});
+static_assert(cn1v::value == 1 && cn2v::value == 1 && cn3v::value == 1 && cn4v::value == 1);
+static_assert(sa1::value == {v} && sa2::value == {v} && sa3::value == {v} && sa4::value == {v});
+static_assert(csa1::value == 1 && csa2::value == 1 && csa3::value == 1 && csa4::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("var_init_chains.cpp", &twin, compat);

@@ -8,11 +8,11 @@
 // template's static data member (instantiated here or earlier), a
 // reference, an aggregate and a default argument all charge their reader.
 // The same shapes over a class whose base a complete key picked (`D6C`)
-// stay complete. Known gaps (`unaccounted=0` while the value flips): a
-// satisfaction answered from the cache charges no reader, on any holder,
-// so the account is order-dependent (`C1`); a class template's non-type
-// default template argument (`D16`); a local variable of a non-template
-// constexpr function's body (`B14`).
+// stay complete. A satisfaction answered from the cache (`C1`) and a local
+// variable of a non-template constexpr function's body (`B14`) charge
+// through the namespace-scope declaration extents (WP-5062). Known gap
+// (`unaccounted=0` while the value flips): a class template's non-type
+// default template argument (`D16`).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-chains.refs
@@ -143,3 +143,79 @@ constexpr int fl() {
 }
 template <class T> using B14 = IC<int, fl() + 0 * sizeof(T)>;
 using b14 = B14<int>;
+
+// 4. A variable of dependent type (a variable template of type `T`, a class
+// template's static data member of type `T`), whose value the static proof
+// stands for, charges for a `noexcept` operator that is not value-dependent
+// and for a call of a function template specialization whose constexpr body
+// no complete key accounts for (failing closed, WP-5058 r5).
+template <class T> constexpr T vn = noexcept(W<long>()) ? 1 : 2;
+template <class T> using N1 = IC<T, vn<T>>;
+using n1v = N1<int>;
+template <class T> struct Pn2 { static constexpr T vv = noexcept(W<long>()) ? 1 : 2; };
+template <class T> using N2 = IC<int, Pn2<T>::vv>;
+using n2v = N2<int>;
+template <class U> constexpr int gm() { return m + 0 * sizeof(U); }
+template <class T> constexpr T vg = gm<int>();
+template <class T> using N3 = IC<T, vg<T>>;
+using n3v = N3<int>;
+template <class T> struct Pg { static constexpr T k = gm<long>(); };
+template <class T> using N4 = IC<int, Pg<T>::k>;
+using n4v = N4<int>;
+// Their twins over a non-template `WN` and `cm`, whose `noexcept` and body
+// read nothing missed, charge too (conservative, `o` rows): the rule does
+// not prove an exception specification or a body.
+struct WN { WN() noexcept; };
+template <class T> constexpr T cvn = noexcept(WN()) ? 1 : 2;
+template <class T> using CN1 = IC<T, cvn<T>>;
+using cn1v = CN1<int>;
+template <class T> struct CPn2 { static constexpr T vv = noexcept(WN()) ? 1 : 2; };
+template <class T> using CN2 = IC<int, CPn2<T>::vv>;
+using cn2v = CN2<int>;
+template <class U> constexpr int gc() { return cm + 0 * sizeof(U); }
+template <class T> constexpr T cvg = gc<int>();
+template <class T> using CN3 = IC<T, cvg<T>>;
+using cn3v = CN3<int>;
+template <class T> struct CPg { static constexpr T k = gc<long>(); };
+template <class T> using CN4 = IC<int, CPg<T>::k>;
+using cn4v = CN4<int>;
+
+// 5. A concept-id's satisfaction in a variable's initialization charges
+// whether the satisfaction is computed there or answered from the cache:
+// checked first by a `static_assert` (`SA1`), computed by the variable
+// (`SA2`), checked first by a variable template and then answered for a
+// namespace-scope variable (`SA3`, `SA4`). The namespace-scope declaration
+// extents (WP-5062) hold the first checks. The twins over `D6C` stay
+// complete.
+template <class U> concept Cw = __is_base_of(Meta, U);
+static_assert(Cw<D6> || !Cw<D6>);
+template <class T> constexpr T sw = Cw<D6> ? 1 : 2;
+template <class T> using SA1 = IC<T, sw<T>>;
+using sa1 = SA1<int>;
+template <class U> concept Cc = __is_base_of(Meta, U);
+template <class T> constexpr T sc = Cc<D6> ? 1 : 2;
+template <class T> using SA2 = IC<T, sc<T>>;
+using sa2 = SA2<int>;
+template <class U> concept Co = __is_base_of(Meta, U);
+template <class T> constexpr T so = Co<D6> ? 1 : 2;
+template <class T> using SA3 = IC<T, so<T>>;
+using sa3 = SA3<int>;
+constexpr int sn = Co<D6> ? 1 : 2;
+template <class T> using SA4 = IC<int, sn + 0 * sizeof(T)>;
+using sa4 = SA4<int>;
+template <class U> concept Ck = __is_base_of(Meta, U);
+static_assert(Ck<D6C> || !Ck<D6C>);
+template <class T> constexpr T csw = Ck<D6C> ? 1 : 2;
+template <class T> using CSA1 = IC<T, csw<T>>;
+using csa1 = CSA1<int>;
+template <class U> concept Ckc = __is_base_of(Meta, U);
+template <class T> constexpr T csc = Ckc<D6C> ? 1 : 2;
+template <class T> using CSA2 = IC<T, csc<T>>;
+using csa2 = CSA2<int>;
+template <class U> concept Cko = __is_base_of(Meta, U);
+template <class T> constexpr T cso = Cko<D6C> ? 1 : 2;
+template <class T> using CSA3 = IC<T, cso<T>>;
+using csa3 = CSA3<int>;
+constexpr int csn = Cko<D6C> ? 1 : 2;
+template <class T> using CSA4 = IC<int, csn + 0 * sizeof(T)>;
+using csa4 = CSA4<int>;

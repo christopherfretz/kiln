@@ -13529,6 +13529,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   charges the variable for a read of a variable that carries a bit in `extent_miss` (its own, its
   pattern's or that of what it was instantiated from), whatever the reader's dependence; the
   dependent-initializer proof checks the same bit before it answers for a non-dependent initializer.
+  For a variable instantiated from a pattern of dependent type (a variable template or a class
+  template's static data member of type `T`), whose value that proof stands for, the walk also
+  charges a `noexcept` operator that is not value-dependent and a call of, or reference to, a function
+  instantiated from a template whose constexpr body no complete `ConstexprBody` key accounts for. It
+  fails closed: it proves neither an exception specification nor a body, so the same shapes over
+  clean parts charge too.
   So a chain of variables of any kind (`constexpr int n = m;`, a static data member, a reference, an
   aggregate, a variable template or a class template's static data member instantiated here or
   earlier) charges each reader. The walk also charges for a read of an enumerator whose enumeration

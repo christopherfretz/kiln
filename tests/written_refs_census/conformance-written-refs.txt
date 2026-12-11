@@ -1,18 +1,18 @@
 files=493
 spec-misses=28
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
-withheld-run=762
+withheld-run=764
 inert-key-commits=22
 dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 397  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=272 b=139 c=226 d=297 e=47 f=14 g=1990 h=66 i=704 j=74
+extent-charges: a=272 b=135 c=226 d=297 e=47 f=14 g=2019 h=66 i=715 j=74
 nested-place: construct=322 reason=49 cycle=0 dead=0
-operand-rows: made=1824 unkeyed=39 unattributed=0
-kind=alias keys=1032 complete=506 certified=497 no-account=0 rows=642 unkeyed=11 failed=39 rejected=0 diverged=3
+operand-rows: made=1830 unkeyed=39 unattributed=0
+kind=alias keys=1048 complete=510 certified=501 no-account=0 rows=646 unkeyed=11 failed=39 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 525  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 537  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=413 complete=151 certified=147 no-account=0 rows=401 unkeyed=0
@@ -20,7 +20,7 @@ kind=base-clause keys=413 complete=151 certified=147 no-account=0 rows=401 unkey
   unaccounted by reason: silent 0  miss 262  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=constexpr-body keys=12 complete=12 certified=12 no-account=0 rows=24 unkeyed=0
+kind=constexpr-body keys=14 complete=14 certified=14 no-account=0 rows=24 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
@@ -486,6 +486,10 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=CLX
   kind=alias unaccounted=1 no-account=0 tus=1 template=CLZ
   kind=alias unaccounted=1 no-account=0 tus=1 template=CN
+  kind=alias unaccounted=1 no-account=0 tus=1 template=CN1
+  kind=alias unaccounted=1 no-account=0 tus=1 template=CN2
+  kind=alias unaccounted=1 no-account=0 tus=1 template=CN3
+  kind=alias unaccounted=1 no-account=0 tus=1 template=CN4
   kind=alias unaccounted=1 no-account=0 tus=1 template=CV5
   kind=alias unaccounted=1 no-account=0 tus=1 template=CV6
   kind=alias unaccounted=1 no-account=0 tus=1 template=CV7
@@ -550,7 +554,11 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=MD::mdty
   kind=alias unaccounted=1 no-account=0 tus=1 template=MTq::mtq
   kind=alias unaccounted=1 no-account=0 tus=1 template=MemTy
+  kind=alias unaccounted=1 no-account=0 tus=1 template=N1
   kind=alias unaccounted=1 no-account=0 tus=1 template=N1::rd
+  kind=alias unaccounted=1 no-account=0 tus=1 template=N2
+  kind=alias unaccounted=1 no-account=0 tus=1 template=N3
+  kind=alias unaccounted=1 no-account=0 tus=1 template=N4
   kind=alias unaccounted=1 no-account=0 tus=1 template=NBS
   kind=alias unaccounted=1 no-account=0 tus=1 template=NC::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=NF
@@ -576,6 +584,10 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=S6::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=S7::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=S8::inh
+  kind=alias unaccounted=1 no-account=0 tus=1 template=SA1
+  kind=alias unaccounted=1 no-account=0 tus=1 template=SA2
+  kind=alias unaccounted=1 no-account=0 tus=1 template=SA3
+  kind=alias unaccounted=1 no-account=0 tus=1 template=SA4
   kind=alias unaccounted=1 no-account=0 tus=1 template=SA::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=SB2::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=SB2b::rd

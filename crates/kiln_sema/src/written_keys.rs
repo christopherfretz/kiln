@@ -5938,10 +5938,11 @@ impl Sema<'_, '_> {
         }
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
         let init = self.ast.redecls_of(var).find_map(|d| self.ast.decls.var(d)?.init);
+        let dependent = self.var_pattern_type_dependent(var);
         if self.drain_class_reads(&mut reads, false)
             || charged
-            || (!self.templ.extent_miss.is_empty()
-                && init.is_some_and(|init| self.var_init_expr_charges(var, init)))
+            || ((dependent || !self.templ.extent_miss.is_empty())
+                && init.is_some_and(|init| self.var_init_expr_charges(var, init, dependent)))
         {
             let _ = self.insert_var_init_miss(self.ast.first(var));
             if matches!(self.extent_holder(), ExtentHolder::Key(_)) {
@@ -5978,7 +5979,19 @@ impl Sema<'_, '_> {
     /// initializers it uses are walked as part of it; unevaluated
     /// operands read no value. A function-local variable is part of a
     /// body, not of this rule (its declaration has no extent).
-    fn var_init_expr_charges(&self, var: DeclId, init: ExprId) -> bool {
+    ///
+    /// For a variable instantiated from a pattern of dependent type
+    /// (`dependent`, [`Self::var_pattern_type_dependent`]), whose value
+    /// the static proof stands for, it also charges, failing closed (WP-5058
+    /// r5): a `noexcept` operator that is not value-dependent (it reads an
+    /// exception specification, which the read scope does not note), and a
+    /// call of or reference to a function instantiated from a template
+    /// whose constexpr body no complete `ConstexprBody` key accounts for
+    /// ([`Self::var_init_body_charges`]: the body was instantiated once,
+    /// here or earlier, so its reads are not this initialization's to
+    /// note). The namespace-scope declaration extent (WP-5062) holds both
+    /// in a variable of non-dependent type.
+    fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
@@ -5988,6 +6001,9 @@ impl Sema<'_, '_> {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
                     let k = self.kind_of(d);
+                    if dependent && k.is_function() && self.var_init_body_charges(d) {
+                        return true;
+                    }
                     if k == DeclKind::EnumConstant {
                         if ast.decls.get(d).ctx().is_some_and(missed) {
                             return true;
@@ -5999,6 +6015,25 @@ impl Sema<'_, '_> {
                     {
                         return true;
                     }
+                }
+                ExprKind::CXXNoexceptExpr if dependent && !self.expr_is_value_dependent(e) => {
+                    return true;
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral
+                    if dependent
+                        && self.callee_decl(e).is_some_and(|f| self.var_init_body_charges(f)) =>
+                {
+                    return true;
+                }
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr
+                    if dependent && self.var_init_body_charges(ex.constructor(e)) =>
+                {
+                    return true;
                 }
                 ExprKind::CXXDefaultArgExpr => {
                     pending.extend(
@@ -6021,6 +6056,21 @@ impl Sema<'_, '_> {
             ex.children_into(e, &ast.lists, &mut pending);
         }
         false
+    }
+
+    /// Whether a variable initializer's call of, or reference to, function
+    /// `f` charges a variable of dependent type (WP-5058 r5), as a key's
+    /// closed walk charges it: `f` has a constexpr definition instantiated
+    /// from a pattern (a function template specialization, a member of a
+    /// class template specialization) and no complete `ConstexprBody` key
+    /// accounts for it.
+    fn var_init_body_charges(&self, f: DeclId) -> bool {
+        self.has_dependent_constexpr_definition(f)
+            && self.collect_constexpr_body_delegation(f).is_none_or(|d| {
+                let refs = &self.ast.written_refs;
+                refs.subst_delegation_key(d)
+                    .is_none_or(|k| refs.subst_key(k).unaccounted() != Some(0))
+            })
     }
 
     /// Accounts the evaluation of builtin trait `t` on `operands` inside a
@@ -13097,6 +13147,30 @@ impl Sema<'_, '_> {
         if self.var_init_read_missed(entity) {
             return true;
         }
+        if !self.var_pattern_type_dependent(entity) {
+            return false;
+        }
+        if depth > 8 {
+            return true;
+        }
+        let Some(ty) = ast.decls.get(entity).ty() else { return true };
+        if let Some(record) = ast.types.as_record(self.base_element(ty))
+            && !self.class_value_init_proved(record, &mut FxHashSet::default())
+        {
+            return true;
+        }
+        ast.redecls_of(entity)
+            .find_map(|d| ast.decls.var(d)?.init)
+            .is_some_and(|init| !self.concrete_init_is_proved(init, depth))
+    }
+
+    /// Whether variable `entity` is instantiated from a pattern whose
+    /// declared type is instantiation-dependent (a variable template of
+    /// type `T`, a class template's static data member of type `T`): its
+    /// value is then proved by [`Self::concrete_init_is_proved`] rather
+    /// than by its keys.
+    fn var_pattern_type_dependent(&self, entity: DeclId) -> bool {
+        let ast = &self.ast;
         let spec_pattern = ast.spec_info(entity).map(|(_, info)| {
             if info.kind == SpecKind::ExplicitSpecialization {
                 entity
@@ -13114,21 +13188,7 @@ impl Sema<'_, '_> {
             dependent = dependent_type(pattern);
             cur = pattern;
         }
-        if !dependent {
-            return false;
-        }
-        if depth > 8 {
-            return true;
-        }
-        let Some(ty) = ast.decls.get(entity).ty() else { return true };
-        if let Some(record) = ast.types.as_record(self.base_element(ty))
-            && !self.class_value_init_proved(record, &mut FxHashSet::default())
-        {
-            return true;
-        }
-        ast.redecls_of(entity)
-            .find_map(|d| ast.decls.var(d)?.init)
-            .is_some_and(|init| !self.concrete_init_is_proved(init, depth))
+        dependent
     }
 
     /// Whether the initialization of variable `entity`, or the written
