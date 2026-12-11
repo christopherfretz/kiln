@@ -619,7 +619,8 @@ impl Sema<'_, '_> {
     /// alias written as the component (clang's
     /// `BuildCXXNestedNameSpecifier` diagnoses both at the `::`). One
     /// named through a using-declaration is not diagnosed (clang checks
-    /// the shadow), but its declaration's extent is still read
+    /// the shadow). Every typedef or alias in the written type's sugar
+    /// chain has its declaration extent read
     /// ([`Sema::probe_named_extent`]). A class written as the component
     /// is not diagnosed here (a known divergence: clang warns for a
     /// deprecated class there too).
@@ -628,32 +629,30 @@ impl Sema<'_, '_> {
             kiln_ast::types::Nns::Namespace { ns, .. } => self.act_on_namespace_name_use(ns, cc),
             kiln_ast::types::Nns::Type { ty, .. } => {
                 let shadowed = self.nns_shadowed_typedef.take();
-                match self.written_typedef_name(ty) {
-                    Some((d, false)) if shadowed != Some(d) => {
-                        self.diagnose_type_name_use(d, cc, false);
+                let mut written = true;
+                let mut t = ty;
+                for _ in 0..64 {
+                    match self.ast.types.view(t.ty()) {
+                        TypeView::Typedef { decl, underlying } => {
+                            if written && shadowed != Some(decl) {
+                                self.diagnose_type_name_use(decl, cc, false);
+                            } else {
+                                self.probe_named_extent(decl);
+                            }
+                            written = false;
+                            t = underlying;
+                        }
+                        TypeView::Elaborated { named, .. } => t = named,
+                        TypeView::Using { underlying, .. } => {
+                            written = false;
+                            t = underlying;
+                        }
+                        _ => break,
                     }
-                    Some((d, _)) => self.probe_named_extent(d),
-                    None => {}
                 }
             }
             _ => {}
         }
-    }
-
-    /// The typedef or alias declaration `ty` is written as, through an
-    /// elaborated qualifier and a using-declaration's shadow (and whether
-    /// through one); `None` for any other type.
-    fn written_typedef_name(&self, ty: QualType) -> Option<(DeclId, bool)> {
-        let (mut t, mut shadowed) = (ty, false);
-        for _ in 0..16 {
-            match self.ast.types.view(t.ty()) {
-                TypeView::Typedef { decl, .. } => return Some((decl, shadowed)),
-                TypeView::Elaborated { named, .. } => t = named,
-                TypeView::Using { underlying, .. } => (t, shadowed) = (underlying, true),
-                _ => return None,
-            }
-        }
-        None
     }
 
     /// A type-name or elaborated-type-specifier naming `d` at `loc`: a
