@@ -16,7 +16,7 @@ use crate::ids::DeclId;
 
 use super::{
     RefLookup, SPEC_BUILTIN, SPEC_DEAD, SelectionPlace, SpecRefId, SpecUnkeyedKind, SubstKeyId,
-    TOKEN_LESS_DEAD, TokenLessId, WrittenRefs,
+    TOKEN_LESS_DEAD, TokenLessId, Unrecorded, WrittenRefs,
 };
 
 /// One template-keyed row's makers (§18.14.12).
@@ -78,6 +78,12 @@ pub enum NestedPlaceEnd {
 }
 
 impl NestedPlaceEnd {
+    /// The better of two ends: construct, then reason, cycle, dead (the
+    /// declaration order).
+    const fn better(a: Self, b: Self) -> Self {
+        if (b as u8) < (a as u8) { b } else { a }
+    }
+
     /// The census spelling.
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -255,25 +261,8 @@ impl WrittenRefs {
             SelectionPlace::Subst(o) if o.index() < n => Some(o.index()),
             _ => None,
         };
-        let own = |k: usize| -> NestedPlaceEnd {
-            let id = SubstKeyId::from_index(k);
-            if places(k).iter().any(|p| !matches!(p, SelectionPlace::Subst(_))) {
-                NestedPlaceEnd::Construct
-            } else if self.subst_place_incomplete(id).is_some() {
-                NestedPlaceEnd::Reason
-            } else {
-                NestedPlaceEnd::Dead
-            }
-        };
-        let better = |a: NestedPlaceEnd, b: NestedPlaceEnd| {
-            let rank = |e| match e {
-                NestedPlaceEnd::Construct => 3,
-                NestedPlaceEnd::Reason => 2,
-                NestedPlaceEnd::Cycle => 1,
-                NestedPlaceEnd::Dead => 0,
-            };
-            if rank(b) > rank(a) { b } else { a }
-        };
+        let own = |k: usize| self.own_place_end(SubstKeyId::from_index(k));
+        let better = NestedPlaceEnd::better;
         let mut index = vec![UNSEEN; n];
         let mut low = vec![0u32; n];
         let mut on_stack = vec![false; n];
@@ -355,6 +344,18 @@ impl WrittenRefs {
             .collect()
     }
 
+    /// Where key `id`'s own places end its chain: a construct, else its
+    /// reason, else nowhere (`Dead`).
+    fn own_place_end(&self, id: SubstKeyId) -> NestedPlaceEnd {
+        if self.subst_attempt_places(id).iter().any(|p| !matches!(p, SelectionPlace::Subst(_))) {
+            NestedPlaceEnd::Construct
+        } else if self.subst_place_incomplete(id).is_some() {
+            NestedPlaceEnd::Reason
+        } else {
+            NestedPlaceEnd::Dead
+        }
+    }
+
     /// The `census-operand-rows` counts over the live template-keyed rows
     /// that bind a declaration or a builtin (§18.14.12).
     pub fn operand_row_census(&self) -> OperandRowCensus {
@@ -397,13 +398,22 @@ impl WrittenRefs {
 
     /// The live rows that bind, whose owner satisfies `template_owner`,
     /// and that were never noted as template-keyed: each is a recording
-    /// path that skipped the note (a defect, §18.14.12).
+    /// path that skipped the note (a defect, §18.14.12). None when part of
+    /// the table comes from a producer that recorded no keys (a PCH prefix
+    /// or a module image made without them): its rows could not be noted,
+    /// and that gap ([`Unrecorded::PrefixKeys`], [`Unrecorded::ModuleKeys`])
+    /// already fails them closed.
     pub fn unnoted_template_rows<'a>(
         &'a self,
         template_owner: &'a dyn Fn(DeclId) -> bool,
     ) -> impl Iterator<Item = SpecRefId> + 'a {
+        let keyless_producer = self
+            .unrecorded
+            .iter()
+            .any(|u| matches!(u, Unrecorded::PrefixKeys { .. } | Unrecorded::ModuleKeys { .. }));
         self.specs().filter_map(move |(id, r)| {
-            ((r.entity.is_some() || r.flags & SPEC_BUILTIN != 0)
+            (!keyless_producer
+                && (r.entity.is_some() || r.flags & SPEC_BUILTIN != 0)
                 && !self.subst.spec_made_by.contains_key(&id)
                 && template_owner(r.spec))
             .then_some(id)
@@ -675,7 +685,8 @@ mod tests {
         let e = dep_entry(&mut t);
         let noted = t.push_spec(spec_row(e, 7));
         t.note_template_keyed_spec(noted, SpecUnkeyedKind::Alias);
-        t.link_spec_made_by(noted, key(&mut t, 1));
+        let k1 = key(&mut t, 1);
+        t.link_spec_made_by(noted, k1);
         let unnoted = t.push_spec(spec_row(e, 8));
         let _ = t.push_spec(SpecRef { spec: DeclId::new(4), ..spec_row(e, 9) });
         let _ = t.push_spec(SpecRef { entity: None, ..spec_row(e, 10) });
@@ -689,6 +700,10 @@ mod tests {
             t.operand_row_census(),
             OperandRowCensus { made: 1, unkeyed: 0, unattributed: 0 }
         );
+        // A prefix made without keys could not note its rows; its gap
+        // already fails them closed.
+        t.note_unrecorded_keys(Unrecorded::PrefixKeys { files: 1 });
+        assert_eq!(t.unnoted_template_rows(&template).count(), 0);
     }
 
     /// A row merged into an equal one (`update_spec`) gives it its makers.
@@ -785,7 +800,7 @@ mod tests {
         assert_eq!(PlaceIncomplete::from_u8(9), Some(PlaceIncomplete::ParentOmitted));
     }
 
-    /// A cycle `a <-> b` where `a` also reaches a construct through `c`:
+    /// A cycle `ka <-> kb` where `ka` also reaches a construct through `kc`:
     /// both cycle members end at the construct, whichever key comes first.
     #[test]
     fn nested_place_ends_do_not_depend_on_key_order() {
@@ -793,15 +808,15 @@ mod tests {
             let mut t = table();
             let e = dep_entry(&mut t);
             let k: Vec<SubstKeyId> = (1..=3).map(|n| key(&mut t, n)).collect();
-            let (a, b, c) = if flip { (k[1], k[0], k[2]) } else { (k[0], k[1], k[2]) };
-            t.restore_selection_attempt_link(SelectionPlace::Written(e), c);
-            t.restore_selection_attempt_link(SelectionPlace::Subst(b), a);
-            t.restore_selection_attempt_link(SelectionPlace::Subst(c), a);
-            t.restore_selection_attempt_link(SelectionPlace::Subst(a), b);
+            let (ka, kb, kc) = if flip { (k[1], k[0], k[2]) } else { (k[0], k[1], k[2]) };
+            t.restore_selection_attempt_link(SelectionPlace::Written(e), kc);
+            t.restore_selection_attempt_link(SelectionPlace::Subst(kb), ka);
+            t.restore_selection_attempt_link(SelectionPlace::Subst(kc), ka);
+            t.restore_selection_attempt_link(SelectionPlace::Subst(ka), kb);
             let ends = t.nested_place_ends();
-            assert_eq!(ends[a.index()], Some(NestedPlaceEnd::Construct), "flip={flip}");
-            assert_eq!(ends[b.index()], Some(NestedPlaceEnd::Construct), "flip={flip}");
-            assert_eq!(ends[c.index()], None, "flip={flip}");
+            assert_eq!(ends[ka.index()], Some(NestedPlaceEnd::Construct), "flip={flip}");
+            assert_eq!(ends[kb.index()], Some(NestedPlaceEnd::Construct), "flip={flip}");
+            assert_eq!(ends[kc.index()], None, "flip={flip}");
         }
     }
 

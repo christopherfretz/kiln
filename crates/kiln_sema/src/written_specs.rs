@@ -120,6 +120,7 @@ enum MissingSpecRow {
 
 /// The specialization key override and its made-by kind, as
 /// [`Sema::set_prior_arg_spec_key`] found them.
+#[derive(Clone, Copy)]
 pub(crate) struct SpecKeySave {
     key: Option<(u32, DeclId)>,
     kind: Option<((u32, DeclId), SpecUnkeyedKind)>,
