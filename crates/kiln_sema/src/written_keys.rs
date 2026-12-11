@@ -2495,9 +2495,10 @@ impl Sema<'_, '_> {
     }
 
     /// Gives a recording scope `s` (closing as `id`) a delegation edge to every
-    /// child key its close will place at `Subst(s)` (§18.14.12: the attempts
-    /// homed in `s`) whose closure is charged, unless a delegation `s`
-    /// already records reaches it. A child's closure is charged when a
+    /// child key placed under it (§18.14.12: the attempts homed in `s`, at
+    /// `Subst(s)` or at a row `s` recorded, such as the row of a call whose
+    /// successful deduction committed no key) whose closure is charged,
+    /// unless a delegation `s` already records reaches it. A child's closure is charged when a
     /// consumer following its delegations reaches a key, the child
     /// included, whose account is not zero (or, for a `Deduction` key, can become so: [`WrittenRefs::subst_closures_charged`]): a partial match whose miss is
     /// in a concept-id it delegates to is charged one level down. A
@@ -2517,11 +2518,15 @@ impl Sema<'_, '_> {
         }
         let home = NotedHome::Key { scope: id, serial: s.serial };
         let refs = &self.ast.written_refs;
-        let placed = s.attempt_keys.iter().filter(|a| a.home == home).chain(
-            s.sfinae_attempt_keys
-                .iter()
-                .filter(|a| a.home == home && refs.subst_attempt_places(a.key).is_empty()),
-        );
+        // `sfinae_attempt_keys` holds the attempts linked at a row `s`
+        // recorded (a call's row: a successful deduction commits no key and
+        // its attempts are placed there) as well as those the close places
+        // at `Subst(s)`.
+        let placed = s
+            .attempt_keys
+            .iter()
+            .chain(s.sfinae_attempt_keys.iter())
+            .filter(|a| a.home == home);
         let mut children: Vec<SubstKeyId> = Vec::new();
         for a in placed {
             if !children.contains(&a.key) {
