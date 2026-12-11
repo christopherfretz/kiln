@@ -13334,7 +13334,21 @@ Over-reporting is acceptable; under-reporting is a defect.
   of the class and its bases (a virtual call through a non-template
   function). It is bounded by 4096 statement and expression nodes, a
   property of the call graph: an evaluation whose closure is larger
-  charges. `body_miss` is fixed at the body's definition, so the account
+  charges, and so does the evaluation in a body extent of a function whose
+  callees' closure is larger, which puts that function in `body_miss`:
+  past the cap every reader of the graph charges (a fail-closed
+  over-charge). Cost, with keys on only (without
+  `-fkiln-written-ref-keys` no body extent opens and no closure is
+  walked): the closure is walked again by every evaluation that reaches
+  it, linear in the evaluations. On a synthetic worst case (a call graph
+  just under the cap, each key evaluating it and doing nothing else) a key
+  costs about 4.3 times what it did without the walk; the speculative
+  folds of the expressions in `constexpr` bodies, which evaluate under the
+  body extent, make parsing such bodies about 1.5 times as costly; on
+  real code (all the libstdc++ headers, LLVM's support library) the
+  difference is within measurement noise. A per-function memo of the
+  closure's verdict, kept until a miss is recorded, is planned follow-up
+  work. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
   Not covered: a lambda's call operator defined outside every `constexpr`
