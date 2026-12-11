@@ -16,7 +16,7 @@
 22:13-22:18  expr  'takel' -> takel@10:6 in=q3@22:6 adl-ns= routes=ord(::->takel@10:6)
 22:22-22:24  nns  'c3' -> c3@19:11 in=q3@22:6 routes=ord(::->c3@19:11)
 22:26-22:27  type  'K' -> c3::K@19:23 q=22:22 in=q3@22:6 routes=qual(c3@19:11->c3::K@19:23)
-22:19-22:21  expr  'f3' -> f3<c3::K>@21:24 found=f3@21:24 in=q3@22:6 routes=incomplete
+22:19-22:21  expr  'f3' -> f3<c3::K>@21:24 found=f3@21:24 in=q3@22:6 routes=ord(::->f3@21:24)
 23:23-23:24  redecl  'K' -> c3::K@19:23 in=c3::K@23:23
 24:13-24:15  nns  'c3' -> c3@19:11 in=x3@24:5 routes=ord(::->c3@23:11)
 24:17-24:18  type  'K' -> c3::K@19:23 q=24:13 in=x3@24:5 routes=qual(c3@19:11->c3::K@23:23)
@@ -50,7 +50,7 @@
 44:13-44:18  expr  'takel' -> takel@10:6 in=qt@44:6 adl-ns= routes=ord(::->takel@10:6)
 44:22-44:24  nns  't1' -> t1@41:11 in=qt@44:6 routes=ord(::->t1@41:11)
 44:26-44:27  type  'K' -> t1::K@41:23 q=44:22 in=qt@44:6 routes=qual(t1@41:11->t1::K@41:23)
-44:19-44:21  expr  'ft' -> ft<t1::K>@43:24 found=ft@43:24 in=qt@44:6 routes=incomplete
+44:19-44:21  expr  'ft' -> ft<t1::K>@43:24 found=ft@43:24 in=qt@44:6 routes=ord(::->ft@43:24)
 45:23-45:24  redecl  'K' -> t1::K@41:23 in=t1::K@45:23
 46:13-46:15  nns  't1' -> t1@41:11 in=xt@46:5 routes=ord(::->t1@45:11)
 46:17-46:18  type  'K' -> t1::K@41:23 q=46:13 in=xt@46:5 routes=qual(t1@41:11->t1::K@45:23)
@@ -84,7 +84,7 @@
 66:13-66:18  expr  'takel' -> takel@10:6 in=qe@66:6 adl-ns= routes=ord(::->takel@10:6)
 66:22-66:24  nns  'e1' -> e1@63:11 in=qe@66:6 routes=ord(::->e1@63:11)
 66:26-66:27  type  'K' -> e1::K@63:23 q=66:22 in=qe@66:6 routes=qual(e1@63:11->e1::K@63:23)
-66:19-66:21  expr  'fe' -> fe<e1::K>@65:24 found=fe@65:24 in=qe@66:6 routes=incomplete
+66:19-66:21  expr  'fe' -> fe<e1::K>@65:24 found=fe@65:24 in=qe@66:6 routes=ord(::->fe@65:24)
 67:23-67:24  redecl  'K' -> e1::K@63:23 in=e1::K@67:23
 68:22-68:24  nns  'e1' -> e1@63:11 in=pe2@68:7 routes=ord(::->e1@67:11)
 68:26-68:27  type  'K' -> e1::K@63:23 q=68:22 in=pe2@68:7 routes=qual(e1@63:11->e1::K@67:23)
@@ -96,7 +96,7 @@
 74:13-74:18  expr  'takel' -> takel@10:6 in=qg@74:6 adl-ns= routes=ord(::->takel@10:6)
 74:22-74:24  nns  'e2' -> e2@71:11 in=qg@74:6 routes=ord(::->e2@71:11)
 74:26-74:27  type  'K' -> e2::K@71:23 q=74:22 in=qg@74:6 routes=qual(e2@71:11->e2::K@71:23)
-74:19-74:21  expr  'fg' -> fg<e2::K>@73:24 found=fg@73:24 in=qg@74:6 routes=incomplete
+74:19-74:21  expr  'fg' -> fg<e2::K>@73:24 found=fg@73:24 in=qg@74:6 routes=ord(::->fg@73:24)
 75:23-75:24  redecl  'K' -> e2::K@71:23 in=e2::K@75:23
 76:20-76:22  nns  'e2' -> e2@71:11 in=fg<e2::K>@76:17 routes=ord(::->e2@75:11)
 76:24-76:25  type  'K' -> e2::K@71:23 q=76:20 in=fg<e2::K>@76:17 routes=qual(e2@71:11->e2::K@75:23)

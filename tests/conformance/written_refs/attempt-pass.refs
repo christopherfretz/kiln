@@ -137,8 +137,12 @@
 109:32-109:34  expr  'p8' -> p8<s8::J, decltype(toJSON(*(const s8::J *)nullptr))>@41:82 found=p8@41:82 in=static_assert@109:1 adl-ns= routes=ord(::->p8@41:82)
 keys  key=alias:A5@26:26<s5::K> rows=1 unaccounted=1 diverged failed
 keys  key=alias:A5@26:26<s5::K> fail=sema_auto_fn_used_before_defined at=26:40
+keys  key=alias:A5@26:26<s5::K> place=subst:deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1
+keys  key=alias:A5@26:26<s5::K> place=written:expr@83:15
 keys  key=alias:A6@31:26<s6::K> rows=1 unaccounted=1 diverged failed
 keys  key=alias:A6@31:26<s6::K> fail=sema_ovl_no_viable_function_in_call at=31:40
+keys  key=alias:A6@31:26<s6::K> place=subst:deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1
+keys  key=alias:A6@31:26<s6::K> place=written:expr@87:15
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 rows=1 unaccounted=1 diverged failed
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 fail=sema_auto_fn_used_before_defined at=36:29
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 place=subst:deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1

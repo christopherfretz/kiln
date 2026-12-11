@@ -1,0 +1,33 @@
+spec_conversion_mod.cppm:4:39-4:40  type  'X' -> X@spec_conversion_mod.cppm:3:24 in=G::touch@spec_conversion_mod.cppm:4:24
+spec_conversion_mod.cppm:5:36-5:37  type  'X' -> X@spec_conversion_mod.cppm:3:24 in=G::b@spec_conversion_mod.cppm:5:25
+spec_conversion_mod.cppm:6:28-6:29  expr  'A' -> A@spec_conversion_mod.cppm:2:17 in=G::e@spec_conversion_mod.cppm:6:24
+spec_conversion_mod.cppm:8:33-8:34  type  'X' -> X@spec_conversion_mod.cppm:8:24 in=x@spec_conversion_mod.cppm:8:35
+spec_conversion_mod.cppm:8:53-8:54  type  'X' -> X@spec_conversion_mod.cppm:8:24 in=q@spec_conversion_mod.cppm:8:42
+spec_conversion_mod.cppm:8:66-8:67  expr  'A' -> A@spec_conversion_mod.cppm:2:17 in=l@spec_conversion_mod.cppm:8:62
+spec_conversion_mod.cppm:8:78-8:79  expr  'q' -> q@spec_conversion_mod.cppm:8:42 in=f@spec_conversion_mod.cppm:8:31
+spec_conversion_mod.cppm:8:87-8:88  expr  'l' -> l@spec_conversion_mod.cppm:8:62 in=f@spec_conversion_mod.cppm:8:31
+spec_conversion_mod.cppm:9:54-9:55  type  'X' -> X@spec_conversion_mod.cppm:9:24 in=vt@spec_conversion_mod.cppm:9:42
+spec_conversion_mod.cppm:10:41-10:42  nns  'G' -> G@spec_conversion_mod.cppm:3:34 in=module_use@spec_conversion_mod.cppm:10:19
+spec_conversion_mod.cppm:10:49-10:54  expr  'touch' -> G<int>::touch@spec_conversion_mod.cppm:4:24 q=spec_conversion_mod.cppm:10:41 in=module_use@spec_conversion_mod.cppm:10:19
+spec_conversion_mod.cppm:10:57-10:58  nns  'G' -> G@spec_conversion_mod.cppm:3:34 in=module_use@spec_conversion_mod.cppm:10:19
+spec_conversion_mod.cppm:10:65-10:66  expr  'b' -> G<int>::b@spec_conversion_mod.cppm:5:25 q=spec_conversion_mod.cppm:10:57 in=module_use@spec_conversion_mod.cppm:10:19
+spec_conversion_mod.cppm:10:69-10:70  nns  'G' -> G@spec_conversion_mod.cppm:3:34 in=module_use@spec_conversion_mod.cppm:10:19
+spec_conversion_mod.cppm:10:77-10:78  expr  'e' -> G<int>::e@spec_conversion_mod.cppm:6:24 q=spec_conversion_mod.cppm:10:69 in=module_use@spec_conversion_mod.cppm:10:19
+spec_conversion_mod.cppm:10:81-10:82  expr  'f' -> f<int>@spec_conversion_mod.cppm:8:31 found=f@spec_conversion_mod.cppm:8:31 in=module_use@spec_conversion_mod.cppm:10:19 adl-ns= routes=ord(::->f@spec_conversion_mod.cppm:8:31)
+spec_conversion_mod.cppm:10:98-10:100  expr  'vt' -> vt@spec_conversion_mod.cppm:9:42 found=vt@spec_conversion_mod.cppm:9:42 in=module_use@spec_conversion_mod.cppm:10:19
+14:20-14:30  expr  'module_use' -> module_use@spec_conversion_mod.cppm:10:19 in=run@14:5 adl-ns= routes=ord(::->module_use@spec_conversion_mod.cppm:10:19)
+14:35-14:36  expr  'f' -> f<int>@spec_conversion_mod.cppm:8:31 found=f@spec_conversion_mod.cppm:8:31 in=run@14:5 adl-ns= routes=ord(::->f@spec_conversion_mod.cppm:8:31)
+14:47-14:48  nns  'G' -> G@spec_conversion_mod.cppm:3:34 in=run@14:5
+14:56-14:61  expr  'touch' -> G<long>::touch@spec_conversion_mod.cppm:4:24 q=14:47 in=run@14:5
+14:69-14:71  expr  'vt' -> vt@spec_conversion_mod.cppm:9:42 found=vt@spec_conversion_mod.cppm:9:42 in=run@14:5
+token-less  14:69  builtin-conversion -> (builtin) in=run@14:5 how=builtin
+token-less  spec_conversion_mod.cppm:2:21  builtin-conversion -> (builtin) in=(anonymous)@spec_conversion_mod.cppm:2:1 how=builtin
+token-less  spec_conversion_mod.cppm:4:32  builtin-conversion -> (builtin) in=G::touch@spec_conversion_mod.cppm:4:24 how=builtin
+token-less  spec_conversion_mod.cppm:5:29  builtin-conversion -> (builtin) in=G::b@spec_conversion_mod.cppm:5:25 how=builtin
+token-less  spec_conversion_mod.cppm:6:28  builtin-conversion -> (builtin) in=G::e@spec_conversion_mod.cppm:6:24 how=builtin
+token-less  spec_conversion_mod.cppm:8:46  builtin-conversion -> (builtin) in=q@spec_conversion_mod.cppm:8:42 how=builtin
+token-less  spec_conversion_mod.cppm:8:66  builtin-conversion -> (builtin) in=l@spec_conversion_mod.cppm:8:62 how=builtin
+token-less  spec_conversion_mod.cppm:8:87  builtin-conversion -> (builtin) in=f@spec_conversion_mod.cppm:8:31 how=builtin
+token-less  spec_conversion_mod.cppm:9:47  builtin-conversion -> (builtin) in=vt@spec_conversion_mod.cppm:9:42 how=builtin
+token-less  spec_conversion_mod.cppm:10:65  builtin-conversion -> (builtin) in=module_use@spec_conversion_mod.cppm:10:19 how=builtin
+token-less  spec_conversion_mod.cppm:10:98  builtin-conversion -> (builtin) in=module_use@spec_conversion_mod.cppm:10:19 how=builtin

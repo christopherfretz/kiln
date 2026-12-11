@@ -1,7 +1,7 @@
 10:30-10:34  base  'Base' -> Base@9:8 in=C@10:26
-11:9-11:13  nns  'Base' -> Base@9:8 in=C::T0@11:15 how=injected
+11:9-11:13  nns  'Base' -> Base@9:8 found=Base@9:8 in=C::T0@11:15 how=injected
 11:15-11:17  using-decl  'T0' -> Base::T0@9:21 q=11:9 in=C::T0@11:15
-12:9-12:13  nns  'Base' -> Base@9:8 in=C::N@12:15 how=injected
+12:9-12:13  nns  'Base' -> Base@9:8 found=Base@9:8 in=C::N@12:15 how=injected
 12:15-12:16  using-decl  'N' -> Base::N@9:54 q=12:9 in=C::N@12:15
 15:3-15:5  type  'T0' -> Base::T0@9:21 found=C::T0@11:15 in=C::plain@15:6
 16:12-16:18  nns  'Nested' -> C::Nested@13:10 in=C::nested@16:23

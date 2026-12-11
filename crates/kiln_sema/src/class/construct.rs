@@ -89,12 +89,17 @@ impl Sema<'_, '_> {
         self.instantiate_for_init(target, entity_at);
         self.instantiate_for_init(source, self.begin_loc(e));
         let class = self.ast.definition(target)?;
-        let src = conv::bases::complete_class(self, source)?;
-        if !conv::bases::same_class(self, src, class)
-            && !conv::bases::is_derived_from(self, src, class)
-        {
+        // The class itself, complete; or a derived class
+        // ([dcl.init.general]/16.6.2.1; clang `IsDerivedFrom` at the
+        // initializer, so a derived class still being defined takes the
+        // constructors too).
+        let src = if conv::bases::same_class(self, source, class) {
+            conv::bases::complete_class(self, source)?
+        } else if self.derived_from_at(self.ety(e), to, self.begin_loc(e)) {
+            self.ast.definition(source)?
+        } else {
             return None;
-        }
+        };
         let vk = self.ast.exprs.get(e).value_category();
         if vk == ValueCategory::PRValue && conv::bases::same_class(self, src, class) {
             // Not into a base subobject or a delegating constructor's

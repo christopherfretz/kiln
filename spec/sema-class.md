@@ -580,17 +580,36 @@ naming class, not `*this`'s, to be the context's class or derived from it
 (`resolve_single_template_id_in`, `finish_overload_ref`; WP-1522,
 `class.protected/member-template-id-pointer-to-member.cpp`).
 
-**Delayed checks.** Checks raised while parsing the decl-specifiers and first
-declarator of a namespace- or block-scope simple-declaration (with the
-template head before it, `template<A::I> struct A::Q`) queue in
-`Sema.delayed_access` and resolve when the declaration exists, in the
-[class.access]/7 context (`access_context_of`): for `S::B S::f(S::B)` the whole
+**Delayed checks.** Checks raised while parsing the decl-specifiers,
+declarator, and variable initializer of a namespace- or block-scope
+simple-declaration (with the template head before it,
+`template<A::I> struct A::Q`), as well as an in-place static data member
+initializer, queue in `Sema.delayed_access` and resolve when the
+declarator (and its initializer) finishes, in the [class.access]/7
+context (`access_context_of`): for `S::B S::f(S::B)` the whole
 declaration including the return type is checked as a member of `S`; a
 function or class is its own context (so a befriended `A::I g(A::I)` or
 `template<A::I> struct R` is accepted); a friend declaration is checked in the
-befriending class. Only checks made in the context the delay point opened in
-are queued: a class or function body (or lambda) inside the declaration checks
-at once (clang's `pushUndelayed`). Member declarations are not delayed
+befriending class; a block-scope declaration inside a GNU statement
+expression in a local class's default member initializer or member default
+argument (which `block_decl_ctx` parents in the enclosing function) keeps
+the local class's access context (`self.ctx`). Each variable initializer opens its own non-exempt
+delay point (`begin_delayed_init_access`), flushed together with the
+initializer's delayed deprecation warnings in recording order
+(`end_delayed_init_diagnostics`, with deprecation before access when
+both share a source location) and before any enclosing decl-specifier
+delay point (so initializer errors such as wrong-arity calls precede
+delayed access errors, interleaved deprecation and access diagnostics
+preserve clang's order, and explicit specializations still check their
+initializers, WP-5002; `class.access/private-static-wrong-arity.cpp`).
+Only checks made in the context the delay point opened in (walking past
+enclosing lambda bodies, and only under delayable instantiation frames
+via `only_delayable_frames`) are queued: a local class, nested
+non-lambda function body, requires-expression body, or non-delayable
+template instantiation (such as a generic lambda's `operator()` or a
+variable template initializer) checks at once (clang's `pushUndelayed`),
+preserving instantiation notes and preventing friend-context access
+leaks. Member declarations are not delayed
 (clang 19 rejects `friend A::I g(A::I);` in a class `A` does not befriend).
 The delay point of an explicit instantiation's or explicit specialization's
 declaration drops its checks instead ([temp.spec.general]/6,
@@ -2693,7 +2712,7 @@ the `-Wdangling-gsl` extensions to more `std` members and the
 | copy-init from `T`/derived | elision for prvalue `T`; else copy/move ctor (derived glvalue: `DerivedToBase` then ctor) |
 | copy-init from other type | user-defined conversion (S3O): `ConstructorConversion` around `CXXConstructExpr`, or `UserDefinedConversion` around the conversion call; `explicit` ctors excluded (`no viable conversion from 'int' to 'T4'` + candidate notes incl. `explicit constructor is not a candidate`) |
 | list-init, aggregate | `InitListExpr`: C++17 base elements first (each initialized from its element, brace elision applies), then fields; designated initializers name direct members only, bases are then initialized from `{}`. A base element's outermost constructor call is `NonVirtualBase` (clang `EK_Base`; codegen calls C2) when it copies/moves a source of the base or a derived class (a same-class prvalue is materialized first, §5.5) or braced/value-initializes (or fills) a non-aggregate base (`as_base_subobject`); a converting constructor's temporary (`D{5, 6}`) stays `Complete`. Paren aggregate init does the same |
-| list-init, non-aggregate | at `-fclang-compat<22` (clang 19), a single undesignated element of `T` or a derived class first (DR1467 as clang 19 applies it to every class): initialized from it as from `T x = e` (copy-list) or `T x(e)` (direct-list), so no initializer-list ctor is considered and a copy-list init never picks an explicit ctor; the elided prvalue carries no `InitListExpr` wrapper and the ctor no `list` flag (clang's `RewrapReferenceInitList` / `IsInitListCopy`, a dump-only deviation shared with the aggregate case). Otherwise [over.match.list] two phases (initializer-list ctors, then all ctors); `CXXConstructExpr` with `list`; narrowing as M2; a nested braced-init-list element (`G g{{1, 2}}`) is a braced call argument converted by [over.ics.list] (WP-152); designators remain `sema_unsupported`. At `-fclang-compat>=22` (clang 20+, CWG2137 [over.match.list], [over.ics.list]) the shortcut is gone: [over.match.list] runs first, so `B{b}` picks `B(std::initializer_list<B>)`; only when no initializer-list ctor is viable, a single element that is a prvalue of `T` (cv-unqualified same class) initializes the object directly (elision, [dcl.init.general]/17.6.1), outside base-subobject init. Tests: `dcl.init.list/dr1467-single-element{,-clang19}.cpp` |
+| list-init, non-aggregate | at `-fclang-compat<22` (clang 19) in C++11 and later, a single undesignated element of `T` or a derived class first (DR1467 as clang 19 applies it to every class): initialized from it as from `T x = e` (copy-list) or `T x(e)` (direct-list), so no initializer-list ctor is considered and a copy-list init never picks an explicit ctor; the elided prvalue carries no `InitListExpr` wrapper and the ctor no `list` flag (clang's `RewrapReferenceInitList` / `IsInitListCopy`, a dump-only deviation shared with the aggregate case). Otherwise [over.match.list] two phases (initializer-list ctors, then all ctors); `CXXConstructExpr` with `list`; narrowing as M2; a nested braced-init-list element (`G g{{1, 2}}`) is a braced call argument converted by [over.ics.list] (WP-152); designators remain `sema_unsupported`. At `-fclang-compat>=22` (clang 20+, CWG2137 [over.match.list], [over.ics.list]) the shortcut is gone: [over.match.list] runs first, so `B{b}` picks `B(std::initializer_list<B>)`; only when no initializer-list ctor is viable, a single element that is a prvalue of `T` (cv-unqualified same class) initializes the object directly (elision, [dcl.init.general]/17.6.1), outside base-subobject init. Tests: `dcl.init.list/dr1467-single-element{,-clang19}.cpp` |
 | reference to class | derived-to-base glvalue binding, else temporary through conversion (`materialize_temporary`, §5.3) |
 
 ### 5.7 `std::initializer_list`

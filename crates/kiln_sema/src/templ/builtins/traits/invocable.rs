@@ -60,6 +60,10 @@ impl Sema<'_, '_> {
                 let e = s.build_invoke(args, loc);
                 s.exit_unevaluated();
                 s.drain_and_propagate_expr_attempts_since(expr_mark);
+                if let Some(e) = e.filter(|&e| !s.is_err_expr(e)) {
+                    // M4 (spec/ast.md §18.14.11, WP-5033).
+                    s.trait_operation_walk(e, nothrow);
+                }
                 e.is_some_and(|e| !(s.is_err_expr(e) || (nothrow && s.can_throw(e))))
             })
         });
