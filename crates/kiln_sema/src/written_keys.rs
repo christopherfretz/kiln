@@ -355,27 +355,6 @@ pub struct VarInitReads {
     mark: usize,
 }
 
-/// What one cached computation read, as a variable initialization read
-/// scope would have noted it (spec/ast.md §18.14.11, WP-5058 r4): the
-/// classes (first declarations, sorted) and whether it was charged
-/// outright. Kept beside a satisfaction or atomic constraint cache entry
-/// (and carried with it in a PCH) so a cache hit inside a variable's
-/// initialization replays what the computation read.
-#[derive(Debug, Clone, Default, kiln_snap::Snap)]
-pub(crate) struct ReadSummary {
-    pub(crate) reads: Vec<DeclId>,
-    pub(crate) charged: bool,
-}
-
-/// An open [`Sema::begin_read_capture`] scope.
-#[derive(Debug)]
-pub(crate) struct ReadCapture {
-    mark: usize,
-    /// It opened a variable initialization read scope of its own; `false`
-    /// for a mark inside a trait read scope.
-    scoped: bool,
-}
-
 /// Which set a lazily computed member fact records its miss in (WP-5033
 /// M3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -5549,101 +5528,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Opens a read capture around a cached computation (a constraint
-    /// satisfaction or an atomic constraint, WP-5058 r4): a variable
-    /// initialization read scope of its own, so it notes what the
-    /// computation reads whether or not a variable's initialization is
-    /// open. Inside a trait read scope that no variable scope encloses, a
-    /// scope of its own would change what that trait's holder reads (a
-    /// pure trait suspends the gates, an operand trait notes every
-    /// operand), so the capture is only a mark: the classes the trait's
-    /// gates note from here on, which stay the trait's.
-    pub(crate) fn begin_read_capture(&mut self) -> Option<ReadCapture> {
-        if self.key_scopes.class_read_depth.get() != 0 && self.key_scopes.var_read_scopes.is_empty()
-        {
-            let mark = self.key_scopes.class_reads.borrow().len();
-            return Some(ReadCapture { mark, scoped: false });
-        }
-        self.begin_var_init_reads().map(|r| ReadCapture { mark: r.mark, scoped: true })
-    }
-
-    /// Closes a read capture: what it read, which also stays noted for an
-    /// enclosing scope (a charge charges the enclosing variable scope). A
-    /// mark's summary is charged: the variable scope's own rules (a trait
-    /// off the operand list, a charged variable an atom reads) did not run
-    /// for it, so a hit inside a variable's initialization charges.
-    pub(crate) fn end_read_capture(&mut self, c: Option<ReadCapture>) -> Option<ReadSummary> {
-        let c = c?;
-        let (mut reads, charged) = if c.scoped {
-            let depth = self.key_scopes.class_read_depth.get();
-            self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
-            let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
-            if charged {
-                self.charge_var_init_reads();
-            }
-            let reads = self.key_scopes.class_reads.borrow_mut().split_off(c.mark);
-            if depth > 1 {
-                self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
-            }
-            (reads, charged)
-        } else {
-            let reads = self.key_scopes.class_reads.borrow();
-            (reads.get(c.mark..).unwrap_or_default().to_vec(), true)
-        };
-        for d in &mut reads {
-            *d = self.ast.first(*d);
-        }
-        reads.sort_unstable();
-        reads.dedup();
-        Some(ReadSummary { reads, charged })
-    }
-
-    /// Replays a cache hit's summary as if the computation ran here
-    /// (WP-5058 r4). Inside an open read scope its classes are noted, and
-    /// inside a variable's initialization a charged summary, or an entry
-    /// with none, charges the variable. With no read scope open, under a
-    /// holder (a key scope, an entity extent), its classes go through a
-    /// trait read scope of their own, as the gates of the computation's
-    /// traits took them: linked as completions, and charging the holder
-    /// when a walk misses. A charge of the summary is a variable scope's
-    /// rule and does not reach a holder.
-    pub(crate) fn replay_read_summary(&mut self, summary: Option<&ReadSummary>, loc: Loc) {
-        if self.key_scopes.class_read_depth.get() != 0 {
-            if let Some(s) = summary {
-                self.key_scopes.class_reads.borrow_mut().extend_from_slice(&s.reads);
-            }
-            if !self.key_scopes.var_read_scopes.is_empty() && summary.is_none_or(|s| s.charged) {
-                self.charge_var_init_reads();
-            }
-            return;
-        }
-        let Some(s) = summary.filter(|s| !s.reads.is_empty()) else { return };
-        if let Some(r) = self.begin_trait_reads() {
-            self.key_scopes.class_reads.borrow_mut().extend_from_slice(&s.reads);
-            self.end_trait_reads(r, loc);
-        }
-    }
-
-    /// A use of the substitution keyed by `d` (an alias template
-    /// specialization, cached or just substituted) inside a variable's
-    /// initialization (WP-5058 r4): the variable reads its result, so a key
-    /// that is not complete, or a non-trivial substitution with no key,
-    /// charges it, as a key reading it would delegate.
-    pub(crate) fn note_var_init_key_use(&self, d: SubstDelegation) {
-        if self.key_scopes.var_read_scopes.is_empty() || self.key_scopes.class_read_depth.get() == 0
-        {
-            return;
-        }
-        let refs = &self.ast.written_refs;
-        let charged = match refs.subst_delegation_key(d) {
-            Some(k) => refs.subst_key(k).unaccounted() != Some(0),
-            None => !refs.is_delegation_trivial(&self.ast, d),
-        };
-        if charged {
-            self.charge_var_init_reads();
-        }
-    }
-
     /// Whether the concrete initializer `init` of variable `var` reads a
     /// value that no class read accounts for (WP-5058 r4), by a closed walk
     /// of the expression: a read of a variable whose own initialization is
@@ -5654,7 +5538,7 @@ impl Sema<'_, '_> {
     /// complete key accounts for ([`Self::var_init_body_charges`]). The
     /// default arguments and default member initializers it uses
     /// are walked as part of it; unevaluated operands read no value.
-    pub(crate) fn var_init_expr_charges(&self, var: DeclId, init: ExprId) -> bool {
+    fn var_init_expr_charges(&self, var: DeclId, init: ExprId) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let mut pending = vec![init];
@@ -5780,7 +5664,7 @@ impl Sema<'_, '_> {
 
     /// Charges the innermost open variable initialization read scope
     /// outright (WP-5058): its variable enters `extent_miss` when it ends.
-    pub(crate) fn charge_var_init_reads(&self) {
+    fn charge_var_init_reads(&self) {
         if let Some(innermost) = self.key_scopes.var_read_scopes.last() {
             innermost.set(true);
         }

@@ -690,9 +690,6 @@ impl Sema<'_, '_> {
             }
             if let Some(d) = deleg {
                 self.note_subst_key_use(d);
-                if !dependent {
-                    self.note_var_init_key_use(d);
-                }
             }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
@@ -941,10 +938,6 @@ impl Sema<'_, '_> {
             } else {
                 self.written_memos.rhs.remove(&key);
             }
-        }
-        if !dependent && let Some(d) = deleg {
-            // The same account as a cached use (WP-5058 r4).
-            self.note_var_init_key_use(d);
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
     }

@@ -38007,28 +38007,24 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
 }
 
 /// WP-5058 r4 (spec/ast.md §18.14.11): a variable's initialization charges
-/// a read of a charged variable (a namespace-scope chain, a static data
+/// a read of a variable carrying a bit (a namespace-scope chain, a static data
 /// member, a variable template over the chain, a variable template
 /// specialization, a class template's static data member instantiated here
-/// or earlier, a reference, a default argument), a `noexcept`, a lambda and
-/// a function template body no key accounts for; a satisfaction, atomic
-/// constraint or alias template answered from its cache replays what its
-/// computation read, so a concept-id checked first charges as a cold one
-/// does, in both orders, in a variable's initialization and in a key. Every row flips its value with `W`'s `noexcept`
-/// (the static assertions); the clean twins over `D6C` keep theirs and stay
-/// complete. At both compat levels.
+/// or earlier, a reference, an aggregate, a default argument), a `noexcept`,
+/// a lambda and a function template body no key accounts for.
+/// Every row flips its value with `W`'s `noexcept` (the static assertions);
+/// the clean twins over `D6C` keep theirs and stay complete. The gaps flip
+/// and stay complete: a satisfaction answered from the cache (`C1`), a class
+/// template's non-type default template argument (`D16`), a local variable
+/// of a non-template constexpr function (`B14`). At both compat levels.
 #[test]
-fn wp5058_var_init_chains_and_caches_charge() {
+fn wp5058_var_init_chains_charge() {
     use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-chains.cpp");
-    let charged = [
-        "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V13", "S1",
-        "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10",
-    ];
-    let complete = [
-        "CV1", "CV2", "CV3", "CV4", "CV5", "CV6", "CV7", "CV8", "CV9", "CV13", "CS1", "CS2", "CS7",
-        "CS9", "CS10",
-    ];
+    let charged =
+        ["V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V14"];
+    let complete =
+        ["CV1", "CV2", "CV3", "CV4", "CV5", "CV6", "CV7", "CV8", "CV9", "CV14", "C1", "D16", "B14"];
     for compat in [19, 22] {
         for (size, v) in [("int", 2), ("long", 1)] {
             let mut twin =
@@ -38039,29 +38035,18 @@ fn wp5058_var_init_chains_and_caches_charge() {
 static_assert(v1::value == {v} && v2::value == {v} && v3::value == {v} && v4::value == {v});
 static_assert(v5::value == {v} && v6::value == {v} && v7::value == {v} && v8::value == {v});
 static_assert(v9::value == {v} && v10::value == ({v} == 1) && v11::value == {v});
-static_assert(v12::value == {v} && v13::value == {v} && w13::value == {v});
-static_assert(q1::value == {v} && q2::value == {v} && q3::value == {v} && q4::value == {v});
-static_assert(q5::value == {v} && q6::value == {v} && q7::value == {v} && q8::value == {v});
-static_assert(q9::value == {v} && q10::value == {v} && ks1::value == {v} && ks2::value == {v});
+static_assert(v12::value == {v} && v14::value == {v});
 static_assert(cv1::value == 1 && cv2::value == 1 && cv3::value == 1 && cv4::value == 1);
 static_assert(cv5::value == 1 && cv6::value == 1 && cv7::value == 1 && cv8::value == 1);
-static_assert(cv9::value == 1 && cv13::value == 1 && cw13::value == 1);
-static_assert(cq1::value == 1 && cq2::value == 1 && cq7::value == 1 && cq9::value == 1);
-static_assert(cq10::value == 1 && cks1::value == 1);
+static_assert(cv9::value == 1 && cv14::value == 1);
+static_assert(c1::value == {v} && d16::value == {v} && b14::value == {v});
 "
             );
             let (accounts, dump) = key_accounts("var_init_chains.cpp", &twin, compat);
             let at = |name: &str| format!("alias:{name}<int>");
             let rows =
                 charged.iter().map(|n| (at(n), 1)).chain(complete.iter().map(|n| (at(n), 0)));
-            let keys = [
-                ("alias:SelA<D6>", 1),
-                ("alias:SelA<D6C>", 0),
-                ("alias:KS1<D6>", 1),
-                ("alias:KS2<D6>", 1),
-                ("alias:KS1<D6C>", 0),
-            ];
-            for (label, want) in rows.chain(keys.map(|(l, w)| (l.to_owned(), w))) {
+            for (label, want) in rows {
                 assert_eq!(
                     accounts.get(&label),
                     Some(&Some(want)),

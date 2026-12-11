@@ -13496,34 +13496,29 @@ Over-reporting is acceptable; under-reporting is a defect.
   consults the bit), and its initializer is not proved, whatever its type, for the variable and for
   every specialization instantiated from it: a constructor chosen by a base query of a missed class
   (`X(Meta *)` over `X(Other *)` for a `D6 *` argument) charges every reader although the built
-  expression names neither class. The scope also accounts the variables and the cached answers the
-  initialization reads (WP-5058 r4). When it closes, a closed walk of the concrete initializer
-  (default arguments and default member initializers it uses included; trait and `sizeof`-like
+  expression names neither class. The scope also accounts the variables the
+  initialization reads (WP-5058 r4). When it closes, a closed walk of the concrete initializer (the
+  default arguments and default member initializers it uses included; trait and `sizeof`-like
   operands and concept-ids excepted, which the gates account) charges the variable for a read of a
-  variable in `extent_miss` (its own, its pattern's or that of what it was instantiated from), so a
-  chain of variables of any kind, whatever their dependence (`constexpr int n = m;`, a static data
-  member, a reference, a variable template or a class template's static data member instantiated
-  here or earlier), charges each reader; for a `noexcept` operator that is not value-dependent and a
-  lambda, as a key's walk charges them; and for a call of, or reference to, a function with a
+  variable that carries a bit in `extent_miss` (its own, its pattern's or that of what it was
+  instantiated from), whatever the reader's dependence; the dependent-initializer proof checks the
+  same bit before it answers for a non-dependent initializer. So a chain of variables of any kind
+  (`constexpr int n = m;`, a static data member, a reference, an aggregate, a variable template or a
+  class template's static data member instantiated here or earlier) charges each reader. the walk also charges for a `noexcept` operator that is not value-dependent and a
+  lambda, as a key's walk charges them, and for a call of, or reference to, a function with a
   constexpr definition that needs dependent lookup and no complete `ConstexprBody` key, whose body
-  was instantiated once, possibly before the scope opened. A satisfaction and an atomic constraint
-  are computed under a read scope of their own (nested in a variable's when one is open) whose read
-  set (the classes noted, and whether it charged) is kept with the cache entry
-  (`ConceptState::sat_reads` and `atom_reads`, carried in a PCH); under a trait's read scope with no
-  variable's open, the capture is only a mark of the classes the trait's gates note, and counts as
-  charged. A cache hit replays the read set as the computation's gates took it: inside an open read
-  scope its classes are noted, and inside a variable's a charged set, or an entry with none, charges
-  the variable; with no read scope open, under a holder (a key scope, an entity extent), its classes
-  go through a trait read scope, linked as completions and charging the holder when a walk misses
-  (its charge is a variable scope's rule and does not reach a holder). So a key reading a concept-id
-  checked before it charges as one computing it does. An atom that reads a charged
-  variable charges its satisfaction. An alias template specialization used inside a variable's read
-  scope, from the alias cache as when computed, charges unless its key is complete. A concept-id checked by a
-  `static_assert` before the variable thus charges as one checked first inside it does. Not covered
-  (known gaps): non-dependent reads in the other parts of a template's definition (a function
+  was instantiated once, possibly before the scope opened. This
+  rule covers variable initializers only: the other constant-evaluated positions of non-template
+  code (an enumerator, an alias, an array bound, a default argument or default member initializer
+  of a non-template, a member lookup through a missed base, an `auto` variable's type) are held by
+  the namespace-scope declaration extent (WP-5062). Not covered (known gaps, `unaccounted=0` while
+  the value flips): a satisfaction answered from the cache charges no reader, on any holder, so the
+  account is order-dependent (a concept-id first checked for another reader); a class template's
+  non-type default template argument (`template <class T, int N = X(S{}).v>`); a local variable in
+  the body of a non-template constexpr function (`constexpr int loc = X(S{}).v;`), as that body
+  itself; and non-dependent reads in the other parts of a template's definition (a function
   template's body, a default argument, a default member initializer, an enumerator) as a key's static
-  proofs read them, and the body of a non-template constexpr function or constructor, which their
-  static proofs accept, and which a variable's initialization calling it does not charge either. A scope that closes without a key after it recorded a charge
+  proofs read them. A scope that closes without a key after it recorded a charge
   charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
   every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable

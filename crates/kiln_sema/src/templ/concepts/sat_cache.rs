@@ -86,24 +86,12 @@ impl Sema<'_, '_> {
             if self.eval_replay.is_some() {
                 self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);
             }
-            let summary = self.inst.concepts.sat_reads.get(&key).cloned();
-            self.replay_read_summary(summary.as_ref(), loc);
             self.record_sat_result(id, hint_decl, hint_args);
             return id;
         }
-        let capture = self.begin_read_capture();
         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
-        let summary = self.end_read_capture(capture);
         if cacheable && should_cache {
             self.inst.concepts.sat_cache.0.insert(key, id);
-            match summary {
-                Some(s) => {
-                    self.inst.concepts.sat_reads.insert(key, s);
-                }
-                None => {
-                    self.inst.concepts.sat_reads.remove(&key);
-                }
-            }
             if let Some(facts) = facts {
                 self.written_memos.satisfaction.insert(key, facts);
             }

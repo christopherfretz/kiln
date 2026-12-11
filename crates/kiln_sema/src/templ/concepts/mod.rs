@@ -114,13 +114,6 @@ pub struct ConceptState {
     /// §8.3 `atom_cache`: (atom, canonical arguments) -> (satisfied, the
     /// records explaining a failure).
     pub(crate) atom_cache: FxHashMap<AtomKey, (bool, Vec<SatRecord>)>,
-    /// What the computation behind each `sat_cache` entry read
-    /// (spec/ast.md §18.14.11, WP-5058 r4), replayed by a hit inside a
-    /// variable's initialization or under a holder with no read scope
-    /// open.
-    pub(crate) sat_reads: FxHashMap<(DeclId, ArgListId), crate::written_keys::ReadSummary>,
-    /// The same for each `atom_cache` entry.
-    pub(crate) atom_reads: FxHashMap<AtomKey, crate::written_keys::ReadSummary>,
     /// A member of a class template specialization redeclared from a
     /// constrained member of the pattern (a member template, or a
     /// function with a trailing requires-clause): the pattern member and
