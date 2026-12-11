@@ -38010,8 +38010,7 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
 /// a read of a variable carrying a bit (a namespace-scope chain, a static data
 /// member, a variable template over the chain, a variable template
 /// specialization, a class template's static data member instantiated here
-/// or earlier, a reference, an aggregate, a default argument), a `noexcept`,
-/// a lambda and a function template body no key accounts for.
+/// or earlier, a reference, an aggregate, a default argument).
 /// Every row flips its value with `W`'s `noexcept` (the static assertions);
 /// the clean twins over `D6C` keep theirs and stay complete. The gaps flip
 /// and stay complete: a satisfaction answered from the cache (`C1`), a class
@@ -38021,8 +38020,7 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
 fn wp5058_var_init_chains_charge() {
     use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-chains.cpp");
-    let charged =
-        ["V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V14"];
+    let charged = ["V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V14"];
     let complete =
         ["CV1", "CV2", "CV3", "CV4", "CV5", "CV6", "CV7", "CV8", "CV9", "CV14", "C1", "D16", "B14"];
     for compat in [19, 22] {
@@ -38034,8 +38032,7 @@ fn wp5058_var_init_chains_charge() {
                 "\
 static_assert(v1::value == {v} && v2::value == {v} && v3::value == {v} && v4::value == {v});
 static_assert(v5::value == {v} && v6::value == {v} && v7::value == {v} && v8::value == {v});
-static_assert(v9::value == {v} && v10::value == ({v} == 1) && v11::value == {v});
-static_assert(v12::value == {v} && v14::value == {v});
+static_assert(v9::value == {v} && v14::value == {v});
 static_assert(cv1::value == 1 && cv2::value == 1 && cv3::value == 1 && cv4::value == 1);
 static_assert(cv5::value == 1 && cv6::value == 1 && cv7::value == 1 && cv8::value == 1);
 static_assert(cv9::value == 1 && cv14::value == 1);

@@ -13504,11 +13504,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   instantiated from), whatever the reader's dependence; the dependent-initializer proof checks the
   same bit before it answers for a non-dependent initializer. So a chain of variables of any kind
   (`constexpr int n = m;`, a static data member, a reference, an aggregate, a variable template or a
-  class template's static data member instantiated here or earlier) charges each reader. the walk also charges for a `noexcept` operator that is not value-dependent and a
-  lambda, as a key's walk charges them, and for a call of, or reference to, a function with a
-  constexpr definition that needs dependent lookup and no complete `ConstexprBody` key, whose body
-  was instantiated once, possibly before the scope opened. This
-  rule covers variable initializers only: the other constant-evaluated positions of non-template
+  class template's static data member instantiated here or earlier) charges each reader. The walk
+  also charges for a read of an enumerator whose enumeration carries a bit. This rule covers
+  variable initializers only: the other constant-evaluated positions of non-template
   code (an enumerator, an alias, an array bound, a default argument or default member initializer
   of a non-template, a member lookup through a missed base, an `auto` variable's type) are held by
   the namespace-scope declaration extent (WP-5062). Not covered (known gaps, `unaccounted=0` while

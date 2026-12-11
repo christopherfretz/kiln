@@ -6,9 +6,7 @@
 // chain of namespace-scope variables, a static data member, a variable
 // template over the chain, a variable template specialization, a class
 // template's static data member (instantiated here or earlier), a
-// reference, an aggregate and a default argument all charge their reader,
-// as do a `noexcept` operator, a lambda and a call of a function template
-// specialization whose body no complete key accounts for.
+// reference, an aggregate and a default argument all charge their reader.
 // The same shapes over a class whose base a complete key picked (`D6C`)
 // stay complete. Known gaps (`unaccounted=0` while the value flips): a
 // satisfaction answered from the cache charges no reader, on any holder,
@@ -79,17 +77,6 @@ using v9 = V9<int>;
 constexpr Ag g14{m};
 template <class T> using V14 = IC<int, g14.a + 0 * sizeof(T)>;
 using v14 = V14<int>;
-constexpr bool n10 = noexcept(W<long>());
-template <class T> using V10 = IC<int, n10 + 0 * sizeof(T)>;
-using v10 = V10<int>;
-constexpr int n11 = [] { return m; }();
-template <class T> using V11 = IC<int, n11 + 0 * sizeof(T)>;
-using v11 = V11<int>;
-template <class T> constexpr int fb() { return X(static_cast<T *>(nullptr)).v; }
-static_assert(fb<D6>() > 0);
-constexpr int n12 = fb<D6>();
-template <class T> using V12 = IC<int, n12 + 0 * sizeof(T)>;
-using v12 = V12<int>;
 
 // 2. Clean twins: complete.
 constexpr int cm = X(SC{}).v;

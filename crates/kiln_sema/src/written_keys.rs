@@ -5516,7 +5516,8 @@ impl Sema<'_, '_> {
         let init = self.ast.redecls_of(var).find_map(|d| self.ast.decls.var(d)?.init);
         if self.drain_class_reads(&mut reads, false)
             || charged
-            || init.is_some_and(|init| self.var_init_expr_charges(var, init))
+            || (!self.templ.extent_miss.is_empty()
+                && init.is_some_and(|init| self.var_init_expr_charges(var, init)))
         {
             let _ = self.insert_var_init_miss(self.ast.first(var));
             if matches!(self.extent_holder(), ExtentHolder::Key(_)) {
@@ -5529,58 +5530,33 @@ impl Sema<'_, '_> {
     }
 
     /// Whether the concrete initializer `init` of variable `var` reads a
-    /// value that no class read accounts for (WP-5058 r4), by a closed walk
-    /// of the expression: a read of a variable whose own initialization is
-    /// charged ([`Self::var_init_read_missed`]), a `noexcept` operator that
-    /// is not value-dependent (an exception specification, which a key
-    /// never proves either), a lambda (the walk does not enter its body),
-    /// or a call of or reference to a function whose instantiated body no
-    /// complete key accounts for ([`Self::var_init_body_charges`]). The
-    /// default arguments and default member initializers it uses
-    /// are walked as part of it; unevaluated operands read no value.
+    /// value whose own read scope was charged (WP-5058 r4, spec/ast.md
+    /// §18.14.11), by a walk of the expression: a variable that carries a
+    /// bit ([`Self::var_init_read_missed`]: its own, its pattern's or that
+    /// of what it was instantiated from), or an enumerator whose
+    /// enumeration does. The default arguments and default member
+    /// initializers it uses are walked as part of it; unevaluated
+    /// operands read no value. A function-local variable is part of a
+    /// body, not of this rule (its declaration has no extent).
     fn var_init_expr_charges(&self, var: DeclId, init: ExprId) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
+        let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
         let mut pending = vec![init];
-        let mut steps = 0u32;
         while let Some(e) = pending.pop() {
-            steps += 1;
-            if steps > 1 << 14 {
-                return true;
-            }
             match ex.get(e).kind() {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
-                    if self.kind_of(d).is_function() && self.var_init_body_charges(d) {
-                        return true;
-                    }
-                    if d != var
+                    let k = self.kind_of(d);
+                    if k == DeclKind::EnumConstant {
+                        if ast.decls.get(d).ctx().is_some_and(missed) {
+                            return true;
+                        }
+                    } else if d != var
                         && ast.decls.var(d).is_some()
                         && !ast.decls.get(d).ctx().is_some_and(|c| self.kind_of(c).is_function())
                         && self.var_init_read_missed(d)
                     {
-                        return true;
-                    }
-                }
-                ExprKind::CXXNoexceptExpr => {
-                    if !self.expr_is_value_dependent(e) {
-                        return true;
-                    }
-                    continue;
-                }
-                ExprKind::LambdaExpr => return true,
-                ExprKind::CallExpr
-                | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral => {
-                    if self.callee_decl(e).is_some_and(|f| self.var_init_body_charges(f)) {
-                        return true;
-                    }
-                }
-                ExprKind::CXXConstructExpr
-                | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXInheritedCtorInitExpr => {
-                    if self.var_init_body_charges(ex.constructor(e)) {
                         return true;
                     }
                 }
@@ -5605,23 +5581,6 @@ impl Sema<'_, '_> {
             ex.children_into(e, &ast.lists, &mut pending);
         }
         false
-    }
-
-    /// Whether a variable initializer's call of, or reference to, function
-    /// `f` charges the variable (WP-5058 r4), as a key's closed walk
-    /// charges it: `f` has a constexpr definition instantiated from a
-    /// pattern that needs dependent lookup (a function template
-    /// specialization, a member of a class template specialization), and
-    /// no complete `ConstexprBody` key accounts for it. Its body was
-    /// instantiated once, here or earlier, so the reads it made are not
-    /// this initialization's to note.
-    fn var_init_body_charges(&self, f: DeclId) -> bool {
-        self.has_dependent_constexpr_definition(f)
-            && self.collect_constexpr_body_delegation(f).is_none_or(|d| {
-                let refs = &self.ast.written_refs;
-                refs.subst_delegation_key(d)
-                    .is_none_or(|k| refs.subst_key(k).unaccounted() != Some(0))
-            })
     }
 
     /// Accounts the evaluation of builtin trait `t` on `operands` inside a
