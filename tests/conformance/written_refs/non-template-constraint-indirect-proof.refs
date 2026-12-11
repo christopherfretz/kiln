@@ -54,19 +54,24 @@ non-template-constraint-indirect.h:34:57-34:66  template  'Templated' -> Templat
 non-template-constraint-indirect.h:34:42-34:56  concept  'TemplateBegins' -> TemplateBegins@non-template-constraint-indirect.h:30:27 in=static_assert@non-template-constraint-indirect.h:34:1
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> rows=1 unaccounted=0
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> place=written:concept@non-template-constraint-indirect.h:34:15
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> made=spec:non-template-constraint-indirect.h:28:54-non-template-constraint-indirect.h:28:59 member 'begin' -> Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7 spec=Begins@non-template-constraint-indirect.h:28:27
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> root[0]=requires (Conjoined<N::X> a) { }
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> rows=1 unaccounted=0
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> place=written:concept@non-template-constraint-indirect.h:33:15
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> made=spec:non-template-constraint-indirect.h:28:54-non-template-constraint-indirect.h:28:59 member 'begin' -> Member<N::X>::begin@non-template-constraint-indirect.h:9:7 spec=Begins@non-template-constraint-indirect.h:28:27
 keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> root[0]=requires (Member<N::X> a) { }
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> rows=1 unaccounted=0
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> place=written:concept@non-template-constraint-indirect.h:33:39
+keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> made=spec:non-template-constraint-indirect.h:29:50-non-template-constraint-indirect.h:29:55 expr 'check' -> Static<N::X>::check@non-template-constraint-indirect.h:13:14 spec=Checks@non-template-constraint-indirect.h:29:27
 keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> root[0]=requires { }
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> rows=1 unaccounted=1
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> place=subst:sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>>
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> made=spec:non-template-constraint-indirect.h:17:34-non-template-constraint-indirect.h:17:39 expr 'value' -> N::X::value@non-template-constraint-indirect.h:2:34 spec=Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[0]=N::X::value
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[1]=ok
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> unaccounted-silent=non-template-constraint-indirect.h:17:43 expr 'ok'
 keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> rows=1 unaccounted=0
+keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> made=spec:non-template-constraint-indirect.h:5:52-non-template-constraint-indirect.h:5:55 expr 'bar' -> N::bar@non-template-constraint-indirect.h:25:20 spec=HasBar@non-template-constraint-indirect.h:5:27 how=adl adl-ns=N@non-template-constraint-indirect.h:1:11 adl-cls=N::X@non-template-constraint-indirect.h:2:8 adl-bring=N@non-template-constraint-indirect.h:1:11<-N::X@non-template-constraint-indirect.h:2:8 routes=adl-ns(N@non-template-constraint-indirect.h:1:11->N::bar@non-template-constraint-indirect.h:25:20)
 keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> rows=0 unaccounted=1
@@ -79,6 +84,7 @@ keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X>
 keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> unaccounted-silent=non-template-constraint-indirect.h:13:32 expr 'ok'
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> rows=1 unaccounted=0
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> place=written:concept@non-template-constraint-indirect.h:34:42
+keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> made=spec:non-template-constraint-indirect.h:30:71-non-template-constraint-indirect.h:30:76 template 'begin' -> Templated<N::X>::begin<int>@non-template-constraint-indirect.h:21:25 found=Templated<N::X>::begin@non-template-constraint-indirect.h:21:25 spec=TemplateBegins@non-template-constraint-indirect.h:30:27
 keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> root[0]=requires (Templated<N::X> a) { }
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> rows=0 unaccounted=1
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> place=spec:template@non-template-constraint-indirect.h:30:71 in=TemplateBegins@non-template-constraint-indirect.h:30:27

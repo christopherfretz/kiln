@@ -74,14 +74,17 @@ keys  key=alias:Rq@25:26<No> root[0]=IC<bool, requires (No t) { }>
 keys  key=alias:Rq@25:26<No> unaccounted-misses=1
 keys  key=alias:Rq@25:26<Yes> rows=1 unaccounted=1
 keys  key=alias:Rq@25:26<Yes> place=written:nns@29:15
+keys  key=alias:Rq@25:26<Yes> made=spec:25:58-25:59 member 'v' -> Yes::v@13:25 spec=Rq@25:26
 keys  key=alias:Rq@25:26<Yes> root[0]=IC<bool, requires (Yes t) { }>
 keys  key=alias:Rq@25:26<Yes> unaccounted-misses=1
 keys  key=alias:S@23:26<No> rows=0 unaccounted=1
 keys  key=alias:S@23:26<No> place=written:nns@27:47
+keys  key=alias:S@23:26<No> made=tokenless:23:43  builtin-conversion -> (builtin) in=S@23:26 spec=S@23:26 how=builtin
 keys  key=alias:S@23:26<No> root[0]=IC<unsigned int, sizeof(Box<No>)>
 keys  key=alias:S@23:26<No> unaccounted-misses=1
 keys  key=alias:S@23:26<Yes> rows=0 unaccounted=1
 keys  key=alias:S@23:26<Yes> place=written:nns@27:15
+keys  key=alias:S@23:26<Yes> made=tokenless:23:43  builtin-conversion -> (builtin) in=S@23:26 spec=S@23:26 how=builtin
 keys  key=alias:S@23:26<Yes> root[0]=IC<unsigned int, sizeof(Box<Yes>)>
 keys  key=alias:S@23:26<Yes> unaccounted-misses=1
 keys  key=alias:Tr@24:26<No> rows=0 unaccounted=0

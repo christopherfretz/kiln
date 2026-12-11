@@ -18,6 +18,7 @@
 keys  key=alias:R@9:25<legacy::S> rows=2 unaccounted=0 failed
 keys  key=alias:R@9:25<legacy::S> fail=sema_undeclared_var_use at=9:38
 keys  key=alias:R@9:25<legacy::S> place=subst:partial:H@12:26<legacy::S, void>
+keys  key=alias:R@9:25<legacy::S> made=spec:9:46-9:49 expr 'arg' -> arg<legacy::S>@8:22 found=arg@8:22 spec=R@9:25 adl-ns= routes=ord(::->arg@8:22)
 keys  key=partial:H@12:26<legacy::S, void> rows=0 unaccounted=0 failed
 keys  key=partial:H@12:26<legacy::S, void> fail=child child=alias:R@9:25<legacy::S>
 keys  key=partial:H@12:26<legacy::S, void> delegation=alias:R@9:25<legacy::S>

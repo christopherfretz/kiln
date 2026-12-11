@@ -45,10 +45,14 @@
 36:13-36:14  expr  'p' -> p@34:13 in=use@34:6
 keys  key=alias:A@17:25<X> rows=2 unaccounted=1
 keys  key=alias:A@17:25<X> place=subst:sat:CA@18:27<X>
+keys  key=alias:A@17:25<X> made=spec:17:62-17:63 operator '(' -> (lambda)::operator()<X>@17:38 found=(lambda)::operator()@17:38 spec=A@17:25 how=member routes=none search=operator():member+conversions
+keys  key=alias:A@17:25<X> made=tokenless:17:67  builtin-conversion -> (builtin) in=A@17:25 spec=A@17:25 how=builtin
 keys  key=alias:A@17:25<X> root[0]=decltype(...((X *)0))
 keys  key=alias:A@17:25<X> unaccounted-misses=1
 keys  key=default:Wrap@22:79<X>#1 rows=2 unaccounted=1
 keys  key=default:Wrap@22:79<X>#1 place=subst:sat:CW@23:27<X>
+keys  key=default:Wrap@22:79<X>#1 made=spec:22:62-22:63 operator '(' -> (lambda)::operator()<X>@22:38 found=(lambda)::operator()@22:38 spec=Wrap@22:79 how=member routes=none search=operator():member+conversions
+keys  key=default:Wrap@22:79<X>#1 made=tokenless:22:67  builtin-conversion -> (builtin) in=Wrap@22:79 spec=Wrap@22:79 how=builtin
 keys  key=default:Wrap@22:79<X>#1 root[0]=decltype(...((X *)0))
 keys  key=default:Wrap@22:79<X>#1 unaccounted-misses=1
 keys  key=sat:CA@18:27<X> rows=0 unaccounted=0

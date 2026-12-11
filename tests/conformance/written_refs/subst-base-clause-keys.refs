@@ -210,6 +210,7 @@
 117:1-117:8  template  'HoldAdl' -> HoldAdl@95:58 in=hadl@117:20
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> rows=1 unaccounted=0
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> place=subst:base-clause:AliasBase@47:26<int>
+keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> made=spec:44:74-44:78 type 'type' -> Cond<true, TrueTag, FalseTag>::type@42:56 spec=CondT@44:42
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> root[0]=typename Cond<true, TrueTag, FalseTag>::type
 keys  key=base-clause:AliasBase@47:26<int> rows=0 unaccounted=0
 keys  key=base-clause:AliasBase@47:26<int> place=unplaced reason=class-definition
@@ -269,55 +270,73 @@ keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{
 keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 rows=1 unaccounted=0
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 place=written:template@117:1
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 made=spec:95:44-95:49 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldAdl@95:58 naming=ImpureAdlBase<adl_ns::S>@94:26
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 root[0]=true
 keys  key=default:HoldAlias@48:54<int>#1 rows=1 unaccounted=0
 keys  key=default:HoldAlias@48:54<int>#1 place=written:template@108:1
+keys  key=default:HoldAlias@48:54<int>#1 made=spec:48:40-48:45 expr 'value' -> TrueTag::value@45:40 spec=HoldAlias@48:54 naming=AliasBase<int>@47:26
 keys  key=default:HoldAlias@48:54<int>#1 root[0]=true
 keys  key=default:HoldChain@52:54<int>#1 rows=1 unaccounted=0
 keys  key=default:HoldChain@52:54<int>#1 place=written:template@109:1
+keys  key=default:HoldChain@52:54<int>#1 made=spec:52:40-52:45 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldChain@52:54 naming=PureOuter<int>@51:26
 keys  key=default:HoldChain@52:54<int>#1 root[0]=true
 keys  key=default:HoldCtor@33:53<FromInt>#1 rows=1 unaccounted=0
 keys  key=default:HoldCtor@33:53<FromInt>#1 place=written:template@104:1
+keys  key=default:HoldCtor@33:53<FromInt>#1 made=spec:33:39-33:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldCtor@33:53 naming=CtorBase<FromInt>@27:26
 keys  key=default:HoldCtor@33:53<FromInt>#1 root[0]=true
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 rows=1 unaccounted=0
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 place=written:template@112:1
+keys  key=default:HoldDecltypeDirect@69:59<int>#1 made=spec:69:45-69:50 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeDirect@69:59 naming=DecltypeDirect<int>@68:26
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 root[0]=true
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 rows=1 unaccounted=0
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 place=written:template@115:1
+keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 made=spec:84:45-84:50 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeMember@84:59 naming=DecltypeMember<OpBox>@82:26
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 root[0]=true
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 rows=1 unaccounted=0
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 place=written:template@116:1
+keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 made=spec:85:41-85:46 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeOp@85:55 naming=DecltypeOp<OpBox>@83:26
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 root[0]=true
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 rows=1 unaccounted=0
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 place=written:template@113:1
+keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 made=spec:74:45-74:50 expr 'value' -> TrueTag::value@45:40 spec=HoldDecltypeSfinae@74:59 naming=DecltypeSfinae<HasTag>@73:26
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 root[0]=true
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 rows=1 unaccounted=0
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 place=written:template@114:1
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 made=spec:74:45-74:50 expr 'value' -> FalseTag::value@46:41 spec=HoldDecltypeSfinae@74:59 naming=DecltypeSfinae<NoTag>@73:26
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 root[0]=false
 keys  key=default:HoldEmpty@31:54<Empty>#1 rows=1 unaccounted=0
 keys  key=default:HoldEmpty@31:54<Empty>#1 place=written:template@102:1
+keys  key=default:HoldEmpty@31:54<Empty>#1 made=spec:31:40-31:45 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldEmpty@31:54 naming=EmptyBase<Empty>@25:26
 keys  key=default:HoldEmpty@31:54<Empty>#1 root[0]=true
 keys  key=default:HoldExpr@35:53<int>#1 rows=1 unaccounted=0
 keys  key=default:HoldExpr@35:53<int>#1 place=written:template@106:1
+keys  key=default:HoldExpr@35:53<int>#1 made=spec:35:39-35:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldExpr@35:53 naming=ExprBase<int>@29:26
 keys  key=default:HoldExpr@35:53<int>#1 root[0]=true
 keys  key=default:HoldFinal@32:54<Final>#1 rows=1 unaccounted=0
 keys  key=default:HoldFinal@32:54<Final>#1 place=written:template@103:1
+keys  key=default:HoldFinal@32:54<Final>#1 made=spec:32:40-32:45 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldFinal@32:54 naming=FinalBase<Final>@26:26
 keys  key=default:HoldFinal@32:54<Final>#1 root[0]=true
 keys  key=default:HoldMember@63:67<int>#1 rows=2 unaccounted=0
 keys  key=default:HoldMember@63:67<int>#1 place=written:template@111:1
+keys  key=default:HoldMember@63:67<int>#1 made=spec:63:41-63:51 nns 'MemberBase' -> OuterOwner<int>::MemberBase@61:10 spec=HoldMember@63:67
+keys  key=default:HoldMember@63:67<int>#1 made=spec:63:53-63:58 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldMember@63:67 naming=OuterOwner<int>::MemberBase@61:10
 keys  key=default:HoldMember@63:67<int>#1 root[0]=true
 keys  key=default:HoldNestedVal@39:58<Final>#1 rows=1 unaccounted=0
 keys  key=default:HoldNestedVal@39:58<Final>#1 place=written:template@107:1
+keys  key=default:HoldNestedVal@39:58<Final>#1 made=spec:39:44-39:49 expr 'value' -> BoolBase<false>::value@16:58 spec=HoldNestedVal@39:58 naming=NestedValBase<Final>@38:26
 keys  key=default:HoldNestedVal@39:58<Final>#1 root[0]=false
 keys  key=default:HoldPart@57:53<int *>#1 rows=1 unaccounted=0
 keys  key=default:HoldPart@57:53<int *>#1 place=written:template@110:1
+keys  key=default:HoldPart@57:53<int *>#1 made=spec:57:39-57:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldPart@57:53 naming=PartBase<int *>@56:26
 keys  key=default:HoldPart@57:53<int *>#1 root[0]=true
 keys  key=default:HoldSize@19:53<int>#1 rows=1 unaccounted=0
 keys  key=default:HoldSize@19:53<int>#1 place=written:template@101:1
+keys  key=default:HoldSize@19:53<int>#1 made=spec:19:39-19:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldSize@19:53 naming=SizeBase<int>@18:26
 keys  key=default:HoldSize@19:53<int>#1 root[0]=true
 keys  key=default:HoldTriv@34:53<Empty>#1 rows=1 unaccounted=0
 keys  key=default:HoldTriv@34:53<Empty>#1 place=written:template@105:1
+keys  key=default:HoldTriv@34:53<Empty>#1 made=spec:34:39-34:44 expr 'value' -> BoolBase<true>::value@16:58 spec=HoldTriv@34:53 naming=TrivBase<Empty>@28:26
 keys  key=default:HoldTriv@34:53<Empty>#1 root[0]=true
 keys  key=partial:PartBase@56:26<int *> rows=0 unaccounted=0
 keys  key=partial:PartBase@56:26<int *> place=subst:default:HoldPart@57:53<int *>#1

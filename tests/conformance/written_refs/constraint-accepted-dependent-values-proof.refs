@@ -176,6 +176,7 @@ constraint-accepted-dependent-values.h:79:31-79:32  type  'X' -> N::X@constraint
 constraint-accepted-dependent-values.h:79:15-79:27  concept  'StableMember' -> StableMember@constraint-accepted-dependent-values.h:72:27 in=static_assert@constraint-accepted-dependent-values.h:79:1
 keys  key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1 rows=1 unaccounted=1
 keys  key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1 place=subst:sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X>
+keys  key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1 made=spec:constraint-accepted-dependent-values.h:31:37-constraint-accepted-dependent-values.h:31:42 expr 'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 spec=Direct@constraint-accepted-dependent-values.h:31:52
 keys  key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1 root[0]=Bv<Tr<N::X>::value>
 keys  key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1 unaccounted-misses=1
 keys  key=partial:Fixed@constraint-accepted-dependent-values.h:35:26<N::X, Bv<true>> rows=0 unaccounted=0
@@ -218,37 +219,47 @@ keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> ro
 keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> unaccounted-misses=1
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> rows=1 unaccounted=1
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:39:32
+keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> made=spec:constraint-accepted-dependent-values.h:27:60-constraint-accepted-dependent-values.h:27:61 expr 'f' -> f<N::X, void>@constraint-accepted-dependent-values.h:11:64 found=f@constraint-accepted-dependent-values.h:11:64 spec=DeducedDefault@constraint-accepted-dependent-values.h:27:27 adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->f@constraint-accepted-dependent-values.h:11:64)
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> root[0]=requires (N::X u) { }
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> unaccounted-misses=1
 keys  key=sat:EvaluatedDefault@constraint-accepted-dependent-values.h:28:27<N::X> rows=1 unaccounted=1
 keys  key=sat:EvaluatedDefault@constraint-accepted-dependent-values.h:28:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:40:15
+keys  key=sat:EvaluatedDefault@constraint-accepted-dependent-values.h:28:27<N::X> made=spec:constraint-accepted-dependent-values.h:28:62-constraint-accepted-dependent-values.h:28:63 expr 'g' -> g<N::X, void>@constraint-accepted-dependent-values.h:13:62 found=g@constraint-accepted-dependent-values.h:13:62 spec=EvaluatedDefault@constraint-accepted-dependent-values.h:28:27 adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->g@constraint-accepted-dependent-values.h:13:62)
 keys  key=sat:EvaluatedDefault@constraint-accepted-dependent-values.h:28:27<N::X> root[0]=requires (N::X u) { }
 keys  key=sat:EvaluatedDefault@constraint-accepted-dependent-values.h:28:27<N::X> unaccounted-misses=1
 keys  key=sat:Explicit@constraint-accepted-dependent-values.h:29:27<N::X> rows=1 unaccounted=0
 keys  key=sat:Explicit@constraint-accepted-dependent-values.h:29:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:45:15
+keys  key=sat:Explicit@constraint-accepted-dependent-values.h:29:27<N::X> made=spec:constraint-accepted-dependent-values.h:29:54-constraint-accepted-dependent-values.h:29:55 expr 'f' -> f<N::X, void>@constraint-accepted-dependent-values.h:11:64 found=f@constraint-accepted-dependent-values.h:11:64 spec=Explicit@constraint-accepted-dependent-values.h:29:27 adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->f@constraint-accepted-dependent-values.h:11:64)
 keys  key=sat:Explicit@constraint-accepted-dependent-values.h:29:27<N::X> root[0]=requires (N::X u) { }
 keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> rows=1 unaccounted=0
+keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> made=spec:constraint-accepted-dependent-values.h:2:52-constraint-accepted-dependent-values.h:2:55 expr 'bar' -> N::bar@constraint-accepted-dependent-values.h:16:20 spec=HasBar@constraint-accepted-dependent-values.h:2:27 how=adl adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=adl-ns(N@constraint-accepted-dependent-values.h:1:11->N::bar@constraint-accepted-dependent-values.h:16:20)
 keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> rows=1 unaccounted=1
 keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:75:15
+keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> made=spec:constraint-accepted-dependent-values.h:69:75-constraint-accepted-dependent-values.h:69:80 expr 'value' -> Owner<int>::Member<N::X>::value@constraint-accepted-dependent-values.h:49:80 spec=MemberPartial@constraint-accepted-dependent-values.h:69:27
 keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> root[0]=Owner<int>::template Member<N::X>::value
 keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> unaccounted-misses=1
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> rows=1 unaccounted=1
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:39:15
+keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> made=spec:constraint-accepted-dependent-values.h:26:43-constraint-accepted-dependent-values.h:26:48 expr 'value' -> P<N::X>::value@constraint-accepted-dependent-values.h:7:73 spec=Partial@constraint-accepted-dependent-values.h:26:27
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> root[0]=P<N::X>::value
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> unaccounted-misses=1
 keys  key=sat:Stable@constraint-accepted-dependent-values.h:36:27<N::X> rows=1 unaccounted=0
 keys  key=sat:Stable@constraint-accepted-dependent-values.h:36:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:45:33
+keys  key=sat:Stable@constraint-accepted-dependent-values.h:36:27<N::X> made=spec:constraint-accepted-dependent-values.h:36:46-constraint-accepted-dependent-values.h:36:51 expr 'value' -> Fixed<N::X>::value@constraint-accepted-dependent-values.h:35:69 spec=Stable@constraint-accepted-dependent-values.h:36:27
 keys  key=sat:Stable@constraint-accepted-dependent-values.h:36:27<N::X> root[0]=Fixed<N::X>::value
 keys  key=sat:StableMember@constraint-accepted-dependent-values.h:72:27<N::X> rows=1 unaccounted=0
 keys  key=sat:StableMember@constraint-accepted-dependent-values.h:72:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:79:15
+keys  key=sat:StableMember@constraint-accepted-dependent-values.h:72:27<N::X> made=spec:constraint-accepted-dependent-values.h:72:79-constraint-accepted-dependent-values.h:72:84 expr 'value' -> Owner<int>::FixedMember<N::X>::value@constraint-accepted-dependent-values.h:51:77 spec=StableMember@constraint-accepted-dependent-values.h:72:27
 keys  key=sat:StableMember@constraint-accepted-dependent-values.h:72:27<N::X> root[0]=Owner<int>::template FixedMember<N::X>::value
 keys  key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> rows=1 unaccounted=1
 keys  key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:75:38
+keys  key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> made=spec:constraint-accepted-dependent-values.h:70:61-constraint-accepted-dependent-values.h:70:70 expr 'from_type' -> from_type<N::X, void>@constraint-accepted-dependent-values.h:57:61 found=from_type@constraint-accepted-dependent-values.h:57:61 spec=TypeFromPartial@constraint-accepted-dependent-values.h:70:27 adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->from_type@constraint-accepted-dependent-values.h:57:61)
 keys  key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> root[0]=requires (N::X u) { }
 keys  key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> unaccounted-misses=1
 keys  key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> rows=1 unaccounted=1
 keys  key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:75:63
+keys  key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> made=spec:constraint-accepted-dependent-values.h:71:62-constraint-accepted-dependent-values.h:71:72 expr 'from_value' -> from_value<N::X, void>@constraint-accepted-dependent-values.h:58:73 found=from_value@constraint-accepted-dependent-values.h:58:73 spec=ValueFromPartial@constraint-accepted-dependent-values.h:71:27 adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->from_value@constraint-accepted-dependent-values.h:58:73)
 keys  key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> root[0]=requires (N::X u) { }
 keys  key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> unaccounted-misses=1

@@ -34,7 +34,7 @@ use kiln_ast::written_refs::{
     RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
     SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
     SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -456,6 +456,9 @@ pub(crate) enum ScopeEvent {
     Credit(WrittenRefId),
     /// Ordinary twin of a bound row whose mark depends on key commit.
     Twin(SpecRefId, SpecUnkeyedKind),
+    /// A token-less row held by the template whose mark or maker depends
+    /// on key commit (§18.14.12).
+    TokenLessTwin(TokenLessId, SpecUnkeyedKind),
     /// An overload set for this entry was deferred to `subst.pending`.
     Defer(WrittenRefId),
     /// Positively marked not-reached (e.g. `EmptySweep`).
@@ -1366,7 +1369,7 @@ pub(crate) struct KeyScopes {
     /// Node-keyed map from a conversion expression (`ConstructorConversion`,
     /// `CXXConstructExpr`, `UserDefinedConversion`, or `BuiltinConversion`) to
     /// the `(TokenLessId, is_udc)` handle returned when that row was created.
-    pub(crate) expr_token_less: FxHashMap<ExprId, (kiln_ast::written_refs::TokenLessId, bool)>,
+    pub(crate) expr_token_less: FxHashMap<ExprId, (TokenLessId, bool)>,
     /// Keyed map from `(canonical_spec, pattern_entry)` to the live `SpecRefId`
     /// returned when that per-specialization row was created.
     pub(crate) spec_row_by_entry: FxHashMap<(DeclId, WrittenRefId), SpecRefId>,
@@ -2454,6 +2457,9 @@ impl Sema<'_, '_> {
                 .then(|| self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra))
                 .flatten()
         });
+        let shadow =
+            s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
+        self.settle_made_by(&s.events, owner_key, shadow);
         let attempt_keys = std::mem::take(&mut s.attempt_keys);
         let sfinae_attempt_keys = std::mem::take(&mut s.sfinae_attempt_keys);
         let open_collector = s.open_collector;
@@ -4073,6 +4079,9 @@ impl Sema<'_, '_> {
                 pending_left,
             ),
         };
+        let shadow =
+            s.shadow_failed || s.shadow_dependent || self.key_scopes.shadow_alias_replays != 0;
+        self.settle_made_by(&s.events, key, shadow);
         let attempt_keys = std::mem::take(&mut s.attempt_keys);
         let sfinae_attempt_keys = std::mem::take(&mut s.sfinae_attempt_keys);
         let open_collector = s.open_collector;
@@ -4503,7 +4512,8 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedLookup(_)
                 | ScopeEvent::FailedSite(_)
                 | ScopeEvent::FailedChild(_)
-                | ScopeEvent::Twin(_, _) => {}
+                | ScopeEvent::Twin(_, _)
+                | ScopeEvent::TokenLessTwin(_, _) => {}
             }
         }
         let mut reach_short = Vec::new();
@@ -12087,7 +12097,8 @@ impl Sema<'_, '_> {
                 | ScopeEvent::FailedLookup(_)
                 | ScopeEvent::FailedSite(_)
                 | ScopeEvent::FailedChild(_)
-                | ScopeEvent::Twin(_, _) => {}
+                | ScopeEvent::Twin(_, _)
+                | ScopeEvent::TokenLessTwin(_, _) => {}
             }
         }
         let ob = {
@@ -12404,9 +12415,35 @@ impl Sema<'_, '_> {
         kind: SpecUnkeyedKind,
     ) {
         // A deferred overload can resolve while another scope is active.
-        let owner = key.map(|k| KeyScopeId(k.index)).or_else(|| self.written_key_scope());
+        // A scope that does not record (a `Skip` repeat) still links the
+        // row to the key it repeats (§18.14.12).
+        let owner = key
+            .map(|k| KeyScopeId(k.index))
+            .or_else(|| self.written_key_scope())
+            .or_else(|| self.written_key_owner());
         if let Some(owner) = owner {
             self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::Twin(id, kind));
+        } else if self.ast.written_refs.subst_keys_on() {
+            // No key scope makes the row: it fails closed (§18.14.12).
+            let _ = self.ast.written_refs.update_spec(id, |r| r.unkeyed |= kind.bit());
+        }
+    }
+
+    /// Template-held token-less row `id` was recorded under a template-keyed
+    /// substitution of `kind`: linked to the key the innermost scope
+    /// commits or repeats, else marked (§18.14.12).
+    pub(crate) fn note_key_scope_token_less(&mut self, id: TokenLessId, kind: SpecUnkeyedKind) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        self.ast.written_refs.note_template_keyed_token_less(id, kind);
+        match self.written_key_scope().or_else(|| self.written_key_owner()) {
+            Some(owner) => {
+                self.key_scopes.scopes[owner.0 as usize]
+                    .events
+                    .push(ScopeEvent::TokenLessTwin(id, kind));
+            }
+            None => self.ast.written_refs.mark_token_less_unkeyed(id, kind),
         }
     }
 
@@ -12422,6 +12459,38 @@ impl Sema<'_, '_> {
                 {
                     *id = new;
                 }
+            }
+        }
+    }
+
+    /// A key scope closed with `maker`, the key its run committed or
+    /// repeated: the template-keyed rows it recorded (its `Twin` events)
+    /// are linked to it. With no key, they get their `unkeyed` mark
+    /// instead, so no template-keyed row is left with neither (§18.14.12,
+    /// WP-5087). A shadow run leaves the marks alone.
+    pub(crate) fn settle_made_by(
+        &mut self,
+        events: &[ScopeEvent],
+        maker: Option<SubstKeyId>,
+        shadow: bool,
+    ) {
+        let refs = &mut self.ast.written_refs;
+        if !refs.subst_keys_on() {
+            return;
+        }
+        for &event in events {
+            match (event, maker) {
+                (ScopeEvent::Twin(row, _), Some(key)) => refs.link_spec_made_by(row, key),
+                (ScopeEvent::TokenLessTwin(id, _), Some(key)) => {
+                    refs.link_token_less_made_by(id, key);
+                }
+                (ScopeEvent::Twin(row, kind), None) if !shadow => {
+                    let _ = refs.update_spec(row, |r| r.unkeyed |= kind.bit());
+                }
+                (ScopeEvent::TokenLessTwin(id, kind), None) if !shadow => {
+                    refs.mark_token_less_unkeyed(id, kind);
+                }
+                _ => {}
             }
         }
     }
@@ -13674,7 +13743,8 @@ impl Sema<'_, '_> {
             | ScopeEvent::FailedLookup(_)
             | ScopeEvent::FailedSite(_)
             | ScopeEvent::FailedChild(_)
-            | ScopeEvent::Twin(_, _) => None,
+            | ScopeEvent::Twin(_, _)
+            | ScopeEvent::TokenLessTwin(_, _) => None,
         };
         let mut all_entries: Vec<WrittenRefId> =
             s.events[first..last].iter().copied().filter_map(touched_entry).collect();

@@ -139,10 +139,15 @@ keys  key=alias:A5@26:26<s5::K> rows=1 unaccounted=1 diverged failed
 keys  key=alias:A5@26:26<s5::K> fail=sema_auto_fn_used_before_defined at=26:40
 keys  key=alias:A5@26:26<s5::K> place=subst:deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1
 keys  key=alias:A5@26:26<s5::K> place=written:expr@83:15
+keys  key=alias:A5@26:26<s5::K> made=spec:26:40-26:41 expr 'r' -> s5::r@25:34 spec=A5@26:26 how=adl adl-ns=s5@25:11 adl-cls=s5::K@25:23 adl-bring=s5@25:11<-s5::K@25:23 routes=adl-ns(s5@25:11->s5::r@25:34)
+keys  key=alias:A5@26:26<s5::K> made=spec:26:40-26:41 expr 'r' -> s5::r@81:6 spec=A5@26:26 how=adl adl-ns=s5@25:11 adl-cls=s5::K@25:23 adl-bring=s5@25:11<-s5::K@25:23 routes=adl-ns(s5@25:11->s5::r@81:6)
+keys  key=alias:A5@26:26<s5::K> made=tokenless:26:54  builtin-conversion -> (builtin) in=A5@26:26 spec=A5@26:26 how=builtin
 keys  key=alias:A6@31:26<s6::K> rows=1 unaccounted=1 diverged failed
 keys  key=alias:A6@31:26<s6::K> fail=sema_ovl_no_viable_function_in_call at=31:40
 keys  key=alias:A6@31:26<s6::K> place=subst:deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1
 keys  key=alias:A6@31:26<s6::K> place=written:expr@87:15
+keys  key=alias:A6@31:26<s6::K> made=spec:31:40-31:41 expr 'g' -> s6::g@85:5 spec=A6@31:26 how=adl adl-ns=s6@30:11 adl-cls=s6::K@30:23 adl-bring=s6@30:11<-s6::K@30:23 routes=adl-ns(s6@30:11->s6::g@85:5)
+keys  key=alias:A6@31:26<s6::K> made=tokenless:31:54  builtin-conversion -> (builtin) in=A6@31:26 spec=A6@31:26 how=builtin
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 rows=1 unaccounted=1 diverged failed
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 fail=sema_auto_fn_used_before_defined at=36:29
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 place=subst:deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1

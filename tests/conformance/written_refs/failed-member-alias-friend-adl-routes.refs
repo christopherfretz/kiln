@@ -65,13 +65,18 @@
 45:73-45:78  expr  'value' -> smart::Holder<user::Enabled, 0>::has_base<user::Enabled>::value@25:65 q=45:48 in=static_assert@45:1
 keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> rows=3 unaccounted=0
 keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> place=subst:partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void>
+keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> made=spec:17:27-17:43 expr 'find_shared_base' -> smart::find_shared_base@31:3 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 how=adl adl-ns=smart@9:11,user@37:11 adl-cls=smart::RefCount@12:29,user::Enabled@40:8,smart::SharedBase@29:8 adl-bring=smart@9:11<-smart::RefCount@12:29,smart::SharedBase@29:8;user@37:11<-user::Enabled@40:8 routes=adl-friend(smart::SharedBase@29:8->smart::find_shared_base@31:3)
+keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> made=spec:19:7-19:14 expr 'declval' -> smart::declval<user::Enabled *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
+keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> made=tokenless:19:7  builtin-conversion -> (builtin) in=smart::Holder<user::Enabled, 0>::base_t@17:9 spec=smart::Holder<user::Enabled, 0>::base_t@17:9 how=builtin
 keys  key=alias:smart::Holder<user::Enabled, 0>::base_t@17:9<user::Enabled> root[0]=decltype(find_shared_base(declval<const RefCount<0> &>(), declval<user::Enabled *>()))
 keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> rows=3 unaccounted=0 failed
 keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> fail=sema_undeclared_var_use at=17:27
 keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> place=subst:partial:smart::Holder<user::Plain, 0>::has_base@25:10<user::Plain, void>
+keys  key=alias:smart::Holder<user::Plain, 0>::base_t@17:9<user::Plain> made=spec:19:7-19:14 expr 'declval' -> smart::declval<user::Plain *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::Plain, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> rows=3 unaccounted=0 failed
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> fail=sema_ovl_no_viable_function_in_call at=17:27
 keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> place=subst:partial:smart::Holder<user::WrongPolicy, 0>::has_base@25:10<user::WrongPolicy, void>
+keys  key=alias:smart::Holder<user::WrongPolicy, 0>::base_t@17:9<user::WrongPolicy> made=spec:19:7-19:14 expr 'declval' -> smart::declval<user::WrongPolicy *>@10:23 found=smart::declval@10:23 spec=smart::Holder<user::WrongPolicy, 0>::base_t@17:9 adl-ns= routes=ord(smart@9:11->smart::declval@10:23)
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> rows=0 unaccounted=0
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> place=written:nns@45:48
 keys  key=partial:smart::Holder<user::Enabled, 0>::has_base@25:10<user::Enabled, void> place=unplaced reason=unrecorded-selection

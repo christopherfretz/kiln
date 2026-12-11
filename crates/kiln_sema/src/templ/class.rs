@@ -678,7 +678,8 @@ impl Sema<'_, '_> {
         if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
-                    self.replay_alias_written_memo_with_args(&facts, tmpl, Some(conv.canonical))
+                    let maker = deleg.and_then(|d| self.ast.written_refs.subst_delegation_key(d));
+                    self.replay_alias_written_memo_for(&facts, tmpl, Some(conv.canonical), maker)
                 });
             if (has_alias_key || need_alias_key && !withheld_complete)
                 && let (Some(parent), Some(d)) = (parent, deleg)

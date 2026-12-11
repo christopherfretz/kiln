@@ -65,6 +65,7 @@ keys  key=alias:mini::bool_c@15:25<true> place=subst:alias:mini::is_constructibl
 keys  key=alias:mini::bool_c@15:25<true> root[0]=bool_constant<true>
 keys  key=alias:mini::enable_if_t@22:41<true, void> rows=1 unaccounted=0
 keys  key=alias:mini::enable_if_t@22:41<true, void> place=written:template@43:9
+keys  key=alias:mini::enable_if_t@22:41<true, void> made=spec:22:81-22:85 type 'type' -> mini::enable_if<true>::type@21:54 spec=mini::enable_if_t@22:41
 keys  key=alias:mini::enable_if_t@22:41<true, void> root[0]=typename enable_if<true, void>::type
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> rows=0 unaccounted=0
 keys  key=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...> place=subst:default:mini::base@23:61<lib::P>#1

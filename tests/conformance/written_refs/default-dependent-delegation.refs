@@ -54,6 +54,7 @@ keys  key=default:MixedParent@23:53<type-parameter-0-0>#1 root[0]=Mixed<T, Fixed
 keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 rows=1 unaccounted=0
 keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 place=subst:default:SettledParent@26:55<type-parameter-0-0>#1
 keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 place=written:template@26:29
+keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 made=spec:25:50-25:54 type 'type' -> Fixed::type@19:22 spec=Settled@25:62
 keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 rows=0 unaccounted=0
 keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 place=written:template@29:3

@@ -1606,6 +1606,10 @@ impl WrittenRefs {
     pub(super) fn truncate_subst(&mut self, m: RefMark, tl_truncated: bool) {
         let n = m.entries as usize;
         let entries_truncated = n < self.entries.len();
+        if tl_truncated && !self.subst.token_less_made_by.is_empty() {
+            let tl_len = self.token_less.len();
+            self.truncate_made_by(None, tl_len);
+        }
         let t = &mut self.subst;
         // A passed `Deduction` step of a template the rollback drops goes
         // with it (WP-5001).
@@ -1902,6 +1906,10 @@ impl WrittenRefs {
                     }
                 }
             }
+        }
+        if let Some(map) = key_remap.as_deref() {
+            let tl_len = self.token_less.len();
+            self.truncate_made_by(Some(map), tl_len);
         }
     }
 
@@ -2408,7 +2416,7 @@ impl WrittenRefs {
         sm: &SourceManager,
         keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         written: &crate::diag_names::DiagNames<'_>,
-        pos: &dyn Fn(Loc) -> String,
+        (pos, made): (&dyn Fn(Loc) -> String, &FxHashMap<SubstKeyId, Vec<String>>),
         out: &mut String,
     ) {
         let (canon, headers) = keys;
@@ -2435,7 +2443,8 @@ impl WrittenRefs {
                 l.push_str(k.outcome.suffix());
                 l.push('\n');
                 let mut body = String::new();
-                self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, &mut body);
+                let made = made.get(&id).map_or(&[][..], Vec::as_slice);
+                self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, made, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
                     && ast.types.arg_list_flags(k.args).intersects(dependent_args)
                 {
@@ -2512,6 +2521,53 @@ impl WrittenRefs {
         }
     }
 
+    /// Per key, the sorted `made=` lines of the template-keyed rows its run
+    /// recorded (§18.14.12): `spec:<lo>-<hi> <role> '<text>' -> <row>` with
+    /// the row's `specs()` text, or `tokenless:<row>` with its token-less
+    /// text. Distinct rows never print alike.
+    pub(super) fn made_by_lines(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        canon: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        canon_decl: &dyn Fn(DeclId, &mut String),
+    ) -> FxHashMap<SubstKeyId, Vec<String>> {
+        let mut out: FxHashMap<SubstKeyId, Vec<String>> = FxHashMap::default();
+        for (key, (rows, tls)) in super::made_by::made_by_reverse(self) {
+            let mut lines = Vec::with_capacity(rows.len() + tls.len());
+            for row in rows {
+                let sr = self.spec(row);
+                let r = self.get(sr.entry);
+                let text = sm.span_text(r.range).unwrap_or("?");
+                let mut l = format!(
+                    "spec:{}-{} {} '{text}' -> ",
+                    pos(r.range.lo),
+                    pos(r.range.hi),
+                    r.role.spelling()
+                );
+                self.write_spec_row_tail(r, row, sr, ast, (canon, None), pos, canon_decl, &mut l);
+                lines.push(l);
+            }
+            for id in tls {
+                let mut l = String::from("tokenless:");
+                let _ = self.write_token_less_row(
+                    self.token_less(id),
+                    ast,
+                    (canon, canon),
+                    pos,
+                    (canon_decl, canon_decl),
+                    &mut l,
+                );
+                lines.push(l);
+            }
+            lines.sort();
+            lines.dedup();
+            out.insert(key, lines);
+        }
+        out
+    }
+
     /// The attempt lines of key `id` (§18.14.12): its failure point, the
     /// entries not reached after the failure, its delegations to failed or
     /// rejected keys (every delegation when `id` itself failed), and the
@@ -2525,6 +2581,7 @@ impl WrittenRefs {
         sm: &SourceManager,
         keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         pos: &dyn Fn(Loc) -> String,
+        made: &[String],
         body: &mut String,
     ) {
         let (canon, _) = keys;
@@ -2558,6 +2615,10 @@ impl WrittenRefs {
             for p in rendered {
                 let _ = writeln!(body, "keys  {key} place={p}");
             }
+        }
+        // The template-keyed rows this key's run recorded (§18.14.12).
+        for m in made {
+            let _ = writeln!(body, "keys  {key} made={m}");
         }
         if let Some(reason) = self.subst_place_incomplete(id) {
             match reason.reason_spelling() {
@@ -2833,6 +2894,7 @@ impl WrittenRefs {
         );
         let _ = writeln!(out, "census-failed-run-no-remark {}", self.subst_failed_run_no_remark());
         self.dump_place_incomplete_census(&mut out);
+        self.dump_nested_place_census(ast, &mut out);
         let _ = writeln!(
             out,
             "census-written-rows-under-declared-performer {}",
@@ -2845,6 +2907,31 @@ impl WrittenRefs {
             ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7],
         );
         out
+    }
+
+    /// `census-nested-place construct= reason= cycle= dead=` over the keys
+    /// whose places are all `Subst` (where each chain ends), then
+    /// `census-operand-rows made= unkeyed= unattributed=` over the
+    /// template-keyed rows (§18.14.12, WP-5087). `cycle`, `dead` and
+    /// `unattributed` are defects.
+    fn dump_nested_place_census(&self, ast: &crate::Ast, out: &mut String) {
+        let mut counts = [0u64; 4];
+        for end in self.nested_place_ends().into_iter().flatten() {
+            counts[end as usize] += 1;
+        }
+        let _ = writeln!(
+            out,
+            "census-nested-place construct={} reason={} cycle={} dead={}",
+            counts[0], counts[1], counts[2], counts[3]
+        );
+        let template_owner =
+            |d: DeclId| crate::templates::is_template_kind(ast.decls.get(d).kind());
+        let c = self.operand_row_census_with(&template_owner);
+        let _ = writeln!(
+            out,
+            "census-operand-rows made={} unkeyed={} unattributed={}",
+            c.made, c.unkeyed, c.unattributed
+        );
     }
 
     /// `census-place-incomplete <reason> <n>` per reason over the attempt

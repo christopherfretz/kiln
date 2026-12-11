@@ -131,6 +131,8 @@
 105:15-105:21  expr  'dep_fn' -> dep_fn<Agg>@91:22 found=dep_fn@91:22 in=use_dep@105:5 adl-ns= routes=ord(::->dep_fn@91:22)
 keys  key=default:PReq@62:64<S>#1 rows=2 unaccounted=1
 keys  key=default:PReq@62:64<S>#1 place=written:nns@99:15
+keys  key=default:PReq@62:64<S>#1 made=spec:62:43-62:44 designator 'a' -> Agg::a@15:7 spec=PReq@62:64
+keys  key=default:PReq@62:64<S>#1 made=spec:62:50-62:51 expr 'k' -> S::k@29:24 spec=PReq@62:64
 keys  key=default:PReq@62:64<S>#1 root[0]=true
 keys  key=default:PReq@62:64<S>#1 unaccounted-misses=1
 keys  key=partial:PDepAgg@52:27<Agg, void> rows=1 unaccounted=0

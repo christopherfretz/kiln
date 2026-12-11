@@ -21,6 +21,7 @@
 19:21-19:22  expr  'v' -> P<A>::v@17:24 q=19:15 in=static_assert@19:1
 keys  key=default:O<A>::I@7:10<B>#1 rows=2 unaccounted=0
 keys  key=default:O<A>::I@7:10<B>#1 place=subst:partial:P@16:26<A, void>
+keys  key=default:O<A>::I@7:10<B>#1 made=spec:6:66-6:67 type 'X' -> B::X@12:18 spec=O<A>::I@7:10
 keys  key=default:O<A>::I@7:10<B>#1 root[0]=typename A::template R<typename B::X>
 keys  key=partial:P@16:26<A, void> rows=2 unaccounted=0
 keys  key=partial:P@16:26<A, void> place=written:nns@19:15
