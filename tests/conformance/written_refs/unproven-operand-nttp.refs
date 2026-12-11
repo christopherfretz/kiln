@@ -90,14 +90,17 @@ keys  key=nttp-type:Rq@31:68<No>#1 root[0]=IC<bool, requires (No t) { }>
 keys  key=nttp-type:Rq@31:68<No>#1 unaccounted-misses=1
 keys  key=nttp-type:Rq@31:68<Yes>#1 rows=1 unaccounted=1 cert=0
 keys  key=nttp-type:Rq@31:68<Yes>#1 place=written:nns@37:15
+keys  key=nttp-type:Rq@31:68<Yes>#1 made=spec:31:47-31:48 member 'v' -> Yes::v@13:25 spec=Rq@31:68
 keys  key=nttp-type:Rq@31:68<Yes>#1 root[0]=IC<bool, requires (Yes t) { }>
 keys  key=nttp-type:Rq@31:68<Yes>#1 unaccounted-misses=1
 keys  key=nttp-type:S@25:64<No>#1 rows=0 unaccounted=1 cert=0
 keys  key=nttp-type:S@25:64<No>#1 place=written:nns@35:47
+keys  key=nttp-type:S@25:64<No>#1 made=tokenless:25:33  builtin-conversion -> (builtin) in=S@25:64 spec=S@25:64 how=builtin
 keys  key=nttp-type:S@25:64<No>#1 root[0]=IC<unsigned int, sizeof(Box<No>)>
 keys  key=nttp-type:S@25:64<No>#1 unaccounted-misses=1
 keys  key=nttp-type:S@25:64<Yes>#1 rows=0 unaccounted=1 cert=0
 keys  key=nttp-type:S@25:64<Yes>#1 place=written:nns@35:15
+keys  key=nttp-type:S@25:64<Yes>#1 made=tokenless:25:33  builtin-conversion -> (builtin) in=S@25:64 spec=S@25:64 how=builtin
 keys  key=nttp-type:S@25:64<Yes>#1 root[0]=IC<unsigned int, sizeof(Box<Yes>)>
 keys  key=nttp-type:S@25:64<Yes>#1 unaccounted-misses=1
 keys  key=nttp-type:Tr@28:72<No>#1 rows=0 unaccounted=0 cert=1

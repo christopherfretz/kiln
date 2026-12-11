@@ -1507,8 +1507,10 @@ fn dependent_alias_root_is_stable_after_renaming_a_prior_argument() {
                     .map(str::to_owned)
                     .collect();
             });
-            // Account and root, plus (WP-4981) its two written places.
-            assert_eq!(lines.len(), 4);
+            // Account and root, plus (WP-4981) its two written places and
+            // (WP-5087) the two rows it made.
+            assert_eq!(lines.len(), 6);
+            assert_eq!(lines.iter().filter(|l| l.contains(" made=spec:")).count(), 2);
             lines
         };
         assert_eq!(result(SOURCE), result(&renamed));
@@ -2993,8 +2995,11 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                                 caller_checks += 1;
                             }
                             (SubstKind::Satisfaction, "ClassDefault") => {
+                                // Filling the charged default charges the
+                                // check itself (WP-5085).
                                 assert_eq!(key.outcome, outcome);
-                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
                                 let [edge] = refs.subst_delegations(id) else {
                                     panic!("the class default needs a delegation");
                                 };
@@ -9893,7 +9898,8 @@ fn misses_are_local_to_the_substitution_key() {
 /// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's
 /// keyed miss does not replace its ordinary specialization miss. The miss
 /// comes from a repeated dependent type in a requires-expression parameter
-/// inside the default's lambda body.
+/// inside the default's lambda body; the partial match filling that default
+/// takes its charge (WP-5085).
 #[test]
 fn default_argument_key_keeps_the_specialization_miss() {
     use kiln_ast::written_refs::SubstKind;
@@ -9923,7 +9929,8 @@ fn default_argument_key_keeps_the_specialization_miss() {
                 assert_eq!(default.kind, SubstKind::DefaultArg);
                 assert_eq!(refs.subst_misses(id), 1);
                 assert_eq!(partial.kind, SubstKind::PartialMatch);
-                assert_eq!(partial.unaccounted(), Some(0));
+                // The match fills the charged default (WP-5085).
+                assert_eq!(partial.unaccounted(), Some(1));
             }
         });
     }
@@ -16348,6 +16355,14 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                             refs.subst_key(part_id).unaccounted(),
                             Some(1),
                             "BadP partial must surface impure miss (compat {compat}):\n{dump}"
+                        );
+                        // The charged attempt placed under the alias is also
+                        // one of its delegations, which a consumer follows.
+                        assert!(
+                            refs.subst_delegations(alias_id)
+                                .iter()
+                                .any(|&d| refs.subst_delegation_key(d) == Some(part_id)),
+                            "bad_p_t must delegate to PartialMatch(BadP) (compat {compat}):\n{dump}"
                         );
                         saw_bad_alias_chain = true;
                         continue;
@@ -39324,6 +39339,85 @@ fn wp5074_held_keys_charge_once_and_alias_reads_under_extents() {
     }
 }
 
+/// Known gaps (spec/ast.md §18.14.11, later work, WP-5106): template-head
+/// reads that are not charged yet. Each key of `extent-head-gaps.cpp` flips
+/// its value with `W`'s `noexcept` (checked by [`WP5068_HEAD_GAP_ASSERTS`])
+/// yet is certified in both worlds; a fix flips these pins deliberately.
+const WP5068_HEAD_GAPS: [&str; 14] = [
+    // F14: a default written on another declaration than the defining one.
+    "alias:GA<char>",
+    "alias:GA2<char>",
+    "alias:GA3<char>",
+    // F15: rule K (the missed alias key `TA<long>`) in a head, an aliased
+    // type, a declaration or a variable initializer.
+    "alias:GB2<char>",
+    "alias:GB6<char>",
+    "alias:GF3<char>",
+    "alias:GF4<char>",
+    // F16: rule M at namespace scope.
+    "alias:GH1<char>",
+    "alias:GH2<char>",
+    "alias:GH3<char>",
+    // F17: a variable template partial specialization and a concept.
+    "alias:GC1<char>",
+    "alias:GC2<char>",
+    // F18: an explicit specialization's template-argument list.
+    "alias:GF5<Other>",
+    "alias:GD1<Other>",
+];
+
+/// The value flips of `extent-head-gaps.cpp`: `{exp}` is the world's chosen
+/// type, `{e}` its `v`, `{m}` whether `v == 1`, `{o}` whether the explicit
+/// specialization for `Other` is chosen.
+const WP5068_HEAD_GAP_ASSERTS: &str = r"
+static_assert(__is_same(ga, {exp}) && __is_same(ga2, {exp}) && __is_same(ga3, {exp}));
+static_assert(__is_same(gb2, {exp}) && gb6::value == {e});
+static_assert(__is_same(gf3, {exp}) && __is_same(gf4, {exp}));
+static_assert(__is_same(gh1, {exp}) && __is_same(gh2, {exp}) && gh3::value == {e});
+static_assert(__is_same(nr::type, {exp}));
+static_assert(gc1::value == {e} && gc2::value == {m});
+static_assert(gf5::value == {o} && gd1::value == {o});
+";
+
+/// WP-5068 round 6: the known head gaps (WP-5106) stay certified in both
+/// worlds at compat 19 and 22 while their values flip; the twin read in a
+/// member alias template of a non-template class (`NR::rd`) charges.
+#[test]
+fn wp5068_head_gaps_pinned_open() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-head-gaps.cpp");
+    for compat in [19, 22] {
+        for (size, exp, e, m, o) in
+            [("int", "Other", "2", "false", "1"), ("long", "Meta", "1", "true", "0")]
+        {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            twin.push_str(
+                &WP5068_HEAD_GAP_ASSERTS
+                    .replace("{exp}", exp)
+                    .replace("{e}", e)
+                    .replace("{m}", m)
+                    .replace("{o}", o),
+            );
+            let (_, dump) = key_accounts("head_gaps.cpp", &twin, compat);
+            let certs = wp5068_certs(&dump);
+            for label in WP5068_HEAD_GAPS {
+                // Known gap, WP-5106: certified although the value flips.
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            let lines = wp5068_key_lines(&dump);
+            assert_eq!(
+                lines.get("alias:NR::rd<char>").map(String::as_str),
+                Some("0 unaccounted=1 cert=0"),
+                "NR::rd<char> sizeof({size}) compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
 /// WP-5055 r3 F6: the extent re-opened for a placeholder member's body is
 /// ended whatever the body does: a deduction that fails (recursion, an
 /// undeclared name, a braced list, conflicting returns), a body cut short,
@@ -40879,6 +40973,97 @@ struct M : B { friend class B; };
     }
 }
 
+/// The keys of `extent-default-template-arg.cpp` that fill a charged default
+/// template argument (WP-5085): every default kind read through an alias,
+/// then the default filled under a base-clause, satisfaction, nested
+/// default, partial-match and non-type parameter type key, then a partial
+/// match and an alias that fail with `sizeof(int)` and pass with
+/// `sizeof(long)`.
+const WP5085_CHARGED: [&str; 18] = [
+    "alias:AN<long>",
+    "alias:ATy<long>",
+    "alias:ATt<long>",
+    "alias:AG<long>",
+    "alias:AI<long>",
+    "alias:AP<long>",
+    "alias:AM<long>",
+    "alias:AA<long>",
+    "alias:AV<long>",
+    "alias:AF<long>",
+    "alias:AR<long>",
+    "base-clause:B<long>",
+    "sat:C1<long>",
+    "default:D<long>",
+    "partial:P<long, void>",
+    "nttp-type:N<long>",
+    "partial:PR<long, void>",
+    "alias:FL<long>",
+];
+/// Its function template deduction filling the charged default: it fails
+/// with `sizeof(int)` and is charged; with `sizeof(long)` it passes and
+/// records no key.
+const WP5085_CHARGED_FAILED: [&str; 1] = ["deduce:fd<long>"];
+/// Its keys that stay complete: an explicit argument where the default
+/// would go (`SN<T, 1>`, and `SN<T, 2>`, the specialization the default
+/// formed), and defaults reading only keyed specializations, also under a
+/// failing partial match, alias and deduction.
+const WP5085_COMPLETE: [&str; 11] = [
+    "alias:AE<long>",
+    "alias:AE2<long>",
+    "alias:ACT<long>",
+    "alias:ACN<long>",
+    "base-clause:CB<long>",
+    "default:CT<long>",
+    "default:CN<long>",
+    "partial:PRC<long, void>",
+    "alias:FLC<long>",
+    "partial:HFC<long, void>",
+    "deduce:fdc<long>",
+];
+
+/// WP-5085 value-flip twins (spec/ast.md §18.14.11): with `W`'s `noexcept`
+/// over `sizeof(int)` and over `sizeof(long)` every default the file fills
+/// flips (`EXP`, the value clang 19 and 22 give, checked by the static
+/// assertions), and every key that fills one charges both ways, whether it
+/// completes or fails, at both compat levels and under the verifier; the
+/// explicit-argument and clean controls answer the same and stay complete.
+#[test]
+fn wp5085_default_template_arg_readers_value_flip_twins() {
+    let src =
+        include_str!("../../../tests/conformance/written_refs/extent-default-template-arg.cpp");
+    for compat in [19, 22] {
+        for (size, exp) in [("int", 2), ("long", 1)] {
+            let twin = format!(
+                "#define EXP {exp}\n{}",
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"))
+            );
+            let (accounts, dump) = key_accounts("default_arg_flip.cpp", &twin, compat);
+            for label in WP5085_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5085_CHARGED_FAILED {
+                let expected = if size == "int" { Some(&Some(1)) } else { None };
+                assert_eq!(
+                    accounts.get(label),
+                    expected,
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5085_COMPLETE {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
 /// The chain (`dag` false) or DAG (`dag` true: each level's constructors
 /// read an `A` and a `B` twin) of [`wp5059_trait_initializer_work_is_bounded`]
 /// at `depth`, over a bottom class `Bot` holding `member`, with the reader
@@ -41173,5 +41358,254 @@ namespace n2 {
                 "compat={compat}: duplicate headers in:\n{dump}"
             );
         });
+    }
+}
+
+/// The keys of `src` by label (as [`key_accounts`]) with their own account
+/// and whether a consumer following their delegation records recursively
+/// (spec/ast.md §18.14.11) reaches a key whose account is not zero, the key
+/// itself included.
+fn key_closures(
+    name: &str,
+    src: &str,
+    compat: u32,
+) -> (std::collections::BTreeMap<String, (Option<u16>, bool)>, String) {
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+    let ast = &tu.ast;
+    let refs = &ast.written_refs;
+    let mut out = std::collections::BTreeMap::new();
+    for (id, key) in refs.subst_keys() {
+        let tmpl = ast
+            .decls
+            .get(key.template)
+            .name()
+            .as_ident()
+            .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
+        let args: Vec<String> = ast
+            .types
+            .args(key.args)
+            .iter()
+            .map(|a| match a.view() {
+                ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+                v => format!("{v:?}"),
+            })
+            .collect();
+        let label = format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "));
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![id];
+        let mut charged = false;
+        while let Some(k) = stack.pop() {
+            if !seen.insert(k) {
+                continue;
+            }
+            if refs.subst_key(k).unaccounted() != Some(0) {
+                charged = true;
+                break;
+            }
+            for &d in refs.subst_delegations(k) {
+                match refs.subst_delegation_key(d) {
+                    Some(t) => stack.push(t),
+                    None if refs.is_delegation_trivial(ast, d) => {}
+                    None => charged = true,
+                }
+            }
+        }
+        let _ = out.insert(label, (key.unaccounted(), charged));
+    }
+    (out, dump)
+}
+
+/// The parent keys of `subst-child-charges.cpp` whose charged child is
+/// placed at `subst:` under them: charged through their delegations or,
+/// under rule K (spec/ast.md §18.14.11), on their own account. The last
+/// nine were known gaps before rule K: `AH` and `AM2` call a function
+/// whose deduction is memoized; `AJ`, `AK`, `CN`, `DO` and `HP` call one
+/// whose successful deduction calls another; `AL` and `AL2` read a class
+/// template specialization's member that makes that call.
+const SUBST_CHILD_CHARGED: [&str; 28] = [
+    "alias:K2<int>",
+    "default:DS<int>",
+    "partial:PS<int, void>",
+    "sat:SS<int>",
+    "sat:NS<int>",
+    "partial:HV<long, void>",
+    "alias:FL<long>",
+    "partial:HF<long, void>",
+    "partial:HV2<long, void>",
+    "alias:AA<long>",
+    "alias:AA2<long>",
+    "alias:AE<long>",
+    "alias:AD<long>",
+    "alias:AP2<int>",
+    "alias:AW2<int>",
+    "alias:AZ2<int>",
+    "alias:AF<int>",
+    "alias:AG<int>",
+    "alias:AM<int>",
+    "alias:AH<int>",
+    "alias:AM2<int>",
+    "alias:AJ<int>",
+    "alias:AK<int>",
+    "sat:CN<int>",
+    "default:DO<int>",
+    "partial:HP<int, void>",
+    "alias:AL<int>",
+    "alias:AL2<int>",
+];
+
+/// Their clean twins, and the reads that cannot reach the selection.
+const SUBST_CHILD_COMPLETE: [&str; 16] = [
+    "alias:K2C<int>",
+    "default:DSC<int>",
+    "partial:PSC<int, void>",
+    "sat:SSC<int>",
+    "sat:NSC<int>",
+    "alias:AAC<long>",
+    "alias:AAC2<long>",
+    "alias:AEC<long>",
+    "partial:HAC<long, void>",
+    "alias:AS<long>",
+    "alias:AP<long>",
+    "alias:AP2C<int>",
+    "alias:AW2C<int>",
+    "alias:AZ2C<int>",
+    "alias:AFC<int>",
+    "alias:AGC<int>",
+];
+
+/// A charged child key placed under a parent key (a concept-id
+/// under an alias, a default, a partial match and a concept; an alias under
+/// a partial match, failing and succeeding; a default under an alias; an
+/// accepted partial specialization under an alias, an alias in an alias and
+/// a function template's return type; a partial match charged one level
+/// down, through the concept-id it delegates to, selected by an alias cold,
+/// warm and inside an expression; a partial match selected by a successful
+/// deduction, placed at an alias's call row) passes its charge to the parent
+/// through a delegation edge, and the dump prints that delegation; the clean
+/// twins stay complete. With `W`'s `noexcept` over `sizeof(int)` and over
+/// `sizeof(long)`, every charged parent's value flips (clang 19's and 22's,
+/// checked by the static assertions) while it stays charged, at compat 19
+/// and 22.
+#[test]
+fn subst_child_charges_reach_their_parent() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/subst-child-charges.cpp");
+    for compat in [19, 22] {
+        for (size, a, b) in [("int", 2, 1), ("long", 1, 2)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(k2::value == {a} && DS<int>::value == {a} && PS<int>::value == {a});
+static_assert(k2c::value == 1 && DSC<int>::value == 1 && PSC<int>::value == 1);
+static_assert(NS<int> == ({a} == 1) && SS<int> == ({a} == 1) && NSC<int> && SSC<int>);
+static_assert(HV<long>::value == ({b} == 2) && HF<long>::value == ({b} == 2));
+static_assert(HV2<long>::value == ({a} == 2));
+static_assert(AA<long>::value == {b} && AA2<long>::value == {b} && decltype(fe(0L))::value == {b});
+static_assert(AAC<long>::value == 1 && AAC2<long>::value == 1 && decltype(fec(0L))::value == 1);
+static_assert(AP2<int>::value == {a} && AW2<int>::value == {a} && AZ2<int>::value == {a});
+static_assert(AP2C<int>::value == 1 && AW2C<int>::value == 1 && AZ2C<int>::value == 1);
+static_assert(AF<int>::value == {a} && AG<int>::value == {a} && AH<int>::value == {a});
+static_assert(AFC<int>::value == 1 && AGC<int>::value == 1);
+static_assert(AJ<int>::value == {a} && AK<int>::value == {a} && CN<int> == ({a} == 1));
+static_assert(DO<int>::value == {a} && HP<int>::value == {a} && AL<int>::value == {a});
+static_assert(AL2<int>::value == {a} && AM<int>::value == {a} && AM2<int>::value == {a});
+"
+            );
+            let (keys, dump) = key_closures("subst_child_charges.cpp", &twin, compat);
+            let at = |label: &str| format!("{label} sizeof({size}) compat {compat}:\n{dump}");
+            for label in SUBST_CHILD_CHARGED {
+                assert!(keys.get(label).is_some_and(|&(_, charged)| charged), "{}", at(label));
+            }
+            for label in SUBST_CHILD_COMPLETE {
+                assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
+            }
+        }
+    }
+}
+
+/// The keys of `extent-constexpr-bodies.cpp` whose evaluation calls a
+/// `constexpr` function whose body reads a missed specialization.
+const CONSTEXPR_BODIES_CHARGED: [&str; 13] = [
+    "alias:FX<N2>",
+    "alias:FX<D2<int>>",
+    "alias:FY<N4>",
+    "alias:FF<int>",
+    "alias:FX<N6>",
+    "alias:FX<N7>",
+    "alias:FX<N8>",
+    "alias:FX<NV>",
+    "alias:FT<int>",
+    "alias:FW<SI>",
+    "alias:FX<SA>",
+    "alias:FX<D4<int>>",
+    "alias:FX<Kd>",
+];
+
+/// The keys of `extent-constexpr-bodies.cpp` that stay complete: the clean
+/// twins, a sibling whose body missed, readers of the class's declarations,
+/// a body that is not `constexpr`, and bodies whose lambda, `new`,
+/// `__func__` or function template call only the key's own walk proves
+/// (header-free forms of `std::max`, `std::move`, `std::array`,
+/// `std::bit_cast` and `std::char_traits<char>::length`).
+const CONSTEXPR_BODIES_COMPLETE: [&str; 21] = [
+    "alias:FX<NC>",
+    "alias:FX<DC<int>>",
+    "alias:FY<NC4>",
+    "alias:FCF<int>",
+    "alias:FX<NC7>",
+    "alias:FX<NCV>",
+    "alias:FW<SIC>",
+    "alias:FX<N9>",
+    "alias:Tag<N9>",
+    "alias:FX<LB>",
+    "alias:Tag<LB>",
+    "alias:FZ<N2>",
+    "alias:FX<Kmy>",
+    "alias:FX<Lb>",
+    "alias:FX<Lc>",
+    "alias:FX<Knew>",
+    "alias:FX<Kfunc>",
+    "alias:FX<Kmove>",
+    "alias:FX<Karr>",
+    "alias:FX<Kbc>",
+    "alias:Len<char>",
+];
+
+/// A constant evaluation reads the bodies of the `constexpr` functions it
+/// calls (spec/ast.md §18.14.11): with `W`'s `noexcept` over `sizeof(int)`
+/// and over `sizeof(long)`, every charged shape flips its value (clang 19's
+/// and 22's, checked by the file's static assertions) and charges both
+/// ways; the clean twins, a sibling whose body missed, the readers of a
+/// class's declarations and the bodies with forms only the key's own walk
+/// proves (a lambda, `new`, `__func__`, a function template call) keep
+/// their values and stay complete. At both
+/// compat levels, under the verifier.
+#[test]
+fn constexpr_bodies_value_flip_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-constexpr-bodies.cpp");
+    for compat in [19, 22] {
+        for (size, exp) in [("int", 2), ("long", 1)] {
+            let twin = src
+                .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"))
+                .replace("constexpr int EXP = 2;", &format!("constexpr int EXP = {exp};"));
+            let (accounts, dump) = key_accounts("constexpr_bodies_flip.cpp", &twin, compat);
+            for label in CONSTEXPR_BODIES_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in CONSTEXPR_BODIES_COMPLETE {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
     }
 }

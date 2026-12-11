@@ -22,6 +22,7 @@
 keys  key=default:holder@22:62<n::S>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:holder@22:62<n::S>#1 delegation=partial:trait@19:27<n::S, void>
 keys  key=default:holder@22:62<n::S>#1 place=written:template@25:1
+keys  key=default:holder@22:62<n::S>#1 made=spec:22:49-22:53 type 'type' -> trait<n::S>::type@20:9 spec=holder@22:62
 keys  key=default:holder@22:62<n::S>#1 root[0]=typename trait<n::S>::type
 keys  key=partial:trait@19:27<n::S, void> rows=2 unaccounted=0 cert=1
 keys  key=partial:trait@19:27<n::S, void> place=subst:default:holder@22:62<n::S>#1

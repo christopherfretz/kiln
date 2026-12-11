@@ -151,6 +151,7 @@ constraint-variable-template-initializer-forms.h:74:15-74:32  concept  'LocalDes
 constraint-variable-template-initializer-forms.h:75:34-75:37  type  'Bad' -> Bad@constraint-variable-template-initializer-forms.h:73:8 in=static_assert@constraint-variable-template-initializer-forms.h:75:1
 constraint-variable-template-initializer-forms.h:75:16-75:33  concept  'LocalDestructible' -> LocalDestructible@constraint-variable-template-initializer-forms.h:71:27 in=static_assert@constraint-variable-template-initializer-forms.h:75:1
 keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 made=spec:constraint-variable-template-initializer-forms.h:15:41-constraint-variable-template-initializer-forms.h:15:45 type 'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 spec=Defaulted@constraint-variable-template-initializer-forms.h:15:54
 keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 place=unplaced reason=unswept:spec-replay
 keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 root[0]=typename Field::Type
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> rows=0 unaccounted=0 failed cert=1
@@ -209,6 +210,7 @@ keys  key=sat:ProjectedDefault@constraint-variable-template-initializer-forms.h:
 keys  key=sat:ProjectedDefault@constraint-variable-template-initializer-forms.h:45:27<Field> unaccounted-misses=1
 keys  key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field> rows=1 unaccounted=1 cert=0
 keys  key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field> place=written:concept@constraint-variable-template-initializer-forms.h:63:29
+keys  key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field> made=spec:constraint-variable-template-initializer-forms.h:49:60-constraint-variable-template-initializer-forms.h:49:64 type 'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 spec=ProjectedPure@constraint-variable-template-initializer-forms.h:49:27
 keys  key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field> root[0]=pure
 keys  key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field> unaccounted-misses=1
 keys  key=sat:ProjectedVar@constraint-variable-template-initializer-forms.h:44:27<Field> rows=0 unaccounted=1 unsatisfied cert=0

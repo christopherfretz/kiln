@@ -907,78 +907,107 @@ keys  key=alias:KAg@58:26<Agw<long>> root[0]=IC<bool, KAgg<Agw<long>>>
 keys  key=alias:KAg@58:26<Agw<long>> unaccounted-misses=1
 keys  key=alias:KAl@52:26<Alc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAl@52:26<Alc<long>> place=written:template@97:17
+keys  key=alias:KAl@52:26<Alc<long>> made=tokenless:52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin
 keys  key=alias:KAl@52:26<Alc<long>> root[0]=IC<int, alignof(Alc<long>)>
 keys  key=alias:KAl@52:26<Alc<long>> unaccounted-misses=1
 keys  key=alias:KAl@52:26<Ali<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAl@52:26<Ali<long>> place=written:template@92:17
+keys  key=alias:KAl@52:26<Ali<long>> made=tokenless:52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin
 keys  key=alias:KAl@52:26<Ali<long>> root[0]=IC<int, alignof(Ali<long>)>
 keys  key=alias:KAl@52:26<Ali<long>> unaccounted-misses=1
 keys  key=alias:KAl@52:26<Alk<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAl@52:26<Alk<long>> place=written:template@89:17
+keys  key=alias:KAl@52:26<Alk<long>> made=tokenless:52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin
 keys  key=alias:KAl@52:26<Alk<long>> root[0]=IC<int, alignof(Alk<long>)>
 keys  key=alias:KAl@52:26<Alk<long>> unaccounted-misses=1
 keys  key=alias:KAl@52:26<Alw<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAl@52:26<Alw<long>> place=written:template@95:17
+keys  key=alias:KAl@52:26<Alw<long>> made=tokenless:52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin
 keys  key=alias:KAl@52:26<Alw<long>> root[0]=IC<int, alignof(Alw<long>)>
 keys  key=alias:KAl@52:26<Alw<long>> unaccounted-misses=1
 keys  key=alias:KAl@52:26<HSz> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAl@52:26<HSz> place=written:template@207:17
+keys  key=alias:KAl@52:26<HSz> made=tokenless:52:40  builtin-conversion -> (builtin) in=KAl@52:26 spec=KAl@52:26 how=builtin
 keys  key=alias:KAl@52:26<HSz> root[0]=IC<int, alignof(HSz)>
 keys  key=alias:KAl@52:26<HSz> unaccounted-misses=1
 keys  key=alias:KCsI@63:26<Csc<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsI@63:26<Csc<long>> place=written:template@147:17
+keys  key=alias:KCsI@63:26<Csc<long>> made=spec:63:41-63:53 expr 'via_implicit' -> via_implicit<Csc<long>>@61:34 found=via_implicit@61:34 spec=KCsI@63:26 how=both adl-ns=:: adl-cls=Csc@145:27,RA@35:8,Root@34:8 adl-bring=::<-Csc@145:27,RA@35:8,Root@34:8 routes=ord(::->via_implicit@61:34),adl-ns(::->via_implicit@61:34)
+keys  key=alias:KCsI@63:26<Csc<long>> made=tokenless:63:56  converting-ctor -> RA::RA@35:30 in=KCsI@63:26 spec=KCsI@63:26 how=member
 keys  key=alias:KCsI@63:26<Csc<long>> root[0]=IC<int, via_implicit(Csc<long>{{}})>
 keys  key=alias:KCsI@63:26<Csc<long>> unaccounted-misses=1
 keys  key=alias:KCsI@63:26<Csi<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsI@63:26<Csi<long>> place=written:template@139:17
+keys  key=alias:KCsI@63:26<Csi<long>> made=spec:63:41-63:53 expr 'via_implicit' -> via_implicit<Csi<long>>@61:34 found=via_implicit@61:34 spec=KCsI@63:26 how=both adl-ns=:: adl-cls=Csi@136:27,RB@36:8,Root@34:8 adl-bring=::<-Csi@136:27,RB@36:8,Root@34:8 routes=ord(::->via_implicit@61:34),adl-ns(::->via_implicit@61:34)
+keys  key=alias:KCsI@63:26<Csi<long>> made=tokenless:63:56  converting-ctor -> RB::RB@36:30 in=KCsI@63:26 spec=KCsI@63:26 how=member
 keys  key=alias:KCsI@63:26<Csi<long>> root[0]=IC<int, via_implicit(Csi<long>{{}})>
 keys  key=alias:KCsI@63:26<Csi<long>> unaccounted-misses=1
 keys  key=alias:KCsI@63:26<Csk<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsI@63:26<Csk<long>> place=written:template@135:17
+keys  key=alias:KCsI@63:26<Csk<long>> made=spec:63:41-63:53 expr 'via_implicit' -> via_implicit<Csk<long>>@61:34 found=via_implicit@61:34 spec=KCsI@63:26 how=both adl-ns=:: adl-cls=Csk@133:27,RB@36:8,Root@34:8 adl-bring=::<-Csk@133:27,RB@36:8,Root@34:8 routes=ord(::->via_implicit@61:34),adl-ns(::->via_implicit@61:34)
+keys  key=alias:KCsI@63:26<Csk<long>> made=tokenless:63:56  converting-ctor -> RB::RB@36:30 in=KCsI@63:26 spec=KCsI@63:26 how=member
 keys  key=alias:KCsI@63:26<Csk<long>> root[0]=IC<int, via_implicit(Csk<long>{{}})>
 keys  key=alias:KCsI@63:26<Csk<long>> unaccounted-misses=1
 keys  key=alias:KCsI@63:26<Csw<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsI@63:26<Csw<long>> place=written:template@144:17
+keys  key=alias:KCsI@63:26<Csw<long>> made=spec:63:41-63:53 expr 'via_implicit' -> via_implicit<Csw<long>>@61:34 found=via_implicit@61:34 spec=KCsI@63:26 how=both adl-ns=:: adl-cls=Csw@140:27,RB@36:8,Root@34:8 adl-bring=::<-Csw@140:27,RB@36:8,Root@34:8 routes=ord(::->via_implicit@61:34),adl-ns(::->via_implicit@61:34)
+keys  key=alias:KCsI@63:26<Csw<long>> made=tokenless:63:56  converting-ctor -> RB::RB@36:30 in=KCsI@63:26 spec=KCsI@63:26 how=member
 keys  key=alias:KCsI@63:26<Csw<long>> root[0]=IC<int, via_implicit(Csw<long>{{}})>
 keys  key=alias:KCsI@63:26<Csw<long>> unaccounted-misses=1
 keys  key=alias:KCsS@62:26<Csc<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsS@62:26<Csc<long>> place=written:template@146:17
+keys  key=alias:KCsS@62:26<Csc<long>> made=spec:62:41-62:51 expr 'via_static' -> via_static<Csc<long>>@60:34 found=via_static@60:34 spec=KCsS@62:26 how=both adl-ns=:: adl-cls=Csc@145:27,RA@35:8,Root@34:8 adl-bring=::<-Csc@145:27,RA@35:8,Root@34:8 routes=ord(::->via_static@60:34),adl-ns(::->via_static@60:34)
+keys  key=alias:KCsS@62:26<Csc<long>> made=tokenless:62:54  converting-ctor -> RA::RA@35:30 in=KCsS@62:26 spec=KCsS@62:26 how=member
 keys  key=alias:KCsS@62:26<Csc<long>> root[0]=IC<int, via_static(Csc<long>{{}})>
 keys  key=alias:KCsS@62:26<Csc<long>> unaccounted-misses=1
 keys  key=alias:KCsS@62:26<Csi<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsS@62:26<Csi<long>> place=written:template@138:17
+keys  key=alias:KCsS@62:26<Csi<long>> made=spec:62:41-62:51 expr 'via_static' -> via_static<Csi<long>>@60:34 found=via_static@60:34 spec=KCsS@62:26 how=both adl-ns=:: adl-cls=Csi@136:27,RB@36:8,Root@34:8 adl-bring=::<-Csi@136:27,RB@36:8,Root@34:8 routes=ord(::->via_static@60:34),adl-ns(::->via_static@60:34)
+keys  key=alias:KCsS@62:26<Csi<long>> made=tokenless:62:54  converting-ctor -> RB::RB@36:30 in=KCsS@62:26 spec=KCsS@62:26 how=member
 keys  key=alias:KCsS@62:26<Csi<long>> root[0]=IC<int, via_static(Csi<long>{{}})>
 keys  key=alias:KCsS@62:26<Csi<long>> unaccounted-misses=1
 keys  key=alias:KCsS@62:26<Csk<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsS@62:26<Csk<long>> place=written:template@134:17
+keys  key=alias:KCsS@62:26<Csk<long>> made=spec:62:41-62:51 expr 'via_static' -> via_static<Csk<long>>@60:34 found=via_static@60:34 spec=KCsS@62:26 how=both adl-ns=:: adl-cls=Csk@133:27,RB@36:8,Root@34:8 adl-bring=::<-Csk@133:27,RB@36:8,Root@34:8 routes=ord(::->via_static@60:34),adl-ns(::->via_static@60:34)
+keys  key=alias:KCsS@62:26<Csk<long>> made=tokenless:62:54  converting-ctor -> RB::RB@36:30 in=KCsS@62:26 spec=KCsS@62:26 how=member
 keys  key=alias:KCsS@62:26<Csk<long>> root[0]=IC<int, via_static(Csk<long>{{}})>
 keys  key=alias:KCsS@62:26<Csk<long>> unaccounted-misses=1
 keys  key=alias:KCsS@62:26<Csw<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsS@62:26<Csw<long>> place=written:template@143:17
+keys  key=alias:KCsS@62:26<Csw<long>> made=spec:62:41-62:51 expr 'via_static' -> via_static<Csw<long>>@60:34 found=via_static@60:34 spec=KCsS@62:26 how=both adl-ns=:: adl-cls=Csw@140:27,RB@36:8,Root@34:8 adl-bring=::<-Csw@140:27,RB@36:8,Root@34:8 routes=ord(::->via_static@60:34),adl-ns(::->via_static@60:34)
+keys  key=alias:KCsS@62:26<Csw<long>> made=tokenless:62:54  converting-ctor -> RB::RB@36:30 in=KCsS@62:26 spec=KCsS@62:26 how=member
 keys  key=alias:KCsS@62:26<Csw<long>> root[0]=IC<int, via_static(Csw<long>{{}})>
 keys  key=alias:KCsS@62:26<Csw<long>> unaccounted-misses=1
 keys  key=alias:KCsS@62:26<DCs> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsS@62:26<DCs> place=written:template@222:17
+keys  key=alias:KCsS@62:26<DCs> made=spec:62:41-62:51 expr 'via_static' -> via_static<DCs>@60:34 found=via_static@60:34 spec=KCsS@62:26 how=both adl-ns=:: adl-cls=DCs@220:8,Csi@136:27,RB@36:8,Root@34:8 adl-bring=::<-DCs@220:8,Csi@136:27,RB@36:8,Root@34:8 routes=ord(::->via_static@60:34),adl-ns(::->via_static@60:34)
+keys  key=alias:KCsS@62:26<DCs> made=tokenless:62:54  converting-ctor -> RB::RB@36:30 in=KCsS@62:26 spec=KCsS@62:26 how=member
 keys  key=alias:KCsS@62:26<DCs> root[0]=IC<int, via_static(DCs{{{}}})>
 keys  key=alias:KCsS@62:26<DCs> unaccounted-misses=1
 keys  key=alias:KCsS@62:26<DCsC> rows=1 unaccounted=1 cert=0
 keys  key=alias:KCsS@62:26<DCsC> place=written:template@223:18
+keys  key=alias:KCsS@62:26<DCsC> made=spec:62:41-62:51 expr 'via_static' -> via_static<DCsC>@60:34 found=via_static@60:34 spec=KCsS@62:26 how=both adl-ns=:: adl-cls=DCsC@221:8,Csc@145:27,RA@35:8,Root@34:8 adl-bring=::<-DCsC@221:8,Csc@145:27,RA@35:8,Root@34:8 routes=ord(::->via_static@60:34),adl-ns(::->via_static@60:34)
+keys  key=alias:KCsS@62:26<DCsC> made=tokenless:62:54  converting-ctor -> RA::RA@35:30 in=KCsS@62:26 spec=KCsS@62:26 how=member
 keys  key=alias:KCsS@62:26<DCsC> root[0]=IC<int, via_static(DCsC{{{}}})>
 keys  key=alias:KCsS@62:26<DCsC> unaccounted-misses=1
 keys  key=alias:KDc@65:26<Dcc<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KDc@65:26<Dcc<long>> place=written:template@157:17
+keys  key=alias:KDc@65:26<Dcc<long>> made=spec:65:41-65:46 expr 'is_pa' -> is_pa<Dcc<long>>@64:35 found=is_pa@64:35 spec=KDc@65:26 how=both adl-ns=:: adl-cls=Dcc@156:27,PA@38:8,PRoot@37:8 adl-bring=::<-Dcc@156:27,PA@38:8,PRoot@37:8 routes=ord(::->is_pa@64:35),adl-ns(::->is_pa@64:35)
 keys  key=alias:KDc@65:26<Dcc<long>> root[0]=IC<bool, is_pa(Dcc<long>{})>
 keys  key=alias:KDc@65:26<Dcc<long>> unaccounted-misses=1
 keys  key=alias:KDc@65:26<Dci<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KDc@65:26<Dci<long>> place=written:template@152:17
+keys  key=alias:KDc@65:26<Dci<long>> made=spec:65:41-65:46 expr 'is_pa' -> is_pa<Dci<long>>@64:35 found=is_pa@64:35 spec=KDc@65:26 how=both adl-ns=:: adl-cls=Dci@150:27,PB@39:8,PRoot@37:8 adl-bring=::<-Dci@150:27,PB@39:8,PRoot@37:8 routes=ord(::->is_pa@64:35),adl-ns(::->is_pa@64:35)
 keys  key=alias:KDc@65:26<Dci<long>> root[0]=IC<bool, is_pa(Dci<long>{})>
 keys  key=alias:KDc@65:26<Dci<long>> unaccounted-misses=1
 keys  key=alias:KDc@65:26<Dck<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KDc@65:26<Dck<long>> place=written:template@149:17
+keys  key=alias:KDc@65:26<Dck<long>> made=spec:65:41-65:46 expr 'is_pa' -> is_pa<Dck<long>>@64:35 found=is_pa@64:35 spec=KDc@65:26 how=both adl-ns=:: adl-cls=Dck@148:27,PB@39:8,PRoot@37:8 adl-bring=::<-Dck@148:27,PB@39:8,PRoot@37:8 routes=ord(::->is_pa@64:35),adl-ns(::->is_pa@64:35)
 keys  key=alias:KDc@65:26<Dck<long>> root[0]=IC<bool, is_pa(Dck<long>{})>
 keys  key=alias:KDc@65:26<Dck<long>> unaccounted-misses=1
 keys  key=alias:KDc@65:26<Dcw<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KDc@65:26<Dcw<long>> place=written:template@155:17
+keys  key=alias:KDc@65:26<Dcw<long>> made=spec:65:41-65:46 expr 'is_pa' -> is_pa<Dcw<long>>@64:35 found=is_pa@64:35 spec=KDc@65:26 how=both adl-ns=:: adl-cls=Dcw@153:27,PB@39:8,PRoot@37:8 adl-bring=::<-Dcw@153:27,PB@39:8,PRoot@37:8 routes=ord(::->is_pa@64:35),adl-ns(::->is_pa@64:35)
 keys  key=alias:KDc@65:26<Dcw<long>> root[0]=IC<bool, is_pa(Dcw<long>{})>
 keys  key=alias:KDc@65:26<Dcw<long>> unaccounted-misses=1
 keys  key=alias:KEm@70:26<DEm> rows=0 unaccounted=1 cert=0
@@ -1005,22 +1034,27 @@ keys  key=alias:KEm@70:26<Emw<long>> root[0]=IC<bool, __is_empty(Emw<long>)>
 keys  key=alias:KEm@70:26<Emw<long>> unaccounted-misses=1
 keys  key=alias:KNxCopy@54:26<HNx> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxCopy@54:26<HNx> place=written:template@212:17
+keys  key=alias:KNxCopy@54:26<HNx> made=spec:54:56-54:63 expr 'declval' -> declval<const HNx &>@23:24 found=declval@23:24 spec=KNxCopy@54:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxCopy@54:26<HNx> root[0]=IC<bool, noexcept(HNx(declval<const HNx &>()))>
 keys  key=alias:KNxCopy@54:26<HNx> unaccounted-misses=1
 keys  key=alias:KNxCopy@54:26<Nxc<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxCopy@54:26<Nxc<long>> place=written:template@120:17
+keys  key=alias:KNxCopy@54:26<Nxc<long>> made=spec:54:56-54:63 expr 'declval' -> declval<const Nxc<long> &>@23:24 found=declval@23:24 spec=KNxCopy@54:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxCopy@54:26<Nxc<long>> root[0]=IC<bool, noexcept(Nxc<long>(declval<const Nxc<long> &>()))>
 keys  key=alias:KNxCopy@54:26<Nxc<long>> unaccounted-misses=1
 keys  key=alias:KNxCopy@54:26<Nxi<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxCopy@54:26<Nxi<long>> place=written:template@106:17
+keys  key=alias:KNxCopy@54:26<Nxi<long>> made=spec:54:56-54:63 expr 'declval' -> declval<const Nxi<long> &>@23:24 found=declval@23:24 spec=KNxCopy@54:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxCopy@54:26<Nxi<long>> root[0]=IC<bool, noexcept(Nxi<long>(declval<const Nxi<long> &>()))>
 keys  key=alias:KNxCopy@54:26<Nxi<long>> unaccounted-misses=1
 keys  key=alias:KNxCopy@54:26<Nxk<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxCopy@54:26<Nxk<long>> place=written:template@100:17
+keys  key=alias:KNxCopy@54:26<Nxk<long>> made=spec:54:56-54:63 expr 'declval' -> declval<const Nxk<long> &>@23:24 found=declval@23:24 spec=KNxCopy@54:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxCopy@54:26<Nxk<long>> root[0]=IC<bool, noexcept(Nxk<long>(declval<const Nxk<long> &>()))>
 keys  key=alias:KNxCopy@54:26<Nxk<long>> unaccounted-misses=1
 keys  key=alias:KNxCopy@54:26<Nxw<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxCopy@54:26<Nxw<long>> place=written:template@115:17
+keys  key=alias:KNxCopy@54:26<Nxw<long>> made=spec:54:56-54:63 expr 'declval' -> declval<const Nxw<long> &>@23:24 found=declval@23:24 spec=KNxCopy@54:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxCopy@54:26<Nxw<long>> root[0]=IC<bool, noexcept(Nxw<long>(declval<const Nxw<long> &>()))>
 keys  key=alias:KNxCopy@54:26<Nxw<long>> unaccounted-misses=1
 keys  key=alias:KNxDef@53:26<HNx> rows=0 unaccounted=1 cert=0
@@ -1049,42 +1083,52 @@ keys  key=alias:KNxDef@53:26<Nxw<long>> root[0]=IC<bool, noexcept(Nxw<long>())>
 keys  key=alias:KNxDef@53:26<Nxw<long>> unaccounted-misses=1
 keys  key=alias:KNxDtor@56:26<HNx> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxDtor@56:26<HNx> place=written:template@214:17
+keys  key=alias:KNxDtor@56:26<HNx> made=spec:56:54-56:61 expr 'declval' -> declval<HNx &>@23:24 found=declval@23:24 spec=KNxDtor@56:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxDtor@56:26<HNx> root[0]=IC<bool, noexcept(declval<HNx &>().~HNx())>
 keys  key=alias:KNxDtor@56:26<HNx> unaccounted-misses=1
 keys  key=alias:KNxDtor@56:26<Nxc<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxDtor@56:26<Nxc<long>> place=written:template@122:17
+keys  key=alias:KNxDtor@56:26<Nxc<long>> made=spec:56:54-56:61 expr 'declval' -> declval<Nxc<long> &>@23:24 found=declval@23:24 spec=KNxDtor@56:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxDtor@56:26<Nxc<long>> root[0]=IC<bool, noexcept(declval<Nxc<long> &>().~Nxc())>
 keys  key=alias:KNxDtor@56:26<Nxc<long>> unaccounted-misses=1
 keys  key=alias:KNxDtor@56:26<Nxi<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxDtor@56:26<Nxi<long>> place=written:template@108:17
+keys  key=alias:KNxDtor@56:26<Nxi<long>> made=spec:56:54-56:61 expr 'declval' -> declval<Nxi<long> &>@23:24 found=declval@23:24 spec=KNxDtor@56:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxDtor@56:26<Nxi<long>> root[0]=IC<bool, noexcept(declval<Nxi<long> &>().~Nxi())>
 keys  key=alias:KNxDtor@56:26<Nxi<long>> unaccounted-misses=1
 keys  key=alias:KNxDtor@56:26<Nxk<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxDtor@56:26<Nxk<long>> place=written:template@102:17
+keys  key=alias:KNxDtor@56:26<Nxk<long>> made=spec:56:54-56:61 expr 'declval' -> declval<Nxk<long> &>@23:24 found=declval@23:24 spec=KNxDtor@56:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxDtor@56:26<Nxk<long>> root[0]=IC<bool, noexcept(declval<Nxk<long> &>().~Nxk())>
 keys  key=alias:KNxDtor@56:26<Nxk<long>> unaccounted-misses=1
 keys  key=alias:KNxDtor@56:26<Nxw<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxDtor@56:26<Nxw<long>> place=written:template@117:17
+keys  key=alias:KNxDtor@56:26<Nxw<long>> made=spec:56:54-56:61 expr 'declval' -> declval<Nxw<long> &>@23:24 found=declval@23:24 spec=KNxDtor@56:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxDtor@56:26<Nxw<long>> root[0]=IC<bool, noexcept(declval<Nxw<long> &>().~Nxw())>
 keys  key=alias:KNxDtor@56:26<Nxw<long>> unaccounted-misses=1
 keys  key=alias:KNxMove@55:26<HNx> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxMove@55:26<HNx> place=written:template@213:17
+keys  key=alias:KNxMove@55:26<HNx> made=spec:55:56-55:63 expr 'declval' -> declval<HNx &&>@23:24 found=declval@23:24 spec=KNxMove@55:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxMove@55:26<HNx> root[0]=IC<bool, noexcept(HNx(declval<HNx &&>()))>
 keys  key=alias:KNxMove@55:26<HNx> unaccounted-misses=1
 keys  key=alias:KNxMove@55:26<Nxc<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxMove@55:26<Nxc<long>> place=written:template@121:17
+keys  key=alias:KNxMove@55:26<Nxc<long>> made=spec:55:56-55:63 expr 'declval' -> declval<Nxc<long> &&>@23:24 found=declval@23:24 spec=KNxMove@55:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxMove@55:26<Nxc<long>> root[0]=IC<bool, noexcept(Nxc<long>(declval<Nxc<long> &&>()))>
 keys  key=alias:KNxMove@55:26<Nxc<long>> unaccounted-misses=1
 keys  key=alias:KNxMove@55:26<Nxi<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxMove@55:26<Nxi<long>> place=written:template@107:17
+keys  key=alias:KNxMove@55:26<Nxi<long>> made=spec:55:56-55:63 expr 'declval' -> declval<Nxi<long> &&>@23:24 found=declval@23:24 spec=KNxMove@55:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxMove@55:26<Nxi<long>> root[0]=IC<bool, noexcept(Nxi<long>(declval<Nxi<long> &&>()))>
 keys  key=alias:KNxMove@55:26<Nxi<long>> unaccounted-misses=1
 keys  key=alias:KNxMove@55:26<Nxk<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxMove@55:26<Nxk<long>> place=written:template@101:17
+keys  key=alias:KNxMove@55:26<Nxk<long>> made=spec:55:56-55:63 expr 'declval' -> declval<Nxk<long> &&>@23:24 found=declval@23:24 spec=KNxMove@55:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxMove@55:26<Nxk<long>> root[0]=IC<bool, noexcept(Nxk<long>(declval<Nxk<long> &&>()))>
 keys  key=alias:KNxMove@55:26<Nxk<long>> unaccounted-misses=1
 keys  key=alias:KNxMove@55:26<Nxw<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KNxMove@55:26<Nxw<long>> place=written:template@116:17
+keys  key=alias:KNxMove@55:26<Nxw<long>> made=spec:55:56-55:63 expr 'declval' -> declval<Nxw<long> &&>@23:24 found=declval@23:24 spec=KNxMove@55:26 adl-ns= routes=ord(::->declval@23:24)
 keys  key=alias:KNxMove@55:26<Nxw<long>> root[0]=IC<bool, noexcept(Nxw<long>(declval<Nxw<long> &&>()))>
 keys  key=alias:KNxMove@55:26<Nxw<long>> unaccounted-misses=1
 keys  key=alias:KSl@71:26<Slc<long>> rows=0 unaccounted=0 cert=1
@@ -1104,42 +1148,52 @@ keys  key=alias:KSl@71:26<Slw<long>> root[0]=IC<bool, __is_standard_layout(Slw<l
 keys  key=alias:KSl@71:26<Slw<long>> unaccounted-misses=1
 keys  key=alias:KSz@48:26<HSz> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSz@48:26<HSz> place=written:template@206:17
+keys  key=alias:KSz@48:26<HSz> made=tokenless:48:40  builtin-conversion -> (builtin) in=KSz@48:26 spec=KSz@48:26 how=builtin
 keys  key=alias:KSz@48:26<HSz> root[0]=IC<int, sizeof(HSz)>
 keys  key=alias:KSz@48:26<HSz> unaccounted-misses=1
 keys  key=alias:KSz@48:26<HSzC> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSz@48:26<HSzC> place=written:template@208:18
+keys  key=alias:KSz@48:26<HSzC> made=tokenless:48:40  builtin-conversion -> (builtin) in=KSz@48:26 spec=KSz@48:26 how=builtin
 keys  key=alias:KSz@48:26<HSzC> root[0]=IC<int, sizeof(HSzC)>
 keys  key=alias:KSz@48:26<HSzC> unaccounted-misses=1
 keys  key=alias:KSz@48:26<Szc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSz@48:26<Szc<long>> place=written:template@86:17
+keys  key=alias:KSz@48:26<Szc<long>> made=tokenless:48:40  builtin-conversion -> (builtin) in=KSz@48:26 spec=KSz@48:26 how=builtin
 keys  key=alias:KSz@48:26<Szc<long>> root[0]=IC<int, sizeof(Szc<long>)>
 keys  key=alias:KSz@48:26<Szc<long>> unaccounted-misses=1
 keys  key=alias:KSz@48:26<Szi<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSz@48:26<Szi<long>> place=written:template@78:17
+keys  key=alias:KSz@48:26<Szi<long>> made=tokenless:48:40  builtin-conversion -> (builtin) in=KSz@48:26 spec=KSz@48:26 how=builtin
 keys  key=alias:KSz@48:26<Szi<long>> root[0]=IC<int, sizeof(Szi<long>)>
 keys  key=alias:KSz@48:26<Szi<long>> unaccounted-misses=1
 keys  key=alias:KSz@48:26<Szk<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSz@48:26<Szk<long>> place=written:template@74:17
+keys  key=alias:KSz@48:26<Szk<long>> made=tokenless:48:40  builtin-conversion -> (builtin) in=KSz@48:26 spec=KSz@48:26 how=builtin
 keys  key=alias:KSz@48:26<Szk<long>> root[0]=IC<int, sizeof(Szk<long>)>
 keys  key=alias:KSz@48:26<Szk<long>> unaccounted-misses=1
 keys  key=alias:KSz@48:26<Szw<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSz@48:26<Szw<long>> place=written:template@83:17
+keys  key=alias:KSz@48:26<Szw<long>> made=tokenless:48:40  builtin-conversion -> (builtin) in=KSz@48:26 spec=KSz@48:26 how=builtin
 keys  key=alias:KSz@48:26<Szw<long>> root[0]=IC<int, sizeof(Szw<long>)>
 keys  key=alias:KSz@48:26<Szw<long>> unaccounted-misses=1
 keys  key=alias:KSzH@50:26<Szc<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSzH@50:26<Szc<long>> place=written:template@87:17
+keys  key=alias:KSzH@50:26<Szc<long>> made=tokenless:50:41  builtin-conversion -> (builtin) in=KSzH@50:26 spec=KSzH@50:26 how=builtin
 keys  key=alias:KSzH@50:26<Szc<long>> root[0]=IC<int, sizeof(Hold<Szc<long>>)>
 keys  key=alias:KSzH@50:26<Szc<long>> unaccounted-misses=1
 keys  key=alias:KSzH@50:26<Szi<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSzH@50:26<Szi<long>> place=written:template@79:17
+keys  key=alias:KSzH@50:26<Szi<long>> made=tokenless:50:41  builtin-conversion -> (builtin) in=KSzH@50:26 spec=KSzH@50:26 how=builtin
 keys  key=alias:KSzH@50:26<Szi<long>> root[0]=IC<int, sizeof(Hold<Szi<long>>)>
 keys  key=alias:KSzH@50:26<Szi<long>> unaccounted-misses=1
 keys  key=alias:KSzH@50:26<Szk<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSzH@50:26<Szk<long>> place=written:template@75:17
+keys  key=alias:KSzH@50:26<Szk<long>> made=tokenless:50:41  builtin-conversion -> (builtin) in=KSzH@50:26 spec=KSzH@50:26 how=builtin
 keys  key=alias:KSzH@50:26<Szk<long>> root[0]=IC<int, sizeof(Hold<Szk<long>>)>
 keys  key=alias:KSzH@50:26<Szk<long>> unaccounted-misses=1
 keys  key=alias:KSzH@50:26<Szw<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KSzH@50:26<Szw<long>> place=written:template@84:17
+keys  key=alias:KSzH@50:26<Szw<long>> made=tokenless:50:41  builtin-conversion -> (builtin) in=KSzH@50:26 spec=KSzH@50:26 how=builtin
 keys  key=alias:KSzH@50:26<Szw<long>> root[0]=IC<int, sizeof(Hold<Szw<long>>)>
 keys  key=alias:KSzH@50:26<Szw<long>> unaccounted-misses=1
 keys  key=alias:KTrC@68:26<Trc<long>> rows=0 unaccounted=0 cert=1
@@ -1174,22 +1228,27 @@ keys  key=alias:KTrCp@69:26<Trw<long>> root[0]=IC<bool, __is_trivially_copyable(
 keys  key=alias:KTrCp@69:26<Trw<long>> unaccounted-misses=1
 keys  key=alias:KVc@67:26<DVc> rows=1 unaccounted=1 cert=0
 keys  key=alias:KVc@67:26<DVc> place=written:template@225:17
+keys  key=alias:KVc@67:26<DVc> made=spec:67:40-67:45 expr 'vcall' -> vcall<DVc>@66:34 found=vcall@66:34 spec=KVc@67:26 how=both adl-ns=:: adl-cls=DVc@224:8,Vci@160:27,PB@39:8,PRoot@37:8 adl-bring=::<-DVc@224:8,Vci@160:27,PB@39:8,PRoot@37:8 routes=ord(::->vcall@66:34),adl-ns(::->vcall@66:34)
 keys  key=alias:KVc@67:26<DVc> root[0]=IC<int, vcall(DVc{})>
 keys  key=alias:KVc@67:26<DVc> unaccounted-misses=1
 keys  key=alias:KVc@67:26<Vcc<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KVc@67:26<Vcc<long>> place=written:template@167:17
+keys  key=alias:KVc@67:26<Vcc<long>> made=spec:67:40-67:45 expr 'vcall' -> vcall<Vcc<long>>@66:34 found=vcall@66:34 spec=KVc@67:26 how=both adl-ns=:: adl-cls=Vcc@166:27,PA@38:8,PRoot@37:8 adl-bring=::<-Vcc@166:27,PA@38:8,PRoot@37:8 routes=ord(::->vcall@66:34),adl-ns(::->vcall@66:34)
 keys  key=alias:KVc@67:26<Vcc<long>> root[0]=IC<int, vcall(Vcc<long>{})>
 keys  key=alias:KVc@67:26<Vcc<long>> unaccounted-misses=1
 keys  key=alias:KVc@67:26<Vci<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KVc@67:26<Vci<long>> place=written:template@162:17
+keys  key=alias:KVc@67:26<Vci<long>> made=spec:67:40-67:45 expr 'vcall' -> vcall<Vci<long>>@66:34 found=vcall@66:34 spec=KVc@67:26 how=both adl-ns=:: adl-cls=Vci@160:27,PB@39:8,PRoot@37:8 adl-bring=::<-Vci@160:27,PB@39:8,PRoot@37:8 routes=ord(::->vcall@66:34),adl-ns(::->vcall@66:34)
 keys  key=alias:KVc@67:26<Vci<long>> root[0]=IC<int, vcall(Vci<long>{})>
 keys  key=alias:KVc@67:26<Vci<long>> unaccounted-misses=1
 keys  key=alias:KVc@67:26<Vck<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KVc@67:26<Vck<long>> place=written:template@159:17
+keys  key=alias:KVc@67:26<Vck<long>> made=spec:67:40-67:45 expr 'vcall' -> vcall<Vck<long>>@66:34 found=vcall@66:34 spec=KVc@67:26 how=both adl-ns=:: adl-cls=Vck@158:27,PB@39:8,PRoot@37:8 adl-bring=::<-Vck@158:27,PB@39:8,PRoot@37:8 routes=ord(::->vcall@66:34),adl-ns(::->vcall@66:34)
 keys  key=alias:KVc@67:26<Vck<long>> root[0]=IC<int, vcall(Vck<long>{})>
 keys  key=alias:KVc@67:26<Vck<long>> unaccounted-misses=1
 keys  key=alias:KVc@67:26<Vcw<long>> rows=1 unaccounted=1 cert=0
 keys  key=alias:KVc@67:26<Vcw<long>> place=written:template@165:17
+keys  key=alias:KVc@67:26<Vcw<long>> made=spec:67:40-67:45 expr 'vcall' -> vcall<Vcw<long>>@66:34 found=vcall@66:34 spec=KVc@67:26 how=both adl-ns=:: adl-cls=Vcw@163:27,PB@39:8,PRoot@37:8 adl-bring=::<-Vcw@163:27,PB@39:8,PRoot@37:8 routes=ord(::->vcall@66:34),adl-ns(::->vcall@66:34)
 keys  key=alias:KVc@67:26<Vcw<long>> root[0]=IC<int, vcall(Vcw<long>{})>
 keys  key=alias:KVc@67:26<Vcw<long>> unaccounted-misses=1
 keys  key=base-clause:Agc@131:27<long> rows=1 unaccounted=0 cert=1

@@ -61,6 +61,7 @@ keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> root
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> delegation=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X>
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> place=subst:sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>>
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> made=spec:non-template-constraint-indirect.h:17:34-non-template-constraint-indirect.h:17:39 expr 'value' -> N::X::value@non-template-constraint-indirect.h:2:34 spec=Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[0]=N::X::value
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[1]=ok
 keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> unaccounted-silent=non-template-constraint-indirect.h:17:43 expr 'ok'

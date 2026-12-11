@@ -68,6 +68,7 @@
 keys  key=alias:PrivTypeOf@31:25<X> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:PrivTypeOf@31:25<X> fail=sema_access_member at=31:50
 keys  key=alias:PrivTypeOf@31:25<X> place=subst:partial:HasPrivAlias@35:8<X, void>
+keys  key=alias:PrivTypeOf@31:25<X> made=spec:31:50-31:54 type 'type' -> X::type@11:9 spec=PrivTypeOf@31:25
 keys  key=partial:CanCallSecret@40:8<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:CanCallSecret@40:8<X, void> fail=sema_access_member at=40:44
 keys  key=partial:CanCallSecret@40:8<X, void> place=written:nns@67:16

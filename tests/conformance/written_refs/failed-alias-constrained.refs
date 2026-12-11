@@ -38,6 +38,7 @@
 keys  key=alias:Tagged@14:64<HasTag> rows=1 unaccounted=0 cert=1
 keys  key=alias:Tagged@14:64<HasTag> place=subst:alias:WrapTagged@16:25<HasTag>
 keys  key=alias:Tagged@14:64<HasTag> place=subst:sat:HasTagged@32:27<HasTag>
+keys  key=alias:Tagged@14:64<HasTag> made=spec:14:85-14:88 type 'tag' -> HasTag::tag@11:9 spec=Tagged@14:64
 keys  key=alias:Tagged@14:64<HasTag> root[0]=typename HasTag::tag
 keys  key=alias:WrapTagged@16:25<Empty> rows=0 unaccounted=0 failed cert=1
 keys  key=alias:WrapTagged@16:25<Empty> fail=sema_template_constraints_not_satisfied
@@ -88,4 +89,5 @@ keys  key=sat:Tagged@14:64<Empty> root[0]=requires { }
 keys  key=sat:Tagged@14:64<HasTag> rows=1 unaccounted=0 cert=1
 keys  key=sat:Tagged@14:64<HasTag> place=subst:alias:WrapTagged@16:25<HasTag>
 keys  key=sat:Tagged@14:64<HasTag> place=subst:sat:HasTagged@32:27<HasTag>
+keys  key=sat:Tagged@14:64<HasTag> made=spec:14:51-14:54 type 'tag' -> HasTag::tag@11:9 spec=Tagged@14:64
 keys  key=sat:Tagged@14:64<HasTag> root[0]=requires { }

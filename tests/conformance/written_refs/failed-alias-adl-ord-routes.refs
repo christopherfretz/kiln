@@ -36,9 +36,11 @@
 keys  key=alias:P@16:25<legacy::W> rows=2 unaccounted=0 failed cert=1
 keys  key=alias:P@16:25<legacy::W> fail=sema_ovl_no_viable_function_in_call at=16:38
 keys  key=alias:P@16:25<legacy::W> place=subst:partial:HasP@21:26<legacy::W, void>
+keys  key=alias:P@16:25<legacy::W> made=spec:16:43-16:46 expr 'arg' -> arg<legacy::W>@14:22 found=arg@14:22 spec=P@16:25 adl-ns= routes=ord(::->arg@14:22)
 keys  key=alias:R@15:25<legacy::S> rows=2 unaccounted=0 failed cert=1
 keys  key=alias:R@15:25<legacy::S> fail=sema_ovl_no_viable_function_in_call at=15:38
 keys  key=alias:R@15:25<legacy::S> place=subst:partial:HasR@19:26<legacy::S, void>
+keys  key=alias:R@15:25<legacy::S> made=spec:15:46-15:49 expr 'arg' -> arg<legacy::S>@14:22 found=arg@14:22 spec=R@15:25 adl-ns= routes=ord(::->arg@14:22)
 keys  key=partial:HasP@21:26<legacy::W, void> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:HasP@21:26<legacy::W, void> fail=child child=alias:P@16:25<legacy::W>
 keys  key=partial:HasP@21:26<legacy::W, void> delegation=alias:P@16:25<legacy::W>

@@ -133,27 +133,48 @@
 83:32-83:33  expr  'n' -> Redec<n1::D, '\x00'>::n@81:31 q=83:15 in=static_assert@83:1
 keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 place=written:nns@75:25
+keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 made=spec:70:33-70:34 expr 'f' -> n1::f@17:6 spec=Box<int>::Mem@71:12 how=adl adl-ns=n1@12:11,:: adl-cls=n1::D@16:8,Base0@9:8 adl-bring=n1@12:11<-n1::D@16:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
+keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 made=spec:70:35-70:37 expr 'mk' -> mk<n1::D>@10:22 found=mk@10:22 spec=Box<int>::Mem@71:12 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 made=tokenless:70:35  builtin-conversion -> (builtin) in=Box<int>::Mem@71:12 spec=Box<int>::Mem@71:12 how=builtin
 keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 root[0]=decltype(f(mk<D>()))
 keys  key=nttp-type:NT@35:8<n1::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT@35:8<n1::A>#1 place=written:nns@46:15
 keys  key=nttp-type:NT@35:8<n1::A>#1 place=written:template@39:1
+keys  key=nttp-type:NT@35:8<n1::A>#1 made=spec:34:29-34:30 expr 'f' -> n1::f@17:6 spec=NT@35:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@14:8,Base0@9:8 adl-bring=n1@12:11<-n1::A@14:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
+keys  key=nttp-type:NT@35:8<n1::A>#1 made=spec:34:31-34:33 expr 'mk' -> mk<n1::A>@10:22 found=mk@10:22 spec=NT@35:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:NT@35:8<n1::A>#1 made=tokenless:34:31  builtin-conversion -> (builtin) in=NT@35:8 spec=NT@35:8 how=builtin
 keys  key=nttp-type:NT@35:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
 keys  key=nttp-type:NT@35:8<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT@35:8<n1::D>#1 place=written:nns@48:15
 keys  key=nttp-type:NT@35:8<n1::D>#1 place=written:template@40:1
+keys  key=nttp-type:NT@35:8<n1::D>#1 made=spec:34:29-34:30 expr 'f' -> n1::f@17:6 spec=NT@35:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::D@16:8,Base0@9:8 adl-bring=n1@12:11<-n1::D@16:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
+keys  key=nttp-type:NT@35:8<n1::D>#1 made=spec:34:31-34:33 expr 'mk' -> mk<n1::D>@10:22 found=mk@10:22 spec=NT@35:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:NT@35:8<n1::D>#1 made=tokenless:34:31  builtin-conversion -> (builtin) in=NT@35:8 spec=NT@35:8 how=builtin
 keys  key=nttp-type:NT@35:8<n1::D>#1 root[0]=decltype(f(mk<D>()))
 keys  key=nttp-type:NT@35:8<n2::C>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT@35:8<n2::C>#1 place=written:nns@49:15
 keys  key=nttp-type:NT@35:8<n2::C>#1 place=written:template@41:1
+keys  key=nttp-type:NT@35:8<n2::C>#1 made=spec:34:29-34:30 expr 'f' -> n2::f@25:11 spec=NT@35:8 how=adl adl-ns=n2@20:11,:: adl-cls=n2::C@24:8,Base0@9:8 adl-bring=n2@20:11<-n2::C@24:8;::<-Base0@9:8 routes=adl-ns(n2@20:11->n2::f@25:11)
+keys  key=nttp-type:NT@35:8<n2::C>#1 made=spec:34:31-34:33 expr 'mk' -> mk<n2::C>@10:22 found=mk@10:22 spec=NT@35:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:NT@35:8<n2::C>#1 made=tokenless:34:31  builtin-conversion -> (builtin) in=NT@35:8 spec=NT@35:8 how=builtin
 keys  key=nttp-type:NT@35:8<n2::C>#1 root[0]=decltype(f(mk<C>()))
 keys  key=nttp-type:NT_t@57:7<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT_t@57:7<n1::D>#1 place=written:template@58:22
+keys  key=nttp-type:NT_t@57:7<n1::D>#1 made=spec:56:29-56:30 expr 'f' -> n1::f@17:6 spec=NT_t@57:7 how=adl adl-ns=n1@12:11,:: adl-cls=n1::D@16:8,Base0@9:8 adl-bring=n1@12:11<-n1::D@16:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
+keys  key=nttp-type:NT_t@57:7<n1::D>#1 made=spec:56:31-56:33 expr 'mk' -> mk<n1::D>@10:22 found=mk@10:22 spec=NT_t@57:7 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:NT_t@57:7<n1::D>#1 made=tokenless:56:31  builtin-conversion -> (builtin) in=NT_t@57:7 spec=NT_t@57:7 how=builtin
 keys  key=nttp-type:NT_t@57:7<n1::D>#1 root[0]=decltype(f(mk<D>()))
 keys  key=nttp-type:NT_t@57:7<n2::C>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT_t@57:7<n2::C>#1 place=written:template@59:22
+keys  key=nttp-type:NT_t@57:7<n2::C>#1 made=spec:56:29-56:30 expr 'f' -> n2::f@25:11 spec=NT_t@57:7 how=adl adl-ns=n2@20:11,:: adl-cls=n2::C@24:8,Base0@9:8 adl-bring=n2@20:11<-n2::C@24:8;::<-Base0@9:8 routes=adl-ns(n2@20:11->n2::f@25:11)
+keys  key=nttp-type:NT_t@57:7<n2::C>#1 made=spec:56:31-56:33 expr 'mk' -> mk<n2::C>@10:22 found=mk@10:22 spec=NT_t@57:7 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:NT_t@57:7<n2::C>#1 made=tokenless:56:31  builtin-conversion -> (builtin) in=NT_t@57:7 spec=NT_t@57:7 how=builtin
 keys  key=nttp-type:NT_t@57:7<n2::C>#1 root[0]=decltype(f(mk<C>()))
 keys  key=nttp-type:Redec@80:8<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:Redec@80:8<n1::D>#1 place=written:nns@83:15
+keys  key=nttp-type:Redec@80:8<n1::D>#1 made=spec:79:29-79:30 expr 'f' -> n1::f@17:6 spec=Redec@78:8 how=adl adl-ns=n1@12:11,:: adl-cls=n1::D@16:8,Base0@9:8 adl-bring=n1@12:11<-n1::D@16:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
+keys  key=nttp-type:Redec@80:8<n1::D>#1 made=spec:79:31-79:33 expr 'mk' -> mk<n1::D>@10:22 found=mk@10:22 spec=Redec@78:8 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:Redec@80:8<n1::D>#1 made=tokenless:79:31  builtin-conversion -> (builtin) in=Redec@78:8 spec=Redec@78:8 how=builtin
 keys  key=nttp-type:Redec@80:8<n1::D>#1 root[0]=decltype(f(mk<D>()))
 keys  key=nttp-type:nt_fn@62:20<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:nt_fn@62:20<n1::D>#1 place=written:expr@65:15
@@ -163,9 +184,15 @@ keys  key=nttp-type:nt_fn@62:20<n2::C>#1 place=written:expr@66:15
 keys  key=nttp-type:nt_fn@62:20<n2::C>#1 root[0]=decltype(f(mk<C>()))
 keys  key=nttp-type:nt_v@52:20<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:nt_v@52:20<n1::D>#1 place=written:expr@53:15
+keys  key=nttp-type:nt_v@52:20<n1::D>#1 made=spec:51:29-51:30 expr 'f' -> n1::f@17:6 spec=nt_v@52:20 how=adl adl-ns=n1@12:11,:: adl-cls=n1::D@16:8,Base0@9:8 adl-bring=n1@12:11<-n1::D@16:8;::<-Base0@9:8 routes=adl-ns(n1@12:11->n1::f@17:6)
+keys  key=nttp-type:nt_v@52:20<n1::D>#1 made=spec:51:31-51:33 expr 'mk' -> mk<n1::D>@10:22 found=mk@10:22 spec=nt_v@52:20 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:nt_v@52:20<n1::D>#1 made=tokenless:51:31  builtin-conversion -> (builtin) in=nt_v@52:20 spec=nt_v@52:20 how=builtin
 keys  key=nttp-type:nt_v@52:20<n1::D>#1 root[0]=decltype(f(mk<D>()))
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 place=written:expr@54:15
+keys  key=nttp-type:nt_v@52:20<n2::C>#1 made=spec:51:29-51:30 expr 'f' -> n2::f@25:11 spec=nt_v@52:20 how=adl adl-ns=n2@20:11,:: adl-cls=n2::C@24:8,Base0@9:8 adl-bring=n2@20:11<-n2::C@24:8;::<-Base0@9:8 routes=adl-ns(n2@20:11->n2::f@25:11)
+keys  key=nttp-type:nt_v@52:20<n2::C>#1 made=spec:51:31-51:33 expr 'mk' -> mk<n2::C>@10:22 found=mk@10:22 spec=nt_v@52:20 adl-ns= routes=ord(::->mk@10:22)
+keys  key=nttp-type:nt_v@52:20<n2::C>#1 made=tokenless:51:31  builtin-conversion -> (builtin) in=nt_v@52:20 spec=nt_v@52:20 how=builtin
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 root[0]=decltype(f(mk<C>()))
 token-less  34:31  builtin-conversion -> (builtin) in=NT@35:8 spec=NT@35:8 how=builtin
 token-less  36:35  builtin-conversion -> (builtin) in=NT::n@36:31 how=builtin

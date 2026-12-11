@@ -676,7 +676,8 @@ impl Sema<'_, '_> {
         if !shadow && let Some(&u) = self.inst.alias_cache.get(&key) {
             let withheld_complete =
                 self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
-                    self.replay_alias_written_memo_with_args(&facts, tmpl, Some(conv.canonical))
+                    let maker = deleg.and_then(|d| self.ast.written_refs.subst_delegation_key(d));
+                    self.replay_alias_written_memo_for(&facts, tmpl, Some(conv.canonical), maker)
                 });
             if (has_alias_key || need_alias_key && !withheld_complete)
                 && let (Some(parent), Some(d)) = (parent, deleg)
@@ -3507,6 +3508,9 @@ impl Substituter<'_, '_, '_> {
             sub.retype_params_from_pattern(&pp);
         }
         sub.sema.act_on_start_function_def(f);
+        // What the instantiated body of a `constexpr` function reads
+        // (spec/ast.md §18.14.11).
+        sub.sema.act_on_start_body_extent(f);
         let mut inits_failed = false;
         if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
             // The pattern's ctor-initializer, substituted and checked
@@ -3538,8 +3542,9 @@ impl Substituter<'_, '_, '_> {
             None
         };
         let b = sub.body(body);
+        sub.sema.act_on_finish_body_extent(f);
         if let Some(ks) = constexpr_body_key_scope {
-            sub.sema.close_constexpr_body_scope(ks, body, b);
+            sub.sema.close_constexpr_body_scope(ks, pdef, body, b);
             sub.sema.key_scope_close_as(
                 ks,
                 true,

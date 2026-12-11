@@ -120,22 +120,30 @@
 66:1-66:8  template  'Handler' -> Handler@64:27 in=handler@66:28
 keys  key=alias:A@26:25<n::S> rows=2 unaccounted=0 cert=1
 keys  key=alias:A@26:25<n::S> place=subst:partial:Alias@28:26<n::S, void>
+keys  key=alias:A@26:25<n::S> made=spec:26:52-26:53 type 'X' -> n::S::X@12:10 spec=A@26:25
+keys  key=alias:A@26:25<n::S> made=spec:26:56-26:60 type 'type' -> F<n::S::X>::type@25:34 spec=A@26:25
 keys  key=alias:A@26:25<n::S> root[0]=typename F<n::S::X>::type
 keys  key=alias:AddConst@55:25<n::S> rows=1 unaccounted=0 cert=1
 keys  key=alias:AddConst@55:25<n::S> place=subst:partial:ThroughPointer@57:26<n::S *, void>
+keys  key=alias:AddConst@55:25<n::S> made=spec:55:48-55:49 type 'X' -> n::S::X@12:10 spec=AddConst@55:25
 keys  key=alias:AddConst@55:25<n::S> root[0]=const typename n::S::X
 keys  key=alias:Disjunction@38:28<n::S> rows=1 unaccounted=0 cert=1
 keys  key=alias:Disjunction@38:28<n::S> delegation=default:Choose@37:8<n::S>#1
 keys  key=alias:Disjunction@38:28<n::S> place=subst:partial:CheckDisjunction@40:26<n::S, void>
+keys  key=alias:Disjunction@38:28<n::S> made=spec:38:65-38:69 type 'type' -> Choose<n::S>::type@37:23 spec=Disjunction@38:28
 keys  key=alias:Disjunction@38:28<n::S> root[0]=typename Choose<n::S>::type
 keys  key=alias:EnableIf@33:40<true, void> rows=1 unaccounted=0 cert=1
 keys  key=alias:EnableIf@33:40<true, void> place=subst:partial:FormatProvider@51:26<n::S, void>
+keys  key=alias:EnableIf@33:40<true, void> made=spec:33:74-33:78 type 'type' -> Enable<true>::type@32:50 spec=EnableIf@33:40
 keys  key=alias:EnableIf@33:40<true, void> root[0]=typename Enable<true, void>::type
 keys  key=alias:Member@44:25<n::S> rows=1 unaccounted=0 cert=1
 keys  key=alias:Member@44:25<n::S> place=subst:partial:Detector@46:52<n::S, void, Member>
+keys  key=alias:Member@44:25<n::S> made=spec:44:46-44:47 type 'X' -> n::S::X@12:10 spec=Member@44:25
 keys  key=alias:Member@44:25<n::S> root[0]=typename n::S::X
 keys  key=default:Choose@37:8<n::S>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:Choose@37:8<n::S>#1 place=subst:alias:Disjunction@38:28<n::S>
+keys  key=default:Choose@37:8<n::S>#1 made=spec:36:58-36:63 expr 'value' -> n::S::value@11:25 spec=Choose@37:8
+keys  key=default:Choose@37:8<n::S>#1 made=spec:36:67-36:71 type 'type' -> Enable<true>::type@32:50 spec=Choose@37:8
 keys  key=default:Choose@37:8<n::S>#1 root[0]=typename Enable<!bool(S::value)>::type
 keys  key=default:FD@20:60<n::S::X::Z>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:FD@20:60<n::S::X::Z>#1 place=subst:partial:TemplateDefault@22:26<n::S, void>
@@ -147,6 +155,7 @@ keys  key=default:FD@20:60<type-parameter-0-0::X::template Z>#1 root[0]=T::X::te
 keys  key=default:Ptr@61:49<n::S>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:Ptr@61:49<n::S>#1 place=subst:partial:Handler@65:26<int (&)(Ptr<n::S, n::S::X>)>
 keys  key=default:Ptr@61:49<n::S>#1 place=written:template@66:16
+keys  key=default:Ptr@61:49<n::S>#1 made=spec:61:39-61:40 type 'X' -> n::S::X@12:10 spec=Ptr@61:49
 keys  key=default:Ptr@61:49<n::S>#1 root[0]=typename n::S::X
 keys  key=partial:Alias@28:26<n::S, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:Alias@28:26<n::S, void> delegation=alias:A@26:25<n::S>

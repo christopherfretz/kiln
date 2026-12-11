@@ -179,12 +179,18 @@
 143:16-143:32  nns  'call_is_nothrow2' -> call_is_nothrow2@113:8 in=static_assert@143:1
 143:68-143:73  expr  'value' -> IC<bool, false>::value@12:22 q=143:16 in=static_assert@143:1
 keys  key=alias:decay_t@36:7<const Missing &> rows=2 unaccounted=0 cert=1
+keys  key=alias:decay_t@36:7<const Missing &> made=spec:36:60-36:64 type 'type' -> remove_ref<const Missing &>::type@21:9 spec=decay_t@36:7
+keys  key=alias:decay_t@36:7<const Missing &> made=spec:36:67-36:71 type 'type' -> remove_cv<const Missing>::type@33:9 spec=decay_t@36:7
 keys  key=alias:decay_t@36:7<const Missing &> place=unplaced reason=class-definition
 keys  key=alias:decay_t@36:7<const Missing &> root[0]=typename remove_cv<remove_ref<const Missing &>::type>::type
 keys  key=alias:decay_t@36:7<const char *const &> rows=2 unaccounted=0 cert=1
+keys  key=alias:decay_t@36:7<const char *const &> made=spec:36:60-36:64 type 'type' -> remove_ref<const char *const &>::type@21:9 spec=decay_t@36:7
+keys  key=alias:decay_t@36:7<const char *const &> made=spec:36:67-36:71 type 'type' -> remove_cv<const char *const>::type@33:9 spec=decay_t@36:7
 keys  key=alias:decay_t@36:7<const char *const &> place=unplaced reason=class-definition
 keys  key=alias:decay_t@36:7<const char *const &> root[0]=typename remove_cv<remove_ref<const char *const &>::type>::type
 keys  key=alias:decay_t@36:7<const int &> rows=2 unaccounted=0 cert=1
+keys  key=alias:decay_t@36:7<const int &> made=spec:36:60-36:64 type 'type' -> remove_ref<const int &>::type@21:9 spec=decay_t@36:7
+keys  key=alias:decay_t@36:7<const int &> made=spec:36:67-36:71 type 'type' -> remove_cv<const int>::type@33:9 spec=decay_t@36:7
 keys  key=alias:decay_t@36:7<const int &> place=unplaced reason=class-definition
 keys  key=alias:decay_t@36:7<const int &> root[0]=typename remove_cv<remove_ref<const int &>::type>::type
 keys  key=base-clause:call_is_nothrow2@113:8<const Hash<int> &, pack<const int &>...> rows=1 unaccounted=0 cert=1

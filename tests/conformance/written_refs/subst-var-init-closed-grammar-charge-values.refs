@@ -540,9 +540,11 @@
 385:41-385:46  expr  'value' -> IC<bool, true>::value@16:22 q=385:15 in=static_assert@385:1
 keys  key=alias:decay_like_t@60:7<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:decay_like_t@60:7<int> place=spec:expr@222:36 in=HasOwnAliasDecay<int>@217:8
+keys  key=alias:decay_like_t@60:7<int> made=spec:60:46-60:50 type 'type' -> remove_ref<int>::type@53:9 spec=decay_like_t@60:7
 keys  key=alias:decay_like_t@60:7<int> root[0]=typename remove_ref<int>::type
 keys  key=alias:decay_like_t@60:7<long> rows=1 unaccounted=0 cert=1
 keys  key=alias:decay_like_t@60:7<long> place=spec:expr@222:36 in=HasOwnAliasDecay<long>@217:8
+keys  key=alias:decay_like_t@60:7<long> made=spec:60:46-60:50 type 'type' -> remove_ref<long>::type@53:9 spec=decay_like_t@60:7
 keys  key=alias:decay_like_t@60:7<long> root[0]=typename remove_ref<long>::type
 keys  key=base-clause:DerivedArg@362:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:DerivedArg@362:8<int> place=unplaced reason=class-definition
@@ -739,10 +741,11 @@ keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=90:48
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 place=spec:expr@93:36 in=HasCtorValRead<long>@88:8
-keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 rows=0 unaccounted=0 failed cert=0
+keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 rows=0 unaccounted=1 failed cert=0
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 fail=child child=default:BoxDefault@239:8<TagProv<long>>#1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 delegation=default:BoxDefault@239:8<TagProv<long>>#1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 place=spec:expr@246:36 in=HasDepDefaultArg<long>@241:8
+keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 unaccounted-misses=1
 keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=122:47
 keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 place=spec:expr@125:36 in=HasEnumRead<long>@120:8
@@ -764,6 +767,7 @@ keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 rows=1 unaccounted=0 cert=0
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 delegation=base-clause:TagProv@237:8<int>
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 place=spec:expr@246:36 in=HasDepDefaultArg<int>@241:8
+keys  key=default:BoxDefault@239:8<TagProv<int>>#1 made=spec:238:44-238:47 type 'tag' -> MaybeTag<true>::tag@234:9 spec=BoxDefault@239:8 naming=TagProv<int>@237:8
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 root[0]=typename TagProv<int>::tag
 keys  key=default:BoxDefault@239:8<TagProv<long>>#1 rows=1 unaccounted=1 failed cert=0
 keys  key=default:BoxDefault@239:8<TagProv<long>>#1 fail=sema_typename_nested_not_found at=238:44

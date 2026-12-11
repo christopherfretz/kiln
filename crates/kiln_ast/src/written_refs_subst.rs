@@ -814,6 +814,75 @@ impl WrittenRefs {
         saw_part
     }
 
+    /// Whether key `id`'s account is not zero, or can still become so in
+    /// another order: a passed step recorded later marks a failed
+    /// `Deduction` key (or one rejected at the `Default` step) `diverged`
+    /// (§18.14.12, [`Self::deduction_pass_contradicts`]), so such a key
+    /// counts as charged for the closures that decide a delegation.
+    fn subst_key_charged_any_order(&self, id: SubstKeyId) -> bool {
+        let key = self.subst_key(id);
+        key.unaccounted() != Some(0)
+            || key.deduction().is_some_and(|d| match key.outcome {
+                SubstOutcome::Failed => true,
+                SubstOutcome::Rejected => d.step == DeductionStep::Default,
+                _ => false,
+            })
+    }
+
+    /// For each key of `starts`, whether a consumer following its delegation
+    /// records recursively (spec/ast.md §18.14.11) reaches a key, itself
+    /// included, whose account is not zero (or can become so in another
+    /// order, [`Self::subst_key_charged_any_order`]). A delegation with no committed
+    /// target needs no visit: an unlinked one that is not provably trivial
+    /// charges its caller's own account. One walk collects the keys the
+    /// starts reach (each once, cycles included); one pass back from the
+    /// charged ones over the reversed edges marks every key that reaches
+    /// one. Past `limit` keys the walk stops and every start reports
+    /// charged: over-reporting is allowed.
+    pub fn subst_closures_charged(&self, starts: &[SubstKeyId], limit: usize) -> Vec<bool> {
+        let mut slot: FxHashMap<SubstKeyId, usize> = FxHashMap::default();
+        let mut nodes: Vec<SubstKeyId> = Vec::new();
+        for &k in starts {
+            if let std::collections::hash_map::Entry::Vacant(e) = slot.entry(k) {
+                e.insert(nodes.len());
+                nodes.push(k);
+            }
+        }
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < nodes.len() {
+            if nodes.len() > limit {
+                return vec![true; starts.len()];
+            }
+            let from = i;
+            for &d in self.subst_delegations(nodes[i]) {
+                let Some(t) = self.subst_delegation_key(d) else { continue };
+                let to = *slot.entry(t).or_insert_with(|| {
+                    nodes.push(t);
+                    nodes.len() - 1
+                });
+                edges.push((from, to));
+            }
+            i += 1;
+        }
+        let mut charged: Vec<bool> =
+            nodes.iter().map(|&k| self.subst_key_charged_any_order(k)).collect();
+        let mut back: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        for &(from, to) in &edges {
+            back[to].push(from);
+        }
+        let mut stack: Vec<usize> = (0..nodes.len()).filter(|&n| charged[n]).collect();
+        while let Some(n) = stack.pop() {
+            for &m in &back[n] {
+                if !charged[m] {
+                    charged[m] = true;
+                    stack.push(m);
+                }
+            }
+        }
+        starts.iter().map(|k| charged[slot[k]]).collect()
+    }
+
     /// The committed target of `d`, even when the target has no account.
     pub fn subst_delegation_key(&self, d: SubstDelegation) -> Option<SubstKeyId> {
         self.subst_key_of(d.kind, d.template, d.args, d.extra)
@@ -1663,6 +1732,10 @@ impl WrittenRefs {
     pub(super) fn truncate_subst(&mut self, m: RefMark, tl_truncated: bool) {
         let n = m.entries as usize;
         let entries_truncated = n < self.entries.len();
+        if tl_truncated && !self.subst.token_less_made_by.is_empty() {
+            let tl_len = self.token_less.len();
+            self.truncate_made_by(None, tl_len);
+        }
         let t = &mut self.subst;
         // A passed `Deduction` step of a template the rollback drops goes
         // with it (WP-5001).
@@ -1962,6 +2035,10 @@ impl WrittenRefs {
                     }
                 }
             }
+        }
+        if let Some(map) = key_remap.as_deref() {
+            let tl_len = self.token_less.len();
+            self.truncate_made_by(Some(map), tl_len);
         }
     }
 
@@ -2493,7 +2570,7 @@ impl WrittenRefs {
         sm: &SourceManager,
         keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         written: &crate::diag_names::DiagNames<'_>,
-        pos: &dyn Fn(Loc) -> String,
+        (pos, made): (&dyn Fn(Loc) -> String, &FxHashMap<SubstKeyId, Vec<String>>),
         out: &mut String,
     ) {
         let (canon, headers) = keys;
@@ -2506,7 +2583,8 @@ impl WrittenRefs {
                 let key = format!("key={}", headers[id.index()]);
                 let l = self.key_header_line(id, &key, certified[id.index()]);
                 let mut body = String::new();
-                self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, &mut body);
+                let made = made.get(&id).map_or(&[][..], Vec::as_slice);
+                self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, made, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
                     && ast.types.arg_list_flags(k.args).intersects(dependent_args)
                 {
@@ -2583,6 +2661,53 @@ impl WrittenRefs {
         }
     }
 
+    /// Per key, the sorted `made=` lines of the template-keyed rows its run
+    /// recorded (§18.14.12): `spec:<lo>-<hi> <role> '<text>' -> <row>` with
+    /// the row's `specs()` text, or `tokenless:<row>` with its token-less
+    /// text. Distinct rows never print alike.
+    pub(super) fn made_by_lines(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        canon: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        canon_decl: &dyn Fn(DeclId, &mut String),
+    ) -> FxHashMap<SubstKeyId, Vec<String>> {
+        let mut out: FxHashMap<SubstKeyId, Vec<String>> = FxHashMap::default();
+        for (key, (rows, tls)) in super::made_by::made_by_reverse(self) {
+            let mut lines = Vec::with_capacity(rows.len() + tls.len());
+            for row in rows {
+                let sr = self.spec(row);
+                let r = self.get(sr.entry);
+                let text = sm.span_text(r.range).unwrap_or("?");
+                let mut l = format!(
+                    "spec:{}-{} {} '{text}' -> ",
+                    pos(r.range.lo),
+                    pos(r.range.hi),
+                    r.role.spelling()
+                );
+                self.write_spec_row_tail(r, row, sr, ast, (canon, None), pos, canon_decl, &mut l);
+                lines.push(l);
+            }
+            for id in tls {
+                let mut l = String::from("tokenless:");
+                let _ = self.write_token_less_row(
+                    self.token_less(id),
+                    ast,
+                    (canon, canon),
+                    pos,
+                    (canon_decl, canon_decl),
+                    &mut l,
+                );
+                lines.push(l);
+            }
+            lines.sort();
+            lines.dedup();
+            out.insert(key, lines);
+        }
+        out
+    }
+
     /// The attempt lines of key `id` (§18.14.12): its failure point, the
     /// entries not reached after the failure, every delegation with a
     /// committed target (§18.14.11: the edges a consumer follows), and the
@@ -2596,6 +2721,7 @@ impl WrittenRefs {
         sm: &SourceManager,
         keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         pos: &dyn Fn(Loc) -> String,
+        made: &[String],
         body: &mut String,
     ) {
         let (canon, _) = keys;
@@ -2624,6 +2750,10 @@ impl WrittenRefs {
             for p in rendered {
                 let _ = writeln!(body, "keys  {key} place={p}");
             }
+        }
+        // The template-keyed rows this key's run recorded (§18.14.12).
+        for m in made {
+            let _ = writeln!(body, "keys  {key} made={m}");
         }
         if let Some(reason) = self.subst_place_incomplete(id) {
             match reason.reason_spelling() {
@@ -2901,6 +3031,7 @@ impl WrittenRefs {
         );
         let _ = writeln!(out, "census-failed-run-no-remark {}", self.subst_failed_run_no_remark());
         self.dump_place_incomplete_census(&mut out);
+        self.dump_nested_place_census(ast, &mut out);
         let _ = writeln!(
             out,
             "census-written-rows-under-declared-performer {}",
@@ -2913,6 +3044,31 @@ impl WrittenRefs {
             ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
         );
         out
+    }
+
+    /// `census-nested-place construct= reason= cycle= dead=` over the keys
+    /// whose places are all `Subst` (where each chain ends), then
+    /// `census-operand-rows made= unkeyed= unattributed=` over the
+    /// template-keyed rows (§18.14.12, WP-5087). `cycle`, `dead` and
+    /// `unattributed` are defects.
+    fn dump_nested_place_census(&self, ast: &crate::Ast, out: &mut String) {
+        let mut counts = [0u64; 4];
+        for end in self.nested_place_ends().into_iter().flatten() {
+            counts[end as usize] += 1;
+        }
+        let _ = writeln!(
+            out,
+            "census-nested-place construct={} reason={} cycle={} dead={}",
+            counts[0], counts[1], counts[2], counts[3]
+        );
+        let template_owner =
+            |d: DeclId| crate::templates::is_template_kind(ast.decls.get(d).kind());
+        let c = self.operand_row_census_with(&template_owner);
+        let _ = writeln!(
+            out,
+            "census-operand-rows made={} unkeyed={} unattributed={}",
+            c.made, c.unkeyed, c.unattributed
+        );
     }
 
     /// `census-place-incomplete <reason> <n>` per reason over the attempt
@@ -3224,15 +3380,15 @@ mod tests {
         let out = t.dump(&ast, &sm, Some(file));
         for sample in [
             "1:1-1:5  type  'type' -> (unresolved) key=alias:En@3:1<int> naming=X@5:1 failed",
-            "keys  key=alias:En@3:1<int> rows=1 unaccounted=0 failed",
+            "keys  key=alias:En@3:1<int> rows=1 unaccounted=0 failed cert=1",
             "keys  key=alias:En@3:1<int> fail=sema_no_member at=1:1",
-            "keys  key=partial:S@2:1<int> rows=0 unaccounted=0 failed",
+            "keys  key=partial:S@2:1<int> rows=0 unaccounted=0 failed cert=1",
             "keys  key=partial:S@2:1<int> fail=child child=alias:En@3:1<int>",
             "keys  key=partial:S@2:1<int> not-reached=after-failure at=6:1",
             "keys  key=partial:S@2:1<int> delegation=alias:En@3:1<int>",
             concat!(
                 "keys  key=deduce:fwd(type-parameter-0-0) -> int ",
-                "template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 diverged rejected",
+                "template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 diverged rejected cert=0",
             ),
         ] {
             assert!(out.lines().any(|line| line == sample), "missing {sample:?}\n{out}");

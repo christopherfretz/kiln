@@ -34,8 +34,10 @@ keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> root[2]=void_t
 keys  key=sat:Selects@failed-partial-lookup.cpp:21:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:Selects@failed-partial-lookup.cpp:21:27<X> delegation=partial:S@failed-partial-lookup.cpp:18:8<X, void, void>
 keys  key=sat:Selects@failed-partial-lookup.cpp:21:27<X> place=written:concept@failed-partial-lookup.cpp:24:15
+keys  key=sat:Selects@failed-partial-lookup.cpp:21:27<X> made=spec:failed-partial-lookup.cpp:21:43-failed-partial-lookup.cpp:21:51 expr 'selected' -> S<X>::selected@failed-partial-lookup.cpp:19:64 spec=Selects@failed-partial-lookup.cpp:21:27
 keys  key=sat:Selects@failed-partial-lookup.cpp:21:27<X> root[0]=S<X>::selected
 keys  key=sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X> delegation=partial:S@failed-partial-lookup.cpp:18:8<X, void, void>
 keys  key=sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X> place=written:concept@failed-partial-lookup.cpp:24:29
+keys  key=sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X> made=spec:failed-partial-lookup.cpp:22:48-failed-partial-lookup.cpp:22:56 expr 'selected' -> S<X>::selected@failed-partial-lookup.cpp:19:64 spec=SelectsAgain@failed-partial-lookup.cpp:22:27
 keys  key=sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X> root[0]=S<X>::selected
