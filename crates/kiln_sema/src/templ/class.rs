@@ -688,9 +688,6 @@ impl Sema<'_, '_> {
             }
             if let Some(d) = deleg {
                 self.note_subst_key_use(d);
-                if has_alias_key && !dependent_args {
-                    self.note_alias_read_under_extent(d.template, d.args);
-                }
             }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
