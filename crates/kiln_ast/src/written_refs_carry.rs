@@ -672,6 +672,7 @@ impl WrittenRefs {
             attempt_limit_hits: 0,
             attempt_limit_override: None,
             index,
+            unlinked_waiters: FxHashMap::default(),
             expanded_nodes: s.expanded_nodes.drain(..).collect(),
             pending: HashMap::new(),
             last: None,
@@ -1316,6 +1317,7 @@ impl Ast {
         match (checked, finished) {
             (Ok(mut t), Ok(())) => {
                 t.restore_keys(keys, files);
+                t.rebuild_unlinked_waiters(self);
                 self.written_refs = t;
                 Ok(())
             }
@@ -4033,5 +4035,59 @@ mod tests {
         let mut check_ast = make_check_ast();
         let mut rd = Reader::new(&oob_bytes);
         assert!(check_ast.get_written_refs(&mut rd, (true, false), 0).is_err());
+    }
+
+    #[test]
+    fn pch_restore_rebuilds_unlinked_delegation_waiters() {
+        use crate::ids::RawId as _;
+        use crate::written_refs::SubstAccountCommit;
+
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let args = ast.types.arg_list(&[crate::types::TemplateArg::ty(crate::QualType::INT)]);
+        let deleg = SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 };
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let caller = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::DefaultArg,
+                SubstOutcome::Substituted,
+                tu,
+                args,
+                tu.raw(),
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 1, delegations: &[deleg], ..Default::default() },
+            )
+            .unwrap();
+        assert_eq!(ast.written_refs.subst_key(caller).unaccounted(), Some(1));
+
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let restored_args =
+            restored.types.arg_list(&[crate::types::TemplateArg::ty(crate::QualType::INT)]);
+        assert_eq!(restored_args, args);
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, true), 0).expect("restore");
+        let restored_caller =
+            restored.written_refs.subst_key_of(SubstKind::DefaultArg, tu, args, tu.raw()).unwrap();
+        assert_eq!(restored.written_refs.subst_key(restored_caller).unaccounted(), Some(1));
+
+        // Committing the delegated target after PCH restore reverses the charge.
+        restored
+            .written_refs
+            .commit_subst_with_account(
+                deleg.kind,
+                SubstOutcome::Substituted,
+                deleg.template,
+                deleg.args,
+                deleg.extra,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap();
+        assert_eq!(restored.written_refs.subst_key(restored_caller).unaccounted(), Some(0));
     }
 }

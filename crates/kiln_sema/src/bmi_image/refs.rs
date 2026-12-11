@@ -46,7 +46,7 @@ use kiln_ast::written_refs::{
     TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
     UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
-use kiln_ast::written_refs::{CallerEvent, InstReach, LookupMark, MARK_IMPORTED, SubstKey};
+use kiln_ast::written_refs::{CallerEvent, InstReach, LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -82,7 +82,7 @@ const KEY_DIVERGED: u8 = 1;
 const KEY_FAILED: u8 = 2;
 const KEYS_ON: u8 = 1;
 const KEYS_DIAG_SCHEMA: u8 = 2;
-const DELEG_ACCOUNTED_ATTEMPT: u8 = 0x80;
+const DELEG_LINKED: u8 = 0x80;
 const DIAG_SCHEMA_HASH: u64 = <kiln_diag::DiagId as kiln_snap::Snap>::SCHEMA_HASH;
 const KEY_ROW_BYTES: usize = 7 * 4 + 2;
 const REGION_SPAN_BYTES: usize = 4 + 4 + 1 + 2;
@@ -501,8 +501,10 @@ struct FailureRec {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct DelegRec {
     kind: u8,
-    /// The producer had a failed or rejected target with a numeric account.
-    accounted_attempt: bool,
+    /// Whether the delegation was linked in the producer
+    /// (`WrittenRefs::is_delegation_linked`), meaning the producer's stored
+    /// `unaccounted` count did not charge `+1` for this edge.
+    linked: bool,
     template: u32,
     args: Vec<ArgRec>,
     extra: u32,
@@ -646,6 +648,26 @@ impl Writer<'_, '_, '_> {
         d.map_or(Some(NONE), |d| self.ref_word(d))
     }
 
+    /// The word of `d` for a substitution key: already carried, or a carryable
+    /// implicit specialization / specialization member emitted on demand
+    /// (WP-5006).
+    fn ref_key_word(&mut self, d: DeclId) -> Option<u32> {
+        if let Some(w) = self.ref_word(d) {
+            return Some(w);
+        }
+        if let Ok(Some(r)) = self.spec_rec(d) {
+            return Some(r);
+        }
+        if let Ok(Some(r)) = self.member_rec(d) {
+            return Some(r);
+        }
+        None
+    }
+
+    fn ref_key_opt(&mut self, d: Option<DeclId>) -> Option<u32> {
+        d.map_or(Some(NONE), |d| self.ref_key_word(d))
+    }
+
     /// The word of set `s`, interned in `out`.
     fn ref_set(&self, s: AdlSetId, memos: &mut RefMemos, out: &mut RefsRec) -> Option<u32> {
         if let Some(&i) = memos.adl.get(&s) {
@@ -665,6 +687,28 @@ impl Writer<'_, '_, '_> {
             bringer_ends,
             bringers,
         });
+        memos.adl.insert(s, i);
+        Some(i)
+    }
+
+    /// Like [`Self::ref_set`], emitting carryable specialization/member records
+    /// on demand for substitution-key rows.
+    fn ref_key_set(&mut self, s: AdlSetId, memos: &mut RefMemos, out: &mut RefsRec) -> Option<u32> {
+        if let Some(&i) = memos.adl.get(&s) {
+            return Some(i);
+        }
+        let set = self.s.ast.written_refs.adl_set_of(s);
+        let ns = set.namespaces().len() as u32;
+        let cls = set.classes().len() as u32;
+        let all: Vec<DeclId> =
+            set.namespaces().iter().chain(set.classes()).chain(set.enums()).copied().collect();
+        let bringer_ends = set.bringer_ends_raw().to_vec();
+        let bringer_ids: Vec<DeclId> = set.bringers_raw().to_vec();
+        let list = all.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
+        let bringers =
+            bringer_ids.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
+        let i = out.sets.len() as u32;
+        out.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers });
         memos.adl.insert(s, i);
         Some(i)
     }
@@ -808,6 +852,74 @@ impl Writer<'_, '_, '_> {
         Some(i)
     }
 
+    /// Like [`Self::ref_route_set`], emitting carryable specialization/member
+    /// records on demand for substitution-key rows.
+    fn ref_key_route_set(
+        &mut self,
+        s: RouteSetId,
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> Option<u32> {
+        if let Some(&i) = memos.routes.get(&s) {
+            return Some(i);
+        }
+        let sema = self.s;
+        let t = &sema.ast.written_refs;
+        let flags = t.route_flags_of(s);
+        let mut names = Vec::with_capacity(t.lookup_names_of(s).len());
+        for &dn in t.lookup_names_of(s) {
+            let pair = match sema.ast.names.view(dn) {
+                DeclNameView::Identifier(sym) => (0u8, self.ref_route_str(sym, memos, out)),
+                DeclNameView::Operator(op) => (1u8, u32::from(op as u8)),
+                DeclNameView::LiteralOperator(sym) => (2u8, self.ref_route_str(sym, memos, out)),
+                _ => return None,
+            };
+            names.push(pair);
+        }
+        let raw_routes: Vec<Route> = t.routes_of(s).to_vec();
+        let mut routes = Vec::with_capacity(raw_routes.len());
+        for r in raw_routes {
+            let found = self.ref_key_word(r.found)?;
+            let item = match r.kind {
+                RouteKind::Ordinary { scope, udir, path } => {
+                    let (tag, b) = match udir {
+                        None => (0, NONE),
+                        Some(UdirPath::One(d)) => (0, self.ref_word(d)?),
+                        Some(UdirPath::Chain(c)) => (3, self.ref_udir_chain(c, memos, out)?),
+                    };
+                    RouteImgRec {
+                        tag,
+                        found,
+                        a: self.ref_key_word(scope)?,
+                        b,
+                        path: self.ref_qual_path(path, memos, out)?,
+                    }
+                }
+                RouteKind::Qualified { ns, path } => RouteImgRec {
+                    tag: 4,
+                    found,
+                    a: self.ref_word(ns)?,
+                    b: NONE,
+                    path: self.ref_qual_path(path, memos, out)?,
+                },
+                RouteKind::AdlNamespace { ns } => {
+                    RouteImgRec { tag: 1, found, a: self.ref_word(ns)?, b: NONE, path: NONE }
+                }
+                RouteKind::AdlFriend { class } => {
+                    RouteImgRec { tag: 2, found, a: self.ref_key_word(class)?, b: NONE, path: NONE }
+                }
+                RouteKind::Member { class } => {
+                    RouteImgRec { tag: 5, found, a: self.ref_key_word(class)?, b: NONE, path: NONE }
+                }
+            };
+            routes.push(item);
+        }
+        let i = out.route_sets.len() as u32;
+        out.route_sets.push(RouteSetImgRec { flags, names, routes });
+        memos.routes.insert(s, i);
+        Some(i)
+    }
+
     /// Whether the importer records the name at `l` itself, replaying the
     /// preamble (entered before its end, or from an import's buffers).
     fn ref_in_preamble(&self, l: Loc) -> bool {
@@ -884,6 +996,11 @@ impl Writer<'_, '_, '_> {
                 how: r.how as u8,
             });
         }
+        // Carry substitution keys before `ref_specs` so specialization and
+        // member records emitted on demand for carried keys (e.g. a member
+        // typedef of an implicitly instantiated class used by an alias NTTP
+        // type, WP-5006) are already in `self.recs` when `ref_specs` runs.
+        let key_map = self.ref_keys(&map, &mut memos, &mut out);
         let spec_map = self.ref_specs(&map, &mut memos, &mut out)?;
         self.ref_nodes(&map, &mut memos, &mut out)?;
         self.ref_paths(&map, &mut memos, &mut out)?;
@@ -898,7 +1015,6 @@ impl Writer<'_, '_, '_> {
                 _ => return Err("a written destructor companion crossing the preamble boundary"),
             }
         }
-        let key_map = self.ref_keys(&map, &mut memos, &mut out);
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
@@ -1360,7 +1476,7 @@ impl Writer<'_, '_, '_> {
     }
 
     /// The image form of delegation `d` (WP-4245 D1a).
-    fn deleg_rec(&mut self, d: SubstDelegation, accounted_attempt: bool) -> Option<DelegRec> {
+    fn deleg_rec(&mut self, d: SubstDelegation, linked: bool) -> Option<DelegRec> {
         let extra = match d.kind {
             SubstKind::Deduction => d.deduction()?.encode(),
             SubstKind::DefaultArg | SubstKind::NttpType => self.ref_word(d.parameter()?)?,
@@ -1368,7 +1484,7 @@ impl Writer<'_, '_, '_> {
         };
         Some(DelegRec {
             kind: d.kind as u8,
-            accounted_attempt,
+            linked,
             template: self.ref_word(d.template)?,
             args: self
                 .spec_arg_recs_with_holes(
@@ -1394,33 +1510,28 @@ impl Writer<'_, '_, '_> {
         if !out.keys_on {
             return key_map;
         }
-        let has_attempts = t.subst_keys().any(|(_, key)| accounted_attempt(key));
         for (id, k) in t.subst_keys() {
             let rows = t.subst_rows(id);
             let rec = (|| {
                 let mut recs = Vec::with_capacity(rows.len());
                 for r in rows {
-                    let adl = match r.adl {
-                        Some(a) => self.ref_set(a, memos, out)?,
-                        None => NONE,
-                    };
-                    let routes = match r.routes {
-                        Some(rs) => self.ref_route_set(rs, memos, out)?,
-                        None => NONE,
-                    };
                     let entry = map[r.entry.index()];
                     if entry == NONE {
                         return None;
                     }
-                    let words = [
-                        entry,
-                        self.ref_opt(r.entity)?,
-                        self.ref_opt(r.found)?,
-                        adl,
-                        self.ref_opt(r.udir)?,
-                        self.ref_opt(r.naming_class)?,
-                        routes,
-                    ];
+                    let entity = self.ref_key_opt(r.entity)?;
+                    let found = self.ref_key_opt(r.found)?;
+                    let adl = match r.adl {
+                        Some(a) => self.ref_key_set(a, memos, out)?,
+                        None => NONE,
+                    };
+                    let udir = self.ref_opt(r.udir)?;
+                    let naming = self.ref_key_opt(r.naming_class)?;
+                    let routes = match r.routes {
+                        Some(rs) => self.ref_key_route_set(rs, memos, out)?,
+                        None => NONE,
+                    };
+                    let words = [entry, entity, found, adl, udir, naming, routes];
                     recs.push(KeyRowRec { words, flags: r.flags, how: r.how as u8 });
                 }
                 let extra = match k.kind {
@@ -1441,10 +1552,25 @@ impl Writer<'_, '_, '_> {
                 }
                 let mut delegations = Vec::with_capacity(t.subst_delegations(id).len());
                 for &d in t.subst_delegations(id) {
-                    let accounted = has_attempts
-                        && t.subst_delegation_key(d)
-                            .is_some_and(|id| accounted_attempt(t.subst_key(id)));
-                    delegations.push(self.deleg_rec(d, accounted)?);
+                    let dextra = match d.kind {
+                        SubstKind::Deduction => d.deduction()?.encode(),
+                        SubstKind::DefaultArg | SubstKind::NttpType => {
+                            self.ref_word(d.parameter()?)?
+                        }
+                        _ => 0,
+                    };
+                    delegations.push(DelegRec {
+                        kind: d.kind as u8,
+                        linked: t.is_delegation_linked(&s.ast, d),
+                        template: self.ref_key_word(d.template)?,
+                        args: self
+                            .spec_arg_recs_with_holes(
+                                d.args,
+                                matches!(d.kind, SubstKind::Satisfaction | SubstKind::NttpType),
+                            )
+                            .ok()?,
+                        extra: dextra,
+                    });
                 }
                 let mut not_reached = Vec::with_capacity(t.subst_not_reached(id).len());
                 for &w in t.subst_not_reached(id) {
@@ -1463,7 +1589,7 @@ impl Writer<'_, '_, '_> {
                     reach_short.push(e);
                 }
                 let region_decl = match t.subst_region_decl_raw(id) {
-                    Some(d) => self.ref_word(d)?,
+                    Some(d) => self.ref_key_word(d)?,
                     None => NONE,
                 };
                 let failure = match t.subst_fail(id) {
@@ -1494,7 +1620,7 @@ impl Writer<'_, '_, '_> {
                     unaccounted: k.unaccounted_raw(),
                     foreign: t.subst_foreign(id),
                     misses: t.subst_misses(id),
-                    template: self.ref_word(k.template)?,
+                    template: self.ref_key_word(k.template)?,
                     region_decl,
                     args: self
                         .spec_arg_recs_with_holes(
@@ -1606,7 +1732,7 @@ impl Writer<'_, '_, '_> {
                     }
                     Some(DelegRec {
                         kind: SubstKind::Deduction as u8,
-                        accounted_attempt: false,
+                        linked: false,
                         template: self.ref_word(d.template)?,
                         args: self.spec_arg_recs_with_holes(d.args, false).ok()?,
                         extra: d.extra,
@@ -2302,8 +2428,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         }
         b.len(k.delegations.len());
         for d in &k.delegations {
-            let accounted = if d.accounted_attempt { DELEG_ACCOUNTED_ATTEMPT } else { 0 };
-            b.u8(d.kind | accounted);
+            let linked = if d.linked { DELEG_LINKED } else { 0 };
+            b.u8(d.kind | linked);
             b.u32(d.template);
             b.args(&d.args);
             b.u32(d.extra);
@@ -2607,7 +2733,7 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             } else {
                 InstCallerEvent::Edge(DelegRec {
                     kind,
-                    accounted_attempt: false,
+                    linked: false,
                     template: r.u32()?,
                     args: r.args_with_holes(matches!(
                         SubstKind::from_u8(kind),
@@ -2683,10 +2809,10 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let mut delegations = Vec::new();
         for _ in 0..r.count(DELEG_BYTES)? {
             let word = r.u8()?;
-            let kind = word & !DELEG_ACCOUNTED_ATTEMPT;
+            let kind = word & !DELEG_LINKED;
             delegations.push(DelegRec {
                 kind,
-                accounted_attempt: word & DELEG_ACCOUNTED_ATTEMPT != 0,
+                linked: word & DELEG_LINKED != 0,
                 template: r.u32()?,
                 args: r.args_with_holes(matches!(
                     SubstKind::from_u8(kind),
@@ -2769,7 +2895,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         for _ in 0..r.count(4 + 4 + 4)? {
             let d = DelegRec {
                 kind: SubstKind::Deduction as u8,
-                accounted_attempt: false,
+                linked: false,
                 template: r.u32()?,
                 args: r.args_with_holes(false)?,
                 extra: r.u32()?,
@@ -3398,8 +3524,7 @@ fn keys_ok(
             }
             && k.delegations.iter().all(|d| {
                 let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
-                (!d.accounted_attempt || SubstOutcome::Failed.allows(dk))
-                    && word_ok(d.template)
+                word_ok(d.template)
                     && list_ok(&d.args, matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType))
                     && key_extra_ok(img, dk, d.template, d.extra, word_ok)
             })
@@ -3440,7 +3565,7 @@ fn keys_ok(
                     (DeduceRegions::split(d.extra).0, DeduceRegions::tagged_ok(d.extra))
                 };
                 d.kind == SubstKind::Deduction as u8
-                    && !d.accounted_attempt
+                    && !d.linked
                     && word_ok(d.template)
                     && list_ok(&d.args, false)
                     && tagged.is_some()
@@ -3469,7 +3594,7 @@ fn keys_ok(
                     }
                     InstCallerEvent::Edge(d) => {
                         let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
-                        !d.accounted_attempt
+                        !d.linked
                             && word_ok(d.template)
                             && list_ok(
                                 &d.args,
@@ -3796,7 +3921,7 @@ impl Sema<'_, '_> {
         }
         for &w in &t.exc_spec_miss {
             if let Some(d) = dec(w) {
-                let _ = self.templ.exc_spec_miss.insert(self.ast.first(d));
+                let _ = self.insert_exc_spec_miss(self.ast.first(d));
             }
         }
         for &[friend_rec, head_idx, start, len] in &t.friend_head_refs {
@@ -4303,7 +4428,7 @@ impl Sema<'_, '_> {
         let [mut left_keys, mut left_rows] = t.keys_left_out;
         let mut at = 0usize;
         let mut rows = Vec::new();
-        let mut attempt_callers = Vec::new();
+        let mut imported_delegations = Vec::new();
         let mut key_ids = Vec::with_capacity(t.keys.len());
         for k in &t.keys {
             let recs = &t.key_rows[at..at + k.rows as usize];
@@ -4428,9 +4553,9 @@ impl Sema<'_, '_> {
                 );
                 if let Some(id) = id
                     && k.unaccounted != SUBST_NO_ACCOUNT
-                    && k.delegations.iter().any(|d| d.accounted_attempt)
+                    && !k.delegations.is_empty()
                 {
-                    attempt_callers.push((id, &k.delegations));
+                    imported_delegations.push((id, &k.delegations));
                 }
                 let mapped =
                     id.or_else(|| self.ast.written_refs.subst_key_of(kind, template, args, extra));
@@ -4444,22 +4569,40 @@ impl Sema<'_, '_> {
                 left_rows += k.rows;
             }
         }
-        // Resolve these edges after any later target in the image has been imported.
-        let refs = &mut self.ast.written_refs;
-        for (id, records) in attempt_callers {
-            let lost = refs
-                .subst_delegations(id)
-                .iter()
-                .zip(records)
-                .filter(|&(&d, record)| {
-                    record.accounted_attempt
-                        && !refs
-                            .subst_delegation_key(d)
-                            .is_some_and(|id| accounted_attempt(refs.subst_key(id)))
-                })
-                .count();
-            if lost != 0 {
-                refs.note_subst_missing_delegations(id, u16::try_from(lost).unwrap_or(u16::MAX));
+        // Reconcile delegation accounts after all keys in the image have been
+        // imported (covering forward references within the image, targets left
+        // out of the image, and targets already committed in the importer).
+        // Any edge still unlinked is registered so a later commit of that
+        // target reverses the charge.
+        let mut unlinked_edges = Vec::new();
+        for (id, records) in imported_delegations {
+            unlinked_edges.clear();
+            let mut delta = 0i32;
+            {
+                let refs = &self.ast.written_refs;
+                for (&d, record) in refs.subst_delegations(id).iter().zip(records) {
+                    let now_linked = refs.is_delegation_linked(&self.ast, d);
+                    match (record.linked, now_linked) {
+                        (true, false) => {
+                            delta += 1;
+                            unlinked_edges.push(d);
+                        }
+                        (false, false) => {
+                            unlinked_edges.push(d);
+                        }
+                        (false, true) => {
+                            delta -= 1;
+                        }
+                        (true, true) => {}
+                    }
+                }
+            }
+            let refs = &mut self.ast.written_refs;
+            if delta != 0 {
+                refs.adjust_subst_unaccounted(id, delta);
+            }
+            for &d in &unlinked_edges {
+                refs.note_subst_unlinked_delegation(id, d);
             }
         }
         // The exporter's passed `Deduction` steps and the regions its
@@ -4692,11 +4835,6 @@ impl Sema<'_, '_> {
     }
 }
 
-fn accounted_attempt(key: &SubstKey) -> bool {
-    matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
-        && key.unaccounted().is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::tests::{sample, template_sample};
@@ -4775,7 +4913,7 @@ mod tests {
                 ],
                 delegations: vec![DelegRec {
                     kind: SubstKind::Alias as u8,
-                    accounted_attempt: false,
+                    linked: false,
                     template: 7,
                     args: vec![ArgRec::Type(int)],
                     extra: 0,
@@ -4922,8 +5060,7 @@ mod tests {
         second.outcome = SubstOutcome::Unsatisfied as u8;
         second.rows = 0;
         table.keys.push(second);
-        table.keys[2].delegations[0] =
-            DelegRec { kind, accounted_attempt: false, template: 7, args, extra: 0 };
+        table.keys[2].delegations[0] = DelegRec { kind, linked: true, template: 7, args, extra: 0 };
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
     }
 
@@ -4957,7 +5094,7 @@ mod tests {
             after_failure: 0,
         });
         partial.root[1] = SlotRec::Failed;
-        partial.delegations[0].accounted_attempt = true;
+        partial.delegations[0].linked = true;
 
         let mut deduction = t.keys[1].clone();
         deduction.kind = SubstKind::Deduction as u8;
@@ -4972,7 +5109,7 @@ mod tests {
         });
         t.keys[1].delegations.push(DelegRec {
             kind: deduction.kind,
-            accounted_attempt: true,
+            linked: true,
             template: deduction.template,
             args: deduction.args.clone(),
             extra: deduction.extra,
@@ -4985,7 +5122,7 @@ mod tests {
         let partial_args = t.keys[2].args.clone();
         t.keys[1].delegations.push(DelegRec {
             kind: SubstKind::PartialMatch as u8,
-            accounted_attempt: true,
+            linked: true,
             template: 7,
             args: partial_args,
             extra: 0,
@@ -4994,7 +5131,7 @@ mod tests {
         let pass = &t.keys[3];
         t.key_passes.push(DelegRec {
             kind: SubstKind::Deduction as u8,
-            accounted_attempt: false,
+            linked: false,
             template: pass.template,
             args: pass.args.clone(),
             extra: DeductionExtra::new(DeductionStep::Signature, 1, 0).encode(),
@@ -5002,7 +5139,7 @@ mod tests {
         let deduce = DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode();
         let rec = |extra| DelegRec {
             kind: SubstKind::Deduction as u8,
-            accounted_attempt: false,
+            linked: false,
             template: pass.template,
             args: pass.args.clone(),
             extra,
@@ -6363,10 +6500,7 @@ mod tests {
     fn inst_caller_events_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         let edge = |t: &RefsRec, i: usize| {
-            InstCallerEvent::Edge(DelegRec {
-                accounted_attempt: false,
-                ..t.keys[1].delegations[i].clone()
-            })
+            InstCallerEvent::Edge(DelegRec { linked: false, ..t.keys[1].delegations[i].clone() })
         };
         let t = table(&mut img);
         let (deduce, partial) = (edge(t, 0), edge(t, 1));
@@ -6649,5 +6783,220 @@ mod tests {
         assert_eq!(ct.inst_caller_events(cb, def), &[CallerEvent::Miss, CallerEvent::Edge(cedge)]);
         assert!(ct.inst_caller_events(cc, def).is_empty());
         assert!(ct.inst_caller_events(cd, def).is_empty());
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises lost-delegation import reconciliation and commit-time reversal"
+    )]
+    fn lost_substituted_delegation_reconciles_on_import_and_reverses_on_commit() {
+        use kiln_abi::Target;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("deleg_reconcile.cppm", "a b\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let int = TemplateArg::ty(QualType::INT);
+
+        // Producer has a `DefaultArg` key delegating to a `Substituted` `Alias`
+        // key and an `Unsatisfied` `Satisfaction` key; the `Alias` key's row is
+        // in the preamble so `ref_keys` leaves `Alias` out of the image while
+        // carrying `DefaultArg` and `Satisfaction`.
+        let mut producer = sema();
+        let tu = producer.ast.tu;
+        let args = producer.ast.types.arg_list(&[int]);
+        let t = &mut producer.ast.written_refs;
+        let e_preamble = t
+            .push(WrittenRef {
+                range: Span::new(sm.loc(main, 0), sm.loc(main, 1)),
+                entity: None,
+                found: None,
+                enclosing: Some(tu),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .unwrap();
+        let alias_row = SubstRef {
+            entry: e_preamble,
+            entity: Some(tu),
+            found: None,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+        };
+        let alias_edge = SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 };
+        let sat_edge =
+            SubstDelegation { kind: SubstKind::Satisfaction, template: tu, args, extra: 0 };
+        t.commit_subst_with_account(
+            SubstKind::Alias,
+            SubstOutcome::Substituted,
+            tu,
+            args,
+            0,
+            &[alias_row],
+            &[],
+            SubstAccountCommit { unaccounted: 0, ..Default::default() },
+        )
+        .unwrap();
+        t.commit_subst_with_account(
+            SubstKind::Satisfaction,
+            SubstOutcome::Unsatisfied,
+            tu,
+            args,
+            0,
+            &[],
+            &[],
+            SubstAccountCommit { unaccounted: 0, ..Default::default() },
+        )
+        .unwrap();
+        t.commit_subst_with_account(
+            SubstKind::DefaultArg,
+            SubstOutcome::Substituted,
+            tu,
+            args,
+            tu.raw(),
+            &[],
+            &[],
+            SubstAccountCommit {
+                unaccounted: 0,
+                delegations: &[alias_edge, sat_edge],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        writer.img.preamble = 2;
+        writer.refs_section().unwrap();
+        let tbl = table(&mut writer.img);
+        assert_eq!(tbl.keys_left_out, [1, 1]);
+        // Both delegations (Alias and Satisfaction) carry `linked: true` and validate cleanly.
+        let def_rec = tbl.keys.iter().find(|k| k.kind == SubstKind::DefaultArg as u8).unwrap();
+        assert_eq!(def_rec.delegations.len(), 2);
+        assert!(def_rec.delegations.iter().all(|d| d.linked));
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok(), "Satisfaction DELEG_LINKED must pass keys_ok");
+
+        // Consumer 1: imports image, never commits `alias_edge` -> unaccounted=1.
+        // Then commits `alias_edge` with a numeric account -> reverses back to 0.
+        let mut consumer = sema();
+        consumer.load_module_image("deleg_reconcile.pcm", &bytes, &[main], sm.loc(main, 0), true);
+        assert_eq!(diag.error_count(), 0);
+        let ctu = consumer.ast.tu;
+        let cargs = consumer.ast.types.arg_list(&[int]);
+        let caller = consumer
+            .ast
+            .written_refs
+            .subst_key_of(SubstKind::DefaultArg, ctu, cargs, ctu.raw())
+            .unwrap();
+        assert_eq!(consumer.ast.written_refs.subst_key(caller).unaccounted(), Some(1));
+        consumer
+            .ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                ctu,
+                cargs,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap();
+        assert_eq!(consumer.ast.written_refs.subst_key(caller).unaccounted(), Some(0));
+
+        // Consumer 2: commits `alias_edge` with `SUBST_NO_ACCOUNT` -> stays at 1.
+        let mut consumer_noacc = sema();
+        consumer_noacc.load_module_image(
+            "deleg_reconcile.pcm",
+            &bytes,
+            &[main],
+            sm.loc(main, 0),
+            true,
+        );
+        let ntu = consumer_noacc.ast.tu;
+        let nargs = consumer_noacc.ast.types.arg_list(&[int]);
+        let ncaller = consumer_noacc
+            .ast
+            .written_refs
+            .subst_key_of(SubstKind::DefaultArg, ntu, nargs, ntu.raw())
+            .unwrap();
+        assert_eq!(consumer_noacc.ast.written_refs.subst_key(ncaller).unaccounted(), Some(1));
+        consumer_noacc
+            .ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                ntu,
+                nargs,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit::default(),
+            )
+            .unwrap();
+        assert_eq!(consumer_noacc.ast.written_refs.subst_key(ncaller).unaccounted(), Some(1));
+
+        // Consumer 3: producer had `linked: false` (unaccounted=1), consumer already
+        // has the target committed with a numeric account -> decrements 1 -> 0 on import.
+        let mut img_unlinked = decode(&bytes).unwrap();
+        for k in &mut table(&mut img_unlinked).keys {
+            if k.kind == SubstKind::DefaultArg as u8 {
+                k.unaccounted = 1;
+                k.delegations[0].linked = false;
+            }
+        }
+        let bytes_unlinked = encode(&img_unlinked);
+        let mut consumer_pre = sema();
+        let ptu = consumer_pre.ast.tu;
+        let pargs = consumer_pre.ast.types.arg_list(&[int]);
+        consumer_pre
+            .ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                ptu,
+                pargs,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap();
+        consumer_pre.load_module_image(
+            "deleg_reconcile.pcm",
+            &bytes_unlinked,
+            &[main],
+            sm.loc(main, 0),
+            true,
+        );
+        let pcaller = consumer_pre
+            .ast
+            .written_refs
+            .subst_key_of(SubstKind::DefaultArg, ptu, pargs, ptu.raw())
+            .unwrap();
+        assert_eq!(consumer_pre.ast.written_refs.subst_key(pcaller).unaccounted(), Some(0));
     }
 }

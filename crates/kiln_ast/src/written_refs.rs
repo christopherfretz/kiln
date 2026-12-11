@@ -1898,6 +1898,11 @@ struct SubstTable {
     attempt_limit_override: Option<u32>,
     /// The keys by identity (rebuilt after a restore).
     index: HashMap<SubstIdentity, SubstKeyId>,
+    /// Keys with a numeric account currently charged `+1` per waiting edge for
+    /// an unlinked delegation target (transient, rebuilt after a restore). When
+    /// the target identity is later committed with a numeric account, each
+    /// waiting caller key's `unaccounted` decrements by 1.
+    unlinked_waiters: FxHashMap<SubstIdentity, Vec<SubstKeyId>>,
     /// The `Deduction` step identities some attempt substituted without
     /// failure (§18.14.12, WP-5001), as delegation records. A committed
     /// attempt key one of them contradicts is `diverged`, whichever ran
