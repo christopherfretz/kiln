@@ -39822,7 +39822,8 @@ Opt<int> c;
 Opt<int> d = c;
 ";
     for compat in [19, 22] {
-        let (_, _, dump) = parse_written_refs_checked("deduce_extent_repeat.cpp", src, compat, true);
+        let (_, _, dump) =
+            parse_written_refs_checked("deduce_extent_repeat.cpp", src, compat, true);
         let keys: Vec<&str> =
             dump.lines().filter(|l| l.starts_with("keys  key=deduce:Base<int>::Base(")).collect();
         assert!(
