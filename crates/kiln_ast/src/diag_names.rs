@@ -213,9 +213,16 @@ impl<'s> DiagNames<'s> {
         crate::dump::AstNames {
             basename_locations: self.basename_locations,
             exact_floats: self.exact_floats,
+            key: self.key_arguments,
             subst_key_args: self.key_arguments,
             subst_names: self.subst_names,
             positional_template_parms: self.positional_arg_profiles,
+            expr_types: if self.key_arguments {
+                crate::types::PrintOptions::CANONICAL
+            } else {
+                names.expr_types
+            },
+            dedup_nns_template_kw: self.clang_compat >= 22,
             ..names
         }
     }
@@ -709,7 +716,10 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
-        if self.key_arguments && self.key_expression_names().write_subst_scoped_decl(decl, out) {
+        if self.key_arguments
+            && scoped
+            && self.key_expression_names().write_subst_scoped_decl(decl, out)
+        {
             return;
         }
         let k = self.ast.decls.get(decl).kind();
@@ -747,6 +757,10 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn key_arguments(&self) -> bool {
+        self.key_arguments
+    }
+
+    fn key_nns(&self) -> bool {
         self.key_arguments
     }
 
@@ -791,8 +805,14 @@ impl TypeNames for DiagNames<'_> {
                 out.push(')');
             }
             // Everything else (`noexcept(sizeof(int) == 4)` in a
-            // function type, ...) prints as clang's `printPretty`.
-            _ => TypeNames::write_expr(self.ast, expr, out),
+            // function type, ...) prints as clang's `printPretty`,
+            // preserving `dedup_nns_template_kw` for dependent
+            // nested-name-specifiers inside the expression (WP-4875).
+            _ => crate::dump::AstNames {
+                dedup_nns_template_kw: self.clang_compat >= 22,
+                ..crate::dump::AstNames::new(self.ast)
+            }
+            .write_expr(expr, out),
         }
     }
 

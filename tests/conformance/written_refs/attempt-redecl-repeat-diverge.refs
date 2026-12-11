@@ -174,7 +174,7 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 145:11-145:14  expr  'q10' -> q10<q10n::K>@141:35 found=q10@141:35 in=j2@145:6 adl-ns= routes=ord(::->q10@141:35)
 147:44-147:45  type  'K' -> q11n::K@147:25 in=(anonymous)@147:47
 148:37-148:38  expr  'f' -> (dependent) in=q11@148:77 def=0+adl
-148:37-148:38  expr  'f' -> q11n::f@147:36 key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 how=adl adl-ns=q11n@147:11 adl-cls=q11n::K@147:25 adl-bring=q11n@147:11<-q11n::K@147:25 routes=adl-ns(q11n@147:11->q11n::f@147:36) failed
+148:37-148:38  expr  'f' -> (unresolved) key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 how=adl adl-ns=q11n@147:11 adl-cls=q11n::K@147:25 adl-bring=q11n@147:11<-q11n::K@147:25 routes=adl-ns(q11n@147:11->q11n::f@147:36) failed
 148:47-148:48  type  'T' -> T@148:17 in=q11@148:77
 150:15-150:19  nns  'q11n' -> q11n@147:11 in=k1@150:6 routes=ord(::->q11n@147:11)
 150:21-150:22  type  'K' -> q11n::K@147:25 q=150:15 in=k1@150:6 routes=qual(q11n@147:11->q11n::K@147:25)
@@ -224,60 +224,60 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 177:15-177:19  nns  'q14n' -> q14n@172:11 in=n2@177:6 routes=ord(::->q14n@176:11)
 177:21-177:22  type  'K' -> q14n::K@172:25 q=177:15 in=n2@177:6 routes=qual(q14n@172:11->q14n::K@172:25)
 177:11-177:14  expr  'q14' -> q14<q14n::K>@174:35 found=q14@174:35 in=n2@177:6 adl-ns= routes=ord(::->q14@174:35)
-keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=44:37
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 place=written:expr@46:11
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 place=written:expr@48:11
-keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=140:37
 keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 place=written:expr@143:11
 keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 place=written:expr@145:11
-keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
-keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=148:37
+keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=148:37
 keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 place=written:expr@150:11
 keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 place=written:expr@152:11
-keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 fail=sema_access_member at=156:40
 keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 place=written:expr@158:11
 keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 place=written:expr@160:11
-keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=166:37
 keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 place=written:expr@168:11
 keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 place=written:expr@170:11
-keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 rows=2 unaccounted=1 diverged failed
+keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 rows=2 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 fail=sema_undeclared_var_use at=173:61
 keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 place=written:expr@175:11
 keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 place=written:expr@177:11
-keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=54:37
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 place=written:expr@56:11
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 place=written:expr@58:11
-keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=64:37
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 place=written:expr@66:11
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 place=written:expr@68:11
-keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=74:37
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 place=written:expr@76:11
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 place=written:expr@78:11
-keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 rows=1 unaccounted=2 diverged failed
+keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 rows=1 unaccounted=2 diverged failed cert=0
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=87:39
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 place=written:expr@89:11
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 place=written:expr@91:11
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 unaccounted-reach-short=87:37 expr 's'
-keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 fail=sema_ovl_no_viable_function_in_call at=96:48
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 place=written:operator@100:45
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 place=written:operator@102:45
-keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 fail=sema_expr_not_cce
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 place=written:expr@112:11
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 place=written:expr@114:11
-keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=122:37
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 place=written:expr@124:11
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 place=written:expr@126:11
-keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=132:37
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 place=written:expr@134:11
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 place=written:expr@136:11

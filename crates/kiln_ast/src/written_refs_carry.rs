@@ -27,6 +27,8 @@
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
+//! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
+//! | `subst.deduction_failed_regions` (as `subst_deduction_failed_regions`) | state: the regions the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts a key only when it substituted one of them |
 //! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
 //! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
@@ -42,13 +44,13 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
-    AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeductionExtra, ExtentChargeEvent,
-    FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KnownDivergence,
-    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath,
-    QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
-    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
+    AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion, DeduceRegions,
+    DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
+    InstReach, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
+    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra,
+    RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
     SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
     SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey,
     TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
@@ -119,6 +121,12 @@ pub struct WrittenRefsSection {
     subst_key_failures: Vec<(SubstKeyId, SubstFail)>,
     /// Keys whose recorded attempts diverged, sorted by key id.
     subst_key_diverged: Vec<SubstKeyId>,
+    /// `Deduction` step identities some attempt substituted without failure,
+    /// strictly sorted (§18.14.12, WP-5001).
+    subst_deduction_passed: Vec<SubstDelegation>,
+    /// The regions `Deduce`-step `Failed` keys failed in, as tagged
+    /// identities, strictly sorted (§18.14.12, WP-5001).
+    subst_deduction_failed_regions: Vec<SubstDelegation>,
     /// After-failure suffix lengths of not-reached runs, sorted by key id.
     subst_key_after_failure: Vec<(SubstKeyId, u32)>,
     /// Sparse per-key not-reached runs (sorted by `SubstKeyId`).
@@ -306,6 +314,8 @@ impl WrittenRefs {
                 keys.sort_unstable();
                 keys
             },
+            subst_deduction_passed: self.deduction_passed_sorted(),
+            subst_deduction_failed_regions: self.deduction_failed_regions_sorted(),
             subst_key_after_failure: sorted(&self.subst.key_after_failure),
             subst_key_not_reached_spans: sorted(&self.subst.key_not_reached_spans),
             subst_key_not_reached: self.subst.key_not_reached.clone(),
@@ -614,6 +624,7 @@ impl WrittenRefs {
         .unwrap_or(u32::MAX);
         Ok(SubstTable {
             on: s.keys_on,
+            account_epoch: 0,
             keys: std::mem::take(&mut s.subst_keys),
             rows: std::mem::take(&mut s.subst_rows),
             root_spans: std::mem::take(&mut s.subst_root_spans),
@@ -633,6 +644,8 @@ impl WrittenRefs {
             key_reach_short: std::mem::take(&mut s.subst_key_reach_short),
             key_failures: s.subst_key_failures.drain(..).collect(),
             key_diverged: s.subst_key_diverged.drain(..).collect(),
+            deduction_passed: s.subst_deduction_passed.drain(..).collect(),
+            deduction_failed_regions: s.subst_deduction_failed_regions.drain(..).collect(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
@@ -645,6 +658,7 @@ impl WrittenRefs {
             attempt_limit_hits: 0,
             attempt_limit_override: None,
             index,
+            unlinked_waiters: FxHashMap::default(),
             expanded_nodes: s.expanded_nodes.drain(..).collect(),
             pending: HashMap::new(),
             last: None,
@@ -1284,6 +1298,7 @@ impl Ast {
         match (checked, finished) {
             (Ok(mut t), Ok(())) => {
                 t.restore_keys(keys, files);
+                t.rebuild_unlinked_waiters(self);
                 self.written_refs = t;
                 Ok(())
             }
@@ -1492,6 +1507,26 @@ impl Ast {
         if !deleg_ok {
             return Err("a substitution delegation payload out of range");
         }
+        // A pass carries a region set exactly on the `Deduce` step; a
+        // failed key's region is only recorded on that step.
+        let tagged = |recs: &[SubstDelegation], pass: bool| {
+            (s.keys_on || recs.is_empty())
+                && recs.windows(2).all(|w| w[0] < w[1])
+                && recs.iter().all(|d| {
+                    let extra = if pass {
+                        DeduceRegions::tagged_ok(d.extra)
+                    } else {
+                        DeduceRegion::tagged_ok(d.extra)
+                    };
+                    d.kind == SubstKind::Deduction && self.check_deduction_extra(d.template, extra)
+                })
+        };
+        if !tagged(&s.subst_deduction_passed, true) {
+            return Err("a passed deduction step out of order or out of range");
+        }
+        if !tagged(&s.subst_deduction_failed_regions, false) {
+            return Err("a failed deduction region out of order or out of range");
+        }
         let slots_ok = s.subst_root_slots.iter().all(|x| {
             (x.reserved() == 0 || x.tag == RootTag::NotReached)
                 && match x.tag {
@@ -1508,7 +1543,7 @@ impl Ast {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::written_refs::{RefLookup, RefQualifier, RefRole};
+    use crate::written_refs::{DeductionStep, RefLookup, RefQualifier, RefRole};
     use kiln_source::Span;
 
     fn entry(q: RefQualifier) -> WrittenRef {
@@ -2699,7 +2734,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines, reason = "exercise an entire attempt graph in one snapshot")]
     fn attempt_evidence_pch_round_trip() {
-        use crate::written_refs::{DeductionStep, REF_UNRESOLVED, RegionPart, SubstAccountCommit};
+        use crate::written_refs::{REF_UNRESOLVED, RegionPart, SubstAccountCommit};
 
         let (mut ast, args, template) = with_deduction_template();
         let tu = ast.tu;
@@ -2788,6 +2823,12 @@ mod tests {
             .unwrap();
         refs.mark_subst_diverged(rejected);
         refs.mark_subst_diverged(rejected);
+        let passed = DeductionExtra::new(DeductionStep::Signature, 1, 0).encode();
+        refs.note_deduction_passed(template, args, passed);
+        let deduce = DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode();
+        refs.note_deduction_passed(template, args, DeduceRegions::CALL.tag(deduce));
+        let trailing = DeduceRegion::TrailingReturn;
+        refs.note_deduction_failed_region(template, args, deduce, trailing);
 
         let bytes = put(&ast);
         let (mut back, _, _) = with_deduction_template();
@@ -2814,6 +2855,18 @@ mod tests {
         assert_eq!(restored.subst_fail(rejected), None);
         assert!(restored.subst_diverged(rejected));
         assert_eq!(restored.subst_key(rejected).unaccounted(), Some(1));
+        assert!(restored.deduction_passed(template, args, passed));
+        assert!(restored.deduction_passed(template, args, DeduceRegions::CALL.tag(deduce)));
+        assert_eq!(restored.deduction_passed_sorted().len(), 2);
+        assert_eq!(
+            restored.deduction_failed_regions_sorted(),
+            [SubstDelegation {
+                kind: SubstKind::Deduction,
+                template,
+                args,
+                extra: DeduceRegion::TrailingReturn.tag(deduce)
+            }]
+        );
         assert_eq!(put(&back), bytes);
 
         let section = ast.written_refs.section();
@@ -2822,6 +2875,7 @@ mod tests {
 
     fn corrupt_attempt_evidence(ast: &Ast, section: &WrittenRefsSection) {
         type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+        type CorruptPass = (&'static str, fn(&mut WrittenRefsSection, SubstDelegation));
         let cases: &[Corrupt] = &[
             ("missing failure point", |s| s.subst_key_failures.clear()),
             ("wrong outcome", |s| s.subst_keys[1].outcome = SubstOutcome::Rejected),
@@ -2850,6 +2904,55 @@ mod tests {
         let mut bad = section.clone();
         bad.subst_keys[2].template = ast.tu;
         assert!(ast.check_subst_extras(&bad).is_err());
+        // Passed `Deduction` steps (WP-5001).
+        assert!(ast.check_subst_extras(section).is_ok());
+        let pass = section.subst_deduction_passed[0];
+        assert_eq!(pass.deduction().map(|d| d.step), Some(DeductionStep::Signature));
+        let passes: &[CorruptPass] = &[
+            ("repeated pass", |s, p| s.subst_deduction_passed.push(p)),
+            ("pass of another kind", |s, p| {
+                s.subst_deduction_passed[0] = SubstDelegation { kind: SubstKind::Alias, ..p };
+            }),
+            ("pass without a step", |s, p| {
+                s.subst_deduction_passed[0] = SubstDelegation { extra: 0, ..p };
+            }),
+            ("pass of a non-template", |s, p| {
+                s.subst_deduction_passed[0] =
+                    SubstDelegation { template: DeclId::new(ast_tu_index()), ..p };
+            }),
+            ("pass with keys off", |s, _| s.keys_on = false),
+            ("regions on a step but Deduce", |s, p| {
+                s.subst_deduction_passed[0] =
+                    SubstDelegation { extra: DeduceRegions::CALL.tag(p.extra), ..p };
+            }),
+            ("Deduce pass without regions", |s, _| {
+                let d = &mut s.subst_deduction_passed[1];
+                d.extra = DeduceRegions::split(d.extra).0;
+            }),
+            ("Deduce pass with a set no mode substitutes", |s, _| {
+                let d = &mut s.subst_deduction_passed[1];
+                let odd = DeduceRegions::NONE.with(DeduceRegion::TrailingReturn);
+                d.extra = odd.tag(d.extra);
+            }),
+            ("repeated failed region", |s, _| {
+                s.subst_deduction_failed_regions.push(s.subst_deduction_failed_regions[0]);
+            }),
+            ("failed region on a step but Deduce", |s, p| {
+                s.subst_deduction_failed_regions[0] = p;
+            }),
+            ("unknown failed region", |s, _| {
+                s.subst_deduction_failed_regions[0].extra |= 0xF << 28;
+            }),
+            ("failed region with keys off", |s, _| {
+                s.subst_deduction_passed.clear();
+                s.keys_on = false;
+            }),
+        ];
+        for (name, corrupt) in passes {
+            let mut bad = section.clone();
+            corrupt(&mut bad, pass);
+            assert!(ast.check_subst_extras(&bad).is_err(), "{name}");
+        }
     }
 
     /// §18.14.5: every check of a carried keyed table.
@@ -3913,5 +4016,59 @@ mod tests {
         let mut check_ast = make_check_ast();
         let mut rd = Reader::new(&oob_bytes);
         assert!(check_ast.get_written_refs(&mut rd, (true, false), 0).is_err());
+    }
+
+    #[test]
+    fn pch_restore_rebuilds_unlinked_delegation_waiters() {
+        use crate::ids::RawId as _;
+        use crate::written_refs::SubstAccountCommit;
+
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let args = ast.types.arg_list(&[crate::types::TemplateArg::ty(crate::QualType::INT)]);
+        let deleg = SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 };
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let caller = ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::DefaultArg,
+                SubstOutcome::Substituted,
+                tu,
+                args,
+                tu.raw(),
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 1, delegations: &[deleg], ..Default::default() },
+            )
+            .unwrap();
+        assert_eq!(ast.written_refs.subst_key(caller).unaccounted(), Some(1));
+
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let restored_args =
+            restored.types.arg_list(&[crate::types::TemplateArg::ty(crate::QualType::INT)]);
+        assert_eq!(restored_args, args);
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, true), 0).expect("restore");
+        let restored_caller =
+            restored.written_refs.subst_key_of(SubstKind::DefaultArg, tu, args, tu.raw()).unwrap();
+        assert_eq!(restored.written_refs.subst_key(restored_caller).unaccounted(), Some(1));
+
+        // Committing the delegated target after PCH restore reverses the charge.
+        restored
+            .written_refs
+            .commit_subst_with_account(
+                deleg.kind,
+                SubstOutcome::Substituted,
+                deleg.template,
+                deleg.args,
+                deleg.extra,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap();
+        assert_eq!(restored.written_refs.subst_key(restored_caller).unaccounted(), Some(0));
     }
 }

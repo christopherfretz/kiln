@@ -214,9 +214,16 @@ use locs::{FileRec, LocTable, SlocRec};
 /// cross-module entity-extent accounting (spec/ast.md §18.14.11).
 /// Version 195 (WP-5033) carries `TemplState::exc_spec_miss` in `refs`
 /// (computed exception specifications that read an unproved part).
-/// Version 196 carries `member_extent_miss` in `refs`: the missed members
-/// of instantiated classes that have no word of their own.
-pub(crate) const IMAGE_VERSION: u32 = 196;
+/// Version 196 (WP-5001) carries the passed `Deduction` step identities
+/// (`key_passes`) after the outer-bound records in `refs`.
+/// Version 197 (WP-4998) generalizes bit `0x80` on carried delegation records
+/// (`DELEG_LINKED`) across all `SubstKind`s and outcomes to record whether the
+/// delegation was linked in the producer, so importers reconcile lost or newly
+/// linked delegations of any kind and reverse unlinked charges when targets are
+/// later committed.
+/// Version 198 (WP-5068) carries `member_extent_miss` in `refs`: the missed
+/// members of instantiated classes that have no word of their own.
+pub(crate) const IMAGE_VERSION: u32 = 198;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6545,6 +6552,19 @@ impl Sema<'_, '_> {
         self.key_scopes.image_builds += 1;
         self.build_image_records(img, main, files);
         self.key_scopes.image_builds -= 1;
+        if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
+            let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);
+            for (key, deleg) in entries {
+                // Trivial as the alias key's own decision reads it (rule P
+                // included, spec/ast.md §18.14.11).
+                if self.ast.written_refs.subst_delegation_key(deleg).is_none()
+                    && !self.delegation_trivial(deleg)
+                {
+                    let _ = self.inst.alias_cache.remove(&key);
+                    let _ = self.written_memos.rhs.remove(&key);
+                }
+            }
+        }
         self.image_texprs = saved;
     }
 

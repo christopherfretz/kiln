@@ -412,7 +412,15 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `PpRecord::restored_why`: a carried `Full` record is complete.
 /// Version 307 (WP-5033) adds `TemplState::exc_spec_miss`, the functions
 /// whose computed exception specification read an unproved part.
-pub(crate) const FORMAT_VERSION: u32 = 307;
+/// Version 308 (WP-5002) adds the Sema scratch field `delayed_diag_seq`,
+/// not written in snapshots, which changes only the schema hash.
+/// Version 309 (WP-5001) carries the passed `Deduction` step identities
+/// (`subst_deduction_passed`) in written references.
+/// Version 310 (WP-5071) adds the `sema_using_dependent_value_is_type`
+/// diagnostic id, which changes only the schema hash.
+/// Version 311 (WP-5068) adds `TemplState::sat_memo_miss`, the cached
+/// satisfaction checks whose computation charged a holder.
+pub(crate) const FORMAT_VERSION: u32 = 311;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

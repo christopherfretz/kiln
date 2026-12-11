@@ -42,19 +42,20 @@
 28:3-28:14  template  'MixedParent' -> MixedParent@23:53 in=Use::mixed@28:18
 29:17-29:18  type  'T' -> T@27:16 in=Use::settled@29:20
 29:3-29:16  template  'SettledParent' -> SettledParent@26:55 in=Use::settled@29:20
-keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 rows=0 unaccounted=0
+keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 rows=0 unaccounted=0 cert=1
 keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 place=written:template@16:29
 keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 root[0]=Invoke<Function::Decay<F> &, R>
-keys  key=default:Function::Callable@15:10<type-parameter-1-0>#1 rows=0 unaccounted=0
+keys  key=default:Function::Callable@15:10<type-parameter-1-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:Function::Callable@15:10<type-parameter-1-0>#1 place=written:template@16:29
 keys  key=default:Function::Callable@15:10<type-parameter-1-0>#1 root[0]=Function::Decay<F>
-keys  key=default:MixedParent@23:53<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:MixedParent@23:53<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:MixedParent@23:53<type-parameter-0-0>#1 place=written:template@28:3
 keys  key=default:MixedParent@23:53<type-parameter-0-0>#1 root[0]=Mixed<T, Fixed>
-keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 place=subst:default:SettledParent@26:55<type-parameter-0-0>#1
 keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 place=written:template@26:29
 keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 delegation=default:Settled@25:62<type-parameter-0-0, Fixed>#2
 keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 place=written:template@29:3
 keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 root[0]=Settled<T, Fixed>

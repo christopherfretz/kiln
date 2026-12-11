@@ -25,14 +25,14 @@
 18:23-18:28  expr  'value' -> IC<bool, true>::value@8:56 q=18:15 in=static_assert@18:1
 19:16-19:17  nns  'u' -> u@17:27 in=static_assert@19:1
 19:25-19:30  expr  'value' -> IC<bool, false>::value@8:56 q=19:16 in=static_assert@19:1
-keys  key=default:X@16:54<int>#1 rows=0 unaccounted=1
+keys  key=default:X@16:54<int>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:X@16:54<int>#1 place=unplaced reason=class-definition
 keys  key=default:X@16:54<int>#1 root[0]=true
 keys  key=default:X@16:54<int>#1 unaccounted-misses=1
-keys  key=default:X@16:54<long>#1 rows=0 unaccounted=1
+keys  key=default:X@16:54<long>#1 rows=0 unaccounted=1 cert=0
 keys  key=default:X@16:54<long>#1 place=unplaced reason=class-definition
 keys  key=default:X@16:54<long>#1 root[0]=false
 keys  key=default:X@16:54<long>#1 unaccounted-misses=1
-keys  key=default:X@16:54<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:X@16:54<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:X@16:54<type-parameter-0-0>#1 place=written:base@17:31
 keys  key=default:X@16:54<type-parameter-0-0>#1 root[0]=noexcept(W<T>())

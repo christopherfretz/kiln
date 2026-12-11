@@ -323,7 +323,7 @@ impl Sema<'_, '_> {
         }
         // The answer reads the base-specifier choices of `d` and of every
         // class in its base set (spec/ast.md §18.14.11, WP-5074).
-        self.note_base_choice_reads(&self.base_set_unaudited(d), false);
+        self.note_base_choice_reads(&self.base_set_unaudited(d));
         is_derived_from(self, d, b)
     }
 

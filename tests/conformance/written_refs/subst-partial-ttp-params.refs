@@ -118,33 +118,33 @@
 93:37-93:46  template  'IntHolder' -> IntHolder@18:25 in=static_assert@93:1
 93:31-93:33  nns  'MP' -> Enclosing<int>::MP@73:38 q=93:15 in=static_assert@93:1
 93:58-93:59  expr  'v' -> Enclosing<int>::MP<S, IntHolder<nullptr>>::v@78:26 q=93:31 in=static_assert@93:1
-keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0
+keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0 cert=1
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> place=written:nns@93:31
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> root[0]=S
 keys  key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
-keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> rows=0 unaccounted=0
+keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> rows=0 unaccounted=0 cert=1
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> place=written:nns@92:15
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> root[0]=S
 keys  key=partial:PForeign@67:27<S, Foo<S, IntHolder>> root[1]=Foo<S, IntHolder>
-keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> rows=3 unaccounted=0
+keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> rows=3 unaccounted=0 cert=1
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> place=written:nns@90:15
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> root[0]=S
 keys  key=partial:PNested@44:8<S, OuterHolder<IntHolder>> root[1]=OuterHolder<IntHolder>
-keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0
+keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0 cert=1
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> place=written:nns@82:15
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> root[0]=S
 keys  key=partial:PP@28:8<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
-keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> rows=3 unaccounted=0 failed
+keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> fail=mismatch
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> place=written:nns@83:15
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> root[0]=-
 keys  key=partial:PP@28:8<S, LongHolder<(long *)nullptr>> root[1]=-
-keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=0 failed
+keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> fail=sema_no_member at=27:42
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=27:54
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=27:62
@@ -152,21 +152,21 @@ keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> place=written:nns@84:
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> root[0]=SBad
 keys  key=partial:PP@28:8<SBad, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
-keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> rows=6 unaccounted=0
+keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> rows=6 unaccounted=0 cert=1
 keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> place=written:nns@91:15
 keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> place=unplaced reason=unrecorded-selection
 keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> root[0]=S
 keys  key=partial:PPair@56:8<S, PairHolder<(int *)nullptr, (int *)nullptr>> root[1]=PairHolder<nullptr, nullptr>
-keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0
+keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> rows=3 unaccounted=0 cert=1
 keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> place=written:expr@86:15
 keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> root[0]=S
 keys  key=partial:var_pp@35:15<S, IntHolder<(int *)nullptr>> root[1]=IntHolder<nullptr>
-keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> rows=3 unaccounted=0 failed
+keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> rows=3 unaccounted=0 failed cert=1
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> fail=mismatch
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> place=written:expr@87:15
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> root[0]=-
 keys  key=partial:var_pp@35:15<S, LongHolder<(long *)nullptr>> root[1]=-
-keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=0 failed
+keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> fail=sema_no_member at=34:42
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=34:54
 keys  key=partial:var_pp@35:15<SBad, IntHolder<(int *)nullptr>> not-reached=after-failure at=34:62

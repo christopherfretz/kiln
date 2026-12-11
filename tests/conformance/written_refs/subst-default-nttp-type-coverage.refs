@@ -128,53 +128,62 @@
 50:34-50:35  nns  'n' -> n@12:11 in=static_assert@50:1 routes=ord(::->n@12:11)
 50:37-50:38  type  'A' -> n::A@13:8 q=50:34 in=static_assert@50:1 routes=qual(n@12:11->n::A@13:8)
 50:29-50:33  concept  'RSDf' -> RSDf@41:27 in=static_assert@50:1
-keys  key=default:CKey@26:9<n::A>#1 rows=2 unaccounted=0
+keys  key=default:CKey@26:9<n::A>#1 rows=2 unaccounted=0 cert=1
+keys  key=default:CKey@26:9<n::A>#1 delegation=nttp-type:CKey@26:9<n::A>#1
 keys  key=default:CKey@26:9<n::A>#1 place=subst:sat:KKey@36:27<n::A>
 keys  key=default:CKey@26:9<n::A>#1 root[0]=0
-keys  key=nttp-type:ADf@32:7<n::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:ADf@32:7<n::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:ADf@32:7<n::A>#1 place=subst:sat:KADf@39:27<n::A>
 keys  key=nttp-type:ADf@32:7<n::A>#1 root[0]=decltype(g(mk<A>()))
-keys  key=nttp-type:CDf@22:9<n::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:CDf@22:9<n::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:CDf@22:9<n::A>#1 place=subst:sat:KDf@34:27<n::A>
 keys  key=nttp-type:CDf@22:9<n::A>#1 place=subst:sat:RCDf@40:27<n::A>
 keys  key=nttp-type:CDf@22:9<n::A>#1 root[0]=decltype(g(mk<A>()))
-keys  key=nttp-type:CKey@26:9<n::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:CKey@26:9<n::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:CKey@26:9<n::A>#1 place=subst:default:CKey@26:9<n::A>#1
 keys  key=nttp-type:CKey@26:9<n::A>#1 root[0]=decltype(g(mk<A>()))
-keys  key=nttp-type:CSize@24:9<n::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:CSize@24:9<n::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:CSize@24:9<n::A>#1 place=subst:sat:KSize@35:27<n::A>
 keys  key=nttp-type:CSize@24:9<n::A>#1 root[0]=decltype(g(mk<A>()))
-keys  key=nttp-type:SDf@28:8<n::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:SDf@28:8<n::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:SDf@28:8<n::A>#1 place=subst:sat:KSDf@37:27<n::A>
 keys  key=nttp-type:SDf@28:8<n::A>#1 place=subst:sat:RSDf@41:27<n::A>
 keys  key=nttp-type:SDf@28:8<n::A>#1 root[0]=decltype(g(mk<A>()))
-keys  key=nttp-type:vd@30:20<n::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:vd@30:20<n::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:vd@30:20<n::A>#1 place=subst:sat:KVD@38:27<n::A>
 keys  key=nttp-type:vd@30:20<n::A>#1 root[0]=decltype(g(mk<A>()))
-keys  key=sat:KADf@39:27<n::A> rows=0 unaccounted=0
+keys  key=sat:KADf@39:27<n::A> rows=0 unaccounted=0 cert=1
+keys  key=sat:KADf@39:27<n::A> delegation=nttp-type:ADf@32:7<n::A>#1
 keys  key=sat:KADf@39:27<n::A> place=written:concept@49:42
 keys  key=sat:KADf@39:27<n::A> root[0]=sizeof(ADf<A>) == sizeof(int)
-keys  key=sat:KDf@34:27<n::A> rows=0 unaccounted=0
+keys  key=sat:KDf@34:27<n::A> rows=0 unaccounted=0 cert=1
+keys  key=sat:KDf@34:27<n::A> delegation=nttp-type:CDf@22:9<n::A>#1
 keys  key=sat:KDf@34:27<n::A> place=written:concept@48:15
 keys  key=sat:KDf@34:27<n::A> root[0]=CDf<n::A>
-keys  key=sat:KKey@36:27<n::A> rows=0 unaccounted=0
+keys  key=sat:KKey@36:27<n::A> rows=0 unaccounted=0 cert=1
+keys  key=sat:KKey@36:27<n::A> delegation=default:CKey@26:9<n::A>#1
 keys  key=sat:KKey@36:27<n::A> place=written:concept@48:43
 keys  key=sat:KKey@36:27<n::A> root[0]=CKey<n::A>
-keys  key=sat:KSDf@37:27<n::A> rows=2 unaccounted=1
+keys  key=sat:KSDf@37:27<n::A> rows=2 unaccounted=1 cert=0
+keys  key=sat:KSDf@37:27<n::A> delegation=nttp-type:SDf@28:8<n::A>#1
 keys  key=sat:KSDf@37:27<n::A> place=written:concept@49:15
 keys  key=sat:KSDf@37:27<n::A> root[0]=SDf<A>::v == sizeof(int)
 keys  key=sat:KSDf@37:27<n::A> unaccounted-misses=1
-keys  key=sat:KSize@35:27<n::A> rows=0 unaccounted=0
+keys  key=sat:KSize@35:27<n::A> rows=0 unaccounted=0 cert=1
+keys  key=sat:KSize@35:27<n::A> delegation=nttp-type:CSize@24:9<n::A>#1
 keys  key=sat:KSize@35:27<n::A> place=written:concept@48:28
 keys  key=sat:KSize@35:27<n::A> root[0]=CSize<n::A>
-keys  key=sat:KVD@38:27<n::A> rows=1 unaccounted=1
+keys  key=sat:KVD@38:27<n::A> rows=1 unaccounted=1 cert=0
+keys  key=sat:KVD@38:27<n::A> delegation=nttp-type:vd@30:20<n::A>#1
 keys  key=sat:KVD@38:27<n::A> place=written:concept@49:29
 keys  key=sat:KVD@38:27<n::A> root[0]=vd<n::A> == sizeof(int)
 keys  key=sat:KVD@38:27<n::A> unaccounted-misses=1
-keys  key=sat:RCDf@40:27<n::A> rows=0 unaccounted=0
+keys  key=sat:RCDf@40:27<n::A> rows=0 unaccounted=0 cert=1
+keys  key=sat:RCDf@40:27<n::A> delegation=nttp-type:CDf@22:9<n::A>#1
 keys  key=sat:RCDf@40:27<n::A> place=written:concept@50:15
 keys  key=sat:RCDf@40:27<n::A> root[0]=requires { }
-keys  key=sat:RSDf@41:27<n::A> rows=2 unaccounted=1
+keys  key=sat:RSDf@41:27<n::A> rows=2 unaccounted=1 cert=0
+keys  key=sat:RSDf@41:27<n::A> delegation=nttp-type:SDf@28:8<n::A>#1
 keys  key=sat:RSDf@41:27<n::A> place=written:concept@50:29
 keys  key=sat:RSDf@41:27<n::A> root[0]=requires { }
 keys  key=sat:RSDf@41:27<n::A> unaccounted-misses=1

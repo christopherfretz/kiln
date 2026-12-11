@@ -12,7 +12,7 @@ attempt_redecl_mod.cppm:10:46-10:52  redecl  'toJSON' -> rm::toJSON@attempt_rede
 13:17-13:19  nns  'rm' -> rm@attempt_redecl_mod.cppm:2:18 in=a2@13:6 routes=ord(::->rm@attempt_redecl_mod.cppm:10:18)
 13:21-13:22  type  'K' -> rm::K@attempt_redecl_mod.cppm:3:8 q=13:17 in=a2@13:6 routes=qual(rm@attempt_redecl_mod.cppm:2:18->rm::K@attempt_redecl_mod.cppm:3:8)
 13:11-13:16  expr  'probe' -> probe<rm::K>@attempt_redecl_mod.cppm:8:42 found=probe@attempt_redecl_mod.cppm:8:42 in=a2@13:6 adl-ns= routes=ord(::->probe@attempt_redecl_mod.cppm:8:42)
-keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=attempt_redecl_mod.cppm:7:44
 keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 place=written:expr@13:11
 keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 place=written:expr@attempt_redecl_mod.cppm:9:30

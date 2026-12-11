@@ -11,7 +11,7 @@
 18:39-18:45  type  'Locked' -> Locked@7:7 in=static_assert@18:1
 19:34-19:38  expr  'pick' -> pick<Open>@14:36 found=pick@14:36 in=static_assert@19:1 how=both adl-ns=:: adl-cls=Open@10:8 adl-bring=::<-Open@10:8 routes=ord(::->pick@14:36),adl-ns(::->pick@14:36)
 19:39-19:43  type  'Open' -> Open@10:8 in=static_assert@19:1
-keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 fail=sema_access_member at=14:31
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 place=written:expr@17:20
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 place=written:expr@18:34

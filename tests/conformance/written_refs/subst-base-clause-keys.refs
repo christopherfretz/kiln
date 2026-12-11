@@ -121,7 +121,7 @@
 71:53-71:54  nns  'T' -> T@71:16 in=pick_sfinae@71:24
 71:56-71:59  expr  'tag' -> (dependent) q=71:53 in=pick_sfinae@71:24 dep-lookup=type-member
 71:56-71:59  expr  'tag' -> HasTag::tag@75:38 spec=pick_sfinae<HasTag>@71:24
-71:56-71:59  expr  'tag' -> (unresolved) key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 naming=NoTag@76:8 failed
+71:56-71:59  expr  'tag' -> (unresolved) key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 naming=NoTag@76:8 failed
 71:61-71:68  type  'TrueTag' -> TrueTag@45:8 in=pick_sfinae@71:24
 71:59-71:60  operator  ',' -> (dependent) in=pick_sfinae@71:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 71:59-71:60  operator  ',' -> (builtin) spec=pick_sfinae<HasTag>@71:24 how=builtin adl-ns=:: adl-cls=TrueTag@45:8 adl-bring=::<-TrueTag@45:8 routes=none search=operator,:unqualified+adl()
@@ -208,117 +208,136 @@
 117:9-117:15  nns  'adl_ns' -> adl_ns@89:11 in=hadl@117:20 routes=ord(::->adl_ns@89:11)
 117:17-117:18  type  'S' -> adl_ns::S@90:8 q=117:9 in=hadl@117:20 routes=qual(adl_ns@89:11->adl_ns::S@90:8)
 117:1-117:8  template  'HoldAdl' -> HoldAdl@95:58 in=hadl@117:20
-keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> rows=1 unaccounted=0
+keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> rows=1 unaccounted=0 cert=1
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> place=subst:base-clause:AliasBase@47:26<int>
 keys  key=alias:CondT@44:42<true, TrueTag, FalseTag> root[0]=typename Cond<true, TrueTag, FalseTag>::type
-keys  key=base-clause:AliasBase@47:26<int> rows=0 unaccounted=0
+keys  key=base-clause:AliasBase@47:26<int> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:AliasBase@47:26<int> delegation=alias:CondT@44:42<true, TrueTag, FalseTag>
 keys  key=base-clause:AliasBase@47:26<int> place=unplaced reason=class-definition
 keys  key=base-clause:AliasBase@47:26<int> root[0]=CondT<sizeof(int) == sizeof(int), TrueTag, FalseTag>
-keys  key=base-clause:CtorBase@27:26<FromInt> rows=0 unaccounted=0
+keys  key=base-clause:CtorBase@27:26<FromInt> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:CtorBase@27:26<FromInt> place=unplaced reason=class-definition
 keys  key=base-clause:CtorBase@27:26<FromInt> root[0]=BoolBase<__is_constructible(FromInt, int)>
-keys  key=base-clause:DecltypeDirect@68:26<int> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeDirect@68:26<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:DecltypeDirect@68:26<int> place=unplaced reason=class-definition
 keys  key=base-clause:DecltypeDirect@68:26<int> root[0]=decltype(pick_direct<int>(0))
-keys  key=base-clause:DecltypeMember@82:26<OpBox> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeMember@82:26<OpBox> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:DecltypeMember@82:26<OpBox> place=unplaced reason=class-definition
 keys  key=base-clause:DecltypeMember@82:26<OpBox> root[0]=decltype(OpBox{{}}.m)
-keys  key=base-clause:DecltypeOp@83:26<OpBox> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeOp@83:26<OpBox> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:DecltypeOp@83:26<OpBox> place=unplaced reason=class-definition
 keys  key=base-clause:DecltypeOp@83:26<OpBox> root[0]=decltype(OpBox{{}} + 1)
-keys  key=base-clause:DecltypeSfinae@73:26<HasTag> rows=1 unaccounted=0
+keys  key=base-clause:DecltypeSfinae@73:26<HasTag> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:DecltypeSfinae@73:26<HasTag> place=unplaced reason=class-definition
 keys  key=base-clause:DecltypeSfinae@73:26<HasTag> root[0]=decltype(pick_sfinae<HasTag>(0))
-keys  key=base-clause:DecltypeSfinae@73:26<NoTag> rows=1 unaccounted=0
-keys  key=base-clause:DecltypeSfinae@73:26<NoTag> delegation=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
+keys  key=base-clause:DecltypeSfinae@73:26<NoTag> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:DecltypeSfinae@73:26<NoTag> delegation=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
 keys  key=base-clause:DecltypeSfinae@73:26<NoTag> place=unplaced reason=class-definition
 keys  key=base-clause:DecltypeSfinae@73:26<NoTag> root[0]=decltype(pick_sfinae<NoTag>(0))
-keys  key=base-clause:EmptyBase@25:26<Empty> rows=0 unaccounted=0
+keys  key=base-clause:EmptyBase@25:26<Empty> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:EmptyBase@25:26<Empty> place=unplaced reason=class-definition
 keys  key=base-clause:EmptyBase@25:26<Empty> root[0]=BoolBase<__is_empty(Empty)>
-keys  key=base-clause:EmptyBase@25:26<Final> rows=0 unaccounted=0
+keys  key=base-clause:EmptyBase@25:26<Final> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:EmptyBase@25:26<Final> place=unplaced reason=class-definition
 keys  key=base-clause:EmptyBase@25:26<Final> root[0]=BoolBase<__is_empty(Final)>
-keys  key=base-clause:ExprBase@29:26<int> rows=1 unaccounted=0
+keys  key=base-clause:ExprBase@29:26<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:ExprBase@29:26<int> place=unplaced reason=class-definition
 keys  key=base-clause:ExprBase@29:26<int> root[0]=BoolBase<(int(-1) < int(0))>
-keys  key=base-clause:FinalBase@26:26<Final> rows=0 unaccounted=0
+keys  key=base-clause:FinalBase@26:26<Final> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:FinalBase@26:26<Final> place=unplaced reason=class-definition
 keys  key=base-clause:FinalBase@26:26<Final> root[0]=BoolBase<__is_final(Final)>
-keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> rows=1 unaccounted=1
+keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> place=unplaced reason=class-definition
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> root[0]=BoolBase<call_adl(adl_ns::S{})>
 keys  key=base-clause:ImpureAdlBase@94:26<adl_ns::S> unaccounted-misses=1
-keys  key=base-clause:NestedValBase@38:26<Final> rows=2 unaccounted=0
+keys  key=base-clause:NestedValBase@38:26<Final> rows=2 unaccounted=0 cert=1
+keys  key=base-clause:NestedValBase@38:26<Final> delegation=base-clause:EmptyBase@25:26<Final>
 keys  key=base-clause:NestedValBase@38:26<Final> place=unplaced reason=class-definition
 keys  key=base-clause:NestedValBase@38:26<Final> root[0]=BoolBase<!EmptyBase<Final>::value>
-keys  key=base-clause:OuterOwner::MemberBase@61:10<int> rows=0 unaccounted=0
+keys  key=base-clause:OuterOwner::MemberBase@61:10<int> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:OuterOwner::MemberBase@61:10<int> place=unplaced reason=class-definition
 keys  key=base-clause:OuterOwner::MemberBase@61:10<int> root[0]=BoolBase<sizeof(int) == sizeof(int)>
-keys  key=base-clause:PartBase@55:26<int *> rows=0 unaccounted=0
+keys  key=base-clause:PartBase@55:26<int *> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:PartBase@55:26<int *> place=unplaced reason=class-definition
 keys  key=base-clause:PartBase@55:26<int *> root[0]=BoolBase<sizeof(int) == sizeof(int)>
-keys  key=base-clause:SizeBase@18:26<int> rows=0 unaccounted=0
+keys  key=base-clause:SizeBase@18:26<int> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:SizeBase@18:26<int> place=unplaced reason=class-definition
 keys  key=base-clause:SizeBase@18:26<int> root[0]=BoolBase<sizeof(int) == sizeof(int)>
-keys  key=base-clause:TrivBase@28:26<Empty> rows=0 unaccounted=0
+keys  key=base-clause:TrivBase@28:26<Empty> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:TrivBase@28:26<Empty> place=unplaced reason=class-definition
 keys  key=base-clause:TrivBase@28:26<Empty> root[0]=BoolBase<__is_trivially_copyable(Empty)>
-keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 rows=1 unaccounted=0 failed
-keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 fail=sema_no_member at=71:56
-keys  key=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26
-keys  key=default:HoldAdl@95:58<adl_ns::S>#1 rows=1 unaccounted=0
+keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 fail=sema_no_member at=71:56
+keys  key=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1 place=spec:expr@73:52 in=DecltypeSfinae<NoTag>@73:26
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 rows=1 unaccounted=0 cert=0
+keys  key=default:HoldAdl@95:58<adl_ns::S>#1 delegation=base-clause:ImpureAdlBase@94:26<adl_ns::S>
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 place=written:template@117:1
 keys  key=default:HoldAdl@95:58<adl_ns::S>#1 root[0]=true
-keys  key=default:HoldAlias@48:54<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldAlias@48:54<int>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldAlias@48:54<int>#1 delegation=base-clause:AliasBase@47:26<int>
 keys  key=default:HoldAlias@48:54<int>#1 place=written:template@108:1
 keys  key=default:HoldAlias@48:54<int>#1 root[0]=true
-keys  key=default:HoldChain@52:54<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldChain@52:54<int>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldChain@52:54<int>#1 delegation=base-clause:SizeBase@18:26<int>
 keys  key=default:HoldChain@52:54<int>#1 place=written:template@109:1
 keys  key=default:HoldChain@52:54<int>#1 root[0]=true
-keys  key=default:HoldCtor@33:53<FromInt>#1 rows=1 unaccounted=0
+keys  key=default:HoldCtor@33:53<FromInt>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldCtor@33:53<FromInt>#1 delegation=base-clause:CtorBase@27:26<FromInt>
 keys  key=default:HoldCtor@33:53<FromInt>#1 place=written:template@104:1
 keys  key=default:HoldCtor@33:53<FromInt>#1 root[0]=true
-keys  key=default:HoldDecltypeDirect@69:59<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeDirect@69:59<int>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldDecltypeDirect@69:59<int>#1 delegation=base-clause:DecltypeDirect@68:26<int>
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 place=written:template@112:1
 keys  key=default:HoldDecltypeDirect@69:59<int>#1 root[0]=true
-keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 delegation=base-clause:DecltypeMember@82:26<OpBox>
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 place=written:template@115:1
 keys  key=default:HoldDecltypeMember@84:59<OpBox>#1 root[0]=true
-keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 delegation=base-clause:DecltypeOp@83:26<OpBox>
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 place=written:template@116:1
 keys  key=default:HoldDecltypeOp@85:55<OpBox>#1 root[0]=true
-keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 rows=1 unaccounted=0
+keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 delegation=base-clause:DecltypeSfinae@73:26<HasTag>
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 place=written:template@113:1
 keys  key=default:HoldDecltypeSfinae@74:59<HasTag>#1 root[0]=true
-keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 rows=1 unaccounted=0
-keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=deduce:pick_sfinae(int) -> decltype((enclosing function)::type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=deduce:pick_sfinae(int) -> decltype(type-parameter-0-0::tag , TrueTag{}) template<type-parameter-0-0><NoTag>#signature/e1
+keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 delegation=base-clause:DecltypeSfinae@73:26<NoTag>
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 place=written:template@114:1
 keys  key=default:HoldDecltypeSfinae@74:59<NoTag>#1 root[0]=false
-keys  key=default:HoldEmpty@31:54<Empty>#1 rows=1 unaccounted=0
+keys  key=default:HoldEmpty@31:54<Empty>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldEmpty@31:54<Empty>#1 delegation=base-clause:EmptyBase@25:26<Empty>
 keys  key=default:HoldEmpty@31:54<Empty>#1 place=written:template@102:1
 keys  key=default:HoldEmpty@31:54<Empty>#1 root[0]=true
-keys  key=default:HoldExpr@35:53<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldExpr@35:53<int>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldExpr@35:53<int>#1 delegation=base-clause:ExprBase@29:26<int>
 keys  key=default:HoldExpr@35:53<int>#1 place=written:template@106:1
 keys  key=default:HoldExpr@35:53<int>#1 root[0]=true
-keys  key=default:HoldFinal@32:54<Final>#1 rows=1 unaccounted=0
+keys  key=default:HoldFinal@32:54<Final>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldFinal@32:54<Final>#1 delegation=base-clause:FinalBase@26:26<Final>
 keys  key=default:HoldFinal@32:54<Final>#1 place=written:template@103:1
 keys  key=default:HoldFinal@32:54<Final>#1 root[0]=true
-keys  key=default:HoldMember@63:67<int>#1 rows=2 unaccounted=0
+keys  key=default:HoldMember@63:67<int>#1 rows=2 unaccounted=0 cert=1
+keys  key=default:HoldMember@63:67<int>#1 delegation=base-clause:OuterOwner::MemberBase@61:10<int>
 keys  key=default:HoldMember@63:67<int>#1 place=written:template@111:1
 keys  key=default:HoldMember@63:67<int>#1 root[0]=true
-keys  key=default:HoldNestedVal@39:58<Final>#1 rows=1 unaccounted=0
+keys  key=default:HoldNestedVal@39:58<Final>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldNestedVal@39:58<Final>#1 delegation=base-clause:NestedValBase@38:26<Final>
 keys  key=default:HoldNestedVal@39:58<Final>#1 place=written:template@107:1
 keys  key=default:HoldNestedVal@39:58<Final>#1 root[0]=false
-keys  key=default:HoldPart@57:53<int *>#1 rows=1 unaccounted=0
+keys  key=default:HoldPart@57:53<int *>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldPart@57:53<int *>#1 delegation=base-clause:PartBase@55:26<int *>
 keys  key=default:HoldPart@57:53<int *>#1 place=written:template@110:1
 keys  key=default:HoldPart@57:53<int *>#1 root[0]=true
-keys  key=default:HoldSize@19:53<int>#1 rows=1 unaccounted=0
+keys  key=default:HoldSize@19:53<int>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldSize@19:53<int>#1 delegation=base-clause:SizeBase@18:26<int>
 keys  key=default:HoldSize@19:53<int>#1 place=written:template@101:1
 keys  key=default:HoldSize@19:53<int>#1 root[0]=true
-keys  key=default:HoldTriv@34:53<Empty>#1 rows=1 unaccounted=0
+keys  key=default:HoldTriv@34:53<Empty>#1 rows=1 unaccounted=0 cert=1
+keys  key=default:HoldTriv@34:53<Empty>#1 delegation=base-clause:TrivBase@28:26<Empty>
 keys  key=default:HoldTriv@34:53<Empty>#1 place=written:template@105:1
 keys  key=default:HoldTriv@34:53<Empty>#1 root[0]=true
-keys  key=partial:PartBase@56:26<int *> rows=0 unaccounted=0
+keys  key=partial:PartBase@56:26<int *> rows=0 unaccounted=0 cert=1
 keys  key=partial:PartBase@56:26<int *> place=subst:default:HoldPart@57:53<int *>#1
 keys  key=partial:PartBase@56:26<int *> root[0]=int *

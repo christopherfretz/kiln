@@ -8,7 +8,7 @@
 8:80-8:84  type  'type' -> (unresolved) key=alias:enable_if_t@8:40<false, int> naming=enable_if<false, int>@6:41 failed
 18:31-18:32  nns  'T' -> T@18:16 in=pick@18:43
 18:34-18:36  expr  'ok' -> (dependent) q=18:31 in=pick@18:43 dep-lookup=type-member
-18:34-18:36  expr  'ok' -> X::ok@14:25 key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 failed
+18:34-18:36  expr  'ok' -> X::ok@14:25 key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 failed
 18:19-18:30  template  'enable_if_t' -> enable_if_t@8:40 in=pick@18:43
 18:48-18:49  type  'T' -> T@18:16 in=(anonymous)@18:49
 21:69-21:70  nns  'T' -> T@21:16 in=HasPick@21:27
@@ -22,16 +22,16 @@
 28:16-28:23  concept  'HasPick' -> HasPick@21:27 in=static_assert@28:1
 29:34-29:38  expr  'pick' -> pick@19:6 in=static_assert@29:1 how=both adl-ns=:: adl-cls=X@10:8 adl-bring=::<-X@10:8 routes=ord(::->pick@19:6),adl-ns(::->pick@19:6)
 29:39-29:40  type  'X' -> X@10:8 in=static_assert@29:1
-keys  key=alias:enable_if_t@8:40<false, int> rows=1 unaccounted=0 failed
+keys  key=alias:enable_if_t@8:40<false, int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:enable_if_t@8:40<false, int> fail=sema_typename_nested_not_found_enable_if at=8:80
-keys  key=alias:enable_if_t@8:40<false, int> place=subst:deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0
+keys  key=alias:enable_if_t@8:40<false, int> place=subst:deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0
 keys  key=alias:enable_if_t@8:40<false, int> place=subst:sat:HasPick@21:27<X>
-keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 rows=1 unaccounted=0 failed
-keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 fail=child child=alias:enable_if_t@8:40<false, int>
-keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 delegation=alias:enable_if_t@8:40<false, int>
-keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 place=written:expr@23:20
-keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 place=written:expr@29:34
-keys  key=sat:HasPick@21:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 fail=child child=alias:enable_if_t@8:40<false, int>
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 delegation=alias:enable_if_t@8:40<false, int>
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 place=written:expr@23:20
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 place=written:expr@29:34
+keys  key=sat:HasPick@21:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasPick@21:27<X> delegation=alias:enable_if_t@8:40<false, int>
 keys  key=sat:HasPick@21:27<X> place=written:concept@28:16
 keys  key=sat:HasPick@21:27<X> root[0]=requires { }

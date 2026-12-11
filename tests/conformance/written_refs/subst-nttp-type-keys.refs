@@ -131,40 +131,40 @@
 83:25-83:26  type  'D' -> n1::D@16:8 q=83:21 in=static_assert@83:1 routes=qual(n1@12:11->n1::D@16:8)
 83:15-83:20  nns  'Redec' -> Redec@80:8 in=static_assert@83:1
 83:32-83:33  expr  'n' -> Redec<n1::D, '\x00'>::n@81:31 q=83:15 in=static_assert@83:1
-keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 rows=2 unaccounted=0
+keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 place=written:nns@75:25
 keys  key=nttp-type:Box<int>::Mem@71:12<n1::D>#1 root[0]=decltype(f(mk<D>()))
-keys  key=nttp-type:NT@35:8<n1::A>#1 rows=2 unaccounted=0
+keys  key=nttp-type:NT@35:8<n1::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT@35:8<n1::A>#1 place=written:nns@46:15
 keys  key=nttp-type:NT@35:8<n1::A>#1 place=written:template@39:1
 keys  key=nttp-type:NT@35:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
-keys  key=nttp-type:NT@35:8<n1::D>#1 rows=2 unaccounted=0
+keys  key=nttp-type:NT@35:8<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT@35:8<n1::D>#1 place=written:nns@48:15
 keys  key=nttp-type:NT@35:8<n1::D>#1 place=written:template@40:1
 keys  key=nttp-type:NT@35:8<n1::D>#1 root[0]=decltype(f(mk<D>()))
-keys  key=nttp-type:NT@35:8<n2::C>#1 rows=2 unaccounted=0
+keys  key=nttp-type:NT@35:8<n2::C>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT@35:8<n2::C>#1 place=written:nns@49:15
 keys  key=nttp-type:NT@35:8<n2::C>#1 place=written:template@41:1
 keys  key=nttp-type:NT@35:8<n2::C>#1 root[0]=decltype(f(mk<C>()))
-keys  key=nttp-type:NT_t@57:7<n1::D>#1 rows=2 unaccounted=0
+keys  key=nttp-type:NT_t@57:7<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT_t@57:7<n1::D>#1 place=written:template@58:22
 keys  key=nttp-type:NT_t@57:7<n1::D>#1 root[0]=decltype(f(mk<D>()))
-keys  key=nttp-type:NT_t@57:7<n2::C>#1 rows=2 unaccounted=0
+keys  key=nttp-type:NT_t@57:7<n2::C>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:NT_t@57:7<n2::C>#1 place=written:template@59:22
 keys  key=nttp-type:NT_t@57:7<n2::C>#1 root[0]=decltype(f(mk<C>()))
-keys  key=nttp-type:Redec@80:8<n1::D>#1 rows=2 unaccounted=0
+keys  key=nttp-type:Redec@80:8<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:Redec@80:8<n1::D>#1 place=written:nns@83:15
 keys  key=nttp-type:Redec@80:8<n1::D>#1 root[0]=decltype(f(mk<D>()))
-keys  key=nttp-type:nt_fn@62:20<n1::D>#1 rows=2 unaccounted=0
+keys  key=nttp-type:nt_fn@62:20<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:nt_fn@62:20<n1::D>#1 place=written:expr@65:15
 keys  key=nttp-type:nt_fn@62:20<n1::D>#1 root[0]=decltype(f(mk<D>()))
-keys  key=nttp-type:nt_fn@62:20<n2::C>#1 rows=2 unaccounted=0
+keys  key=nttp-type:nt_fn@62:20<n2::C>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:nt_fn@62:20<n2::C>#1 place=written:expr@66:15
 keys  key=nttp-type:nt_fn@62:20<n2::C>#1 root[0]=decltype(f(mk<C>()))
-keys  key=nttp-type:nt_v@52:20<n1::D>#1 rows=2 unaccounted=0
+keys  key=nttp-type:nt_v@52:20<n1::D>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:nt_v@52:20<n1::D>#1 place=written:expr@53:15
 keys  key=nttp-type:nt_v@52:20<n1::D>#1 root[0]=decltype(f(mk<D>()))
-keys  key=nttp-type:nt_v@52:20<n2::C>#1 rows=2 unaccounted=0
+keys  key=nttp-type:nt_v@52:20<n2::C>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 place=written:expr@54:15
 keys  key=nttp-type:nt_v@52:20<n2::C>#1 root[0]=decltype(f(mk<C>()))
 token-less  34:31  builtin-conversion -> (builtin) in=NT@35:8 spec=NT@35:8 how=builtin

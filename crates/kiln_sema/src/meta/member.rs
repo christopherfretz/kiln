@@ -222,6 +222,9 @@ impl Sema<'_, '_> {
             return fail(loc, "neither complete class type nor namespace");
         };
         let chk = self.checked(actx, def, ctx);
+        // Enumerating reads every member's bit (spec/ast.md §18.14.11,
+        // rule M).
+        self.note_members_enumerated(def);
         self.class_lists(def, MemberOp::MembersOf, &chk, oven, loc)
     }
 

@@ -52,25 +52,25 @@
 52:34-52:37  type  'Bad' -> n::Bad@13:8 q=52:31 in=static_assert@52:1 routes=qual(n@11:11->n::Bad@13:8)
 52:16-52:30  nns  'CanMutateConst' -> CanMutateConst@43:8 in=static_assert@52:1
 52:40-52:45  expr  'value' -> CanMutateConst<n::Bad>::value@43:47 q=52:16 in=static_assert@52:1
-keys  key=partial:CanAcceptStatic@31:8<n::Bad, void> rows=1 unaccounted=0 failed
+keys  key=partial:CanAcceptStatic@31:8<n::Bad, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:CanAcceptStatic@31:8<n::Bad, void> fail=sema_no_viable_conversion at=31:46
 keys  key=partial:CanAcceptStatic@31:8<n::Bad, void> place=written:nns@50:16
 keys  key=partial:CanAcceptStatic@31:8<n::Bad, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:CanAcceptStatic@31:8<n::Bad, void> root[0]=n::Bad
 keys  key=partial:CanAcceptStatic@31:8<n::Bad, void> root[1]=failed
-keys  key=partial:CanApplyMember@38:8<n::Bad, void> rows=2 unaccounted=0 failed
+keys  key=partial:CanApplyMember@38:8<n::Bad, void> rows=2 unaccounted=0 failed cert=1
 keys  key=partial:CanApplyMember@38:8<n::Bad, void> fail=sema_no_viable_conversion at=38:55
 keys  key=partial:CanApplyMember@38:8<n::Bad, void> place=written:nns@51:16
 keys  key=partial:CanApplyMember@38:8<n::Bad, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:CanApplyMember@38:8<n::Bad, void> root[0]=n::Bad
 keys  key=partial:CanApplyMember@38:8<n::Bad, void> root[1]=failed
-keys  key=partial:CanMutateConst@45:8<n::Bad, void> rows=2 unaccounted=0 failed
+keys  key=partial:CanMutateConst@45:8<n::Bad, void> rows=2 unaccounted=0 failed cert=1
 keys  key=partial:CanMutateConst@45:8<n::Bad, void> fail=sema_member_fn_drops_quals at=45:63
 keys  key=partial:CanMutateConst@45:8<n::Bad, void> place=written:nns@52:16
 keys  key=partial:CanMutateConst@45:8<n::Bad, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:CanMutateConst@45:8<n::Bad, void> root[0]=n::Bad
 keys  key=partial:CanMutateConst@45:8<n::Bad, void> root[1]=failed
-keys  key=partial:CanTakeAdl@24:8<n::Bad, void> rows=1 unaccounted=0 failed
+keys  key=partial:CanTakeAdl@24:8<n::Bad, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:CanTakeAdl@24:8<n::Bad, void> fail=sema_ovl_no_viable_function_in_call at=24:38
 keys  key=partial:CanTakeAdl@24:8<n::Bad, void> place=written:nns@49:16
 keys  key=partial:CanTakeAdl@24:8<n::Bad, void> place=unplaced reason=unrecorded-selection

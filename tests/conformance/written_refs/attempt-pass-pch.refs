@@ -1,0 +1,34 @@
+attempt_pass_pch.h:5:39-5:40  type  'T' -> T@attempt_pass_pch.h:5:17 in=(anonymous)@attempt_pass_pch.h:5:43
+attempt_pass_pch.h:5:37-5:38  template  'O' -> n::O@attempt_pass_pch.h:4:27 in=(anonymous)@attempt_pass_pch.h:5:43
+attempt_pass_pch.h:6:18-6:19  type  'J' -> n::J@attempt_pass_pch.h:3:8 in=(anonymous)@attempt_pass_pch.h:6:21
+attempt_pass_pch.h:8:37-8:43  expr  'toJSON' -> (dependent) in=fwd@attempt_pass_pch.h:8:82 def=0+adl
+attempt_pass_pch.h:8:37-8:43  expr  'toJSON' -> n::toJSON@12:19 spec=fwd<n::K, int>@attempt_pass_pch.h:8:82 how=adl adl-ns=n@attempt_pass_pch.h:1:11 adl-cls=n::K@attempt_pass_pch.h:2:8 adl-bring=n@attempt_pass_pch.h:1:11<-n::K@attempt_pass_pch.h:2:8 routes=adl-ns(n@attempt_pass_pch.h:1:11->n::toJSON@12:19)
+attempt_pass_pch.h:8:37-8:43  expr  'toJSON' -> (unresolved) key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 how=adl adl-ns=n@attempt_pass_pch.h:1:11 adl-cls=n::K@attempt_pass_pch.h:2:8 adl-bring=n@attempt_pass_pch.h:1:11<-n::K@attempt_pass_pch.h:2:8 routes=adl-ns(n@attempt_pass_pch.h:1:11->n::toJSON@attempt_pass_pch.h:5:24),adl-ns(n@attempt_pass_pch.h:1:11->n::toJSON@attempt_pass_pch.h:6:5) failed
+attempt_pass_pch.h:8:52-8:53  type  'T' -> T@attempt_pass_pch.h:8:17 in=fwd@attempt_pass_pch.h:8:82
+attempt_pass_pch.h:10:37-10:43  expr  'toJSON' -> (dependent) in=rev@attempt_pass_pch.h:10:85 def=0+adl
+attempt_pass_pch.h:10:37-10:43  expr  'toJSON' -> n::toJSON@attempt_pass_pch.h:6:5 spec=rev<n::J, int>@attempt_pass_pch.h:10:85 how=adl adl-ns=n@attempt_pass_pch.h:1:11 adl-cls=n::J@attempt_pass_pch.h:3:8 adl-bring=n@attempt_pass_pch.h:1:11<-n::J@attempt_pass_pch.h:3:8 routes=adl-ns(n@attempt_pass_pch.h:1:11->n::toJSON@attempt_pass_pch.h:6:5)
+attempt_pass_pch.h:10:37-10:43  expr  'toJSON' -> (unresolved) key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::J>#default1/e1 how=adl adl-ns=n@attempt_pass_pch.h:1:11 adl-cls=n::J@attempt_pass_pch.h:3:8 adl-bring=n@attempt_pass_pch.h:1:11<-n::J@attempt_pass_pch.h:3:8 routes=adl-ns(n@attempt_pass_pch.h:1:11->n::toJSON@attempt_pass_pch.h:5:24),adl-ns(n@attempt_pass_pch.h:1:11->n::toJSON@attempt_pass_pch.h:6:5),adl-ns(n@attempt_pass_pch.h:1:11->n::toJSON@12:19),adl-ns(n@attempt_pass_pch.h:1:11->n::toJSON@12:42) failed
+attempt_pass_pch.h:10:52-10:53  type  'T' -> T@attempt_pass_pch.h:10:17 in=rev@attempt_pass_pch.h:10:85
+attempt_pass_pch.h:12:20-12:21  nns  'n' -> n@attempt_pass_pch.h:1:11 in=static_assert@attempt_pass_pch.h:12:1 routes=ord(::->n@attempt_pass_pch.h:1:11)
+attempt_pass_pch.h:12:23-12:24  type  'K' -> n::K@attempt_pass_pch.h:2:8 q=attempt_pass_pch.h:12:20 in=static_assert@attempt_pass_pch.h:12:1 routes=qual(n@attempt_pass_pch.h:1:11->n::K@attempt_pass_pch.h:2:8)
+attempt_pass_pch.h:12:16-12:19  expr  'fwd' -> fwd<n::K>@attempt_pass_pch.h:9:35 found=fwd@attempt_pass_pch.h:9:35 in=static_assert@attempt_pass_pch.h:12:1 adl-ns= routes=ord(::->fwd@attempt_pass_pch.h:9:35)
+attempt_pass_pch.h:13:19-13:20  nns  'n' -> n@attempt_pass_pch.h:1:11 in=static_assert@attempt_pass_pch.h:13:1 routes=ord(::->n@attempt_pass_pch.h:1:11)
+attempt_pass_pch.h:13:22-13:23  type  'J' -> n::J@attempt_pass_pch.h:3:8 q=attempt_pass_pch.h:13:19 in=static_assert@attempt_pass_pch.h:13:1 routes=qual(n@attempt_pass_pch.h:1:11->n::J@attempt_pass_pch.h:3:8)
+attempt_pass_pch.h:13:15-13:18  expr  'rev' -> rev<n::J, decltype(toJSON(*(const n::J *)nullptr, 0))>@attempt_pass_pch.h:10:85 found=rev@attempt_pass_pch.h:10:85 in=static_assert@attempt_pass_pch.h:13:1 adl-ns= routes=ord(::->rev@attempt_pass_pch.h:10:85)
+12:32-12:33  type  'K' -> n::K@attempt_pass_pch.h:2:8 in=(anonymous)@12:35
+12:55-12:56  type  'J' -> n::J@attempt_pass_pch.h:3:8 in=(anonymous)@12:58
+13:19-13:20  nns  'n' -> n@attempt_pass_pch.h:1:11 in=static_assert@13:1 routes=ord(::->n@12:11)
+13:22-13:23  type  'K' -> n::K@attempt_pass_pch.h:2:8 q=13:19 in=static_assert@13:1 routes=qual(n@attempt_pass_pch.h:1:11->n::K@attempt_pass_pch.h:2:8)
+13:15-13:18  expr  'fwd' -> fwd<n::K, decltype(toJSON(*(const n::K *)nullptr))>@attempt_pass_pch.h:8:82 found=fwd@attempt_pass_pch.h:8:82 in=static_assert@13:1 adl-ns= routes=ord(::->fwd@attempt_pass_pch.h:8:82)
+14:20-14:21  nns  'n' -> n@attempt_pass_pch.h:1:11 in=static_assert@14:1 routes=ord(::->n@12:11)
+14:23-14:24  type  'J' -> n::J@attempt_pass_pch.h:3:8 q=14:20 in=static_assert@14:1 routes=qual(n@attempt_pass_pch.h:1:11->n::J@attempt_pass_pch.h:3:8)
+14:16-14:19  expr  'rev' -> rev<n::J>@attempt_pass_pch.h:11:35 found=rev@attempt_pass_pch.h:11:35 in=static_assert@14:1 adl-ns= routes=ord(::->rev@attempt_pass_pch.h:11:35)
+keys  key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=attempt_pass_pch.h:8:37
+keys  key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@attempt_pass_pch.h:12:16
+keys  key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::J>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::J>#default1/e1 fail=sema_ovl_ambiguous_call at=attempt_pass_pch.h:10:37
+keys  key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::J>#default1/e1 place=written:expr@14:16
+token-less  attempt_pass_pch.h:8:56  builtin-conversion -> (builtin) in=fwd@attempt_pass_pch.h:8:82 spec=fwd<n::K, int>@attempt_pass_pch.h:8:82 how=builtin
+token-less  attempt_pass_pch.h:10:56  builtin-conversion -> (builtin) in=rev@attempt_pass_pch.h:10:85 spec=rev<n::J, int>@attempt_pass_pch.h:10:85 how=builtin
+token-less  attempt_pass_pch.h:10:65  builtin-conversion -> (builtin) in=rev@attempt_pass_pch.h:10:85 spec=rev<n::J, int>@attempt_pass_pch.h:10:85 how=builtin

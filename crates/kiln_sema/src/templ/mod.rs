@@ -450,6 +450,12 @@ pub struct TemplState {
     /// WP-5033 M3): reading the specification charges. Carried in PCH
     /// snapshots and module images.
     pub(crate) exc_spec_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Cached satisfaction checks `(concept or template, canonical
+    /// arguments)` whose computation charged a holder (rule O, spec/ast.md
+    /// §18.14.11): a cache hit with no committed `Satisfaction` key
+    /// charges the reader as the first check did. Carried in PCH
+    /// snapshots (module images do not carry the satisfaction cache).
+    pub(crate) sat_memo_miss: kiln_source::fx::FxHashSet<(DeclId, ArgListId)>,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution
@@ -1039,6 +1045,13 @@ impl Sema<'_, '_> {
         }
         self.templ.heads.pop();
         self.ast.templates.dependent_depth = self.ast.templates.dependent_depth.saturating_sub(1);
+        self.clear_head_reads();
+    }
+
+    /// The written-refs position where the innermost template head began
+    /// (`act_on_template_params_start`).
+    pub(crate) fn head_refs_start(&self) -> Option<u32> {
+        self.templ.heads.last().map(|h| h.refs.0)
     }
 
     fn param_head(&self, name: Option<(Symbol, Loc)>, loc: Loc) -> DeclHead {
@@ -1101,7 +1114,9 @@ impl Sema<'_, '_> {
         if !self.in_template() {
             return;
         }
-        let found = self.lookup_name(name, crate::lookup::LookupKind::Ordinary);
+        // Only a diagnostic depends on the answer: its reads are muted.
+        let found =
+            self.with_reads_muted(|| self.lookup_name(name, crate::lookup::LookupKind::Ordinary));
         let [p] = found.decls[..] else { return };
         let k = self.kind_of(p);
         if !kiln_ast::templates::is_template_parm_kind(k)

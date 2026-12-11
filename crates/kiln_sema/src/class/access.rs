@@ -718,12 +718,14 @@ impl Sema<'_, '_> {
         // gain friendship from the declaration and must run now so the
         // instantiation note is not lost when its frame pops.
         if !self.inst.stack.is_sfinae()
+            && self.only_delayable_frames()
             && self.delayed_access_depth.last().is_some_and(|&(_, ctx, _)| {
-                ctx == self.access_start()
+                self.delayed_access_ctx_matches(ctx)
                     && (self.inst.stack.is_empty() || !self.kind_of(ctx).is_function())
             })
         {
-            self.delayed_access.push(check);
+            let seq = self.next_delayed_seq();
+            self.delayed_access.push((seq, check));
             return true;
         }
         self.run_access_check(check)
@@ -1003,15 +1005,18 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let found = self.lookup_qualified_dn(q.ctx, name, LookupKind::All);
+        let found = self.lookup_using_target(q.ctx, name);
         let Some(naming) = found.naming else { return };
         // clang names the members through an object of the current class
         // (`setBaseObjectType` in `BuildUsingDeclaration`), so a derived
         // class may redeclare a protected base member ([class.protected]).
         let object = Some(self.ast.first(self.ctx));
         for (i, &d) in found.decls.iter().enumerate() {
+            // The qualifier's own injected-class-name names its
+            // constructors ([class.qual]/2); a base's is a member of that
+            // base, checked as one ([class.pre]/2, WP-5071).
             if self.kind_of(d) == DeclKind::CXXConstructor
-                || self.injected_class(d, naming).is_some()
+                || self.injected_class(d, naming).is_some_and(|c| same_class(self, c, naming))
             {
                 continue;
             }
@@ -1761,6 +1766,139 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Next monotonic sequence number shared by delayed access checks and
+    /// delayed deprecation warnings so interleaved entries flush in
+    /// recording order (clang's single `ParsingDeclRAIIObject` pool).
+    pub(crate) fn next_delayed_seq(&mut self) -> u64 {
+        let s = self.delayed_diag_seq;
+        self.delayed_diag_seq = s.wrapping_add(1);
+        s
+    }
+
+    /// Opens a delay point for a variable initializer (clang's
+    /// `ParsingDeclRAIIObject` stays active across the initializer, so
+    /// initializer errors like arity diagnostics precede delayed access
+    /// checks). Always non-exempt ([temp.spec.general]/6 exempts only the
+    /// declarator, not the initializer) and leaves deprecation delay points
+    /// untouched (managed by [`Sema::begin_delayed_init_deprecation`]).
+    pub fn begin_delayed_init_access(&mut self) -> usize {
+        let level = self.delayed_access_depth.len();
+        self.delayed_access_depth.push((self.delayed_access.len(), self.ctx, false));
+        level
+    }
+
+    /// Closes paired initializer deprecation and access delay points in a
+    /// single recording-order pass (matching clang's single
+    /// `ParsingDeclRAIIObject` pool).
+    pub fn end_delayed_init_diagnostics(
+        &mut self,
+        depr_level: Option<usize>,
+        access_level: Option<usize>,
+        decl: Option<DeclId>,
+    ) {
+        let (deprs, check_outer_init) = match depr_level {
+            Some(level) => {
+                let mut check_outer = true;
+                let mut held = Vec::new();
+                while self.depr_points.len() > level {
+                    let l = self.depr_points.len();
+                    let popped = self.depr_points.pop();
+                    check_outer = popped.is_none_or(|(_, _, v)| v.is_none());
+                    held.extend(self.take_delayed_deprecations(l, decl));
+                }
+                self.module_drop_declarator_uses(level);
+                (held, check_outer)
+            }
+            None => (Vec::new(), true),
+        };
+        let mut checks = Vec::new();
+        if let Some(level) = access_level {
+            while self.delayed_access_depth.len() > level {
+                let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { break };
+                let start = start.min(self.delayed_access.len());
+                let drained = self.delayed_access.drain(start..);
+                if !exempt {
+                    checks.extend(drained);
+                }
+            }
+        }
+        self.emit_merged_delayed(deprs, check_outer_init, checks, decl);
+    }
+
+    /// Emits delayed deprecation warnings and delayed access checks in
+    /// recording order (with deprecation before access when both share a
+    /// source location, matching clang's `DiagnoseUseOfDecl` before
+    /// `CheckLookupAccess`).
+    fn emit_merged_delayed(
+        &mut self,
+        deprs: Vec<(Diag, bool, u64)>,
+        check_outer_init: bool,
+        checks: Vec<(u64, AccessCheck)>,
+        decl: Option<DeclId>,
+    ) {
+        let at = decl.unwrap_or(self.ctx);
+        let access_ctx = decl.map(|d| self.access_context_of(d));
+        let mut deprs = deprs.into_iter().peekable();
+        let mut checks = checks.into_iter().peekable();
+        loop {
+            match (deprs.peek(), checks.peek()) {
+                (Some((d, _, dseq)), Some((aseq, c))) => {
+                    if d.loc() == c.loc || dseq < aseq {
+                        let (d, unavail, _) = deprs.next().expect("peeked");
+                        self.emit_delayed_deprecation(d, unavail, at, check_outer_init);
+                    } else {
+                        let (_, c) = checks.next().expect("peeked");
+                        let saved = self.ctx;
+                        if let Some(ctx) = access_ctx {
+                            self.ctx = ctx;
+                        }
+                        self.run_access_check(c);
+                        self.ctx = saved;
+                    }
+                }
+                (Some(_), None) => {
+                    for (d, unavail, _) in deprs {
+                        self.emit_delayed_deprecation(d, unavail, at, check_outer_init);
+                    }
+                    break;
+                }
+                (None, Some(_)) => {
+                    let saved = self.ctx;
+                    if let Some(ctx) = access_ctx {
+                        self.ctx = ctx;
+                    }
+                    for (_, c) in checks {
+                        self.run_access_check(c);
+                    }
+                    self.ctx = saved;
+                    break;
+                }
+                (None, None) => break,
+            }
+        }
+    }
+
+    /// Whether the current access context is `target`, walking past enclosing
+    /// lambda bodies (which do not open an undelayed access scope in clang,
+    /// whereas local classes, nested non-lambda functions, and
+    /// requires-expression bodies check access immediately).
+    fn delayed_access_ctx_matches(&self, target: DeclId) -> bool {
+        let mut cur = self.access_start();
+        for _ in 0..4096 {
+            if cur == target {
+                return true;
+            }
+            if let Some(l) = self.ast.call_op_lambda(cur) {
+                let closure = self.ast.exprs.lambdas.get(l).closure;
+                let Some(parent) = self.ast.decls.get(closure).ctx() else { return false };
+                cur = parent;
+            } else {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Opens a delay point: access checks until the matching
     /// [`Sema::end_delayed_access`] wait for the declaration they belong
     /// to ([class.access]/7, spec/sema-class.md §2.4). For the parser,
@@ -1841,16 +1979,26 @@ impl Sema<'_, '_> {
     /// them in the current context).
     pub fn end_delayed_access(&mut self, decl: Option<DeclId>) {
         let Some((start, _, exempt)) = self.delayed_access_depth.pop() else { return };
-        let level = self.depr_points.len().saturating_sub(1);
-        self.end_delayed_deprecation_to(level, decl);
-        self.run_delayed_access(start, exempt, decl);
+        let start = start.min(self.delayed_access.len());
+        let drained: Vec<(u64, AccessCheck)> = self.delayed_access.drain(start..).collect();
+        let checks = if exempt { Vec::new() } else { drained };
+        let (deprs, check_outer_init) = if let Some(popped) = self.depr_points.pop() {
+            let level = self.depr_points.len();
+            let check_outer = popped.2.is_none();
+            let held = self.take_delayed_deprecations(level + 1, decl);
+            self.module_drop_declarator_uses(level);
+            (held, check_outer)
+        } else {
+            (Vec::new(), true)
+        };
+        self.emit_merged_delayed(deprs, check_outer_init, checks, decl);
     }
 
     /// Runs (or, `exempt`, drops) the delayed access checks from `start`
     /// on in the context of `decl`.
     fn run_delayed_access(&mut self, start: usize, exempt: bool, decl: Option<DeclId>) {
         let start = start.min(self.delayed_access.len());
-        let checks: Vec<AccessCheck> = self.delayed_access.drain(start..).collect();
+        let checks: Vec<(u64, AccessCheck)> = self.delayed_access.drain(start..).collect();
         if checks.is_empty() || exempt {
             return;
         }
@@ -1858,7 +2006,7 @@ impl Sema<'_, '_> {
         if let Some(d) = decl {
             self.ctx = self.access_context_of(d);
         }
-        for c in checks {
+        for (_, c) in checks {
             self.run_access_check(c);
         }
         self.ctx = saved;
@@ -1866,7 +2014,11 @@ impl Sema<'_, '_> {
 
     /// The context whose access a declaration's own names are checked in:
     /// a function or class is its own context; a friend declaration is in
-    /// the befriending class; anything else its semantic context.
+    /// the befriending class; anything else its semantic context — except
+    /// a block-scope declaration inside a GNU statement expression in a
+    /// local class's default member initializer or member default argument,
+    /// which [`Sema::block_decl_ctx`] parents in the enclosing function
+    /// while access remains in the local class (`self.ctx`; WP-2474).
     fn access_context_of(&self, d: DeclId) -> DeclId {
         let n = self.ast.decls.get(d);
         if n.misc().friend() != FriendKind::None {
@@ -1883,7 +2035,11 @@ impl Sema<'_, '_> {
         {
             return self.access_context_of(p);
         }
-        n.ctx().unwrap_or(self.ctx)
+        let ctx = n.ctx().unwrap_or(self.ctx);
+        if ctx != self.ctx && ctx == self.block_decl_ctx() {
+            return self.ctx;
+        }
+        ctx
     }
 
     /// Points `s` at context `from`, recomputing its effective context
