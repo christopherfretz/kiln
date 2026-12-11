@@ -17,10 +17,10 @@
 //   the miss. A member class template of a non-template class is such a
 //   pattern: `MT::In<int>` charges, while a miss of a sibling of `In` in
 //   `MT` does not reach it.
-// - A member whose instantiation looks a name up in a class and finds it in
-//   the class's base set reads the class's dependent base-specifier choices
-//   (and those of its bases): a choice that read a missed specialization
-//   charges it (section 4). A lookup that stays in the class, a
+// - A class member lookup that goes on into a class's bases reads that
+//   class's base-specifier choice: a choice that read a missed specialization
+//   charges the innermost key and every open member (sections 4 and 5, every
+//   lookup form). A name found in the class or a nearer class, a
 //   non-dependent or pure base and a fully keyed choice charge nothing.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -267,3 +267,79 @@ template <class T> struct SC11 : MidC<T> {
   template <class U> using rd = Pick<sizeof(U) == 1, typename SC11::type, int>;
 };
 using sc11 = SC11<long>::rd<char>;
+
+// 5. Every lookup form reads the choice (the read is in class member lookup
+//    itself): a helper alias substituted inside a member (`MemT`, `GetV`), a
+//    member access (`.m`, `.f()`), a namespace-scope alias, an unqualified
+//    name in class scope (a class template and a non-template class over a
+//    specialization whose choice missed) and a failed lookup in a partial
+//    specialization's match charge. Complete: each twin over a fully keyed
+//    choice, and a name found in a nearer class that hides the chosen base.
+struct MB5 { using type = Meta; static constexpr int v = 1; static Meta f(); Meta m; };
+struct OB5 { using type = Other; static constexpr int v = 2; static Other f(); Other m; };
+struct MZ5 { static constexpr int z = 1; };
+template <class X> using GetV = IC<int, X::v>;
+template <class X> using GetTT = typename X::t;
+template <class X, class = void> struct HasZ { static constexpr int value = 2; };
+template <class X> struct HasZ<X, decltype(void(X::z))> { static constexpr int value = 1; };
+template <class T> struct GB5 : Pick<__is_same(typename TrB<T>::type, Meta), MB5, OB5>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, MemT<GB5>, int>;
+};
+using gb5 = GB5<long>::rd<char>;
+template <class T> struct GL5 : Pick<__is_same(typename TrB<T>::type, Meta), MB5, OB5>::type {
+  template <class U> using rd = GetV<GL5>;
+};
+using gl5 = GL5<long>::rd<char>;
+template <class T> struct GC5 : Pick<__is_same(typename TrB<T>::type, Meta), MB5, OB5>::type {
+  template <class U>
+  using rd = Pick<sizeof(U) == 1, decltype(dv<typename Pick<sizeof(U) != 0, GC5, int>::type &>().m), int>;
+};
+using gc5 = GC5<long>::rd<char>;
+template <class T> struct GF5 : Pick<__is_same(typename TrB<T>::type, Meta), MB5, OB5>::type {
+  template <class U>
+  using rd = Pick<sizeof(U) == 1, decltype(dv<typename Pick<sizeof(U) != 0, GF5, int>::type &>().f()), int>;
+};
+using gf5 = GF5<long>::rd<char>;
+template <class T> struct GN5 : Pick<__is_same(typename TrB<T>::type, Meta), MB5, OB5>::type {};
+using gn5 = MemT<GN5<long>>;
+template <class T> struct GQ5 : GN5<long> {
+  template <class U> using rd = Pick<sizeof(U) == 1, type, int>;
+};
+using gq5 = GQ5<int>::rd<char>;
+struct GU5 : GN5<long> { using t = type; };
+using gu5 = GetTT<GU5>;
+template <class T> struct GZ5 : Pick<__is_same(typename TrB<T>::type, Meta), MZ5, OB5>::type {};
+constexpr int gz5 = HasZ<GZ5<long>>::value;
+template <class T> struct GBC5 : Pick<__is_same(typename TrBC<T>::type, Meta), MB5, OB5>::type {
+  template <class U> using rd = Pick<sizeof(U) == 1, MemT<GBC5>, int>;
+};
+using gbc5 = GBC5<long>::rd<char>;
+template <class T> struct GLC5 : Pick<__is_same(typename TrBC<T>::type, Meta), MB5, OB5>::type {
+  template <class U> using rd = GetV<GLC5>;
+};
+using glc5 = GLC5<long>::rd<char>;
+template <class T> struct GCC5 : Pick<__is_same(typename TrBC<T>::type, Meta), MB5, OB5>::type {
+  template <class U>
+  using rd = Pick<sizeof(U) == 1, decltype(dv<typename Pick<sizeof(U) != 0, GCC5, int>::type &>().m), int>;
+};
+using gcc5 = GCC5<long>::rd<char>;
+template <class T> struct GFC5 : Pick<__is_same(typename TrBC<T>::type, Meta), MB5, OB5>::type {
+  template <class U>
+  using rd = Pick<sizeof(U) == 1, decltype(dv<typename Pick<sizeof(U) != 0, GFC5, int>::type &>().f()), int>;
+};
+using gfc5 = GFC5<long>::rd<char>;
+template <class T> struct GNC5 : Pick<__is_same(typename TrBC<T>::type, Meta), MB5, OB5>::type {};
+using gnc5 = MemT<GNC5<long>>;
+template <class T> struct GQC5 : GNC5<long> {
+  template <class U> using rd = Pick<sizeof(U) == 1, type, int>;
+};
+using gqc5 = GQC5<int>::rd<char>;
+struct GUC5 : GNC5<long> { using t = type; };
+using guc5 = GetTT<GUC5>;
+template <class T> struct GZC5 : Pick<__is_same(typename TrBC<T>::type, Meta), OB5, MZ5>::type {};
+constexpr int gzc5 = HasZ<GZC5<long>>::value;
+template <class T> struct GHidMid5 : Pick<__is_same(typename TrB<T>::type, Meta), MB5, OB5>::type {
+  using type = int;
+};
+template <class T> struct GHid5 : GHidMid5<T> {};
+using ghid5 = MemT<GHid5<long>>;

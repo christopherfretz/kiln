@@ -37266,10 +37266,13 @@ fn wp5068_alias_accounts(dump: &str) -> std::collections::BTreeMap<String, Strin
 /// a member function, a field, a conversion function, a base class, an
 /// enumerator, a static member's value, a nested class, a member class
 /// template, a partial specialization's members), a member class template
-/// of a non-template class, and a member that looks a name up in its class
+/// of a non-template class, a member that looks a name up in its class
 /// and finds it in a base a missed base-specifier choice selected (directly,
-/// through a base's choice, through a member typedef).
-const WP5068_MEMBERS_CHARGED: [&str; 38] = [
+/// through a base's choice, through a member typedef), and every other
+/// lookup form into such a base (a helper alias substituted inside a member,
+/// a member access, a namespace-scope alias, an unqualified name in class
+/// scope).
+const WP5068_MEMBERS_CHARGED: [&str; 47] = [
     "A1<long>::mty<int>",
     "MAT<A1<long>>",
     "A3<long>::bad<int>",
@@ -37308,14 +37311,24 @@ const WP5068_MEMBERS_CHARGED: [&str; 38] = [
     "S11<long>::rd<char>",
     "S12<long>::rd<char>",
     "S8<long>::inh<char>",
+    "GB5<long>::rd<char>",
+    "MemT<GB5<long>>",
+    "GL5<long>::rd<char>",
+    "GetV<GL5<long>>",
+    "GC5<long>::rd<char>",
+    "GF5<long>::rd<char>",
+    "MemT<GN5<long>>",
+    "GQ5<int>::rd<char>",
+    "GetTT<GU5>",
 ];
 /// WP-5068: keys that stay complete: a member alias template that names only
 /// a clean sibling (at the instantiation and at the definition), one that
 /// names none, a member class template whose enclosing class's sibling
 /// misses, a lookup that stays in a class whose base choice missed, a sibling
 /// that does not look into the base, a non-dependent and a pure dependent
-/// base, and the clean twins.
-const WP5068_MEMBERS_COMPLETE: [&str; 21] = [
+/// base, a name found in a nearer class that hides the chosen base, and the
+/// clean twins.
+const WP5068_MEMBERS_COMPLETE: [&str; 31] = [
     "O1<long>::ok<char>",
     "O2<int>::ok<char>",
     "O3<int>::ok<char>",
@@ -37337,6 +37350,16 @@ const WP5068_MEMBERS_COMPLETE: [&str; 21] = [
     "SC6<long>::rd<char>",
     "SC7<long>::rd<char>",
     "SC11<long>::rd<char>",
+    "GBC5<long>::rd<char>",
+    "MemT<GBC5<long>>",
+    "GLC5<long>::rd<char>",
+    "GetV<GLC5<long>>",
+    "GCC5<long>::rd<char>",
+    "GFC5<long>::rd<char>",
+    "MemT<GNC5<long>>",
+    "GQC5<int>::rd<char>",
+    "GetTT<GUC5>",
+    "MemT<GHid5<long>>",
 ];
 
 /// WP-5068 (spec/ast.md §18.14.11): the members of class templates are
@@ -37384,6 +37407,12 @@ static_assert(__is_same(s8::type, int) && __is_same(s8b::type, char));
 static_assert(__is_same(s9::type, Meta) && __is_same(s10::type, Meta));
 static_assert(__is_same(sc5::type, Meta) && sc6::type::value == 1 && __is_same(sc7, Meta));
 static_assert(__is_same(sc11::type, Meta));
+static_assert(__is_same(gb5::type, {exp}) && gl5::value == {e} && __is_same(gc5::type, {exp}));
+static_assert(__is_same(gf5::type, {exp}) && __is_same(gn5, {exp}) && __is_same(gq5::type, {exp}));
+static_assert(__is_same(gu5, {exp}) && gz5 == {e} && __is_same(ghid5, int));
+static_assert(__is_same(gbc5::type, Meta) && glc5::value == 1 && __is_same(gcc5::type, Meta));
+static_assert(__is_same(gfc5::type, Meta) && __is_same(gnc5, Meta) && __is_same(gqc5::type, Meta));
+static_assert(__is_same(guc5, Meta) && gzc5 == 2);
 "
             );
             let (_, dump) = key_accounts("class_template_members_flip.cpp", &twin, compat);
@@ -37400,6 +37429,17 @@ static_assert(__is_same(sc11::type, Meta));
                     accounts.get(label).map(String::as_str),
                     Some("0"),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            // A failed lookup into the base set reads the choice too; a
+            // found one delegates its row to the base-clause key (WP-4986).
+            let gz5 = if m { 0 } else { 1 };
+            for (spec, u) in [("GZ5<long>", gz5), ("GZC5<long>", 0)] {
+                let row = format!("<{spec}, void> rows=1 unaccounted={u}");
+                assert!(
+                    dump.lines()
+                        .any(|l| l.starts_with("keys  key=partial:HasZ@") && l.contains(&row)),
+                    "HasZ<{spec}> sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
         }
