@@ -4245,6 +4245,7 @@ impl Sema<'_, '_> {
             return None;
         }
 
+        self.add_default_arg_delegation_miss(s);
         let account = self.compute_deduction_account(s, reached, pending_left);
         self.commit_recorded_key(s, outcome, &account, failure)
     }
@@ -10732,6 +10733,7 @@ impl Sema<'_, '_> {
         } else if charges_constant_evaluation(s.kind) {
             self.add_constexpr_lookup_misses(s);
         }
+        self.add_default_arg_delegation_miss(s);
         let prefix = if entry.is_some()
             || child != SubstFail::NO_CHILD
             || !matches!(reason, FailReason::MISMATCH | FailReason::CONSTRAINT)
@@ -10985,7 +10987,9 @@ impl Sema<'_, '_> {
     /// default's value in its identity: the key whose substitution filled
     /// the default reads it, so a default whose own key is charged charges
     /// it too (spec/ast.md §18.14.11). One miss, whatever the number of
-    /// charged defaults; an uncounted target is already unlinked.
+    /// charged defaults; an uncounted target is already unlinked. Every
+    /// close that commits an account calls it: a completed key, a failed
+    /// one and a function template deduction, passed or failed.
     fn add_default_arg_delegation_miss(&self, s: &mut KeyScope) {
         if s.has_miss() {
             return;

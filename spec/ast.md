@@ -13684,9 +13684,12 @@ Over-reporting is acceptable; under-reporting is a defect.
     initialized from `V`, a partial specialization selected by it, or a
     member typedef reading a type default are pure in the specialization
     itself. So the default's charge is not left to a recursive reader: a
-    key closing with a `DefaultArg` delegation whose committed target has
-    a nonzero account takes one miss of its own (`unaccounted-misses`),
-    for every default kind an owning class, variable or alias template
+    key committing with a `DefaultArg` delegation whose committed target
+    has a nonzero account takes one miss of its own (`unaccounted-misses`),
+    whether it closes completed or failed (a failing partial match or
+    alias whose own failure reads the default's value), and so does a
+    function template `Deduction` key, passed or failed, that formed such
+    a specialization in its signature; for every default kind an owning class, variable or alias template
     writes (type, non-type, and template template parameters, defaults
     inherited from an earlier declaration, and instantiated member-template
     defaults) and for every key kind that fills it (`Alias`, `BaseClause`,
