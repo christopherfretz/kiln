@@ -13634,13 +13634,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   being in `body_miss`. Cost, with keys on only (without
   `-fkiln-written-ref-keys` no body extent opens and no closure is
   walked): the closure is walked again by every evaluation that reaches
-  it, linear in the evaluations. On a synthetic worst case (a call graph
-  just under the cap, each key evaluating it and doing nothing else) a key
-  costs about 4.3 times what it did without the walk; the speculative
-  folds of the expressions in `constexpr` bodies, which evaluate under the
-  body extent, make parsing such bodies about 1.5 times as costly; on
-  real code (all the libstdc++ headers, LLVM's support library) the
-  difference is within measurement noise. A per-function memo of the
+  it, linear in the evaluations and bounded by the cap; parsing a body
+  walks none (its speculative folds run no walk). On a chain of
+  `constexpr` functions each calling the previous one, the parse with no
+  key is within measurement noise of what it was without body extents
+  (125 to 4000 functions), and 50 keys each evaluating a closure just
+  under the cap (225 functions) make the parse about 1.5 times as costly,
+  about 2 ms per key in a debug build; past the cap the walk stops at
+  the cap. On real code (all the libstdc++ headers, LLVM's support
+  library) the difference is within measurement noise. A per-function memo of the
   closure's verdict, kept until a miss is recorded, is planned follow-up
   work. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
