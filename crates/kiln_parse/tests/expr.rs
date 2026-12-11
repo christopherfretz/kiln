@@ -41,6 +41,219 @@ fn expr_call_arity() {
     p.assert_diag("note: candidate function not viable: requires 1 argument, but 2 were provided");
 }
 
+/// [over.match.viable]/2, [class.access]/7: arity-non-viable sole-candidate
+/// ADL calls diagnose "no matching function" before deduced-return-type use
+/// checks, and variable initializers delay access checks so arity diagnostics
+/// precede access diagnostics (matching clang).
+#[test]
+fn expr_call_sole_candidate_arity_and_access_order() {
+    let p = parse("namespace n { struct K {}; auto f(const K &, int); } auto x = f(n::K{});");
+    assert_eq!(
+        p.diags,
+        vec![
+            "1:63 error: no matching function for call to 'f'",
+            "1:33 note: candidate function not viable: requires 2 arguments, but 1 was provided",
+        ]
+    );
+
+    let p = parse(
+        "struct K {}; struct W { private: static int k(const K &, int); }; int x = W::k(K{});",
+    );
+    assert_eq!(
+        p.diags,
+        vec![
+            "1:83 error: too few arguments to function call, expected 2, have 1",
+            "1:45 note: 'k' declared here",
+            "1:78 error: 'k' is a private member of 'W'",
+            "1:45 note: declared private here",
+        ]
+    );
+
+    let p = parse(
+        "struct K {}; struct W { private: static int k(const K &, int); }; void f() { W::k(K{}); }",
+    );
+    assert_eq!(
+        p.diags,
+        vec![
+            "1:81 error: 'k' is a private member of 'W'",
+            "1:45 note: declared private here",
+            "1:86 error: too few arguments to function call, expected 2, have 1",
+            "1:45 note: 'k' declared here",
+        ]
+    );
+}
+
+/// [class.access]/7, [expr.prim.req], [dcl.attr.deprecated], [temp.inst]:
+/// variable initializers delay access across enclosing lambda bodies, check
+/// requires-expression bodies and non-delayable template instantiations
+/// immediately, and flush interleaved deprecation and access diagnostics in
+/// recording order (matching clang 19 and 22).
+#[test]
+fn expr_init_delayed_access_lambda_requires_deprecation_order() {
+    let p = parse(
+        "struct K {};\n\
+         struct W { private: static int p(); static int k(const K &, int); };\n\
+         int x = [] { return W::p(); }() + W::k(K{});\n\
+         void g() { int y = [] { return W::p(); }() + W::k(K{}); (void)y; }\n\
+         decltype([] { return W::p(); }()) z = W::k(K{});\n\
+         int q = requires { W::p(); } + W::k(K{});",
+    );
+    assert_eq!(
+        p.diags,
+        vec![
+            "3:43 error: too few arguments to function call, expected 2, have 1",
+            "2:48 note: 'k' declared here",
+            "3:24 error: 'p' is a private member of 'W'",
+            "2:32 note: declared private here",
+            "3:38 error: 'k' is a private member of 'W'",
+            "2:48 note: declared private here",
+            "4:54 error: too few arguments to function call, expected 2, have 1",
+            "2:48 note: 'k' declared here",
+            "4:35 error: 'p' is a private member of 'W'",
+            "2:32 note: declared private here",
+            "4:49 error: 'k' is a private member of 'W'",
+            "2:48 note: declared private here",
+            "5:47 error: too few arguments to function call, expected 2, have 1",
+            "2:48 note: 'k' declared here",
+            "5:42 error: 'k' is a private member of 'W'",
+            "2:48 note: declared private here",
+            "5:25 error: 'p' is a private member of 'W'",
+            "2:32 note: declared private here",
+            "6:23 error: 'p' is a private member of 'W'",
+            "2:32 note: declared private here",
+            "6:40 error: too few arguments to function call, expected 2, have 1",
+            "2:48 note: 'k' declared here",
+            "6:35 error: 'k' is a private member of 'W'",
+            "2:48 note: declared private here",
+        ]
+    );
+
+    // Paired delayed access and deprecation diagnostics flush in recording order
+    // (with deprecation before access when both share a source location).
+    let p = parse(
+        "[[deprecated]] int d();\n\
+         struct W { private: static int p(); [[deprecated]] static int k(int, int); };\n\
+         int x = W::p() + d();\n\
+         int y = d() + W::p();\n\
+         int z = W::k(1);",
+    );
+    assert_eq!(
+        p.diags,
+        vec![
+            "3:12 error: 'p' is a private member of 'W'",
+            "2:32 note: declared private here",
+            "3:18 warning: 'd' is deprecated",
+            "1:3 note: 'd' has been explicitly marked deprecated here",
+            "4:9 warning: 'd' is deprecated",
+            "1:3 note: 'd' has been explicitly marked deprecated here",
+            "4:18 error: 'p' is a private member of 'W'",
+            "2:32 note: declared private here",
+            "5:15 error: too few arguments to function call, expected 2, have 1",
+            "2:63 note: 'k' declared here",
+            "5:12 warning: 'k' is deprecated",
+            "2:39 note: 'k' has been explicitly marked deprecated here",
+            "5:12 error: 'k' is a private member of 'W'",
+            "2:63 note: declared private here",
+        ]
+    );
+
+    // Generic lambda instantiated from a variable initializer (including a
+    // friend's static member definition) keeps its instantiation note and does
+    // not inherit the variable's access context.
+    let p = parse(
+        "struct V;\n\
+         struct W { private: static int p(); friend struct V; };\n\
+         auto l1 = [](auto a) { return decltype(a)::p(); };\n\
+         int x = l1(W{});\n\
+         auto l2 = [](auto a) { return decltype(a)::p(); };\n\
+         struct V { static int x; };\n\
+         int V::x = l2(W{});",
+    );
+    assert_eq!(p.diags.len(), 6, "{:?}", p.diags);
+    assert_eq!(p.diags[0], "3:44 error: 'p' is a private member of 'W'");
+    assert!(
+        p.diags[1].starts_with("4:11 note: in instantiation of function template specialization"),
+        "{:?}",
+        p.diags
+    );
+    assert_eq!(p.diags[2], "2:32 note: declared private here");
+    assert_eq!(p.diags[3], "5:44 error: 'p' is a private member of 'W'");
+    assert!(
+        p.diags[4].starts_with("7:14 note: in instantiation of function template specialization"),
+        "{:?}",
+        p.diags
+    );
+    assert_eq!(p.diags[5], "2:32 note: declared private here");
+}
+
+/// [class.local], [class.access]/7 (GNU statement expressions): a local
+/// declaration inside a statement expression in a local class's default member
+/// initializer, member default argument, nested class default member
+/// initializer, or nested statement expression (parented to the enclosing
+/// function by `block_decl_ctx`) keeps the local class's access context when
+/// flushing delayed initializer and decl-specifier access checks, while still
+/// rejecting private members of unrelated classes (and preserving
+/// arity-before-access ordering).
+#[test]
+fn expr_stmt_expr_local_in_default_member_init_keeps_class_access() {
+    let p = parse(
+        "int members() {\n\
+           struct L {\n\
+           private:\n\
+             int p = 4;\n\
+             static int sp() { return 5; }\n\
+             struct PN { int v = 6; };\n\
+           public:\n\
+             int f1 = ({ int tf = p + sp() + PN{}.v; tf; });\n\
+             int f2 = ({ PN pn = PN{}; using A = PN; A a{}; pn.v + a.v; });\n\
+             int m(int a = ({ PN y{6}; int t = sp() + y.v; t; })) { return a; }\n\
+             struct M { int g = ({ PN y{6}; int z = sp(); y.v + z; }); };\n\
+             int f4 = ({ int o = ({ PN w{6}; int u = sp(); w.v + u; }); o; });\n\
+           };\n\
+           return L{}.f1 + L{}.f2 + L{}.m() + L::M{}.g + L{}.f4;\n\
+         }\n\
+         template <class T> T in_template() {\n\
+           struct L {\n\
+           private:\n\
+             T p = 4;\n\
+             static T sp() { return 5; }\n\
+             struct PN { T v = 6; };\n\
+           public:\n\
+             T f1 = ({ PN x{}; T tf = p + sp() + x.v; tf; });\n\
+             T m(T a = ({ PN y{6}; T t = sp() + y.v; t; })) { return a; }\n\
+             struct M { T g = ({ PN y{6}; T z = sp(); y.v + z; }); };\n\
+             T f4 = ({ T o = ({ PN w{6}; T u = sp(); w.v + u; }); o; });\n\
+           };\n\
+           typename L::M lm;\n\
+           return L{}.f1 + L{}.m() + lm.g + L{}.f4;\n\
+         }\n\
+         int inst() { return in_template<int>(); }",
+    );
+    p.assert_clean();
+
+    // Unrelated private member in the same statement-expression local's
+    // initializer is still rejected, with arity before access.
+    let p = parse(
+        "struct K {};\n\
+         struct W { private: static int k(const K &, int); };\n\
+         int bad() {\n\
+           struct L {\n\
+             int f = ({ int tf = W::k(K{}); tf; });\n\
+           };\n\
+           return L{}.f;\n\
+         }",
+    );
+    assert_eq!(
+        p.diags,
+        vec![
+            "5:29 error: too few arguments to function call, expected 2, have 1",
+            "2:32 note: 'k' declared here",
+            "5:24 error: 'k' is a private member of 'W'",
+            "2:32 note: declared private here",
+        ]
+    );
+}
+
 /// [expr.call]: variadic arguments undergo default promotions.
 #[test]
 fn expr_call_variadic_promotion() {

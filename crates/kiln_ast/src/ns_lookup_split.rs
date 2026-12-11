@@ -964,7 +964,7 @@ impl OpeningSplit {
         let site_opt = match limit {
             LookupLimit::Site(site) => Some(site),
             LookupLimit::EndOfTu => None,
-            LookupLimit::Decl(_) => return,
+            LookupLimit::Decl(_) | LookupLimit::BeforeDeclIndex(_) => return,
         };
         let Some(exact) = &view.exact else { return };
         for holder in std::iter::once(ns).chain(self.inline_set(ast, ns)) {
@@ -1258,6 +1258,7 @@ fn reopen_before_limit(sm: &SourceManager, ast: &Ast, at: Loc, limit: LookupLimi
             let loc = ast.decls.get(d).loc();
             loc.is_valid() && loc_le(sm, at, loc)
         }
+        LookupLimit::BeforeDeclIndex(_) => false,
         LookupLimit::Site(site) => {
             loc_lt(sm, at, site.at) || (!site.before_boundary && at == site.at)
         }

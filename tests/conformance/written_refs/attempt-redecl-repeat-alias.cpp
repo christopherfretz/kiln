@@ -4,8 +4,8 @@
 // redeclaration identity, so `A<n::K>` is not diverged; `p2`'s default
 // template argument repeats the same alias identity once more, against the
 // committed key. `B<m::K>` is the negative: the redeclaration of `g` adds a
-// default argument, which changes the candidate's arity, so the two runs'
-// found declarations differ and the key is diverged.
+// default argument, so the two runs' found declarations differ and the key
+// is diverged; `q`'s second run substitutes, so its key is too (WP-5001).
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: attempt-redecl-repeat-alias.refs
