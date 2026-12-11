@@ -52,12 +52,12 @@
 38:51-38:52  nns  'P' -> lib::P@35:27 in=(anonymous)@38:99
 38:78-38:79  nns  'C' -> C@38:26 in=(anonymous)@38:99
 38:81-38:89  type  'iterator' -> (dependent) q=38:78 in=(anonymous)@38:99 dep-lookup=type-member
-38:81-38:89  type  'iterator' -> (dependent) key=deduce:lib::du(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
-38:81-38:89  type  'iterator' -> (unresolved) key=deduce:lib::du(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
+38:81-38:89  type  'iterator' -> (dependent) key=deduce:lib::du(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
+38:81-38:89  type  'iterator' -> (unresolved) key=deduce:lib::du(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
 38:66-38:68  nns  'In' -> (dependent) q=38:51 in=(anonymous)@38:99 dep-lookup=type-member
-38:66-38:68  nns  'In' -> lib::P<int>::In@36:29 key=deduce:lib::du(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
+38:66-38:68  nns  'In' -> lib::P<int>::In@36:29 key=deduce:lib::du(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
 38:92-38:96  type  'type' -> (dependent) q=38:66 in=(anonymous)@38:99 dep-lookup=type-member
-38:92-38:96  type  'type' -> (dependent) key=deduce:lib::du(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
+38:92-38:96  type  'type' -> (dependent) key=deduce:lib::du(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
 40:23-40:25  expr  'du' -> lib::du<int>@39:24 found=lib::du@39:24 in=lib::use_du@40:5 adl-ns= routes=ord(lib@10:11->lib::du@39:24)
 41:36-41:37  type  'C' -> C@41:26 in=(anonymous)@41:40
 41:53-41:56  nns  'lib' -> lib@10:11 q=::41:51 in=(anonymous)@41:106 routes=qual(::->lib@23:11)
@@ -65,12 +65,12 @@
 41:58-41:59  nns  'P' -> lib::P@35:27 q=41:53 in=(anonymous)@41:106 routes=qual(lib@10:11->lib::P@35:27)
 41:85-41:86  nns  'C' -> C@41:26 in=(anonymous)@41:106
 41:88-41:96  type  'iterator' -> (dependent) q=41:85 in=(anonymous)@41:106 dep-lookup=type-member
-41:88-41:96  type  'iterator' -> (dependent) key=deduce:lib::dq(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
-41:88-41:96  type  'iterator' -> (unresolved) key=deduce:lib::dq(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
+41:88-41:96  type  'iterator' -> (dependent) key=deduce:lib::dq(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
+41:88-41:96  type  'iterator' -> (unresolved) key=deduce:lib::dq(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
 41:73-41:75  nns  'In' -> (dependent) q=41:58 in=(anonymous)@41:106 dep-lookup=type-member
-41:73-41:75  nns  'In' -> lib::P<int>::In@36:29 key=deduce:lib::dq(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
+41:73-41:75  nns  'In' -> lib::P<int>::In@36:29 key=deduce:lib::dq(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
 41:99-41:103  type  'type' -> (dependent) q=41:73 in=(anonymous)@41:106 dep-lookup=type-member
-41:99-41:103  type  'type' -> (dependent) key=deduce:lib::dq(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
+41:99-41:103  type  'type' -> (dependent) key=deduce:lib::dq(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 failed
 43:23-43:25  expr  'dq' -> lib::dq<int>@42:24 found=lib::dq@42:24 in=lib::use_dq@43:5 adl-ns= routes=ord(lib@10:11->lib::dq@42:24)
 keys  key=deduce:lib::Q<int>::cg(type-parameter-0-0 &&, typename lib::Q<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:lib::Q<int>::cg(type-parameter-0-0 &&, typename lib::Q<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=30:79
@@ -81,12 +81,12 @@ keys  key=deduce:lib::Q<int>::cq(type-parameter-0-0 &&, typename lib::Q<int>::In
 keys  key=deduce:lib::Q<int>::cu(type-parameter-0-0 &&, typename lib::Q<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:lib::Q<int>::cu(type-parameter-0-0 &&, typename lib::Q<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=26:66
 keys  key=deduce:lib::Q<int>::cu(type-parameter-0-0 &&, typename lib::Q<int>::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@33:30
-keys  key=deduce:lib::dq(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 rows=4 unaccounted=0 failed cert=1
-keys  key=deduce:lib::dq(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 fail=sema_nested_name_spec_non_tag at=41:88
-keys  key=deduce:lib::dq(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 place=written:expr@43:23
-keys  key=deduce:lib::du(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 rows=4 unaccounted=0 failed cert=1
-keys  key=deduce:lib::du(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 fail=sema_nested_name_spec_non_tag at=38:81
-keys  key=deduce:lib::du(type-parameter-0-1 &&, typename template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 place=written:expr@40:23
+keys  key=deduce:lib::dq(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 rows=4 unaccounted=0 failed cert=1
+keys  key=deduce:lib::dq(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 fail=sema_nested_name_spec_non_tag at=41:88
+keys  key=deduce:lib::dq(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 place=written:expr@43:23
+keys  key=deduce:lib::du(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 rows=4 unaccounted=0 failed cert=1
+keys  key=deduce:lib::du(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 fail=sema_nested_name_spec_non_tag at=38:81
+keys  key=deduce:lib::du(type-parameter-0-1 &&, typename lib::P<type-parameter-0-0>::template In<typename type-parameter-0-1::iterator>::type *) -> int template<type-parameter-0-0, type-parameter-0-1><int, int>#signature/e1 place=written:expr@40:23
 keys  key=deduce:lib::mq(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:lib::mq(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=18:67
 keys  key=deduce:lib::mq(type-parameter-0-0 &&, typename lib::O::In<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@20:23

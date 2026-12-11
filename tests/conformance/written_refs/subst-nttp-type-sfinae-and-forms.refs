@@ -170,10 +170,10 @@ keys  key=alias:ProbeAlias@55:7<n1::A> rows=0 unaccounted=0 cert=1
 keys  key=alias:ProbeAlias@55:7<n1::A> delegation=nttp-type:NT@30:8<n1::A>#1
 keys  key=alias:ProbeAlias@55:7<n1::A> place=written:expr@64:15
 keys  key=alias:ProbeAlias@55:7<n1::A> root[0]=NT<n1::A, 0>
-keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 rows=0 unaccounted=0 failed cert=1
-keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 fail=child child=nttp-type:fn_explicit@83:15<Bad>#1
-keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 delegation=nttp-type:fn_explicit@83:15<Bad>#1
-keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 place=written:expr@91:15
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 rows=0 unaccounted=0 failed cert=1
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 fail=child child=nttp-type:fn_explicit@83:15<Bad>#1
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 delegation=nttp-type:fn_explicit@83:15<Bad>#1
+keys  key=deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2 place=written:expr@91:15
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 fail=child child=alias:ProbeAlias@55:7<Bad>
 keys  key=deduce:via_alias(int, NT<type-parameter-0-0, (int)0> *) -> int template<type-parameter-0-0><Bad>#deduce/e1 delegation=alias:ProbeAlias@55:7<Bad>
@@ -228,7 +228,7 @@ keys  key=nttp-type:Pack@122:8<n1::A>#1 place=written:nns@127:15
 keys  key=nttp-type:Pack@122:8<n1::A>#1 root[0]=decltype(f(mk<A>()))
 keys  key=nttp-type:fn_explicit@83:15<Bad>#1 rows=2 unaccounted=0 failed cert=1
 keys  key=nttp-type:fn_explicit@83:15<Bad>#1 fail=sema_undeclared_var_use at=82:29
-keys  key=nttp-type:fn_explicit@83:15<Bad>#1 place=subst:deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<NT::type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2
+keys  key=nttp-type:fn_explicit@83:15<Bad>#1 place=subst:deduce:fn_explicit(int) -> int template<type-parameter-0-0, (decltype(f(mk<type-parameter-0-0>())))value-parameter-0-1><Bad>#explicit1/e2
 keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 rows=2 unaccounted=0 cert=1
 keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 place=written:expr@90:15
 keys  key=nttp-type:fn_explicit@83:15<n1::A>#1 root[0]=decltype(f(mk<A>()))

@@ -146,10 +146,10 @@
 162:51-162:52  nns  'U' -> U@161:19 in=(anonymous)@162:58
 162:54-162:55  expr  'f' -> (dependent) q=162:51 in=(anonymous)@162:58 dep-lookup=type-member
 162:54-162:55  expr  'f' -> DepStaticFn<int>::f@157:15 spec=r1_dep_exc_addr<int>::test<DepStaticFn<int>>@162:15
-162:54-162:55  expr  'f' -> DepStaticFn<char>::f@157:15 key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 failed
+162:54-162:55  expr  'f' -> DepStaticFn<char>::f@157:15 key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 failed
 162:50-162:51  operator  '&' -> (dependent) in=(anonymous)@162:58 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 162:50-162:51  operator  '&' -> (builtin) spec=r1_dep_exc_addr<int>::test<DepStaticFn<int>>@162:15 how=builtin routes=none
-162:50-162:51  operator  '&' -> (builtin) key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 how=builtin routes=none failed
+162:50-162:51  operator  '&' -> (builtin) key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 how=builtin routes=none failed
 162:20-162:28  template  'SameType' -> SameType@21:8 in=(anonymous)@162:58
 165:54-165:55  type  'T' -> T@159:17 in=r1_dep_exc_addr::value@165:21
 165:42-165:53  template  'DepStaticFn' -> DepStaticFn@156:8 in=r1_dep_exc_addr::value@165:21
@@ -236,7 +236,7 @@ keys  key=base-clause:u_default_targ@78:8<int> place=unplaced reason=class-defin
 keys  key=base-clause:u_default_targ@78:8<int> root[0]=IC<bool, r1_default_targ<int>::value>
 keys  key=base-clause:u_default_targ@78:8<int> unaccounted-misses=1
 keys  key=base-clause:u_dep_exc_addr@168:8<char> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:u_dep_exc_addr@168:8<char> delegation=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1
+keys  key=base-clause:u_dep_exc_addr@168:8<char> delegation=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1
 keys  key=base-clause:u_dep_exc_addr@168:8<char> place=unplaced reason=class-definition
 keys  key=base-clause:u_dep_exc_addr@168:8<char> root[0]=IC<bool, r1_dep_exc_addr<char>::value>
 keys  key=base-clause:u_dep_exc_addr@168:8<char> unaccounted-misses=1
@@ -272,9 +272,9 @@ keys  key=base-clause:u_using_decl@107:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:u_using_decl@107:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:u_using_decl@107:8<int> root[0]=IC<bool, r1_using_decl<int>::value>
 keys  key=base-clause:u_using_decl@107:8<int> unaccounted-misses=1
-keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
-keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
-keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::test(SameType<void (*)() noexcept, (<dependent type>)&r1_dep_exc_addr<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 place=spec:expr@165:37 in=r1_dep_exc_addr<char>@160:8
+keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 place=spec:expr@165:37 in=r1_dep_exc_addr<char>@160:8
 keys  key=partial:EI@16:8<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@16:8<true, void> place=spec:expr@75:37 in=r1_default_targ<int>@70:8
 keys  key=partial:EI@16:8<true, void> root[0]=true

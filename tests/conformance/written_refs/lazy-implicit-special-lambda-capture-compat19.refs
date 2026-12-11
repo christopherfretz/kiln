@@ -14,7 +14,7 @@
 25:19-25:22  type  'Str' -> Str@13:8 in=SRef::operator=@25:39
 25:8-25:15  nns  'is_same' -> is_same@17:36 in=SRef::operator=@25:39
 25:25-25:30  expr  'value' -> (dependent) q=25:8 in=SRef::operator=@25:39 dep-lookup=type-member
-25:25-25:30  expr  'value' -> is_same<const SRef &, Str>::value@17:68 key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 failed
+25:25-25:30  expr  'value' -> is_same<const SRef &, Str>::value@17:68 key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 failed
 25:32-25:36  type  'SRef' -> SRef@20:8 in=SRef::operator=@25:39 how=injected
 25:3-25:7  template  'ei_t' -> ei_t@16:41 in=SRef::operator=@25:39
 25:49-25:50  type  'T' -> T@24:19 in=(anonymous)@25:53
@@ -31,11 +31,11 @@
 37:9-37:11  expr  'ip' -> ip@36:27 in=use@34:6
 keys  key=alias:ei_t@16:41<false, SRef> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:ei_t@16:41<false, SRef> fail=sema_typename_nested_not_found at=16:67
-keys  key=alias:ei_t@16:41<false, SRef> place=subst:deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 rows=1 unaccounted=0 failed cert=1
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 fail=child child=alias:ei_t@16:41<false, SRef>
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 delegation=alias:ei_t@16:41<false, SRef>
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=tokenless:lambda-capture#0@35:15
-keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<SRef::(enclosing function)::type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=unplaced reason=unrecorded-selection
+keys  key=alias:ei_t@16:41<false, SRef> place=subst:deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 fail=child child=alias:ei_t@16:41<false, SRef>
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 delegation=alias:ei_t@16:41<false, SRef>
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=tokenless:lambda-capture#0@35:15
+keys  key=deduce:SRef::operator=(type-parameter-0-0 &&) -> typename ei<(<dependent type>)is_same<type-parameter-0-0, Str>::value, SRef>::type & template<type-parameter-0-0><const SRef &>#signature/e0 place=unplaced reason=unrecorded-selection
 token-less  21:22  builtin-conversion -> (builtin) in=SRef::Data@21:15 how=builtin
 token-less  35:15  lambda-capture[0] -> (none) in=(lambda at lazy-implicit-special-lambda-capture-compat19.cpp:35:14)::@35:15

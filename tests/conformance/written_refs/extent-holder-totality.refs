@@ -393,7 +393,7 @@
 179:49-179:50  nns  'B' -> B@179:17 in=and_fn@179:25
 179:52-179:57  expr  'value' -> (dependent) q=179:49 in=and_fn@179:25 dep-lookup=type-member
 179:52-179:57  expr  'value' -> MB::value@60:25 spec=and_fn<SNC<long>>@179:25 naming=SNC<long>@70:27
-179:52-179:57  expr  'value' -> (unresolved) key=deduce:and_fn(int) -> IC<bool, (<dependent type>)(enclosing function)::type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 naming=SN<long>@69:27 failed
+179:52-179:57  expr  'value' -> (unresolved) key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 naming=SN<long>@69:27 failed
 179:40-179:42  template  'IC' -> IC@25:32 in=and_fn@179:25
 180:20-180:22  template  'IC' -> IC@25:32 in=and_fn@180:36
 181:49-181:50  type  'B' -> B@181:17 in=And@181:27
@@ -1367,7 +1367,7 @@
 658:20-658:24  template  'AgMc' -> AgMc@654:27 in=static_assert@658:1
 658:15-658:19  concept  'KAgg' -> KAgg@645:28 in=static_assert@658:1
 keys  key=alias:AV@182:26<SN<long>> rows=1 unaccounted=1 cert=0
-keys  key=alias:AV@182:26<SN<long>> delegation=deduce:and_fn(int) -> IC<bool, (<dependent type>)(enclosing function)::type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1
+keys  key=alias:AV@182:26<SN<long>> delegation=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1
 keys  key=alias:AV@182:26<SN<long>> place=written:template@186:14
 keys  key=alias:AV@182:26<SN<long>> root[0]=IC<bool, And<SN<long>>::value>
 keys  key=alias:AV@182:26<SN<long>> unaccounted-misses=1
@@ -1887,7 +1887,7 @@ keys  key=base-clause:Agw@647:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:Agw@647:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), Ag2, Ag1>::type
 keys  key=base-clause:Agw@647:27<long> unaccounted-misses=1
 keys  key=base-clause:And@181:27<SN<long>> rows=1 unaccounted=1 cert=0
-keys  key=base-clause:And@181:27<SN<long>> delegation=deduce:and_fn(int) -> IC<bool, (<dependent type>)(enclosing function)::type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1
+keys  key=base-clause:And@181:27<SN<long>> delegation=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1
 keys  key=base-clause:And@181:27<SN<long>> place=unplaced reason=class-definition
 keys  key=base-clause:And@181:27<SN<long>> root[0]=decltype(and_fn<SN<long>>(0))
 keys  key=base-clause:And@181:27<SN<long>> unaccounted-misses=1
@@ -1946,9 +1946,9 @@ keys  key=base-clause:SQC@153:27<long> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:SQC@153:27<long> delegation=alias:TAC@72:26<long>
 keys  key=base-clause:SQC@153:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:SQC@153:27<long> root[0]=Pick<__is_same(TAC<long>, Meta), MB, OB>::type
-keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)(enclosing function)::type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 rows=1 unaccounted=0 failed cert=1
-keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)(enclosing function)::type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 fail=sema_no_member at=179:52
-keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)(enclosing function)::type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 place=spec:expr@181:42 in=And<SN<long>>@181:27
+keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 fail=sema_no_member at=179:52
+keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 place=spec:expr@181:42 in=And<SN<long>>@181:27
 keys  key=default:DefA@288:44<long>#1 rows=0 unaccounted=0 cert=0
 keys  key=default:DefA@288:44<long>#1 delegation=alias:TA@71:26<long>
 keys  key=default:DefA@288:44<long>#1 place=unplaced reason=class-definition
