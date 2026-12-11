@@ -3276,7 +3276,15 @@ impl Parser<'_, '_> {
         let kw_loc = self.bump().span.lo;
         let (keyword, scoped, scoped_loc) = self.parse_tag_key(ds, k);
         let tag_amark = self.s.ast.clause_extents.attr_mark();
+        // The tag's head attributes, qualifier and name are claimed by the
+        // tag it declares (spec/ast.md §18.3).
+        let qmark = self.s.records_written_refs().then(|| self.s.ast.written_ref_mark());
+        // The head's attributes read under a scope and an extent of their
+        // own (a requested alignment, spec/ast.md §18.14.11): the tag they
+        // declare is not known yet.
+        let reads = self.s.begin_tag_head_reads();
         let mut attrs = self.parse_tag_key_attrs(keyword, inst_head);
+        let mut head_missed = self.s.end_tag_head_reads(reads, None);
         // clang `ParseClassSpecifier`: `struct __is_void` makes a
         // revertible trait keyword an identifier for the rest of the
         // translation unit (`TryKeywordIdentFallback`), so library headers
@@ -3291,9 +3299,6 @@ impl Parser<'_, '_> {
         let incomplete_standalone = self.incomplete_standalone_tag_qualifier(ds, keyword, qual_loc);
         let splice_qual = self.at_splice().then_some(qual_loc);
         let qual_pos = self.pos();
-        // The tag's qualifier and name are claimed by the tag it declares
-        // (spec/ast.md §18.3).
-        let qmark = self.s.records_written_refs().then(|| self.s.ast.written_ref_mark());
         let (qual, mut qual_failed) = self.parse_tag_qualifier_checked(ds);
         let ext_qual = if self.pos() == qual_pos { Loc::INVALID } else { qual_loc };
         let qualifier = qual.map(|q| q.ctx);
@@ -3345,12 +3350,17 @@ impl Parser<'_, '_> {
         // clang `ParseEnumSpecifier`: a `:` after the name in a type-name
         // is not an enum-base (`_Generic(a, enum E: 1)`).
         let base_allowed = !(self.s.is_c() && ctx == DeclaratorContext::TypeName);
+        // An enum-base reads under the head's scope and extent: the
+        // underlying type it names is the enumeration's layout.
         let fixed = if keyword == TagKeyword::Enum && base_allowed {
-            if name.is_some() {
+            let reads = self.s.begin_tag_head_reads();
+            let fixed = if name.is_some() {
                 self.with_decl_order_exempt(Self::parse_enum_base)
             } else {
                 self.parse_enum_base()
-            }
+            };
+            head_missed |= self.s.end_tag_head_reads(reads, None);
+            fixed
         } else {
             None
         };
@@ -3368,6 +3378,7 @@ impl Parser<'_, '_> {
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
             self.tag_mark = qmark;
+            self.tag_head_missed = head_missed;
             self.parse_class_template_id_tag(
                 ds,
                 keyword,
@@ -3396,6 +3407,7 @@ impl Parser<'_, '_> {
             self.ext_tag_qual = ext_qual;
             self.tag_link = link;
             self.tag_mark = qmark;
+            self.tag_head_missed = head_missed;
             self.parse_class_template_id_tag(
                 ds,
                 keyword,
@@ -3415,7 +3427,9 @@ impl Parser<'_, '_> {
         }
         let mut final_loc = None;
         if is_class && name.is_some() {
+            let reads = self.s.begin_tag_head_reads();
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
+            head_missed |= self.s.end_tag_head_reads(reads, None);
             final_loc = self.parse_class_virt_specifiers();
         }
         let tag_amark_end = self.s.ast.clause_extents.attr_mark();
@@ -3614,6 +3628,9 @@ impl Parser<'_, '_> {
             self.ext_tag_head(d, kw_loc, ext_qual, name);
         }
         self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
+        if head_missed && matches!(use_, TagUse::Declaration | TagUse::Definition) {
+            self.s.note_tag_head_read_miss(d);
+        }
         if use_ != TagUse::Reference {
             self.s.ast.clause_extents.bind_attrs_range(
                 tag_amark,
@@ -3823,6 +3840,7 @@ impl Parser<'_, '_> {
         let mut attrs = attrs.to_vec();
         let ext_qual = std::mem::replace(&mut self.ext_tag_qual, Loc::INVALID);
         let link = std::mem::replace(&mut self.tag_link, RefQualifier::NONE);
+        let mut head_missed = std::mem::take(&mut self.tag_head_missed);
         let qmark = self.tag_mark.take();
         let tag_template_kw = self.tag_template_kw.take();
         let mut name_end = Loc::INVALID;
@@ -3831,7 +3849,9 @@ impl Parser<'_, '_> {
         let parsed = self.parse_template_arg_list().map(|a| {
             arg_hi = self.s.written_ref_len();
             name_end = self.prev_end();
+            let reads = self.s.begin_tag_head_reads();
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
+            head_missed |= self.s.end_tag_head_reads(reads, None);
             let final_loc = self.parse_class_virt_specifiers();
             (a, final_loc, self.tag_use(ds, true, final_loc, ctx))
         });
@@ -3932,6 +3952,9 @@ impl Parser<'_, '_> {
                     kiln_ast::clause_extents::AttrTarget::Decl(d),
                 );
                 self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
+                if head_missed && matches!(use_, TagUse::Declaration | TagUse::Definition) {
+                    self.s.note_tag_head_read_miss(d);
+                }
             }
             if !matches!(use_, TagUse::Reference | TagUse::Friend) {
                 self.s.claim_written_proto_params(tag_proto_decls, named);
@@ -4077,14 +4100,20 @@ impl Parser<'_, '_> {
             self.parse_attributes(&mut attrs);
             let en_amark_end = self.s.ast.clause_extents.attr_mark();
             let mut init = None;
+            let mut reads = None;
             if self.eat(Punct::Equal).is_some() {
                 self.reject_unused_pragmas_expected("expression");
+                // A read scope (spec/ast.md §18.14.11, WP-5078): the
+                // enumerator's bit.
+                reads = self.s.begin_part_reads(kiln_sema::PartRead::Enumerator, false);
                 init = self.parse_constant_expr();
                 if init.is_none() {
                     self.skip_until(&[Punct::Comma, Punct::RBrace], false, false);
                 }
             }
             let en = self.s.act_on_enumerator(name, loc, init, &attrs);
+            let owner = (en != self.s.ast.tu).then_some(en);
+            self.s.end_part_reads(reads, kiln_sema::PartRead::Enumerator, owner);
             if en != self.s.ast.tu {
                 self.s.claim_written_names(wmark, Some(en));
                 self.s.ast.clause_extents.bind_attrs_range(
@@ -4118,7 +4147,9 @@ impl Parser<'_, '_> {
         if self.at_kw(Kw::Attribute) {
             let amark = self.s.ast.clause_extents.attr_mark();
             let mut attrs = Vec::new();
+            let reads = self.s.begin_tag_head_reads();
             self.parse_gnu_attr_seq(&mut attrs);
+            self.s.end_tag_head_reads(reads, Some(e));
             self.s
                 .ast
                 .clause_extents
@@ -5816,6 +5847,8 @@ impl Parser<'_, '_> {
         // converts it to the parameter type (WP-408).
         let typos = self.begin_typo_correction();
         let mark = self.s.begin_default_arg_uses();
+        // A read scope (spec/ast.md §18.14.11, WP-5078): the parameter's bit.
+        let reads = self.s.begin_part_reads(kiln_sema::PartRead::DefaultArg, false);
         let init = if self.at(Punct::LBrace) {
             self.parse_init_list().ok().map(Initializer::List)
         } else {
@@ -5824,12 +5857,14 @@ impl Parser<'_, '_> {
         self.correct_typos(typos, init.is_some());
         if let Some(init) = init {
             self.s.act_on_param_default_init(p, init);
+            self.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, p.decl);
             let arg = match p.default_arg {
                 DefaultArg::Parsed(e) if !p.invalid => Some(e),
                 _ => None,
             };
             self.s.end_default_arg_uses(mark, arg);
         } else {
+            self.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, p.decl);
             self.s.end_default_arg_uses(mark, None);
             p.invalid = true;
             self.skip_until(&[Punct::Comma, Punct::RParen], false, false);
@@ -5909,7 +5944,16 @@ impl Parser<'_, '_> {
                             && self
                                 .s
                                 .act_on_start_this_scope(d.ctx == DeclaratorContext::Member, quals);
+                        // A read scope (spec/ast.md §18.14.11, WP-5078):
+                        // the function's bit, once it is declared.
+                        let reads =
+                            self.s.begin_part_reads(kiln_sema::PartRead::ExceptionSpec, false);
                         exc = Some(self.parse_exception_spec());
+                        if self.s.end_part_reads(reads, kiln_sema::PartRead::ExceptionSpec, None)
+                            && d.chunks.is_empty()
+                        {
+                            d.noexcept_read_missed = true;
+                        }
                         self.s.act_on_end_this_scope(this);
                         if record_fn_refs {
                             d.noexcept_refs = Some((exc_lo, self.s.written_ref_len()));

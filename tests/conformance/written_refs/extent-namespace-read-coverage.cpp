@@ -71,7 +71,8 @@ struct UC1 { GTC::type f() const; };
 using cA1 = Ret<UC1>;
 
 // Open paths outside the rule's two clauses (follow-ups): an enumeration
-// passed as a template argument, an explicit or partial specialization
+// passed as a template argument (`E9`'s enum-base reads the unproved
+// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`), an explicit or partial specialization
 // declared by a missed argument (the variable template's and the class
 // template's forms charge once the missed argument selects them, under
 // `long`). A variable named before its definition charges through the

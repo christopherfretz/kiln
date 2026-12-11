@@ -13599,7 +13599,52 @@ Over-reporting is acceptable; under-reporting is a defect.
   (`template <class T> constexpr T v = fx();`). The member declaration extents (WP-5068) and the
   namespace-scope declaration extents (WP-5062) hold the non-dependent reads in the other parts of a
   template's definition (a function template's body, a default argument, a default member
-  initializer, an enumerator) and a non-template constexpr function's body read by a key directly. A
+  initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
+  The other declaration parts whose non-dependent parts are resolved
+  once where they are written run under the same read scope (WP-5078): a templated function's body
+  (its ctor-initializers included), a default argument, a default member initializer, an
+  enumerator's value, an exception specification (a function's, inline or replayed after its
+  class), the attributes of a class-head or enum-head, before or after its body (`alignas`,
+  whose type-id operand is a layout read as `alignof`'s, and GNU `aligned`), and an enum-base: the
+  head's tag is not declared yet when they are parsed. The head's attributes and an enum-base also
+  run under an extent of no entity, as a class's base clause runs under the class's extent outside
+  a template, so a substitution they miss (a partial selection they do not record, an unproved
+  `noexcept`: `alignas(Pick<noexcept(W<long>()), A8, A16>::type)`, `alignas(alignof(..))`,
+  `alignas(sizeof(..))`, `aligned(alignof(..))`) charges the scope; the extent's miss also charges
+  the holder below, an enclosing class's extent. The extent belongs to no entity, so the members of
+  a class whose head missed (a static data member, a nested class, an enumerator) stay complete.
+  Only the tag head and the enum-base have that extent. The other part read scopes (a default
+  argument, an enumerator's value, a templated function's body (its ctor-initializers included), a
+  default member initializer, a class template's member enumeration) and a variable's
+  initialization read scope see the classes they read, but not a partial selection they do not
+  record nor an unproved `noexcept` they evaluate: `int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)`, `int m = noexcept(W<long>())
+  ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
+  complete although the value follows the `noexcept`. This is a known limit (WP-5105), pinned
+  open by `extent-part-gaps.cpp`; the member and namespace-scope declaration extents (WP-5068,
+  WP-5062) hold all of these parts but a templated function's body, so only that one stays open. When the scope misses it marks the part's owner: the
+  parameter, the field, the enumerator, or the class or enumeration whose head it is enters
+  `extent_miss`; the function's first declaration enters `body_miss` (its body;
+  its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
+  constructor template whose body missed does not charge a constructor choice that only considers
+  it) or `exc_spec_miss` (an exception specification). PCH snapshots and module images carry
+  `body_miss` (shared with the constexpr body extents, WP-5075) as they carry the other two. Every static proof that reuses the part consults the
+  bit along the instantiated-from chain: `function_body_is_proved`, the constexpr definition and
+  delegation checks (`has_dependent_constexpr_definition`, the constexpr-body delegation, the
+  constructor pattern's member initializers), `default_arg_is_proved`, `field_nsdmi_is_proved` and
+  the default member initializer check, `enum_part_is_proved` and the enumerator initializer check
+  (an enumerator reads every enumerator before it, so one counting up from a missed value is not
+  proved, a sibling before it or in another enumeration is), `exception_spec_is_proved` and
+  `exc_spec_is_fixed`; `type_has_fixed_layout` fails for an enumeration without a fixed underlying
+  type whose values read a missed class (its underlying type, and so its size, follows them; a
+  fixed one does not, though a read of the values still charges), for an enumeration whose
+  enum-base read one (its fixed underlying type is then not proved), for a class or enumeration
+  whose head's requested alignment did, and for a class whose array bound or bit-field width did
+  (link completion already enters such a class). Not covered (known gaps, WP-5105): declarations
+  and keys built from the underlying or promoted type of an enumeration whose values or enum-base
+  missed, without reading its layout: an enum-base of `__underlying_type(Q)` or `decltype(+q)`, a
+  field of such a type, and `__underlying_type(Q)`, `+q` or `q + 0` in a key. A missed part charges every key that
+  reaches it, whichever reached it first; a read that does not reach it (the body's declared return
+  type, a default argument or member initializer that is replaced, another member) stays complete. A
   scope that closes without a key after it recorded a charge charges its parent. A scope that commits
   or reuses a key under an extent charges that extent unless the key is certified: its account is zero
   and every delegation and attempt edge it records is certified in turn (rule K). A keyed substitution
@@ -13923,7 +13968,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   definition) charge the key that evaluates the call, conservatively. A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
-  enumeration passed as a template argument, a name bound before its declaration's bit exists, and an
+  enumeration passed as a template argument (but one whose enum-base read a missed part, which the
+  enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
   explicit or partial specialization declared by a missed argument (complete until that argument
   selects it, then charged). Planned: pattern bits for the
   remaining "not held" clauses (the generic call operator template included). An unevaluated operand in a namespace-scope declaration (`noexcept`, a

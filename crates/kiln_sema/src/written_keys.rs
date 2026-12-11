@@ -360,6 +360,36 @@ pub struct VarInitReads {
     mark: usize,
 }
 
+/// An open tag-head read ([`Sema::begin_tag_head_reads`]): the head's
+/// read scope and, outside a template, an extent of no entity yet.
+#[derive(Debug)]
+pub struct TagHeadReads {
+    reads: Option<VarInitReads>,
+    extent: Option<MemberExtent>,
+}
+
+/// The written declaration part a read scope covers (spec/ast.md
+/// §18.14.11, WP-5078), beside a variable's initialization: what its
+/// owner's bit stands for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PartRead {
+    /// A templated function's body and ctor-initializers (the function).
+    Body,
+    /// A parameter's default argument (the parameter).
+    DefaultArg,
+    /// A field's default member initializer (the field).
+    MemberInit,
+    /// An enumerator's value (the enumerator).
+    Enumerator,
+    /// A function's exception specification (the function, in
+    /// `exc_spec_miss`).
+    ExceptionSpec,
+    /// The attributes of a class-head or enum-head, `alignas` and
+    /// `__attribute__((aligned))` among them, and an enum-base (the class
+    /// or enumeration, in `extent_miss`, [`Sema::note_tag_head_read_miss`]).
+    TagHead,
+}
+
 /// Which set a lazily computed member fact records its miss in (WP-5033
 /// M3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -6308,7 +6338,38 @@ impl Sema<'_, '_> {
     /// every read of the value consults the bit. The reads stay noted
     /// for an enclosing scope.
     pub fn end_var_init_reads(&mut self, r: Option<VarInitReads>, var: DeclId) {
-        let Some(r) = r else { return };
+        let missed = self.finish_read_scope(r, |s| {
+            let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
+            let dependent = s.var_pattern_type_dependent(var);
+            (dependent || !s.templ.extent_miss.is_empty())
+                && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
+        });
+        if missed {
+            let _ = self.insert_var_init_miss(self.ast.first(var));
+            if !matches!(self.extent_holder(), ExtentHolder::Key(_))
+                && let Some(id) = self.innermost_var_init_key()
+            {
+                // A member declaration extent (WP-5068) opened inside the
+                // variable's `VarInit` key holds the events; the key that
+                // holds the initialization is charged as well.
+                let s = &mut self.key_scopes.scopes[id.0 as usize];
+                s.misses = s.misses.saturating_add(1);
+            }
+        }
+    }
+
+    /// Closes a read scope [`Self::begin_var_init_reads`] opened: whether
+    /// a class it read missed (its subobject walk, or a `BaseClause` key
+    /// of its closure), it was charged outright, or `also` holds (asked
+    /// only when neither does). A charged scope charges its enclosing one,
+    /// whose part reads this one's; a key holding the scope is charged
+    /// when it missed. The reads stay noted for an enclosing scope.
+    fn finish_read_scope(
+        &mut self,
+        r: Option<VarInitReads>,
+        also: impl FnOnce(&Self) -> bool,
+    ) -> bool {
+        let Some(r) = r else { return false };
         let depth = self.key_scopes.class_read_depth.get();
         self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
         let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
@@ -6317,27 +6378,222 @@ impl Sema<'_, '_> {
             self.charge_var_init_reads();
         }
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
-        let init = self.ast.redecls_of(var).find_map(|d| self.ast.decls.var(d)?.init);
-        let dependent = self.var_pattern_type_dependent(var);
-        if self.drain_class_reads(&mut reads, false)
-            || charged
-            || ((dependent || !self.templ.extent_miss.is_empty())
-                && init.is_some_and(|init| self.var_init_expr_charges(var, init, dependent)))
-        {
-            let _ = self.insert_var_init_miss(self.ast.first(var));
-            if matches!(self.extent_holder(), ExtentHolder::Key(_)) {
-                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
-            } else if let Some(id) = self.innermost_var_init_key() {
-                // A member declaration extent (WP-5068) opened inside the
-                // variable's `VarInit` key holds the events; the key that
-                // holds the initialization is charged as well.
-                let s = &mut self.key_scopes.scopes[id.0 as usize];
-                s.misses = s.misses.saturating_add(1);
-            }
+        let missed = self.drain_class_reads(&mut reads, false) || charged || also(self);
+        if missed && matches!(self.extent_holder(), ExtentHolder::Key(_)) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
         if depth > 1 {
             self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
         }
+        missed
+    }
+
+    /// Opens the read scope of a written declaration part (spec/ast.md
+    /// §18.14.11, WP-5078), as [`Self::begin_var_init_reads`] does for a
+    /// variable's initializer: a default argument, a default member
+    /// initializer, an enumerator's value, an exception specification or
+    /// a tag head's attributes wherever it is written, and the body
+    /// (ctor-initializers included) of a templated function. Its non-dependent parts are resolved once,
+    /// here, for every specialization, so the part's own bit
+    /// ([`Self::end_part_reads`]) stands for them. `templated` is whether
+    /// the function whose body this is is a templated entity; the body of
+    /// any other function is no part a template proof reuses.
+    pub fn begin_part_reads(&mut self, part: PartRead, templated: bool) -> Option<VarInitReads> {
+        if part == PartRead::Body && !templated && !self.in_template() {
+            return None;
+        }
+        self.begin_var_init_reads()
+    }
+
+    /// Closes a [`Self::begin_part_reads`] scope: when it missed, the
+    /// part's owner `owner` records it: the parameter, the field, the
+    /// enumerator or the tag in `extent_miss`, the function in `body_miss` for its
+    /// body (its `extent_miss` bit is its declaration's) or in
+    /// `exc_spec_miss` for an exception specification. Returns whether it missed, for a part
+    /// whose owner is not declared yet (an exception specification parsed
+    /// in its declarator, [`Self::note_exc_spec_read_miss`]; a tag head's
+    /// leading attributes, [`Self::note_tag_head_read_miss`]).
+    pub fn end_part_reads(
+        &mut self,
+        r: Option<VarInitReads>,
+        part: PartRead,
+        owner: Option<DeclId>,
+    ) -> bool {
+        let missed = self.finish_read_scope(r, |_| false);
+        if missed && let Some(owner) = owner {
+            match part {
+                PartRead::ExceptionSpec => self.note_exc_spec_read_miss(owner),
+                PartRead::Body => {
+                    let _ = self.templ.body_miss.insert(self.ast.first(owner));
+                }
+                PartRead::DefaultArg
+                | PartRead::MemberInit
+                | PartRead::Enumerator
+                | PartRead::TagHead => {
+                    let _ = self.insert_extent_miss(self.ast.first(owner));
+                }
+            }
+        }
+        missed
+    }
+
+    /// Opens the reads of a tag head's attributes or an enum-base
+    /// (spec/ast.md §18.14.11, WP-5078): the [`PartRead::TagHead`] read
+    /// scope notes the classes they read, and an extent, as a class's opens
+    /// at its head before its base clause, holds what a substitution under
+    /// it misses (a partial selection it does not record, an unproved
+    /// `noexcept`). The tag may not be declared yet, so the extent stands
+    /// for no entity: its miss charges the read scope, which
+    /// [`Self::end_tag_head_reads`] reports. In a template the instantiated
+    /// tag is accounted as a specialization and no extent opens.
+    pub fn begin_tag_head_reads(&mut self) -> TagHeadReads {
+        let reads = self.begin_part_reads(PartRead::TagHead, false);
+        let extent = (reads.is_some() && !self.in_template())
+            .then(|| self.begin_member_extent(self.ast.tu, true));
+        TagHeadReads { reads, extent }
+    }
+
+    /// Closes [`Self::begin_tag_head_reads`]: whether the reads missed a
+    /// class or the extent missed. A tag `owner` already declared (the
+    /// attributes after its body) enters `extent_miss` here; the leading
+    /// ones are recorded by [`Self::note_tag_head_read_miss`].
+    pub fn end_tag_head_reads(&mut self, r: TagHeadReads, owner: Option<DeclId>) -> bool {
+        if let Some(me) = r.extent
+            && me.is_active()
+        {
+            // The base-choice reads queued on this extent apply before it
+            // closes, as for every other extent.
+            self.drain_base_choice_reads();
+            self.resolve_extent_pending();
+            self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
+            if self.key_scopes.extents.pop().is_some_and(|e| e.missed) {
+                // The head's read scope is the innermost one; the holder
+                // below (an enclosing class's extent, or the tag's own for
+                // the attributes after its body) is charged as it was
+                // before this extent opened.
+                self.charge_var_init_reads();
+                if me.observed {
+                    self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                }
+            }
+            self.maybe_clear_trait_holders();
+            #[cfg(debug_assertions)]
+            self.sync_read_audit();
+        }
+        self.end_part_reads(r.reads, PartRead::TagHead, owner)
+    }
+
+    /// Records that the head attributes or enum-base of tag `d`, parsed
+    /// before `d` is declared, read a missed class (a [`PartRead::TagHead`]
+    /// scope, WP-5078): a requested alignment or a fixed underlying type
+    /// decides the type's layout, so a class or enumeration that declares
+    /// or defines itself with them enters `extent_miss`, which [`Self::type_has_fixed_layout`] and
+    /// every walk over the class's declarations consult.
+    pub fn note_tag_head_read_miss(&mut self, d: DeclId) {
+        if matches!(
+            self.kind_of(d),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization | DeclKind::Enum
+        ) {
+            let _ = self.insert_extent_miss(self.ast.first(d));
+        }
+    }
+
+    /// Records that the written exception specification of function `f`
+    /// (a function template's pattern for a template) read a missed class
+    /// (WP-5078): its first declaration enters `exc_spec_miss`, which
+    /// [`Self::exception_spec_is_proved`] and [`Self::exc_spec_is_fixed`]
+    /// consult for every function instantiated from it.
+    pub fn note_exc_spec_read_miss(&mut self, f: DeclId) {
+        let f = match self.kind_of(f) {
+            DeclKind::FunctionTemplate => {
+                self.ast.template_info(f).and_then(|t| t.pattern).unwrap_or(f)
+            }
+            _ => f,
+        };
+        if self.kind_of(f).is_function() {
+            let _ = self.templ.exc_spec_miss.insert(self.ast.first(f));
+        }
+    }
+
+    /// Whether the written part `d` owns (a parameter's default argument,
+    /// a field's default member initializer, an enumerator's value), or
+    /// the part of a pattern `d` is instantiated from, read a missed class
+    /// ([`Self::end_part_reads`], WP-5078).
+    fn part_read_missed(&self, d: DeclId) -> bool {
+        let ast = &self.ast;
+        if self.templ.extent_miss.is_empty() {
+            return false;
+        }
+        let mut cur = d;
+        for _ in 0..32 {
+            if self.templ.extent_miss.contains(&ast.first(cur)) {
+                return true;
+            }
+            match ast.instantiated_from(cur).filter(|&p| p != cur) {
+                Some(p) => cur = p,
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether the written body of function pattern `pattern` read a
+    /// missed class (`body_miss`, [`Self::end_part_reads`], WP-5078). Only
+    /// the written pattern is consulted.
+    fn body_read_missed(&self, pattern: DeclId) -> bool {
+        !self.templ.body_miss.is_empty() && self.templ.body_miss.contains(&self.ast.first(pattern))
+    }
+
+    /// Whether the value of enumerator `d`, or of the pattern enumerator
+    /// it is instantiated from, counts from an enumerator whose written
+    /// value read a missed class (WP-5078): its own, or any earlier one of
+    /// its enumeration.
+    fn enumerator_read_missed(&self, d: DeclId) -> bool {
+        let ast = &self.ast;
+        if self.templ.extent_miss.is_empty() {
+            return false;
+        }
+        let mut cur = d;
+        for _ in 0..32 {
+            if let Some(e) = ast.decls.get(cur).ctx()
+                && ast
+                    .decls
+                    .members(e)
+                    .take_while(|&m| m != cur)
+                    .chain(std::iter::once(cur))
+                    .any(|m| self.templ.extent_miss.contains(&ast.first(m)))
+            {
+                return true;
+            }
+            match ast.instantiated_from(cur).filter(|&p| p != cur) {
+                Some(p) => cur = p,
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// Whether an enumerator of enumeration `e`, or of the pattern it is
+    /// instantiated from, has a written value that read a missed class
+    /// (WP-5078): its values then follow the miss, and so does its
+    /// underlying type when it is not fixed ([`Self::type_has_fixed_layout`]
+    /// skips this for a fixed one).
+    fn enum_values_read_missed(&self, e: DeclId) -> bool {
+        let ast = &self.ast;
+        if self.templ.extent_miss.is_empty() {
+            return false;
+        }
+        let mut cur = ast.definition(e).unwrap_or(e);
+        for _ in 0..32 {
+            if ast.decls.members(cur).any(|m| self.templ.extent_miss.contains(&ast.first(m))) {
+                return true;
+            }
+            match ast.instantiated_from(cur).filter(|&p| p != cur) {
+                Some(p) => cur = ast.definition(p).unwrap_or(p),
+                None => return false,
+            }
+        }
+        true
     }
 
     /// The recording `VarInit` key scope of the innermost instantiation
@@ -8759,6 +9015,9 @@ impl Sema<'_, '_> {
             for r in self.ast.redecls_of(function) {
                 if let Some(rp) = self.ast.instantiated_from(r).filter(|&p| p != r) {
                     let pdef = self.ast.definition(rp).unwrap_or(rp);
+                    if self.body_read_missed(rp) {
+                        return false;
+                    }
                     if let Some(body) = self.ast.decls.function(pdef).and_then(|f| f.body)
                         && self.body_may_need_dependent_lookup(body)
                     {
@@ -8767,6 +9026,11 @@ impl Sema<'_, '_> {
                 }
             }
             return true;
+        }
+        // The non-dependent parts of the written body read a missed class
+        // (WP-5078): resolved once, at the pattern.
+        if self.body_read_missed(pattern) {
+            return false;
         }
         let pdef = self.ast.definition(pattern).unwrap_or(pattern);
         if self.ctor_pattern_has_dependent_init(pdef) {
@@ -8791,13 +9055,21 @@ impl Sema<'_, '_> {
     }
 
     fn default_arg_is_proved(&self, entity: DeclId) -> bool {
+        // A default argument that read a missed class where it is written
+        // (WP-5078) is unproved, for a template's pattern and for a
+        // non-template function alike: its non-dependent parts were
+        // resolved there.
         let param_default_proved = |pat_param: DeclId| -> bool {
             self.ast.decls.param(pat_param).and_then(|pd| pd.default_arg).is_none_or(|init| {
                 !self.expr_is_value_dependent(init)
                     && !self.initializer_may_need_dependent_lookup(init)
+                    && !self.part_read_missed(pat_param)
             })
         };
         if self.kind_of(entity) == DeclKind::ParmVar {
+            if self.part_read_missed(entity) {
+                return false;
+            }
             let Some(func) = self.ast.decls.get(entity).ctx() else { return true };
             if !self.kind_of(func).is_function() {
                 return true;
@@ -8858,7 +9130,9 @@ impl Sema<'_, '_> {
             pattern = outer;
         }
         if self.ast.first(pattern) == self.ast.first(entity) {
-            return true;
+            return self.ast.decls.function(entity).is_none_or(|fd| {
+                self.ast.lists.iter::<DeclId>(fd.params).all(|p| !self.part_read_missed(p))
+            });
         }
         for predecl in self.ast.redecls_of(pattern) {
             if let Some(fd) = self.ast.decls.function(predecl) {
@@ -8873,6 +9147,11 @@ impl Sema<'_, '_> {
     }
 
     fn field_nsdmi_is_proved(&self, mut field: DeclId) -> bool {
+        // A default member initializer that read a missed class where it
+        // is written (WP-5078), a class template's pattern included.
+        if self.part_read_missed(field) {
+            return false;
+        }
         while let Some(pattern) = self.ast.instantiated_from(field).filter(|&p| p != field) {
             if self
                 .ast
@@ -8929,6 +9208,10 @@ impl Sema<'_, '_> {
             return false;
         }
         let pat_first = self.ast.first(pattern);
+        if self.templ.exc_spec_miss.contains(&pat_first) {
+            // The written specification read a missed class (WP-5078).
+            return false;
+        }
         let Some(pat_ty) = self.ast.decls.get(pat_first).ty() else {
             return false;
         };
@@ -8951,6 +9234,10 @@ impl Sema<'_, '_> {
         }
         if self.kind_of(entity) != DeclKind::Enum {
             return true;
+        }
+        if self.enum_values_read_missed(entity) {
+            // A written value read a missed class (WP-5078).
+            return false;
         }
         let mut cur = entity;
         while let Some(pattern) = self.ast.instantiated_from(cur).filter(|&p| p != cur) {
@@ -9952,9 +10239,26 @@ impl Sema<'_, '_> {
             | TypeView::Vector { .. } => true,
             TypeView::Atomic(t) => self.type_has_fixed_layout(t, seen, depth + 1),
             TypeView::ConstantArray(a) => self.type_has_fixed_layout(a.elem, seen, depth + 1),
-            TypeView::Enum(d) => ast.instantiated_from(d).is_none(),
+            TypeView::Enum(d) => {
+                // A fixed underlying type is the enumeration's layout
+                // whatever its values (WP-5078), unless its enum-base read
+                // a missed class; that, or a requested alignment read in
+                // its head, puts the enumeration in `extent_miss`
+                // ([`Self::note_tag_head_read_miss`]).
+                let def = ast.definition(d).unwrap_or(d);
+                let fixed = ast.decls.enumeration(def).is_some_and(EnumData::is_fixed);
+                ast.instantiated_from(d).is_none()
+                    && (fixed || !self.enum_values_read_missed(d))
+                    && !self.templ.extent_miss.contains(&ast.first(d))
+            }
             TypeView::Record(d) => {
                 if ast.spec_info(d).is_some() || ast.instantiated_from(d).is_some() {
+                    return false;
+                }
+                // A class whose declaration extent missed (a field's array
+                // bound or width read a missed class), or whose head
+                // attributes did (a requested alignment, WP-5078).
+                if self.templ.extent_miss.contains(&ast.first(d)) {
                     return false;
                 }
                 let Some(def) = ast.definition(d) else { return false };
@@ -10984,6 +11288,10 @@ impl Sema<'_, '_> {
         if self.ast.first(pattern) == self.ast.first(function) {
             return false;
         }
+        if self.body_read_missed(pattern) {
+            // The written body read a missed class (WP-5078).
+            return true;
+        }
         let pattern = self.ast.definition(pattern).unwrap_or(pattern);
         self.ctor_pattern_has_dependent_init(pattern)
             || self.ast.decls.function(pattern).and_then(|f| f.body).map_or_else(
@@ -11047,6 +11355,10 @@ impl Sema<'_, '_> {
         if self.ast.first(pattern) == self.ast.first(ctor) {
             return false;
         }
+        if self.body_read_missed(pattern) {
+            // The written body read a missed class (WP-5078).
+            return true;
+        }
         let pattern = self.ast.definition(pattern).unwrap_or(pattern);
         self.ctor_pattern_has_dependent_init(pattern)
             || self
@@ -11077,6 +11389,10 @@ impl Sema<'_, '_> {
 
     fn has_dependent_default_member_init(&self, e: ExprId) -> bool {
         let mut field = self.ast.exprs.default_init_field(e);
+        if self.part_read_missed(field) {
+            // Read a missed class where it is written (WP-5078).
+            return true;
+        }
         while let Some(pattern) = self.ast.instantiated_from(field).filter(|&p| p != field) {
             if self
                 .ast
@@ -11206,6 +11522,15 @@ impl Sema<'_, '_> {
     /// Delegation to a committed `SubstKind::ConstexprBody` key for `f`, when
     /// one exists with a numeric account (WP-4996).
     fn collect_constexpr_body_delegation(&self, f: DeclId) -> Option<SubstDelegation> {
+        // A key over the body proves its dependent parts only: one whose
+        // written body read a missed class does not delegate (WP-5078).
+        let mut pattern = self.ast.function_pattern(f);
+        while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
+            pattern = outer;
+        }
+        if self.body_read_missed(pattern) {
+            return None;
+        }
         let (template, args) = self.constexpr_body_key_identity(f)?;
         let key_id =
             self.ast.written_refs.subst_key_of(SubstKind::ConstexprBody, template, args, 0)?;
@@ -12259,6 +12584,11 @@ impl Sema<'_, '_> {
             return false;
         }
         let check_decl = |d: DeclId, templated: bool| -> bool {
+            if self.templ.exc_spec_miss.contains(&ast.first(d)) {
+                // Computed from an unproved part, or the written
+                // specification read a missed class (WP-5078).
+                return false;
+            }
             for r in ast.redecls_of(d) {
                 if ast.decls.get(r).has(DeclFlags::IMPLICIT)
                     || ast.decls.function(r).is_some_and(|fd| fd.spec.defaulted() != Defaulted::No)
@@ -13606,6 +13936,11 @@ impl Sema<'_, '_> {
             return false;
         }
         if self.dependent_object_init_unproved(entity, 0) {
+            return true;
+        }
+        if decls.enumerator(entity).is_some() && self.enumerator_read_missed(entity) {
+            // Its value counts from a written value that read a missed
+            // class (WP-5078).
             return true;
         }
         let concrete = self.ast.redecls_of(entity).find_map(|d| decls.var(d)?.init);

@@ -15176,6 +15176,194 @@ static_assert(nv::value == 2 && nc::value == 1 && dc::value == 1);
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
+/// The prefix of `wp5078_part_read_sets_carry_through_pch_and_bmi`: each
+/// definition part reads the missed `D6` or the clean `D6C`.
+const WP5078_CARRY_PREFIX: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <bool B> struct Dt {};
+template <> struct Dt<false> { ~Dt() = delete; };
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {
+  Dt<noexcept(W<T>())> d;
+};
+template <class T> struct HC : Pick<__is_same(T, long), Meta, Other>::type {};
+struct D6 : H<long> {};
+struct D6C : HC<long> {};
+struct S { constexpr operator D6 *() const noexcept { return nullptr; } };
+struct SC { constexpr operator D6C *() const noexcept { return nullptr; } };
+struct X { int v; constexpr X(Meta *) : v(1) {} constexpr X(Other *) : v(2) {} };
+struct Y { Y(Meta *) noexcept; Y(Other *); };
+template <class T> struct M1 { static constexpr int g() { return X(S{}).v; } };
+template <class T> struct M2 { static constexpr int g(int x = X(S{}).v) { return x; } };
+template <class T> struct Q3 { int m = X(S{}).v; };
+template <class T> struct E4 { enum { v = X(S{}).v }; };
+template <class T> struct Z5 { Z5() noexcept(noexcept(Y(S{}))); };
+constexpr int h6(int x = X(S{}).v) { return x; }
+template <class T> struct CM1 { static constexpr int g() { return X(SC{}).v; } };
+template <class T> struct CM2 { static constexpr int g(int x = X(SC{}).v) { return x; } };
+template <class T> struct CQ3 { int m = X(SC{}).v; };
+template <class T> struct CE4 { enum { v = X(SC{}).v }; };
+template <class T> struct CZ5 { CZ5() noexcept(noexcept(Y(SC{}))); };
+constexpr int ch6(int x = X(SC{}).v) { return x; }
+struct alignas(X(S{}).v * 8) K7 { char c; };
+struct __attribute__((aligned(X(S{}).v * 8))) K8 { char c; };
+enum __attribute__((aligned(X(S{}).v * 8))) E9 { e9 };
+enum F10 : long long { f10 = X(S{}).v };
+struct alignas(X(SC{}).v * 8) CK7 { char c; };
+struct __attribute__((aligned(X(SC{}).v * 8))) CK8 { char c; };
+enum __attribute__((aligned(X(SC{}).v * 8))) CE9 { ce9 };
+template <int N> struct IntOf { using type = int; };
+template <> struct IntOf<2> { using type = long long; };
+enum Q10 : IntOf<X(S{}).v>::type { q10 };
+enum Q11 : Pick<noexcept(W<long>()), int, long long>::type { q11 };
+enum CQ10 : IntOf<X(SC{}).v>::type { cq10 };
+enum CQ11 : Pick<__is_same(long, long), int, long long>::type { cq11 };
+struct alignas(8) Al8 { char c; };
+struct alignas(16) Al16 { char c; };
+struct alignas(Pick<noexcept(W<long>()), Al8, Al16>::type) K12 { char c; };
+enum __attribute__((aligned(alignof(Pick<noexcept(W<long>()), Al8, Al16>::type)))) E13 { e13 };
+struct alignas(Pick<__is_same(long, long), Al8, Al16>::type) CK12 { char c; };
+enum __attribute__((aligned(alignof(Pick<__is_same(long, long), Al8, Al16>::type)))) CE13 { ce13 };
+";
+/// Its consumer: a key reusing each part.
+const WP5078_CARRY_CONSUMER: &str = "\
+template <class T> using A1 = IC<int, M1<T>::g()>;
+template <class T> using A2 = IC<int, M2<T>::g()>;
+template <class T> using A3 = IC<int, Q3<T>{}.m>;
+template <class T> using A4 = IC<int, E4<T>::v>;
+template <class T> using A5 = IC<bool, __is_nothrow_constructible(Z5<T>)>;
+template <class T> using A6 = IC<int, h6() + 0 * sizeof(T)>;
+template <class T> using CA1 = IC<int, CM1<T>::g()>;
+template <class T> using CA2 = IC<int, CM2<T>::g()>;
+template <class T> using CA3 = IC<int, CQ3<T>{}.m>;
+template <class T> using CA4 = IC<int, CE4<T>::v>;
+template <class T> using CA5 = IC<bool, __is_nothrow_constructible(CZ5<T>)>;
+template <class T> using CA6 = IC<int, ch6() + 0 * sizeof(T)>;
+template <class T> using A7 = IC<int, sizeof(K7) + 0 * sizeof(T)>;
+template <class T> using A8 = IC<int, sizeof(K8) + 0 * sizeof(T)>;
+template <class T> using A9 = IC<int, alignof(E9) + 0 * sizeof(T)>;
+template <class T> using CA7 = IC<int, sizeof(CK7) + 0 * sizeof(T)>;
+template <class T> using CA8 = IC<int, sizeof(CK8) + 0 * sizeof(T)>;
+template <class T> using CA9 = IC<int, alignof(CE9) + 0 * sizeof(T)>;
+template <class T> using F10S = IC<int, sizeof(F10) + 0 * sizeof(T)>;
+template <class T> using A10 = IC<int, sizeof(Q10) + 0 * sizeof(T)>;
+template <class T> using A11 = IC<int, sizeof(Q11) + 0 * sizeof(T)>;
+template <class T> using CA10 = IC<int, sizeof(CQ10) + 0 * sizeof(T)>;
+template <class T> using CA11 = IC<int, sizeof(CQ11) + 0 * sizeof(T)>;
+template <class T> using A12 = IC<int, sizeof(K12) + 0 * sizeof(T)>;
+template <class T> using A13 = IC<int, alignof(E13) + 0 * sizeof(T)>;
+template <class T> using CA12 = IC<int, sizeof(CK12) + 0 * sizeof(T)>;
+template <class T> using CA13 = IC<int, alignof(CE13) + 0 * sizeof(T)>;
+using a1 = A1<int>;
+using a2 = A2<int>;
+using a3 = A3<int>;
+using a4 = A4<int>;
+using a5 = A5<int>;
+using a6 = A6<int>;
+using ca1 = CA1<int>;
+using ca2 = CA2<int>;
+using ca3 = CA3<int>;
+using ca4 = CA4<int>;
+using ca5 = CA5<int>;
+using ca6 = CA6<int>;
+using a7 = A7<int>;
+using a8 = A8<int>;
+using a9 = A9<int>;
+using ca7 = CA7<int>;
+using ca8 = CA8<int>;
+using ca9 = CA9<int>;
+using f10s = F10S<int>;
+using a10 = A10<int>;
+using a11 = A11<int>;
+using ca10 = CA10<int>;
+using ca11 = CA11<int>;
+static_assert(a10::value == 8 && a11::value == 8 && ca10::value == 4 && ca11::value == 4);
+using a12 = A12<int>;
+using a13 = A13<int>;
+using ca12 = CA12<int>;
+using ca13 = CA13<int>;
+static_assert(a12::value == 16 && a13::value == 16 && ca12::value == 8 && ca13::value == 8);
+static_assert(a7::value == 16 && a8::value == 16 && a9::value == 16 && f10s::value == 8);
+static_assert(ca7::value == 8 && ca8::value == 8 && ca9::value == 8);
+static_assert(a1::value == 2 && a2::value == 2 && a3::value == 2 && a4::value == 2);
+static_assert(!a5::value && a6::value == 2);
+static_assert(ca1::value == 1 && ca2::value == 1 && ca3::value == 1 && ca4::value == 1);
+static_assert(ca5::value && ca6::value == 1);
+";
+
+/// WP-5078 (spec/ast.md §18.14.11): a template definition part whose
+/// non-dependent read missed a class marks its owner in `body_miss` (a
+/// function template's body), `extent_miss` (a default argument, a default
+/// member initializer, an enumerator, a tag head's requested alignment or
+/// enum-base) or
+/// `exc_spec_miss` (an exception specification) where it is written, and a
+/// PCH and a module interface
+/// carry all three, so a consumer whose keys reuse the part gives the same
+/// accounts as one file: each shape over the missed `D6` charges, its twin
+/// over the clean `D6C` stays complete (but `CA5`, charged conservatively by
+/// its member declaration extent, WP-5068).
+#[test]
+fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5078-part-reads-carry");
+    let (shared, consumer) = (WP5078_CARRY_PREFIX, WP5078_CARRY_CONSUMER);
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    for i in 1..=13 {
+        // `CA5`'s class template member exception specification is held by
+        // its member declaration extent, which charges it conservatively
+        // (WP-5068).
+        let clean = if i == 5 { "unaccounted=1" } else { "unaccounted=0" };
+        for (pre, want) in [("A", "unaccounted=1"), ("CA", clean)] {
+            let k = format!("{pre}{i}<int>");
+            assert!(one.get(&k).is_some_and(|a| a.ends_with(want)), "{k}: {one:?}");
+        }
+    }
+    // A fixed underlying type gives `F10` its size whatever its values read,
+    // but its namespace-scope declaration extent read the missed class, so
+    // `F10S` charges conservatively (WP-5062).
+    let k = "F10S<int>";
+    assert!(one.get(k).is_some_and(|a| a.ends_with("unaccounted=1")), "{k}: {one:?}");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
 /// WP-4999 (`spec/ast.md` §18.9.3, §18.10.1, §18.10.2): a keyless first
 /// instantiation (`static_assert`) in a PCH header or module interface
 /// captures and carries its caller events, so deductions in the main TU

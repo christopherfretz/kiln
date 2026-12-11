@@ -450,11 +450,16 @@ pub struct TemplState {
     /// WP-5033 M3): reading the specification charges. Carried in PCH
     /// snapshots and module images.
     pub(crate) exc_spec_miss: kiln_source::fx::FxHashSet<DeclId>,
-    /// `constexpr` and `consteval` functions whose parsed body (a body
-    /// extent, spec/ast.md §18.14.11) read a part no key or written proof
-    /// covers, keyed by the first declaration of the defining function
-    /// (the pattern of a templated one): a constant evaluation that calls
-    /// the function charges. Carried in PCH snapshots and module images.
+    /// Functions whose body read a part no key or written proof covers,
+    /// keyed by the first declaration of the defining function (the
+    /// pattern of a templated one), spec/ast.md §18.14.11: a `constexpr`
+    /// or `consteval` function's parsed body (a body extent, WP-5075), so a
+    /// constant evaluation that calls the function charges, and a templated
+    /// function's written body (ctor-initializers included) that read a
+    /// missed class (a part read scope, WP-5078), so a proof that reuses
+    /// the body fails. Kept apart from `extent_miss`, whose bit on a
+    /// function stands for its declaration extent (a candidate probes it).
+    /// Carried in PCH snapshots and module images.
     pub(crate) body_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Cached satisfaction checks `(concept or template, canonical
     /// arguments)` whose computation charged a holder (rule O, spec/ast.md

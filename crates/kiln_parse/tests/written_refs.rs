@@ -39451,10 +39451,11 @@ fn wp5068_head_gaps_pinned_open() {
 
 /// The keys of `extent-var-init-reads.cpp` (WP-5058): those a variable
 /// initialization's read set charges, the clean controls, the former gaps
-/// the declaration extents close (a function template's body, default
-/// argument and default member initializer, a member enumerator, a
-/// non-template function's body: WP-5062, WP-5068), and the known gaps
-/// (a non-template function's body called through a variable template's
+/// the declaration extents and the part read scopes close (a function
+/// template's body, default argument and default member initializer, a
+/// member enumerator, a non-template function's body: WP-5062, WP-5068,
+/// WP-5078), with clean twins for the first four, and the known gaps (a
+/// non-template function's body called through a variable template's
 /// initializer, complete while the value flips).
 const WP5058_VAR_CHARGED: [&str; 16] = [
     "alias:A1<int>",
@@ -39493,6 +39494,10 @@ const WP5058_VAR_COMPLETE: [&str; 14] = [
 const WP5058_VAR_GAPS_CLOSED: [&str; 5] =
     ["alias:G11<int>", "alias:G12<int>", "alias:G13<int>", "alias:G14<int>", "alias:G17<int>"];
 const WP5058_VAR_GAPS: [&str; 2] = ["alias:G15<int>", "alias:G16<int>"];
+/// The clean twins of the former gaps a template definition part's read
+/// scope closes (WP-5078).
+const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 4] =
+    ["alias:CG11<int>", "alias:CG12<int>", "alias:CG13<int>", "alias:CG14<int>"];
 
 /// WP-5058 (spec/ast.md §18.14.11): a variable's initialization records the
 /// classes it reads where it is written and where it is instantiated, so a
@@ -39515,7 +39520,9 @@ fn wp5058_var_init_read_sets_charge() {
         for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
             assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
         }
-        for label in WP5058_VAR_COMPLETE.iter().chain(&WP5058_VAR_GAPS) {
+        for label in
+            WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN).chain(&WP5058_VAR_GAPS)
+        {
             assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
         }
     }
@@ -39547,6 +39554,7 @@ static_assert(ca18::value == 1 && ca19::value == 1 && ca20::value == 1);
 static_assert(ca1::value == 1 && ca2::value == 1 && ca3::value == 1 && ca8::value == 1);
 static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *) && ck1::value);
 static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
+static_assert(cg11::value == 1 && cg12::value == 1 && cg13::value == 1 && cg14::value == 1);
 static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
 "
             );
@@ -39558,7 +39566,11 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5058_VAR_COMPLETE.iter().chain(&WP5058_VAR_GAPS) {
+            for label in WP5058_VAR_COMPLETE
+                .iter()
+                .chain(&WP5078_PART_FORMER_GAPS_CLEAN)
+                .chain(&WP5058_VAR_GAPS)
+            {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(0)),
@@ -39669,6 +39681,253 @@ fn wp5058_var_init_structured_binding_size_charges() {
             ("alias:CS2<int>", 0),
         ] {
             assert_eq!(accounts.get(label), Some(&Some(want)), "{label} sizeof({size}):\n{dump}");
+        }
+    }
+}
+
+/// The keys of `extent-part-reads.cpp` (WP-5078): the shapes the read set
+/// of a template definition part, a non-template default argument, member
+/// initializer or enumerator, or a class's array bound or bit-field width
+/// charges; their clean twins; and the reads that do not reach the missed
+/// part.
+const WP5078_PART_CHARGED: [&str; 35] = [
+    "alias:P1<int>",
+    "alias:P2<int>",
+    "alias:P3<int>",
+    "alias:P4<int>",
+    "alias:P5<int>",
+    "alias:P6<int>",
+    "alias:P7<int>",
+    "alias:P8<int>",
+    "alias:P9<int>",
+    "alias:P10<int>",
+    "alias:P11<int>",
+    "alias:P12<int>",
+    "alias:P13<int>",
+    "alias:P14<int>",
+    "alias:P15<int>",
+    "alias:P16<int>",
+    "alias:P17<int>",
+    "alias:P19<int>",
+    "alias:P20<int>",
+    "alias:P18<int>",
+    "alias:P21<int>",
+    "alias:P22<int>",
+    "alias:P23<int>",
+    "alias:P24<int>",
+    "alias:P25<int>",
+    "alias:P26<int>",
+    "alias:P27<int>",
+    "alias:P28<int>",
+    "alias:P29<int>",
+    "alias:P30<int>",
+    "alias:P31<int>",
+    "alias:P32<int>",
+    "alias:P33<int>",
+    "alias:P34<int>",
+    "alias:P35<int>",
+];
+const WP5078_PART_CLEAN: [&str; 31] = [
+    "alias:CP1<int>",
+    "alias:CP2<int>",
+    "alias:CP3<int>",
+    "alias:CP4<int>",
+    "alias:CP5<int>",
+    "alias:CP6<int>",
+    "alias:CP7<int>",
+    "alias:CP8<int>",
+    "alias:CP9<int>",
+    "alias:CP10<int>",
+    "alias:CP11<int>",
+    "alias:CP15<int>",
+    "alias:CP16<int>",
+    "alias:CP17<int>",
+    "alias:CP19<int>",
+    "alias:CP18<int>",
+    "alias:CP21<int>",
+    "alias:CP22<int>",
+    "alias:CP23<int>",
+    "alias:CP24<int>",
+    "alias:CP25<int>",
+    "alias:CP26<int>",
+    "alias:CP27<int>",
+    "alias:CP28<int>",
+    "alias:CP29<int>",
+    "alias:CP30<int>",
+    "alias:CP31<int>",
+    "alias:CP32<int>",
+    "alias:CP33<int>",
+    "alias:CP34<int>",
+    "alias:CP35<int>",
+];
+/// Clean twins over a class template member's `noexcept(noexcept(..))`
+/// that the member declaration extent charges (conservative, WP-5068).
+const WP5078_PART_CLEAN_CONSERVATIVE: [&str; 4] =
+    ["alias:CP12<int>", "alias:CP13<int>", "alias:CP14<int>", "alias:CP20<int>"];
+/// Reads that do not reach the missed part: complete.
+const WP5078_PART_UNREAD: [&str; 4] =
+    ["alias:O1<int>", "alias:O7<int>", "alias:O8<int>", "alias:O9<Th9 &&>"];
+/// Reads that do not reach the missed part but name a declaration whose
+/// member or namespace-scope declaration extent read it (WP-5068, WP-5062):
+/// charged, conservatively.
+const WP5078_PART_UNREAD_CONSERVATIVE: [&str; 11] = [
+    "alias:O2<int>",
+    "alias:O3<int>",
+    "alias:O4<int>",
+    "alias:O5<int>",
+    "alias:O6<int>",
+    "alias:O10<int>",
+    "alias:O11<int>",
+    "alias:O12<int>",
+    "alias:O13<int>",
+    "alias:O14<int>",
+    "alias:O15<int>",
+];
+
+/// WP-5078 (spec/ast.md §18.14.11): a function template's body, a default
+/// argument, a default member initializer, an enumerator's value and an
+/// exception specification record the classes they read where they are
+/// written, so a constructor choice made by a base query of a missed class
+/// charges every key that reuses the part (and the class or enumeration
+/// whose layout it fixed, whose head's requested alignment it computed,
+/// or whose enum-base it named), at both compat levels and both values of `W`'s
+/// `noexcept` (clang 19's and 22's, checked by the static assertions). The
+/// clean twins and the reads that do not reach the missed part keep their
+/// values and stay complete, but for the twins over a class template
+/// member's exception specification (`CP12`-`CP14`, `CP20`) and the reads
+/// of a declaration whose member or namespace-scope declaration extent read
+/// the missed part (`O2`-`O6`, `O10`-`O15`), which those extents charge
+/// (conservative, WP-5068, WP-5062).
+#[test]
+fn wp5078_part_read_sets_value_flip_twins() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-part-reads.cpp");
+    for compat in [19, 22] {
+        for (size, v, b) in [("int", 2, false), ("long", 1, true)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let (wide, narrow) = if v == 2 { (8, 4) } else { (4, 8) };
+            let _ = write!(
+                twin,
+                "\
+static_assert(p1::value == {v} && p2::value == {v} && p3::value == {v} && p4::value == {v});
+static_assert(p5::value == {v} && p6::value == {v} && p7::value == {v} && p8::value == {v});
+static_assert(p9::value == {v} && p10::value == {v} && p11::value == {v} + 1);
+static_assert(p12::value == {b} && p13::value == {b} && p14::value == {b});
+static_assert(p15::value == {v} && p16::value == {wide} && p17::value == {narrow});
+static_assert(p18::value == {b} && p19::value == {v} && w19 == {v});
+static_assert(p20::value == {b} && w20 == {b});
+static_assert(p21::value == {v} * 8 && p22::value == {v} * 8 && p23::value == {v} * 8);
+static_assert(p24::value == {v} * 8 && p25::value == {v} && p26::value == {v} * 8);
+static_assert(w26 == {v} * 8);
+static_assert(p27::value == {wide} && p28::value == {wide} && p29::value == {wide});
+static_assert(p30::value == {wide} && p31::value == {v} * 8 && p32::value == {v} * 8);
+static_assert(p33::value == {v} * 8 && p34::value == {v} * 8 && p35::value == {v} * 8);
+static_assert(cp1::value == 1 && cp2::value == 1 && cp3::value == 1 && cp4::value == 1);
+static_assert(cp5::value == 1 && cp6::value == 1 && cp7::value == 1 && cp8::value == 1);
+static_assert(cp9::value == 1 && cp10::value == 1 && cp11::value == 2);
+static_assert(cp12::value && cp13::value && cp14::value);
+static_assert(cp15::value == 1 && cp16::value == 4 && cp17::value == 8);
+static_assert(cp18::value && cp19::value == 1 && cp20::value);
+static_assert(cp21::value == 8 && cp22::value == 8 && cp23::value == 8 && cp24::value == 8);
+static_assert(cp25::value == 1 && cp26::value == 8 && cw26 == 8);
+static_assert(cp27::value == 4 && cp28::value == 4 && cp29::value == 4);
+static_assert(cp30::value == 4 && cp31::value == 8 && cp32::value == 8);
+static_assert(cp33::value == 8 && cp34::value == 8 && cp35::value == 8);
+static_assert(o1::value == 4 && o2::value == 5 && o3::value == 5 && o4::value == 5);
+static_assert(o5::value == 5 && o6::value && o7::value == 7 && o8::value == sizeof(void *));
+static_assert(o9::value && o10::value == 8 && o11::value == 4 && o12::value == 5);
+static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
+"
+            );
+            let (accounts, dump) = key_accounts("part_reads_flip.cpp", &twin, compat);
+            for label in WP5078_PART_CHARGED
+                .iter()
+                .chain(&WP5078_PART_CLEAN_CONSERVATIVE)
+                .chain(&WP5078_PART_UNREAD_CONSERVATIVE)
+            {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5078_PART_CLEAN.iter().chain(&WP5078_PART_UNREAD) {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// Keys of `extent-part-gaps.cpp` that are known gaps (WP-5105): a
+/// templated function's body (its ctor-initializers included) reads a
+/// partial selection it does not record, or an unproved `noexcept`, and the
+/// key stays complete.
+const WP5078_PART_GAPS: [&str; 3] = ["alias:P5<int>", "alias:P25<int>", "alias:P30<int>"];
+/// Former gaps of `extent-part-gaps.cpp` that the member and namespace-scope
+/// declaration extents (WP-5068, WP-5062) hold: they charge.
+const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
+    "alias:P1<int>",
+    "alias:P2<int>",
+    "alias:P3<int>",
+    "alias:P4<int>",
+    "alias:P6<int>",
+    "alias:P7<int>",
+    "alias:P8<int>",
+    "alias:P9<int>",
+    "alias:P10<int>",
+    "alias:P11<int>",
+    "alias:P12<int>",
+];
+
+/// WP-5078 r5 (spec/ast.md §18.14.11): the known gaps of the part read
+/// scopes are pinned open. Each key of `extent-part-gaps.cpp` in
+/// `WP5078_PART_GAPS` stays complete at compat 19 and 22 while its value
+/// flips with `sizeof(int)` against `sizeof(long)` (16 or 8, and 8 or 4 for
+/// the size of `E4`); the array-bound and class-head `alignas` controls over
+/// the same selection charge, and so do the former gaps the member and
+/// namespace-scope declaration extents hold (`WP5078_PART_GAPS_CLOSED`). A
+/// fix for WP-5105 turns the pinned rows to 1.
+#[test]
+fn wp5078_part_gaps_pinned_open() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-part-gaps.cpp");
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(p1::value == {v} * 8 && p2::value == {v} * 8 && p3::value == {v} * 8);
+static_assert(p4::value == {v} * 4 && p5::value == {v} * 8 && p6::value == {v} * 8);
+static_assert(p7::value == {v} * 8 && p8::value == {v} * 8 && p9::value == {v} * 8);
+static_assert(p10::value == {v} * 8 && p11::value == {v} * 8 && p12::value == {v} * 8);
+static_assert(p15::value == {v} * 8 && p16::value == {v} * 8);
+static_assert(p25::value == {v} * 8 && p30::value == {v} * 8);
+"
+            );
+            let (accounts, dump) = key_accounts("part_gaps_flip.cpp", &twin, compat);
+            for label in WP5078_PART_GAPS {
+                // Known gap, WP-5105: complete although the value flips.
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5078_PART_GAPS_CLOSED.iter().chain(&["alias:P15<int>", "alias:P16<int>"])
+            {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
         }
     }
 }
@@ -40079,7 +40338,8 @@ static_assert(k64::value == {yes});
 /// charges through its own bit (WP-5058) where it is read before its
 /// definition (`XA11`, `XA11S`) or by a template-head default argument
 /// (`XB4`).
-const WP5062_COVERAGE_CHARGED: [&str; 56] = [
+const WP5062_COVERAGE_CHARGED: [&str; 57] = [
+    "alias:XA10<E9>",
     "alias:Ret<UA1>",
     "alias:Ret<UA2>",
     "alias:Ret<UA3>",
@@ -40142,10 +40402,9 @@ const WP5062_COVERAGE_CHARGED: [&str; 56] = [
 /// (`XO3`, WP-5058: proved, not default-denied), and the readers of the
 /// open paths (the rule's two "not held" clauses and the paths outside it,
 /// WP-5111), complete while their values flip.
-const WP5062_COVERAGE_COMPLETE: [&str; 10] = [
+const WP5062_COVERAGE_COMPLETE: [&str; 9] = [
     "alias:Ret<UC1>",
     "alias:XO3<int>",
-    "alias:XA10<E9>",
     "alias:XA12<Meta>",
     "alias:XB4B<int>",
     "alias:XB9<int>",
