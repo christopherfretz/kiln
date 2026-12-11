@@ -1,8 +1,8 @@
 // Known gaps, pinned open (WP-5105, spec/ast.md §18.14.11): the read scope a
 // written declaration part runs under (a default argument, an enumerator's
-// value, a function template's body, a default member initializer, a class
-// template's member enumeration) and a variable's initialization records the
-// classes it reads, but not a partial selection it does not record nor an
+// value, a templated function's body (its ctor-initializers included), a
+// default member initializer, a class template's member enumeration) and a
+// variable's initialization records the classes it reads, but not a partial selection it does not record nor an
 // unproved `noexcept` it evaluates. Only a tag head's attributes and an
 // enum-base also run under an extent, which sees both. So each key below
 // stays complete (`unaccounted=0`) although its value follows the unproved
@@ -40,12 +40,27 @@ using p3 = P3<int>;
 enum E4 { e4 = sizeof(Pick<noexcept(W<long>()), A8, A16>::type) * 0x10000000 };
 template <class T> using P4 = IC<int, sizeof(E4) + 0 * sizeof(T)>;
 using p4 = P4<int>;
-// WP-5105: a function template's body.
+// WP-5105: a templated function's body (its ctor-initializers included):
+// a function template's body.
 template <class U> constexpr int f5() {
   return sizeof(Pick<noexcept(W<long>()), A8, A16>::type) + 0 * sizeof(U);
 }
 template <class T> using P5 = IC<int, f5<int>() + 0 * sizeof(T)>;
 using p5 = P5<int>;
+// WP-5105: a templated function's body: a class template's member function.
+template <class U> struct B25 {
+  static constexpr int f() { return sizeof(Pick<noexcept(W<long>()), A8, A16>::type); }
+};
+template <class T> using P25 = IC<int, B25<int>::f() + 0 * sizeof(T)>;
+using p25 = P25<int>;
+// WP-5105: a templated function's ctor-initializers: a class template's
+// constructor.
+template <class U> struct C30 {
+  int m;
+  constexpr C30() : m(sizeof(Pick<noexcept(W<long>()), A8, A16>::type)) {}
+};
+template <class T> using P30 = IC<int, C30<int>{}.m + 0 * sizeof(T)>;
+using p30 = P30<int>;
 // WP-5105: a class template's default member initializer.
 template <class U> struct M6 { int m = sizeof(Pick<noexcept(W<long>()), A8, A16>::type); };
 template <class T> using P6 = IC<int, M6<int>{}.m + 0 * sizeof(T)>;
