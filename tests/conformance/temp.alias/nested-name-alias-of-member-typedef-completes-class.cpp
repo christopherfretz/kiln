@@ -81,3 +81,20 @@ template <class T> struct E {
   typename SelfT<T>::A m = 0;
 };
 static_assert(E<int>::a == 4 && E<int>::b == 4 && E<short>::a == 2);
+
+// An alias with dependent arguments naming a non-dependent class, and a
+// member class of a class template named through a member alias template.
+template <class U> using K = typename Pick<true, IC<int, 9>, U>::type;
+template <class T> constexpr int k() { return K<T>::value; }
+static_assert(k<void>() == 9);
+template <class T> struct O {
+  struct In { static const int v = 1; };
+  template <class U> using AI = In;
+  struct Later;
+  template <class U> using AL = Later;
+  struct Later { static const int z = 3; };
+  static const int w = AI<int>::v + AL<char>::z;
+  int f() { return AI<T>::v + AL<int>::z; }
+};
+static_assert(O<int>::w == 4);
+int g() { return O<long>().f(); }
