@@ -619,7 +619,8 @@ struct BaseChoiceRead {
     counted: bool,
     /// The holder is a key that delegates a found name's row to the
     /// `BaseClause` keys of the naming class's base set (WP-4986): the
-    /// read is accounted there, and only the member extents are charged.
+    /// read is accounted there, and reaches the member extents around it
+    /// through that key's account, so it charges nothing here.
     delegated: bool,
     /// `extents[floor..top]` are the extents the lookup is inside of,
     /// reachable without crossing a holder boundary that takes no charge
@@ -4801,7 +4802,7 @@ impl Sema<'_, '_> {
                 if let Some(attempt) =
                     self.key_scopes.deduced_default_attempts.get_mut(target.index)
                 {
-                    let newly = if in_default {
+                    if in_default {
                         let n = !attempt.missed;
                         attempt.missed = true;
                         n
@@ -4809,8 +4810,7 @@ impl Sema<'_, '_> {
                         let n = !attempt.signature_missed;
                         attempt.signature_missed = true;
                         n
-                    };
-                    newly
+                    }
                 } else {
                     false
                 }
@@ -5649,9 +5649,10 @@ impl Sema<'_, '_> {
         if !fresh {
             return;
         }
-        if !r.delegated {
-            self.apply_extent_charge(r.target, r.counted, None, ExtentChargeEvent::ExtentSummary);
+        if r.delegated {
+            return;
         }
+        self.apply_extent_charge(r.target, r.counted, None, ExtentChargeEvent::ExtentSummary);
         for k in r.floor..r.top {
             if self.key_scopes.member_extent_marks.binary_search(&(k + 1)).is_ok() {
                 let e = &mut self.key_scopes.extents[k as usize];
@@ -5692,33 +5693,9 @@ impl Sema<'_, '_> {
         });
         let missed = match account {
             Some(account) => account != Some(0),
-            None => {
-                let mut cache = std::mem::take(&mut self.key_scopes.base_choice_purity);
-                cache.sync(partials);
-                let mut walk = PurityWalk::default();
-                let mut impure = false;
-                let mut cur = class;
-                for _ in 0..32 {
-                    if let Some(pat_def) = ast.definition(cur)
-                        && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
-                    {
-                        walk.tainted = false;
-                        if self.pattern_has_non_pure_base(pat_def, &mut cache, &mut walk)
-                            || walk.tainted
-                        {
-                            impure = true;
-                            break;
-                        }
-                    }
-                    let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
-                        break;
-                    };
-                    cur = pattern;
-                }
-                self.key_scopes.base_choice_purity = cache;
-                impure
-            }
+            None => self.base_choice_pattern_impure(class, partials),
         };
+        let ast = &self.ast;
         let complete = ast
             .definition(class)
             .and_then(|d| ast.decls.record(d))
@@ -5727,6 +5704,36 @@ impl Sema<'_, '_> {
             let _ = self.key_scopes.base_choice_memo.insert(first, missed);
         }
         missed
+    }
+
+    /// [`Self::base_choice_missed`] with no committed key: whether `class`'s
+    /// pattern, or a pattern it was instantiated from, has an impure
+    /// base-clause (an incomplete one counts as impure), over the private
+    /// `base_choice_purity` cache.
+    fn base_choice_pattern_impure(&mut self, class: DeclId, partials: usize) -> bool {
+        let ast = &self.ast;
+        let mut cache = std::mem::take(&mut self.key_scopes.base_choice_purity);
+        cache.sync(partials);
+        let mut walk = PurityWalk::default();
+        let mut impure = false;
+        let mut cur = class;
+        for _ in 0..32 {
+            if let Some(pat_def) = ast.definition(cur)
+                && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
+            {
+                walk.tainted = false;
+                if self.pattern_has_non_pure_base(pat_def, &mut cache, &mut walk) || walk.tainted {
+                    impure = true;
+                    break;
+                }
+            }
+            let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+                break;
+            };
+            cur = pattern;
+        }
+        self.key_scopes.base_choice_purity = cache;
+        impure
     }
 
     /// Opens the per-member extent of a member-declaration of a class in a

@@ -13552,7 +13552,9 @@ static_assert(__is_same(c1, Meta) && __is_same(cb3, Meta) && __is_same(cm2, Meta
 /// the module image carries the member's bit by its class and pattern
 /// member, and the consumer's own member that looks into the class's base
 /// set reads the class's `BaseClause` key. A sibling that names only a clean typedef and the clean twins stay
-/// complete. The consumer gives the accounts of one file and of `-include`.
+/// complete. The consumer gives the accounts of one file and of `-include`, except that a module image
+/// leaves out the two classes' `BaseClause` keys (`keys left out`): the image consumer cannot prove
+/// `SC5<long>`'s choice, so its member that looks into that base set fails closed.
 #[test]
 fn wp5068_member_typedef_and_base_set_carry_through_pch_and_bmi() {
     let dir = scratch("wp5068-typedef-carry");
@@ -13647,11 +13649,11 @@ static_assert(__is_same(u5::type, Meta));
     assert_eq!(pch, one, "PCH consumer");
     let image = "-fkiln-bmi-image";
     let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
-    let via_image =
-        trait_key_accounts(&run(
-            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
-        ));
-    assert_eq!(via_image, one, "module consumer (image)");
+    let image_dump = run(&[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat());
+    assert!(image_dump.contains("module m keys left out (2 keys,"), "{image_dump}");
+    let mut want_image = one.clone();
+    let _ = want_image.insert("SC5<long>::rd<char>".to_owned(), "1 unaccounted=1".to_owned());
+    assert_eq!(trait_key_accounts(&image_dump), want_image, "module consumer (image)");
     let via_replay =
         trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(via_replay, one, "module consumer (replay)");

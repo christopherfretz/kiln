@@ -13551,20 +13551,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   (non-template, explicit specialization) carries its bases in its own declaration extent instead. A
   key of a kind that accounts for dependent values (a partial match, a default argument, a
   base-clause, ...) that finds the name already delegates its row to the `BaseClause` keys of the
-  naming class's base set (WP-4986), and is not charged again, nor through a deduction it runs; its
-  open member extents are. A name found in the class's own scope, or in a nearer class that hides
-  the chosen base, never enters the chosen base, so that choice is not read (a using-declaration is
-  a member: what its own declaration read charges through its member extent); a class whose bases
-  are non-dependent or pure, or whose choice is fully keyed, charges nothing; and so does a reader
-  of the class's completion alone (D2 below). The reads are taken at the lookup and applied before
-  the next holder closes (`Sema::drain_base_choice_reads`), each class's answer memoized once the
-  class is complete. A member alias template, a member typedef or any member of a dependent context
-  so charged enters `extent_miss`, which a PCH and a module image carry (an instantiated member with
-  no declaration word of its own as its class and the pattern member it was instantiated from,
-  `member_extent_miss`, marked again when the importer builds the class), so a member of a nested
-  class instantiated later, in this unit or in one that imports it, that names the typedef charges;
-  any other member (a static data member, a function, an enumerator, a field, a member class) is
-  remembered for the unit only, its miss being also the class's, which is carried. The class's extent
+  naming class's base set (WP-4986), and is not charged again, nor through a deduction it runs, nor
+  are the member extents around it: they read the lookup through that key, whose account carries the
+  delegation (a static member whose initializer selects a partial specialization whose match reads
+  `Tr<T>::value` inherited from a base chosen through a missed specialization). A name found in the
+  class's own scope, or in a nearer class that hides the chosen base, never enters the chosen base, so
+  that choice is not read (a using-declaration is a member: what its own declaration read charges
+  through its member extent); a class whose bases are non-dependent or pure, or whose choice is fully
+  keyed, charges nothing; and so does a reader of the class's completion alone (D2 below). The reads
+  are taken at the lookup and applied before the next holder closes (`Sema::drain_base_choice_reads`),
+  each class's answer memoized once the class is complete. A member alias template, a member typedef
+  or any member of a dependent context so charged enters `extent_miss`, which a PCH and a module image
+  carry (an instantiated member with no declaration word of its own as its class and the pattern
+  member it was instantiated from, `member_extent_miss`, marked again when the importer builds the
+  class), so a member of a nested class instantiated later, in this unit or in one that imports it,
+  that names the typedef charges; any other member (a static data member, a function, an enumerator, a
+  field, a member class) is remembered for the unit only, its miss being also the class's, which is
+  carried. The class's extent
   takes every member's miss as before. The aliased type of a member alias template is one of its
   class's declarations: the alias's key consults the alias template's own bit, and links the class
   (X3) when it opens, so it charges when the alias template is in `extent_miss`, when the class, one
