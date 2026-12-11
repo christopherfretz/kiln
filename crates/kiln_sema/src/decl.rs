@@ -18702,6 +18702,15 @@ impl Sema<'_, '_> {
         };
         let resolved =
             self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
+        // A typedef found through a using-declaration (`found` holds the
+        // shadow beside the target, clang's `FoundDecl`).
+        self.nns_shadowed_typedef = resolved.map(|(_, d)| d).filter(|&d| {
+            found
+                .decls
+                .iter()
+                .zip(&found.found)
+                .any(|(&x, &f)| x == d && f != d && self.kind_of(f) == DeclKind::UsingShadow)
+        });
         if prefix.is_none()
             && let Some((_, d)) = resolved
             && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)

@@ -13627,7 +13627,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   alone is dropped for a variable whose type is written, complete, not `const` and not a reference, and
   which is not `constexpr`, since no constant expression reads its value. A use charges where it names
   such an entity (as `DiagnoseUseOfDecl` does: a declaration reference, a member access, a type name,
-  an overload candidate, a concept-id, an alias template-id): an enumerator reads its enumeration (whose
+  an overload candidate, a concept-id, an alias template-id, and a typedef or alias written as a
+  nested-name-specifier component, `A::type`, where clang's `BuildCXXNestedNameSpecifier` diagnoses it
+  at the `::`; one named through a using-declaration charges too, though only the shadow is diagnosed
+  for deprecation): an enumerator reads its enumeration (whose
   range gives its promoted type), a structured binding reads its decomposition variable (whose
   initializer, and for a tuple-like binding the `tuple_element` and `get` it names, give the binding's
   type and referent), and a specialization reads its template. A substitution key of such a
@@ -13644,8 +13647,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   static invoker and conversion function instead, so a use naming one of them (a call, wherever the
   closure object came from: the variable, a copy, a prvalue of its type) charges, while the closure
   type alone (`decltype(f)`) does not. A lambda in a function body is the same, so a trait over
-  its closure charges too, except for a generic lambda's non-dependent body reads (a known gap,
-  below). The bits are carried by `extent_miss`, so the accounts do not depend on
+  its closure charges too. A generic lambda's non-dependent body reads are a known gap wherever the
+  lambda appears, unless a `constexpr` variable holds its closure (below). The bits are carried by `extent_miss`, so the accounts do not depend on
   order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
   charges every call that considers it (its signature is read for viability); another enumerator of a
   missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
@@ -13662,13 +13665,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   non-template `constexpr` function (at namespace scope or a member) read by a constant
   evaluation: the body is outside the declaration, since a use naming the function without evaluating a call (an
   overload candidate) does not read it, and the evaluation walk does not consult it. Nor is the body
-  of a generic lambda (an `auto` or explicit object parameter) at namespace scope or in a function
-  body (e.g. a generic lambda returned from an inline function), whatever its return type: its call
-  operator is a template, and its body's non-dependent reads are charged only when they are the
-  translation unit's first read of that part, so after an earlier read a call is complete while its
-  value depends on the body (order-dependent; a planned fix records those reads with the call
-  operator). A generic lambda that is a class's static data member's initializer or a variable
-  template's initializer is not in the gap: a call charges after an earlier read too. A
+  of a generic lambda (an `auto` or explicit object parameter), wherever the lambda appears (at
+  namespace scope, returned from an inline function, a non-`constexpr` static data member's
+  initializer, a data member's type, a member alias) and whatever its return type: its call operator
+  is a template, and its body's non-dependent reads are charged only when they are the translation
+  unit's first read of that part, so after an earlier read a call is complete while its value depends
+  on the body (order-dependent; the planned fix records a generic call operator's non-dependent body
+  reads with its template, so that every call charges). A generic lambda whose closure a `constexpr`
+  variable holds (at namespace scope, a variable template, a `constexpr` static data member) is not in
+  the gap: the closure charges as a whole, so a call charges after an earlier read too. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a

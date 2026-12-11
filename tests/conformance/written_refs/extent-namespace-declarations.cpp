@@ -286,9 +286,10 @@ inline auto lg3 = [](auto) { return noexcept(W<long>()); };
 template <class T> using G3V = IC<bool, lg3(0) && sizeof(T)>;
 using g47 = G3V<int>;
 // The same gap in a function body (`g48`): a generic lambda returned from
-// an inline function; the non-generic twin (`k49`) charges, and so do a
-// generic lambda initializing a static data member (`k50`) or a variable
-// template (`k51`).
+// an inline function; the non-generic twin (`k49`) charges. A generic
+// lambda whose closure a constexpr variable holds charges as a whole: a
+// constexpr static data member (`k50`), a constexpr variable template
+// (`k51`) and a constexpr namespace-scope variable (`k55`).
 inline auto mk() { return [](auto) -> bool { return noexcept(W<long>()); }; }
 template <class T> using P1 = IC<bool, decltype(mk()){}(0) && sizeof(T)>;
 using g48 = P1<int>;
@@ -301,3 +302,60 @@ using k50 = PS<int>;
 template <class U> constexpr auto vg = [](auto) -> bool { return noexcept(W<long>()); };
 template <class T> using PV = IC<bool, vg<int>(0) && sizeof(T)>;
 using k51 = PV<int>;
+// The gap is not a matter of scope: a generic lambda held otherwise is
+// in it wherever it appears, as a non-constexpr static data member's
+// initializer (`g52`), a data member's type (`g53`) or a member alias
+// (`g54`).
+struct SI { static inline auto sg = [](auto) -> bool { return noexcept(W<long>()); }; };
+template <class T> using C2 = IC<bool, SI::sg(0) && sizeof(T)>;
+using g52 = C2<int>;
+struct NM { decltype([](auto) -> bool { return noexcept(W<long>()); }) f; };
+template <class T> using B1 = IC<bool, NM{}.f(0) && sizeof(T)>;
+using g53 = B1<int>;
+struct AM { using L = decltype([](auto) -> bool { return noexcept(W<long>()); }); };
+template <class T> using B9 = IC<bool, AM::L{}(0) && sizeof(T)>;
+using g54 = B9<int>;
+constexpr auto lc = [](auto) -> bool { return noexcept(W<long>()); };
+template <class T> using LC = IC<bool, lc(0) && sizeof(T)>;
+using k55 = LC<int>;
+
+// A typedef or alias written as a nested-name-specifier component is a use
+// of it ([basic.lookup.qual.general]/1): an alias (`k56`), a typedef
+// (`k57`), an alias in a namespace (`k58`), one over a closure (`k59`),
+// one named through a using-declaration (`k61`), in a base-specifier
+// (`k62`), in an elaborated-type-specifier (`k63`) and a member typedef of
+// a closure (`k64`); `c60` is the clean twin.
+template <class X> struct NB { using type = X; };
+using NGT = NB<TrB<long>::type>;
+struct UN1 { NGT::type f() const; };
+using k56 = Ret<UN1>;
+typedef NB<TrB<long>::type> NTG;
+struct UN2 { NTG::type f() const; };
+using k57 = Ret<UN2>;
+namespace nq {
+using NQG = NB<TrB<long>::type>;
+} // namespace nq
+struct UN3 { nq::NQG::type f() const; };
+using k58 = Ret<UN3>;
+using NLT = NB<decltype([]() -> bool { return noexcept(W<long>()); })>;
+template <class T> using NL = IC<bool, NLT::type{}() && sizeof(T)>;
+using k59 = NL<int>;
+using NGTC = NB<TrBC<long>::type>;
+struct UN4 { NGTC::type f() const; };
+using c60 = Ret<UN4>;
+namespace nu {
+using ::NGT;
+} // namespace nu
+struct UN5 { nu::NGT::type f() const; };
+using k61 = Ret<UN5>;
+struct UN6 : NGT::type {};
+template <class T> using NBS = IC<bool, __is_base_of(Meta, UN6) && sizeof(T)>;
+using k62 = NBS<int>;
+template <class X> struct NI { struct In { X x; }; };
+using NGI = NI<TrB<long>::type>;
+struct UN7 { struct NGI::In *f() const; };
+using k63 = Ret<UN7>;
+using NLC = decltype([]() -> bool { return noexcept(W<long>()); });
+using NHL = NB<NLC>;
+template <class T> using NH = IC<bool, NHL::type{}() && sizeof(T)>;
+using k64 = NH<int>;

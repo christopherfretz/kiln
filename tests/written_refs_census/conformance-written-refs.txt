@@ -7,10 +7,10 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 368  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=243 b=135 c=202 d=258 e=45 f=8 g=709 h=126
-kind=alias keys=571 complete=334 no-account=0 rows=357 unkeyed=8 failed=35 rejected=0 diverged=3
+extent-charges: a=243 b=135 c=202 d=260 e=45 f=9 g=743 h=126
+kind=alias keys=584 complete=338 no-account=0 rows=363 unkeyed=8 failed=35 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 236  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 245  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=366 complete=127 no-account=0 rows=320 unkeyed=0
@@ -77,7 +77,7 @@ spec-misses by template:
   misses=1 tus=1 frame=committed-repeat template=q6n::V::V
   misses=1 tus=1 frame=committed-repeat template=q7
 unaccounted leaves by template family:
-  kind=alias unaccounted=23 no-account=0 tus=2 template=Ret
+  kind=alias unaccounted=28 no-account=0 tus=2 template=Ret
   kind=alias unaccounted=21 no-account=0 tus=4 template=Conv
   kind=nttp-type unaccounted=14 no-account=0 tus=7 template=N
   kind=alias unaccounted=13 no-account=0 tus=7 template=A
@@ -436,9 +436,13 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=IV
   kind=alias unaccounted=1 no-account=0 tus=1 template=InT
   kind=alias unaccounted=1 no-account=0 tus=1 template=KE
+  kind=alias unaccounted=1 no-account=0 tus=1 template=LC
   kind=alias unaccounted=1 no-account=0 tus=1 template=MA::mty
   kind=alias unaccounted=1 no-account=0 tus=1 template=MAT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=NBS
   kind=alias unaccounted=1 no-account=0 tus=1 template=NF
+  kind=alias unaccounted=1 no-account=0 tus=1 template=NH
+  kind=alias unaccounted=1 no-account=0 tus=1 template=NL
   kind=alias unaccounted=1 no-account=0 tus=1 template=NdA
   kind=alias unaccounted=1 no-account=0 tus=1 template=NtDef
   kind=alias unaccounted=1 no-account=0 tus=1 template=P5

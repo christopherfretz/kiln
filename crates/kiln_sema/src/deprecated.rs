@@ -19,6 +19,7 @@ use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::templates::SpecKind;
+use kiln_ast::types::TypeView;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -614,12 +615,45 @@ impl Sema<'_, '_> {
     }
 
     /// The nested-name-specifier component `n` just formed, its `::` at
-    /// `cc`: a namespace it names is used there (clang's
-    /// `BuildCXXNestedNameSpecifier` diagnoses at the `::`).
+    /// `cc`: a namespace it names is used there, and so is a typedef or
+    /// alias written as the component (clang's
+    /// `BuildCXXNestedNameSpecifier` diagnoses both at the `::`). One
+    /// named through a using-declaration is not diagnosed (clang checks
+    /// the shadow), but its declaration's extent is still read
+    /// ([`Sema::probe_named_extent`]). A class written as the component
+    /// is not diagnosed here (a known divergence: clang warns for a
+    /// deprecated class there too).
     pub fn act_on_nns_component_use(&mut self, n: kiln_ast::ids::NnsId, cc: Loc) {
-        if let kiln_ast::types::Nns::Namespace { ns, .. } = self.ast.types.nns_view(n) {
-            self.act_on_namespace_name_use(ns, cc);
+        match self.ast.types.nns_view(n) {
+            kiln_ast::types::Nns::Namespace { ns, .. } => self.act_on_namespace_name_use(ns, cc),
+            kiln_ast::types::Nns::Type { ty, .. } => {
+                let shadowed = self.nns_shadowed_typedef.take();
+                match self.written_typedef_name(ty) {
+                    Some((d, false)) if shadowed != Some(d) => {
+                        self.diagnose_type_name_use(d, cc, false);
+                    }
+                    Some((d, _)) => self.probe_named_extent(d),
+                    None => {}
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// The typedef or alias declaration `ty` is written as, through an
+    /// elaborated qualifier and a using-declaration's shadow (and whether
+    /// through one); `None` for any other type.
+    fn written_typedef_name(&self, ty: QualType) -> Option<(DeclId, bool)> {
+        let (mut t, mut shadowed) = (ty, false);
+        for _ in 0..16 {
+            match self.ast.types.view(t.ty()) {
+                TypeView::Typedef { decl, .. } => return Some((decl, shadowed)),
+                TypeView::Elaborated { named, .. } => t = named,
+                TypeView::Using { underlying, .. } => (t, shadowed) = (underlying, true),
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// A type-name or elaborated-type-specifier naming `d` at `loc`: a
