@@ -4,6 +4,10 @@
 // which is implicitly instantiated before the member name is looked up in
 // it. Only the current instantiation ([temp.dep.type]/1) nests without
 // completion; an alias naming an ordinary class does not.
+// Each shape below selects IC specializations that nothing earlier in the
+// file instantiates, so each one needs the completion on its own (the
+// shapes that already worked are in
+// nested-name-alias-of-member-typedef-controls.cpp).
 //@ expect: compile-ok
 //@ strict-diags
 template <bool B, class A, class B2> struct Pick { using type = A; };
@@ -13,88 +17,40 @@ template <class T, T V> struct IC {
   static constexpr T get() { return V; }
   using value_type = T;
 };
+
+// A static data member.
 template <class U>
-using SelA = typename Pick<__is_same(U, int), IC<int, 1>, IC<long, 2>>::type;
-static_assert(SelA<long>::value == 2);
-static_assert(SelA<int>::value == 1);
-static_assert(SelA<char>::get() == 2);
-static_assert(__is_same(SelA<int>::value_type, int));
-static_assert(__is_same(SelA<short>::value_type, long));
+using S1 = typename Pick<__is_same(U, int), IC<int, 1>, IC<int, 2>>::type;
+static_assert(S1<long>::value == 2);
+static_assert(S1<int>::value == 1);
 
-// The same selection reached without an alias template.
-template <class U> struct SelS {
-  using type = typename Pick<__is_same(U, int), IC<int, 3>, IC<int, 4>>::type;
-};
-static_assert(SelS<long>::type::value == 4);
-static_assert(Pick<false, IC<int, 5>, IC<int, 6>>::type::value == 6);
-
-// An alias of the alias, and a variable template reading through it.
-template <class U> using SelB = SelA<U>;
-template <class U> using SelC = SelB<U *>;
-static_assert(SelB<int>::value == 1 && SelC<int>::value == 2);
-template <class U> constexpr long sel_v = SelA<U>::value;
-static_assert(sel_v<int> == 1 && sel_v<void> == 2);
-
-// Inside another template: a dependent use is looked up at instantiation,
-// a non-dependent one at definition.
-template <class T> struct User {
-  static constexpr long v = SelA<T>::value;
-  static constexpr long w = SelA<double>::value;
-};
-static_assert(User<int>::v == 1 && User<int>::w == 2 && User<float>::v == 2);
-template <class T> constexpr long f() { return SelA<T>::value + SelA<char>::value; }
-static_assert(f<int>() == 3 && f<long>() == 4);
-
-// Substitution failure, not a hard error, when the selected class lacks the
-// member or is incomplete.
-struct NoValue {};
-template <class T> struct Inc;
+// A member function.
 template <class U>
-using SelN = typename Pick<__is_same(U, int), IC<int, 1>, NoValue>::type;
+using S2 = typename Pick<__is_same(U, int), IC<int, 3>, IC<int, 4>>::type;
+static_assert(S2<char>::get() == 4);
+
+// An alias of the alias.
 template <class U>
-using SelI = typename Pick<__is_same(U, int), IC<int, 1>, Inc<U>>::type;
-template <class U> constexpr auto has_n(int) -> decltype(SelN<U>::value, 1) { return 1; }
-template <class U> constexpr int has_n(long) { return 0; }
-template <class U> constexpr auto has_i(int) -> decltype(SelI<U>::value, 1) { return 1; }
-template <class U> constexpr int has_i(long) { return 0; }
-static_assert(has_n<int>(0) == 1 && has_n<long>(0) == 0);
-static_assert(has_i<int>(0) == 1 && has_i<long>(0) == 0);
+using S4 = typename Pick<__is_same(U, int), IC<int, 7>, IC<int, 8>>::type;
+template <class U> using S4B = S4<U *>;
+static_assert(S4B<int>::value == 8);
 
-// Naming a specialization through an alias does not instantiate it.
-template <class T> struct Boom {
-  static_assert(sizeof(T) == 0, "instantiated");
-};
+// A non-dependent use in a class template, looked up at its definition.
 template <class U>
-using SelBoom = typename Pick<__is_same(U, int), int, Boom<U>>::type;
-SelBoom<long> *p = nullptr;
-using Q = SelBoom<char>;
+using S5 = typename Pick<__is_same(U, int), IC<int, 9>, IC<int, 10>>::type;
+template <class T> struct User { static constexpr long w = S5<double>::value; };
+static_assert(User<int>::w == 10);
 
-// The current instantiation named through an alias template still nests
-// as that class.
-template <class T> struct E {
-  static constexpr int tag = sizeof(T);
-  using A = int;
-  template <class U> using SelfT = E<U>;
-  template <class U> using Same = E;
-  static constexpr int a = SelfT<T>::tag;
-  static constexpr int b = Same<long>::tag;
-  typename SelfT<T>::A m = 0;
-};
-static_assert(E<int>::a == 4 && E<int>::b == 4 && E<short>::a == 2);
+// A non-dependent use in a function template, looked up at its definition.
+template <class U>
+using S6 = typename Pick<__is_same(U, int), IC<int, 11>, IC<int, 12>>::type;
+template <class T> constexpr long f() { return S6<char>::value; }
+static_assert(f<int>() == 12);
 
-// An alias with dependent arguments naming a non-dependent class, and a
-// member class of a class template named through a member alias template.
-template <class U> using K = typename Pick<true, IC<int, 9>, U>::type;
-template <class T> constexpr int k() { return K<T>::value; }
-static_assert(k<void>() == 9);
-template <class T> struct O {
-  struct In { static const int v = 1; };
-  template <class U> using AI = In;
-  struct Later;
-  template <class U> using AL = Later;
-  struct Later { static const int z = 3; };
-  static const int w = AI<int>::v + AL<char>::z;
-  int f() { return AI<T>::v + AL<int>::z; }
-};
-static_assert(O<int>::w == 4);
-int g() { return O<long>().f(); }
+// An alias with dependent arguments whose type does not depend on them,
+// used in a function template and in a class template.
+template <class U> using K3 = typename Pick<true, IC<int, 13>, int>::type;
+template <class T> constexpr int k3() { return K3<T>::value; }
+template <class U> using K4 = typename Pick<true, IC<int, 14>, int>::type;
+template <class T> struct W { static const int v = K4<T>::value; };
+static_assert(k3<void>() == 13 && W<int>::v == 14);
