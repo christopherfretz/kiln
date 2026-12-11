@@ -654,6 +654,9 @@ macro_rules! root_impl {
                 self.inst.limits = limits;
                 self.inst.report.format = report_format;
                 self.inst.guard = guard;
+                // `templ` (its miss sets included) was replaced: advance
+                // the generation the trait-form memo is keyed by.
+                self.miss_sets_replaced();
                 self.sync_round_scope();
                 // The Oven's and these fields' ids index the AST decoded
                 // before them (spec/snap.md "Id ranges").
