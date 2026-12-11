@@ -8,7 +8,7 @@ failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 365  unswept:spec-replay 2
 written-rows-under-declared-performer=38
 extent-charges: a=225 b=149 c=167 d=245 e=32 f=0 g=466 h=127
-kind=alias keys=576 complete=351 no-account=0 rows=353 unkeyed=8 failed=35 rejected=0 diverged=3
+kind=alias keys=577 complete=352 no-account=0 rows=353 unkeyed=8 failed=35 rejected=0 diverged=3
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 224  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
