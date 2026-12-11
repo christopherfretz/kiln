@@ -21,7 +21,7 @@
 35:95-35:99  type  'type' -> (dependent) q=35:56 in=TrBC::type@35:40 dep-lookup=type-member
 35:95-35:99  type  'type' -> Pick<true, Meta, Other>::type@29:58 spec=TrBC<long>@35:27
 36:43-36:44  type  'T' -> T@36:17 in=Ret@36:26
-36:51-36:52  member  'f' -> (dependent) in=Ret@36:26
+36:51-36:52  member  'f' -> (dependent) in=Ret@36:26 held
 36:51-36:52  member  'f' -> DS::f@73:10 spec=Ret@36:26
 36:51-36:52  member  'f' -> DSC::f@76:11 spec=Ret@36:26
 36:51-36:52  member  'f' -> DSW::f@80:11 spec=Ret@36:26
@@ -91,7 +91,7 @@
 43:1-43:4  nns  'TrB' -> TrB@34:27 in=adl_g@43:17
 43:12-43:16  type  'type' -> TrB<long>::type@34:39 q=43:1 in=adl_g@43:17
 43:23-43:25  type  'Tg' -> Tg@42:8 in=(anonymous)@43:25
-44:42-44:47  expr  'adl_g' -> (dependent) in=AdlG@44:26 def=1+adl
+44:42-44:47  expr  'adl_g' -> (dependent) in=AdlG@44:26 held def=1+adl
 44:42-44:47  expr  'adl_g' def=adl_g@43:17
 44:42-44:47  expr  'adl_g' -> adl_g@43:17 spec=AdlG@44:26 how=both adl-ns=:: adl-cls=Tg@42:8 adl-bring=::<-Tg@42:8 routes=ord(::->adl_g@43:17),adl-ns(::->adl_g@43:17)
 44:42-44:47  expr  'adl_g' -> adl_g@43:17 key=alias:AdlG@44:26<Tg> how=both adl-ns=:: adl-cls=Tg@42:8 adl-bring=::<-Tg@42:8 routes=ord(::->adl_g@43:17),adl-ns(::->adl_g@43:17)
@@ -101,7 +101,7 @@
 47:1-47:5  nns  'TrBC' -> TrBC@35:27 in=adl_gc@47:18
 47:13-47:17  type  'type' -> TrBC<long>::type@35:40 q=47:1 in=adl_gc@47:18
 47:25-47:28  type  'TgC' -> TgC@46:8 in=(anonymous)@47:28
-48:43-48:49  expr  'adl_gc' -> (dependent) in=AdlGC@48:26 def=1+adl
+48:43-48:49  expr  'adl_gc' -> (dependent) in=AdlGC@48:26 held def=1+adl
 48:43-48:49  expr  'adl_gc' def=adl_gc@47:18
 48:43-48:49  expr  'adl_gc' -> adl_gc@47:18 spec=AdlGC@48:26 how=both adl-ns=:: adl-cls=TgC@46:8 adl-bring=::<-TgC@46:8 routes=ord(::->adl_gc@47:18),adl-ns(::->adl_gc@47:18)
 48:43-48:49  expr  'adl_gc' -> adl_gc@47:18 key=alias:AdlGC@48:26<TgC> how=both adl-ns=:: adl-cls=TgC@46:8 adl-bring=::<-TgC@46:8 routes=ord(::->adl_gc@47:18),adl-ns(::->adl_gc@47:18)
@@ -113,7 +113,7 @@
 52:23-52:25  type  'Tn' -> ns::Tn@51:8 in=(anonymous)@52:25
 54:7-54:9  nns  'ns' -> ns@50:11 in=adl_n@54:11 routes=ord(::->ns@50:11)
 54:11-54:16  using-decl  'adl_n' -> ns::adl_n@52:17 q=54:7 in=adl_n@54:11 routes=qual(ns@50:11->ns::adl_n@52:17)
-55:42-55:47  expr  'adl_n' -> (dependent) in=AdlN@55:26 def=1+adl
+55:42-55:47  expr  'adl_n' -> (dependent) in=AdlN@55:26 held def=1+adl
 55:42-55:47  expr  'adl_n' def=ns::adl_n@52:17 found=adl_n@54:11
 55:42-55:47  expr  'adl_n' -> ns::adl_n@52:17 found=adl_n@54:11 spec=AdlN@55:26 how=both adl-ns=ns@50:11 adl-cls=ns::Tn@51:8 adl-bring=ns@50:11<-ns::Tn@51:8 routes=ord(::->adl_n@54:11),adl-ns(ns@50:11->ns::adl_n@52:17)
 55:42-55:47  expr  'adl_n' -> ns::adl_n@52:17 found=adl_n@54:11 key=alias:AdlN@55:26<ns::Tn> how=both adl-ns=ns@50:11 adl-cls=ns::Tn@51:8 adl-bring=ns@50:11<-ns::Tn@51:8 routes=ord(::->adl_n@54:11),adl-ns(ns@50:11->ns::adl_n@52:17)
@@ -124,7 +124,7 @@
 57:20-57:23  nns  'TrB' -> TrB@34:27 in=ft@57:36
 57:31-57:35  type  'type' -> TrB<long>::type@34:39 q=57:20 in=ft@57:36
 57:39-57:40  type  'U' -> U@57:17 in=(anonymous)@57:40
-58:40-58:42  expr  'ft' -> (dependent) in=FT@58:26 def=1+adl
+58:40-58:42  expr  'ft' -> (dependent) in=FT@58:26 held def=1+adl
 58:40-58:42  expr  'ft' def=ft@57:36
 58:40-58:42  expr  'ft' -> ft<int>@57:36 found=ft@57:36 spec=FT@58:26 adl-ns= routes=ord(::->ft@57:36)
 58:40-58:42  expr  'ft' -> ft<int>@57:36 found=ft@57:36 key=alias:FT@58:26<int> adl-ns= routes=ord(::->ft@57:36)
@@ -133,7 +133,7 @@
 60:20-60:24  nns  'TrBC' -> TrBC@35:27 in=ftc@60:37
 60:32-60:36  type  'type' -> TrBC<long>::type@35:40 q=60:20 in=ftc@60:37
 60:41-60:42  type  'U' -> U@60:17 in=(anonymous)@60:42
-61:41-61:44  expr  'ftc' -> (dependent) in=FTC@61:26 def=1+adl
+61:41-61:44  expr  'ftc' -> (dependent) in=FTC@61:26 held def=1+adl
 61:41-61:44  expr  'ftc' def=ftc@60:37
 61:41-61:44  expr  'ftc' -> ftc<int>@60:37 found=ftc@60:37 spec=FTC@61:26 adl-ns= routes=ord(::->ftc@60:37)
 61:41-61:44  expr  'ftc' -> ftc<int>@60:37 found=ftc@60:37 key=alias:FTC@61:26<int> adl-ns= routes=ord(::->ftc@60:37)
@@ -142,7 +142,7 @@
 63:28-63:29  type  'U' -> U@63:17 in=(anonymous)@63:29
 63:40-63:43  nns  'TrB' -> TrB@34:27 in=fd@63:25
 63:51-63:55  type  'type' -> TrB<long>::type@34:39 q=63:40 in=fd@63:25
-64:40-64:42  expr  'fd' -> (dependent) in=FD@64:26 def=1+adl
+64:40-64:42  expr  'fd' -> (dependent) in=FD@64:26 held def=1+adl
 64:40-64:42  expr  'fd' def=fd@63:25
 64:40-64:42  expr  'fd' -> fd<int>@63:25 found=fd@63:25 spec=FD@64:26 adl-ns= routes=ord(::->fd@63:25)
 64:40-64:42  expr  'fd' -> fd<int>@63:25 found=fd@63:25 key=alias:FD@64:26<int> adl-ns= routes=ord(::->fd@63:25)
@@ -195,7 +195,7 @@
 89:12-89:15  nns  'TrB' -> TrB@34:27 in=(anonymous)@89:27
 89:23-89:27  type  'type' -> TrB<long>::type@34:39 q=89:12 in=(anonymous)@89:27
 91:33-91:34  type  'T' -> T@91:17 in=HasPQ@91:27
-91:51-91:53  expr  'pq' -> (dependent) in=HasPQ@91:27 def=1+adl
+91:51-91:53  expr  'pq' -> (dependent) in=HasPQ@91:27 held def=1+adl
 91:51-91:53  expr  'pq' def=pq@89:5
 91:51-91:53  expr  'pq' -> (unresolved) key=partial:HasPQ@91:27<Tq, void> how=adl adl-ns=:: adl-cls=Tq@88:8,Meta@31:8 adl-bring=::<-Tq@88:8,Meta@31:8 routes=ord(::->pq@89:5),adl-ns(::->pq@89:5) failed
 91:54-91:55  type  'T' -> T@91:17 in=HasPQ@91:27
@@ -328,7 +328,7 @@
 175:31-175:33  template  'IC' -> IC@27:32 in=CN@175:26
 176:13-176:15  template  'CN' -> CN@175:26 in=k25@176:7
 177:32-177:33  template  'W' -> W@28:27 in=nf@177:6
-178:49-178:51  expr  'nf' -> (dependent) in=NF@178:26 def=1+adl
+178:49-178:51  expr  'nf' -> (dependent) in=NF@178:26 held def=1+adl
 178:49-178:51  expr  'nf' def=nf@177:6
 178:49-178:51  expr  'nf' -> nf@177:6 spec=NF@178:26 adl-ns= routes=ord(::->nf@177:6)
 178:49-178:51  expr  'nf' -> nf@177:6 key=alias:NF@178:26<int> adl-ns= routes=ord(::->nf@177:6)

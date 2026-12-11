@@ -38,7 +38,7 @@
 44:26-44:31  member  'first' -> Pair::first@41:5 in=Pair::swap_with@42:8 would-be-dep
 49:38-49:39  type  'T' -> T@49:28 in=MemberTmpl::f@49:40
 49:42-49:43  type  'T' -> T@49:28 in=x@49:44
-50:42-50:43  expr  'f' -> (dependent) in=MemberTmpl::ok@50:28 def=1
+50:42-50:43  expr  'f' -> (dependent) in=MemberTmpl::ok@50:28 held def=1
 50:42-50:43  expr  'f' def=MemberTmpl::f@49:40
 50:42-50:43  expr  'f' -> MemberTmpl::f<int, int>@49:40 found=MemberTmpl::f@49:40 spec=MemberTmpl::ok@50:28 routes=none
 50:49-50:50  type  'T' -> T@50:19 in=MemberTmpl::ok@50:28
@@ -49,7 +49,7 @@
 57:38-57:39  type  'V' -> V@57:19 in=DepMemberTmpl::g@57:40
 57:42-57:43  type  'T' -> T@57:28 in=(anonymous)@57:43
 58:44-58:45  type  'U' -> U@56:17 in=DepMemberTmpl::ok@58:28
-58:42-58:43  expr  'g' -> (dependent) in=DepMemberTmpl::ok@58:28 def=1
+58:42-58:43  expr  'g' -> (dependent) in=DepMemberTmpl::ok@58:28 held def=1
 58:42-58:43  expr  'g' def=DepMemberTmpl::g@57:40
 58:42-58:43  expr  'g' -> DepMemberTmpl<long>::g<long, char>@57:40 found=DepMemberTmpl<long>::g@57:40 spec=DepMemberTmpl<long>::ok@58:28 routes=none
 58:47-58:48  type  'T' -> T@58:19 in=DepMemberTmpl::ok@58:28
@@ -121,7 +121,7 @@
 107:32-107:33  operator  '+' -> (dependent) in=GuardedBox::b@107:19 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
 107:32-107:33  operator  '+' def=operator+@91:5
 107:32-107:33  operator  '+' -> operator+@91:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->operator+@91:5),adl-ns(::->operator+@91:5) search=operator+:member+unqualified+adl(operator+@91:5)
-108:24-108:30  expr  'helper' -> (dependent) in=GuardedBox::C@108:11 def=2+adl
+108:24-108:30  expr  'helper' -> (dependent) in=GuardedBox::C@108:11 held def=2+adl
 108:24-108:30  expr  'helper' def=helper@89:5
 108:24-108:30  expr  'helper' def=helper@90:5
 108:24-108:30  expr  'helper' -> helper@90:5 spec=GuardedBox<Val>::go@97:7 how=both adl-ns=:: adl-cls=Val@86:8 adl-bring=::<-Val@86:8 routes=ord(::->helper@90:5),adl-ns(::->helper@90:5)

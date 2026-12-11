@@ -19,7 +19,7 @@ spec-miss  76:84 spec=neg::probe@76:24 frame=committed-repeat
 29:83-29:87  type  'type' -> (unresolved) key=deduce:and_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::value, bool_c<true>>::type template<type-parameter-0-0><is_int<neg::Tag>>#signature/e1 naming=enable_if<false, bool_c<true>>@26:41 failed
 30:39-30:45  template  'bool_c' -> bool_c@28:25 in=and_fn@30:24
 31:49-31:50  type  'B' -> B@31:16 in=and_@31:26
-31:42-31:48  expr  'and_fn' -> (dependent) in=and_@31:26 def=2+adl
+31:42-31:48  expr  'and_fn' -> (dependent) in=and_@31:26 held def=2+adl
 31:42-31:48  expr  'and_fn' def=and_fn@29:24
 31:42-31:48  expr  'and_fn' def=and_fn@30:24
 31:42-31:48  expr  'and_fn' -> and_fn<is_int<const char *&>>@30:24 found=and_fn@30:24 spec=and_<is_int<const char *&>>@31:26 adl-ns= routes=ord(::->and_fn@30:24)
@@ -76,7 +76,7 @@ spec-miss  76:84 spec=neg::probe@76:24 frame=committed-repeat
 55:74-55:79  expr  'value' -> bool_c<false>::value@28:56 spec=fn::check::ok<fn::node *&>@55:43 naming=and_<is_int<fn::node *&>>@31:26
 59:40-59:45  nns  'check' -> fn::check@54:8 in=fn::pr::pr@59:76
 59:50-59:51  type  'U' -> U@59:18 in=fn::pr::pr@59:76
-59:47-59:49  expr  'ok' -> (dependent) q=59:40 in=fn::pr::pr@59:76 def=1
+59:47-59:49  expr  'ok' -> (dependent) q=59:40 in=fn::pr::pr@59:76 held def=1
 59:47-59:49  expr  'ok' def=fn::check::ok@55:43
 59:47-59:49  expr  'ok' -> fn::check::ok<fn::node *&>@55:43 found=fn::check::ok@55:43 key=deduce:fn::pr::pr(type-parameter-0-0 &&) -> void template<type-parameter-0-0, (typename enable_if<(<dependent type>)fn::check::ok<type-parameter-0-0>(), bool>::type)value-parameter-0-1><fn::node *&>#default1/e0 failed
 59:30-59:39  nns  'enable_if' -> enable_if@26:41 in=fn::pr::pr@59:76
@@ -110,11 +110,11 @@ spec-miss  76:84 spec=neg::probe@76:24 frame=committed-repeat
 76:47-76:51  nns  'and_' -> and_@31:26 in=neg::probe@76:24
 76:64-76:69  expr  'value' -> (dependent) q=76:47 in=neg::probe@76:24 dep-lookup=type-member
 76:64-76:69  expr  'value' -> bool_c<false>::value@28:56 key=deduce:neg::probe(type-parameter-0-0) -> decltype(and_<is_int<type-parameter-0-0>>::value , first_fn(function-parameter-0-0:type-parameter-0-0) , second_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><neg::Tag>#signature/e0 naming=and_<is_int<neg::Tag>>@31:26 failed
-76:71-76:79  expr  'first_fn' -> (dependent) in=neg::probe@76:24 def=0+adl
+76:71-76:79  expr  'first_fn' -> (dependent) in=neg::probe@76:24 held def=0+adl
 76:71-76:79  expr  'first_fn' -> (unresolved) key=deduce:neg::probe(type-parameter-0-0) -> decltype(and_<is_int<type-parameter-0-0>>::value , first_fn(function-parameter-0-0:type-parameter-0-0) , second_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><neg::Tag>#signature/e0 how=adl adl-ns=neg@74:11 adl-cls=neg::Tag@75:8 adl-bring=neg@74:11<-neg::Tag@75:8 routes=none failed
 76:80-76:81  expr  't' -> t@76:32 in=neg::probe@76:24
 76:69-76:70  operator  ',' -> (dependent) in=neg::probe@76:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
-76:84-76:93  expr  'second_fn' -> (dependent) in=neg::probe@76:24 def=0+adl
+76:84-76:93  expr  'second_fn' -> (dependent) in=neg::probe@76:24 held def=0+adl
 76:94-76:95  expr  't' -> t@76:32 in=neg::probe@76:24
 76:82-76:83  operator  ',' -> (dependent) in=neg::probe@76:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 76:96-76:97  operator  ',' -> (dependent) in=neg::probe@76:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl

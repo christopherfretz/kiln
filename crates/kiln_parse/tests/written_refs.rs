@@ -42830,3 +42830,71 @@ fn constexpr_bodies_value_flip_twins() {
         }
     }
 }
+
+/// spec/ast.md §18.12.8 (WP-5114): whether a mangled type holds a
+/// dependent call. The five call shapes in member template bodies, a body,
+/// a default member initializer, an argument-dependent call in a body and a
+/// lambda's body are held by none; the twins in a signature, a template
+/// argument, an alias, a noexcept-specifier, a requires-clause, a generic
+/// lambda's return type, a local `decltype`, and the positions that fail
+/// closed (a variable template's initializer, a default argument) are held.
+/// Entries that are no dependent call carry no record. Both compat modes.
+#[test]
+fn dependent_calls_record_whether_a_mangled_type_holds_them() {
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/dependent-call-held.cpp");
+    const FREE: [(u32, u32); 9] = [
+        (48, 21),
+        (52, 30),
+        (57, 18),
+        (62, 15),
+        (67, 13),
+        (106, 49),
+        (108, 14),
+        (110, 47),
+        (112, 56),
+    ];
+    const HELD: [(u32, u32); 12] = [
+        (90, 49),
+        (91, 32),
+        (92, 57),
+        (93, 47),
+        (94, 42),
+        (96, 61),
+        (98, 22),
+        (101, 50),
+        (112, 38),
+        (113, 15),
+        (118, 32),
+        (119, 53),
+    ];
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SOURCE, &opts, 0, |ast, sm| {
+            let t = &ast.written_refs;
+            let held = |at| t.get(entry_at(t, sm, at)).held_by_mangled_type();
+            for at in FREE {
+                assert_eq!(held(at), Some(false), "compat {clang_compat}: not held at {at:?}");
+            }
+            for at in HELD {
+                assert_eq!(held(at), Some(true), "compat {clang_compat}: held at {at:?}");
+            }
+            // Dependent operators and resolved names are no dependent calls.
+            for at in [(52, 7), (67, 33), (114, 11), (114, 15), (75, 10), (76, 29)] {
+                assert_eq!(held(at), None, "compat {clang_compat}: no record at {at:?}");
+            }
+            let marked: Vec<_> = t
+                .iter()
+                .filter_map(|(_, r)| {
+                    r.held_by_mangled_type().map(|h| (line_col(sm, r.range.lo), h))
+                })
+                .collect();
+            assert_eq!(marked.len(), FREE.len() + HELD.len(), "{marked:?}");
+        });
+    }
+}

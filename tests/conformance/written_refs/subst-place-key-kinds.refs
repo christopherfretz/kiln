@@ -61,7 +61,7 @@
 28:12-28:13  type  'T' -> T@25:17 in=outer::k@28:18
 28:6-28:11  template  'typed' -> n::typed@17:51 q=28:3 in=outer::k@28:18 routes=qual(n@10:11->n::typed@17:51)
 29:28-29:29  nns  'n' -> n@10:11 in=outer::r@29:24 routes=ord(::->n@10:11)
-29:31-29:35  expr  'pick' -> (dependent) q=29:28 in=outer::r@29:24 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34) def=2
+29:31-29:35  expr  'pick' -> (dependent) q=29:28 in=outer::r@29:24 held routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34) def=2
 29:31-29:35  expr  'pick' def=n::pick@12:52
 29:31-29:35  expr  'pick' def=n::pick@13:34
 29:31-29:35  expr  'pick' -> n::pick<char>@12:52 found=n::pick@12:52 spec=outer<char>::r@29:24 routes=qual(n@10:11->n::pick@12:52),qual(n@10:11->n::pick@13:34)

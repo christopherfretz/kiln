@@ -10985,6 +10985,89 @@ requires-clauses and enclosing-dependent names in generic lambdas
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.
 
+#### 18.12.8 Whether a mangled type holds a dependent call (WP-5114)
+
+A refactoring client that respells the operands of a dependent call (to
+move a namespace, for example) needs to know whether the spelling can
+reach a symbol. clang uniques structurally equal dependent types per
+translation unit, and the first spelling wins: a call held by a mangled
+type (a `decltype` in a signature, a template argument, a
+noexcept-specifier) can be part of another template's mangled name, so
+respelling it can change that symbol. A call in a function body is held
+by no mangled type, and respelling it changes no symbol.
+
+**The record.** The callee name of each dependent call (an unqualified
+name, with or without argument-dependent lookup on a dependent argument,
+a qualified name, or a dependent member name: the pattern entry of the
+callee, §18.12.4.1) gets a record in `WrittenRef::extra_flags`:
+`REF_DEPENDENT_CALL` says the record is there and `REF_CALL_HELD`
+whether the call is held. `WrittenRef::held_by_mangled_type()` reads it:
+`None` for an entry that is not the callee of a dependent call (a
+resolved name, a dependent operator, §18.13), `Some(false)` when no
+mangled type holds the call and `Some(true)` when one may. The record is
+made when `act_on_call` builds the call in the template definition, not
+during instantiation, and the first record stands; resolving the entry
+(`set_target`, `resolve`) drops it.
+
+**The positions.** The parser counts the constructs being parsed whose
+expressions a mangled type may hold (`Sema::mangled_types`): a
+decl-specifier-seq, a declarator (its parameter clause, array bounds,
+trailing return type), a type-id, the operand of `decltype` or `typeof`,
+a template argument list, a template head, a noexcept-specifier and a
+requires-clause. A function body with its ctor-initializer, a lambda's
+body and a default member initializer start an unmangled region
+(`Sema::unmangled_region`, count reset to 0); a class's
+member-specification starts a region that is not known to be unmangled.
+A call is held when the count is not 0 or the innermost region is not an
+unmangled one. So:
+
+- held: a parameter type, a leading or trailing return type, a template
+  argument (`Box<sizeof(f(T{}))>`), an alias template's type (it reaches
+  every signature that names it), a noexcept-specifier, a
+  requires-clause, a default template argument, a partial
+  specialization's arguments, a base-specifier, and inside a body a
+  local `decltype` and a generic lambda's return type;
+- not held: a statement or expression of a function body, a lambda's
+  body, a default member initializer;
+- fail closed (held): every position not known to be unmangled, such as
+  a variable template's initializer, a default argument, a static data
+  member's initializer and a namespace-scope initializer. A function
+  body inside a mangled type (a lambda in a `decltype` operand) stays
+  held.
+
+**The dump.** A held call's entry line prints `held` after `in=` (and
+after `dep-lookup=`, §18.9.1), before `routes=` and `def=`; a call that is
+not held prints nothing, so the dump of a body is unchanged.
+
+**Carriage.** The two bits are in the entry's `extra_flags`, which the
+PCH section (§18.10.1) and the image's `refs` section (spec/modules.md
+§11.11) already carry; both validate on read that `REF_CALL_HELD` comes
+with `REF_DEPENDENT_CALL` and that `REF_DEPENDENT_CALL` is on a
+`REF_DEPENDENT` entry without an entity. The parse-time state
+(`mangled_types`, `unmangled_region`) is transient: it is at rest (0,
+`false`) between top-level declarations, where a snapshot is taken. PCH
+`FORMAT_VERSION` 315, `IMAGE_VERSION` 201.
+
+**Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
+(`dependent_call_record_round_trips_and_validates`: the first record
+stands, round trip, dropped on resolve, invalid combinations rejected),
+`crates/kiln_parse/tests/written_refs.rs`
+(`dependent_calls_record_whether_a_mangled_type_holds_them`: every site
+of `dependent-call-held.cpp` at compat 19 and 22), and
+`tests/conformance/written_refs/dependent-call-held.cpp`, reduced from
+real code: five call shapes through a qualified namespace in member
+template bodies (a cast in a `return`, an assignment, a copy-init and a
+direct-init variable, an `if` condition) and the body, default member
+initializer, argument-dependent and lambda-body twins are not held; the
+twins in a parameter type, leading and trailing return types, a
+template argument, an alias reaching a signature, a noexcept-specifier,
+a requires-clause, an argument-dependent call in a return type, a
+generic lambda's return type and a local `decltype`, and the
+fail-closed variable template initializer and default argument, are
+held. The other goldens of the corpus gain `held` on their held calls
+only. PCH and module-image carriage is checked by `written_refs_carry`
+over the corpus (§18.10.1).
+
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
 Stage 6: the written tokens whose overload resolution or literal

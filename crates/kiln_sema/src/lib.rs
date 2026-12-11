@@ -631,6 +631,12 @@ pub struct Sema<'a, 'sm> {
     pub(crate) func: Option<stmt::FnState>,
     /// Depth of unevaluated operands (`sizeof`, `alignof`).
     pub(crate) unevaluated: u32,
+    /// Depth of the constructs being parsed whose expressions a type that
+    /// can be mangled may hold (spec/ast.md §18.12.8, WP-5114).
+    pub(crate) mangled_types: u32,
+    /// The innermost region being parsed is one no mangled type holds (a
+    /// function body, a default member initializer; spec/ast.md §18.12.8).
+    pub(crate) unmangled_region: bool,
     /// The id-expression being built is a qualified name that is the
     /// whole operand of unary `&` ([`Sema::act_on_id_expression_in`]).
     pub(crate) address_operand: bool,
@@ -1797,6 +1803,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             ctx: tu,
             func: None,
             unevaluated: 0,
+            mangled_types: 0,
+            unmangled_region: false,
             address_operand: false,
             deref_after_amp: false,
             volatile_assigns: Vec::new(),

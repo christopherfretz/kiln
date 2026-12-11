@@ -21,7 +21,7 @@
 29:95-29:99  type  'type' -> (dependent) q=29:56 in=TrBC::type@29:40 dep-lookup=type-member
 29:95-29:99  type  'type' -> Pick<true, Meta, Other>::type@24:58 spec=TrBC<long>@29:27
 30:43-30:44  type  'T' -> T@30:17 in=Ret@30:26
-30:51-30:52  member  'f' -> (dependent) in=Ret@30:26
+30:51-30:52  member  'f' -> (dependent) in=Ret@30:26 held
 30:51-30:52  member  'f' -> UA1::f@45:23 spec=Ret@30:26
 30:51-30:52  member  'f' -> UA2::f@47:28 spec=Ret@30:26
 30:51-30:52  member  'f' -> UA3::f@49:32 spec=Ret@30:26
@@ -239,14 +239,14 @@
 136:50-136:54  type  'type' -> TrB<long>::type@28:39 q=136:39 in=C7::f@136:55
 137:44-137:45  type  'U' -> U@137:17 in=XB7@137:26
 137:41-137:43  nns  'C7' -> C7@136:27 in=XB7@137:26
-137:48-137:49  expr  'f' -> (dependent) q=137:41 in=XB7@137:26 dep-lookup=type-member
+137:48-137:49  expr  'f' -> (dependent) q=137:41 in=XB7@137:26 dep-lookup=type-member held
 137:48-137:49  expr  'f' -> C7<int>::f@136:55 spec=XB7@137:26
 137:48-137:49  expr  'f' -> C7<int>::f@136:55 key=alias:XB7@137:26<int>
 138:13-138:16  template  'XB7' -> XB7@137:26 in=gB7@138:7
 139:38-139:39  type  'T' -> T@139:17 in=(anonymous)@139:39
 139:59-139:60  template  'W' -> W@23:27 in=b@139:46
 139:80-139:81  expr  'b' -> b@139:46 in=f8@139:35
-140:41-140:43  expr  'f8' -> (dependent) in=XB8@140:26 def=1+adl
+140:41-140:43  expr  'f8' -> (dependent) in=XB8@140:26 held def=1+adl
 140:41-140:43  expr  'f8' def=f8@139:35
 140:41-140:43  expr  'f8' -> f8<int>@139:35 found=f8@139:35 spec=XB8@140:26 adl-ns= routes=ord(::->f8@139:35)
 140:41-140:43  expr  'f8' -> f8<int>@139:35 found=f8@139:35 key=alias:XB8@140:26<int> adl-ns= routes=ord(::->f8@139:35)
@@ -257,7 +257,7 @@
 144:1-144:5  type  'Meta' -> Meta@26:8 in=f9@144:6
 144:9-144:10  type  'T' -> T@142:17 in=(anonymous)@144:10
 145:1-145:6  type  'Other' -> Other@27:8 in=f9@145:7
-146:41-146:43  expr  'f9' -> (dependent) in=XB9@146:26 def=2+adl
+146:41-146:43  expr  'f9' -> (dependent) in=XB9@146:26 held def=2+adl
 146:41-146:43  expr  'f9' def=f9@144:6
 146:41-146:43  expr  'f9' def=f9@145:7
 146:41-146:43  expr  'f9' -> f9@145:7 spec=XB9@146:26 adl-ns= routes=ord(::->f9@145:7)
@@ -297,7 +297,7 @@
 159:56-159:57  operator  '(' -> f13(type-parameter-0-0)::(lambda)::operator()@159:12 spec=f13@158:6 how=member routes=none search=operator():member+conversions
 159:56-159:57  operator  '(' -> f13(type-parameter-0-0)::(lambda)::operator()@159:12 key=sat:f13@158:6<int> how=member routes=none unsatisfied
 160:1-160:6  type  'Other' -> Other@27:8 in=f13@160:7
-161:42-161:45  expr  'f13' -> (dependent) in=XB13@161:26 def=2+adl
+161:42-161:45  expr  'f13' -> (dependent) in=XB13@161:26 held def=2+adl
 161:42-161:45  expr  'f13' def=f13@158:6
 161:42-161:45  expr  'f13' def=f13@160:7
 161:42-161:45  expr  'f13' -> f13@160:7 spec=XB13@161:26 adl-ns= routes=ord(::->f13@160:7)

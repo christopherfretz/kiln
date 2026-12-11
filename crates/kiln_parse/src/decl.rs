@@ -1339,8 +1339,18 @@ impl Parser<'_, '_> {
     /// of a friend-type-specifier-list ([class.friend]/3, P2893): the
     /// `friend` at `friend_loc` applies to it too (clang's `SetFriendSpec`
     /// before `ParseDeclarationSpecifiers`).
-    #[allow(clippy::too_many_lines, reason = "one arm per decl-specifier")]
     pub(crate) fn parse_decl_specifiers_from(
+        &mut self,
+        ctx: DeclaratorContext,
+        friend_loc: Option<Loc>,
+    ) -> DeclSpec {
+        // A type a mangled type may hold (spec/ast.md §18.12.8); a class
+        // or enumeration body in it starts its own region.
+        self.in_mangled_type(|p| p.parse_decl_specifiers_in(ctx, friend_loc))
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one arm per decl-specifier")]
+    fn parse_decl_specifiers_in(
         &mut self,
         ctx: DeclaratorContext,
         friend_loc: Option<Loc>,
@@ -2084,6 +2094,11 @@ impl Parser<'_, '_> {
     /// Returns the base specifier and, for `decltype(e)`, its type (`None`
     /// after an error).
     pub(crate) fn parse_decltype_specifier(&mut self) -> (TypeSpecKind, Option<QualType>) {
+        // Its operand is a type's (spec/ast.md §18.12.8).
+        self.in_mangled_type(Self::parse_decltype_specifier_in)
+    }
+
+    fn parse_decltype_specifier_in(&mut self) -> (TypeSpecKind, Option<QualType>) {
         let loc = self.bump().span.lo;
         let Some(open) = self.eat(Punct::LParen) else {
             let d = self
@@ -2128,6 +2143,11 @@ impl Parser<'_, '_> {
     /// `unqual` for `__typeof_unqual`. At the keyword; `None` after an
     /// error.
     pub(crate) fn parse_typeof_specifier(&mut self, unqual: bool) -> Option<QualType> {
+        // Its operand is a type's (spec/ast.md §18.12.8).
+        self.in_mangled_type(|p| p.parse_typeof_specifier_in(unqual))
+    }
+
+    fn parse_typeof_specifier_in(&mut self, unqual: bool) -> Option<QualType> {
         let loc = self.bump().span.lo;
         match self.parse_trait_operand(false)? {
             crate::expr::TraitOperand::Type(ty, _, _) => {
@@ -4165,6 +4185,12 @@ impl Parser<'_, '_> {
     /// innermost first: pointer operators after the declarator they apply
     /// to, suffixes as written.
     pub(crate) fn parse_declarator(&mut self, d: &mut Declarator) {
+        // A declarator's array bounds, parameters, noexcept-specifier and
+        // trailing return type are a type's (spec/ast.md §18.12.8).
+        self.in_mangled_type(|p| p.parse_declarator_in(d));
+    }
+
+    fn parse_declarator_in(&mut self, d: &mut Declarator) {
         if !self.stack_ok() {
             return;
         }
@@ -5443,8 +5469,19 @@ impl Parser<'_, '_> {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "one step per parameter-declaration part")]
     pub(crate) fn parse_param_clause(
+        &mut self,
+        d: &mut Declarator,
+        delay_args: bool,
+        site: DeclSite,
+    ) -> (Vec<ParamInfo>, bool) {
+        // A function type's parameters, also a lambda's (spec/ast.md
+        // §18.12.8).
+        self.in_mangled_type(|p| p.parse_param_clause_in(d, delay_args, site))
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one step per parameter-declaration part")]
+    fn parse_param_clause_in(
         &mut self,
         d: &mut Declarator,
         delay_args: bool,
@@ -6034,6 +6071,12 @@ impl Parser<'_, '_> {
     /// `throw ( type-id-list )` (C++17 removed the latter; it is
     /// diagnosed by Sema). At the `noexcept` or `throw` keyword.
     pub(crate) fn parse_exception_spec(&mut self) -> ExcSpec {
+        // Part of a function type, also when replayed after its class
+        // (spec/ast.md §18.12.8).
+        self.in_mangled_type(Self::parse_exception_spec_in)
+    }
+
+    fn parse_exception_spec_in(&mut self) -> ExcSpec {
         let is_throw = self.at_kw(Kw::Throw);
         let loc = self.bump().span.lo;
         if is_throw {
@@ -6137,6 +6180,15 @@ impl Parser<'_, '_> {
     }
 
     fn parse_type_id_full(
+        &mut self,
+        out: Option<&mut Vec<AttrId>>,
+        site: DeclSite,
+    ) -> Option<ParsedTypeId> {
+        // A type (spec/ast.md §18.12.8).
+        self.in_mangled_type(|p| p.parse_type_id_full_in(out, site))
+    }
+
+    fn parse_type_id_full_in(
         &mut self,
         out: Option<&mut Vec<AttrId>>,
         site: DeclSite,

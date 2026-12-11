@@ -1,5 +1,5 @@
 20:13-20:14  type  'W' -> pa::W@18:8 in=(anonymous)@20:16
-22:39-22:40  expr  'g' -> (dependent) in=G@22:26 def=0+adl
+22:39-22:40  expr  'g' -> (dependent) in=G@22:26 held def=0+adl
 22:39-22:40  expr  'g' -> (unresolved) key=alias:G@22:26<pa::K> how=adl adl-ns=pa@16:11 adl-cls=pa::K@17:8 adl-bring=pa@16:11<-pa::K@17:8 routes=adl-ns(pa@16:11->pa::g@20:5) failed
 22:49-22:50  type  'T' -> T@22:17 in=G@22:26
 23:30-23:31  type  'T' -> T@23:17 in=q@23:49
