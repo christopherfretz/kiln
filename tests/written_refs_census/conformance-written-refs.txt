@@ -1,16 +1,16 @@
-files=480
+files=482
 spec-misses=28
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
-withheld-run=638
+withheld-run=652
 inert-key-commits=18
 dependent-no-account-commits=0
 failed-run-no-remark=2
-place-incomplete:  unrecorded-selection 362  unswept:spec-replay 2
+place-incomplete:  unrecorded-selection 368  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=222 b=127 c=162 d=238 e=32 f=0 g=466 h=126
-kind=alias keys=501 complete=312 no-account=0 rows=317 unkeyed=8 failed=35 rejected=0 diverged=3
+extent-charges: a=222 b=131 c=162 d=240 e=32 f=0 g=469 h=126
+kind=alias keys=515 complete=324 no-account=0 rows=335 unkeyed=8 failed=37 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 188  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 190  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=366 complete=127 no-account=0 rows=320 unkeyed=0
@@ -28,9 +28,9 @@ kind=deduce keys=272 complete=218 no-account=0 rows=344 unkeyed=0 failed=268 rej
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 5
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=417 complete=265 no-account=0 rows=460 unkeyed=18 failed=17 rejected=0 diverged=4
+kind=default keys=420 complete=267 no-account=0 rows=461 unkeyed=18 failed=17 rejected=0 diverged=4
   unaccounted by role:   type 1
-  unaccounted by reason: silent 1  miss 147  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 1  miss 148  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
 kind=nttp-type keys=83 complete=58 no-account=0 rows=100 unkeyed=1 failed=4 rejected=0 diverged=1
@@ -38,14 +38,14 @@ kind=nttp-type keys=83 complete=58 no-account=0 rows=100 unkeyed=1 failed=4 reje
   unaccounted by reason: silent 0  miss 24  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=538 complete=424 no-account=0 rows=592 unkeyed=0 failed=164 rejected=0 diverged=0
+kind=partial keys=549 complete=433 no-account=0 rows=602 unkeyed=0 failed=167 rejected=0 diverged=0
   unaccounted by role:   expr 16  member 1  nns 3  operator 14  template 2  type 13
-  unaccounted by reason: silent 48  miss 113  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
+  unaccounted by reason: silent 48  miss 115  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
   foreign: 0  expanded: 0
-kind=sat keys=585 complete=388 no-account=16 rows=537 unkeyed=0
+kind=sat keys=591 complete=393 no-account=16 rows=539 unkeyed=0
   unaccounted by role:   expr 13  type 2
-  unaccounted by reason: silent 15  miss 164  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 15  miss 165  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 6
   foreign: 0  expanded: 0
 kind=var-init keys=24 complete=24 no-account=0 rows=12 unkeyed=0
@@ -412,6 +412,8 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=Ctor0b
   kind=alias unaccounted=1 no-account=0 tus=1 template=EV
   kind=alias unaccounted=1 no-account=0 tus=1 template=EmptyIn
+  kind=alias unaccounted=1 no-account=0 tus=1 template=FV
+  kind=alias unaccounted=1 no-account=0 tus=1 template=FV2
   kind=alias unaccounted=1 no-account=0 tus=1 template=InT
   kind=alias unaccounted=1 no-account=0 tus=1 template=Inv
   kind=alias unaccounted=1 no-account=0 tus=1 template=MA::mty
@@ -494,6 +496,7 @@ unaccounted leaves by template family:
   kind=default unaccounted=1 no-account=0 tus=1 template=HBadDirect
   kind=default unaccounted=1 no-account=0 tus=1 template=HasSize
   kind=default unaccounted=1 no-account=0 tus=1 template=PReq
+  kind=default unaccounted=1 no-account=0 tus=1 template=SN
   kind=default unaccounted=1 no-account=0 tus=1 template=T2
   kind=default unaccounted=1 no-account=0 tus=1 template=Wrap
   kind=default unaccounted=1 no-account=0 tus=1 template=soundness::UseCmp
@@ -504,6 +507,8 @@ unaccounted leaves by template family:
   kind=default unaccounted=1 no-account=0 tus=1 template=soundness::UseOr
   kind=nttp-type unaccounted=1 no-account=0 tus=1 template=Nt
   kind=partial unaccounted=1 no-account=0 tus=1 template=BadP
+  kind=partial unaccounted=1 no-account=0 tus=1 template=HA
+  kind=partial unaccounted=1 no-account=0 tus=1 template=HB
   kind=partial unaccounted=1 no-account=0 tus=1 template=PCallDataMember
   kind=partial unaccounted=1 no-account=0 tus=1 template=PDeletedCopy
   kind=partial unaccounted=1 no-account=0 tus=1 template=PIfConstexpr
@@ -542,6 +547,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=1 no-account=0 tus=1 template=CT::CT<T>
   kind=sat unaccounted=1 no-account=0 tus=1 template=ClassCheck
   kind=sat unaccounted=1 no-account=0 tus=1 template=CtadBox::CtadBox<T>
+  kind=sat unaccounted=1 no-account=0 tus=1 template=Cw
   kind=sat unaccounted=1 no-account=0 tus=1 template=DeducedDefault
   kind=sat unaccounted=1 no-account=0 tus=1 template=Deep
   kind=sat unaccounted=1 no-account=0 tus=1 template=EvaluatedDefault
