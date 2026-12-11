@@ -9710,9 +9710,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   is available). A translation-unit miss with neither takes the nearest frame's
   valid point of instantiation, if any. An overload set awaits concrete
   selection before its pending miss is recorded. A module declaration image
-  writes a miss (frame `instantiation`) for a row of a specialization it
-  carries whose declarations it cannot carry, at the pattern entry's location
-  (spec/modules.md §11.11).
+  writes a miss (frame `instantiation`) for a row of a complete class
+  specialization it carries whose declarations it cannot carry, at the
+  pattern entry's location, since the importer takes that specialization's
+  rows from the image (spec/modules.md §11.11).
   `frame: SpecMissFrame` (`#[repr(u8)]`, WP-4788) classifies why the miss
   happened so downstream consumers can distinguish real specialization gaps
   from discarded/repeat/keyless misses, ordered from strongest to weakest

@@ -5179,18 +5179,23 @@ carryable implicit specializations and specialization members on demand
 before per-specialization rows are collected, so substitution keys whose
 rows reference specialization members not otherwise named by module
 declarations are carried whole without bumping `IMAGE_VERSION`. The
-per-specialization rows of a specialization the image carries are
-collected the same way, until no new record appears (a specialization
-emitted for one row has its own rows carried in turn): the importer
-builds a carried specialization while it reads the records and takes its
-rows from the image, so a row is not dropped for an entity, found
-declaration, naming class, ADL set or route member that no declaration
-of the unit names. A row of a carried specialization that names a
-declaration the image cannot carry even on demand (a member of a class
-specialization the image refuses, such as one with a default member
-initializer) is written as a miss of that specialization at the
-pattern entry's location (frame `instantiation`, spec/ast.md §18.9.4),
-so the importer still accounts for the name; the format is unchanged.
+importer builds a complete class specialization the image carries while
+it reads the records, before the unit's written references are in, so it
+takes that specialization's per-specialization rows from the image; it
+makes the rows of the others again itself (a function specialization's
+when it instantiates the body, a variable's when it instantiates the
+initializer). For each such class specialization, the declarations its
+rows name (entity, found declaration, naming class, ADL set and route
+members) are emitted on demand the same way, each specialization visited
+once and one emitted for a row visited in turn, so a row is not dropped
+for a declaration no other record of the unit names. A row of such a
+specialization that names a declaration the image cannot carry even on
+demand (a member of a class specialization the image refuses, such as
+one with a default member initializer) is written as a miss of that
+specialization at the pattern entry's location (frame `instantiation`,
+spec/ast.md §18.9.4), so the importer still accounts for the name; a row
+of any other specialization the image cannot carry is left out, as the
+importer makes it again. The format is unchanged.
 Since WP-4998
 (`IMAGE_VERSION = 197`), bit 7 (`0x80`, `DELEG_LINKED`) of each carried
 delegation record's kind byte records whether that delegation was linked
