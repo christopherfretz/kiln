@@ -578,6 +578,9 @@ struct Extent {
     missed: bool,
     /// The holder serial of this extent (WP-5033 M1).
     serial: u32,
+    /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
+    /// records what the body reads, not what its evaluations' walks deny.
+    body: bool,
 }
 
 /// On-demand instantiation parts governed by Rule X2 (§18.14.11, WP-5026).
@@ -4565,6 +4568,7 @@ impl Sema<'_, '_> {
             entity: self.ast.first(entity),
             missed: false,
             serial,
+            body: false,
         });
         #[cfg(debug_assertions)]
         self.sync_read_audit();
@@ -5402,9 +5406,12 @@ impl Sema<'_, '_> {
     /// `TemplState::body_miss`, and charged by every evaluation that calls
     /// it ([`Self::body_closure`]). A templated function's body
     /// records what its definition reads non-dependently, for every
-    /// specialization. The miss is also observed by the holder below (a
-    /// class extent re-opened for a placeholder member's body, an
-    /// enclosing body). Paired with [`Self::act_on_finish_body_extent`].
+    /// specialization; a specialization's instantiated body records what it
+    /// reads. Only reads are recorded: an evaluation in the body charges the
+    /// holder below ([`Self::with_body_extents_hidden`]). The miss is also
+    /// observed by the holder below (a class extent re-opened for a
+    /// placeholder member's body, an enclosing body). Paired with
+    /// [`Self::act_on_finish_body_extent`].
     pub fn act_on_start_body_extent(&mut self, f: DeclId) {
         let me = (self.extent_events_possible()
             && self
@@ -5412,8 +5419,38 @@ impl Sema<'_, '_> {
                 .decls
                 .function(f)
                 .is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None))
-        .then(|| self.begin_member_extent(f, true));
+        .then(|| {
+            let me = self.begin_member_extent(f, true);
+            if me.active
+                && let Some(ext) = self.key_scopes.extents.last_mut()
+            {
+                ext.body = true;
+            }
+            me
+        });
         self.key_scopes.body_extents.push(me);
+    }
+
+    /// Runs `walk`, the default-deny account of a constant evaluation's root
+    /// (spec/ast.md §18.14.11), with the body extents of `constexpr`
+    /// functions out of the way: a body extent records only what the body
+    /// reads (a specialization whose extent missed, an exception
+    /// specification), never what an evaluation in the body (a speculative
+    /// fold, a local constant) cannot prove, which every key that evaluates
+    /// the function proves again through its body closure. The walk
+    /// charges the holder below the body extents, as before they existed
+    /// (none for a body parsed outside every extent, so no callee closure
+    /// is walked while such a body is parsed).
+    pub(crate) fn with_body_extents_hidden(&mut self, walk: impl FnOnce(&mut Self)) {
+        let exts = &self.key_scopes.extents;
+        if !exts.last().is_some_and(|e| e.body) || self.extent_holder() != ExtentHolder::Extent {
+            walk(self);
+            return;
+        }
+        let keep = exts.iter().rposition(|e| !e.body).map_or(0, |i| i + 1);
+        let hidden = self.key_scopes.extents.split_off(keep);
+        walk(self);
+        self.key_scopes.extents.extend(hidden);
     }
 
     /// Ends the extent [`Self::act_on_start_body_extent`] opened: a miss
@@ -6229,6 +6266,12 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// [`Self::note_key_constexpr_eval_walk`] with the body extents of
+    /// `constexpr` functions out of the way ([`Self::with_body_extents_hidden`]).
+    pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
+        self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root));
+    }
+
     /// Closed root walk for constant evaluations (H5, spec/ast.md §18.14.11,
     /// WP-5026): checks every node against the closed transparent whitelist,
     /// charging the innermost open holder (`Key`, `Extent`, or `Attempt`) for
@@ -6236,7 +6279,7 @@ impl Sema<'_, '_> {
     /// function reference/call/ctor/dtor, default arg/member init, polymorphic
     /// templated construction/temporary, or unlisted node kind.
     #[allow(clippy::too_many_lines, reason = "closed constant-evaluation root walk over ExprKind")]
-    pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
+    fn note_key_constexpr_eval_walk(&mut self, root: ExprId) {
         if !self.records_written_refs()
             || !self.ast.written_refs.subst_keys_on()
             || (self.key_scopes.scopes.is_empty()
@@ -6632,11 +6675,20 @@ impl Sema<'_, '_> {
                         }
                         exprs.extend(self.ast.default_init_expr(e));
                     }
-                    // A builtin trait was evaluated when the body was formed,
-                    // under its extent: its read set charged that extent
-                    // (WP-5055). A closure's call operator is walked where it
-                    // is called.
-                    ExprKind::TypeTraitExpr | ExprKind::LambdaExpr => descend = false,
+                    // A class-property or operation trait was evaluated when
+                    // the body was formed, under its extent: its read set
+                    // charged that extent (WP-5055). Any other trait is an
+                    // unevaluated form like those above.
+                    ExprKind::TypeTraitExpr => {
+                        descend = false;
+                        if !trait_reads_extents(ex.type_trait(e))
+                            && !self.unevaluated_operand_is_proven(e, None)
+                        {
+                            return Some(ExtentChargeEvent::Unevaluated);
+                        }
+                    }
+                    // A closure's call operator is walked where it is called.
+                    ExprKind::LambdaExpr => descend = false,
                     _ => {}
                 }
                 for g in named.into_iter().flatten() {
@@ -6652,7 +6704,13 @@ impl Sema<'_, '_> {
                         {
                             continue;
                         }
-                        return Some(ExtentChargeEvent::FunctionBody);
+                        // An instantiated body is concrete: walked like
+                        // any other, its instantiation's reads in
+                        // `body_miss`. One not instantiated yet is reached
+                        // (and charged) by the evaluation.
+                        if !self.has_instantiated_body(g) {
+                            return Some(ExtentChargeEvent::FunctionBody);
+                        }
                     }
                     enqueue(self, g, &mut seen, &mut work);
                 }
@@ -6706,6 +6764,13 @@ impl Sema<'_, '_> {
             }
         }
         None
+    }
+
+    /// Whether function `f`, a specialization, has an instantiated body.
+    fn has_instantiated_body(&self, f: DeclId) -> bool {
+        let def = self.ast.definition(f).unwrap_or(f);
+        self.ast.first(self.ast.function_pattern(f)) != self.ast.first(f)
+            && self.ast.decls.function(def).is_some_and(|x| x.body.is_some())
     }
 
     /// The destructor of the class of type `ty` (an array's element class).

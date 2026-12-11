@@ -1,16 +1,16 @@
 files=452
 spec-misses=18
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 2
-withheld-run=562
+withheld-run=567
 inert-key-commits=16
 dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 299
 written-rows-under-declared-performer=38
-extent-charges: a=201 b=118 c=178 d=232 e=34 f=0 g=781 h=64
-kind=alias keys=550 complete=322 no-account=0 rows=358 unkeyed=8 failed=33 rejected=0 diverged=1
+extent-charges: a=201 b=118 c=172 d=250 e=36 f=0 g=800 h=64
+kind=alias keys=560 complete=331 no-account=0 rows=368 unkeyed=8 failed=33 rejected=0 diverged=1
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 227  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 228  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=286 complete=95 no-account=0 rows=250 unkeyed=0
@@ -18,7 +18,7 @@ kind=base-clause keys=286 complete=95 no-account=0 rows=250 unkeyed=0
   unaccounted by reason: silent 0  miss 191  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=constexpr-body keys=9 complete=9 no-account=0 rows=24 unkeyed=0
+kind=constexpr-body keys=10 complete=10 no-account=0 rows=24 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
@@ -77,8 +77,8 @@ unaccounted leaves by template family:
   kind=partial unaccounted=12 no-account=0 tus=7 template=P
   kind=sat unaccounted=12 no-account=0 tus=6 template=C
   kind=alias unaccounted=10 no-account=0 tus=2 template=Empty
+  kind=alias unaccounted=9 no-account=0 tus=1 template=FX
   kind=alias unaccounted=8 no-account=0 tus=3 template=Ctor
-  kind=alias unaccounted=8 no-account=0 tus=1 template=FX
   kind=alias unaccounted=8 no-account=0 tus=2 template=MemT
   kind=default unaccounted=8 no-account=0 tus=4 template=D
   kind=alias unaccounted=6 no-account=0 tus=1 template=NtCtor0

@@ -9,10 +9,13 @@
 // through a member, a call chain written before its callees, a body evaluated
 // before the key, a virtual call through a non-template function, a template
 // whose body reads the miss non-dependently, a default member initializer, a
-// default argument and a class template member whose body is first
-// instantiated by the evaluation. Section 2 stays complete: the clean twins
-// (bodies that read only fully keyed specializations), a sibling whose body
-// missed, a reader of the class's declarations, and a non-`constexpr` body.
+// default argument, a class template member whose body is first
+// instantiated by the evaluation, and function template specializations whose
+// instantiated body reads the miss through its arguments. Section 2 stays
+// complete: the clean twins (bodies that read only fully keyed
+// specializations), a sibling whose body missed, a reader of the class's
+// declarations, a non-`constexpr` body, and bodies with forms no evaluation in
+// the body proves (a lambda, `new`, `__func__`, a function template call).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-constexpr-bodies.refs
@@ -82,6 +85,11 @@ static_assert(na::value == EXP);
 template <class U> struct D4 { static constexpr int f() { return N8::f(); } };
 using d4 = FX<D4<int>>;
 static_assert(d4::value == EXP);
+template <class T> constexpr int td(T) { return __is_same(typename TrB<T>::type, Meta) ? 1 : 2; }
+template <class T> constexpr int te(T t) { int r = td(t); return r; }
+struct Kd { static constexpr int f() { return te(1L); } };
+using kd = FX<Kd>;
+static_assert(kd::value == EXP);
 
 // 2. Complete.
 constexpr int cf() { return __is_same(Pick<true, Meta, Other>::type, Meta) ? 1 : 2; }
@@ -128,3 +136,49 @@ static_assert(lb::value == 4);
 using lt = Tag<LB>;
 using nz = FZ<N2>;
 static_assert(nz::value == 7);
+// What an evaluation in a body cannot prove (a lambda, `new`, `__func__`, a
+// function template's body) is no read of the body: the key's own evaluation
+// walks the closure. Header-free forms of `std::max`, `std::move`,
+// `std::array`, `std::char_traits<char>::length` and `std::bit_cast`.
+template <class T> constexpr T mymax(T a, T b) { return a < b ? b : a; }
+template <class T> constexpr T &&mymove(T &t) { return static_cast<T &&>(t); }
+template <class T, unsigned N> struct Arr {
+  T e[N];
+  constexpr unsigned size() const { return N; }
+  constexpr const T &operator[](unsigned i) const { return e[i]; }
+};
+template <class C> struct Traits;
+template <> struct Traits<char> {
+  static constexpr unsigned long length(const char *s) {
+    unsigned long n = 0;
+    while (s[n] != '\0') ++n;
+    return n;
+  }
+};
+struct Kmy { static constexpr int f() { int m = mymax(1, 2); return m; } };
+using kmy = FX<Kmy>;
+static_assert(kmy::value == 2);
+struct Lb { static constexpr int f() { auto l = [] { return 1; }; (void)l; return 1; } };
+using lbl = FX<Lb>;
+static_assert(lbl::value == 1);
+struct Lc { static constexpr int f() { auto l = [](int x) { return x + 1; }; return l(1); } };
+using lcl = FX<Lc>;
+static_assert(lcl::value == 2);
+struct Knew { static constexpr int f() { int *p = new int(1); int v = *p; delete p; return v; } };
+using knew = FX<Knew>;
+static_assert(knew::value == 1);
+struct Kfunc { static constexpr int f() { const char *n = __func__; return n[0] == 'f'; } };
+using kfunc = FX<Kfunc>;
+static_assert(kfunc::value == 1);
+struct Kmove { static constexpr int f() { int a = 3; int b = mymove(a); return b; } };
+using kmove = FX<Kmove>;
+static_assert(kmove::value == 3);
+struct Karr { static constexpr int f() { Arr<int, 3> a{{1, 2, 3}}; return a[1] + int(a.size()); } };
+using karr = FX<Karr>;
+static_assert(karr::value == 5);
+struct Kbc { static constexpr int f() { return __builtin_bit_cast(unsigned, 1.0f) != 0; } };
+using kbc = FX<Kbc>;
+static_assert(kbc::value == 1);
+template <class T> using Len = IC<unsigned long, Traits<T>::length("abc")>;
+using l4 = Len<char>;
+static_assert(l4::value == 3);

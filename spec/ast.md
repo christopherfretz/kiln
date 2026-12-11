@@ -13305,11 +13305,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   ctor-initializer and a function-try-block included) to its end, wherever
   the definition is written (in its class, out of line, at namespace scope,
   in a template's definition, where it records what the body reads
-  non-dependently, for every specialization). A miss there puts the
-  defining function's first declaration in `body_miss`, which a PCH and a
-  module image carry, and is also observed by the holder below (a class
-  extent re-opened for a placeholder member's body keeps its charge, an
-  enclosing body charges). The body of a function that is not `constexpr`
+  non-dependently, for every specialization), and so has the instantiated
+  body of a `constexpr` function template specialization or class template
+  member. It records only what the body reads: a specialization whose
+  extent missed, an unproved exception specification, a trait's read set.
+  What an evaluation in the body (a speculative fold, a local constant)
+  cannot prove is no read of the body, and every key that evaluates the
+  function proves it again through the body closure below: under a body
+  extent, the root walk, its closure and an evaluation's on-demand parts
+  charge the holder below the body extents (a class extent re-opened for a
+  placeholder member's body, an enclosing key or attempt, as without body
+  extents), and with no such holder they do not run, so neither a lambda,
+  `new`, `__func__` nor a function template call in a body puts its
+  function in `body_miss`, and parsing a body walks no callee closure. A
+  miss there puts the defining function's first declaration in
+  `body_miss`, which a PCH and a module image carry, and is also observed
+  by the holder below (a class extent re-opened for a placeholder member's
+  body keeps its charge, an enclosing body charges). The body of a function that is not `constexpr`
   has no body extent, as it is never evaluated (a member body that names a
   missed specialization still leaves its class complete). A function named
   in an evaluated root (called, constructed, destroyed, its address taken)
@@ -13320,24 +13332,26 @@ Over-reporting is acceptable; under-reporting is a defect.
   otherwise leaves transparent (the same code for every argument), is
   walked with the bodies it reaches, each once per evaluation (its body
   closure). The closure charges what the root walk charges: an unproved
-  unevaluated form (a builtin trait in a body was evaluated under its body
-  extent, which took its read set), a variable read with an unproved
-  initializer, a function whose definition is dependent (unless its
-  committed key is delegated to), an unproved default argument or default
+  unevaluated form (a class-property or operation trait in a body was
+  evaluated under its body extent, which took its read set; any other
+  trait is an unevaluated form), a variable read with an unproved
+  initializer, a function whose definition is dependent and whose body is
+  not instantiated yet (unless its committed key is delegated to: the
+  evaluation instantiates it), an unproved default argument or default
   member initializer, an object of a polymorphic class template
   specialization, a function in `body_miss`, and a statement it does not
   list (a coroutine, `asm`, a computed `goto`). It walks the proved default
   arguments and default member initializers the root uses, every function a
-  body names (a specialization's body not instantiated yet in its
-  pattern's, which names the same functions), the destructors of the local variables and subobjects it
+  body names (an instantiated specialization's body as any other, its
+  reads recorded by its own body extent; a member specialization's body not
+  instantiated yet in its pattern's, which names the same functions), the
+  destructors of the local variables and subobjects it
   destroys, and, for a polymorphic class it constructs, the virtual members
   of the class and its bases (a virtual call through a non-template
   function). It is bounded by 4096 statement and expression nodes, a
-  property of the call graph: an evaluation whose closure is larger
-  charges, and so does the evaluation in a body extent of a function whose
-  callees' closure is larger, which puts that function in `body_miss`:
-  past the cap every reader of the graph charges (a fail-closed
-  over-charge). Cost, with keys on only (without
+  property of the call graph: a key whose evaluation reaches a larger
+  closure charges (a fail-closed over-charge), the function itself not
+  being in `body_miss`. Cost, with keys on only (without
   `-fkiln-written-ref-keys` no body extent opens and no closure is
   walked): the closure is walked again by every evaluation that reaches
   it, linear in the evaluations. On a synthetic worst case (a call graph
