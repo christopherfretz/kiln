@@ -3311,15 +3311,15 @@ mod tests {
         let out = t.dump(&ast, &sm, Some(file));
         for sample in [
             "1:1-1:5  type  'type' -> (unresolved) key=alias:En@3:1<int> naming=X@5:1 failed",
-            "keys  key=alias:En@3:1<int> rows=1 unaccounted=0 failed",
+            "keys  key=alias:En@3:1<int> rows=1 unaccounted=0 failed cert=1",
             "keys  key=alias:En@3:1<int> fail=sema_no_member at=1:1",
-            "keys  key=partial:S@2:1<int> rows=0 unaccounted=0 failed",
+            "keys  key=partial:S@2:1<int> rows=0 unaccounted=0 failed cert=1",
             "keys  key=partial:S@2:1<int> fail=child child=alias:En@3:1<int>",
             "keys  key=partial:S@2:1<int> not-reached=after-failure at=6:1",
             "keys  key=partial:S@2:1<int> delegation=alias:En@3:1<int>",
             concat!(
                 "keys  key=deduce:fwd(type-parameter-0-0) -> int ",
-                "template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 diverged rejected",
+                "template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 diverged rejected cert=0",
             ),
         ] {
             assert!(out.lines().any(|line| line == sample), "missing {sample:?}\n{out}");
