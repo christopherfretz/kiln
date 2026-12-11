@@ -1,0 +1,213 @@
+--- a/crates/kiln_ast/src/lib.rs
++++ b/crates/kiln_ast/src/lib.rs
+@@ -12,6 +12,7 @@
+ #![forbid(unsafe_code)]
+ 
+ pub mod alloc_fn;
++pub mod proto;
+ pub mod annot;
+ pub mod assoc;
+ pub mod ast;
+--- a/crates/kiln_ast/src/written_refs_subst.rs
++++ b/crates/kiln_ast/src/written_refs_subst.rs
+@@ -2838,6 +2838,10 @@
+             "census-written-rows-under-declared-performer {}",
+             self.written_rows_under_declared_performer()
+         );
++        {
++            let v: Vec<u64> = crate::proto::PROTO.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
++            let _ = writeln!(out, "census-proto seq={} drop_none={} drop_blocked={} drop_repeat={} probe_calls={} probe_hits={} nns_calls={} nns_hits={} sat_tainted={} sat_taint_hits={} atom_tainted={} atom_taint_hits={} sat_hits={} atom_hits={}", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13]);
++        }
+         let ec = self.extent_charges();
+         let _ = writeln!(
+             out,
+--- a/crates/kiln_sema/src/written_keys.rs
++++ b/crates/kiln_sema/src/written_keys.rs
+@@ -4780,9 +4780,25 @@
+             return;
+         }
+         let holder = self.extent_holder();
++        kiln_ast::proto::proto_bump(0);
++        match holder {
++            ExtentHolder::None => { kiln_ast::proto::proto_bump(1); }
++            ExtentHolder::Blocked => { kiln_ast::proto::proto_bump(2); }
++            ExtentHolder::Repeat => { kiln_ast::proto::proto_bump(3); }
++            _ => {}
++        }
+         if self.is_no_value_suppressed(holder) {
+             return;
+         }
++        match holder {
++            ExtentHolder::Key(id) => kiln_ast::proto::proto_frame_taint(None, Some(id.0 as usize)),
++            ExtentHolder::Extent => kiln_ast::proto::proto_frame_taint(
++                Some(self.key_scopes.extents.len().saturating_sub(1)),
++                None,
++            ),
++            ExtentHolder::Repeat => {}
++            _ => kiln_ast::proto::proto_frame_taint(None, None),
++        }
+         let charged = match holder {
+             ExtentHolder::Key(id) => {
+                 let s = &mut self.key_scopes.scopes[id.0 as usize];
+@@ -14215,6 +14231,13 @@
+         }
+     }
+ 
++    pub(crate) fn proto_frame_push(&self) {
++        kiln_ast::proto::proto_frame_push(
++            self.key_scopes.extents.len(),
++            self.key_scopes.scopes.len(),
++        );
++    }
++
+     /// A use names `d` (spec/ast.md §18.14.11, WP-5062): a variable,
+     /// function, enumerator, typedef or alias, alias template, concept, or
+     /// a specialization of a template, whose declaration's extent missed,
+@@ -14235,6 +14258,7 @@
+         ) {
+             return;
+         }
++        kiln_ast::proto::proto_bump(4);
+         let first = self.ast.first(d);
+         let mut missed = self.named_extent_missed(first);
+         if !missed && k == DeclKind::EnumConstant {
+@@ -14258,6 +14282,7 @@
+             missed = self.named_extent_missed(self.ast.first(v));
+         }
+         if missed {
++            kiln_ast::proto::proto_bump(5);
+             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+         }
+     }
+--- a/crates/kiln_sema/src/deprecated.rs
++++ b/crates/kiln_sema/src/deprecated.rs
+@@ -617,8 +617,28 @@
+     /// `cc`: a namespace it names is used there (clang's
+     /// `BuildCXXNestedNameSpecifier` diagnoses at the `::`).
+     pub fn act_on_nns_component_use(&mut self, n: kiln_ast::ids::NnsId, cc: Loc) {
+-        if let kiln_ast::types::Nns::Namespace { ns, .. } = self.ast.types.nns_view(n) {
+-            self.act_on_namespace_name_use(ns, cc);
++        match self.ast.types.nns_view(n) {
++            kiln_ast::types::Nns::Namespace { ns, .. } => self.act_on_namespace_name_use(ns, cc),
++            kiln_ast::types::Nns::Type { ty, .. }
++                if kiln_ast::proto::proto_mode() & 1 != 0 =>
++            {
++                let mut t = ty;
++                for _ in 0..64 {
++                    match self.ast.types.view(t.ty()) {
++                        kiln_ast::types::TypeView::Typedef { decl, underlying } => {
++                            kiln_ast::proto::proto_bump(6);
++                            let before = kiln_ast::proto::proto_get(5);
++                            self.probe_named_extent(decl);
++                            if kiln_ast::proto::proto_get(5) != before {
++                                kiln_ast::proto::proto_bump(7);
++                            }
++                            t = underlying;
++                        }
++                        _ => break,
++                    }
++                }
++            }
++            _ => {}
+         }
+     }
+ 
+--- a/crates/kiln_sema/src/templ/concepts/sat_cache.rs
++++ b/crates/kiln_sema/src/templ/concepts/sat_cache.rs
+@@ -71,6 +71,16 @@
+             && !self.cached_answer_needs_satisfaction_key(key, id)
+         {
+             self.inst.concepts.counters.cache_hits += 1;
++            kiln_ast::proto::proto_bump(12);
++            if SAT_TAINT.with(|t| t.borrow().contains(&key)) {
++                kiln_ast::proto::proto_bump(9);
++                if kiln_ast::proto::proto_mode() & 2 != 0 {
++                    self.note_extent_miss(
++                        None,
++                        kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary,
++                    );
++                }
++            }
+             self.note_subst_key_use(SubstDelegation {
+                 kind: SubstKind::Satisfaction,
+                 template: self.ast.first(key.0),
+@@ -89,7 +99,13 @@
+             self.record_sat_result(id, hint_decl, hint_args);
+             return id;
+         }
++        self.proto_frame_push();
+         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
++        let proto_tainted = kiln_ast::proto::proto_frame_pop();
++        if cacheable && should_cache && proto_tainted {
++            kiln_ast::proto::proto_bump(8);
++            SAT_TAINT.with(|t| t.borrow_mut().insert(key));
++        }
+         if cacheable && should_cache {
+             self.inst.concepts.sat_cache.0.insert(key, id);
+             if let Some(facts) = facts {
+@@ -199,3 +215,8 @@
+         }
+     }
+ }
++
++thread_local! {
++    static SAT_TAINT: std::cell::RefCell<kiln_source::fx::FxHashSet<(DeclId, ArgListId)>> =
++        std::cell::RefCell::new(kiln_source::fx::FxHashSet::default());
++}
+--- a/crates/kiln_sema/src/templ/concepts/sat.rs
++++ b/crates/kiln_sema/src/templ/concepts/sat.rs
+@@ -695,8 +695,18 @@
+             && let Some((ok, r)) = self.inst.concepts.atom_cache.get(k)
+         {
+             self.inst.concepts.counters.atom_hits += 1;
++            kiln_ast::proto::proto_bump(13);
+             recs.extend(r.iter().cloned());
+             let ok = *ok;
++            if ATOM_TAINT.with(|t| t.borrow().contains(k)) {
++                kiln_ast::proto::proto_bump(11);
++                if kiln_ast::proto::proto_mode() & 2 != 0 {
++                    self.note_extent_miss(
++                        None,
++                        kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary,
++                    );
++                }
++            }
+             if let (Some(roots), Some(atom)) = (roots.as_mut(), keyed_atom) {
+                 roots.push(atom.root);
+                 self.replay_keyed_atom(&atom);
+@@ -721,6 +731,7 @@
+         let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
+         let mark = (roots.is_some() && key.is_some()).then(|| self.key_scope_mark()).flatten();
+         let mut root = RootSlot::FAILED;
++        self.proto_frame_push();
+         let ok = self.sat_atom_uncached(
+             entity,
+             e,
+@@ -728,6 +739,7 @@
+             &mut mine,
+             roots.is_some().then_some(&mut root),
+         );
++        let proto_tainted = kiln_ast::proto::proto_frame_pop();
+         if let Some(roots) = roots.as_mut() {
+             roots.push(root);
+         }
+@@ -748,6 +760,10 @@
+             if let Some(atom) = mark.and_then(|mark| self.keyed_atom_since(mark, root)) {
+                 self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
+             }
++            if proto_tainted {
++                kiln_ast::proto::proto_bump(10);
++                ATOM_TAINT.with(|t| t.borrow_mut().insert(k.clone()));
++            }
+             self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
+         }
+         recs.extend(mine);
+@@ -1915,3 +1931,8 @@
+         Ok((self.sema.ast.types.arg_list(&args), spellings))
+     }
+ }
++
++thread_local! {
++    static ATOM_TAINT: std::cell::RefCell<kiln_source::fx::FxHashSet<AtomKey>> =
++        std::cell::RefCell::new(kiln_source::fx::FxHashSet::default());
++}
