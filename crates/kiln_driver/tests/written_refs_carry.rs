@@ -13579,6 +13579,12 @@ enum F10 : long long { f10 = X(S{}).v };
 struct alignas(X(SC{}).v * 8) CK7 { char c; };
 struct __attribute__((aligned(X(SC{}).v * 8))) CK8 { char c; };
 enum __attribute__((aligned(X(SC{}).v * 8))) CE9 { ce9 };
+template <int N> struct IntOf { using type = int; };
+template <> struct IntOf<2> { using type = long long; };
+enum Q10 : IntOf<X(S{}).v>::type { q10 };
+enum Q11 : Pick<noexcept(W<long>()), int, long long>::type { q11 };
+enum CQ10 : IntOf<X(SC{}).v>::type { cq10 };
+enum CQ11 : Pick<__is_same(long, long), int, long long>::type { cq11 };
 ";
 /// Its consumer: a key reusing each part.
 const WP5078_CARRY_CONSUMER: &str = "\
@@ -13601,6 +13607,10 @@ template <class T> using CA7 = IC<int, sizeof(CK7) + 0 * sizeof(T)>;
 template <class T> using CA8 = IC<int, sizeof(CK8) + 0 * sizeof(T)>;
 template <class T> using CA9 = IC<int, alignof(CE9) + 0 * sizeof(T)>;
 template <class T> using F10S = IC<int, sizeof(F10) + 0 * sizeof(T)>;
+template <class T> using A10 = IC<int, sizeof(Q10) + 0 * sizeof(T)>;
+template <class T> using A11 = IC<int, sizeof(Q11) + 0 * sizeof(T)>;
+template <class T> using CA10 = IC<int, sizeof(CQ10) + 0 * sizeof(T)>;
+template <class T> using CA11 = IC<int, sizeof(CQ11) + 0 * sizeof(T)>;
 using a1 = A1<int>;
 using a2 = A2<int>;
 using a3 = A3<int>;
@@ -13620,6 +13630,11 @@ using ca7 = CA7<int>;
 using ca8 = CA8<int>;
 using ca9 = CA9<int>;
 using f10s = F10S<int>;
+using a10 = A10<int>;
+using a11 = A11<int>;
+using ca10 = CA10<int>;
+using ca11 = CA11<int>;
+static_assert(a10::value == 8 && a11::value == 8 && ca10::value == 4 && ca11::value == 4);
 static_assert(a7::value == 16 && a8::value == 16 && a9::value == 16 && f10s::value == 8);
 static_assert(ca7::value == 8 && ca8::value == 8 && ca9::value == 8);
 static_assert(a1::value == 2 && a2::value == 2 && a3::value == 2 && a4::value == 2);
@@ -13631,7 +13646,8 @@ static_assert(ca5::value && ca6::value == 1);
 /// WP-5078 (spec/ast.md §18.14.11): a template definition part whose
 /// non-dependent read missed a class marks its owner in `body_miss` (a
 /// function template's body), `extent_miss` (a default argument, a default
-/// member initializer, an enumerator, a tag head's requested alignment) or
+/// member initializer, an enumerator, a tag head's requested alignment or
+/// enum-base) or
 /// `exc_spec_miss` (an exception specification) where it is written, and a
 /// PCH and a module interface
 /// carry all three, so a consumer whose keys reuse the part gives the same
@@ -13664,7 +13680,7 @@ fn wp5078_part_read_sets_carry_through_pch_and_bmi() {
     let keys = "-fkiln-written-ref-keys";
     let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
     let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
-    for i in 1..=9 {
+    for i in 1..=11 {
         for (pre, want) in [("A", "unaccounted=1"), ("CA", "unaccounted=0")] {
             let k = format!("{pre}{i}<int>");
             assert!(one.get(&k).is_some_and(|a| a.ends_with(want)), "{k}: {one:?}");

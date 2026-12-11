@@ -18,14 +18,16 @@
 // read a missed class, and an enumeration whose values did, no longer have
 // a fixed layout, nor does a class or enumeration whose head requested an
 // alignment that did (`alignas`, GNU `aligned`, or `alignas` of such a
-// class). A part read first outside any key (`w*`) charges the same.
+// class), nor an enumeration whose enum-base did. A part read first
+// outside any key (`w*`) charges the same.
 // The same shapes over the clean `D6C` (or a `noexcept` that reads it) stay
 // complete, and so do reads that do not reach the missed part: a body's
 // return type, a default argument or member initializer that is replaced,
 // a sibling enumeration or enumerator, another member's exception
 // specification or body, a pointer's size, a constructor choice that only
 // considers a constructor template whose body missed, the size of an
-// enumeration with a fixed underlying type. An address-probe target whose
+// enumeration with a fixed underlying type (and a clean enum-base), an
+// enumerator before one whose value missed. An address-probe target whose
 // `noexcept` read a missed class charged already and still does.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -161,6 +163,23 @@ struct Out26 { struct alignas(X(S{}).v * 8) K26 { char c; }; };
 constexpr int w26 = sizeof(Out26::K26);
 template <class T> using P26 = IC<int, sizeof(Out26::K26) + 0 * sizeof(T)>;
 using p26 = P26<int>;
+// An enum-base that reads a missed class (through a template argument
+// or a partial selection), in an opaque declaration and a member scoped
+// enumeration.
+template <int N> struct IntOf { using type = int; };
+template <> struct IntOf<2> { using type = long long; };
+enum Q27 : IntOf<X(S{}).v>::type { q27 };
+template <class T> using P27 = IC<int, sizeof(Q27) + 0 * sizeof(T)>;
+using p27 = P27<int>;
+enum Q28 : Pick<noexcept(W<long>()), int, long long>::type { q28 };
+template <class T> using P28 = IC<int, sizeof(Q28) + 0 * sizeof(T)>;
+using p28 = P28<int>;
+enum Q29 : IntOf<X(S{}).v>::type;
+template <class T> using P29 = IC<int, sizeof(Q29) + 0 * sizeof(T)>;
+using p29 = P29<int>;
+struct H30 { enum class Q30 : IntOf<X(S{}).v>::type { a }; };
+template <class T> using P30 = IC<int, sizeof(H30::Q30) + 0 * sizeof(T)>;
+using p30 = P30<int>;
 
 // 2. Complete (`unaccounted=0`): the same shapes over the clean `D6C`.
 template <class T> struct CM1 { static constexpr int g() { return X(SC{}).v; } };
@@ -261,6 +280,18 @@ struct COut26 { struct alignas(X(SC{}).v * 8) CK26 { char c; }; };
 constexpr int cw26 = sizeof(COut26::CK26);
 template <class T> using CP26 = IC<int, sizeof(COut26::CK26) + 0 * sizeof(T)>;
 using cp26 = CP26<int>;
+enum CQ27 : IntOf<X(SC{}).v>::type { cq27 };
+template <class T> using CP27 = IC<int, sizeof(CQ27) + 0 * sizeof(T)>;
+using cp27 = CP27<int>;
+enum CQ28 : Pick<__is_same(long, long), int, long long>::type { cq28 };
+template <class T> using CP28 = IC<int, sizeof(CQ28) + 0 * sizeof(T)>;
+using cp28 = CP28<int>;
+enum CQ29 : IntOf<X(SC{}).v>::type;
+template <class T> using CP29 = IC<int, sizeof(CQ29) + 0 * sizeof(T)>;
+using cp29 = CP29<int>;
+struct CH30 { enum class CQ30 : IntOf<X(SC{}).v>::type { a }; };
+template <class T> using CP30 = IC<int, sizeof(CH30::CQ30) + 0 * sizeof(T)>;
+using cp30 = CP30<int>;
 
 // 3. Complete: reads that do not reach the missed part.
 template <class T> using O1 = IC<int, sizeof(decltype(M1<T>::g()))>;
@@ -307,3 +338,10 @@ using o9 = O9<Th9 &&>;
 // values read.
 template <class T> using O10 = IC<int, sizeof(E21) + 0 * sizeof(T)>;
 using o10 = O10<int>;
+// A clean enum-base: its size, and an enumerator before one whose value
+// read a missed class.
+enum Q32 : IntOf<X(SC{}).v>::type { q32a = 5, q32b = X(S{}).v };
+template <class T> using O11 = IC<int, sizeof(Q32) + 0 * sizeof(T)>;
+using o11 = O11<int>;
+template <class T> using O12 = IC<int, q32a + 0 * sizeof(T)>;
+using o12 = O12<int>;

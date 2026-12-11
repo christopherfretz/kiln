@@ -38047,7 +38047,7 @@ fn wp5058_var_init_structured_binding_size_charges() {
 /// initializer or enumerator, or a class's array bound or bit-field width
 /// charges; their clean twins; and the reads that do not reach the missed
 /// part.
-const WP5078_PART_CHARGED: [&str; 26] = [
+const WP5078_PART_CHARGED: [&str; 30] = [
     "alias:P1<int>",
     "alias:P2<int>",
     "alias:P3<int>",
@@ -38074,8 +38074,12 @@ const WP5078_PART_CHARGED: [&str; 26] = [
     "alias:P24<int>",
     "alias:P25<int>",
     "alias:P26<int>",
+    "alias:P27<int>",
+    "alias:P28<int>",
+    "alias:P29<int>",
+    "alias:P30<int>",
 ];
-const WP5078_PART_CLEAN: [&str; 26] = [
+const WP5078_PART_CLEAN: [&str; 30] = [
     "alias:CP1<int>",
     "alias:CP2<int>",
     "alias:CP3<int>",
@@ -38102,8 +38106,12 @@ const WP5078_PART_CLEAN: [&str; 26] = [
     "alias:CP24<int>",
     "alias:CP25<int>",
     "alias:CP26<int>",
+    "alias:CP27<int>",
+    "alias:CP28<int>",
+    "alias:CP29<int>",
+    "alias:CP30<int>",
 ];
-const WP5078_PART_UNREAD: [&str; 10] = [
+const WP5078_PART_UNREAD: [&str; 12] = [
     "alias:O1<int>",
     "alias:O2<int>",
     "alias:O3<int>",
@@ -38114,6 +38122,8 @@ const WP5078_PART_UNREAD: [&str; 10] = [
     "alias:O8<int>",
     "alias:O9<Th9 &&>",
     "alias:O10<int>",
+    "alias:O11<int>",
+    "alias:O12<int>",
 ];
 
 /// WP-5078 (spec/ast.md §18.14.11): a function template's body, a default
@@ -38121,8 +38131,8 @@ const WP5078_PART_UNREAD: [&str; 10] = [
 /// exception specification record the classes they read where they are
 /// written, so a constructor choice made by a base query of a missed class
 /// charges every key that reuses the part (and the class or enumeration
-/// whose layout it fixed, or whose head's requested alignment it
-/// computed), at both compat levels and both values of `W`'s
+/// whose layout it fixed, whose head's requested alignment it computed,
+/// or whose enum-base it named), at both compat levels and both values of `W`'s
 /// `noexcept` (clang 19's and 22's, checked by the static assertions). The
 /// clean twins and the reads that do not reach the missed part keep their
 /// values and stay complete.
@@ -38148,6 +38158,8 @@ static_assert(p20::value == {b} && w20 == {b});
 static_assert(p21::value == {v} * 8 && p22::value == {v} * 8 && p23::value == {v} * 8);
 static_assert(p24::value == {v} * 8 && p25::value == {v} && p26::value == {v} * 8);
 static_assert(w26 == {v} * 8);
+static_assert(p27::value == {wide} && p28::value == {wide} && p29::value == {wide});
+static_assert(p30::value == {wide});
 static_assert(cp1::value == 1 && cp2::value == 1 && cp3::value == 1 && cp4::value == 1);
 static_assert(cp5::value == 1 && cp6::value == 1 && cp7::value == 1 && cp8::value == 1);
 static_assert(cp9::value == 1 && cp10::value == 1 && cp11::value == 2);
@@ -38156,9 +38168,11 @@ static_assert(cp15::value == 1 && cp16::value == 4 && cp17::value == 8);
 static_assert(cp18::value && cp19::value == 1 && cp20::value);
 static_assert(cp21::value == 8 && cp22::value == 8 && cp23::value == 8 && cp24::value == 8);
 static_assert(cp25::value == 1 && cp26::value == 8 && cw26 == 8);
+static_assert(cp27::value == 4 && cp28::value == 4 && cp29::value == 4);
+static_assert(cp30::value == 4);
 static_assert(o1::value == 4 && o2::value == 5 && o3::value == 5 && o4::value == 5);
 static_assert(o5::value == 5 && o6::value && o7::value == 7 && o8::value == sizeof(void *));
-static_assert(o9::value && o10::value == 8);
+static_assert(o9::value && o10::value == 8 && o11::value == 4 && o12::value == 5);
 "
             );
             let (accounts, dump) = key_accounts("part_reads_flip.cpp", &twin, compat);
