@@ -38963,8 +38963,10 @@ const WP5074_BASES_CHARGED: [&str; 49] = [
 ];
 /// WP-5074: the clean twins, a pure and a non-dependent base, and a member
 /// the class declares itself (`MemOwn`, `ROwn`), which reads no base choice:
-/// its completion is requested only for the lookup.
-const WP5074_BASES_COMPLETE: [&str; 26] = [
+/// its completion is requested only for the lookup. Section 8: the class's
+/// own reads (its special members' selection, a requires-clause naming its
+/// own member) read no base choice either.
+const WP5074_BASES_COMPLETE: [&str; 33] = [
     "Cm<S10C<long>>",
     "Cv<S9C<long>>",
     "Base<Meta, S10C<long>>",
@@ -38991,6 +38993,24 @@ const WP5074_BASES_COMPLETE: [&str; 26] = [
     "UHdPc<char>",
     "UHdFc<char>",
     "UHdAc<char>",
+    "RO<VK<long>>",
+    "RO<VI<long>>",
+    "RO<VT<long>>",
+    "RO<VF<long>>",
+    "RO<VD<long>>",
+    "RG<VF<long>>",
+    "RH<VH<long>>",
+];
+
+/// WP-5074: the constraint keys of section 8's members, checked at the
+/// class's `}` or by a use: complete and certified.
+const WP5074_OWN_SAT_COMPLETE: [&str; 6] = [
+    "sat:VK<long>::VK<long>",
+    "sat:VI<long>::VI<long>",
+    "sat:VT<long>::VT<long>",
+    "sat:VD<long>::~VD<long>",
+    "sat:VF<long>::g<long>",
+    "sat:VH<long>::h<long>",
 ];
 
 /// WP-5074 (spec/ast.md §18.14.11): the readers of a class template
@@ -39049,6 +39069,9 @@ static_assert(__is_same(bc7, Meta) && __is_same(bc8, Meta) && __is_same(bc9, Met
 static_assert(__is_same(bw1, int) && __is_same(bw2, int) && __is_same(bw3, int));
 static_assert(__is_same(hd1, {exp}) && __is_same(hd3, {exp}) && __is_same(hd5, {exp}));
 static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Meta));
+static_assert(__is_same(vo1, long) && __is_same(vo2, long) && __is_same(vo3, long));
+static_assert(__is_same(vo4, long) && __is_same(vo5, long) && __is_same(vg1, int));
+static_assert(__is_same(vh1, int));
 "
             );
             let (graph, dump) = wp5074_key_graph("base_choice_flip.cpp", &twin, compat);
@@ -39076,6 +39099,14 @@ static_assert(__is_same(hd2, Meta) && __is_same(hd4, Meta) && __is_same(hd6, Met
                     certs.get(&format!("alias:{label}")),
                     Some(&true),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            let lines = wp5068_key_lines(&dump);
+            for key in WP5074_OWN_SAT_COMPLETE {
+                let account = lines.get(key).map(String::as_str).unwrap_or_default();
+                assert!(
+                    account.contains("unaccounted=0") && account.ends_with(" cert=1"),
+                    "{key} sizeof({size}) compat {compat}: {account}\n{dump}"
                 );
             }
             // A head's reader reached through an alias template's

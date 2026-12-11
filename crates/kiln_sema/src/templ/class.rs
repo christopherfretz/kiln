@@ -1268,10 +1268,12 @@ impl Sema<'_, '_> {
         complete
     }
 
-    /// [`Sema::require_complete`] for a base-specifier: the base's
-    /// base-specifier choice is read by the derived class's readers
-    /// ([`Sema::link_completion_no_base_read`]).
-    pub(crate) fn require_complete_base(&mut self, q: QualType, loc: Loc) -> bool {
+    /// [`Sema::require_complete`] for a lookup-only completion (rule B,
+    /// spec/ast.md §18.14.11; [`Sema::link_completion_no_base_read`]): a
+    /// base-specifier (the base's base-specifier choice is read by the
+    /// derived class's readers) and a class member access (its lookup
+    /// reads the choices of the bases it enters).
+    pub(crate) fn require_complete_no_base_read(&mut self, q: QualType, loc: Loc) -> bool {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, true);
         }
@@ -1372,11 +1374,19 @@ impl Sema<'_, '_> {
     /// As [`Sema::require_complete`], but an undefined template is not
     /// diagnosed (the caller reports the incomplete type).
     pub fn require_complete_silent(&mut self, q: QualType, loc: Loc) -> bool {
+        self.require_complete_silent_as(q, loc, true)
+    }
+
+    fn require_complete_silent_as(&mut self, q: QualType, loc: Loc, reads_bases: bool) -> bool {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, false);
         }
         if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
-            self.link_completion(r, None);
+            if reads_bases {
+                self.link_completion(r, None);
+            } else {
+                self.link_completion_no_base_read(r);
+            }
         }
         self.is_complete(q)
     }
@@ -1387,6 +1397,16 @@ impl Sema<'_, '_> {
     /// ([`Sema::note_complete_required`]).
     pub(crate) fn require_complete_reported(&mut self, q: QualType, loc: Loc) -> bool {
         let complete = self.require_complete_silent(q, loc);
+        self.note_complete_required(q);
+        complete
+    }
+
+    /// As [`Sema::require_complete_reported`] for the class whose own
+    /// member an instantiation maps a pattern member to: that lookup
+    /// never enters the bases, so it does not read their choices (rule B,
+    /// spec/ast.md §18.14.11; [`Sema::link_completion_no_base_read`]).
+    pub(crate) fn require_complete_own_member(&mut self, q: QualType, loc: Loc) -> bool {
+        let complete = self.require_complete_silent_as(q, loc, false);
         self.note_complete_required(q);
         complete
     }

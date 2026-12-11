@@ -824,7 +824,7 @@ impl Sema<'_, '_> {
             });
             let complete = !failed
                 && self.with_selection_place(base_place, |sema| {
-                    sema.require_complete_base(s.ty, s.loc)
+                    sema.require_complete_no_base_read(s.ty, s.loc)
                 });
             let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
             if !attempts.is_empty() {

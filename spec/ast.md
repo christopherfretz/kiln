@@ -13719,13 +13719,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),
   `__is_base_of` and an inherited conversion function all come from those choices. Two completions
-  are exempt (`Sema::link_completion_no_base_read`): one requested only to look a member up, a
-  nested-name-specifier or a member access, which rule L charges exactly where the search enters the
-  bases; and a base-specifier's own completion, whose base choices the derived class's readers read
-  through the closure, so a derived class's `BaseClause` key stays complete over a clean choice of its
-  own. A wrong exemption would fail open, so the list is kept to these two. A class being defined, or
-  a holder that is the class's own extent, is not charged by it (its bases are read by its own
-  `BaseClause` key). Argument-dependent lookup enters bases without a completion request; it reads the
+  are exempt (`Sema::link_completion_no_base_read`): one requested only to look a member up, which
+  rule L charges exactly where the search enters the bases (a nested-name-specifier, both
+  completion checks of a member access, and an instantiation mapping a member of the pattern to the
+  class's own member, as a requires-clause naming `typename X::own` does when it is checked); and a
+  base-specifier's own completion, whose base choices the derived class's readers read through the
+  closure, so a derived class's `BaseClause` key stays complete over a clean choice of its own. A
+  wrong exemption would fail open, so the list is kept to these two. A class being defined, a class
+  whose destructor and eligible special members are being selected at its `}` (still incomplete
+  there, as in clang: a defaulted constructor's `requires dc<own>` is the class's own read,
+  `Sema::selecting_own_specials`), or a holder that is the class's own extent, is not charged by it
+  (its bases are read by its own `BaseClause` key). Argument-dependent lookup enters bases without a completion request; it reads the
   choice of each class whose bases it entered, and the declaration-extent bit of such a class that has
   bases (a member class, a non-template class), since the associated classes and namespaces, and so the hidden friends
   found through a base, come from them. Known conservative charges, unchanged by rule

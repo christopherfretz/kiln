@@ -14282,8 +14282,10 @@ impl Sema<'_, '_> {
             Some(me) => Some(me),
             None => self.begin_class_extent(r),
         };
-        self.select_destructor(r);
-        self.select_eligible_special_members(r);
+        self.selecting_own_specials(r, |s| {
+            s.select_destructor(r);
+            s.select_eligible_special_members(r);
+        });
         let bits = self.special_member_bits(r, bits);
         let bits = self.finish_special_members(r, bits);
         let bits = self.trivial_abi_bits(r, bits);

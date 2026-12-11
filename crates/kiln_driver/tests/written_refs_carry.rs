@@ -16263,6 +16263,11 @@ template <class T> struct BDn : Bi<T> {};
 constexpr int zbi = sizeof(Bi<long>);
 constexpr int zbci = sizeof(BCi<long>);
 constexpr int zbd = sizeof(BDn<long>);
+template <class T> constexpr bool dc = __is_constructible(T);
+template <class X> using RO = typename X::own;
+template <class T> struct VK : TrB<T>::type { using own = T; VK() requires dc<own> = default; };
+template <class T> struct VI : TrB<T>::type { using own = T; VI() requires dc<own> = default; };
+constexpr int zvi = sizeof(VI<long>);
 ";
 
 /// Its consumer.
@@ -16295,6 +16300,9 @@ using d3 = RCv<BCi<long>>;
 static_assert(__is_same(b1, Other) && !b2::value && !b3::value && __is_same(b4, Other));
 static_assert(__is_same(b5, Other) && __is_same(b6, Other) && __is_same(b7, Other));
 static_assert(__is_same(d1, Meta) && __is_same(d2, Meta) && d3::value);
+using e1 = RO<VK<long>>;
+using e2 = RO<VI<long>>;
+static_assert(__is_same(e1, long) && __is_same(e2, long));
 ";
 
 /// WP-5074 (spec/ast.md §18.14.11): the base-specifier choices of the
@@ -16308,7 +16316,8 @@ static_assert(__is_same(d1, Meta) && __is_same(d2, Meta) && d3::value);
 /// derived-to-base conversion, `__is_base_of`, an inherited conversion
 /// function, argument-dependent lookup through a chosen base's hidden
 /// friend), on the class and on a class derived from it. A member the class
-/// declares itself and the clean twins stay complete.
+/// declares itself, also named by a defaulted constructor's requires-clause
+/// (`VK`, `VI`: the class's own reads), and the clean twins stay complete.
 #[test]
 fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
     let dir = scratch("wp5074-base-choice-carry");
@@ -16359,6 +16368,8 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
             ("RPtr<BCi<long>>", "1 unaccounted=0"),
             ("RAdt<BCi<long>>", "2 unaccounted=0"),
             ("RCv<BCi<long>>", "0 unaccounted=0"),
+            ("RO<VK<long>>", "1 unaccounted=0"),
+            ("RO<VI<long>>", "1 unaccounted=0"),
         ];
         for (k, a) in want {
             assert_eq!(one.get(k).map(String::as_str), Some(a), "{k} {compat}: {one:?}");

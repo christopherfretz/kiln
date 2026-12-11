@@ -19,7 +19,9 @@
 // pointer through the chosen base. Section 6: the other readers of the
 // completion, in three orders, through derived, partially specialized,
 // member and non-template classes, and argument-dependent lookup. Section 7:
-// a reader of the completion in a template head.
+// a reader of the completion in a template head. Section 8: the class's own
+// reads (its special members' selection, a member's requires-clause naming
+// the class's own member) stay complete.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-template-bases.refs
@@ -268,3 +270,29 @@ using hd3 = UHdF<char>;
 using hd4 = UHdFc<char>;
 using hd5 = UHdA<char>;
 using hd6 = UHdAc<char>;
+
+// 8. The class's own reads stay complete: a defaulted special member whose
+//    requires-clause names a member the class declares (`VK`, `VD`), checked
+//    when the class's special members are selected at its `}`, and a member
+//    function's requires-clause checked when a call or a member access finds
+//    it (`VF`, `VH`), map the member to the class's own (a lookup that never
+//    enters its bases). Both orders: `VI` is instantiated before its key.
+template <class T> constexpr bool dc = __is_constructible(T);
+template <class T> T &&vdv();
+template <class X> using RO = typename X::own;
+template <class X> using RG = decltype(vdv<X>().g());
+template <class X> using RH = decltype(X::h());
+template <class T> struct VK : TrB<T>::type { using own = T; VK() requires dc<own> = default; };
+template <class T> struct VI : TrB<T>::type { using own = T; VI() requires dc<own> = default; };
+template <class T> struct VT : TrB<T>::type { using own = T; VT() requires dc<T> = default; };
+template <class T> struct VF : TrB<T>::type { using own = T; int g() requires dc<own>; };
+template <class T> struct VH : TrB<T>::type { using own = T; static int h() requires dc<own>; };
+template <class T> struct VD : TrB<T>::type { using own = T; ~VD() requires dc<own> = default; };
+constexpr int zi = sizeof(VI<long>);
+using vo1 = RO<VK<long>>;
+using vo2 = RO<VI<long>>;
+using vo3 = RO<VT<long>>;
+using vo4 = RO<VF<long>>;
+using vo5 = RO<VD<long>>;
+using vg1 = RG<VF<long>>;
+using vh1 = RH<VH<long>>;
