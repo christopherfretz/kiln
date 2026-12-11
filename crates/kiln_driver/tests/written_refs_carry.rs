@@ -1847,13 +1847,15 @@ fn nested_attempt_links_round_trip_through_module_image() {
             omitted += 1;
         }
     }
-    assert!(omitted >= 1, "{}", imported.stdout);
-    assert!(
-        key_lines.iter().any(|l| l.starts_with("keys  key=alias:lib::is_detected@")
-            && l.ends_with(" place=unplaced reason=parent-omitted")),
-        "{}",
-        imported.stdout
-    );
+    // The image carries every key of this shape, failed ones included, so
+    // no link is dropped; `parent-omitted` itself is pinned by the image's
+    // writer and reader test (`a_key_whose_parent_is_left_out_imports_with_
+    // parent_omitted`).
+    assert_eq!(omitted, 0, "{}", imported.stdout);
+    let places = |lines: &[String]| -> Vec<String> {
+        lines.iter().filter(|l| l.contains(" place=")).cloned().collect()
+    };
+    assert_eq!(places(&got), places(&want), "nested places through the image");
 }
 
 /// `text` with the line of every `<line>:<col>` position moved by `by`.

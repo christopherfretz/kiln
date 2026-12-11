@@ -6785,6 +6785,135 @@ mod tests {
         assert!(ct.inst_caller_events(cd, def).is_empty());
     }
 
+    /// WP-5087: a key whose `Subst` parent is left out of the image (here
+    /// the parent's row names a declaration the image does not carry)
+    /// imports with `ParentOmitted`, never silently unplaced; a child whose
+    /// parent is carried keeps its place.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "producer, writer, encode and importer round trip")]
+    fn a_key_whose_parent_is_left_out_imports_with_parent_omitted() {
+        use kiln_abi::Target;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{SelectionPlace, SubstKind, SubstOutcome};
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("nested.cppm", "struct A; struct U; x\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        producer.act_on_module_directive(
+            sm.loc(main, 0),
+            true,
+            crate::modules::Directive::Module {
+                name: "nested",
+                partition: None,
+                kw_loc: sm.loc(main, 0),
+            },
+        );
+        let mk_struct = |s: &mut Sema<'_, '_>, name: &str, off: u32| {
+            let sym = s.ast.symbols().intern(name);
+            let loc = sm.loc(main, off);
+            s.act_on_tag(
+                kiln_ast::types::TagKeyword::Struct,
+                Some((sym, loc)),
+                None,
+                crate::decl::TagUse::Declaration,
+                0,
+                None,
+                loc,
+            )
+        };
+        let a = mk_struct(&mut producer, "A", 7);
+        let uncarried = mk_struct(&mut producer, "U", 17);
+        let tu = producer.ast.tu;
+        let args_of = |s: &mut Sema<'_, '_>, ty| s.ast.types.arg_list(&[TemplateArg::ty(ty)]);
+        let (int, long, short) = (
+            args_of(&mut producer, QualType::INT),
+            args_of(&mut producer, QualType::LONG),
+            args_of(&mut producer, QualType::SHORT),
+        );
+        let t = &mut producer.ast.written_refs;
+        let entry = t
+            .push(WrittenRef {
+                range: Span::new(sm.loc(main, 20), sm.loc(main, 21)),
+                entity: None,
+                found: None,
+                enclosing: Some(tu),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .unwrap();
+        let lost_row = SubstRef {
+            entry,
+            entity: Some(uncarried),
+            found: Some(uncarried),
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+        };
+        let ok = SubstOutcome::Substituted;
+        let lost = t.commit_subst(SubstKind::Alias, ok, a, int, 0, &[lost_row], &[]).unwrap();
+        let kept = t.commit_subst(SubstKind::Alias, ok, a, short, 0, &[], &[]).unwrap();
+        let orphan = t.commit_subst(SubstKind::Alias, ok, a, long, 0, &[], &[]).unwrap();
+        let sibling = t.commit_subst(SubstKind::PartialMatch, ok, a, long, 0, &[], &[]);
+        let sibling = sibling.unwrap();
+        t.restore_selection_attempt_link(SelectionPlace::Subst(lost), orphan);
+        t.restore_selection_attempt_link(SelectionPlace::Subst(kept), sibling);
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        let mut st = super::super::Pass::default();
+        writer.one(a, &mut st).unwrap();
+        writer.refs_section().unwrap();
+        let written = table(&mut writer.img);
+        assert_eq!(written.keys.len(), 3, "the parent with an uncarried row is left out");
+        assert!(written.place_incomplete.contains(&(1, PlaceIncomplete::ParentOmitted as u8)));
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok());
+
+        let mut consumer = sema();
+        consumer.load_module_image("nested.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        let sym = consumer.ast.symbols().intern("A");
+        let ca = consumer
+            .ast
+            .decls
+            .members(consumer.ast.tu)
+            .find(|&id| consumer.ast.decls.get(id).name().as_ident() == Some(sym))
+            .expect("A");
+        let (int, long, short) = (
+            args_of(&mut consumer, QualType::INT),
+            args_of(&mut consumer, QualType::LONG),
+            args_of(&mut consumer, QualType::SHORT),
+        );
+        let ct = &consumer.ast.written_refs;
+        assert!(ct.subst_key_of(SubstKind::Alias, ca, int, 0).is_none());
+        let orphan = ct.subst_key_of(SubstKind::Alias, ca, long, 0).expect("child imports");
+        assert!(ct.subst_attempt_places(orphan).is_empty());
+        assert_eq!(ct.subst_place_incomplete(orphan), Some(PlaceIncomplete::ParentOmitted));
+        let kept = ct.subst_key_of(SubstKind::Alias, ca, short, 0).unwrap();
+        let sibling = ct.subst_key_of(SubstKind::PartialMatch, ca, long, 0).unwrap();
+        assert_eq!(ct.subst_attempt_places(sibling), &[SelectionPlace::Subst(kept)]);
+        assert_eq!(ct.subst_place_incomplete(sibling), None);
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
