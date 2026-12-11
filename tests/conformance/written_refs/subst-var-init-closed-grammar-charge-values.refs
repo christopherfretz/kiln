@@ -764,9 +764,10 @@ keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasV
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 rows=1 unaccounted=0
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 place=spec:expr@246:36 in=HasDepDefaultArg<int>@241:8
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 root[0]=typename TagProv<int>::tag
-keys  key=default:BoxDefault@239:8<TagProv<long>>#1 rows=1 unaccounted=0 failed
+keys  key=default:BoxDefault@239:8<TagProv<long>>#1 rows=1 unaccounted=1 failed
 keys  key=default:BoxDefault@239:8<TagProv<long>>#1 fail=sema_typename_nested_not_found at=238:44
 keys  key=default:BoxDefault@239:8<TagProv<long>>#1 place=subst:deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1
+keys  key=default:BoxDefault@239:8<TagProv<long>>#1 unaccounted-misses=1
 keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> rows=0 unaccounted=0
 keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> place=subst:base-clause:DerivedArg@362:8<long>
 keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> root[0]=false

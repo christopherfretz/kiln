@@ -309,6 +309,11 @@ struct LeafWalk {
     /// Classes searched (their own members looked up), for the
     /// complexity bound's test ([`Sema::class_member_search_visits`]).
     visits: usize,
+    /// The classes whose own scope did not declare the name, so that the
+    /// search went on into their base-specifiers: the lookup reads each
+    /// one's base-specifier choice (spec/ast.md §18.14.11,
+    /// [`Sema::note_base_choice_reads`]).
+    through: Vec<DeclId>,
 }
 
 /// One result of the recursive class member search: the declarations
@@ -1600,7 +1605,7 @@ impl Sema<'_, '_> {
     /// [`Sema::lookup_in_class`] for any declaration name.
     pub(crate) fn lookup_in_class_dn(&self, c: DeclId, name: DeclName, kind: LookupKind) -> Found {
         self.note_lookup_mark();
-        let found = self.lookup_in_class_with(c, name, kind, false);
+        let found = self.lookup_in_class_with(c, name, kind, false, true);
         if !found.decls.is_empty() {
             self.note_attempt_bound_lookup();
         }
@@ -1622,7 +1627,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
     ) -> Found {
-        self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty())
+        self.lookup_in_class_with(c, name, kind, self.inst.stack.is_empty(), false)
     }
 
     /// Whether base class `b` is a dependent base here: a class declared
@@ -1635,15 +1640,29 @@ impl Sema<'_, '_> {
             && !self.encloses(b, self.ctx)
     }
 
+    /// The class member search of `name` in `c`. `qualified`: the class
+    /// is the lookup's own target (a qualified name, a member access, a
+    /// class-specific operator), whose not finding the name is itself the
+    /// answer; else the class-scope step of an unqualified lookup, which
+    /// goes on to the enclosing scopes.
     fn lookup_in_class_with(
         &self,
         c: DeclId,
         name: DeclName,
         kind: LookupKind,
         skip_dependent_bases: bool,
+        qualified: bool,
     ) -> Found {
         let def = self.ast.definition(c).unwrap_or(c);
-        let Some(hit) = self.class_hit(def, name, kind, skip_dependent_bases) else {
+        let mut st = LeafWalk::default();
+        let hit = self.class_hit(def, name, kind, skip_dependent_bases, &mut st);
+        // The search read the base-specifier choice of every class it went
+        // through (spec/ast.md §18.14.11): when it found the name in a base,
+        // or, for a qualified lookup, found nothing.
+        if hit.is_some() || qualified {
+            self.note_base_choice_reads(&st.through, hit.is_some());
+        }
+        let Some(hit) = hit else {
             return Found { naming: Some(def), ..Found::default() };
         };
         let mut found = hit.found;
@@ -1710,9 +1729,9 @@ impl Sema<'_, '_> {
         name: DeclName,
         kind: LookupKind,
         skip_dependent_bases: bool,
+        st: &mut LeafWalk,
     ) -> Option<ClassHit> {
-        let mut st = LeafWalk::default();
-        let mut leaves = self.class_leaves(def, name, kind, 0, skip_dependent_bases, &mut st);
+        let mut leaves = self.class_leaves(def, name, kind, 0, skip_dependent_bases, st);
         self.remove_dominated(&mut leaves);
         let mut it = leaves.into_iter();
         let (found, path, _) = it.next()?;
@@ -1816,6 +1835,9 @@ impl Sema<'_, '_> {
         }
         let Some(rec) = self.ast.decls.record(def) else { return Vec::new() };
         let idx: Vec<u32> = self.ast.lists.get(rec.bases).to_vec();
+        if !idx.is_empty() {
+            st.through.push(def);
+        }
         let specs: Vec<kiln_ast::decl::BaseSpec> =
             self.ast.decls.bases(def, &self.ast.lists).copied().collect();
         let cut_above = std::mem::replace(&mut st.cut, false);

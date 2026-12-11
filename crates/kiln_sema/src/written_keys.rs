@@ -575,6 +575,49 @@ struct Extent {
     serial: u32,
 }
 
+/// The innermost holder of an extent-accounting event as taken at the
+/// event (H1, §18.14.11): applied then, or later by a deferred base-choice
+/// read ([`BaseChoiceRead`]) while it is still open.
+#[derive(Clone, Copy, Debug)]
+struct ChargeTarget {
+    holder: ExtentHolder,
+    /// The holder's index in its stack (key scopes, extents or attempts).
+    index: usize,
+    /// The holder's serial (key scope, extent or attempt); `u32::MAX` for
+    /// a holder that takes no charge.
+    serial: u32,
+    /// An `Attempt` holder charges the deduced default (else the
+    /// signature).
+    in_default: bool,
+    /// A non-value `static_assert` suppresses the charge.
+    suppressed: bool,
+}
+
+/// A class member search that went through `class`'s base-specifiers
+/// (spec/ast.md §18.14.11), queued by [`Sema::note_base_choice_reads`]
+/// (class member lookup takes `&self`) and applied by
+/// [`Sema::drain_base_choice_reads`] before any holder it names closes.
+#[derive(Clone, Copy, Debug)]
+struct BaseChoiceRead {
+    class: DeclId,
+    /// The innermost holder at the lookup.
+    target: ChargeTarget,
+    /// The charge counts in the unit's statistics.
+    counted: bool,
+    /// The holder is a key that delegates a found name's row to the
+    /// `BaseClause` keys of the naming class's base set (WP-4986): the
+    /// read is accounted there, and only the member extents are charged.
+    delegated: bool,
+    /// `extents[floor..top]` are the extents the lookup is inside of,
+    /// reachable without crossing a holder boundary that takes no charge
+    /// (a `lend_oven` boundary, an on-demand frame).
+    floor: u32,
+    top: u32,
+    /// `extents[top - 1]`'s serial (`u32::MAX` when `top == 0`): the stack
+    /// prefix is unchanged iff it still matches.
+    top_serial: u32,
+}
+
 /// On-demand instantiation parts governed by Rule X2 (§18.14.11, WP-5026).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum OnDemandPart {
@@ -1101,6 +1144,18 @@ pub(crate) struct KeyScopes {
     pub(crate) lookup_count_suspended: std::cell::Cell<u32>,
     /// Lazily memoized base-chain purity answers (transient, not serialized).
     purity_cache: PurityCache,
+    /// Base-choice reads of class member searches not yet applied
+    /// ([`Sema::note_base_choice_reads`]). Transient.
+    base_choice_reads: std::cell::RefCell<Vec<BaseChoiceRead>>,
+    /// Memoized [`Sema::base_choice_missed`] answers of complete classes,
+    /// valid for `base_choice_partials` partial specializations (purity
+    /// depends on them). Transient.
+    base_choice_memo: FxHashMap<DeclId, bool>,
+    base_choice_partials: usize,
+    /// [`Sema::base_choice_missed`]'s own purity answers, kept apart from
+    /// `purity_cache` so that a lookup's question never changes what a key
+    /// delegation computes later. Transient.
+    base_choice_purity: PurityCache,
 }
 
 impl KeyScopes {
@@ -2046,6 +2101,7 @@ impl Sema<'_, '_> {
             let inner = KeyScopeId((self.key_scopes.scopes.len() - 1) as u32);
             let _ = self.close_attempt_key(inner, CloseKind::Aborted);
         }
+        self.drain_base_choice_reads();
         let Some(mut s) = self.key_scopes.scopes.pop() else { return (None, false) };
         if let Some(f) = self.inst.stack.frames.get_mut(s.frame as usize)
             && f.key_scope == id.0 + 1
@@ -3661,6 +3717,7 @@ impl Sema<'_, '_> {
             let inner = KeyScopeId((self.key_scopes.scopes.len() - 1) as u32);
             let _ = self.close_attempt_key(inner, CloseKind::Aborted);
         }
+        self.drain_base_choice_reads();
         let mut s = self.key_scopes.scopes.pop()?;
         debug_assert_eq!(s.kind, SubstKind::Deduction);
         if let Some(f) = self.inst.stack.frames.get_mut(s.frame as usize)
@@ -4330,6 +4387,7 @@ impl Sema<'_, '_> {
             }
             return;
         }
+        self.drain_base_choice_reads();
         if let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
             && self.key_scope_records(KeyScopeId(attempt.caller.index))
         {
@@ -4491,11 +4549,54 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        let target = self.charge_target();
+        let counted =
+            self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
+        self.apply_extent_charge(target, counted, expr, event);
+    }
+
+    /// The innermost holder [`Self::note_extent_miss`] charges now, with
+    /// what its charge depends on (H1, §18.14.11).
+    fn charge_target(&self) -> ChargeTarget {
         let holder = self.extent_holder();
-        if self.is_no_value_suppressed(holder) {
+        let ks = &self.key_scopes;
+        let (index, serial) = match holder {
+            ExtentHolder::Key(id) => {
+                (id.0 as usize, ks.scopes.get(id.0 as usize).map_or(u32::MAX, |s| s.serial))
+            }
+            ExtentHolder::Extent => {
+                (ks.extents.len().wrapping_sub(1), ks.extents.last().map_or(u32::MAX, |e| e.serial))
+            }
+            ExtentHolder::Attempt => (
+                ks.deduced_default_attempts.len().wrapping_sub(1),
+                ks.deduced_default_attempts.last().map_or(u32::MAX, |a| a.serial),
+            ),
+            _ => (usize::MAX, u32::MAX),
+        };
+        ChargeTarget {
+            holder,
+            index,
+            serial,
+            in_default: holder == ExtentHolder::Attempt && self.in_deduced_default_attempt(),
+            suppressed: self.is_no_value_suppressed(holder),
+        }
+    }
+
+    /// Charges `target` (taken by [`Self::charge_target`] while it was the
+    /// innermost holder, and still open): the body of
+    /// [`Self::note_extent_miss`]. `counted`: the charge counts in the
+    /// unit's extent-charge statistics.
+    fn apply_extent_charge(
+        &mut self,
+        target: ChargeTarget,
+        counted: bool,
+        expr: Option<ExprId>,
+        event: ExtentChargeEvent,
+    ) {
+        if target.suppressed {
             return;
         }
-        let charged = match holder {
+        let charged = match target.holder {
             ExtentHolder::Key(id) => {
                 let s = &mut self.key_scopes.scopes[id.0 as usize];
                 let newly = s.misses == 0
@@ -4505,23 +4606,22 @@ impl Sema<'_, '_> {
                 } else if s.misses == 0 {
                     s.misses = 1;
                 }
-                newly
-                    && !s.shadow_failed
-                    && !s.shadow_dependent
-                    && self.key_scopes.shadow_alias_replays == 0
+                newly && !s.shadow_failed && !s.shadow_dependent
             }
             ExtentHolder::Extent => {
-                if let Some(ext) = self.key_scopes.extents.last_mut() {
+                if let Some(ext) = self.key_scopes.extents.get_mut(target.index) {
                     let newly = !ext.missed;
                     ext.missed = true;
-                    newly && self.key_scopes.shadow_alias_replays == 0
+                    newly
                 } else {
                     false
                 }
             }
             ExtentHolder::Attempt => {
-                let in_default = self.in_deduced_default_attempt();
-                if let Some(attempt) = self.key_scopes.deduced_default_attempts.last_mut() {
+                let in_default = target.in_default;
+                if let Some(attempt) =
+                    self.key_scopes.deduced_default_attempts.get_mut(target.index)
+                {
                     let newly = if in_default {
                         let n = !attempt.missed;
                         attempt.missed = true;
@@ -4531,14 +4631,14 @@ impl Sema<'_, '_> {
                         attempt.signature_missed = true;
                         n
                     };
-                    newly && self.key_scopes.shadow_alias_replays == 0
+                    newly
                 } else {
                     false
                 }
             }
             ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => false,
         };
-        if charged && self.key_scopes.image_builds == 0 {
+        if charged && counted {
             self.ast.written_refs.note_extent_charge(event);
         }
     }
@@ -4621,6 +4721,9 @@ impl Sema<'_, '_> {
     /// `missed`, records `entity` (if formed) in `TemplState::extent_miss` and
     /// propagates one charge to the holder below.
     pub(crate) fn end_extent(&mut self, active: bool, entity: Option<DeclId>) {
+        if active {
+            self.drain_base_choice_reads();
+        }
         if active
             && let Some(e) = self.key_scopes.extents.pop()
             && e.missed
@@ -5159,6 +5262,7 @@ impl Sema<'_, '_> {
         made: Option<DeclId>,
     ) {
         let Some(me) = me else { return };
+        self.drain_base_choice_reads();
         let _ = self.key_scopes.member_extent_marks.pop();
         if self.end_member_extent_as(me, None)
             && let Some(d) = made
@@ -5203,104 +5307,247 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A member being instantiated looks up `entity` in class `naming`
-    /// and finds it in `naming`'s base set (spec/ast.md §18.14.11): the
-    /// lookup reads which bases the class has, so the member reads every
-    /// dependent base-specifier choice of the class and of its bases. When
-    /// one of those choices is not fully keyed (its `BaseClause` key has an
-    /// unaccounted miss, or none was committed for an impure base-clause),
-    /// the member's own extent misses. A lookup that stays in the class,
-    /// or a class whose base-clauses are pure, reads no choice. Only while
-    /// a per-member extent is the innermost extent, at its own
-    /// instantiation depth.
-    pub(crate) fn note_base_set_lookup(&mut self, entity: DeclId, naming: DeclId) {
-        // The member's own substitution, not an instantiation it starts
-        // (that class's lookups are its own, and its `BaseClause` key holds
-        // its choices).
-        if self.key_scopes.member_extent_marks.last().copied()
-            != Some(self.key_scopes.extents.len() as u32)
-            || self.key_scopes.extents.last().map(|e| e.depth) != Some(self.inst.stack.len() as u32)
-            || !matches!(
-                self.kind_of(naming),
-                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
-            )
-            || self.ast.decls.get(naming).has(DeclFlags::DEPENDENT_CTX)
+    /// A class member search went through the base-specifiers of each
+    /// class in `through` (its own scope did not declare the name;
+    /// spec/ast.md §18.14.11): the lookup reads each one's base-specifier
+    /// choice, whatever it finds. Every lookup into a class ends here
+    /// (qualified, member access, unqualified in class scope, the lookups of
+    /// a substitution). Class member lookup takes `&self`, so the read is
+    /// queued with what it charges now: the innermost holder, and every
+    /// per-member extent the lookup is inside of. Applied by
+    /// [`Self::drain_base_choice_reads`].
+    pub(crate) fn note_base_choice_reads(&self, through: &[DeclId], found: bool) {
+        if through.is_empty()
+            || !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || !through.iter().any(|&c| self.base_choice_candidate(c))
         {
             return;
         }
-        let Some(owner) = self.decl_class_owner(entity) else { return };
-        if self.ast.first(owner) == self.ast.first(naming) {
+        let target = self.charge_target();
+        let (floor, top) = self.reachable_extents();
+        let ks = &self.key_scopes;
+        let member_open = ks.member_extent_marks.iter().any(|&m| m > floor && m <= top);
+        if !member_open
+            && !matches!(
+                target.holder,
+                ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt
+            )
+        {
             return;
         }
-        let mut cache = std::mem::take(&mut self.key_scopes.purity_cache);
-        cache.sync(self.ast.templates.partial_count());
-        let mut walk = PurityWalk::default();
-        let mut visited = FxHashSet::default();
-        let missed = self.base_choice_missed(naming, 0, &mut cache, &mut walk, &mut visited);
-        self.key_scopes.purity_cache = cache;
-        if missed {
-            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        let counted = ks.shadow_alias_replays == 0 && ks.image_builds == 0;
+        let delegated = found
+            && matches!(
+                target.holder,
+                ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt
+            )
+            && self.written_key_scope().is_some_and(|id| self.row_owner_delegates(id));
+        let top_serial = top.checked_sub(1).map_or(u32::MAX, |i| ks.extents[i as usize].serial);
+        let mut q = ks.base_choice_reads.borrow_mut();
+        for &class in through {
+            if self.base_choice_candidate(class) {
+                q.push(BaseChoiceRead {
+                    class,
+                    target,
+                    counted,
+                    delegated,
+                    floor,
+                    top,
+                    top_serial,
+                });
+            }
         }
     }
 
-    /// Whether a dependent base-specifier choice of `class` or of a class
-    /// in its base set is not fully keyed ([`Self::note_base_set_lookup`]):
-    /// a class whose pattern has an impure base-clause
-    /// ([`Self::pattern_has_non_pure_base`]) and whose committed
-    /// `BaseClause` key is missing or has an unaccounted miss. Fails closed
-    /// past the walk's bounds.
-    fn base_choice_missed(
-        &self,
-        class: DeclId,
-        depth: u32,
-        cache: &mut PurityCache,
-        walk: &mut PurityWalk,
-        visited: &mut FxHashSet<DeclId>,
-    ) -> bool {
+    /// Whether a found name's row recorded under key scope `id` is accounted
+    /// by `BaseClause` delegations (WP-4986): `id`, or the caller a
+    /// `Deduction` scope replays its rows under, is a kind that accounts for
+    /// dependent values.
+    fn row_owner_delegates(&self, id: KeyScopeId) -> bool {
+        let scopes = &self.key_scopes.scopes;
+        let mut i = id.0 as usize;
+        loop {
+            let Some(s) = scopes.get(i) else { return false };
+            if s.kind != SubstKind::Deduction {
+                return accounts_for_dependent_values(s.kind);
+            }
+            let Some(prev) = i.checked_sub(1) else { return false };
+            i = prev;
+        }
+    }
+
+    /// Whether class `c` can have a base-specifier choice that a
+    /// substitution made: an instantiation (not one in a dependent
+    /// context). A declared class's bases are its own declaration, read
+    /// through its extent bit.
+    fn base_choice_candidate(&self, c: DeclId) -> bool {
         let ast = &self.ast;
-        if !visited.insert(ast.first(class)) {
-            return false;
-        }
-        if depth > 32 || !walk.tick() {
-            return true;
-        }
-        let mut impure = false;
-        let mut cur = class;
-        for _ in 0..32 {
-            if let Some(pat_def) = ast.definition(cur)
-                && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
-            {
-                let saved_tainted = walk.tainted;
-                walk.tainted = false;
-                let i = self.pattern_has_non_pure_base(pat_def, cache, walk);
-                let tainted = walk.tainted;
-                walk.tainted |= saved_tainted;
-                if i || tainted {
-                    impure = true;
+        !ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
+            && (ast.spec_info(c).is_some_and(|(_, i)| i.kind != SpecKind::ExplicitSpecialization)
+                || ast.instantiated_from(c).is_some_and(|p| p != c))
+    }
+
+    /// The extents an event raised now is inside of, `extents[floor..top]`:
+    /// walking the instantiation frames outward as [`Self::extent_holder`]
+    /// does, through keys and extents, up to the first boundary that takes
+    /// no charge (a `lend_oven` boundary, an on-demand frame: Rule X2).
+    fn reachable_extents(&self) -> (u32, u32) {
+        let ks = &self.key_scopes;
+        let frames = &self.inst.stack.frames;
+        let cur_ce = ks.const_eval_stamps.len() as u32;
+        let lend_depth = ks.const_eval_stamps.last().map(|&(fi, _)| fi);
+        let top = ks.extents.len();
+        let mut j = top;
+        let reach = |j: &mut usize, i: usize| {
+            while *j > 0 {
+                let e = &ks.extents[*j - 1];
+                if e.const_eval_depth != cur_ce || (e.depth as usize) <= i {
                     break;
                 }
+                *j -= 1;
             }
-            let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
-                break;
+        };
+        for i in (0..frames.len()).rev() {
+            reach(&mut j, i);
+            if lend_depth.is_some_and(|ld| i < ld) || is_on_demand_frame_kind(frames[i].kind) {
+                return (j as u32, top as u32);
+            }
+        }
+        while j > 0 && ks.extents[j - 1].const_eval_depth == cur_ce {
+            j -= 1;
+        }
+        (j as u32, top as u32)
+    }
+
+    /// Applies the queued base-choice reads ([`Self::note_base_choice_reads`])
+    /// whose class's choice missed ([`Self::base_choice_missed`]): each
+    /// charges its holder and marks every per-member extent it was inside
+    /// of missed. Called before any key scope, extent, attempt or
+    /// member-extent mark is popped, so every target is still open at the
+    /// same place; a stale entry (a pop that did not drain) is dropped.
+    pub(crate) fn drain_base_choice_reads(&mut self) {
+        if self.key_scopes.base_choice_reads.get_mut().is_empty() {
+            return;
+        }
+        let mut reads = std::mem::take(self.key_scopes.base_choice_reads.get_mut());
+        let mut last: Option<(DeclId, u32, u32)> = None;
+        for r in reads.drain(..) {
+            // One class read again under the same targets charges once.
+            if last == Some((r.class, r.target.serial, r.top_serial)) {
+                continue;
+            }
+            last = Some((r.class, r.target.serial, r.top_serial));
+            if self.base_choice_missed(r.class) {
+                self.apply_base_choice_read(r);
+            }
+        }
+        let q = self.key_scopes.base_choice_reads.get_mut();
+        if q.is_empty() {
+            *q = reads;
+        }
+    }
+
+    fn apply_base_choice_read(&mut self, r: BaseChoiceRead) {
+        let ks = &self.key_scopes;
+        let fresh = r.top as usize <= ks.extents.len()
+            && r.top.checked_sub(1).map_or(u32::MAX, |i| ks.extents[i as usize].serial)
+                == r.top_serial
+            && match r.target.holder {
+                ExtentHolder::Key(id) => {
+                    ks.scopes.get(id.0 as usize).is_some_and(|s| s.serial == r.target.serial)
+                }
+                ExtentHolder::Extent => {
+                    ks.extents.get(r.target.index).is_some_and(|e| e.serial == r.target.serial)
+                }
+                ExtentHolder::Attempt => ks
+                    .deduced_default_attempts
+                    .get(r.target.index)
+                    .is_some_and(|a| a.serial == r.target.serial),
+                _ => true,
             };
-            cur = pattern;
+        debug_assert!(fresh, "a base-choice read outlived its holder");
+        if !fresh {
+            return;
         }
-        if impure {
-            let account = self.base_clause_key_identity(class).and_then(|(template, args)| {
-                let key =
-                    ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)?;
-                ast.written_refs.subst_key(key).unaccounted()
-            });
-            if account != Some(0) {
-                return true;
+        if !r.delegated {
+            self.apply_extent_charge(r.target, r.counted, None, ExtentChargeEvent::ExtentSummary);
+        }
+        for k in r.floor..r.top {
+            if self.key_scopes.member_extent_marks.binary_search(&(k + 1)).is_ok() {
+                let e = &mut self.key_scopes.extents[k as usize];
+                let newly = !e.missed;
+                e.missed = true;
+                if newly && r.counted {
+                    self.ast.written_refs.note_extent_charge(ExtentChargeEvent::ExtentSummary);
+                }
             }
         }
-        let Some(def) = ast.definition(class) else { return false };
-        ast.decls.bases(def, &ast.lists).any(|base| {
-            ast.types
-                .as_record(base.ty)
-                .is_some_and(|b| self.base_choice_missed(b, depth + 1, cache, walk, visited))
-        })
+    }
+
+    /// Whether `class`'s dependent base-specifier choice is not fully keyed
+    /// ([`Self::note_base_choice_reads`]). Its committed `BaseClause` key
+    /// answers when there is one: missed iff it has an unaccounted miss.
+    /// Without a key, missed iff its pattern (or a pattern it was
+    /// instantiated from) has an impure base-clause
+    /// ([`Self::pattern_has_non_pure_base`]; an incomplete one counts as
+    /// impure). The purity walk uses its own cache, so that asking here
+    /// never changes what the key delegations compute. Memoized per
+    /// complete class. Bookkeeping: a trait evaluation it runs inside does
+    /// not read these classes (the read-set audit is quiet).
+    fn base_choice_missed(&mut self, class: DeclId) -> bool {
+        let _quiet = kiln_ast::ast::audit_quiet();
+        let first = self.ast.first(class);
+        let partials = self.ast.templates.partial_count();
+        if self.key_scopes.base_choice_partials != partials {
+            self.key_scopes.base_choice_memo.clear();
+            self.key_scopes.base_choice_partials = partials;
+        }
+        if let Some(&m) = self.key_scopes.base_choice_memo.get(&first) {
+            return m;
+        }
+        let ast = &self.ast;
+        let account = self.base_clause_key_identity(class).and_then(|(template, args)| {
+            let key = ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)?;
+            Some(ast.written_refs.subst_key(key).unaccounted())
+        });
+        let missed = match account {
+            Some(account) => account != Some(0),
+            None => {
+                let mut cache = std::mem::take(&mut self.key_scopes.base_choice_purity);
+                cache.sync(partials);
+                let mut walk = PurityWalk::default();
+                let mut impure = false;
+                let mut cur = class;
+                for _ in 0..32 {
+                    if let Some(pat_def) = ast.definition(cur)
+                        && ast.decls.get(pat_def).has(DeclFlags::DEPENDENT_CTX)
+                    {
+                        walk.tainted = false;
+                        if self.pattern_has_non_pure_base(pat_def, &mut cache, &mut walk)
+                            || walk.tainted
+                        {
+                            impure = true;
+                            break;
+                        }
+                    }
+                    let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else {
+                        break;
+                    };
+                    cur = pattern;
+                }
+                self.key_scopes.base_choice_purity = cache;
+                impure
+            }
+        };
+        let complete = ast
+            .definition(class)
+            .and_then(|d| ast.decls.record(d))
+            .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE));
+        if complete {
+            let _ = self.key_scopes.base_choice_memo.insert(first, missed);
+        }
+        missed
     }
 
     /// Opens the per-member extent of a member-declaration of a class in a
@@ -5334,6 +5581,7 @@ impl Sema<'_, '_> {
         else {
             return;
         };
+        self.drain_base_choice_reads();
         // A member of a dependent context the declaration names (a
         // sibling, or a member of an enclosing class template) whose own
         // declaration missed is read by it: its type or value is fixed by
@@ -5542,6 +5790,7 @@ impl Sema<'_, '_> {
         if !me.active {
             return false;
         }
+        self.drain_base_choice_reads();
         self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
         let mut missed = false;
         if let Some(e) = self.key_scopes.extents.pop()
