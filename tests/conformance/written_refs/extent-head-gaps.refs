@@ -1,315 +1,374 @@
-14:20-14:21  type  'T' -> T@14:17 in=IC@14:32
-14:54-14:55  type  'T' -> T@14:17 in=IC::value@14:56
-14:64-14:65  expr  'V' -> V@14:22 in=IC::value@14:56
-15:51-15:52  type  'T' -> T@15:17 in=W::W<T>@15:31
-16:65-16:66  type  'A' -> A@16:25 in=Pick::type@16:58
-17:49-17:50  type  'A' -> A@17:17 in=Pick@17:37
-17:52-17:54  type  'B2' -> B2@17:26 in=Pick@17:37
-17:37-17:41  spec-target  'Pick' -> Pick@16:45 in=Pick@17:37
-17:71-17:73  type  'B2' -> B2@17:26 in=Pick::type@17:64
-20:71-20:72  type  'T' -> T@20:17 in=TrB::type@20:39
-20:69-20:70  template  'W' -> W@15:27 in=TrB::type@20:39
-20:78-20:82  type  'Meta' -> Meta@18:8 in=TrB::type@20:39
-20:84-20:89  type  'Other' -> Other@19:8 in=TrB::type@20:39
-20:55-20:59  nns  'Pick' -> Pick@16:45 in=TrB::type@20:39
-20:92-20:96  type  'type' -> (dependent) q=20:55 in=TrB::type@20:39 dep-lookup=type-member
-20:92-20:96  type  'type' -> Pick<false, Meta, Other>::type@17:64 spec=TrB<long>@20:27
-21:20-21:21  type  'T' -> T@21:17 in=decl@21:24
-22:45-22:46  nns  'X' -> X@22:17 in=GetMine@22:26
-22:48-22:52  type  'mine' -> (dependent) q=22:45 in=GetMine@22:26 dep-lookup=type-member
-22:48-22:52  type  'mine' -> In2<char>::mine@47:48 spec=GetMine@22:26
-22:48-22:52  type  'mine' -> NA::In<char>::mine@43:51 spec=GetMine@22:26
-22:48-22:52  type  'mine' -> NB2::In<char>::mine@58:71 spec=GetMine@22:26
-22:48-22:52  type  'mine' -> In2<char>::mine@47:48 key=alias:GetMine@22:26<In2<char, Other>>
-22:48-22:52  type  'mine' -> NA::In<char>::mine@43:51 key=alias:GetMine@22:26<NA::In<char, Other>>
-22:48-22:52  type  'mine' -> NB2::In<char>::mine@58:71 key=alias:GetMine@22:26<NB2::In<char, Other>>
-25:13-25:17  type  'Meta' -> Meta@18:8 in=MB::q@25:9
-26:16-26:20  type  'Meta' -> Meta@18:8 in=MB::type@26:9
-30:16-30:21  type  'Other' -> Other@19:8 in=OB::type@30:9
-32:11-32:16  type  'Other' -> Other@19:8 in=q@32:7
-33:60-33:61  type  'T' -> T@33:17 in=SN@33:27
-33:56-33:59  nns  'TrB' -> TrB@20:27 in=SN@33:27
-33:64-33:68  type  'type' -> (dependent) q=33:56 in=SN@33:27 dep-lookup=type-member
-33:64-33:68  type  'type' -> TrB<long>::type@20:39 spec=SN<long>@33:27
-33:64-33:68  type  'type' -> TrB<long>::type@20:39 key=base-clause:SN@33:27<long>
-33:70-33:74  type  'Meta' -> Meta@18:8 in=SN@33:27
-33:77-33:79  type  'MB' -> MB@23:8 in=SN@33:27
-33:81-33:83  type  'OB' -> OB@28:8 in=SN@33:27
-33:32-33:36  nns  'Pick' -> Pick@16:45 in=SN@33:27
-33:86-33:90  base  'type' -> (dependent) q=33:32 in=SN@33:27 dep-lookup=type-member
-33:86-33:90  base  'type' -> Pick<false, MB, OB>::type@17:64 spec=SN<long>@33:27
-33:86-33:90  base  'type' -> Pick<false, MB, OB>::type@17:64 key=base-clause:SN@33:27<long>
-34:27-34:29  template  'SN' -> SN@33:27 in=zz@34:15
-35:44-35:45  type  'T' -> T@35:17 in=TA@35:26
-35:40-35:43  nns  'TrB' -> TrB@20:27 in=TA@35:26
-35:48-35:52  type  'type' -> (dependent) q=35:40 in=TA@35:26 dep-lookup=type-member
-35:48-35:52  type  'type' -> TrB<long>::type@20:39 spec=TA@35:26
-35:48-35:52  type  'type' -> TrB<long>::type@20:39 key=alias:TA@35:26<long>
-42:13-42:15  base  'SN' -> SN@33:27 in=NA@42:8
-42:53-42:57  type  'type' -> OB::type@30:9 in=NA::In@42:66
-43:36-43:38  nns  'NA' -> NA@42:8 in=NA::In@43:40
-43:40-43:42  redecl  'In' -> NA::In@42:66 q=43:36 in=NA::In@43:40
-43:58-43:59  type  'V' -> V@43:26 in=NA::In::mine@43:51
-44:48-44:50  nns  'NA' -> NA@42:8 in=GA@44:26
-44:64-44:65  type  'U' -> U@44:17 in=GA@44:26
-44:61-44:63  template  'In' -> NA::In@42:66 q=44:48 in=GA@44:26
-44:31-44:38  template  'GetMine' -> GetMine@22:26 in=GA@44:26
-45:12-45:14  template  'GA' -> GA@44:26 in=ga@45:7
-46:30-46:32  nns  'SN' -> SN@33:27 in=In2@46:53
-46:40-46:44  type  'type' -> OB::type@30:9 q=46:30 in=In2@46:53
-47:36-47:39  redecl  'In2' -> In2@46:53 in=In2@47:36
-47:55-47:56  type  'V' -> V@47:26 in=In2::mine@47:48
-48:44-48:45  type  'U' -> U@48:17 in=GA2@48:26
-48:40-48:43  template  'In2' -> In2@47:36 in=GA2@48:26
-48:32-48:39  template  'GetMine' -> GetMine@22:26 in=GA2@48:26
-49:13-49:16  template  'GA2' -> GA2@48:26 in=ga2@49:7
-50:29-50:30  type  'V' -> V@50:26 in=fa3@50:31
-50:35-50:36  type  'U' -> U@50:17 in=(anonymous)@50:36
-51:30-51:32  nns  'SN' -> SN@33:27 in=fa3@51:48
-51:40-51:44  type  'type' -> OB::type@30:9 q=51:30 in=fa3@51:48
-51:46-51:47  type  'V' -> V@51:26 in=fa3@51:48
-51:52-51:53  type  'U' -> U@51:17 in=(anonymous)@51:53
-51:48-51:51  redecl  'fa3' -> fa3@50:31 in=fa3@51:48
-52:41-52:44  expr  'fa3' -> (dependent) in=GA3@52:26 def=1+adl
-52:41-52:44  expr  'fa3' def=fa3@50:31 found=fa3@51:48
-52:41-52:44  expr  'fa3' -> fa3<char, Other>@50:31 found=fa3@51:48 spec=GA3@52:26 adl-ns= routes=ord(::->fa3@51:48)
-52:41-52:44  expr  'fa3' -> fa3<char, Other>@50:31 found=fa3@51:48 key=alias:GA3@52:26<char> adl-ns= routes=ord(::->fa3@51:48)
-52:50-52:51  type  'U' -> U@52:17 in=GA3@52:26
-52:45-52:49  expr  'decl' -> (dependent) in=GA3@52:26 def=1+adl
-52:45-52:49  expr  'decl' def=decl@21:24
-52:45-52:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 spec=GA3@52:26 adl-ns= routes=ord(::->decl@21:24)
-52:45-52:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 key=alias:GA3@52:26<char> adl-ns= routes=ord(::->decl@21:24)
-53:13-53:16  template  'GA3' -> GA3@52:26 in=ga3@53:7
-58:43-58:45  template  'TA' -> TA@35:26 in=NB2::In@58:60
-58:78-58:79  type  'V' -> V@58:39 in=NB2::In::mine@58:71
-59:49-59:52  nns  'NB2' -> NB2@58:8 in=GB2@59:26
-59:66-59:67  type  'U' -> U@59:17 in=GB2@59:26
-59:63-59:65  template  'In' -> NB2::In@58:60 q=59:49 in=GB2@59:26
-59:32-59:39  template  'GetMine' -> GetMine@22:26 in=GB2@59:26
-60:13-60:16  template  'GB2' -> GB2@59:26 in=gb2@60:7
-61:50-61:52  template  'TA' -> TA@35:26 in=vb6@61:34
-61:60-61:64  type  'Meta' -> Meta@18:8 in=vb6@61:34
-62:44-62:45  type  'U' -> U@62:17 in=GB6@62:26
-62:40-62:43  expr  'vb6' -> vb6@61:34 in=GB6@62:26
-62:32-62:34  template  'IC' -> IC@14:32 in=GB6@62:26
-63:13-63:16  template  'GB6' -> GB6@62:26 in=gb6@63:7
-64:20-64:22  template  'TA' -> TA@35:26 in=ff3@64:29
-64:33-64:34  type  'U' -> U@64:17 in=(anonymous)@64:34
-65:41-65:44  expr  'ff3' -> (dependent) in=GF3@65:26 def=1+adl
-65:41-65:44  expr  'ff3' def=ff3@64:29
-65:41-65:44  expr  'ff3' -> ff3<char>@64:29 found=ff3@64:29 spec=GF3@65:26 adl-ns= routes=ord(::->ff3@64:29)
-65:41-65:44  expr  'ff3' -> ff3<char>@64:29 found=ff3@64:29 key=alias:GF3@65:26<char> adl-ns= routes=ord(::->ff3@64:29)
-65:50-65:51  type  'U' -> U@65:17 in=GF3@65:26
-65:45-65:49  expr  'decl' -> (dependent) in=GF3@65:26 def=1+adl
-65:45-65:49  expr  'decl' def=decl@21:24
-65:45-65:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 spec=GF3@65:26 adl-ns= routes=ord(::->decl@21:24)
-65:45-65:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 key=alias:GF3@65:26<char> adl-ns= routes=ord(::->decl@21:24)
-66:13-66:16  template  'GF3' -> GF3@65:26 in=gf3@66:7
-67:44-67:45  type  'U' -> U@67:17 in=AF4@67:26
-67:53-67:55  template  'TA' -> TA@35:26 in=AF4@67:26
-67:32-67:36  template  'Pick' -> Pick@16:45 in=AF4@67:26
-68:45-68:46  type  'U' -> U@68:17 in=GF4@68:26
-68:41-68:44  nns  'AF4' -> AF4@67:26 in=GF4@68:26
-68:49-68:53  type  'type' -> (dependent) q=68:41 in=GF4@68:26 dep-lookup=type-member
-68:49-68:53  type  'type' -> Pick<true, Other, int>::type@16:58 spec=GF4@68:26
-68:49-68:53  type  'type' -> Pick<true, Other, int>::type@16:58 key=alias:GF4@68:26<char>
-69:13-69:16  template  'GF4' -> GF4@68:26 in=gf4@69:7
-75:14-75:16  base  'SN' -> SN@33:27 in=NF8@75:8
-76:13-76:14  type  'q' -> q@32:7 in=NF8::t@76:9
-77:28-77:29  expr  'v' -> OB::v@29:24 in=NF8::k@77:24
-79:53-79:54  type  'U' -> U@79:17 in=GH1@79:26
-79:62-79:65  nns  'NF8' -> NF8@75:8 in=GH1@79:26
-79:67-79:68  type  't' -> NF8::t@76:9 q=79:62 in=GH1@79:26
-79:41-79:45  nns  'Pick' -> Pick@16:45 in=GH1@79:26
-79:76-79:80  type  'type' -> (dependent) q=79:41 in=GH1@79:26 dep-lookup=type-member
-79:76-79:80  type  'type' -> Pick<true, Other, int>::type@16:58 spec=GH1@79:26
-79:76-79:80  type  'type' -> Pick<true, Other, int>::type@16:58 key=alias:GH1@79:26<char>
-80:13-80:16  template  'GH1' -> GH1@79:26 in=gh1@80:7
-81:30-81:33  nns  'NF8' -> NF8@75:8 in=fh2@81:40
-81:35-81:36  type  't' -> NF8::t@76:9 q=81:30 in=fh2@81:40
-81:38-81:39  type  'V' -> V@81:26 in=fh2@81:40
-81:44-81:45  type  'U' -> U@81:17 in=(anonymous)@81:45
-82:41-82:44  expr  'fh2' -> (dependent) in=GH2@82:26 def=1+adl
-82:41-82:44  expr  'fh2' def=fh2@81:40
-82:41-82:44  expr  'fh2' -> fh2<char, Other>@81:40 found=fh2@81:40 spec=GH2@82:26 adl-ns= routes=ord(::->fh2@81:40)
-82:41-82:44  expr  'fh2' -> fh2<char, Other>@81:40 found=fh2@81:40 key=alias:GH2@82:26<char> adl-ns= routes=ord(::->fh2@81:40)
-82:50-82:51  type  'U' -> U@82:17 in=GH2@82:26
-82:45-82:49  expr  'decl' -> (dependent) in=GH2@82:26 def=1+adl
-82:45-82:49  expr  'decl' def=decl@21:24
-82:45-82:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 spec=GH2@82:26 adl-ns= routes=ord(::->decl@21:24)
-82:45-82:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 key=alias:GH2@82:26<char> adl-ns= routes=ord(::->decl@21:24)
-83:13-83:16  template  'GH2' -> GH2@82:26 in=gh2@83:7
-84:40-84:43  nns  'NF8' -> NF8@75:8 in=vh3@84:34
-84:45-84:46  expr  'k' -> NF8::k@77:24 q=84:40 in=vh3@84:34
-85:44-85:45  type  'U' -> U@85:17 in=GH3@85:26
-85:40-85:43  expr  'vh3' -> vh3@84:34 in=GH3@85:26
-85:32-85:34  template  'IC' -> IC@14:32 in=GH3@85:26
-86:13-86:16  template  'GH3' -> GH3@85:26 in=gh3@86:7
-87:55-87:56  type  'U' -> U@87:29 in=NR::rd@87:38
-87:64-87:67  nns  'NF8' -> NF8@75:8 in=NR::rd@87:38
-87:69-87:70  type  't' -> NF8::t@76:9 q=87:64 in=NR::rd@87:38
-87:43-87:47  template  'Pick' -> Pick@16:45 in=NR::rd@87:38
-88:12-88:14  nns  'NR' -> NR@87:8 in=nr@88:7
-88:16-88:18  template  'rd' -> NR::rd@87:38 q=88:12 in=nr@88:7
-94:38-94:39  type  'U' -> U@94:17 in=vc1@94:34
-94:34-94:37  spec-target  'vc1' -> vc1@93:34 in=vc1@94:34
-94:45-94:47  nns  'SN' -> SN@33:27 in=vc1@94:34
-94:55-94:56  expr  'v' -> OB::v@29:24 q=94:45 in=vc1@94:34
-95:44-95:45  type  'U' -> U@95:17 in=GC1@95:26
-95:40-95:43  expr  'vc1' -> vc1@93:34 in=GC1@95:26
-95:32-95:34  template  'IC' -> IC@14:32 in=GC1@95:26
-96:13-96:16  template  'GC1' -> GC1@95:26 in=gc1@96:7
-97:35-97:37  nns  'SN' -> SN@33:27 in=CC2@97:28
-97:45-97:46  expr  'v' -> OB::v@29:24 q=97:35 in=CC2@97:28
-98:45-98:46  type  'U' -> U@98:17 in=GC2@98:26
-98:41-98:44  concept  'CC2' -> CC2@97:28 in=GC2@98:26
-98:32-98:34  template  'IC' -> IC@14:32 in=GC2@98:26
-99:13-99:16  template  'GC2' -> GC2@98:26 in=gc2@99:7
-105:14-105:16  base  'SN' -> SN@33:27 in=NF5@105:8
-107:25-107:29  type  'type' -> OB::type@30:9 in=NF5::In@107:22
-107:22-107:24  spec-target  'In' -> NF5::In@106:29 in=NF5::In@107:22
-109:40-109:43  nns  'NF5' -> NF5@105:8 in=GF5@109:26
-109:48-109:49  type  'U' -> U@109:17 in=GF5@109:26
-109:45-109:47  nns  'In' -> NF5::In@106:29 q=109:40 in=GF5@109:26
-109:52-109:55  expr  'val' -> (dependent) q=109:45 in=GF5@109:26 dep-lookup=type-member
-109:52-109:55  expr  'val' -> NF5::In<Other>::val@107:54 spec=GF5@109:26
-109:52-109:55  expr  'val' -> NF5::In<Other>::val@107:54 key=alias:GF5@109:26<Other>
-109:32-109:34  template  'IC' -> IC@14:32 in=GF5@109:26
-110:17-110:22  type  'Other' -> Other@19:8 in=gf5@110:7
-110:13-110:16  template  'GF5' -> GF5@109:26 in=gf5@110:7
-112:23-112:25  nns  'SN' -> SN@33:27 in=ES@112:20
-112:33-112:37  type  'type' -> OB::type@30:9 q=112:23 in=ES@112:20
-112:20-112:22  spec-target  'ES' -> ES@111:27 in=ES@112:20
-113:43-113:44  type  'U' -> U@113:17 in=GD1@113:26
-113:40-113:42  nns  'ES' -> ES@111:27 in=GD1@113:26
-113:47-113:50  expr  'val' -> (dependent) q=113:40 in=GD1@113:26 dep-lookup=type-member
-113:47-113:50  expr  'val' -> ES<Other>::val@112:62 spec=GD1@113:26
-113:47-113:50  expr  'val' -> ES<Other>::val@112:62 key=alias:GD1@113:26<Other>
-113:32-113:34  template  'IC' -> IC@14:32 in=GD1@113:26
-114:17-114:22  type  'Other' -> Other@19:8 in=gd1@114:7
-114:13-114:16  template  'GD1' -> GD1@113:26 in=gd1@114:7
-keys  key=alias:AF4@67:26<char> rows=0 unaccounted=1 cert=0
-keys  key=alias:AF4@67:26<char> place=subst:alias:GF4@68:26<char>
-keys  key=alias:AF4@67:26<char> root[0]=Pick<sizeof(char) == 1, TA<long>, int>
-keys  key=alias:AF4@67:26<char> unaccounted-misses=1
-keys  key=alias:GA2@48:26<char> rows=0 unaccounted=0 cert=1
-keys  key=alias:GA2@48:26<char> delegation=alias:GetMine@22:26<In2<char, Other>>
-keys  key=alias:GA2@48:26<char> place=written:template@49:13
-keys  key=alias:GA2@48:26<char> root[0]=GetMine<In2<char>>
-keys  key=alias:GA3@52:26<char> rows=2 unaccounted=1 cert=0
-keys  key=alias:GA3@52:26<char> place=written:template@53:13
-keys  key=alias:GA3@52:26<char> made=spec:52:41-52:44 expr 'fa3' -> fa3<char, Other>@50:31 found=fa3@51:48 spec=GA3@52:26 adl-ns= routes=ord(::->fa3@51:48)
-keys  key=alias:GA3@52:26<char> made=spec:52:45-52:49 expr 'decl' -> decl<char>@21:24 found=decl@21:24 spec=GA3@52:26 adl-ns= routes=ord(::->decl@21:24)
-keys  key=alias:GA3@52:26<char> root[0]=decltype(fa3(decl<char>()))
-keys  key=alias:GA3@52:26<char> unaccounted-misses=1
-keys  key=alias:GA@44:26<char> rows=0 unaccounted=1 cert=0
-keys  key=alias:GA@44:26<char> delegation=alias:GetMine@22:26<NA::In<char, Other>>
-keys  key=alias:GA@44:26<char> place=written:template@45:12
-keys  key=alias:GA@44:26<char> root[0]=GetMine<typename NA::template In<char>>
-keys  key=alias:GA@44:26<char> unaccounted-misses=1
-keys  key=alias:GB2@59:26<char> rows=0 unaccounted=1 cert=0
-keys  key=alias:GB2@59:26<char> delegation=alias:GetMine@22:26<NB2::In<char, Other>>
-keys  key=alias:GB2@59:26<char> place=written:template@60:13
-keys  key=alias:GB2@59:26<char> root[0]=GetMine<typename NB2::template In<char>>
-keys  key=alias:GB2@59:26<char> unaccounted-misses=1
-keys  key=alias:GB6@62:26<char> rows=0 unaccounted=1 cert=0
-keys  key=alias:GB6@62:26<char> place=written:template@63:13
-keys  key=alias:GB6@62:26<char> root[0]=IC<int, vb6>
-keys  key=alias:GB6@62:26<char> unaccounted-misses=1
-keys  key=alias:GC1@95:26<char> rows=0 unaccounted=1 cert=0
-keys  key=alias:GC1@95:26<char> delegation=partial:vc1@94:34<char *>
-keys  key=alias:GC1@95:26<char> place=written:template@96:13
-keys  key=alias:GC1@95:26<char> root[0]=IC<int, vc1>
-keys  key=alias:GC1@95:26<char> unaccounted-misses=1
-keys  key=alias:GC2@98:26<char> rows=0 unaccounted=1 cert=0
-keys  key=alias:GC2@98:26<char> delegation=sat:CC2@97:28<char>
-keys  key=alias:GC2@98:26<char> place=written:template@99:13
-keys  key=alias:GC2@98:26<char> root[0]=IC<bool, CC2<char>>
-keys  key=alias:GC2@98:26<char> unaccounted-misses=1
-keys  key=alias:GD1@113:26<Other> rows=1 unaccounted=0 cert=1
-keys  key=alias:GD1@113:26<Other> place=written:template@114:13
-keys  key=alias:GD1@113:26<Other> made=spec:113:47-113:50 expr 'val' -> ES<Other>::val@112:62 spec=GD1@113:26
-keys  key=alias:GD1@113:26<Other> root[0]=IC<int, ES<Other>::val>
-keys  key=alias:GF3@65:26<char> rows=2 unaccounted=1 cert=0
-keys  key=alias:GF3@65:26<char> place=written:template@66:13
-keys  key=alias:GF3@65:26<char> made=spec:65:41-65:44 expr 'ff3' -> ff3<char>@64:29 found=ff3@64:29 spec=GF3@65:26 adl-ns= routes=ord(::->ff3@64:29)
-keys  key=alias:GF3@65:26<char> made=spec:65:45-65:49 expr 'decl' -> decl<char>@21:24 found=decl@21:24 spec=GF3@65:26 adl-ns= routes=ord(::->decl@21:24)
-keys  key=alias:GF3@65:26<char> root[0]=decltype(ff3(decl<char>()))
-keys  key=alias:GF3@65:26<char> unaccounted-misses=1
-keys  key=alias:GF4@68:26<char> rows=1 unaccounted=1 cert=0
-keys  key=alias:GF4@68:26<char> delegation=alias:AF4@67:26<char>
-keys  key=alias:GF4@68:26<char> place=written:template@69:13
-keys  key=alias:GF4@68:26<char> made=spec:68:49-68:53 type 'type' -> Pick<true, Other, int>::type@16:58 spec=GF4@68:26
-keys  key=alias:GF4@68:26<char> root[0]=typename AF4<char>::type
-keys  key=alias:GF4@68:26<char> unaccounted-misses=1
-keys  key=alias:GF5@109:26<Other> rows=1 unaccounted=1 cert=0
-keys  key=alias:GF5@109:26<Other> place=written:template@110:13
-keys  key=alias:GF5@109:26<Other> made=spec:109:52-109:55 expr 'val' -> NF5::In<Other>::val@107:54 spec=GF5@109:26
-keys  key=alias:GF5@109:26<Other> root[0]=IC<int, NF5::In<Other>::val>
-keys  key=alias:GF5@109:26<Other> unaccounted-misses=1
-keys  key=alias:GH1@79:26<char> rows=1 unaccounted=1 cert=0
-keys  key=alias:GH1@79:26<char> place=written:template@80:13
-keys  key=alias:GH1@79:26<char> made=spec:79:76-79:80 type 'type' -> Pick<true, Other, int>::type@16:58 spec=GH1@79:26
-keys  key=alias:GH1@79:26<char> root[0]=typename Pick<sizeof(char) == 1, NF8::t, int>::type
-keys  key=alias:GH1@79:26<char> unaccounted-misses=1
-keys  key=alias:GH2@82:26<char> rows=2 unaccounted=1 cert=0
-keys  key=alias:GH2@82:26<char> place=written:template@83:13
-keys  key=alias:GH2@82:26<char> made=spec:82:41-82:44 expr 'fh2' -> fh2<char, Other>@81:40 found=fh2@81:40 spec=GH2@82:26 adl-ns= routes=ord(::->fh2@81:40)
-keys  key=alias:GH2@82:26<char> made=spec:82:45-82:49 expr 'decl' -> decl<char>@21:24 found=decl@21:24 spec=GH2@82:26 adl-ns= routes=ord(::->decl@21:24)
-keys  key=alias:GH2@82:26<char> root[0]=decltype(fh2(decl<char>()))
-keys  key=alias:GH2@82:26<char> unaccounted-misses=1
-keys  key=alias:GH3@85:26<char> rows=0 unaccounted=1 cert=0
-keys  key=alias:GH3@85:26<char> place=written:template@86:13
-keys  key=alias:GH3@85:26<char> root[0]=IC<int, vh3>
-keys  key=alias:GH3@85:26<char> unaccounted-misses=1
-keys  key=alias:GetMine@22:26<In2<char, Other>> rows=1 unaccounted=0 cert=1
-keys  key=alias:GetMine@22:26<In2<char, Other>> place=subst:alias:GA2@48:26<char>
-keys  key=alias:GetMine@22:26<In2<char, Other>> made=spec:22:48-22:52 type 'mine' -> In2<char>::mine@47:48 spec=GetMine@22:26
-keys  key=alias:GetMine@22:26<In2<char, Other>> root[0]=typename In2<char>::mine
-keys  key=alias:GetMine@22:26<NA::In<char, Other>> rows=1 unaccounted=0 cert=1
-keys  key=alias:GetMine@22:26<NA::In<char, Other>> place=subst:alias:GA@44:26<char>
-keys  key=alias:GetMine@22:26<NA::In<char, Other>> made=spec:22:48-22:52 type 'mine' -> NA::In<char>::mine@43:51 spec=GetMine@22:26
-keys  key=alias:GetMine@22:26<NA::In<char, Other>> root[0]=typename NA::In<char>::mine
-keys  key=alias:GetMine@22:26<NB2::In<char, Other>> rows=1 unaccounted=0 cert=1
-keys  key=alias:GetMine@22:26<NB2::In<char, Other>> place=subst:alias:GB2@59:26<char>
-keys  key=alias:GetMine@22:26<NB2::In<char, Other>> made=spec:22:48-22:52 type 'mine' -> NB2::In<char>::mine@58:71 spec=GetMine@22:26
-keys  key=alias:GetMine@22:26<NB2::In<char, Other>> root[0]=typename NB2::In<char>::mine
-keys  key=alias:NR::rd@87:38<char> rows=0 unaccounted=1 cert=0
-keys  key=alias:NR::rd@87:38<char> place=written:template@88:16
-keys  key=alias:NR::rd@87:38<char> root[0]=Pick<sizeof(char) == 1, NF8::t, int>
-keys  key=alias:NR::rd@87:38<char> unaccounted-misses=1
-keys  key=alias:TA@35:26<long> rows=1 unaccounted=1 cert=0
-keys  key=alias:TA@35:26<long> place=written:template@58:43
-keys  key=alias:TA@35:26<long> place=written:template@61:50
-keys  key=alias:TA@35:26<long> place=written:template@64:20
-keys  key=alias:TA@35:26<long> place=written:template@67:53
-keys  key=alias:TA@35:26<long> made=spec:35:48-35:52 type 'type' -> TrB<long>::type@20:39 spec=TA@35:26
-keys  key=alias:TA@35:26<long> root[0]=typename TrB<long>::type
-keys  key=alias:TA@35:26<long> unaccounted-misses=1
-keys  key=base-clause:SN@33:27<long> rows=2 unaccounted=1 cert=0
-keys  key=base-clause:SN@33:27<long> place=unplaced reason=class-definition
-keys  key=base-clause:SN@33:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
-keys  key=base-clause:SN@33:27<long> unaccounted-misses=1
-keys  key=partial:Pick@17:37<false, MB, OB> rows=0 unaccounted=0 cert=1
-keys  key=partial:Pick@17:37<false, MB, OB> place=subst:base-clause:SN@33:27<long>
-keys  key=partial:Pick@17:37<false, MB, OB> root[0]=false
-keys  key=partial:Pick@17:37<false, MB, OB> root[1]=MB
-keys  key=partial:Pick@17:37<false, MB, OB> root[2]=OB
-keys  key=partial:Pick@17:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
-keys  key=partial:Pick@17:37<false, Meta, Other> place=spec-entry:nns@20:55 in=TrB<long>@20:27
-keys  key=partial:Pick@17:37<false, Meta, Other> place=unplaced reason=unrecorded-selection
-keys  key=partial:Pick@17:37<false, Meta, Other> root[0]=false
-keys  key=partial:Pick@17:37<false, Meta, Other> root[1]=Meta
-keys  key=partial:Pick@17:37<false, Meta, Other> root[2]=Other
-keys  key=partial:vc1@94:34<char *> rows=0 unaccounted=1 cert=0
-keys  key=partial:vc1@94:34<char *> place=subst:alias:GC1@95:26<char>
-keys  key=partial:vc1@94:34<char *> root[0]=char *
-keys  key=partial:vc1@94:34<char *> unaccounted-misses=1
-keys  key=sat:CC2@97:28<char> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:CC2@97:28<char> place=subst:alias:GC2@98:26<char>
-keys  key=sat:CC2@97:28<char> root[0]=SN<long>::v == 1
-keys  key=sat:CC2@97:28<char> unaccounted-misses=1
-token-less  34:20  builtin-conversion -> (builtin) in=zz@34:15 how=builtin
-token-less  67:50  builtin-conversion -> (builtin) in=AF4@67:26 how=builtin
-token-less  79:59  builtin-conversion -> (builtin) in=GH1@79:26 how=builtin
-token-less  87:61  builtin-conversion -> (builtin) in=NR::rd@87:38 how=builtin
+15:20-15:21  type  'T' -> T@15:17 in=IC@15:32
+15:54-15:55  type  'T' -> T@15:17 in=IC::value@15:56
+15:64-15:65  expr  'V' -> V@15:22 in=IC::value@15:56
+16:51-16:52  type  'T' -> T@16:17 in=W::W<T>@16:31
+17:65-17:66  type  'A' -> A@17:25 in=Pick::type@17:58
+18:49-18:50  type  'A' -> A@18:17 in=Pick@18:37
+18:52-18:54  type  'B2' -> B2@18:26 in=Pick@18:37
+18:37-18:41  spec-target  'Pick' -> Pick@17:45 in=Pick@18:37
+18:71-18:73  type  'B2' -> B2@18:26 in=Pick::type@18:64
+21:71-21:72  type  'T' -> T@21:17 in=TrB::type@21:39
+21:69-21:70  template  'W' -> W@16:27 in=TrB::type@21:39
+21:78-21:82  type  'Meta' -> Meta@19:8 in=TrB::type@21:39
+21:84-21:89  type  'Other' -> Other@20:8 in=TrB::type@21:39
+21:55-21:59  nns  'Pick' -> Pick@17:45 in=TrB::type@21:39
+21:92-21:96  type  'type' -> (dependent) q=21:55 in=TrB::type@21:39 dep-lookup=type-member
+21:92-21:96  type  'type' -> Pick<false, Meta, Other>::type@18:64 spec=TrB<long>@21:27
+22:20-22:21  type  'T' -> T@22:17 in=decl@22:24
+23:45-23:46  nns  'X' -> X@23:17 in=GetMine@23:26
+23:48-23:52  type  'mine' -> (dependent) q=23:45 in=GetMine@23:26 dep-lookup=type-member
+23:48-23:52  type  'mine' -> CIn2<char>::mine@125:49 spec=GetMine@23:26
+23:48-23:52  type  'mine' -> In2<char>::mine@48:48 spec=GetMine@23:26
+23:48-23:52  type  'mine' -> NA::In<char>::mine@44:51 spec=GetMine@23:26
+23:48-23:52  type  'mine' -> NB2::In<char>::mine@59:71 spec=GetMine@23:26
+23:48-23:52  type  'mine' -> CIn2<char>::mine@125:49 key=alias:GetMine@23:26<CIn2<char, Meta>>
+23:48-23:52  type  'mine' -> In2<char>::mine@48:48 key=alias:GetMine@23:26<In2<char, Other>>
+23:48-23:52  type  'mine' -> NA::In<char>::mine@44:51 key=alias:GetMine@23:26<NA::In<char, Other>>
+23:48-23:52  type  'mine' -> NB2::In<char>::mine@59:71 key=alias:GetMine@23:26<NB2::In<char, Other>>
+26:13-26:17  type  'Meta' -> Meta@19:8 in=MB::q@26:9
+27:16-27:20  type  'Meta' -> Meta@19:8 in=MB::type@27:9
+31:16-31:21  type  'Other' -> Other@20:8 in=OB::type@31:9
+33:11-33:16  type  'Other' -> Other@20:8 in=q@33:7
+34:60-34:61  type  'T' -> T@34:17 in=SN@34:27
+34:56-34:59  nns  'TrB' -> TrB@21:27 in=SN@34:27
+34:64-34:68  type  'type' -> (dependent) q=34:56 in=SN@34:27 dep-lookup=type-member
+34:64-34:68  type  'type' -> TrB<long>::type@21:39 spec=SN<long>@34:27
+34:64-34:68  type  'type' -> TrB<long>::type@21:39 key=base-clause:SN@34:27<long>
+34:70-34:74  type  'Meta' -> Meta@19:8 in=SN@34:27
+34:77-34:79  type  'MB' -> MB@24:8 in=SN@34:27
+34:81-34:83  type  'OB' -> OB@29:8 in=SN@34:27
+34:32-34:36  nns  'Pick' -> Pick@17:45 in=SN@34:27
+34:86-34:90  base  'type' -> (dependent) q=34:32 in=SN@34:27 dep-lookup=type-member
+34:86-34:90  base  'type' -> Pick<false, MB, OB>::type@18:64 spec=SN<long>@34:27
+34:86-34:90  base  'type' -> Pick<false, MB, OB>::type@18:64 key=base-clause:SN@34:27<long>
+35:27-35:29  template  'SN' -> SN@34:27 in=zz@35:15
+36:44-36:45  type  'T' -> T@36:17 in=TA@36:26
+36:40-36:43  nns  'TrB' -> TrB@21:27 in=TA@36:26
+36:48-36:52  type  'type' -> (dependent) q=36:40 in=TA@36:26 dep-lookup=type-member
+36:48-36:52  type  'type' -> TrB<long>::type@21:39 spec=TA@36:26
+36:48-36:52  type  'type' -> TrB<long>::type@21:39 key=alias:TA@36:26<long>
+43:13-43:15  base  'SN' -> SN@34:27 in=NA@43:8
+43:53-43:57  type  'type' -> OB::type@31:9 in=NA::In@43:66
+44:36-44:38  nns  'NA' -> NA@43:8 in=NA::In@44:40
+44:40-44:42  redecl  'In' -> NA::In@43:66 q=44:36 in=NA::In@44:40
+44:58-44:59  type  'V' -> V@44:26 in=NA::In::mine@44:51
+45:48-45:50  nns  'NA' -> NA@43:8 in=GA@45:26
+45:64-45:65  type  'U' -> U@45:17 in=GA@45:26
+45:61-45:63  template  'In' -> NA::In@43:66 q=45:48 in=GA@45:26
+45:31-45:38  template  'GetMine' -> GetMine@23:26 in=GA@45:26
+46:12-46:14  template  'GA' -> GA@45:26 in=ga@46:7
+47:30-47:32  nns  'SN' -> SN@34:27 in=In2@47:53
+47:40-47:44  type  'type' -> OB::type@31:9 q=47:30 in=In2@47:53
+48:36-48:39  redecl  'In2' -> In2@47:53 in=In2@48:36
+48:55-48:56  type  'V' -> V@48:26 in=In2::mine@48:48
+49:44-49:45  type  'U' -> U@49:17 in=GA2@49:26
+49:40-49:43  template  'In2' -> In2@48:36 in=GA2@49:26
+49:32-49:39  template  'GetMine' -> GetMine@23:26 in=GA2@49:26
+50:13-50:16  template  'GA2' -> GA2@49:26 in=ga2@50:7
+51:29-51:30  type  'V' -> V@51:26 in=fa3@51:31
+51:35-51:36  type  'U' -> U@51:17 in=(anonymous)@51:36
+52:30-52:32  nns  'SN' -> SN@34:27 in=fa3@52:48
+52:40-52:44  type  'type' -> OB::type@31:9 q=52:30 in=fa3@52:48
+52:46-52:47  type  'V' -> V@52:26 in=fa3@52:48
+52:52-52:53  type  'U' -> U@52:17 in=(anonymous)@52:53
+52:48-52:51  redecl  'fa3' -> fa3@51:31 in=fa3@52:48
+53:41-53:44  expr  'fa3' -> (dependent) in=GA3@53:26 def=1+adl
+53:41-53:44  expr  'fa3' def=fa3@51:31 found=fa3@52:48
+53:41-53:44  expr  'fa3' -> fa3<char, Other>@51:31 found=fa3@52:48 spec=GA3@53:26 adl-ns= routes=ord(::->fa3@52:48)
+53:41-53:44  expr  'fa3' -> fa3<char, Other>@51:31 found=fa3@52:48 key=alias:GA3@53:26<char> adl-ns= routes=ord(::->fa3@52:48)
+53:50-53:51  type  'U' -> U@53:17 in=GA3@53:26
+53:45-53:49  expr  'decl' -> (dependent) in=GA3@53:26 def=1+adl
+53:45-53:49  expr  'decl' def=decl@22:24
+53:45-53:49  expr  'decl' -> decl<char>@22:24 found=decl@22:24 spec=GA3@53:26 adl-ns= routes=ord(::->decl@22:24)
+53:45-53:49  expr  'decl' -> decl<char>@22:24 found=decl@22:24 key=alias:GA3@53:26<char> adl-ns= routes=ord(::->decl@22:24)
+54:13-54:16  template  'GA3' -> GA3@53:26 in=ga3@54:7
+59:43-59:45  template  'TA' -> TA@36:26 in=NB2::In@59:60
+59:78-59:79  type  'V' -> V@59:39 in=NB2::In::mine@59:71
+60:49-60:52  nns  'NB2' -> NB2@59:8 in=GB2@60:26
+60:66-60:67  type  'U' -> U@60:17 in=GB2@60:26
+60:63-60:65  template  'In' -> NB2::In@59:60 q=60:49 in=GB2@60:26
+60:32-60:39  template  'GetMine' -> GetMine@23:26 in=GB2@60:26
+61:13-61:16  template  'GB2' -> GB2@60:26 in=gb2@61:7
+62:50-62:52  template  'TA' -> TA@36:26 in=vb6@62:34
+62:60-62:64  type  'Meta' -> Meta@19:8 in=vb6@62:34
+63:44-63:45  type  'U' -> U@63:17 in=GB6@63:26
+63:40-63:43  expr  'vb6' -> vb6@62:34 in=GB6@63:26
+63:32-63:34  template  'IC' -> IC@15:32 in=GB6@63:26
+64:13-64:16  template  'GB6' -> GB6@63:26 in=gb6@64:7
+65:20-65:22  template  'TA' -> TA@36:26 in=ff3@65:29
+65:33-65:34  type  'U' -> U@65:17 in=(anonymous)@65:34
+66:41-66:44  expr  'ff3' -> (dependent) in=GF3@66:26 def=1+adl
+66:41-66:44  expr  'ff3' def=ff3@65:29
+66:41-66:44  expr  'ff3' -> ff3<char>@65:29 found=ff3@65:29 spec=GF3@66:26 adl-ns= routes=ord(::->ff3@65:29)
+66:41-66:44  expr  'ff3' -> ff3<char>@65:29 found=ff3@65:29 key=alias:GF3@66:26<char> adl-ns= routes=ord(::->ff3@65:29)
+66:50-66:51  type  'U' -> U@66:17 in=GF3@66:26
+66:45-66:49  expr  'decl' -> (dependent) in=GF3@66:26 def=1+adl
+66:45-66:49  expr  'decl' def=decl@22:24
+66:45-66:49  expr  'decl' -> decl<char>@22:24 found=decl@22:24 spec=GF3@66:26 adl-ns= routes=ord(::->decl@22:24)
+66:45-66:49  expr  'decl' -> decl<char>@22:24 found=decl@22:24 key=alias:GF3@66:26<char> adl-ns= routes=ord(::->decl@22:24)
+67:13-67:16  template  'GF3' -> GF3@66:26 in=gf3@67:7
+68:44-68:45  type  'U' -> U@68:17 in=AF4@68:26
+68:53-68:55  template  'TA' -> TA@36:26 in=AF4@68:26
+68:32-68:36  template  'Pick' -> Pick@17:45 in=AF4@68:26
+69:45-69:46  type  'U' -> U@69:17 in=GF4@69:26
+69:41-69:44  nns  'AF4' -> AF4@68:26 in=GF4@69:26
+69:49-69:53  type  'type' -> (dependent) q=69:41 in=GF4@69:26 dep-lookup=type-member
+69:49-69:53  type  'type' -> Pick<true, Other, int>::type@17:58 spec=GF4@69:26
+69:49-69:53  type  'type' -> Pick<true, Other, int>::type@17:58 key=alias:GF4@69:26<char>
+70:13-70:16  template  'GF4' -> GF4@69:26 in=gf4@70:7
+76:14-76:16  base  'SN' -> SN@34:27 in=NF8@76:8
+77:13-77:14  type  'q' -> q@33:7 in=NF8::t@77:9
+78:28-78:29  expr  'v' -> OB::v@30:24 in=NF8::k@78:24
+80:53-80:54  type  'U' -> U@80:17 in=GH1@80:26
+80:62-80:65  nns  'NF8' -> NF8@76:8 in=GH1@80:26
+80:67-80:68  type  't' -> NF8::t@77:9 q=80:62 in=GH1@80:26
+80:41-80:45  nns  'Pick' -> Pick@17:45 in=GH1@80:26
+80:76-80:80  type  'type' -> (dependent) q=80:41 in=GH1@80:26 dep-lookup=type-member
+80:76-80:80  type  'type' -> Pick<true, Other, int>::type@17:58 spec=GH1@80:26
+80:76-80:80  type  'type' -> Pick<true, Other, int>::type@17:58 key=alias:GH1@80:26<char>
+81:13-81:16  template  'GH1' -> GH1@80:26 in=gh1@81:7
+82:30-82:33  nns  'NF8' -> NF8@76:8 in=fh2@82:40
+82:35-82:36  type  't' -> NF8::t@77:9 q=82:30 in=fh2@82:40
+82:38-82:39  type  'V' -> V@82:26 in=fh2@82:40
+82:44-82:45  type  'U' -> U@82:17 in=(anonymous)@82:45
+83:41-83:44  expr  'fh2' -> (dependent) in=GH2@83:26 def=1+adl
+83:41-83:44  expr  'fh2' def=fh2@82:40
+83:41-83:44  expr  'fh2' -> fh2<char, Other>@82:40 found=fh2@82:40 spec=GH2@83:26 adl-ns= routes=ord(::->fh2@82:40)
+83:41-83:44  expr  'fh2' -> fh2<char, Other>@82:40 found=fh2@82:40 key=alias:GH2@83:26<char> adl-ns= routes=ord(::->fh2@82:40)
+83:50-83:51  type  'U' -> U@83:17 in=GH2@83:26
+83:45-83:49  expr  'decl' -> (dependent) in=GH2@83:26 def=1+adl
+83:45-83:49  expr  'decl' def=decl@22:24
+83:45-83:49  expr  'decl' -> decl<char>@22:24 found=decl@22:24 spec=GH2@83:26 adl-ns= routes=ord(::->decl@22:24)
+83:45-83:49  expr  'decl' -> decl<char>@22:24 found=decl@22:24 key=alias:GH2@83:26<char> adl-ns= routes=ord(::->decl@22:24)
+84:13-84:16  template  'GH2' -> GH2@83:26 in=gh2@84:7
+85:40-85:43  nns  'NF8' -> NF8@76:8 in=vh3@85:34
+85:45-85:46  expr  'k' -> NF8::k@78:24 q=85:40 in=vh3@85:34
+86:44-86:45  type  'U' -> U@86:17 in=GH3@86:26
+86:40-86:43  expr  'vh3' -> vh3@85:34 in=GH3@86:26
+86:32-86:34  template  'IC' -> IC@15:32 in=GH3@86:26
+87:13-87:16  template  'GH3' -> GH3@86:26 in=gh3@87:7
+88:55-88:56  type  'U' -> U@88:29 in=NR::rd@88:38
+88:64-88:67  nns  'NF8' -> NF8@76:8 in=NR::rd@88:38
+88:69-88:70  type  't' -> NF8::t@77:9 q=88:64 in=NR::rd@88:38
+88:43-88:47  template  'Pick' -> Pick@17:45 in=NR::rd@88:38
+89:12-89:14  nns  'NR' -> NR@88:8 in=nr@89:7
+89:16-89:18  template  'rd' -> NR::rd@88:38 q=89:12 in=nr@89:7
+95:38-95:39  type  'U' -> U@95:17 in=vc1@95:34
+95:34-95:37  spec-target  'vc1' -> vc1@94:34 in=vc1@95:34
+95:45-95:47  nns  'SN' -> SN@34:27 in=vc1@95:34
+95:55-95:56  expr  'v' -> OB::v@30:24 q=95:45 in=vc1@95:34
+96:44-96:45  type  'U' -> U@96:17 in=GC1@96:26
+96:40-96:43  expr  'vc1' -> vc1@94:34 in=GC1@96:26
+96:32-96:34  template  'IC' -> IC@15:32 in=GC1@96:26
+97:13-97:16  template  'GC1' -> GC1@96:26 in=gc1@97:7
+98:35-98:37  nns  'SN' -> SN@34:27 in=CC2@98:28
+98:45-98:46  expr  'v' -> OB::v@30:24 q=98:35 in=CC2@98:28
+99:45-99:46  type  'U' -> U@99:17 in=GC2@99:26
+99:41-99:44  concept  'CC2' -> CC2@98:28 in=GC2@99:26
+99:32-99:34  template  'IC' -> IC@15:32 in=GC2@99:26
+100:13-100:16  template  'GC2' -> GC2@99:26 in=gc2@100:7
+106:14-106:16  base  'SN' -> SN@34:27 in=NF5@106:8
+108:25-108:29  type  'type' -> OB::type@31:9 in=NF5::In@108:22
+108:22-108:24  spec-target  'In' -> NF5::In@107:29 in=NF5::In@108:22
+110:40-110:43  nns  'NF5' -> NF5@106:8 in=GF5@110:26
+110:48-110:49  type  'U' -> U@110:17 in=GF5@110:26
+110:45-110:47  nns  'In' -> NF5::In@107:29 q=110:40 in=GF5@110:26
+110:52-110:55  expr  'val' -> (dependent) q=110:45 in=GF5@110:26 dep-lookup=type-member
+110:52-110:55  expr  'val' -> NF5::In<Other>::val@108:54 spec=GF5@110:26
+110:52-110:55  expr  'val' -> NF5::In<Other>::val@108:54 key=alias:GF5@110:26<Other>
+110:32-110:34  template  'IC' -> IC@15:32 in=GF5@110:26
+111:17-111:22  type  'Other' -> Other@20:8 in=gf5@111:7
+111:13-111:16  template  'GF5' -> GF5@110:26 in=gf5@111:7
+113:23-113:25  nns  'SN' -> SN@34:27 in=ES@113:20
+113:33-113:37  type  'type' -> OB::type@31:9 q=113:23 in=ES@113:20
+113:20-113:22  spec-target  'ES' -> ES@112:27 in=ES@113:20
+114:43-114:44  type  'U' -> U@114:17 in=GD1@114:26
+114:40-114:42  nns  'ES' -> ES@112:27 in=GD1@114:26
+114:47-114:50  expr  'val' -> (dependent) q=114:40 in=GD1@114:26 dep-lookup=type-member
+114:47-114:50  expr  'val' -> ES<Other>::val@113:62 spec=GD1@114:26
+114:47-114:50  expr  'val' -> ES<Other>::val@113:62 key=alias:GD1@114:26<Other>
+114:32-114:34  template  'IC' -> IC@15:32 in=GD1@114:26
+115:17-115:22  type  'Other' -> Other@20:8 in=gd1@115:7
+115:13-115:16  template  'GD1' -> GD1@114:26 in=gd1@115:7
+124:30-124:34  type  'Meta' -> Meta@19:8 in=CIn2@124:43
+125:36-125:40  redecl  'CIn2' -> CIn2@124:43 in=CIn2@125:36
+125:56-125:57  type  'V' -> V@125:26 in=CIn2::mine@125:49
+126:46-126:47  type  'U' -> U@126:17 in=CGA2@126:26
+126:41-126:45  template  'CIn2' -> CIn2@125:36 in=CGA2@126:26
+126:33-126:40  template  'GetMine' -> GetMine@23:26 in=CGA2@126:26
+127:14-127:18  template  'CGA2' -> CGA2@126:26 in=cga2@127:7
+129:24-129:28  type  'Meta' -> Meta@19:8 in=CES@129:20
+129:20-129:23  spec-target  'CES' -> CES@128:27 in=CES@129:20
+130:45-130:46  type  'U' -> U@130:17 in=CGD1@130:26
+130:41-130:44  nns  'CES' -> CES@128:27 in=CGD1@130:26
+130:49-130:52  expr  'val' -> (dependent) q=130:41 in=CGD1@130:26 dep-lookup=type-member
+130:49-130:52  expr  'val' -> CES<Other>::val@128:54 spec=CGD1@130:26
+130:49-130:52  expr  'val' -> CES<Other>::val@128:54 key=alias:CGD1@130:26<Other>
+130:33-130:35  template  'IC' -> IC@15:32 in=CGD1@130:26
+131:19-131:24  type  'Other' -> Other@20:8 in=cgd1@131:7
+131:14-131:18  template  'CGD1' -> CGD1@130:26 in=cgd1@131:7
+133:43-133:44  type  'U' -> U@133:17 in=GO1@133:26
+133:40-133:42  nns  'OE' -> OE@132:27 in=GO1@133:26
+133:47-133:50  expr  'val' -> (dependent) q=133:40 in=GO1@133:26 dep-lookup=type-member
+133:47-133:50  expr  'val' -> OE<char>::val@132:53 spec=GO1@133:26
+133:47-133:50  expr  'val' -> OE<char>::val@132:53 key=alias:GO1@133:26<char>
+133:32-133:34  template  'IC' -> IC@15:32 in=GO1@133:26
+134:13-134:16  template  'GO1' -> GO1@133:26 in=go1@134:7
+135:23-135:25  nns  'SN' -> SN@34:27 in=OE@135:20
+135:33-135:37  type  'type' -> OB::type@31:9 q=135:23 in=OE@135:20
+135:20-135:22  spec-target  'OE' -> OE@132:27 in=OE@135:20
+136:43-136:44  type  'U' -> U@136:17 in=GO2@136:26
+136:40-136:42  nns  'OE' -> OE@132:27 in=GO2@136:26
+136:47-136:50  expr  'val' -> (dependent) q=136:40 in=GO2@136:26 dep-lookup=type-member
+136:47-136:50  expr  'val' -> OE<char>::val@132:53 spec=GO2@136:26
+136:47-136:50  expr  'val' -> OE<char>::val@132:53 key=alias:GO2@136:26<char>
+136:32-136:34  template  'IC' -> IC@15:32 in=GO2@136:26
+137:13-137:16  template  'GO2' -> GO2@136:26 in=go2@137:7
+keys  key=alias:AF4@68:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:AF4@68:26<char> place=subst:alias:GF4@69:26<char>
+keys  key=alias:AF4@68:26<char> root[0]=Pick<sizeof(char) == 1, TA<long>, int>
+keys  key=alias:AF4@68:26<char> unaccounted-misses=1
+keys  key=alias:CGA2@126:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:CGA2@126:26<char> delegation=alias:GetMine@23:26<CIn2<char, Meta>>
+keys  key=alias:CGA2@126:26<char> place=written:template@127:14
+keys  key=alias:CGA2@126:26<char> root[0]=GetMine<CIn2<char>>
+keys  key=alias:CGD1@130:26<Other> rows=1 unaccounted=0 cert=1
+keys  key=alias:CGD1@130:26<Other> place=written:template@131:14
+keys  key=alias:CGD1@130:26<Other> made=spec:130:49-130:52 expr 'val' -> CES<Other>::val@128:54 spec=CGD1@130:26
+keys  key=alias:CGD1@130:26<Other> root[0]=IC<int, CES<Other>::val>
+keys  key=alias:GA2@49:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:GA2@49:26<char> delegation=alias:GetMine@23:26<In2<char, Other>>
+keys  key=alias:GA2@49:26<char> place=written:template@50:13
+keys  key=alias:GA2@49:26<char> root[0]=GetMine<In2<char>>
+keys  key=alias:GA2@49:26<char> unaccounted-misses=1
+keys  key=alias:GA3@53:26<char> rows=2 unaccounted=1 cert=0
+keys  key=alias:GA3@53:26<char> place=written:template@54:13
+keys  key=alias:GA3@53:26<char> made=spec:53:41-53:44 expr 'fa3' -> fa3<char, Other>@51:31 found=fa3@52:48 spec=GA3@53:26 adl-ns= routes=ord(::->fa3@52:48)
+keys  key=alias:GA3@53:26<char> made=spec:53:45-53:49 expr 'decl' -> decl<char>@22:24 found=decl@22:24 spec=GA3@53:26 adl-ns= routes=ord(::->decl@22:24)
+keys  key=alias:GA3@53:26<char> root[0]=decltype(fa3(decl<char>()))
+keys  key=alias:GA3@53:26<char> unaccounted-misses=1
+keys  key=alias:GA@45:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:GA@45:26<char> delegation=alias:GetMine@23:26<NA::In<char, Other>>
+keys  key=alias:GA@45:26<char> place=written:template@46:12
+keys  key=alias:GA@45:26<char> root[0]=GetMine<typename NA::template In<char>>
+keys  key=alias:GA@45:26<char> unaccounted-misses=1
+keys  key=alias:GB2@60:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:GB2@60:26<char> delegation=alias:GetMine@23:26<NB2::In<char, Other>>
+keys  key=alias:GB2@60:26<char> place=written:template@61:13
+keys  key=alias:GB2@60:26<char> root[0]=GetMine<typename NB2::template In<char>>
+keys  key=alias:GB2@60:26<char> unaccounted-misses=1
+keys  key=alias:GB6@63:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:GB6@63:26<char> place=written:template@64:13
+keys  key=alias:GB6@63:26<char> root[0]=IC<int, vb6>
+keys  key=alias:GB6@63:26<char> unaccounted-misses=1
+keys  key=alias:GC1@96:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:GC1@96:26<char> delegation=partial:vc1@95:34<char *>
+keys  key=alias:GC1@96:26<char> place=written:template@97:13
+keys  key=alias:GC1@96:26<char> root[0]=IC<int, vc1>
+keys  key=alias:GC1@96:26<char> unaccounted-misses=1
+keys  key=alias:GC2@99:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:GC2@99:26<char> delegation=sat:CC2@98:28<char>
+keys  key=alias:GC2@99:26<char> place=written:template@100:13
+keys  key=alias:GC2@99:26<char> root[0]=IC<bool, CC2<char>>
+keys  key=alias:GC2@99:26<char> unaccounted-misses=1
+keys  key=alias:GD1@114:26<Other> rows=1 unaccounted=1 cert=0
+keys  key=alias:GD1@114:26<Other> place=written:template@115:13
+keys  key=alias:GD1@114:26<Other> made=spec:114:47-114:50 expr 'val' -> ES<Other>::val@113:62 spec=GD1@114:26
+keys  key=alias:GD1@114:26<Other> root[0]=IC<int, ES<Other>::val>
+keys  key=alias:GD1@114:26<Other> unaccounted-misses=1
+keys  key=alias:GF3@66:26<char> rows=2 unaccounted=1 cert=0
+keys  key=alias:GF3@66:26<char> place=written:template@67:13
+keys  key=alias:GF3@66:26<char> made=spec:66:41-66:44 expr 'ff3' -> ff3<char>@65:29 found=ff3@65:29 spec=GF3@66:26 adl-ns= routes=ord(::->ff3@65:29)
+keys  key=alias:GF3@66:26<char> made=spec:66:45-66:49 expr 'decl' -> decl<char>@22:24 found=decl@22:24 spec=GF3@66:26 adl-ns= routes=ord(::->decl@22:24)
+keys  key=alias:GF3@66:26<char> root[0]=decltype(ff3(decl<char>()))
+keys  key=alias:GF3@66:26<char> unaccounted-misses=1
+keys  key=alias:GF4@69:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:GF4@69:26<char> delegation=alias:AF4@68:26<char>
+keys  key=alias:GF4@69:26<char> place=written:template@70:13
+keys  key=alias:GF4@69:26<char> made=spec:69:49-69:53 type 'type' -> Pick<true, Other, int>::type@17:58 spec=GF4@69:26
+keys  key=alias:GF4@69:26<char> root[0]=typename AF4<char>::type
+keys  key=alias:GF4@69:26<char> unaccounted-misses=1
+keys  key=alias:GF5@110:26<Other> rows=1 unaccounted=1 cert=0
+keys  key=alias:GF5@110:26<Other> place=written:template@111:13
+keys  key=alias:GF5@110:26<Other> made=spec:110:52-110:55 expr 'val' -> NF5::In<Other>::val@108:54 spec=GF5@110:26
+keys  key=alias:GF5@110:26<Other> root[0]=IC<int, NF5::In<Other>::val>
+keys  key=alias:GF5@110:26<Other> unaccounted-misses=1
+keys  key=alias:GH1@80:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:GH1@80:26<char> place=written:template@81:13
+keys  key=alias:GH1@80:26<char> made=spec:80:76-80:80 type 'type' -> Pick<true, Other, int>::type@17:58 spec=GH1@80:26
+keys  key=alias:GH1@80:26<char> root[0]=typename Pick<sizeof(char) == 1, NF8::t, int>::type
+keys  key=alias:GH1@80:26<char> unaccounted-misses=1
+keys  key=alias:GH2@83:26<char> rows=2 unaccounted=1 cert=0
+keys  key=alias:GH2@83:26<char> place=written:template@84:13
+keys  key=alias:GH2@83:26<char> made=spec:83:41-83:44 expr 'fh2' -> fh2<char, Other>@82:40 found=fh2@82:40 spec=GH2@83:26 adl-ns= routes=ord(::->fh2@82:40)
+keys  key=alias:GH2@83:26<char> made=spec:83:45-83:49 expr 'decl' -> decl<char>@22:24 found=decl@22:24 spec=GH2@83:26 adl-ns= routes=ord(::->decl@22:24)
+keys  key=alias:GH2@83:26<char> root[0]=decltype(fh2(decl<char>()))
+keys  key=alias:GH2@83:26<char> unaccounted-misses=1
+keys  key=alias:GH3@86:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:GH3@86:26<char> place=written:template@87:13
+keys  key=alias:GH3@86:26<char> root[0]=IC<int, vh3>
+keys  key=alias:GH3@86:26<char> unaccounted-misses=1
+keys  key=alias:GO1@133:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:GO1@133:26<char> place=written:template@134:13
+keys  key=alias:GO1@133:26<char> made=spec:133:47-133:50 expr 'val' -> OE<char>::val@132:53 spec=GO1@133:26
+keys  key=alias:GO1@133:26<char> root[0]=IC<int, OE<char>::val>
+keys  key=alias:GO2@136:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:GO2@136:26<char> place=written:template@137:13
+keys  key=alias:GO2@136:26<char> made=spec:136:47-136:50 expr 'val' -> OE<char>::val@132:53 spec=GO2@136:26
+keys  key=alias:GO2@136:26<char> root[0]=IC<int, OE<char>::val>
+keys  key=alias:GO2@136:26<char> unaccounted-misses=1
+keys  key=alias:GetMine@23:26<CIn2<char, Meta>> rows=1 unaccounted=0 cert=1
+keys  key=alias:GetMine@23:26<CIn2<char, Meta>> place=subst:alias:CGA2@126:26<char>
+keys  key=alias:GetMine@23:26<CIn2<char, Meta>> made=spec:23:48-23:52 type 'mine' -> CIn2<char>::mine@125:49 spec=GetMine@23:26
+keys  key=alias:GetMine@23:26<CIn2<char, Meta>> root[0]=typename CIn2<char>::mine
+keys  key=alias:GetMine@23:26<In2<char, Other>> rows=1 unaccounted=0 cert=1
+keys  key=alias:GetMine@23:26<In2<char, Other>> place=subst:alias:GA2@49:26<char>
+keys  key=alias:GetMine@23:26<In2<char, Other>> made=spec:23:48-23:52 type 'mine' -> In2<char>::mine@48:48 spec=GetMine@23:26
+keys  key=alias:GetMine@23:26<In2<char, Other>> root[0]=typename In2<char>::mine
+keys  key=alias:GetMine@23:26<NA::In<char, Other>> rows=1 unaccounted=0 cert=1
+keys  key=alias:GetMine@23:26<NA::In<char, Other>> place=subst:alias:GA@45:26<char>
+keys  key=alias:GetMine@23:26<NA::In<char, Other>> made=spec:23:48-23:52 type 'mine' -> NA::In<char>::mine@44:51 spec=GetMine@23:26
+keys  key=alias:GetMine@23:26<NA::In<char, Other>> root[0]=typename NA::In<char>::mine
+keys  key=alias:GetMine@23:26<NB2::In<char, Other>> rows=1 unaccounted=0 cert=1
+keys  key=alias:GetMine@23:26<NB2::In<char, Other>> place=subst:alias:GB2@60:26<char>
+keys  key=alias:GetMine@23:26<NB2::In<char, Other>> made=spec:23:48-23:52 type 'mine' -> NB2::In<char>::mine@59:71 spec=GetMine@23:26
+keys  key=alias:GetMine@23:26<NB2::In<char, Other>> root[0]=typename NB2::In<char>::mine
+keys  key=alias:NR::rd@88:38<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:NR::rd@88:38<char> place=written:template@89:16
+keys  key=alias:NR::rd@88:38<char> root[0]=Pick<sizeof(char) == 1, NF8::t, int>
+keys  key=alias:NR::rd@88:38<char> unaccounted-misses=1
+keys  key=alias:TA@36:26<long> rows=1 unaccounted=1 cert=0
+keys  key=alias:TA@36:26<long> place=written:template@59:43
+keys  key=alias:TA@36:26<long> place=written:template@62:50
+keys  key=alias:TA@36:26<long> place=written:template@65:20
+keys  key=alias:TA@36:26<long> place=written:template@68:53
+keys  key=alias:TA@36:26<long> made=spec:36:48-36:52 type 'type' -> TrB<long>::type@21:39 spec=TA@36:26
+keys  key=alias:TA@36:26<long> root[0]=typename TrB<long>::type
+keys  key=alias:TA@36:26<long> unaccounted-misses=1
+keys  key=base-clause:SN@34:27<long> rows=2 unaccounted=1 cert=0
+keys  key=base-clause:SN@34:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:SN@34:27<long> root[0]=Pick<__is_same(typename TrB<long>::type, Meta), MB, OB>::type
+keys  key=base-clause:SN@34:27<long> unaccounted-misses=1
+keys  key=partial:Pick@18:37<false, MB, OB> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@18:37<false, MB, OB> place=subst:base-clause:SN@34:27<long>
+keys  key=partial:Pick@18:37<false, MB, OB> root[0]=false
+keys  key=partial:Pick@18:37<false, MB, OB> root[1]=MB
+keys  key=partial:Pick@18:37<false, MB, OB> root[2]=OB
+keys  key=partial:Pick@18:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@18:37<false, Meta, Other> place=spec-entry:nns@21:55 in=TrB<long>@21:27
+keys  key=partial:Pick@18:37<false, Meta, Other> place=unplaced reason=unrecorded-selection
+keys  key=partial:Pick@18:37<false, Meta, Other> root[0]=false
+keys  key=partial:Pick@18:37<false, Meta, Other> root[1]=Meta
+keys  key=partial:Pick@18:37<false, Meta, Other> root[2]=Other
+keys  key=partial:vc1@95:34<char *> rows=0 unaccounted=1 cert=0
+keys  key=partial:vc1@95:34<char *> place=subst:alias:GC1@96:26<char>
+keys  key=partial:vc1@95:34<char *> root[0]=char *
+keys  key=partial:vc1@95:34<char *> unaccounted-misses=1
+keys  key=sat:CC2@98:28<char> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:CC2@98:28<char> place=subst:alias:GC2@99:26<char>
+keys  key=sat:CC2@98:28<char> root[0]=SN<long>::v == 1
+keys  key=sat:CC2@98:28<char> unaccounted-misses=1
+token-less  35:20  builtin-conversion -> (builtin) in=zz@35:15 how=builtin
+token-less  68:50  builtin-conversion -> (builtin) in=AF4@68:26 how=builtin
+token-less  80:59  builtin-conversion -> (builtin) in=GH1@80:26 how=builtin
+token-less  88:61  builtin-conversion -> (builtin) in=NR::rd@88:38 how=builtin

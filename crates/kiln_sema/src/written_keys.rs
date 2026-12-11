@@ -435,6 +435,10 @@ struct NsDecl {
     /// extent had not: read by the declarator unless the lambda-expression
     /// is its whole initializer ([`Sema::ns_decl_release_lambda_body`]).
     lambda_bodies: Vec<ExprId>,
+    /// Whether a class body began in the declaration: its class head was
+    /// accounted where the class's extent began
+    /// ([`Sema::note_class_head_extent`], WP-5106).
+    class_body: bool,
 }
 
 /// A memoized computation's account in progress
@@ -6979,6 +6983,7 @@ impl Sema<'_, '_> {
         if self.key_scopes.extents.iter().any(|e| e.entity == first) {
             return None;
         }
+        self.note_class_head_extent(r);
         let me = self.begin_member_extent(r, true);
         // A class template's head (its default template arguments) and a
         // partial specialization's template-argument list were read before
@@ -17775,6 +17780,7 @@ impl Sema<'_, '_> {
             declarators: Vec::new(),
             suspended: None,
             lambda_bodies: Vec::new(),
+            class_body: false,
         });
     }
 
@@ -17850,6 +17856,9 @@ impl Sema<'_, '_> {
             if missed && self.is_ns_decl_target(v) {
                 let _ = self.insert_extent_miss(self.ast.first(v));
             }
+            if missed && let Some(t) = self.head_bit_target(v) {
+                let _ = self.insert_extent_miss(t);
+            }
             self.key_scopes.ns_decls[i].declarators.push(v);
         }
         self.key_scopes.ns_decls[i].declarator_missed |= missed;
@@ -17888,6 +17897,12 @@ impl Sema<'_, '_> {
             for d in targets {
                 if self.is_ns_decl_target(d) {
                     let _ = self.insert_extent_miss(self.ast.first(d));
+                }
+                if missed
+                    && !n.class_body
+                    && let Some(t) = self.head_bit_target(d)
+                {
+                    let _ = self.insert_extent_miss(t);
                 }
             }
         }
@@ -18048,6 +18063,78 @@ impl Sema<'_, '_> {
                     | DeclKind::Concept
             ))
             && self.ast.spec_info(d).is_none_or(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+    }
+
+    /// The head bit a namespace-scope declaration of `d` sets when its
+    /// extent missed (spec/ast.md §18.14.11, WP-5106): a class template's
+    /// own (its default template arguments, read where a specialization
+    /// name is formed, [`Self::note_class_template_head_bit`]), and for a
+    /// partial specialization or an explicit specialization of a class or
+    /// variable template, its primary template's (its argument list
+    /// decides which specialization a name selects; a variable template's
+    /// bit is read where a specialization of it is instantiated). Found by
+    /// template link: a class specialization is a `CXXRecord`.
+    fn head_bit_target(&self, d: DeclId) -> Option<DeclId> {
+        let n = self.ast.decls.get(d);
+        if n.has(DeclFlags::IMPLICIT) {
+            return None;
+        }
+        if n.kind() == DeclKind::ClassTemplate {
+            return Some(self.ast.first(d));
+        }
+        if let Some((_, i)) = self.ast.partial_spec_info(d) {
+            return Some(self.ast.first(i.template));
+        }
+        let (_, i) = self.ast.spec_info(d)?;
+        (i.kind == SpecKind::ExplicitSpecialization
+            && matches!(self.kind_of(i.template), DeclKind::ClassTemplate | DeclKind::VarTemplate))
+        .then(|| self.ast.first(i.template))
+    }
+
+    /// Class `r`'s extent is about to begin inside a namespace-scope
+    /// declaration (spec/ast.md §18.14.11, WP-5106): what the declaration
+    /// read before (a class template's head, a specialization's
+    /// template-argument list) is the head's; a miss by then sets the head
+    /// bit of `r`'s template, or of its primary template. The class body's
+    /// own reads are its extent's.
+    fn note_class_head_extent(&mut self, r: DeclId) {
+        let Some(i) = self.ns_decl_innermost() else { return };
+        if !self.inst.stack.is_empty() || self.ast.closure_owner(r).is_some() {
+            return;
+        }
+        self.key_scopes.ns_decls[i].class_body = true;
+        self.drain_base_choice_reads();
+        if !self.key_scopes.extents.last().is_some_and(|e| e.missed) {
+            return;
+        }
+        let head = self.ast.described_template(r).unwrap_or(r);
+        if let Some(t) = self.head_bit_target(head) {
+            let _ = self.insert_extent_miss(t);
+        }
+    }
+
+    /// Forming a specialization name of class template `tmpl` (spec/ast.md
+    /// §18.14.11, WP-5106): its arguments are checked against its head,
+    /// defaults are taken from it, and the name selects among its
+    /// specializations, so a head bit set by a missed declaration
+    /// ([`Self::head_bit_target`]) of it, or of the member template it was
+    /// instantiated from, charges the reader.
+    pub(crate) fn note_class_template_head_bit(&mut self, tmpl: DeclId) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let mut t = Some(self.ast.first(tmpl));
+        for _ in 0..16 {
+            let Some(d) = t else { return };
+            if self.kind_of(d) != DeclKind::ClassTemplate {
+                return;
+            }
+            if self.templ.extent_miss.contains(&d) {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                return;
+            }
+            t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
+        }
     }
 
     /// Whether the extent bit of `d` (a first declaration) is set, or `d`

@@ -8,11 +8,13 @@
 // pattern at a point that is not itself a namespace-scope declaration
 // head, and the body of a call operator specialized after the declaration
 // containing its lambda-expression has ended. Those, and the other open
-// paths below, are `g` rows. The ones still open (`gA10`..`gA13`, `gB4`,
-// `gB4b`, `gB9`, `gB10`, `gB12`, `gB13`, `gB16h`) are `unaccounted=0` on
-// the reader while the value flips with `W`'s `noexcept`; the other `g`
-// rows were open here and now charge through a class template's member
-// extents (WP-5068) or the body closure (WP-4641), and keep their names.
+// paths below, are `g` rows. The ones still open (`gB9`, `gB12`, `gB13`,
+// `gB16h`) are `unaccounted=0` on the reader while the value flips
+// with `W`'s `noexcept`; the other `g` rows were open here and now charge
+// through a class template's member extents (WP-5068), the body closure
+// (WP-4641), a variable's initialization bit (WP-5058), an enum-base's
+// extent (WP-5078) or a template's head bit (WP-5106), and keep their
+// names.
 // `o` rows are conservative charges (no flip); `c` rows are clean and
 // complete.
 //@ std: c++20
@@ -72,11 +74,12 @@ using cA1 = Ret<UC1>;
 
 // Open paths outside the rule's two clauses (follow-ups): an enumeration
 // passed as a template argument (`E9`'s enum-base reads the unproved
-// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`), an explicit or partial specialization
-// declared by a missed argument (the variable template's and the class
-// template's forms charge once the missed argument selects them, under
-// `long`). A variable named before its definition charges through the
-// bit its initialization's read scope sets (WP-5058).
+// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`). An explicit or
+// partial specialization declared by a missed argument sets its primary
+// template's head bit (WP-5106), so `XA12`, `XA12V` and `XA13` charge
+// whichever specialization the argument selects. A variable named before
+// its definition charges through the bit its initialization's read scope
+// sets (WP-5058).
 enum E9 : Pick<noexcept(W<long>()), char, int>::type {};
 template <class U> using XA10 = IC<unsigned long, sizeof(U)>;
 using gA10 = XA10<E9>;

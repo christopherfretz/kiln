@@ -4,10 +4,11 @@
 // missed base choice (`SN<long>`'s base follows `W`'s `noexcept`), so its
 // value flips with `W` (Other over `sizeof(int)`, Meta over `sizeof(long)`).
 // The namespace-scope declaration extent (WP-5062) opens before the template
-// head, so most of these readers charge (`cert=0`); `GA2` and `GD1`
-// are still certified in both worlds: known gap, WP-5106 (the template head
-// as a holder). The tests pin both so that a change flips them deliberately.
-// `NR::rd<char>` is the twin that charged before either.
+// head, so these readers charge (`cert=0`). `GA2` and `GD1` charge through
+// the head bit (WP-5106): a missed declaration of a class template sets it,
+// a missed explicit or partial specialization sets its primary template's,
+// and forming a specialization name reads it. `NR::rd<char>` is the twin
+// that charged before either. Section F19 holds the clean and order twins.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-head-gaps.refs
@@ -37,8 +38,8 @@ template <class T> using TA = typename TrB<T>::type;
 // F14. A default template argument written on another declaration than the
 // defining one: an out-of-line member class template (GA), a forward
 // declaration (GA2), a function template redeclaration (GA3). GA and GA3
-// charge (WP-5062); GA2, a class template's forward declaration, is a known
-// gap, WP-5106.
+// charge (WP-5062); GA2, a class template's forward declaration, through its
+// head bit (WP-5106).
 struct NA : SN<long> { template <class U, class V = type> struct In; };
 template <class U, class V> struct NA::In { using mine = V; };
 template <class U> using GA = GetMine<typename NA::template In<U>>;
@@ -101,7 +102,7 @@ using gc2 = GC2<char>;
 // F18. An explicit specialization's template-argument list, in a class (GF5)
 // and at namespace scope (GD1): it decides which specialization a reader
 // gets. GF5 charges (WP-5062); GD1, a class's explicit specialization at
-// namespace scope, is a known gap, WP-5106.
+// namespace scope, through its primary template's head bit (WP-5106).
 struct NF5 : SN<long> {
   template <class X> struct In { static constexpr int val = 0; };
   template <> struct In<type> { static constexpr int val = 1; };
@@ -112,3 +113,25 @@ template <class X> struct ES { static constexpr int val = 0; };
 template <> struct ES<SN<long>::type> { static constexpr int val = 1; };
 template <class U> using GD1 = IC<int, ES<U>::val>;
 using gd1 = GD1<Other>;
+
+// F19. Twins of the head bit (WP-5106). Over a fixed type, a forward
+// declaration's default (CGA2) and an explicit specialization's argument
+// list (CGD1) stay certified. A key committed before the explicit
+// specialization that misses (GO1) stays certified: the bit is read where a
+// name is formed, and a later declaration is not visible there; one
+// committed after it (GO2) charges, although its argument (`char`) selects
+// neither specialization (the bit covers the whole specialization set).
+template <class U, class V = Meta> struct CIn2;
+template <class U, class V> struct CIn2 { using mine = V; };
+template <class U> using CGA2 = GetMine<CIn2<U>>;
+using cga2 = CGA2<char>;
+template <class X> struct CES { static constexpr int val = 0; };
+template <> struct CES<Meta> { static constexpr int val = 1; };
+template <class U> using CGD1 = IC<int, CES<U>::val>;
+using cgd1 = CGD1<Other>;
+template <class X> struct OE { static constexpr int val = 0; };
+template <class U> using GO1 = IC<int, OE<U>::val>;
+using go1 = GO1<char>;
+template <> struct OE<SN<long>::type> { static constexpr int val = 1; };
+template <class U> using GO2 = IC<int, OE<U>::val>;
+using go2 = GO2<char>;

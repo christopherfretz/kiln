@@ -280,6 +280,8 @@ impl Sema<'_, '_> {
             Vec::new()
         };
         let arg_locs = if arg_locs.is_empty() { &substituted[..] } else { arg_locs };
+        // The head's bit (spec/ast.md §18.14.11, WP-5106).
+        self.note_class_template_head_bit(tmpl);
         let r = self.check_template_args_at(tmpl, written, arg_locs, loc);
         self.inst.template_id_loc = saved;
         if r.is_err() {

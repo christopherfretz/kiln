@@ -13891,10 +13891,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   own declaration missed, found from a namespace-scope template's head, aliased type or initializer), a
   concept's constraint expression, a variable template partial specialization's initializer, and an
   explicit specialization's template-argument list in a class.
-  Known limits of head reads, later work (WP-5106, the template head as a holder): a default template
-  argument written on a class template's forward declaration, a variable template partial
-  specialization's head, and the template-argument list of a class's explicit
-  specialization at namespace scope are not replayed and not charged. Not a head read, and also a known limit: a
+  **Head bits (WP-5106).** A namespace-scope declaration whose extent missed (below) also sets a
+  head bit, under the first declaration: a class template's own when it declares one (its default
+  template arguments; for a class definition, only what the declaration read before the class's
+  extent began, the class head), and its primary template's when it declares a partial
+  specialization or an explicit specialization of a class or variable template (its argument list
+  decides which specialization a name selects). Forming a specialization name of a class template
+  (checking its template arguments) reads the template's bit, and the bit of each member template it
+  was instantiated from; a variable template's is read where a specialization of it is
+  instantiated. So a default template argument written on a class template's forward declaration,
+  a class template's non-type default template argument, and the template-argument list of an
+  explicit or partial specialization at namespace scope charge every key formed after them, whichever
+  specialization the key selects (the bit covers the template's head and specialization set); a key
+  formed before the declaration read a clear bit and keeps its certificate. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
   default argument read, so its reader is not charged by a missed base choice it found. A declaration at namespace scope is accounted the same way, through an
@@ -13969,9 +13978,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
-  explicit or partial specialization declared by a missed argument (complete until that argument
-  selects it, then charged). Planned: pattern bits for the
+  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
+  exists. (An explicit or partial specialization declared by a missed argument sets its primary
+  template's head bit, below, WP-5106.) Planned: pattern bits for the
   remaining "not held" clauses (the generic call operator template included). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
