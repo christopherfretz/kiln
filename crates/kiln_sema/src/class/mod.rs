@@ -128,6 +128,10 @@ pub struct ClassBuild {
     /// own invented head is above them; those below belong to enclosing
     /// declarations (a generic lambda around a local class).
     pub heads: usize,
+    /// The class's declaration extent, open from its head (spec/ast.md
+    /// §18.14.11, WP-5055 addendum A1): continued through the completion
+    /// at `}`, and ended by every teardown of the build.
+    pub(crate) decl_extent: Option<crate::written_keys::MemberExtent>,
 }
 
 /// The function being defined when a nested function definition starts
@@ -161,6 +165,7 @@ impl ClassBuild {
             friends: Vec::new(),
             outer,
             heads: 0,
+            decl_extent: None,
         }
     }
 }

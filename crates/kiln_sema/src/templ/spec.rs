@@ -178,6 +178,30 @@ impl Sema<'_, '_> {
         self.templ.explicit_inst_named = Some(d);
     }
 
+    /// Adopts prototype `ParmVar`s of an explicit-instantiation declarator `d`
+    /// onto `owner` (the directive's written declaration, or the lexically
+    /// enclosing context when the directive matched nothing) so none stays
+    /// unowned or attached to a non-enclosing qualifier scope (spec/ast.md
+    /// §18.3, WP-5011).
+    pub fn adopt_explicit_inst_params(&mut self, d: &Declarator, owner: DeclId) {
+        for c in &d.chunks {
+            if let crate::declspec::Chunk::Function { params, .. } = c {
+                for p in params {
+                    if let Some(pd) = p.decl
+                        && self.unowned_params.remove(&pd)
+                    {
+                        self.ast.decls.set_param_owner(pd, owner);
+                    }
+                }
+            }
+        }
+        for &pd in &d.scope_params {
+            if self.unowned_params.remove(&pd) {
+                self.ast.decls.set_param_owner(pd, owner);
+            }
+        }
+    }
+
     /// [temp.explicit]/3: an explicit instantiation of a function or
     /// variable has no definition. The parser met declarator `d` of one
     /// (`function`: a function declarator) followed by `at`, which is not
@@ -343,6 +367,14 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
+        // [expr.prim.id.qual]/3: a declarative nested-name-specifier cannot
+        // begin with a decltype-specifier; explicit instantiations and
+        // elaborated-type-specifier references/friends are not declarative.
+        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+            && qual_nns.is_some_and(|n| self.nns_starts_with_decltype(n))
+        {
+            self.error(DiagId::sema_decltype_in_declarator, name_loc);
+        }
         if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
             && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
             && self.diagnose_ambiguous_namespace_redecl(
@@ -427,12 +459,6 @@ impl Sema<'_, '_> {
                 Ok((Some(spec), self.spec_tag_type(keyword, name, args, spec)))
             }
             TagForm::Reference => {
-                let list = self.ast.types.arg_list(args);
-                let dependent = self
-                    .ast
-                    .types
-                    .arg_list_flags(list)
-                    .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
                 // [temp.friend]/9: `template<class U> friend struct
                 // Y<U*>;` would declare a partial specialization.
                 if use_ == TagUse::Friend && self.take_template_head(qualifier).is_some() {
@@ -442,6 +468,10 @@ impl Sema<'_, '_> {
                     self.emit(d);
                     return Err(());
                 }
+                let injected = self.injected_template_args(name, args);
+                let args = injected.as_deref().unwrap_or(args);
+                let list = self.ast.types.arg_list(args);
+                let dependent = self.template_id_dependent(name, list);
                 // A dependent `friend struct X<T>;` ([class.friend]/3,
                 // [temp.friend]) stays a dependent type in the pattern's
                 // `FriendDecl`; each instantiation of the class befriends
@@ -452,9 +482,16 @@ impl Sema<'_, '_> {
                 // `It<T, true>` names ([temp.type]/1, WP-3270).
                 if dependent {
                     let t = self.dependent_tag_template_id(name, tmpl, args, &locs, name_loc)?;
+                    if self.is_instantiation_dependent_type(t) {
+                        self.note_written_loc(
+                            crate::templ::written::WrittenKey::Type(t.without_quals()),
+                            name_loc,
+                        );
+                    }
                     return Ok((None, self.ast.types.elaborated(keyword, None, t)));
                 }
                 let spec = self.get_class_spec(tmpl, args, &locs, name_loc)?;
+                self.diagnose_template_id_use(spec, name_loc);
                 let resolved_list = self.resolved_written_arg_list(args);
                 if !self.tag_matches(spec, keyword) {
                     // clang `ActOnTagTemplateIdType`, naming the
@@ -468,10 +505,15 @@ impl Sema<'_, '_> {
                     );
                     self.diag_wrong_tag(self.ty_str(t), kw_loc, spec);
                 }
-                self.diagnose_template_id_use(spec, name_loc);
                 let rec = self.tag_type(spec);
                 let t =
                     self.ast.types.template_specialization(name, resolved_list, Some(rec), false);
+                if self.is_instantiation_dependent_type(t) {
+                    self.note_written_loc(
+                        crate::templ::written::WrittenKey::Type(t.without_quals()),
+                        name_loc,
+                    );
+                }
                 Ok((Some(spec), self.ast.types.elaborated(keyword, None, t)))
             }
         }
@@ -1207,6 +1249,11 @@ impl Sema<'_, '_> {
                 return Ok(d);
             }
         }
+        // Drop any `deprecated`/`unavailable` inherited from the primary
+        // template while `spec` was `SpecKind::Undeclared` (clang
+        // `CheckTemplateIdType`): an explicit specialization carries only its
+        // own class-head attributes.
+        self.drop_inherited_avail_attrs(spec);
         self.ast.templates.update_spec(i, |s| {
             s.kind = SpecKind::ExplicitSpecialization;
             s.from = spec;

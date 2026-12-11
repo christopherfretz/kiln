@@ -3484,9 +3484,16 @@ instantiation unless stated.
   (the primary template's or the partial specialization's) only once it
   is instantiated (clang `InstantiateClass`; `CheckTemplateIdType`
   instantiates only `deprecated`/`unavailable`), so `TU<char> *p` is no
-  use of an unavailable class; under clang 22 (`-fclang-compat=22`) an
-  implicit instantiation that makes an otherwise available
-  specialization deprecated or unavailable is diagnosed at its point of
+  use of an unavailable class; likewise a member class or member class
+  template pattern instantiated with its enclosing class template
+  carries only `deprecated`/`unavailable` onto its forward declaration
+  (`member_class_decl_attrs`, clang `VisitCXXRecordDecl`), leaving
+  `availability`, `alignas`, and other class attributes for body
+  instantiation (`class_body_attrs`, WP-4982). Under clang 22
+  (`-fclang-compat=22`) an implicit class template instantiation that
+  makes an otherwise available specialization deprecated or unavailable
+  (from `availability`, a partial specialization, or an out-of-line
+  member class template definition) is diagnosed at its point of
   instantiation (`diagnose_instantiated_availability`), which clang 19
   does not do. The attribute is carried by PCH (format 246) and the
   declaration image (`Op::Avail`, IMAGE_VERSION 137).
@@ -4926,29 +4933,51 @@ instantiation unless stated.
     unqualified, qualified, and local-class friend tag declarations in
     `act_on_friend_tag`, `act_on_local_friend_tag`, and `act_on_tag_impl`,
     and after a wrong-tag mismatch; newly declared hidden friends do not
-    warn; WP-4865), a template-id naming a class template specialization
-    (`class_template_type` and non-declaring elaborated template-id
-    references in `act_on_class_template_id_tag`, such as
-    `friend struct TD<char>;` and `struct TD<char> *`, at the
-    template-name, on parse and on substitution — `dependent_tag_template_id`
-    records the template-name written location — with instantiation notes;
-    a friend class template declaration `template<class T> friend struct TD;`
-    does not warn), and at clang compat 22 only a dependent member
-    type `typename T::X` substituted to a deprecated or unavailable
-    member type (`TypeView::DependentName`, WP-4835; clang 19 does not
-    warn on `typename T::X`). A non-dependent `typename NNS::id`
+    warn; WP-4865; except explicit instantiation tag lookups
+    `[extern] template struct N::S;`, WP-4982), a template-id naming a
+    class template specialization (`class_template_type` and non-declaring
+    elaborated template-id references in `act_on_class_template_id_tag`
+    for `TagForm::Reference`, such as `friend struct TD<char>;` and
+    `struct TD<char> *`, at the template-name, on parse and on
+    substitution — recording written locations for instantiation-dependent
+    elaborated template-ids so each substituted occurrence diagnoses at its
+    own source location (`dependent_tag_template_id` records the
+    template-name written location), WP-4884 — the latter with
+    instantiation notes; a friend class template declaration
+    `template<class T> friend struct TD;` does not warn; WP-4982, WP-4865),
+    and at clang compat 22 only a dependent member type `typename T::X` or
+    implicit-typename `T::X` substituted to a deprecated or unavailable
+    member type (`TypeView::DependentName`, excluding elaborated
+    `struct`/`class`/`union`/`enum T::X`, WP-4835, WP-4982; clang 19 does
+    not warn on `typename T::X`). A non-dependent `typename NNS::id`
     (`TagKeyword::Typename`, `check_typename_type_name_access`) is always
     access-checked and diagnoses deprecation/availability only at
     `-fclang-compat>=22` (matching clang 19 vs clang 22's
     `CheckTypenameType`). The deprecation is the decl's own attribute
-    (on any redeclaration), else an undeclared specialization's
-    pattern's (an explicit or partial specialization has its own class-head
-    attributes); a typedef/alias looks through to its class or enum and
+    (on any redeclaration; instantiated member class declarations and
+    member class template patterns copy `deprecated`/`unavailable` from
+    their pattern declarations via `member_class_decl_attrs`, an
+    undeclared class template specialization copies `deprecated`/`unavailable`
+    from its primary template's redeclaration chain on template-id use via
+    `inherit_primary_avail_attrs` — matching clang's `CheckTemplateIdType`
+    `InstantiateAttrsForDecl`, dropped by `drop_inherited_avail_attrs` if
+    later declared as an explicit specialization — and instantiations from
+    the primary template likewise preserve primary-template
+    `deprecated`/`unavailable` ahead of `class_body_attrs`, while an
+    explicit instantiation matching a non-deprecated partial specialization
+    does not acquire the primary's attributes unless an earlier undeclared
+    template-id use copied them; WP-4982),
+    else an undeclared specialization's pattern's (an explicit
+    specialization has its own class-head attributes); a typedef/alias
+    looks through to its class or enum and
     an enumerator to its enumeration (clang
     `ShouldDiagnoseAvailabilityOfDecl`), the note naming that entity.
     A class specialization is named with its written arguments plus
-    defaults (`D<N::X, int>` prints `D<N::X>` as clang does); a function
-    specialization with its converted arguments, every name scoped
+    defaults (`D<N::X, int>` prints `D<N::X>` as clang does); a class or
+    variable template partial specialization with its arguments as written
+    (`X<T *>`, preserving typedefs, qualifiers, written non-type expressions,
+    and omitting defaults, falling back to converted arguments; WP-4884); a
+    function specialization with its converted arguments, every name scoped
     (`visit_format_arg<(lambda at …), std::basic_format_context<char *,
     char>>`, clang `getNameForDiagnostic`; WP-303); both print typed
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a
@@ -4964,9 +4993,10 @@ instantiation unless stated.
     friend class template declarations remain in the befriending class; an
     injected-class-name use carries no availability diagnostic of its own
     (for a non-friend elaborated-type-specifier `TagUse::Reference`, under
-    `-fclang-compat < 22` only, as clang 22 diagnoses the class itself;
-    elaborated friend tags suppress injected-class-names under both
-    clang 19 and 22, WP-4865).
+    `-fclang-compat < 22` only; clang 22 diagnoses the class itself, while
+    elaborated friend class tags (`TagUse::Friend`) suppress
+    injected-class-names under both clang 19 and clang 22, WP-4982,
+    WP-4865).
     Warnings for uses in a declaration's template-head, decl-specifiers,
     declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
@@ -5942,7 +5972,26 @@ instantiation unless stated.
     `A` names the specialization (`A<int>::y`), and a substituted
     parameter head prints its canonical replacement without scope
     (`T::y` with `T = ns::S` prints `S::y`, clang's
-    `NestedNameSpecifier::print` `SuppressScope`) (WP-302).
+    `NestedNameSpecifier::print` `SuppressScope`) (WP-302). Likewise,
+    when a substituted `Nns::Type` component holds an `Elaborated` type
+    carrying the same `prefix` already printed for the enclosing
+    nested-name-specifier (such as `Outer<char>::template In<int>::` or
+    `Top<char>::template Level<short>::template Leaf<int>::`),
+    `Printer::nns` suppresses that redundant inner `Elaborated`
+    qualifier; at `-fclang-compat=22` (in diagnostics, `-fdump-ast` via
+    `DumpOptions::written_tags`, and written-ref dumps) a single
+    `template ` keyword is printed, while at `-fclang-compat=19` the
+    `QualifiedTemplateName` repeats `template ` (`template template `)
+    to match clang 19. In addition, `write_nns_resolved` preserves
+    `template_kw` on the final resolved type component whenever
+    `!scoped`, covering both `static_assert` requirements at
+    `-fclang-compat=19` (`Outer<char>::template In<int>::v`) and
+    constraint-satisfaction `because '...' evaluated to false` notes
+    (`N::template X<char>::v`, `Outer<char>::template In<char>::v`,
+    `Outer<char>::Mid::template Deep<int>::v`, and
+    `Top<char>::template Level<short>::template Leaf<int>::v`, matching
+    clang 22) (`temp.names/dependent-template-qualifier-diag.cpp`,
+    `temp.names/dependent-template-qualifier-diag-19.cpp`, WP-4875).
   - A concept-id prints as clang's `ConceptReference::print`: its
     qualifier as written (kept through instantiation), the concept's
     name and all its converted arguments, types canonical
@@ -10373,11 +10422,18 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   `check_immediate_invocation`; the instantiated call is the immediate
   invocation (WP-533,
   `expr.const/consteval-qualified-dependent-call-{run,neg}.cpp`).
-  The Oven also rejects a constant result (or a subobject of one) that
-  is a pointer, reference or member pointer to an immediate function:
+  The Oven also rejects a constant result (or a subobject of one, including
+  a member pointer inside an aggregate, base, array, or active union member)
+  that is a pointer, reference or member pointer to an immediate function:
   `pointer|reference to a consteval declaration is not a constant
-  expression` at the invocation's callee, then `declared here`
-  ([expr.const]/22; WP-137).
+  expression` at the invocation's callee or argument, then `declared here`
+  ([expr.const]/22; WP-137, WP-4872). Before querying `escalated()`,
+  `check_not_immediate` instantiates an uninstantiated immediate-escalating
+  specialization via `SemaBridge::ensure_body` (so non-dependent NTTPs and
+  `constexpr` initializers inside template definitions observe escalation),
+  reference NTTPs rewrite the note from `pointer` to `reference`, and
+  `invalid_immediate_template_arg` rechecks the defining-class member-pointer
+  fast path and cached `ArgView::Value` template arguments.
 - **Escalation** (P2564, [expr.const]/18-20). Immediate-escalating:
   a lambda call operator, a defaulted special member, a `constexpr`
   function instantiated from a templated entity, and a `constexpr`
@@ -12925,7 +12981,13 @@ evaluated and emitted to nearest.
   - aggregates, with brace elision, designators (C++20, in order) and
     unions (first member, or the designated one); an aggregate class
     whose list holds one undesignated element of the same or a derived
-    class type is initialized from that element ([dcl.init.list]/3.2)
+    class type is initialized from that element ([dcl.init.list]/3.2,
+    C++11 and later: DR1467). The derivation test instantiates the
+    element's class at the list's `{` (`Sema::derived_from_at`,
+    spec/sema-overload.md). In C++03 the element initializes the first
+    member instead (`Meta m = {d};` is an error, as in clang and GCC), and
+    so does clang 19's DR1467 path for a non-aggregate (spec/sema-class.md)
+    (WP-5056; `dcl.init.list/single-element-derived-cxx{03,11}.cpp`)
   - brace elision never enters an aggregate with no elements
     ([dcl.init.aggr]/2: no direct bases and no members but unnamed
     bit-fields, or an array of bound 0; `aggregate_has_no_elements`).
@@ -14690,9 +14752,13 @@ build their fix-its as clang does, as edits of the file:
   the end of the outermost invocation. Without it the silencing note is
   not emitted and the removal fix-it is not attached.
 - `Sema::file_fixits` maps a note's fix-its (clang `edit::Commit`,
-  `Lexer::makeFileCharRange`) with the source manager's editable-range
-  query (`SourceManager::editable_range`, spec/source.md "Editable file
-  ranges", WP-2150; the same function tooling clients call): an
+  `Lexer::makeFileCharRange`) with `SourceManager::editable_range_raw`
+  (spec/source.md "Editable file ranges" rules 1–5, WP-2150, WP-4976),
+  intentionally skipping rule 6's volatile `_Pragma` / `__COUNTER__`
+  refusal because clang's `makeFileCharRange` and `edit::Commit` do not
+  refuse spans taking in `_Pragma` or `__COUNTER__` (refactoring/tooling
+  clients use `SourceManager::editable_range` / `editable_file_range`,
+  which enforce rule 6): an
   insertion at the start of every
   expansion it is in moves to the invocation, and a macro-argument
   location to where the argument is written; a range keeps a file end,
@@ -14709,8 +14775,10 @@ build their fix-its as clang does, as edits of the file:
   `Parser::split_greater` calls `Sema::note_split_greater`) measures
   one character, as clang measures the split token. Unit test:
   `impcast::tests::token_end_measures_shift_tokens_and_split_greaters`.
-- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` (stderr of
-  clang 19 and 22), `expr.log.and/constant-operand-macro-fixits.cpp`.
+- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` and
+  `fixits_over_counter_like_clang` (stderr of clang 19 and 22),
+  `expr.log.and/constant-operand-macro-fixits.cpp`,
+  `expr.log.and/constant-operand-counter-fixit.cpp`.
 
 ### 7.11 `-Wfor-loop-analysis` (`for_loop_analysis.rs`, WP-234)
 clang 19's `CheckForLoopConditionalStatement` and

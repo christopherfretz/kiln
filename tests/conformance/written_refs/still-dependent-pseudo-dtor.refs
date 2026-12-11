@@ -43,13 +43,19 @@
 36:3-36:6  nns  'Box' -> Box@27:26 in=use@34:6
 36:11-36:12  expr  'g' -> Box<X>::g@29:15 q=36:3 in=use@34:6
 36:13-36:14  expr  'p' -> p@34:13 in=use@34:6
-keys  key=alias:A@17:25<X> rows=2 unaccounted=0
+keys  key=alias:A@17:25<X> rows=2 unaccounted=1
+keys  key=alias:A@17:25<X> place=subst:sat:CA@18:27<X>
 keys  key=alias:A@17:25<X> root[0]=decltype(...((X *)0))
-keys  key=default:Wrap@22:79<X>#1 rows=2 unaccounted=0
+keys  key=alias:A@17:25<X> unaccounted-misses=1
+keys  key=default:Wrap@22:79<X>#1 rows=2 unaccounted=1
+keys  key=default:Wrap@22:79<X>#1 place=subst:sat:CW@23:27<X>
 keys  key=default:Wrap@22:79<X>#1 root[0]=decltype(...((X *)0))
+keys  key=default:Wrap@22:79<X>#1 unaccounted-misses=1
 keys  key=sat:CA@18:27<X> rows=0 unaccounted=0
+keys  key=sat:CA@18:27<X> place=written:concept@19:15
 keys  key=sat:CA@18:27<X> root[0]=requires { }
 keys  key=sat:CW@23:27<X> rows=0 unaccounted=0
+keys  key=sat:CW@23:27<X> place=written:concept@24:15
 keys  key=sat:CW@23:27<X> root[0]=requires { }
 token-less  17:67  builtin-conversion -> (builtin) in=A@17:25 spec=A@17:25 how=builtin
 token-less  22:67  builtin-conversion -> (builtin) in=Wrap@22:79 spec=Wrap@22:79 how=builtin

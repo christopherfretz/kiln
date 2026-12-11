@@ -1,0 +1,442 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@12:8
+13:20-13:21  type  'T' -> T@11:17 in=IC::value@13:22
+13:30-13:31  expr  'v' -> v@11:22 in=IC::value@13:22
+17:1-17:2  type  'T' -> T@16:17 in=declval@17:5
+25:17-25:18  type  'T' -> T@24:17 in=EI@25:8
+25:8-25:10  spec-target  'EI' -> EI@23:8 in=EI@25:8
+26:16-26:17  type  'T' -> T@24:17 in=EI::type@26:9
+31:16-31:17  type  'A' -> A@29:25 in=CondT::type@31:9
+34:21-34:22  type  'A' -> A@33:17 in=CondT@34:8
+34:24-34:25  type  'C' -> C@33:26 in=CondT@34:8
+34:8-34:13  spec-target  'CondT' -> CondT@30:8 in=CondT@34:8
+35:16-35:17  type  'C' -> C@33:26 in=CondT::type@35:9
+40:23-40:24  type  'T' -> T@38:17 in=InnerCtor::InnerCtor<T>@41:3
+41:33-41:41  expr  'probe_fn' -> (dependent) in=InnerCtor::InnerCtor<T>@41:3 def=2+adl
+41:33-41:41  expr  'probe_fn' def=probe_fn@19:6
+41:33-41:41  expr  'probe_fn' def=probe_fn@20:6
+41:33-41:41  expr  'probe_fn' -> probe_fn@19:6 spec=InnerCtor<int>::InnerCtor<int>@41:3 adl-ns= routes=ord(::->probe_fn@19:6)
+41:33-41:41  expr  'probe_fn' -> probe_fn@20:6 spec=InnerCtor<long>::InnerCtor<long>@41:3 adl-ns= routes=ord(::->probe_fn@20:6)
+41:50-41:51  type  'U' -> U@40:19 in=InnerCtor::InnerCtor<T>@41:3
+41:42-41:49  expr  'declval' -> (dependent) in=InnerCtor::InnerCtor<T>@41:3 def=1+adl
+41:42-41:49  expr  'declval' def=declval@17:5
+41:42-41:49  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=InnerCtor<int>::InnerCtor<int>@41:3 adl-ns= routes=ord(::->declval@17:5)
+41:42-41:49  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=InnerCtor<long>::InnerCtor<long>@41:3 adl-ns= routes=ord(::->declval@17:5)
+45:13-45:14  type  'T' -> T@43:17 in=WrapCtor::m@45:16
+45:3-45:12  template  'InnerCtor' -> InnerCtor@39:8 in=WrapCtor::m@45:16
+57:55-57:56  type  'T' -> T@56:17 in=ov_g@57:6
+57:46-57:54  template  'WrapCtor' -> WrapCtor@44:8 in=ov_g@57:6
+57:62-57:63  type  'T' -> T@56:17 in=ov_g@57:6
+57:34-57:36  nns  'EI' -> EI@23:8 in=ov_g@57:6
+57:69-57:73  type  'type' -> (dependent) q=57:34 in=ov_g@57:6 dep-lookup=type-member
+57:69-57:73  type  'type' -> EI<true, int &&>::type@26:9 spec=ov_g<int>@57:6
+57:69-57:73  type  'type' -> (unresolved) key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 naming=EI<false, long &&>@23:8 failed
+59:47-59:48  type  'T' -> T@58:17 in=ov_g@59:6
+59:38-59:46  template  'WrapCtor' -> WrapCtor@44:8 in=ov_g@59:6
+59:54-59:55  type  'T' -> T@58:17 in=ov_g@59:6
+59:25-59:27  nns  'EI' -> EI@23:8 in=ov_g@59:6
+59:61-59:65  type  'type' -> (dependent) q=59:25 in=ov_g@59:6 dep-lookup=type-member
+59:61-59:65  type  'type' -> EI<true, long &&>::type@26:9 spec=ov_g<long>@59:6
+59:61-59:65  type  'type' -> (unresolved) key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 naming=EI<false, int &&>@23:8 failed
+62:24-62:27  type  'Tag' -> Tag@48:8 in=(anonymous)@62:27
+63:27-63:28  type  'F' -> F@61:17 in=nt_ov_g@62:16
+63:19-63:26  expr  'declval' -> (dependent) in=nt_ov_g@62:16 def=1+adl
+63:19-63:26  expr  'declval' def=declval@17:5
+63:19-63:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_ov_g<const PlainFn &, int>@62:16 adl-ns= routes=ord(::->declval@17:5)
+63:19-63:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_ov_g<const PlainFn &, long>@62:16 adl-ns= routes=ord(::->declval@17:5)
+63:37-63:38  type  'T' -> T@61:26 in=nt_ov_g@62:16
+63:32-63:36  expr  'ov_g' -> (dependent) in=nt_ov_g@62:16 def=2+adl
+63:32-63:36  expr  'ov_g' def=ov_g@57:6
+63:32-63:36  expr  'ov_g' def=ov_g@59:6
+63:32-63:36  expr  'ov_g' -> ov_g<int>@57:6 found=ov_g@57:6 spec=nt_ov_g<const PlainFn &, int>@62:16 adl-ns= routes=ord(::->ov_g@57:6)
+63:32-63:36  expr  'ov_g' -> ov_g<long>@59:6 found=ov_g@59:6 spec=nt_ov_g<const PlainFn &, long>@62:16 adl-ns= routes=ord(::->ov_g@59:6)
+63:31-63:32  operator  '(' -> (dependent) close=63:41 in=nt_ov_g@62:16 search=operator():per-instantiation(member,conversions)
+63:31-63:32  operator  '(' -> PlainFn::operator()@51:8 spec=nt_ov_g<const PlainFn &, int>@62:16 how=member routes=none search=operator():member+conversions
+63:31-63:32  operator  '(' -> PlainFn::operator()@52:8 spec=nt_ov_g<const PlainFn &, long>@62:16 how=member routes=none search=operator():member+conversions
+66:40-66:47  type  'PlainFn' -> PlainFn@50:8 in=UseOvG@66:8
+66:51-66:52  type  'T' -> T@65:17 in=UseOvG@66:8
+66:26-66:33  expr  'nt_ov_g' -> (dependent) in=UseOvG@66:8 def=1+adl
+66:26-66:33  expr  'nt_ov_g' def=nt_ov_g@62:16
+66:26-66:33  expr  'nt_ov_g' -> nt_ov_g<const PlainFn &, int>@62:16 found=nt_ov_g@62:16 spec=UseOvG<int>@66:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_g@62:16),adl-ns(::->nt_ov_g@62:16)
+66:26-66:33  expr  'nt_ov_g' -> nt_ov_g<const PlainFn &, long>@62:16 found=nt_ov_g@62:16 spec=UseOvG<long>@66:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_g@62:16),adl-ns(::->nt_ov_g@62:16)
+66:26-66:33  expr  'nt_ov_g' -> nt_ov_g<const PlainFn &, int>@62:16 found=nt_ov_g@62:16 key=base-clause:UseOvG@66:8<int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_g@62:16),adl-ns(::->nt_ov_g@62:16)
+66:26-66:33  expr  'nt_ov_g' -> nt_ov_g<const PlainFn &, long>@62:16 found=nt_ov_g@62:16 key=base-clause:UseOvG@66:8<long> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_g@62:16),adl-ns(::->nt_ov_g@62:16)
+66:54-66:57  type  'Tag' -> Tag@48:8 in=UseOvG@66:8
+66:17-66:19  base  'IC' -> IC@12:8 in=UseOvG@66:8
+67:15-67:21  nns  'UseOvG' -> UseOvG@66:8 in=static_assert@67:1
+67:28-67:33  expr  'value' -> IC<bool, true>::value@13:22 q=67:15 in=static_assert@67:1
+68:16-68:22  nns  'UseOvG' -> UseOvG@66:8 in=static_assert@68:1
+68:30-68:35  expr  'value' -> IC<bool, false>::value@13:22 q=68:16 in=static_assert@68:1
+73:42-73:50  expr  'probe_fn' -> (dependent) in=ValFlag::value@73:25 def=2+adl
+73:42-73:50  expr  'probe_fn' def=probe_fn@19:6
+73:42-73:50  expr  'probe_fn' def=probe_fn@20:6
+73:42-73:50  expr  'probe_fn' -> probe_fn@19:6 spec=ValFlag<int>::value@73:25 adl-ns= routes=ord(::->probe_fn@19:6)
+73:42-73:50  expr  'probe_fn' -> probe_fn@20:6 spec=ValFlag<long>::value@73:25 adl-ns= routes=ord(::->probe_fn@20:6)
+73:59-73:60  type  'T' -> T@71:17 in=ValFlag::value@73:25
+73:51-73:58  expr  'declval' -> (dependent) in=ValFlag::value@73:25 def=1+adl
+73:51-73:58  expr  'declval' def=declval@17:5
+73:51-73:58  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=ValFlag<int>::value@73:25 adl-ns= routes=ord(::->declval@17:5)
+73:51-73:58  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=ValFlag<long>::value@73:25 adl-ns= routes=ord(::->declval@17:5)
+76:45-76:46  type  'T' -> T@75:17 in=ov_p@76:6
+76:37-76:44  nns  'ValFlag' -> ValFlag@72:8 in=ov_p@76:6
+76:49-76:54  expr  'value' -> (dependent) q=76:37 in=ov_p@76:6 dep-lookup=type-member
+76:49-76:54  expr  'value' -> ValFlag<int>::value@73:25 spec=ov_p<int>@76:6
+76:49-76:54  expr  'value' -> ValFlag<long>::value@73:25 key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 failed
+76:56-76:57  type  'T' -> T@75:17 in=ov_p@76:6
+76:34-76:36  nns  'EI' -> EI@23:8 in=ov_p@76:6
+76:63-76:67  type  'type' -> (dependent) q=76:34 in=ov_p@76:6 dep-lookup=type-member
+76:63-76:67  type  'type' -> EI<true, int &&>::type@26:9 spec=ov_p<int>@76:6
+76:63-76:67  type  'type' -> (unresolved) key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 naming=EI<false, long &&>@23:8 failed
+78:37-78:38  type  'T' -> T@77:17 in=ov_p@78:6
+78:29-78:36  nns  'ValFlag' -> ValFlag@72:8 in=ov_p@78:6
+78:41-78:46  expr  'value' -> (dependent) q=78:29 in=ov_p@78:6 dep-lookup=type-member
+78:41-78:46  expr  'value' -> ValFlag<long>::value@73:25 spec=ov_p<long>@78:6
+78:41-78:46  expr  'value' -> ValFlag<int>::value@73:25 key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 failed
+78:28-78:29  operator  '!' -> (dependent) in=ov_p@78:6 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
+78:28-78:29  operator  '!' -> (builtin) spec=ov_p<long>@78:6 how=builtin routes=none
+78:28-78:29  operator  '!' -> (builtin) key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 how=builtin routes=none failed
+78:48-78:49  type  'T' -> T@77:17 in=ov_p@78:6
+78:25-78:27  nns  'EI' -> EI@23:8 in=ov_p@78:6
+78:55-78:59  type  'type' -> (dependent) q=78:25 in=ov_p@78:6 dep-lookup=type-member
+78:55-78:59  type  'type' -> EI<true, long &&>::type@26:9 spec=ov_p<long>@78:6
+78:55-78:59  type  'type' -> (unresolved) key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 naming=EI<false, int &&>@23:8 failed
+81:24-81:27  type  'Tag' -> Tag@48:8 in=(anonymous)@81:27
+82:27-82:28  type  'F' -> F@80:17 in=nt_ov_p@81:16
+82:19-82:26  expr  'declval' -> (dependent) in=nt_ov_p@81:16 def=1+adl
+82:19-82:26  expr  'declval' def=declval@17:5
+82:19-82:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_ov_p<const PlainFn &, int>@81:16 adl-ns= routes=ord(::->declval@17:5)
+82:19-82:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_ov_p<const PlainFn &, long>@81:16 adl-ns= routes=ord(::->declval@17:5)
+82:37-82:38  type  'T' -> T@80:26 in=nt_ov_p@81:16
+82:32-82:36  expr  'ov_p' -> (dependent) in=nt_ov_p@81:16 def=2+adl
+82:32-82:36  expr  'ov_p' def=ov_p@76:6
+82:32-82:36  expr  'ov_p' def=ov_p@78:6
+82:32-82:36  expr  'ov_p' -> ov_p<int>@76:6 found=ov_p@76:6 spec=nt_ov_p<const PlainFn &, int>@81:16 adl-ns= routes=ord(::->ov_p@76:6)
+82:32-82:36  expr  'ov_p' -> ov_p<long>@78:6 found=ov_p@78:6 spec=nt_ov_p<const PlainFn &, long>@81:16 adl-ns= routes=ord(::->ov_p@78:6)
+82:31-82:32  operator  '(' -> (dependent) close=82:41 in=nt_ov_p@81:16 search=operator():per-instantiation(member,conversions)
+82:31-82:32  operator  '(' -> PlainFn::operator()@51:8 spec=nt_ov_p<const PlainFn &, int>@81:16 how=member routes=none search=operator():member+conversions
+82:31-82:32  operator  '(' -> PlainFn::operator()@52:8 spec=nt_ov_p<const PlainFn &, long>@81:16 how=member routes=none search=operator():member+conversions
+85:40-85:47  type  'PlainFn' -> PlainFn@50:8 in=UseOvP@85:8
+85:51-85:52  type  'T' -> T@84:17 in=UseOvP@85:8
+85:26-85:33  expr  'nt_ov_p' -> (dependent) in=UseOvP@85:8 def=1+adl
+85:26-85:33  expr  'nt_ov_p' def=nt_ov_p@81:16
+85:26-85:33  expr  'nt_ov_p' -> nt_ov_p<const PlainFn &, int>@81:16 found=nt_ov_p@81:16 spec=UseOvP<int>@85:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_p@81:16),adl-ns(::->nt_ov_p@81:16)
+85:26-85:33  expr  'nt_ov_p' -> nt_ov_p<const PlainFn &, long>@81:16 found=nt_ov_p@81:16 spec=UseOvP<long>@85:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_p@81:16),adl-ns(::->nt_ov_p@81:16)
+85:26-85:33  expr  'nt_ov_p' -> nt_ov_p<const PlainFn &, int>@81:16 found=nt_ov_p@81:16 key=base-clause:UseOvP@85:8<int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_p@81:16),adl-ns(::->nt_ov_p@81:16)
+85:26-85:33  expr  'nt_ov_p' -> nt_ov_p<const PlainFn &, long>@81:16 found=nt_ov_p@81:16 key=base-clause:UseOvP@85:8<long> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_p@81:16),adl-ns(::->nt_ov_p@81:16)
+85:54-85:57  type  'Tag' -> Tag@48:8 in=UseOvP@85:8
+85:17-85:19  base  'IC' -> IC@12:8 in=UseOvP@85:8
+86:15-86:21  nns  'UseOvP' -> UseOvP@85:8 in=static_assert@86:1
+86:28-86:33  expr  'value' -> IC<bool, true>::value@13:22 q=86:15 in=static_assert@86:1
+87:16-87:22  nns  'UseOvP' -> UseOvP@85:8 in=static_assert@87:1
+87:30-87:35  expr  'value' -> IC<bool, false>::value@13:22 q=87:16 in=static_assert@87:1
+92:54-92:55  type  'T' -> T@91:17 in=ns_a::u_g@92:6
+92:45-92:53  template  'WrapCtor' -> WrapCtor@44:8 in=ns_a::u_g@92:6
+92:61-92:62  type  'T' -> T@91:17 in=ns_a::u_g@92:6
+92:33-92:35  nns  'EI' -> EI@23:8 in=ns_a::u_g@92:6
+92:68-92:72  type  'type' -> (dependent) q=92:33 in=ns_a::u_g@92:6 dep-lookup=type-member
+92:68-92:72  type  'type' -> EI<true, int &&>::type@26:9 spec=ns_a::u_g<int>@92:6
+92:68-92:72  type  'type' -> (unresolved) key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 naming=EI<false, long &&>@23:8 failed
+96:46-96:47  type  'T' -> T@95:17 in=ns_b::u_g@96:6
+96:37-96:45  template  'WrapCtor' -> WrapCtor@44:8 in=ns_b::u_g@96:6
+96:53-96:54  type  'T' -> T@95:17 in=ns_b::u_g@96:6
+96:24-96:26  nns  'EI' -> EI@23:8 in=ns_b::u_g@96:6
+96:60-96:64  type  'type' -> (dependent) q=96:24 in=ns_b::u_g@96:6 dep-lookup=type-member
+96:60-96:64  type  'type' -> EI<true, long &&>::type@26:9 spec=ns_b::u_g<long>@96:6
+96:60-96:64  type  'type' -> (unresolved) key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 naming=EI<false, int &&>@23:8 failed
+98:7-98:11  nns  'ns_a' -> ns_a@90:11 in=u_g@98:13 routes=ord(::->ns_a@90:11)
+98:13-98:16  using-decl  'u_g' -> ns_a::u_g@92:6 q=98:7 in=u_g@98:13 routes=qual(ns_a@90:11->ns_a::u_g@92:6)
+99:7-99:11  nns  'ns_b' -> ns_b@94:11 in=u_g@99:13 routes=ord(::->ns_b@94:11)
+99:13-99:16  using-decl  'u_g' -> ns_b::u_g@96:6 q=99:7 in=u_g@99:13 routes=qual(ns_b@94:11->ns_b::u_g@96:6)
+102:27-102:30  type  'Tag' -> Tag@48:8 in=(anonymous)@102:30
+103:27-103:28  type  'F' -> F@101:17 in=nt_using_g@102:16
+103:19-103:26  expr  'declval' -> (dependent) in=nt_using_g@102:16 def=1+adl
+103:19-103:26  expr  'declval' def=declval@17:5
+103:19-103:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_using_g<const PlainFn &, int>@102:16 adl-ns= routes=ord(::->declval@17:5)
+103:19-103:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_using_g<const PlainFn &, long>@102:16 adl-ns= routes=ord(::->declval@17:5)
+103:36-103:37  type  'T' -> T@101:26 in=nt_using_g@102:16
+103:32-103:35  expr  'u_g' -> (dependent) in=nt_using_g@102:16 def=2+adl
+103:32-103:35  expr  'u_g' def=ns_a::u_g@92:6 found=u_g@98:13
+103:32-103:35  expr  'u_g' def=ns_b::u_g@96:6 found=u_g@99:13
+103:32-103:35  expr  'u_g' -> ns_a::u_g<int>@92:6 found=u_g@98:13 spec=nt_using_g<const PlainFn &, int>@102:16 adl-ns= routes=ord(::->u_g@98:13)
+103:32-103:35  expr  'u_g' -> ns_b::u_g<long>@96:6 found=u_g@99:13 spec=nt_using_g<const PlainFn &, long>@102:16 adl-ns= routes=ord(::->u_g@99:13)
+103:31-103:32  operator  '(' -> (dependent) close=103:40 in=nt_using_g@102:16 search=operator():per-instantiation(member,conversions)
+103:31-103:32  operator  '(' -> PlainFn::operator()@51:8 spec=nt_using_g<const PlainFn &, int>@102:16 how=member routes=none search=operator():member+conversions
+103:31-103:32  operator  '(' -> PlainFn::operator()@52:8 spec=nt_using_g<const PlainFn &, long>@102:16 how=member routes=none search=operator():member+conversions
+106:46-106:53  type  'PlainFn' -> PlainFn@50:8 in=UseUsingG@106:8
+106:57-106:58  type  'T' -> T@105:17 in=UseUsingG@106:8
+106:29-106:39  expr  'nt_using_g' -> (dependent) in=UseUsingG@106:8 def=1+adl
+106:29-106:39  expr  'nt_using_g' def=nt_using_g@102:16
+106:29-106:39  expr  'nt_using_g' -> nt_using_g<const PlainFn &, int>@102:16 found=nt_using_g@102:16 spec=UseUsingG<int>@106:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_using_g@102:16),adl-ns(::->nt_using_g@102:16)
+106:29-106:39  expr  'nt_using_g' -> nt_using_g<const PlainFn &, long>@102:16 found=nt_using_g@102:16 spec=UseUsingG<long>@106:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_using_g@102:16),adl-ns(::->nt_using_g@102:16)
+106:29-106:39  expr  'nt_using_g' -> nt_using_g<const PlainFn &, int>@102:16 found=nt_using_g@102:16 key=base-clause:UseUsingG@106:8<int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_using_g@102:16),adl-ns(::->nt_using_g@102:16)
+106:29-106:39  expr  'nt_using_g' -> nt_using_g<const PlainFn &, long>@102:16 found=nt_using_g@102:16 key=base-clause:UseUsingG@106:8<long> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_using_g@102:16),adl-ns(::->nt_using_g@102:16)
+106:60-106:63  type  'Tag' -> Tag@48:8 in=UseUsingG@106:8
+106:20-106:22  base  'IC' -> IC@12:8 in=UseUsingG@106:8
+107:15-107:24  nns  'UseUsingG' -> UseUsingG@106:8 in=static_assert@107:1
+107:31-107:36  expr  'value' -> IC<bool, true>::value@13:22 q=107:15 in=static_assert@107:1
+108:16-108:25  nns  'UseUsingG' -> UseUsingG@106:8 in=static_assert@108:1
+108:33-108:38  expr  'value' -> IC<bool, false>::value@13:22 q=108:16 in=static_assert@108:1
+116:1-116:2  type  'T' -> T@115:17 in=def_parm_g@116:5
+117:5-117:14  type  'DefArgObj' -> DefArgObj@111:8 in=(anonymous)@117:15
+117:50-117:51  type  'T' -> T@115:17 in=(anonymous)@117:15
+117:41-117:49  template  'WrapCtor' -> WrapCtor@44:8 in=(anonymous)@117:15
+117:57-117:66  type  'DefArgObj' -> DefArgObj@111:8 in=(anonymous)@117:15
+117:26-117:31  nns  'CondT' -> CondT@30:8 in=(anonymous)@117:15
+117:74-117:78  type  'type' -> (dependent) q=117:26 in=(anonymous)@117:15 dep-lookup=type-member
+117:74-117:78  type  'type' -> CondT<false, DefArgObj, int>::type@35:9 spec=def_parm_g<long>@116:5
+117:74-117:78  type  'type' -> CondT<true, DefArgObj, int>::type@31:9 spec=def_parm_g<int>@116:5
+120:30-120:33  type  'Tag' -> Tag@48:8 in=(anonymous)@120:33
+121:27-121:28  type  'F' -> F@119:17 in=nt_def_parm_g@120:16
+121:19-121:26  expr  'declval' -> (dependent) in=nt_def_parm_g@120:16 def=1+adl
+121:19-121:26  expr  'declval' def=declval@17:5
+121:19-121:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_def_parm_g<const PlainFn &, int>@120:16 adl-ns= routes=ord(::->declval@17:5)
+121:19-121:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_def_parm_g<const PlainFn &, long>@120:16 adl-ns= routes=ord(::->declval@17:5)
+121:43-121:44  type  'T' -> T@119:26 in=nt_def_parm_g@120:16
+121:32-121:42  expr  'def_parm_g' -> (dependent) in=nt_def_parm_g@120:16 def=1+adl
+121:32-121:42  expr  'def_parm_g' def=def_parm_g@116:5
+121:32-121:42  expr  'def_parm_g' -> def_parm_g<int>@116:5 found=def_parm_g@116:5 spec=nt_def_parm_g<const PlainFn &, int>@120:16 adl-ns= routes=ord(::->def_parm_g@116:5)
+121:32-121:42  expr  'def_parm_g' -> def_parm_g<long>@116:5 found=def_parm_g@116:5 spec=nt_def_parm_g<const PlainFn &, long>@120:16 adl-ns= routes=ord(::->def_parm_g@116:5)
+121:31-121:32  operator  '(' -> (dependent) close=121:47 in=nt_def_parm_g@120:16 search=operator():per-instantiation(member,conversions)
+121:31-121:32  operator  '(' -> PlainFn::operator()@51:8 spec=nt_def_parm_g<const PlainFn &, int>@120:16 how=member routes=none search=operator():member+conversions
+121:31-121:32  operator  '(' -> PlainFn::operator()@52:8 spec=nt_def_parm_g<const PlainFn &, long>@120:16 how=member routes=none search=operator():member+conversions
+124:51-124:58  type  'PlainFn' -> PlainFn@50:8 in=UseDefParmG@124:8
+124:62-124:63  type  'T' -> T@123:17 in=UseDefParmG@124:8
+124:31-124:44  expr  'nt_def_parm_g' -> (dependent) in=UseDefParmG@124:8 def=1+adl
+124:31-124:44  expr  'nt_def_parm_g' def=nt_def_parm_g@120:16
+124:31-124:44  expr  'nt_def_parm_g' -> nt_def_parm_g<const PlainFn &, int>@120:16 found=nt_def_parm_g@120:16 spec=UseDefParmG<int>@124:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_def_parm_g@120:16),adl-ns(::->nt_def_parm_g@120:16)
+124:31-124:44  expr  'nt_def_parm_g' -> nt_def_parm_g<const PlainFn &, long>@120:16 found=nt_def_parm_g@120:16 spec=UseDefParmG<long>@124:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_def_parm_g@120:16),adl-ns(::->nt_def_parm_g@120:16)
+124:31-124:44  expr  'nt_def_parm_g' -> nt_def_parm_g<const PlainFn &, int>@120:16 found=nt_def_parm_g@120:16 key=base-clause:UseDefParmG@124:8<int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_def_parm_g@120:16),adl-ns(::->nt_def_parm_g@120:16)
+124:31-124:44  expr  'nt_def_parm_g' -> nt_def_parm_g<const PlainFn &, long>@120:16 found=nt_def_parm_g@120:16 key=base-clause:UseDefParmG@124:8<long> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_def_parm_g@120:16),adl-ns(::->nt_def_parm_g@120:16)
+124:65-124:68  type  'Tag' -> Tag@48:8 in=UseDefParmG@124:8
+124:22-124:24  base  'IC' -> IC@12:8 in=UseDefParmG@124:8
+125:15-125:26  nns  'UseDefParmG' -> UseDefParmG@124:8 in=static_assert@125:1
+125:33-125:38  expr  'value' -> IC<bool, true>::value@13:22 q=125:15 in=static_assert@125:1
+126:16-126:27  nns  'UseDefParmG' -> UseDefParmG@124:8 in=static_assert@126:1
+126:35-126:40  expr  'value' -> IC<bool, false>::value@13:22 q=126:16 in=static_assert@126:1
+130:56-130:57  type  'T' -> T@129:17 in=arg_h@130:6
+130:47-130:55  template  'WrapCtor' -> WrapCtor@44:8 in=arg_h@130:6
+130:63-130:64  type  'T' -> T@129:17 in=arg_h@130:6
+130:35-130:37  nns  'EI' -> EI@23:8 in=arg_h@130:6
+130:70-130:74  type  'type' -> (dependent) q=130:35 in=arg_h@130:6 dep-lookup=type-member
+130:70-130:74  type  'type' -> EI<true, int &&>::type@26:9 spec=arg_h<int>@130:6
+130:70-130:74  type  'type' -> (unresolved) key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 naming=EI<false, long &&>@23:8 failed
+132:48-132:49  type  'T' -> T@131:17 in=arg_h@132:6
+132:39-132:47  template  'WrapCtor' -> WrapCtor@44:8 in=arg_h@132:6
+132:55-132:56  type  'T' -> T@131:17 in=arg_h@132:6
+132:26-132:28  nns  'EI' -> EI@23:8 in=arg_h@132:6
+132:62-132:66  type  'type' -> (dependent) q=132:26 in=arg_h@132:6 dep-lookup=type-member
+132:62-132:66  type  'type' -> EI<true, long &&>::type@26:9 spec=arg_h<long>@132:6
+132:62-132:66  type  'type' -> (unresolved) key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 naming=EI<false, int &&>@23:8 failed
+138:25-138:28  type  'Tag' -> Tag@48:8 in=(anonymous)@138:28
+139:27-139:28  type  'F' -> F@137:17 in=nt_arg_h@138:16
+139:19-139:26  expr  'declval' -> (dependent) in=nt_arg_h@138:16 def=1+adl
+139:19-139:26  expr  'declval' def=declval@17:5
+139:19-139:26  expr  'declval' -> declval<const TwoArgFn &>@17:5 found=declval@17:5 spec=nt_arg_h<const TwoArgFn &, int>@138:16 adl-ns= routes=ord(::->declval@17:5)
+139:19-139:26  expr  'declval' -> declval<const TwoArgFn &>@17:5 found=declval@17:5 spec=nt_arg_h<const TwoArgFn &, long>@138:16 adl-ns= routes=ord(::->declval@17:5)
+139:32-139:39  expr  'declval' -> declval<int>@17:5 found=declval@17:5 in=nt_arg_h@138:16 adl-ns= routes=ord(::->declval@17:5)
+139:54-139:55  type  'T' -> T@137:26 in=nt_arg_h@138:16
+139:48-139:53  expr  'arg_h' -> (dependent) in=nt_arg_h@138:16 def=2+adl
+139:48-139:53  expr  'arg_h' def=arg_h@130:6
+139:48-139:53  expr  'arg_h' def=arg_h@132:6
+139:48-139:53  expr  'arg_h' -> arg_h<int>@130:6 found=arg_h@130:6 spec=nt_arg_h<const TwoArgFn &, int>@138:16 adl-ns= routes=ord(::->arg_h@130:6)
+139:48-139:53  expr  'arg_h' -> arg_h<long>@132:6 found=arg_h@132:6 spec=nt_arg_h<const TwoArgFn &, long>@138:16 adl-ns= routes=ord(::->arg_h@132:6)
+139:31-139:32  operator  '(' -> (dependent) close=139:58 in=nt_arg_h@138:16 search=operator():per-instantiation(member,conversions)
+139:31-139:32  operator  '(' -> TwoArgFn::operator()@134:8 spec=nt_arg_h<const TwoArgFn &, int>@138:16 how=member routes=none search=operator():member+conversions
+139:31-139:32  operator  '(' -> TwoArgFn::operator()@135:8 spec=nt_arg_h<const TwoArgFn &, long>@138:16 how=member routes=none search=operator():member+conversions
+142:42-142:50  type  'TwoArgFn' -> TwoArgFn@133:8 in=UseArgH@142:8
+142:54-142:55  type  'T' -> T@141:17 in=UseArgH@142:8
+142:27-142:35  expr  'nt_arg_h' -> (dependent) in=UseArgH@142:8 def=1+adl
+142:27-142:35  expr  'nt_arg_h' def=nt_arg_h@138:16
+142:27-142:35  expr  'nt_arg_h' -> nt_arg_h<const TwoArgFn &, int>@138:16 found=nt_arg_h@138:16 spec=UseArgH<int>@142:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_arg_h@138:16),adl-ns(::->nt_arg_h@138:16)
+142:27-142:35  expr  'nt_arg_h' -> nt_arg_h<const TwoArgFn &, long>@138:16 found=nt_arg_h@138:16 spec=UseArgH<long>@142:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_arg_h@138:16),adl-ns(::->nt_arg_h@138:16)
+142:27-142:35  expr  'nt_arg_h' -> nt_arg_h<const TwoArgFn &, int>@138:16 found=nt_arg_h@138:16 key=base-clause:UseArgH@142:8<int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_arg_h@138:16),adl-ns(::->nt_arg_h@138:16)
+142:27-142:35  expr  'nt_arg_h' -> nt_arg_h<const TwoArgFn &, long>@138:16 found=nt_arg_h@138:16 key=base-clause:UseArgH@142:8<long> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_arg_h@138:16),adl-ns(::->nt_arg_h@138:16)
+142:57-142:60  type  'Tag' -> Tag@48:8 in=UseArgH@142:8
+142:18-142:20  base  'IC' -> IC@12:8 in=UseArgH@142:8
+143:15-143:22  nns  'UseArgH' -> UseArgH@142:8 in=static_assert@143:1
+143:29-143:34  expr  'value' -> IC<bool, true>::value@13:22 q=143:15 in=static_assert@143:1
+144:16-144:23  nns  'UseArgH' -> UseArgH@142:8 in=static_assert@144:1
+144:31-144:36  expr  'value' -> IC<bool, false>::value@13:22 q=144:16 in=static_assert@144:1
+148:27-148:30  type  'Tag' -> Tag@48:8 in=(anonymous)@148:30
+149:27-149:28  type  'F' -> F@147:17 in=nt_memcall@148:16
+149:19-149:26  expr  'declval' -> (dependent) in=nt_memcall@148:16 def=1+adl
+149:19-149:26  expr  'declval' def=declval@17:5
+149:19-149:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_memcall<const PlainFn &, int>@148:16 adl-ns= routes=ord(::->declval@17:5)
+149:19-149:26  expr  'declval' -> declval<const PlainFn &>@17:5 found=declval@17:5 spec=nt_memcall<const PlainFn &, long>@148:16 adl-ns= routes=ord(::->declval@17:5)
+149:32-149:42  member  'operator()' -> (dependent) in=nt_memcall@148:16
+149:32-149:42  member  'operator()' -> PlainFn::operator()@51:8 spec=nt_memcall<const PlainFn &, int>@148:16
+149:32-149:42  member  'operator()' -> PlainFn::operator()@52:8 spec=nt_memcall<const PlainFn &, long>@148:16
+149:51-149:52  type  'T' -> T@147:26 in=nt_memcall@148:16
+149:43-149:50  expr  'declval' -> (dependent) in=nt_memcall@148:16 def=1+adl
+149:43-149:50  expr  'declval' def=declval@17:5
+149:43-149:50  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=nt_memcall<const PlainFn &, int>@148:16 adl-ns= routes=ord(::->declval@17:5)
+149:43-149:50  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=nt_memcall<const PlainFn &, long>@148:16 adl-ns= routes=ord(::->declval@17:5)
+152:47-152:54  type  'PlainFn' -> PlainFn@50:8 in=UseMemCall@152:8
+152:58-152:59  type  'T' -> T@151:17 in=UseMemCall@152:8
+152:30-152:40  expr  'nt_memcall' -> (dependent) in=UseMemCall@152:8 def=1+adl
+152:30-152:40  expr  'nt_memcall' def=nt_memcall@148:16
+152:30-152:40  expr  'nt_memcall' -> nt_memcall<const PlainFn &, int>@148:16 found=nt_memcall@148:16 spec=UseMemCall<int>@152:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_memcall@148:16),adl-ns(::->nt_memcall@148:16)
+152:30-152:40  expr  'nt_memcall' -> nt_memcall<const PlainFn &, long>@148:16 found=nt_memcall@148:16 spec=UseMemCall<long>@152:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_memcall@148:16),adl-ns(::->nt_memcall@148:16)
+152:30-152:40  expr  'nt_memcall' -> nt_memcall<const PlainFn &, int>@148:16 found=nt_memcall@148:16 key=base-clause:UseMemCall@152:8<int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_memcall@148:16),adl-ns(::->nt_memcall@148:16)
+152:30-152:40  expr  'nt_memcall' -> nt_memcall<const PlainFn &, long>@148:16 found=nt_memcall@148:16 key=base-clause:UseMemCall@152:8<long> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_memcall@148:16),adl-ns(::->nt_memcall@148:16)
+152:61-152:64  type  'Tag' -> Tag@48:8 in=UseMemCall@152:8
+152:21-152:23  base  'IC' -> IC@12:8 in=UseMemCall@152:8
+153:15-153:25  nns  'UseMemCall' -> UseMemCall@152:8 in=static_assert@153:1
+153:32-153:37  expr  'value' -> IC<bool, true>::value@13:22 q=153:15 in=static_assert@153:1
+154:15-154:25  nns  'UseMemCall' -> UseMemCall@152:8 in=static_assert@154:1
+154:33-154:38  expr  'value' -> IC<bool, true>::value@13:22 q=154:15 in=static_assert@154:1
+159:19-159:20  type  'X' -> X@158:19 in=(anonymous)@159:20
+162:27-162:30  type  'Tag' -> Tag@48:8 in=(anonymous)@162:30
+163:27-163:28  type  'F' -> F@161:17 in=nt_functor@162:16
+163:19-163:26  expr  'declval' -> (dependent) in=nt_functor@162:16 def=1+adl
+163:19-163:26  expr  'declval' def=declval@17:5
+163:19-163:26  expr  'declval' -> declval<const InheritedOpFn &>@17:5 found=declval@17:5 spec=nt_functor<const InheritedOpFn &, int>@162:16 adl-ns= routes=ord(::->declval@17:5)
+163:19-163:26  expr  'declval' -> declval<const TmplOpFn &>@17:5 found=declval@17:5 spec=nt_functor<const TmplOpFn &, int>@162:16 adl-ns= routes=ord(::->declval@17:5)
+163:19-163:26  expr  'declval' -> declval<const UsingOpFn &>@17:5 found=declval@17:5 spec=nt_functor<const UsingOpFn &, int>@162:16 adl-ns= routes=ord(::->declval@17:5)
+163:40-163:41  type  'T' -> T@161:26 in=nt_functor@162:16
+163:32-163:39  expr  'declval' -> (dependent) in=nt_functor@162:16 def=1+adl
+163:32-163:39  expr  'declval' def=declval@17:5
+163:32-163:39  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=nt_functor<const InheritedOpFn &, int>@162:16 adl-ns= routes=ord(::->declval@17:5)
+163:32-163:39  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=nt_functor<const TmplOpFn &, int>@162:16 adl-ns= routes=ord(::->declval@17:5)
+163:32-163:39  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=nt_functor<const UsingOpFn &, int>@162:16 adl-ns= routes=ord(::->declval@17:5)
+163:31-163:32  operator  '(' -> (dependent) close=163:44 in=nt_functor@162:16 search=operator():per-instantiation(member,conversions)
+163:31-163:32  operator  '(' -> BaseOpFn::operator()@171:8 found=UsingOpFn::operator()@174:19 spec=nt_functor<const UsingOpFn &, int>@162:16 naming=UsingOpFn@173:8 how=member routes=none search=operator():member+conversions
+163:31-163:32  operator  '(' -> BaseOpFn::operator()@171:8 spec=nt_functor<const InheritedOpFn &, int>@162:16 naming=InheritedOpFn@179:8 how=member routes=none search=operator():member+conversions
+163:31-163:32  operator  '(' -> TmplOpFn::operator()<int>@159:8 found=TmplOpFn::operator()@159:8 spec=nt_functor<const TmplOpFn &, int>@162:16 how=member routes=none search=operator():member+conversions
+166:41-166:42  type  'F' -> F@165:17 in=UseFunctor@166:8
+166:44-166:45  type  'T' -> T@165:26 in=UseFunctor@166:8
+166:30-166:40  expr  'nt_functor' -> (dependent) in=UseFunctor@166:8 def=1+adl
+166:30-166:40  expr  'nt_functor' def=nt_functor@162:16
+166:30-166:40  expr  'nt_functor' -> nt_functor<const InheritedOpFn &, int>@162:16 found=nt_functor@162:16 spec=UseFunctor<const InheritedOpFn &, int>@166:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_functor@162:16),adl-ns(::->nt_functor@162:16)
+166:30-166:40  expr  'nt_functor' -> nt_functor<const TmplOpFn &, int>@162:16 found=nt_functor@162:16 spec=UseFunctor<const TmplOpFn &, int>@166:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_functor@162:16),adl-ns(::->nt_functor@162:16)
+166:30-166:40  expr  'nt_functor' -> nt_functor<const UsingOpFn &, int>@162:16 found=nt_functor@162:16 spec=UseFunctor<const UsingOpFn &, int>@166:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_functor@162:16),adl-ns(::->nt_functor@162:16)
+166:30-166:40  expr  'nt_functor' -> nt_functor<const InheritedOpFn &, int>@162:16 found=nt_functor@162:16 key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_functor@162:16),adl-ns(::->nt_functor@162:16)
+166:30-166:40  expr  'nt_functor' -> nt_functor<const TmplOpFn &, int>@162:16 found=nt_functor@162:16 key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_functor@162:16),adl-ns(::->nt_functor@162:16)
+166:30-166:40  expr  'nt_functor' -> nt_functor<const UsingOpFn &, int>@162:16 found=nt_functor@162:16 key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_functor@162:16),adl-ns(::->nt_functor@162:16)
+166:47-166:50  type  'Tag' -> Tag@48:8 in=UseFunctor@166:8
+166:21-166:23  base  'IC' -> IC@12:8 in=UseFunctor@166:8
+167:32-167:40  type  'TmplOpFn' -> TmplOpFn@157:8 in=static_assert@167:1
+167:15-167:25  nns  'UseFunctor' -> UseFunctor@166:8 in=static_assert@167:1
+167:50-167:55  expr  'value' -> IC<bool, true>::value@13:22 q=167:15 in=static_assert@167:1
+173:20-173:28  base  'BaseOpFn' -> BaseOpFn@170:8 in=UsingOpFn@173:8
+174:9-174:17  nns  'BaseOpFn' -> BaseOpFn@170:8 found=BaseOpFn@170:8 in=UsingOpFn::operator()@174:19 how=injected
+174:19-174:29  using-decl  'operator()' -> BaseOpFn::operator()@171:8 q=174:9 in=UsingOpFn::operator()@174:19
+176:32-176:41  type  'UsingOpFn' -> UsingOpFn@173:8 in=static_assert@176:1
+176:15-176:25  nns  'UseFunctor' -> UseFunctor@166:8 in=static_assert@176:1
+176:51-176:56  expr  'value' -> IC<bool, true>::value@13:22 q=176:15 in=static_assert@176:1
+179:24-179:32  base  'BaseOpFn' -> BaseOpFn@170:8 in=InheritedOpFn@179:8
+180:32-180:45  type  'InheritedOpFn' -> InheritedOpFn@179:8 in=static_assert@180:1
+180:15-180:25  nns  'UseFunctor' -> UseFunctor@166:8 in=static_assert@180:1
+180:55-180:60  expr  'value' -> IC<bool, true>::value@13:22 q=180:15 in=static_assert@180:1
+keys  key=base-clause:UseArgH@142:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseArgH@142:8<int> delegation=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:UseArgH@142:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseArgH@142:8<int> root[0]=IC<bool, nt_arg_h<const TwoArgFn &, int>(Tag{})>
+keys  key=base-clause:UseArgH@142:8<int> unaccounted-misses=1
+keys  key=base-clause:UseArgH@142:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseArgH@142:8<long> delegation=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1
+keys  key=base-clause:UseArgH@142:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseArgH@142:8<long> root[0]=IC<bool, nt_arg_h<const TwoArgFn &, long>(Tag{})>
+keys  key=base-clause:UseArgH@142:8<long> unaccounted-misses=1
+keys  key=base-clause:UseDefParmG@124:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseDefParmG@124:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseDefParmG@124:8<int> root[0]=IC<bool, nt_def_parm_g<const PlainFn &, int>(Tag{})>
+keys  key=base-clause:UseDefParmG@124:8<int> unaccounted-misses=1
+keys  key=base-clause:UseDefParmG@124:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseDefParmG@124:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseDefParmG@124:8<long> root[0]=IC<bool, nt_def_parm_g<const PlainFn &, long>(Tag{})>
+keys  key=base-clause:UseDefParmG@124:8<long> unaccounted-misses=1
+keys  key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> rows=1 unaccounted=1
+keys  key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> place=unplaced reason=class-definition
+keys  key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> root[0]=IC<bool, nt_functor<const InheritedOpFn &, int>(Tag{})>
+keys  key=base-clause:UseFunctor@166:8<const InheritedOpFn &, int> unaccounted-misses=1
+keys  key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> rows=1 unaccounted=1
+keys  key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> place=unplaced reason=class-definition
+keys  key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> root[0]=IC<bool, nt_functor<const TmplOpFn &, int>(Tag{})>
+keys  key=base-clause:UseFunctor@166:8<const TmplOpFn &, int> unaccounted-misses=1
+keys  key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> rows=1 unaccounted=1
+keys  key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> place=unplaced reason=class-definition
+keys  key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> root[0]=IC<bool, nt_functor<const UsingOpFn &, int>(Tag{})>
+keys  key=base-clause:UseFunctor@166:8<const UsingOpFn &, int> unaccounted-misses=1
+keys  key=base-clause:UseMemCall@152:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseMemCall@152:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseMemCall@152:8<int> root[0]=IC<bool, nt_memcall<const PlainFn &, int>(Tag{})>
+keys  key=base-clause:UseMemCall@152:8<int> unaccounted-misses=1
+keys  key=base-clause:UseMemCall@152:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseMemCall@152:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseMemCall@152:8<long> root[0]=IC<bool, nt_memcall<const PlainFn &, long>(Tag{})>
+keys  key=base-clause:UseMemCall@152:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOvG@66:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOvG@66:8<int> delegation=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:UseOvG@66:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOvG@66:8<int> root[0]=IC<bool, nt_ov_g<const PlainFn &, int>(Tag{})>
+keys  key=base-clause:UseOvG@66:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOvG@66:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOvG@66:8<long> delegation=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1
+keys  key=base-clause:UseOvG@66:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOvG@66:8<long> root[0]=IC<bool, nt_ov_g<const PlainFn &, long>(Tag{})>
+keys  key=base-clause:UseOvG@66:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOvP@85:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOvP@85:8<int> delegation=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:UseOvP@85:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOvP@85:8<int> root[0]=IC<bool, nt_ov_p<const PlainFn &, int>(Tag{})>
+keys  key=base-clause:UseOvP@85:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOvP@85:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOvP@85:8<long> delegation=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1
+keys  key=base-clause:UseOvP@85:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOvP@85:8<long> root[0]=IC<bool, nt_ov_p<const PlainFn &, long>(Tag{})>
+keys  key=base-clause:UseOvP@85:8<long> unaccounted-misses=1
+keys  key=base-clause:UseUsingG@106:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseUsingG@106:8<int> delegation=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:UseUsingG@106:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseUsingG@106:8<int> root[0]=IC<bool, nt_using_g<const PlainFn &, int>(Tag{})>
+keys  key=base-clause:UseUsingG@106:8<int> unaccounted-misses=1
+keys  key=base-clause:UseUsingG@106:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseUsingG@106:8<long> delegation=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1
+keys  key=base-clause:UseUsingG@106:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseUsingG@106:8<long> root[0]=IC<bool, nt_using_g<const PlainFn &, long>(Tag{})>
+keys  key=base-clause:UseUsingG@106:8<long> unaccounted-misses=1
+keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 fail=sema_typename_nested_not_found at=132:62
+keys  key=deduce:arg_h() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@139:48 in=nt_arg_h<const TwoArgFn &, int>@138:16
+keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 fail=sema_typename_nested_not_found at=130:70
+keys  key=deduce:arg_h() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 place=spec:expr@139:48 in=nt_arg_h<const TwoArgFn &, long>@138:16
+keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 fail=sema_typename_nested_not_found at=92:68
+keys  key=deduce:ns_a::u_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 place=spec:expr@103:32 in=nt_using_g<const PlainFn &, long>@102:16
+keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 fail=sema_typename_nested_not_found at=96:60
+keys  key=deduce:ns_b::u_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@103:32 in=nt_using_g<const PlainFn &, int>@102:16
+keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 fail=sema_typename_nested_not_found at=59:61
+keys  key=deduce:ov_g() -> typename EI<(bool)!noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@63:32 in=nt_ov_g<const PlainFn &, int>@62:16
+keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 fail=sema_typename_nested_not_found at=57:69
+keys  key=deduce:ov_g() -> typename EI<(bool)noexcept(WrapCtor<type-parameter-0-0>()), type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 place=spec:expr@63:32 in=nt_ov_g<const PlainFn &, long>@62:16
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 rows=3 unaccounted=0 failed
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 fail=sema_typename_nested_not_found at=78:55
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)!ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@82:32 in=nt_ov_p<const PlainFn &, int>@81:16
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 fail=sema_typename_nested_not_found at=76:63
+keys  key=deduce:ov_p() -> typename EI<(<dependent type>)ValFlag<(enclosing function)::type-parameter-0-0>::value, type-parameter-0-0 &&>::type template<type-parameter-0-0><long>#signature/e1 place=spec:expr@82:32 in=nt_ov_p<const PlainFn &, long>@81:16
+keys  key=partial:CondT@34:8<false, DefArgObj, int> rows=0 unaccounted=0
+keys  key=partial:CondT@34:8<false, DefArgObj, int> place=spec-entry:nns@117:26 in=def_parm_g<long>@116:5
+keys  key=partial:CondT@34:8<false, DefArgObj, int> place=unplaced reason=unrecorded-selection
+keys  key=partial:CondT@34:8<false, DefArgObj, int> root[0]=false
+keys  key=partial:CondT@34:8<false, DefArgObj, int> root[1]=DefArgObj
+keys  key=partial:CondT@34:8<false, DefArgObj, int> root[2]=int
+keys  key=partial:EI@25:8<true, int &&> rows=0 unaccounted=0
+keys  key=partial:EI@25:8<true, int &&> place=spec:expr@103:32 in=nt_using_g<const PlainFn &, int>@102:16
+keys  key=partial:EI@25:8<true, int &&> place=spec:expr@139:48 in=nt_arg_h<const TwoArgFn &, int>@138:16
+keys  key=partial:EI@25:8<true, int &&> place=spec:expr@63:32 in=nt_ov_g<const PlainFn &, int>@62:16
+keys  key=partial:EI@25:8<true, int &&> place=spec:expr@82:32 in=nt_ov_p<const PlainFn &, int>@81:16
+keys  key=partial:EI@25:8<true, int &&> root[0]=true
+keys  key=partial:EI@25:8<true, int &&> root[1]=int &&
+keys  key=partial:EI@25:8<true, long &&> rows=0 unaccounted=0
+keys  key=partial:EI@25:8<true, long &&> place=spec:expr@103:32 in=nt_using_g<const PlainFn &, long>@102:16
+keys  key=partial:EI@25:8<true, long &&> place=spec:expr@139:48 in=nt_arg_h<const TwoArgFn &, long>@138:16
+keys  key=partial:EI@25:8<true, long &&> place=spec:expr@63:32 in=nt_ov_g<const PlainFn &, long>@62:16
+keys  key=partial:EI@25:8<true, long &&> place=spec:expr@82:32 in=nt_ov_p<const PlainFn &, long>@81:16
+keys  key=partial:EI@25:8<true, long &&> root[0]=true
+keys  key=partial:EI@25:8<true, long &&> root[1]=long &&
+token-less  117:17  converting-ctor -> DefArgObj::DefArgObj@113:3 in=def_parm_g@116:5 spec=def_parm_g<long>@116:5 how=member

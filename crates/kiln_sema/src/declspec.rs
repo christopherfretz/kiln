@@ -873,6 +873,12 @@ pub struct Declarator {
     /// declaration-extent table's name range (spec/ast.md §19). Set by
     /// the parser; invalid until then.
     pub id_span: Span,
+    /// `id_span` as its written-reference entry records it, measured when
+    /// the parser finished the declarator-id (spec/ast.md §18.2.1,
+    /// WP-4973): the entry is made only with the declaration, after the
+    /// parameters, trailing parts and body, when the parser's recent-token
+    /// window no longer holds a long name. `None` when not recording.
+    pub id_written: Option<crate::MeasuredName>,
     /// See `id_span`.
     pub id_qual: Loc,
     /// The name of the last component of the declarator-id's
@@ -1206,6 +1212,7 @@ impl Declarator {
             loc,
             after: Loc::INVALID,
             id_span: Span::INVALID,
+            id_written: None,
             id_qual: Loc::INVALID,
             qual_last: Loc::INVALID,
             id_link: kiln_ast::written_refs::RefQualifier::NONE,
