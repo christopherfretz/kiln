@@ -14046,9 +14046,6 @@ mod tests {
         f(&mut sema, &sink);
     }
 
-    /// WP-4509: semantic completion without a key, or with an invalid root,
-    /// must trigger the independent Satisfaction verification diagnostics.
-
     /// WP-5058 r3: in a variable's initialization only the pure list reads
     /// complete; the operand readers are explicit and every other trait
     /// (`__is_complete_type`, one added later) charges.
@@ -14079,6 +14076,9 @@ mod tests {
         assert_eq!(var_init_trait_read(T::IsClass), VarInitTraitRead::Pure);
         assert_eq!(var_init_trait_read(T::IsCompleteType), VarInitTraitRead::Charge);
     }
+
+    /// WP-4509: semantic completion without a key, or with an invalid root,
+    /// must trigger the independent Satisfaction verification diagnostics.
     #[test]
     fn verifies_missing_satisfaction_keys_and_atomic_roots() {
         use kiln_ast::written_refs::{RootSlot, SubstAccountCommit, SubstDelegation, SubstOutcome};
