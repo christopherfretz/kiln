@@ -8182,7 +8182,7 @@ impl Sema<'_, '_> {
         // a function body: its members declared so far are found (a
         // trailing return type naming `this->m`, [class.mem]/7).
         let collecting = self.push_attempt_collector();
-        if self.instantiation_fails(obj_ty, op_loc) {
+        if self.instantiation_fails_no_base_read(obj_ty, op_loc) {
             if collecting {
                 let attempts = self.pop_attempt_collector();
                 self.propagate_selection_attempts(attempts);

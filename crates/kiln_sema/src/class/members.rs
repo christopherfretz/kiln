@@ -817,10 +817,15 @@ impl Sema<'_, '_> {
             // whose instantiation fails here is dropped, quietly; lookup
             // in the derived class does not find its members.
             let collecting = self.push_attempt_collector();
-            let failed =
-                self.with_selection_place(base_place, |sema| sema.instantiation_fails(s.ty, s.loc));
+            // Rule B (spec/ast.md §18.14.11): the base's own base-specifier
+            // choice is read by the readers of this class's completion.
+            let failed = self.with_selection_place(base_place, |sema| {
+                sema.instantiation_fails_no_base_read(s.ty, s.loc)
+            });
             let complete = !failed
-                && self.with_selection_place(base_place, |sema| sema.require_complete(s.ty, s.loc));
+                && self.with_selection_place(base_place, |sema| {
+                    sema.require_complete_base(s.ty, s.loc)
+                });
             let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
             if !attempts.is_empty() {
                 let place = base_place.unwrap_or(crate::performer::Performer::unswept(

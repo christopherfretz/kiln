@@ -13678,7 +13678,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   class's own scope, or in a nearer class that hides the chosen base, never enters the chosen base, so
   that choice is not read (a using-declaration is a member: what its own declaration read charges
   through its member extent); a class whose bases are non-dependent or pure, or whose choice is fully
-  keyed, charges nothing; and so does a reader of the class's completion alone (D2 below). The reads
+  keyed, charges nothing; and so does a completion requested only to look a member up (rule B below). The reads
   are taken at the lookup and applied before the next holder closes (`Sema::drain_base_choice_reads`),
   each class's answer memoized once the class is complete. A member alias template, a member typedef
   or any member of a dependent context so charged enters `extent_miss`, which a PCH and a module image
@@ -13702,14 +13702,33 @@ Over-reporting is acceptable; under-reporting is a defect.
   reads are replayed into that extent. Not covered: a template declared at namespace scope has no bit
   yet (reads made by a declaration at namespace scope, an out-of-line definition of a placeholder member
   and a namespace-scope alias template's definition included). A
-  specialization's own completion is linked as for any other read, so a reader of `KeyedBase<int>` whose
-  `BaseClause` key is charged is still complete (D2: the class's own key holds that charge). Known
-  limits: a reader of the class's completion that reads the base choice with no lookup (a conversion to
-  a base, `__is_base_of`/`__is_convertible`, argument-dependent lookup through an associated base's
-  friend, an inherited conversion function) is not charged by it (rule B, later work); a child key's
-  account that grows after an extent resolved it as certified is not seen again; a base reader with no
-  completion request is found only by the read audit; a child key relied on while it is still open (a
-  cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
+  specialization's own completion is linked as for any other read. The class's own `BaseClause` key
+  holds a charge of its base-specifier choice and the class stays out of `extent_miss` (D2), so a
+  member the class declares itself, found by a lookup that never enters the bases, stays complete
+  (`typename S8<long>::own`). Rule B: a reader of the class's completion reads the base choice with it
+  and is charged when the choice is missed (rule L's definition), whether the class was first
+  instantiated under the reader or before it (by `sizeof`, a member use, a PCH prefix or a module
+  image): the completion link (`Sema::link_completion`) queues the read as a lookup does, for every
+  caller, for the class and each of its direct and indirect bases (a class derived from a missed
+  choice reads it through its base). Its layout, its subobjects, its class-property traits, a
+  conversion to a base (overload resolution, a reference binding, `__is_convertible`),
+  `__is_base_of` and an inherited conversion function all come from those choices. Two completions
+  are exempt (`Sema::link_completion_no_base_read`): one requested only to look a member up, a
+  nested-name-specifier or a member access, which rule L charges exactly where the search enters the
+  bases; and a base-specifier's own completion, whose base choices the derived class's readers read
+  through the closure, so a derived class's `BaseClause` key stays complete over a clean choice of its
+  own. A wrong exemption would fail open, so the list is kept to these two. A class being defined, or
+  a holder that is the class's own extent, is not charged by it (its bases are read by its own
+  `BaseClause` key). Argument-dependent lookup enters bases without a completion request; it reads the
+  choice of each class whose bases it entered, and the declaration-extent bit of such a class (a member
+  class, a non-template class), since the associated classes and namespaces, and so the hidden friends
+  found through a base, come from them. Known conservative charges, unchanged by rule
+  B: the size and alignment of a class template specialization, its implicit members' exception
+  specifications, aggregate initialization with a base element, and derived-to-base and dynamic casts
+  and virtual calls in a constant evaluation are not proved part by part, so they charge over a clean
+  choice too. Known limits: a child key's account that grows after an extent resolved it as certified
+  is not seen again; a base reader with no completion request is found only by the read audit; a
+  child key relied on while it is still open (a cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
   would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default
