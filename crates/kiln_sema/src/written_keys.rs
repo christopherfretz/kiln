@@ -371,6 +371,9 @@ pub(crate) struct ReadSummary {
 #[derive(Debug)]
 pub(crate) struct ReadCapture {
     mark: usize,
+    /// It opened a variable initialization read scope of its own; `false`
+    /// for a mark inside a trait read scope.
+    scoped: bool,
 }
 
 /// Which set a lazily computed member fact records its miss in (WP-5033
@@ -5550,32 +5553,43 @@ impl Sema<'_, '_> {
     /// satisfaction or an atomic constraint, WP-5058 r4): a variable
     /// initialization read scope of its own, so it notes what the
     /// computation reads whether or not a variable's initialization is
-    /// open. `None` inside a trait read scope that no variable scope
-    /// encloses: a capture there would change what that trait's holder
-    /// reads, so the entry is left without a summary (a later hit inside a
-    /// variable's initialization charges it).
+    /// open. Inside a trait read scope that no variable scope encloses, a
+    /// scope of its own would change what that trait's holder reads (a
+    /// pure trait suspends the gates, an operand trait notes every
+    /// operand), so the capture is only a mark: the classes the trait's
+    /// gates note from here on, which stay the trait's.
     pub(crate) fn begin_read_capture(&mut self) -> Option<ReadCapture> {
         if self.key_scopes.class_read_depth.get() != 0 && self.key_scopes.var_read_scopes.is_empty()
         {
-            return None;
+            let mark = self.key_scopes.class_reads.borrow().len();
+            return Some(ReadCapture { mark, scoped: false });
         }
-        self.begin_var_init_reads().map(|r| ReadCapture { mark: r.mark })
+        self.begin_var_init_reads().map(|r| ReadCapture { mark: r.mark, scoped: true })
     }
 
     /// Closes a read capture: what it read, which also stays noted for an
-    /// enclosing scope (a charge charges the enclosing variable scope).
+    /// enclosing scope (a charge charges the enclosing variable scope). A
+    /// mark's summary is charged: the variable scope's own rules (a trait
+    /// off the operand list, a charged variable an atom reads) did not run
+    /// for it, so a hit inside a variable's initialization charges.
     pub(crate) fn end_read_capture(&mut self, c: Option<ReadCapture>) -> Option<ReadSummary> {
         let c = c?;
-        let depth = self.key_scopes.class_read_depth.get();
-        self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
-        let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
-        if charged {
-            self.charge_var_init_reads();
-        }
-        let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(c.mark);
-        if depth > 1 {
-            self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
-        }
+        let (mut reads, charged) = if c.scoped {
+            let depth = self.key_scopes.class_read_depth.get();
+            self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
+            let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
+            if charged {
+                self.charge_var_init_reads();
+            }
+            let reads = self.key_scopes.class_reads.borrow_mut().split_off(c.mark);
+            if depth > 1 {
+                self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
+            }
+            (reads, charged)
+        } else {
+            let reads = self.key_scopes.class_reads.borrow();
+            (reads.get(c.mark..).unwrap_or_default().to_vec(), true)
+        };
         for d in &mut reads {
             *d = self.ast.first(*d);
         }
@@ -5584,22 +5598,29 @@ impl Sema<'_, '_> {
         Some(ReadSummary { reads, charged })
     }
 
-    /// Replays a cache hit's summary into the open variable initialization
-    /// read scope (WP-5058 r4): its reads are noted as if computed here, and
-    /// a charged one, or an entry with no summary, charges the variable.
-    pub(crate) fn replay_read_summary(&self, summary: Option<&ReadSummary>) {
-        if self.key_scopes.var_read_scopes.is_empty() || self.key_scopes.class_read_depth.get() == 0
-        {
+    /// Replays a cache hit's summary as if the computation ran here
+    /// (WP-5058 r4). Inside an open read scope its classes are noted, and
+    /// inside a variable's initialization a charged summary, or an entry
+    /// with none, charges the variable. With no read scope open, under a
+    /// holder (a key scope, an entity extent), its classes go through a
+    /// trait read scope of their own, as the gates of the computation's
+    /// traits took them: linked as completions, and charging the holder
+    /// when a walk misses. A charge of the summary is a variable scope's
+    /// rule and does not reach a holder.
+    pub(crate) fn replay_read_summary(&mut self, summary: Option<&ReadSummary>, loc: Loc) {
+        if self.key_scopes.class_read_depth.get() != 0 {
+            if let Some(s) = summary {
+                self.key_scopes.class_reads.borrow_mut().extend_from_slice(&s.reads);
+            }
+            if !self.key_scopes.var_read_scopes.is_empty() && summary.is_none_or(|s| s.charged) {
+                self.charge_var_init_reads();
+            }
             return;
         }
-        match summary {
-            Some(s) => {
-                self.key_scopes.class_reads.borrow_mut().extend_from_slice(&s.reads);
-                if s.charged {
-                    self.charge_var_init_reads();
-                }
-            }
-            None => self.charge_var_init_reads(),
+        let Some(s) = summary.filter(|s| !s.reads.is_empty()) else { return };
+        if let Some(r) = self.begin_trait_reads() {
+            self.key_scopes.class_reads.borrow_mut().extend_from_slice(&s.reads);
+            self.end_trait_reads(r, loc);
         }
     }
 

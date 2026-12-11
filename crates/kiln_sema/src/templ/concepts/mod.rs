@@ -116,8 +116,8 @@ pub struct ConceptState {
     pub(crate) atom_cache: FxHashMap<AtomKey, (bool, Vec<SatRecord>)>,
     /// What the computation behind each `sat_cache` entry read
     /// (spec/ast.md §18.14.11, WP-5058 r4), replayed by a hit inside a
-    /// variable's initialization. An entry computed inside a trait read
-    /// scope that no variable scope encloses has none.
+    /// variable's initialization or under a holder with no read scope
+    /// open.
     pub(crate) sat_reads: FxHashMap<(DeclId, ArgListId), crate::written_keys::ReadSummary>,
     /// The same for each `atom_cache` entry.
     pub(crate) atom_reads: FxHashMap<AtomKey, crate::written_keys::ReadSummary>,

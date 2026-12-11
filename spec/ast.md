@@ -13508,9 +13508,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   constexpr definition that needs dependent lookup and no complete `ConstexprBody` key, whose body
   was instantiated once, possibly before the scope opened. A satisfaction and an atomic constraint
   are computed under a read scope of their own (nested in a variable's when one is open) whose read
-  set (the classes noted, or a charge) is kept with the cache entry (`ConceptState::sat_reads` and
-  `atom_reads`, carried in a PCH); a cache hit inside a variable's read scope replays it. An entry
-  computed under a trait's read scope with no variable's open keeps none, so its hit there charges. An atom that reads a charged
+  set (the classes noted, and whether it charged) is kept with the cache entry
+  (`ConceptState::sat_reads` and `atom_reads`, carried in a PCH); under a trait's read scope with no
+  variable's open, the capture is only a mark of the classes the trait's gates note, and counts as
+  charged. A cache hit replays the read set as the computation's gates took it: inside an open read
+  scope its classes are noted, and inside a variable's a charged set, or an entry with none, charges
+  the variable; with no read scope open, under a holder (a key scope, an entity extent), its classes
+  go through a trait read scope, linked as completions and charging the holder when a walk misses
+  (its charge is a variable scope's rule and does not reach a holder). So a key reading a concept-id
+  checked before it charges as one computing it does. An atom that reads a charged
   variable charges its satisfaction. An alias template specialization used inside a variable's read
   scope, from the alias cache as when computed, charges unless its key is complete. A concept-id checked by a
   `static_assert` before the variable thus charges as one checked first inside it does. Not covered

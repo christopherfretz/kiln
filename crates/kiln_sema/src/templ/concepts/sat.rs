@@ -697,7 +697,8 @@ impl Sema<'_, '_> {
             self.inst.concepts.counters.atom_hits += 1;
             recs.extend(r.iter().cloned());
             let ok = *ok;
-            self.replay_read_summary(self.inst.concepts.atom_reads.get(k));
+            let summary = self.inst.concepts.atom_reads.get(k).cloned();
+            self.replay_read_summary(summary.as_ref(), self.ast.exprs.get(e).loc());
             if let (Some(roots), Some(atom)) = (roots.as_mut(), keyed_atom) {
                 roots.push(atom.root);
                 self.replay_keyed_atom(&atom);
