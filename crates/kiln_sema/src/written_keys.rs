@@ -31,10 +31,10 @@ use kiln_ast::written_refs::{
     AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionStep,
     DependentLookupKind, ExtentChargeEvent, FailReason, InstReach, OuterBoundEntry, PatternNode,
     PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart,
-    RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame,
-    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss,
+    SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -2496,13 +2496,19 @@ impl Sema<'_, '_> {
 
     /// Gives a recording scope `s` (closing as `id`) a delegation edge to every
     /// child key its close will place at `Subst(s)` (§18.14.12: the attempts
-    /// homed in `s`) whose account is not zero, unless a delegation `s`
-    /// already records reaches it. A child's charge thus reaches its parent
-    /// through the delegation records a consumer follows (§18.14.11), on the
-    /// parent's success and on its failure alike: an accepted partial
-    /// specialization selected while an alias template is substituted
-    /// records no other edge (the other kinds read the selection's value
-    /// through their rows, and a failed attempt already has its edge).
+    /// homed in `s`) whose closure is charged, unless a delegation `s`
+    /// already records reaches it. A child's closure is charged when a
+    /// consumer following its delegations reaches a key, the child
+    /// included, whose account is not zero (or, for a `Deduction` key, can become so: [`WrittenRefs::subst_closures_charged`]): a partial match whose miss is
+    /// in a concept-id it delegates to is charged one level down. A
+    /// child's charge thus reaches its parent through the delegation
+    /// records a consumer follows (§18.14.11), on the parent's success and
+    /// on its failure alike: an accepted partial specialization selected
+    /// while an alias template is substituted records no other edge (the
+    /// other kinds read the selection's value through their rows, and a
+    /// failed attempt already has its edge). Each close walks the keys its
+    /// unreached children reach once, together
+    /// ([`WrittenRefs::subst_closures_charged`]).
     fn delegate_charged_placed_children(&self, id: KeyScopeId, s: &mut KeyScope) {
         if s.mode != KeyMode::Record
             || (s.attempt_keys.is_empty() && s.sfinae_attempt_keys.is_empty())
@@ -2516,13 +2522,13 @@ impl Sema<'_, '_> {
                 .iter()
                 .filter(|a| a.home == home && refs.subst_attempt_places(a.key).is_empty()),
         );
-        let mut charged: Vec<SubstKeyId> = Vec::new();
+        let mut children: Vec<SubstKeyId> = Vec::new();
         for a in placed {
-            if refs.subst_key(a.key).unaccounted() != Some(0) && !charged.contains(&a.key) {
-                charged.push(a.key);
+            if !children.contains(&a.key) {
+                children.push(a.key);
             }
         }
-        if charged.is_empty() {
+        if children.is_empty() {
             return;
         }
         // The keys `s`'s own delegations reach (bounded: an edge to a key
@@ -2540,8 +2546,13 @@ impl Sema<'_, '_> {
                 );
             }
         }
-        for k in charged {
-            if reached.contains(&k) {
+        children.retain(|k| !reached.contains(k));
+        if children.is_empty() {
+            return;
+        }
+        let charged = refs.subst_closures_charged(&children, SUBST_CLOSURE_LIMIT);
+        for (k, charged) in children.into_iter().zip(charged) {
+            if !charged {
                 continue;
             }
             let key = *refs.subst_key(k);

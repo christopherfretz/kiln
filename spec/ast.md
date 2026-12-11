@@ -13491,9 +13491,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   attempt key instead, WP-4649). **A charged child placed under its parent.** A recording key that
   closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
   delegation to every attempt key homed in it and placed at its `Subst` place (§18.14.12) whose
-  account is not zero, unless a delegation it already records reaches that key. A consumer following
-  the parent's delegations thus reaches every charge placed under it, on the parent's success and
-  failure alike: before this rule an Alias key whose substitution selected an accepted partial
+  closure is charged, unless a delegation it already records reaches that key. A child's closure is
+  charged when following its delegation records from it reaches a key, the child included, whose
+  account is not zero, or a `Deduction` key that a passed step recorded in another order would mark
+  `diverged` (a failed one, or one rejected at the `Default` step), so the edge does not depend on
+  which ran first. A child whose own account is zero but whose charge is one level down or deeper (a
+  partial match whose miss is in the concept-id it delegates to) is thus delegated to. The close
+  walks the keys its unreached children reach once, together; past 1024 keys every such child is
+  delegated to. A consumer following the parent's delegations thus reaches every charge placed under
+  it, on the parent's success and failure alike: before this rule an Alias key whose substitution selected an accepted partial
   specialization with a miss (`template <class T> using A = IC<int, H<T>::value>;`) committed with
   account zero and no edge to the `PartialMatch` key, since an Alias key has no row-based value
   accounting and only a failed attempt records an attempt edge. A child that is not read for the
@@ -14300,8 +14306,8 @@ A failed key prints
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
 and `delegation=<header>` for a linked edge to or from a committed attempt,
-or to a key whose account is not zero (a charge a consumer reaches only
-through that edge).
+or to a key whose closure is charged (§18.14.11: a charge a consumer
+reaches only through that edge).
 A deduction header uses the function template's semantic signature,
 template head and constraints, followed by the key arguments and
 `#<step>[<index>]/e<count>`.

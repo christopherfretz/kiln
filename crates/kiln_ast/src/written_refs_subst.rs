@@ -803,6 +803,75 @@ impl WrittenRefs {
         saw_part
     }
 
+    /// Whether key `id`'s account is not zero, or can still become so in
+    /// another order: a passed step recorded later marks a failed
+    /// `Deduction` key (or one rejected at the `Default` step) `diverged`
+    /// (§18.14.12, [`Self::deduction_pass_contradicts`]), so such a key
+    /// counts as charged for the closures that decide a delegation.
+    fn subst_key_charged_any_order(&self, id: SubstKeyId) -> bool {
+        let key = self.subst_key(id);
+        key.unaccounted() != Some(0)
+            || key.deduction().is_some_and(|d| match key.outcome {
+                SubstOutcome::Failed => true,
+                SubstOutcome::Rejected => d.step == DeductionStep::Default,
+                _ => false,
+            })
+    }
+
+    /// For each key of `starts`, whether a consumer following its delegation
+    /// records recursively (spec/ast.md §18.14.11) reaches a key, itself
+    /// included, whose account is not zero (or can become so in another
+    /// order, [`Self::subst_key_charged_any_order`]). A delegation with no committed
+    /// target needs no visit: an unlinked one that is not provably trivial
+    /// charges its caller's own account. One walk collects the keys the
+    /// starts reach (each once, cycles included); one pass back from the
+    /// charged ones over the reversed edges marks every key that reaches
+    /// one. Past `limit` keys the walk stops and every start reports
+    /// charged: over-reporting is allowed.
+    pub fn subst_closures_charged(&self, starts: &[SubstKeyId], limit: usize) -> Vec<bool> {
+        let mut slot: FxHashMap<SubstKeyId, usize> = FxHashMap::default();
+        let mut nodes: Vec<SubstKeyId> = Vec::new();
+        for &k in starts {
+            if let std::collections::hash_map::Entry::Vacant(e) = slot.entry(k) {
+                e.insert(nodes.len());
+                nodes.push(k);
+            }
+        }
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < nodes.len() {
+            if nodes.len() > limit {
+                return vec![true; starts.len()];
+            }
+            let from = i;
+            for &d in self.subst_delegations(nodes[i]) {
+                let Some(t) = self.subst_delegation_key(d) else { continue };
+                let to = *slot.entry(t).or_insert_with(|| {
+                    nodes.push(t);
+                    nodes.len() - 1
+                });
+                edges.push((from, to));
+            }
+            i += 1;
+        }
+        let mut charged: Vec<bool> =
+            nodes.iter().map(|&k| self.subst_key_charged_any_order(k)).collect();
+        let mut back: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        for &(from, to) in &edges {
+            back[to].push(from);
+        }
+        let mut stack: Vec<usize> = (0..nodes.len()).filter(|&n| charged[n]).collect();
+        while let Some(n) = stack.pop() {
+            for &m in &back[n] {
+                if !charged[m] {
+                    charged[m] = true;
+                    stack.push(m);
+                }
+            }
+        }
+        starts.iter().map(|k| charged[slot[k]]).collect()
+    }
+
     /// The committed target of `d`, even when the target has no account.
     pub fn subst_delegation_key(&self, d: SubstDelegation) -> Option<SubstKeyId> {
         self.subst_key_of(d.kind, d.template, d.args, d.extra)
@@ -2514,7 +2583,7 @@ impl WrittenRefs {
 
     /// The attempt lines of key `id` (§18.14.12): its failure point, the
     /// entries not reached after the failure, its delegations to failed or
-    /// rejected keys or to keys whose account is not zero (every delegation
+    /// rejected keys or to keys whose closure is charged ([`Self::subst_closures_charged`]; every delegation
     /// when `id` itself failed), and the selection places that tried or
     /// reused `id`.
     #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
@@ -2539,10 +2608,14 @@ impl WrittenRefs {
         let failed = |k: SubstKeyId| {
             matches!(self.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
         };
-        for &d in self.subst_delegations(id) {
-            if let Some(other) = self.subst_delegation_key(d)
-                && (failed(id) || failed(other) || self.subst_key(other).unaccounted() != Some(0))
-            {
+        let targets: Vec<SubstKeyId> = self
+            .subst_delegations(id)
+            .iter()
+            .filter_map(|&d| self.subst_delegation_key(d))
+            .collect();
+        let charged = self.subst_closures_charged(&targets, super::SUBST_CLOSURE_LIMIT);
+        for (other, charged) in targets.into_iter().zip(charged) {
+            if failed(id) || failed(other) || charged {
                 let _ = write!(body, "keys  {key} delegation=");
                 Self::write_key(self.subst_key(other), ast, canon, pos, body);
                 body.push('\n');

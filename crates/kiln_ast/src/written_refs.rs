@@ -3052,6 +3052,10 @@ pub const SUBST_NO_ACCOUNT: u16 = u16::MAX;
 /// `0xFFFF` is reserved for [`SUBST_NO_ACCOUNT`]).
 pub const SUBST_UNACCOUNTED_MAX: u16 = u16::MAX - 1;
 
+/// The keys one closure walk ([`WrittenRefs::subst_closures_charged`]) visits
+/// before it reports every start charged.
+pub const SUBST_CLOSURE_LIMIT: usize = 1024;
+
 /// Which syntactic part of a template pattern a [`RegionSpan`] covers
 /// (spec/ast.md §18.14, WP-4245).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
