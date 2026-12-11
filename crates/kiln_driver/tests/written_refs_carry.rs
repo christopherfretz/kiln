@@ -13711,8 +13711,8 @@ struct R {{
 /// each. The accounts are the same through a PCH, a module (image and
 /// replay) and when the middle of the chain was evaluated first. The bound
 /// on the work is pinned by counting trait-form evaluations, in
-/// `wp5059_trait_initializer_work_is_bounded` (kiln_parse's
-/// tests/written_refs.rs); the time limit here only stops a hang.
+/// `wp5059_trait_initializer_work_is_bounded` (`kiln_parse`'s
+/// `tests/written_refs.rs`); the time limit here only stops a hang.
 #[test]
 fn wp5059_trait_initializer_chain_is_bounded() {
     let dir = scratch("wp5059-trait-init-chain");
