@@ -35,12 +35,12 @@
 35:51-35:52  member  'f' -> UK::f@270:28 spec=Ret@35:26
 35:51-35:52  member  'f' -> UL::f@228:28 spec=Ret@35:26
 35:51-35:52  member  'f' -> ULV::f@267:29 spec=Ret@35:26
-35:51-35:52  member  'f' -> UN1::f@330:24 spec=Ret@35:26
-35:51-35:52  member  'f' -> UN2::f@333:24 spec=Ret@35:26
-35:51-35:52  member  'f' -> UN3::f@338:28 spec=Ret@35:26
-35:51-35:52  member  'f' -> UN4::f@344:25 spec=Ret@35:26
-35:51-35:52  member  'f' -> UN5::f@349:28 spec=Ret@35:26
-35:51-35:52  member  'f' -> UN7::f@356:30 spec=Ret@35:26
+35:51-35:52  member  'f' -> UN1::f@315:24 spec=Ret@35:26
+35:51-35:52  member  'f' -> UN2::f@318:24 spec=Ret@35:26
+35:51-35:52  member  'f' -> UN3::f@323:28 spec=Ret@35:26
+35:51-35:52  member  'f' -> UN4::f@329:25 spec=Ret@35:26
+35:51-35:52  member  'f' -> UN5::f@334:28 spec=Ret@35:26
+35:51-35:52  member  'f' -> UN7::f@341:30 spec=Ret@35:26
 35:51-35:52  member  'f' -> US::f@191:26 spec=Ret@35:26
 35:51-35:52  member  'f' -> USC::f@198:28 spec=Ret@35:26
 35:51-35:52  member  'f' -> UT::f@210:26 spec=Ret@35:26
@@ -61,12 +61,12 @@
 35:51-35:52  member  'f' -> UK::f@270:28 key=alias:Ret@35:26<UK>
 35:51-35:52  member  'f' -> UL::f@228:28 key=alias:Ret@35:26<UL>
 35:51-35:52  member  'f' -> ULV::f@267:29 key=alias:Ret@35:26<ULV>
-35:51-35:52  member  'f' -> UN1::f@330:24 key=alias:Ret@35:26<UN1>
-35:51-35:52  member  'f' -> UN2::f@333:24 key=alias:Ret@35:26<UN2>
-35:51-35:52  member  'f' -> UN3::f@338:28 key=alias:Ret@35:26<UN3>
-35:51-35:52  member  'f' -> UN4::f@344:25 key=alias:Ret@35:26<UN4>
-35:51-35:52  member  'f' -> UN5::f@349:28 key=alias:Ret@35:26<UN5>
-35:51-35:52  member  'f' -> UN7::f@356:30 key=alias:Ret@35:26<UN7>
+35:51-35:52  member  'f' -> UN1::f@315:24 key=alias:Ret@35:26<UN1>
+35:51-35:52  member  'f' -> UN2::f@318:24 key=alias:Ret@35:26<UN2>
+35:51-35:52  member  'f' -> UN3::f@323:28 key=alias:Ret@35:26<UN3>
+35:51-35:52  member  'f' -> UN4::f@329:25 key=alias:Ret@35:26<UN4>
+35:51-35:52  member  'f' -> UN5::f@334:28 key=alias:Ret@35:26<UN5>
+35:51-35:52  member  'f' -> UN7::f@341:30 key=alias:Ret@35:26<UN7>
 35:51-35:52  member  'f' -> US::f@191:26 key=alias:Ret@35:26<US>
 35:51-35:52  member  'f' -> USC::f@198:28 key=alias:Ret@35:26<USC>
 35:51-35:52  member  'f' -> UT::f@210:26 key=alias:Ret@35:26<UT>
@@ -501,126 +501,99 @@
 286:58-286:59  type  'T' -> T@286:17 in=G3V@286:26
 286:32-286:34  template  'IC' -> IC@26:32 in=G3V@286:26
 287:13-287:16  template  'G3V' -> G3V@286:26 in=g47@287:7
-293:62-293:63  template  'W' -> W@27:27 in=mk()::(lambda)::operator()@293:27
-294:49-294:51  expr  'mk' -> mk@293:13 in=P1@294:26 adl-ns= routes=ord(::->mk@293:13)
-294:56-294:57  operator  '(' -> mk()::(lambda)::operator()<int>@293:27 found=mk()::(lambda)::operator()@293:27 close=294:58 in=P1@294:26 how=member routes=none search=operator():member+conversions
-294:70-294:71  type  'T' -> T@294:17 in=P1@294:26
-294:31-294:33  template  'IC' -> IC@26:32 in=P1@294:26
-295:13-295:15  template  'P1' -> P1@294:26 in=g48@295:7
-296:59-296:60  template  'W' -> W@27:27 in=mk5()::(lambda)::operator()@296:28
-297:49-297:52  expr  'mk5' -> mk5@296:13 in=P5@297:26 adl-ns= routes=ord(::->mk5@296:13)
-297:57-297:58  operator  '(' -> mk5()::(lambda)::operator()@296:28 close=297:58 in=P5@297:26 how=member routes=none search=operator():member+conversions
-297:70-297:71  type  'T' -> T@297:17 in=P5@297:26
-297:31-297:33  template  'IC' -> IC@26:32 in=P5@297:26
-298:13-298:15  template  'P5' -> P5@297:26 in=k49@298:7
-299:75-299:76  template  'W' -> W@27:27 in=SG::(lambda)::operator()@299:40
-300:40-300:42  nns  'SG' -> SG@299:8 in=PS@300:26
-300:44-300:46  expr  'sg' -> SG::sg@299:35 q=300:40 in=PS@300:26
-300:46-300:47  operator  '(' -> SG::(lambda)::operator()<int>@299:40 found=SG::(lambda)::operator()@299:40 close=300:48 in=PS@300:26 how=member routes=none search=operator():member+conversions
-300:60-300:61  type  'T' -> T@300:17 in=PS@300:26
-300:31-300:33  template  'IC' -> IC@26:32 in=PS@300:26
-301:13-301:15  template  'PS' -> PS@300:26 in=k50@301:7
-302:75-302:76  template  'W' -> W@27:27 in=(lambda)::operator()@302:40
-303:40-303:42  expr  'vg' -> vg@302:35 found=vg@302:35 in=PV@303:26
-303:47-303:48  operator  '(' -> (lambda)::operator()<int>@302:40 found=(lambda)::operator()@302:40 close=303:49 in=PV@303:26 how=member routes=none search=operator():member+conversions
-303:61-303:62  type  'T' -> T@303:17 in=PV@303:26
-303:31-303:33  template  'IC' -> IC@26:32 in=PV@303:26
-304:13-304:15  template  'PV' -> PV@303:26 in=k51@304:7
-309:72-309:73  template  'W' -> W@27:27 in=SI::(lambda)::operator()@309:37
-310:40-310:42  nns  'SI' -> SI@309:8 in=C2@310:26
-310:44-310:46  expr  'sg' -> SI::sg@309:32 q=310:40 in=C2@310:26
-310:46-310:47  operator  '(' -> SI::(lambda)::operator()<int>@309:37 found=SI::(lambda)::operator()@309:37 close=310:48 in=C2@310:26 how=member routes=none search=operator():member+conversions
-310:60-310:61  type  'T' -> T@310:17 in=C2@310:26
-310:31-310:33  template  'IC' -> IC@26:32 in=C2@310:26
-311:13-311:15  template  'C2' -> C2@310:26 in=g52@311:7
-312:57-312:58  template  'W' -> W@27:27 in=NM::(lambda)::operator()@312:22
-313:40-313:42  type  'NM' -> NM@312:8 in=B1@313:26
-313:45-313:46  member  'f' -> NM::f@312:72 in=B1@313:26
-313:46-313:47  operator  '(' -> NM::(lambda)::operator()<int>@312:22 found=NM::(lambda)::operator()@312:22 close=313:48 in=B1@313:26 how=member routes=none search=operator():member+conversions
-313:60-313:61  type  'T' -> T@313:17 in=B1@313:26
-313:31-313:33  template  'IC' -> IC@26:32 in=B1@313:26
-314:13-314:15  template  'B1' -> B1@313:26 in=g53@314:7
-315:67-315:68  template  'W' -> W@27:27 in=AM::(lambda)::operator()@315:32
-316:40-316:42  nns  'AM' -> AM@315:8 in=B9@316:26
-316:44-316:45  type  'L' -> AM::L@315:19 q=316:40 in=B9@316:26
-316:47-316:48  operator  '(' -> AM::(lambda)::operator()<int>@315:32 found=AM::(lambda)::operator()@315:32 close=316:49 in=B9@316:26 how=member routes=none search=operator():member+conversions
-316:61-316:62  type  'T' -> T@316:17 in=B9@316:26
-316:31-316:33  template  'IC' -> IC@26:32 in=B9@316:26
-317:13-317:15  template  'B9' -> B9@316:26 in=g54@317:7
-318:56-318:57  template  'W' -> W@27:27 in=(lambda)::operator()@318:21
-319:40-319:42  expr  'lc' -> lc@318:16 in=LC@319:26
-319:42-319:43  operator  '(' -> (lambda)::operator()<int>@318:21 found=(lambda)::operator()@318:21 close=319:44 in=LC@319:26 how=member routes=none search=operator():member+conversions
-319:56-319:57  type  'T' -> T@319:17 in=LC@319:26
-319:31-319:33  template  'IC' -> IC@26:32 in=LC@319:26
-320:13-320:15  template  'LC' -> LC@319:26 in=k55@320:7
-328:45-328:46  type  'X' -> X@328:17 in=NB::type@328:38
-329:16-329:19  nns  'TrB' -> TrB@33:27 in=NGT@329:7
-329:27-329:31  type  'type' -> TrB<long>::type@33:39 q=329:16 in=NGT@329:7
-329:13-329:15  template  'NB' -> NB@328:27 in=NGT@329:7
-330:14-330:17  nns  'NGT' -> NGT@329:7 in=UN1::f@330:24
-330:19-330:23  type  'type' -> NB<Other>::type@328:38 q=330:14 in=UN1::f@330:24
-331:17-331:20  type  'UN1' -> UN1@330:8 in=k56@331:7
-331:13-331:16  template  'Ret' -> Ret@35:26 in=k56@331:7
-332:12-332:15  nns  'TrB' -> TrB@33:27 in=NTG@332:29
-332:23-332:27  type  'type' -> TrB<long>::type@33:39 q=332:12 in=NTG@332:29
-332:9-332:11  template  'NB' -> NB@328:27 in=NTG@332:29
-333:14-333:17  nns  'NTG' -> NTG@332:29 in=UN2::f@333:24
-333:19-333:23  type  'type' -> NB<Other>::type@328:38 q=333:14 in=UN2::f@333:24
-334:17-334:20  type  'UN2' -> UN2@333:8 in=k57@334:7
-334:13-334:16  template  'Ret' -> Ret@35:26 in=k57@334:7
-336:16-336:19  nns  'TrB' -> TrB@33:27 in=nq::NQG@336:7
-336:27-336:31  type  'type' -> TrB<long>::type@33:39 q=336:16 in=nq::NQG@336:7
-336:13-336:15  template  'NB' -> NB@328:27 in=nq::NQG@336:7
-338:14-338:16  nns  'nq' -> nq@335:11 in=UN3::f@338:28 routes=ord(::->nq@335:11)
-338:18-338:21  nns  'NQG' -> nq::NQG@336:7 q=338:14 in=UN3::f@338:28 routes=qual(nq@335:11->nq::NQG@336:7)
-338:23-338:27  type  'type' -> NB<Other>::type@328:38 q=338:18 in=UN3::f@338:28
-339:17-339:20  type  'UN3' -> UN3@338:8 in=k58@339:7
-339:13-339:16  template  'Ret' -> Ret@35:26 in=k58@339:7
-340:56-340:57  template  'W' -> W@27:27 in=(lambda)::operator()@340:25
-340:13-340:15  template  'NB' -> NB@328:27 in=NLT@340:7
-341:40-341:43  nns  'NLT' -> NLT@340:7 in=NL@341:26
-341:45-341:49  type  'type' -> NB<(lambda at extent-namespace-declarations.cpp:340:25)>::type@328:38 q=341:40 in=NL@341:26
-341:51-341:52  operator  '(' -> (lambda)::operator()@340:25 close=341:52 in=NL@341:26 how=member routes=none search=operator():member+conversions
-341:64-341:65  type  'T' -> T@341:17 in=NL@341:26
-341:31-341:33  template  'IC' -> IC@26:32 in=NL@341:26
-342:13-342:15  template  'NL' -> NL@341:26 in=k59@342:7
-343:17-343:21  nns  'TrBC' -> TrBC@34:27 in=NGTC@343:7
-343:29-343:33  type  'type' -> TrBC<long>::type@34:40 q=343:17 in=NGTC@343:7
-343:14-343:16  template  'NB' -> NB@328:27 in=NGTC@343:7
-344:14-344:18  nns  'NGTC' -> NGTC@343:7 in=UN4::f@344:25
-344:20-344:24  type  'type' -> NB<Meta>::type@328:38 q=344:14 in=UN4::f@344:25
-345:17-345:20  type  'UN4' -> UN4@344:8 in=c60@345:7
-345:13-345:16  template  'Ret' -> Ret@35:26 in=c60@345:7
-347:9-347:12  using-decl  'NGT' -> NGT@329:7 q=::347:7 in=nu::NGT@347:9 routes=qual(::->NGT@329:7)
-349:14-349:16  nns  'nu' -> nu@346:11 in=UN5::f@349:28 routes=ord(::->nu@346:11)
-349:18-349:21  nns  'NGT' -> NGT@329:7 q=349:14 in=UN5::f@349:28 routes=qual(nu@346:11->nu::NGT@347:9)
-349:23-349:27  type  'type' -> NB<Other>::type@328:38 q=349:18 in=UN5::f@349:28
-350:17-350:20  type  'UN5' -> UN5@349:8 in=k61@350:7
-350:13-350:16  template  'Ret' -> Ret@35:26 in=k61@350:7
-351:14-351:17  nns  'NGT' -> NGT@329:7 in=UN6@351:8
-351:19-351:23  base  'type' -> NB<Other>::type@328:38 q=351:14 in=UN6@351:8
-352:54-352:58  type  'Meta' -> Meta@30:8 in=NBS@352:26
-352:60-352:63  type  'UN6' -> UN6@351:8 in=NBS@352:26
-352:75-352:76  type  'T' -> T@352:17 in=NBS@352:26
-352:32-352:34  template  'IC' -> IC@26:32 in=NBS@352:26
-353:13-353:16  template  'NBS' -> NBS@352:26 in=k62@353:7
-354:44-354:45  type  'X' -> X@354:17 in=NI::In::x@354:46
-355:16-355:19  nns  'TrB' -> TrB@33:27 in=NGI@355:7
-355:27-355:31  type  'type' -> TrB<long>::type@33:39 q=355:16 in=NGI@355:7
-355:13-355:15  template  'NI' -> NI@354:27 in=NGI@355:7
-356:21-356:24  nns  'NGI' -> NGI@355:7 in=UN7::f@356:30
-356:26-356:28  type  'In' -> NI<Other>::In@354:39 q=356:21 in=UN7::f@356:30
-357:17-357:20  type  'UN7' -> UN7@356:8 in=k63@357:7
-357:13-357:16  template  'Ret' -> Ret@35:26 in=k63@357:7
-358:53-358:54  template  'W' -> W@27:27 in=(lambda)::operator()@358:22
-359:16-359:19  type  'NLC' -> NLC@358:7 in=NHL@359:7
-359:13-359:15  template  'NB' -> NB@328:27 in=NHL@359:7
-360:40-360:43  nns  'NHL' -> NHL@359:7 in=NH@360:26
-360:45-360:49  type  'type' -> NB<(lambda at extent-namespace-declarations.cpp:358:22)>::type@328:38 q=360:40 in=NH@360:26
-360:51-360:52  operator  '(' -> (lambda)::operator()@358:22 close=360:52 in=NH@360:26 how=member routes=none search=operator():member+conversions
-360:64-360:65  type  'T' -> T@360:17 in=NH@360:26
-360:31-360:33  template  'IC' -> IC@26:32 in=NH@360:26
-361:13-361:15  template  'NH' -> NH@360:26 in=k64@361:7
+294:62-294:63  template  'W' -> W@27:27 in=mk()::(lambda)::operator()@294:27
+295:49-295:51  expr  'mk' -> mk@294:13 in=P1@295:26 adl-ns= routes=ord(::->mk@294:13)
+295:56-295:57  operator  '(' -> mk()::(lambda)::operator()<int>@294:27 found=mk()::(lambda)::operator()@294:27 close=295:58 in=P1@295:26 how=member routes=none search=operator():member+conversions
+295:70-295:71  type  'T' -> T@295:17 in=P1@295:26
+295:31-295:33  template  'IC' -> IC@26:32 in=P1@295:26
+296:13-296:15  template  'P1' -> P1@295:26 in=g48@296:7
+297:59-297:60  template  'W' -> W@27:27 in=mk5()::(lambda)::operator()@297:28
+298:49-298:52  expr  'mk5' -> mk5@297:13 in=P5@298:26 adl-ns= routes=ord(::->mk5@297:13)
+298:57-298:58  operator  '(' -> mk5()::(lambda)::operator()@297:28 close=298:58 in=P5@298:26 how=member routes=none search=operator():member+conversions
+298:70-298:71  type  'T' -> T@298:17 in=P5@298:26
+298:31-298:33  template  'IC' -> IC@26:32 in=P5@298:26
+299:13-299:15  template  'P5' -> P5@298:26 in=k49@299:7
+300:75-300:76  template  'W' -> W@27:27 in=SG::(lambda)::operator()@300:40
+301:40-301:42  nns  'SG' -> SG@300:8 in=PS@301:26
+301:44-301:46  expr  'sg' -> SG::sg@300:35 q=301:40 in=PS@301:26
+301:46-301:47  operator  '(' -> SG::(lambda)::operator()<int>@300:40 found=SG::(lambda)::operator()@300:40 close=301:48 in=PS@301:26 how=member routes=none search=operator():member+conversions
+301:60-301:61  type  'T' -> T@301:17 in=PS@301:26
+301:31-301:33  template  'IC' -> IC@26:32 in=PS@301:26
+302:13-302:15  template  'PS' -> PS@301:26 in=k50@302:7
+303:75-303:76  template  'W' -> W@27:27 in=(lambda)::operator()@303:40
+304:40-304:42  expr  'vg' -> vg@303:35 found=vg@303:35 in=PV@304:26
+304:47-304:48  operator  '(' -> (lambda)::operator()<int>@303:40 found=(lambda)::operator()@303:40 close=304:49 in=PV@304:26 how=member routes=none search=operator():member+conversions
+304:61-304:62  type  'T' -> T@304:17 in=PV@304:26
+304:31-304:33  template  'IC' -> IC@26:32 in=PV@304:26
+305:13-305:15  template  'PV' -> PV@304:26 in=k51@305:7
+313:45-313:46  type  'X' -> X@313:17 in=NB::type@313:38
+314:16-314:19  nns  'TrB' -> TrB@33:27 in=NGT@314:7
+314:27-314:31  type  'type' -> TrB<long>::type@33:39 q=314:16 in=NGT@314:7
+314:13-314:15  template  'NB' -> NB@313:27 in=NGT@314:7
+315:14-315:17  nns  'NGT' -> NGT@314:7 in=UN1::f@315:24
+315:19-315:23  type  'type' -> NB<Other>::type@313:38 q=315:14 in=UN1::f@315:24
+316:17-316:20  type  'UN1' -> UN1@315:8 in=k56@316:7
+316:13-316:16  template  'Ret' -> Ret@35:26 in=k56@316:7
+317:12-317:15  nns  'TrB' -> TrB@33:27 in=NTG@317:29
+317:23-317:27  type  'type' -> TrB<long>::type@33:39 q=317:12 in=NTG@317:29
+317:9-317:11  template  'NB' -> NB@313:27 in=NTG@317:29
+318:14-318:17  nns  'NTG' -> NTG@317:29 in=UN2::f@318:24
+318:19-318:23  type  'type' -> NB<Other>::type@313:38 q=318:14 in=UN2::f@318:24
+319:17-319:20  type  'UN2' -> UN2@318:8 in=k57@319:7
+319:13-319:16  template  'Ret' -> Ret@35:26 in=k57@319:7
+321:16-321:19  nns  'TrB' -> TrB@33:27 in=nq::NQG@321:7
+321:27-321:31  type  'type' -> TrB<long>::type@33:39 q=321:16 in=nq::NQG@321:7
+321:13-321:15  template  'NB' -> NB@313:27 in=nq::NQG@321:7
+323:14-323:16  nns  'nq' -> nq@320:11 in=UN3::f@323:28 routes=ord(::->nq@320:11)
+323:18-323:21  nns  'NQG' -> nq::NQG@321:7 q=323:14 in=UN3::f@323:28 routes=qual(nq@320:11->nq::NQG@321:7)
+323:23-323:27  type  'type' -> NB<Other>::type@313:38 q=323:18 in=UN3::f@323:28
+324:17-324:20  type  'UN3' -> UN3@323:8 in=k58@324:7
+324:13-324:16  template  'Ret' -> Ret@35:26 in=k58@324:7
+325:56-325:57  template  'W' -> W@27:27 in=(lambda)::operator()@325:25
+325:13-325:15  template  'NB' -> NB@313:27 in=NLT@325:7
+326:40-326:43  nns  'NLT' -> NLT@325:7 in=NL@326:26
+326:45-326:49  type  'type' -> NB<(lambda at extent-namespace-declarations.cpp:325:25)>::type@313:38 q=326:40 in=NL@326:26
+326:51-326:52  operator  '(' -> (lambda)::operator()@325:25 close=326:52 in=NL@326:26 how=member routes=none search=operator():member+conversions
+326:64-326:65  type  'T' -> T@326:17 in=NL@326:26
+326:31-326:33  template  'IC' -> IC@26:32 in=NL@326:26
+327:13-327:15  template  'NL' -> NL@326:26 in=k59@327:7
+328:17-328:21  nns  'TrBC' -> TrBC@34:27 in=NGTC@328:7
+328:29-328:33  type  'type' -> TrBC<long>::type@34:40 q=328:17 in=NGTC@328:7
+328:14-328:16  template  'NB' -> NB@313:27 in=NGTC@328:7
+329:14-329:18  nns  'NGTC' -> NGTC@328:7 in=UN4::f@329:25
+329:20-329:24  type  'type' -> NB<Meta>::type@313:38 q=329:14 in=UN4::f@329:25
+330:17-330:20  type  'UN4' -> UN4@329:8 in=c60@330:7
+330:13-330:16  template  'Ret' -> Ret@35:26 in=c60@330:7
+332:9-332:12  using-decl  'NGT' -> NGT@314:7 q=::332:7 in=nu::NGT@332:9 routes=qual(::->NGT@314:7)
+334:14-334:16  nns  'nu' -> nu@331:11 in=UN5::f@334:28 routes=ord(::->nu@331:11)
+334:18-334:21  nns  'NGT' -> NGT@314:7 q=334:14 in=UN5::f@334:28 routes=qual(nu@331:11->nu::NGT@332:9)
+334:23-334:27  type  'type' -> NB<Other>::type@313:38 q=334:18 in=UN5::f@334:28
+335:17-335:20  type  'UN5' -> UN5@334:8 in=k61@335:7
+335:13-335:16  template  'Ret' -> Ret@35:26 in=k61@335:7
+336:14-336:17  nns  'NGT' -> NGT@314:7 in=UN6@336:8
+336:19-336:23  base  'type' -> NB<Other>::type@313:38 q=336:14 in=UN6@336:8
+337:54-337:58  type  'Meta' -> Meta@30:8 in=NBS@337:26
+337:60-337:63  type  'UN6' -> UN6@336:8 in=NBS@337:26
+337:75-337:76  type  'T' -> T@337:17 in=NBS@337:26
+337:32-337:34  template  'IC' -> IC@26:32 in=NBS@337:26
+338:13-338:16  template  'NBS' -> NBS@337:26 in=k62@338:7
+339:44-339:45  type  'X' -> X@339:17 in=NI::In::x@339:46
+340:16-340:19  nns  'TrB' -> TrB@33:27 in=NGI@340:7
+340:27-340:31  type  'type' -> TrB<long>::type@33:39 q=340:16 in=NGI@340:7
+340:13-340:15  template  'NI' -> NI@339:27 in=NGI@340:7
+341:21-341:24  nns  'NGI' -> NGI@340:7 in=UN7::f@341:30
+341:26-341:28  type  'In' -> NI<Other>::In@339:39 q=341:21 in=UN7::f@341:30
+342:17-342:20  type  'UN7' -> UN7@341:8 in=k63@342:7
+342:13-342:16  template  'Ret' -> Ret@35:26 in=k63@342:7
+343:53-343:54  template  'W' -> W@27:27 in=(lambda)::operator()@343:22
+344:16-344:19  type  'NLC' -> NLC@343:7 in=NHL@344:7
+344:13-344:15  template  'NB' -> NB@313:27 in=NHL@344:7
+345:40-345:43  nns  'NHL' -> NHL@344:7 in=NH@345:26
+345:45-345:49  type  'type' -> NB<(lambda at extent-namespace-declarations.cpp:343:22)>::type@313:38 q=345:40 in=NH@345:26
+345:51-345:52  operator  '(' -> (lambda)::operator()@343:22 close=345:52 in=NH@345:26 how=member routes=none search=operator():member+conversions
+345:64-345:65  type  'T' -> T@345:17 in=NH@345:26
+345:31-345:33  template  'IC' -> IC@26:32 in=NH@345:26
+346:13-346:15  template  'NH' -> NH@345:26 in=k64@346:7
 keys  key=alias:AD@223:26<int> rows=1 unaccounted=1
 keys  key=alias:AD@223:26<int> place=written:template@224:12
 keys  key=alias:AD@223:26<int> root[0]=decltype((int{} , &vb))
@@ -636,15 +609,6 @@ keys  key=alias:AdlN@54:26<ns::Tn> rows=1 unaccounted=1
 keys  key=alias:AdlN@54:26<ns::Tn> place=written:template@55:12
 keys  key=alias:AdlN@54:26<ns::Tn> root[0]=decltype(adl_n(ns::Tn{}))
 keys  key=alias:AdlN@54:26<ns::Tn> unaccounted-misses=1
-keys  key=alias:B1@313:26<int> rows=0 unaccounted=0
-keys  key=alias:B1@313:26<int> place=written:template@314:13
-keys  key=alias:B1@313:26<int> root[0]=IC<bool, NM{{}}.f(0) && sizeof(int)>
-keys  key=alias:B9@316:26<int> rows=0 unaccounted=0
-keys  key=alias:B9@316:26<int> place=written:template@317:13
-keys  key=alias:B9@316:26<int> root[0]=IC<bool, AM::L{}(0) && sizeof(int)>
-keys  key=alias:C2@310:26<int> rows=0 unaccounted=0
-keys  key=alias:C2@310:26<int> place=written:template@311:13
-keys  key=alias:C2@310:26<int> root[0]=IC<bool, SI::sg(0) && sizeof(int)>
 keys  key=alias:CF@85:26<int> rows=0 unaccounted=0
 keys  key=alias:CF@85:26<int> place=written:template@86:12
 keys  key=alias:CF@85:26<int> root[0]=IC<bool, cf() && sizeof(int)>
@@ -762,14 +726,10 @@ keys  key=alias:Inv@272:26<lamv::(lambda #1)> rows=1 unaccounted=1
 keys  key=alias:Inv@272:26<lamv::(lambda #1)> place=written:template@273:13
 keys  key=alias:Inv@272:26<lamv::(lambda #1)> root[0]=decltype((void)(*((lambda) *)0)() , true)
 keys  key=alias:Inv@272:26<lamv::(lambda #1)> unaccounted-misses=1
-keys  key=alias:LC@319:26<int> rows=0 unaccounted=1
-keys  key=alias:LC@319:26<int> place=written:template@320:13
-keys  key=alias:LC@319:26<int> root[0]=IC<bool, lc(0) && sizeof(int)>
-keys  key=alias:LC@319:26<int> unaccounted-misses=1
-keys  key=alias:NBS@352:26<int> rows=0 unaccounted=1
-keys  key=alias:NBS@352:26<int> place=written:template@353:13
-keys  key=alias:NBS@352:26<int> root[0]=IC<bool, __is_base_of(Meta, UN6) && sizeof(int)>
-keys  key=alias:NBS@352:26<int> unaccounted-misses=1
+keys  key=alias:NBS@337:26<int> rows=0 unaccounted=1
+keys  key=alias:NBS@337:26<int> place=written:template@338:13
+keys  key=alias:NBS@337:26<int> root[0]=IC<bool, __is_base_of(Meta, UN6) && sizeof(int)>
+keys  key=alias:NBS@337:26<int> unaccounted-misses=1
 keys  key=alias:NF@177:26<int> rows=1 unaccounted=1
 keys  key=alias:NF@177:26<int> place=written:template@178:13
 keys  key=alias:NF@177:26<int> root[0]=IC<bool, noexcept(nf(int{}))>
@@ -781,29 +741,29 @@ keys  key=alias:NG@123:26<int> unaccounted-misses=1
 keys  key=alias:NGC@125:26<int> rows=0 unaccounted=0
 keys  key=alias:NGC@125:26<int> place=written:template@126:13
 keys  key=alias:NGC@125:26<int> root[0]=TrBC<long>::type
-keys  key=alias:NH@360:26<int> rows=0 unaccounted=1
-keys  key=alias:NH@360:26<int> place=written:template@361:13
-keys  key=alias:NH@360:26<int> root[0]=IC<bool, NHL::type{}() && sizeof(int)>
-keys  key=alias:NH@360:26<int> unaccounted-misses=1
-keys  key=alias:NL@341:26<int> rows=0 unaccounted=1
-keys  key=alias:NL@341:26<int> place=written:template@342:13
-keys  key=alias:NL@341:26<int> root[0]=IC<bool, NLT::type{}() && sizeof(int)>
-keys  key=alias:NL@341:26<int> unaccounted-misses=1
-keys  key=alias:P1@294:26<int> rows=0 unaccounted=0
-keys  key=alias:P1@294:26<int> place=written:template@295:13
-keys  key=alias:P1@294:26<int> root[0]=IC<bool, decltype(mk()){}(0) && sizeof(int)>
-keys  key=alias:P5@297:26<int> rows=0 unaccounted=1
-keys  key=alias:P5@297:26<int> place=written:template@298:13
-keys  key=alias:P5@297:26<int> root[0]=IC<bool, decltype(mk5()){}() && sizeof(int)>
-keys  key=alias:P5@297:26<int> unaccounted-misses=1
-keys  key=alias:PS@300:26<int> rows=0 unaccounted=1
-keys  key=alias:PS@300:26<int> place=written:template@301:13
-keys  key=alias:PS@300:26<int> root[0]=IC<bool, SG::sg(0) && sizeof(int)>
-keys  key=alias:PS@300:26<int> unaccounted-misses=1
-keys  key=alias:PV@303:26<int> rows=0 unaccounted=1
-keys  key=alias:PV@303:26<int> place=written:template@304:13
-keys  key=alias:PV@303:26<int> root[0]=IC<bool, vg<int>(0) && sizeof(int)>
-keys  key=alias:PV@303:26<int> unaccounted-misses=1
+keys  key=alias:NH@345:26<int> rows=0 unaccounted=1
+keys  key=alias:NH@345:26<int> place=written:template@346:13
+keys  key=alias:NH@345:26<int> root[0]=IC<bool, NHL::type{}() && sizeof(int)>
+keys  key=alias:NH@345:26<int> unaccounted-misses=1
+keys  key=alias:NL@326:26<int> rows=0 unaccounted=1
+keys  key=alias:NL@326:26<int> place=written:template@327:13
+keys  key=alias:NL@326:26<int> root[0]=IC<bool, NLT::type{}() && sizeof(int)>
+keys  key=alias:NL@326:26<int> unaccounted-misses=1
+keys  key=alias:P1@295:26<int> rows=0 unaccounted=0
+keys  key=alias:P1@295:26<int> place=written:template@296:13
+keys  key=alias:P1@295:26<int> root[0]=IC<bool, decltype(mk()){}(0) && sizeof(int)>
+keys  key=alias:P5@298:26<int> rows=0 unaccounted=1
+keys  key=alias:P5@298:26<int> place=written:template@299:13
+keys  key=alias:P5@298:26<int> root[0]=IC<bool, decltype(mk5()){}() && sizeof(int)>
+keys  key=alias:P5@298:26<int> unaccounted-misses=1
+keys  key=alias:PS@301:26<int> rows=0 unaccounted=1
+keys  key=alias:PS@301:26<int> place=written:template@302:13
+keys  key=alias:PS@301:26<int> root[0]=IC<bool, SG::sg(0) && sizeof(int)>
+keys  key=alias:PS@301:26<int> unaccounted-misses=1
+keys  key=alias:PV@304:26<int> rows=0 unaccounted=1
+keys  key=alias:PV@304:26<int> place=written:template@305:13
+keys  key=alias:PV@304:26<int> root[0]=IC<bool, vg<int>(0) && sizeof(int)>
+keys  key=alias:PV@304:26<int> unaccounted-misses=1
 keys  key=alias:Ret@35:26<DS> rows=1 unaccounted=1
 keys  key=alias:Ret@35:26<DS> place=written:template@73:12
 keys  key=alias:Ret@35:26<DS> root[0]=decltype(((DS *)0)->f())
@@ -850,26 +810,26 @@ keys  key=alias:Ret@35:26<ULV> rows=1 unaccounted=0
 keys  key=alias:Ret@35:26<ULV> place=written:template@268:13
 keys  key=alias:Ret@35:26<ULV> root[0]=decltype(((ULV *)0)->f())
 keys  key=alias:Ret@35:26<UN1> rows=1 unaccounted=1
-keys  key=alias:Ret@35:26<UN1> place=written:template@331:13
+keys  key=alias:Ret@35:26<UN1> place=written:template@316:13
 keys  key=alias:Ret@35:26<UN1> root[0]=decltype(((UN1 *)0)->f())
 keys  key=alias:Ret@35:26<UN1> unaccounted-misses=1
 keys  key=alias:Ret@35:26<UN2> rows=1 unaccounted=1
-keys  key=alias:Ret@35:26<UN2> place=written:template@334:13
+keys  key=alias:Ret@35:26<UN2> place=written:template@319:13
 keys  key=alias:Ret@35:26<UN2> root[0]=decltype(((UN2 *)0)->f())
 keys  key=alias:Ret@35:26<UN2> unaccounted-misses=1
 keys  key=alias:Ret@35:26<UN3> rows=1 unaccounted=1
-keys  key=alias:Ret@35:26<UN3> place=written:template@339:13
+keys  key=alias:Ret@35:26<UN3> place=written:template@324:13
 keys  key=alias:Ret@35:26<UN3> root[0]=decltype(((UN3 *)0)->f())
 keys  key=alias:Ret@35:26<UN3> unaccounted-misses=1
 keys  key=alias:Ret@35:26<UN4> rows=1 unaccounted=0
-keys  key=alias:Ret@35:26<UN4> place=written:template@345:13
+keys  key=alias:Ret@35:26<UN4> place=written:template@330:13
 keys  key=alias:Ret@35:26<UN4> root[0]=decltype(((UN4 *)0)->f())
 keys  key=alias:Ret@35:26<UN5> rows=1 unaccounted=1
-keys  key=alias:Ret@35:26<UN5> place=written:template@350:13
+keys  key=alias:Ret@35:26<UN5> place=written:template@335:13
 keys  key=alias:Ret@35:26<UN5> root[0]=decltype(((UN5 *)0)->f())
 keys  key=alias:Ret@35:26<UN5> unaccounted-misses=1
 keys  key=alias:Ret@35:26<UN7> rows=1 unaccounted=1
-keys  key=alias:Ret@35:26<UN7> place=written:template@357:13
+keys  key=alias:Ret@35:26<UN7> place=written:template@342:13
 keys  key=alias:Ret@35:26<UN7> root[0]=decltype(((UN7 *)0)->f())
 keys  key=alias:Ret@35:26<UN7> unaccounted-misses=1
 keys  key=alias:Ret@35:26<US> rows=1 unaccounted=1
@@ -992,15 +952,10 @@ token-less  272:54  builtin-conversion -> (builtin) in=Inv@272:26 spec=Inv@272:2
 token-less  281:62  builtin-conversion -> (builtin) in=G1@281:26 how=builtin
 token-less  283:51  builtin-conversion -> (builtin) in=G1V@283:26 how=builtin
 token-less  286:51  builtin-conversion -> (builtin) in=G3V@286:26 how=builtin
-token-less  294:63  builtin-conversion -> (builtin) in=P1@294:26 how=builtin
-token-less  297:63  builtin-conversion -> (builtin) in=P5@297:26 how=builtin
-token-less  300:53  builtin-conversion -> (builtin) in=PS@300:26 how=builtin
-token-less  303:54  builtin-conversion -> (builtin) in=PV@303:26 how=builtin
-token-less  310:53  builtin-conversion -> (builtin) in=C2@310:26 how=builtin
-token-less  313:43  converting-ctor -> NM::(lambda)::(lambda)@312:22 in=B1@313:26 how=member
-token-less  313:53  builtin-conversion -> (builtin) in=B1@313:26 how=builtin
-token-less  316:54  builtin-conversion -> (builtin) in=B9@316:26 how=builtin
-token-less  319:49  builtin-conversion -> (builtin) in=LC@319:26 how=builtin
-token-less  341:57  builtin-conversion -> (builtin) in=NL@341:26 how=builtin
-token-less  352:68  builtin-conversion -> (builtin) in=NBS@352:26 how=builtin
-token-less  360:57  builtin-conversion -> (builtin) in=NH@360:26 how=builtin
+token-less  295:63  builtin-conversion -> (builtin) in=P1@295:26 how=builtin
+token-less  298:63  builtin-conversion -> (builtin) in=P5@298:26 how=builtin
+token-less  301:53  builtin-conversion -> (builtin) in=PS@301:26 how=builtin
+token-less  304:54  builtin-conversion -> (builtin) in=PV@304:26 how=builtin
+token-less  326:57  builtin-conversion -> (builtin) in=NL@326:26 how=builtin
+token-less  337:68  builtin-conversion -> (builtin) in=NBS@337:26 how=builtin
+token-less  345:57  builtin-conversion -> (builtin) in=NH@345:26 how=builtin
