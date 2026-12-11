@@ -35284,7 +35284,7 @@ fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
                 "compat={clang_compat}: unexpected unaccounted note\n{dump}"
             );
             for (id, k) in refs.subst_keys() {
-                let want = if decl_name(k.template) == "dep_splice" { 1 } else { 0 };
+                let want = u16::from(decl_name(k.template) == "dep_splice");
                 assert_eq!(
                     k.unaccounted(),
                     Some(want),
@@ -39745,7 +39745,6 @@ namespace n2 {
 /// Controls (`fc`, `fx`, `fd`) stay complete in both.
 #[test]
 fn wp5102_deduction_value_reads_flip_twins() {
-    let src = include_str!("../../../tests/conformance/written_refs/deduction-value-reads.cpp");
     const FAILED: [&str; 6] = [
         "deduce:f<long>",
         "deduce:h<long>",
@@ -39755,6 +39754,7 @@ fn wp5102_deduction_value_reads_flip_twins() {
         "deduce:d<long, Value",
     ];
     const CONTROLS: [&str; 3] = ["deduce:fc<int>", "deduce:fx<int>", "deduce:fd<NoDef>"];
+    let src = include_str!("../../../tests/conformance/written_refs/deduction-value-reads.cpp");
     for compat in [19, 22] {
         for size in ["int", "long"] {
             let twin =
