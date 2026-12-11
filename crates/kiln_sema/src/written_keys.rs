@@ -21,7 +21,7 @@
 //! scope also holds its key's root (§18.14.10), set once by the site and
 //! committed with the rows.
 
-use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits, EnumData};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, TypeTrait, UnaryOp};
 use kiln_ast::ids::ListId;
 use kiln_ast::names::DeclName;
@@ -166,6 +166,183 @@ fn is_pure_type_trait(trait_kind: TypeTrait) -> bool {
     )
 }
 
+/// The builtin type-trait families of spec/ast.md §18.14.11 (WP-5033;
+/// `docs/design/wp-5033-trait-extents.md` §1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TraitFamily {
+    /// Structural and qualifier traits: proved outright
+    /// ([`is_pure_type_trait`]).
+    Pure,
+    /// T1: reads the operand classes' completions (bits, bases, fields,
+    /// layout) and, for some, their selected special members or `==`.
+    ClassProperty,
+    /// T2: builds an operation on `declval` operands and runs overload
+    /// resolution, access and deletedness on it.
+    Operation,
+    /// T3: charged as an unproved unevaluated form.
+    Charged,
+}
+
+/// The family of builtin trait `t` (a closed list: a trait not named here
+/// charges).
+pub(crate) fn trait_family(t: TypeTrait) -> TraitFamily {
+    use TypeTrait as T;
+    if is_pure_type_trait(t) {
+        return TraitFamily::Pure;
+    }
+    match t {
+        T::HasTrivialAssign
+        | T::HasTrivialDefaultConstructor
+        | T::HasTrivialCopy
+        | T::HasTrivialDestructor
+        | T::HasTrivialMoveAssign
+        | T::HasTrivialMoveConstructor
+        | T::HasUniqueObjectRepresentations
+        | T::HasVirtualDestructor
+        | T::IsAbstract
+        | T::IsAggregate
+        | T::IsDestructible
+        | T::IsEmpty
+        | T::IsFinal
+        | T::IsLiteral
+        | T::IsLiteralType
+        | T::IsNothrowDestructible
+        | T::IsPod
+        | T::IsPolymorphic
+        | T::IsReferenceable
+        | T::IsScopedEnum
+        | T::IsStandardLayout
+        | T::IsTrivial
+        | T::IsTriviallyCopyable
+        | T::IsTriviallyDestructible
+        | T::IsTriviallyEqualityComparable
+        | T::IsTriviallyRelocatable
+        | T::CanPassInRegs
+        | T::IsBitwiseCloneable
+        | T::IsImplicitLifetime
+        | T::IsCppTriviallyRelocatable
+        | T::IsBaseOf
+        | T::IsVirtualBaseOf => TraitFamily::ClassProperty,
+        T::IsConstructible
+        | T::IsNothrowConstructible
+        | T::IsTriviallyConstructible
+        | T::IsAssignable
+        | T::IsNothrowAssignable
+        | T::IsTriviallyAssignable
+        | T::IsConvertible
+        | T::IsConvertibleTo
+        | T::IsNothrowConvertible
+        | T::IsInvocable
+        | T::IsNothrowInvocable
+        | T::ReferenceBindsToTemporary
+        | T::ReferenceConstructsFromTemporary
+        | T::ReferenceConvertsFromTemporary
+        | T::HasNothrowAssign
+        | T::HasNothrowConstructor
+        | T::HasNothrowCopy
+        | T::HasNothrowMoveAssign
+        | T::LtSynthesizesFromSpaceship
+        | T::LeSynthesizesFromSpaceship
+        | T::GtSynthesizesFromSpaceship
+        | T::GeSynthesizesFromSpaceship => TraitFamily::Operation,
+        // `IsCompleteType` (order-dependent), `StructuredBindingSize`
+        // (reads `tuple_size`), `IsLayoutCompatible`,
+        // `IsPointerInterconvertibleBaseOf`, `IsStructural`, and every
+        // trait not listed.
+        _ => TraitFamily::Charged,
+    }
+}
+
+/// Whether trait `t` is accounted through the extents it reads (T1 / T2;
+/// spec/ast.md §18.14.11, WP-5033).
+pub(crate) fn trait_reads_extents(t: TypeTrait) -> bool {
+    matches!(trait_family(t), TraitFamily::ClassProperty | TraitFamily::Operation)
+}
+
+/// The holder a non-dependent T1 / T2 trait was evaluated under (WP-5033
+/// M1): a recording key scope (index, serial), an entity extent (serial) or
+/// a deduction attempt (serial, default-argument part).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum HolderStamp {
+    Key(u32, u32),
+    Extent(u32),
+    Attempt(u32, bool),
+}
+
+/// The subobject height past which the M2 operand walk charges (WP-5033
+/// r2 F1, made a property of the class in r3).
+const OPERAND_WALK_CAP: u32 = 16;
+
+/// A memoized M2 operand walk of a class (spec/ast.md §18.14.11, WP-5033
+/// r3 F5), keyed by first declaration in `KeyScopes::operand_walks`. Both
+/// are pure functions of the class's (fixed) subobject structure and of
+/// `TemplState::extent_miss`, so a memo hit answers as a fresh walk would.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OperandWalk {
+    /// A class of its subobject closure is in `extent_miss`, or its
+    /// subobject height exceeds [`OPERAND_WALK_CAP`]. Permanent: classes
+    /// only enter `extent_miss` (a removal of a memoized class clears the
+    /// memo).
+    Missed,
+    /// No class of its subobject closure is in `extent_miss`; its
+    /// subobject height. Every class of that closure has a `Clean` entry
+    /// too, so a class with a `Clean` entry entering `extent_miss` drops
+    /// every `Clean` entry ([`Sema::insert_extent_miss`]).
+    Clean(u8),
+}
+
+/// One step of the M2 operand walk: whether the class reads a missed
+/// completion, whether that answer is independent of the open extents
+/// (memoizable), and its subobject height.
+#[derive(Clone, Copy)]
+struct WalkStep {
+    missed: bool,
+    cacheable: bool,
+    height: u32,
+}
+
+/// An open trait read scope (spec/ast.md §18.14.11, WP-5055 §3.2): where
+/// its reads start in `KeyScopes::class_reads`, the holder it drains to,
+/// and whether the debug-only audit is armed for it.
+#[derive(Clone, Copy)]
+pub(crate) struct TraitReads {
+    mark: usize,
+    holder: HolderStamp,
+    #[cfg(debug_assertions)]
+    audited: bool,
+}
+
+/// Which set a lazily computed member fact records its miss in (WP-5033
+/// M3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum MemberFact {
+    /// The member's declaration (an implicit special member, an inheriting
+    /// constructor, an out-of-line defaulted comparison's deletedness):
+    /// `TemplState::extent_miss`, probed where the member is a candidate.
+    Declaration,
+    /// A computed implicit or defaulted exception specification:
+    /// `TemplState::exc_spec_miss`, read by the exception-specification
+    /// proof.
+    ExceptionSpec,
+}
+
+/// An open lazy member extent ([`Sema::begin_member_extent`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MemberExtent {
+    active: bool,
+    /// The unobservable exception-specification depth at the begin.
+    saved_unobservable: u32,
+    /// Whether the result is observed by the holder below.
+    observed: bool,
+}
+
+impl MemberExtent {
+    /// Whether the extent is open (substitution keys are on).
+    pub(crate) const fn is_active(self) -> bool {
+        self.active
+    }
+}
+
 fn is_safe_builtin_cast(kind: CastKind, allow_dependent: bool) -> bool {
     matches!(
         kind,
@@ -187,6 +364,18 @@ fn is_safe_builtin_cast(kind: CastKind, allow_dependent: bool) -> bool {
 
 /// Per-check step budget for dependent base-chain purity walks.
 const PURITY_STEP_LIMIT: u32 = 4096;
+
+/// Depth and step limits of one WP-5061 R3 recorded-typedef walk; a walk
+/// that reaches either fails closed.
+const R3_DEPTH_LIMIT: u32 = 32;
+const R3_STEP_LIMIT: u32 = 1024;
+
+/// One step of an R3 walk at `depth`: `false` once a limit is reached.
+fn r3_tick(steps: &std::cell::Cell<u32>, depth: u32) -> bool {
+    let n = steps.get();
+    steps.set(n.saturating_add(1));
+    depth <= R3_DEPTH_LIMIT && n < R3_STEP_LIMIT
+}
 
 /// Transient per-TU memoization for dependent base-chain purity checks
 /// (not serialized; zero allocation while keys are off).
@@ -381,6 +570,8 @@ struct DeducedDefaultAttempt {
     /// deduction is accepted or rejected.
     signature_missed: bool,
     delegations: Vec<SubstDelegation>,
+    /// The holder serial of this attempt (WP-5033 M1).
+    serial: u32,
 }
 
 /// An open entity extent (class specialization completion, member class
@@ -393,6 +584,8 @@ struct Extent {
     const_eval_depth: u32,
     entity: DeclId,
     missed: bool,
+    /// The holder serial of this extent (WP-5033 M1).
+    serial: u32,
 }
 
 /// On-demand instantiation parts governed by Rule X2 (§18.14.11, WP-5026).
@@ -884,6 +1077,38 @@ pub(crate) struct KeyScopes {
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// The next scope's serial.
     serial: u32,
+    /// The next entity extent's or deduction attempt's holder serial
+    /// (WP-5033 M1).
+    holder_serial: u32,
+    /// The holder each non-dependent T1 / T2 builtin trait node was
+    /// evaluated under (spec/ast.md §18.14.11, WP-5033 M1): the node is
+    /// proved only under that same holder, which received every event its
+    /// evaluation raised. Transient: cleared when no holder is open.
+    trait_holders: FxHashMap<ExprId, HolderStamp>,
+    /// The memoized M2 operand walks (spec/ast.md §18.14.11, WP-5033 r3):
+    /// a pure cache of a function of the class structure and
+    /// `TemplState::extent_miss`, kept sound by [`Sema::insert_extent_miss`]
+    /// and [`Sema::remove_extent_miss`]. Transient: a fresh `Sema` (a PCH
+    /// or module consumer) recomputes the same answers.
+    operand_walks: FxHashMap<DeclId, OperandWalk>,
+    /// The classes the open builtin trait evaluations read (spec/ast.md
+    /// §18.14.11, WP-5055 §3.1), as noted by the gates; each evaluation
+    /// drains its own suffix. A `RefCell` because several gates only have
+    /// `&Sema`. Transient: never carried in a PCH or BMI.
+    class_reads: std::cell::RefCell<Vec<DeclId>>,
+    /// The number of open trait read scopes: the gates' one test.
+    class_read_depth: std::cell::Cell<u32>,
+    /// The class extents re-opened for late-parsed member declaration
+    /// parts (WP-5055 addendum A2), innermost last. Transient.
+    late_part_extents: Vec<Option<MemberExtent>>,
+    /// `extents.len()` at the start of each audited trait read scope
+    /// (WP-5055 §3.5; verifier-only, debug builds).
+    #[cfg(debug_assertions)]
+    audit_bases: Vec<u32>,
+    /// Classes a trait evaluation read outside its read set, with the
+    /// trait's location (WP-5055 §3.5; reported at the end of the unit).
+    #[cfg(debug_assertions)]
+    stray_trait_reads: Vec<(Loc, DeclId)>,
     /// Cleared buffers for the next scopes.
     pool: Vec<Vec<SubstRef>>,
     /// Cleared root buffers for the next scopes.
@@ -2065,6 +2290,7 @@ impl Sema<'_, '_> {
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
         self.key_scopes.attempt_pool.push(std::mem::take(&mut s.attempt_keys));
         self.key_scopes.attempt_pool.push(std::mem::take(&mut s.sfinae_attempt_keys));
+        self.maybe_clear_trait_holders();
     }
 
     /// True for instantiation frame kinds that define a cached entity home
@@ -3479,15 +3705,29 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
+        // G4 (spec/ast.md §18.14.11, WP-5055): a requested completion is
+        // read.
+        self.note_class_read(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
+        // An open extent of a variable `spec` takes its misses (A4). A
+        // class already in `extent_miss` with an open extent of its own is
+        // under a re-opened extent (A2, F6): the earlier miss precedes the
+        // read, so it charges (r4 F9).
+        let excuses = |e: &Extent| {
+            self.ast.first(e.entity) == spec
+                && !matches!(
+                    self.kind_of(spec),
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                )
+        };
         if self.templ.extent_miss.contains(&spec)
             && !self
                 .defining
                 .iter()
                 .chain(&self.suspended_defining)
                 .any(|&x| self.ast.first(x) == spec)
-            && !self.key_scopes.extents.iter().any(|e| self.ast.first(e.entity) == spec)
+            && !self.key_scopes.extents.iter().any(excuses)
         {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -4183,6 +4423,25 @@ impl Sema<'_, '_> {
         self.collect_accepted_partial_delegation(spec, &mut Vec::new()).is_err()
     }
 
+    /// Whether any partial specialization of `spec`'s template has a
+    /// committed `PartialMatch` key for `spec`'s arguments that is uncounted
+    /// or has a miss (WP-5061): which pattern `spec` instantiated (primary or
+    /// partial) then rests on an unproved match, accepted or rejected.
+    fn any_partial_match_has_miss(&self, spec: DeclId) -> bool {
+        let ast = &self.ast;
+        let Some((_, info)) = ast.spec_info(spec) else { return false };
+        let args = ast.types.canonical_args(info.args);
+        let refs = &ast.written_refs;
+        ast.templates.partials_of(ast.first(info.template)).iter().any(|&i| {
+            ast.templates.partial(i).is_some_and(|p| {
+                refs.subst_key_of(SubstKind::PartialMatch, ast.first(p.partial), args, 0)
+                    .is_some_and(|key| {
+                        refs.subst_key(key).unaccounted().is_none() || refs.subst_misses(key) != 0
+                    })
+            })
+        })
+    }
+
     pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
         let Some(caller) = self.key_scope_mark() else { return false };
         if caller.misses != 0
@@ -4191,12 +4450,14 @@ impl Sema<'_, '_> {
         {
             return false;
         }
+        let serial = self.next_holder_serial();
         self.key_scopes.deduced_default_attempts.push(DeducedDefaultAttempt {
             caller,
             depth: self.inst.stack.len(),
             missed: false,
             signature_missed: false,
             delegations: Vec::new(),
+            serial,
         });
         true
     }
@@ -4436,13 +4697,27 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return false;
         }
+        let serial = self.next_holder_serial();
         self.key_scopes.extents.push(Extent {
             depth: self.inst.stack.len() as u32,
             const_eval_depth: self.key_scopes.const_eval_stamps.len() as u32,
             entity: self.ast.first(entity),
             missed: false,
+            serial,
         });
+        #[cfg(debug_assertions)]
+        self.sync_read_audit();
         true
+    }
+
+    /// Tells the read-set audit whether an extent opened inside the
+    /// innermost audited trait evaluation is open (WP-5055 §3.5): what
+    /// that extent reads, it accounts for.
+    #[cfg(debug_assertions)]
+    fn sync_read_audit(&self) {
+        if let Some(&base) = self.key_scopes.audit_bases.last() {
+            kiln_ast::trait_read_audit::set_suppressed(self.key_scopes.extents.len() as u32 > base);
+        }
     }
 
     /// Updates the entity of the innermost open extent once its declaration is
@@ -4499,8 +4774,754 @@ impl Sema<'_, '_> {
             && e.missed
         {
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
-            let _ = self.templ.extent_miss.insert(target);
+            let _ = self.insert_extent_miss(target);
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        if active {
+            self.maybe_clear_trait_holders();
+            #[cfg(debug_assertions)]
+            self.sync_read_audit();
+        }
+    }
+
+    /// Records `target` (a first declaration) in `TemplState::extent_miss`,
+    /// the one way in (extent ends, lazy member extents, module images).
+    /// Keeps the M2 operand walk memo sound (WP-5033 r3): a `Clean` entry
+    /// stays valid unless a class of its closure, which then has a `Clean`
+    /// entry of its own, enters the set; that drops every `Clean` entry
+    /// (`Missed` entries stay true, the set only grows).
+    pub(crate) fn insert_extent_miss(&mut self, target: DeclId) -> bool {
+        let new = self.templ.extent_miss.insert(target);
+        if new && matches!(self.key_scopes.operand_walks.get(&target), Some(OperandWalk::Clean(_)))
+        {
+            self.key_scopes.operand_walks.retain(|_, w| *w == OperandWalk::Missed);
+        }
+        new
+    }
+
+    /// Removes `target` from `TemplState::extent_miss` (a retired function
+    /// specialization). A memoized class leaving the set clears the M2
+    /// memo (WP-5033 r3); only functions leave it today.
+    pub(crate) fn remove_extent_miss(&mut self, target: DeclId) {
+        if self.templ.extent_miss.remove(&target)
+            && self.key_scopes.operand_walks.contains_key(&target)
+        {
+            self.key_scopes.operand_walks.clear();
+        }
+    }
+
+    fn next_holder_serial(&mut self) -> u32 {
+        let s = self.key_scopes.holder_serial;
+        self.key_scopes.holder_serial = s.wrapping_add(1);
+        s
+    }
+
+    fn no_extent_holder_open(&self) -> bool {
+        self.key_scopes.scopes.is_empty()
+            && self.key_scopes.extents.is_empty()
+            && self.key_scopes.deduced_default_attempts.is_empty()
+    }
+
+    /// Clears the transient trait stamps once no holder is open (WP-5033 M1).
+    fn maybe_clear_trait_holders(&mut self) {
+        if !self.key_scopes.trait_holders.is_empty() && self.no_extent_holder_open() {
+            self.key_scopes.trait_holders.clear();
+        }
+    }
+
+    /// The identity of a recording holder (WP-5033 M1); `None` for a
+    /// repeat, a blocked context, or no holder.
+    fn holder_stamp(&self, holder: ExtentHolder) -> Option<HolderStamp> {
+        match holder {
+            ExtentHolder::Key(id) => {
+                self.key_scopes.scopes.get(id.0 as usize).map(|s| HolderStamp::Key(id.0, s.serial))
+            }
+            ExtentHolder::Extent => {
+                self.key_scopes.extents.last().map(|e| HolderStamp::Extent(e.serial))
+            }
+            ExtentHolder::Attempt => self
+                .key_scopes
+                .deduced_default_attempts
+                .last()
+                .map(|a| HolderStamp::Attempt(a.serial, self.in_deduced_default_attempt())),
+            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => None,
+        }
+    }
+
+    /// Stamps the non-dependent T1 / T2 trait node `e` with the holder its
+    /// evaluation (and so every event the evaluation raised) went to
+    /// (spec/ast.md §18.14.11, WP-5033 M1). Called once the node is built.
+    pub(crate) fn stamp_trait_holder(&mut self, e: ExprId) {
+        if !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || self.no_extent_holder_open()
+            || self.ast.exprs.get(e).kind() != ExprKind::TypeTraitExpr
+            || !trait_reads_extents(self.ast.exprs.type_trait(e))
+        {
+            return;
+        }
+        let holder = self.extent_holder();
+        if self.is_no_value_suppressed(holder) {
+            return;
+        }
+        if let Some(stamp) = self.holder_stamp(holder) {
+            let _ = self.key_scopes.trait_holders.insert(e, stamp);
+        }
+    }
+
+    /// Whether T1 / T2 trait node `e` was evaluated under `holder` (WP-5033
+    /// M1): its reads were then accounted to that holder.
+    fn trait_evaluated_under(&self, e: ExprId, holder: ExtentHolder) -> bool {
+        trait_reads_extents(self.ast.exprs.type_trait(e))
+            && self
+                .holder_stamp(holder)
+                .is_some_and(|h| self.key_scopes.trait_holders.get(&e) == Some(&h))
+    }
+
+    /// Whether the open holder reached by an event would record it: keys
+    /// are on, a holder is open, and it is not a repeat or blocked.
+    fn extent_events_recorded(&self) -> bool {
+        self.records_written_refs()
+            && self.ast.written_refs.subst_keys_on()
+            && !self.no_extent_holder_open()
+    }
+
+    /// M3 reuse probe (spec/ast.md §18.14.11, WP-5033): a lazily formed
+    /// member (implicit special member, inheriting constructor, defaulted
+    /// comparison) whose declaration extent missed charges the reader.
+    pub(crate) fn probe_member_extent(&mut self, f: DeclId) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let first = self.ast.first(f);
+        if self.templ.extent_miss.contains(&first)
+            && !self.key_scopes.extents.iter().any(|e| e.entity == first)
+        {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Opens the read scope of a T1 / T2 trait evaluation (spec/ast.md
+    /// §18.14.11, WP-5055 §3.2) when it runs under a recording holder:
+    /// from here to [`Self::end_trait_reads`] the gates note every class
+    /// the evaluation reads. Scopes nest; an inner trait drains to its own
+    /// holder.
+    pub(crate) fn begin_trait_reads(&mut self) -> Option<TraitReads> {
+        if !self.extent_events_recorded() {
+            return None;
+        }
+        let holder = self.holder_stamp(self.extent_holder())?;
+        let mark = self.key_scopes.class_reads.borrow().len();
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth + 1);
+        #[cfg(debug_assertions)]
+        let audited = self.key_scopes.verified_inst_patterns.is_some();
+        #[cfg(debug_assertions)]
+        if audited {
+            self.key_scopes.audit_bases.push(self.key_scopes.extents.len() as u32);
+            kiln_ast::trait_read_audit::arm();
+        }
+        Some(TraitReads {
+            mark,
+            holder,
+            #[cfg(debug_assertions)]
+            audited,
+        })
+    }
+
+    /// Closes a trait read scope (WP-5055 §3.3): each class read (as a
+    /// first declaration, once) that has a definition is linked as a
+    /// completion of the holder (X3 on its own bit; R3 links its partial
+    /// match keys) and summarized by the memoized subobject walk; any
+    /// miss charges the holder once. A class without a definition read no
+    /// completion (reading one needs an instantiation, which G4 notes).
+    /// Runs before the node is stamped, under the holder of the begin.
+    pub(crate) fn end_trait_reads(&mut self, r: TraitReads, loc: Loc) {
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
+        let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
+        #[cfg(debug_assertions)]
+        let audit_log = if r.audited {
+            let _ = self.key_scopes.audit_bases.pop();
+            kiln_ast::trait_read_audit::disarm()
+        } else {
+            Vec::new()
+        };
+        debug_assert_eq!(
+            self.holder_stamp(self.extent_holder()),
+            Some(r.holder),
+            "a trait read scope drains under the holder it began under"
+        );
+        for d in &mut reads {
+            *d = self.ast.first(*d);
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        let mut missed = false;
+        for &c in &reads {
+            let Some(def) = self.ast.definition(c) else { continue };
+            if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+                // A pattern: its specializations are what complete.
+                continue;
+            }
+            self.link_completion(c, None);
+            if !missed {
+                missed = self.operand_walk(c, 0).missed;
+            }
+        }
+        if missed {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        #[cfg(debug_assertions)]
+        if !audit_log.is_empty() {
+            self.audit_trait_reads(&reads, audit_log, loc);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = loc;
+    }
+
+    /// Notes that the open trait evaluations read class `d` (WP-5055 §3.4):
+    /// one `Cell` load when none is open.
+    #[inline]
+    pub(crate) fn note_class_read(&self, d: DeclId) {
+        if self.key_scopes.class_read_depth.get() != 0 {
+            self.push_class_read(d);
+        }
+    }
+
+    fn push_class_read(&self, d: DeclId) {
+        if matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization) {
+            self.key_scopes.class_reads.borrow_mut().push(d);
+        }
+    }
+
+    /// Notes the class type `q` names for the open trait evaluations
+    /// (WP-5055 §3.4, addendum N1): cv, references and arrays are peeled;
+    /// a pointer, member pointer or function type names no class read (a
+    /// pointee or signature class is read by a base query, a completion
+    /// request or a formed call, each a gate of its own); template
+    /// arguments are not entered; dependent types are skipped.
+    pub(crate) fn note_type_read(&self, q: QualType) {
+        if self.key_scopes.class_read_depth.get() == 0 {
+            return;
+        }
+        let t = &self.ast.types;
+        let mut q = q;
+        for _ in 0..256 {
+            if q == QualType::ERROR {
+                return;
+            }
+            let c = t.canonical(q);
+            if t.flags(c.ty()).intersects(TypeFlags::DEPENDENT) {
+                return;
+            }
+            q = match t.view(c.ty()) {
+                TypeView::LValueRef(x)
+                | TypeView::RValueRef(x)
+                | TypeView::IncompleteArray(x)
+                | TypeView::Paren(x)
+                | TypeView::Atomic(x)
+                | TypeView::ExtQual { base: x, .. } => x,
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::VariableArray { elem, .. } => elem,
+                TypeView::Pointer(_) | TypeView::MemberPointer { .. } | TypeView::Function(_) => {
+                    return;
+                }
+                TypeView::Record(r) => {
+                    self.push_class_read(r);
+                    return;
+                }
+                _ => {
+                    if let Some(r) = t.as_record(c) {
+                        self.push_class_read(r);
+                    }
+                    return;
+                }
+            };
+        }
+    }
+
+    /// Notes the classes function `f` makes a trait evaluation read as a
+    /// candidate (WP-5055 G2, addendum N3): its semantic class and its
+    /// lexical class (a friend). Its return class is read where the result
+    /// is completed (G4), bound (G6) or tested for a base (G5).
+    pub(crate) fn note_function_read(&self, f: DeclId) {
+        if self.key_scopes.class_read_depth.get() == 0 {
+            return;
+        }
+        let d = self.ast.decls.get(f);
+        for c in [d.ctx(), self.ast.decls.lexical_ctx(f)].into_iter().flatten() {
+            self.push_class_read(c);
+        }
+    }
+
+    /// The read-set audit of one trait evaluation (WP-5055 §3.5, debug
+    /// builds under written-reference verification): every class whose
+    /// definition the evaluation looked up outside an extent it opened
+    /// must be in the subobject closure of its read set or being defined;
+    /// otherwise the read is recorded for the end-of-unit report and the
+    /// holder is charged.
+    #[cfg(debug_assertions)]
+    fn audit_trait_reads(&mut self, reads: &[DeclId], log: Vec<DeclId>, loc: Loc) {
+        let mut closure: FxHashSet<DeclId> = FxHashSet::default();
+        let mut work: Vec<DeclId> = reads.to_vec();
+        while let Some(c) = work.pop() {
+            if !closure.insert(c) {
+                continue;
+            }
+            let Some(def) = self.ast.definition(c) else { continue };
+            let ast = &self.ast;
+            let mut subs: Vec<QualType> =
+                ast.decls.bases(def, &ast.lists).map(|b| ast.types.canonical(b.ty)).collect();
+            subs.extend(
+                ast.members(def)
+                    .filter(|&m| self.kind_of(m) == DeclKind::Field)
+                    .filter_map(|m| ast.decls.get(m).ty()),
+            );
+            for sub in subs {
+                if let Some(s) = self.subobject_class(self.ast.types.canonical(sub)) {
+                    work.push(s);
+                }
+            }
+        }
+        let mut stray = None;
+        for d in log {
+            let f = self.ast.first(d);
+            if closure.contains(&f)
+                || self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+                || self
+                    .defining
+                    .iter()
+                    .chain(&self.suspended_defining)
+                    .any(|&x| self.ast.first(x) == f)
+            {
+                continue;
+            }
+            stray = Some(f);
+            break;
+        }
+        if let Some(c) = stray {
+            self.key_scopes.stray_trait_reads.push((loc, c));
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Reports the classes trait evaluations read outside their read sets
+    /// (WP-5055 §3.5) as `drv_verify_written_refs` errors.
+    #[cfg(debug_assertions)]
+    pub(crate) fn report_stray_trait_reads(&self) {
+        let sm = self.diags.sm();
+        for &(at, c) in &self.key_scopes.stray_trait_reads {
+            let msg = format!("trait read outside its read set: '{}'", self.decl_name(c));
+            self.diag(kiln_diag::DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg(msg)
+                .emit(self.diags);
+        }
+    }
+
+    /// M3 for a T1 trait (WP-5033 r2): the implicit special member `k` of
+    /// class `r` is read by the trait, which declares it when it is not yet
+    /// declared (its lazy member extent then charges); one declared before
+    /// passes the M3 probe, so the account does not depend on who declared
+    /// it first.
+    pub(crate) fn probe_implicit_special(&mut self, r: DeclId, k: crate::class::SpecialKind) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let d = self.class_def(r);
+        let found = match k {
+            crate::class::SpecialKind::Dtor => self.ast.destructor(d),
+            _ => self.ast.constructors(d).iter().find(|&m| {
+                self.ast.decls.get(m).has(DeclFlags::IMPLICIT) && self.special_kind_of(m) == Some(k)
+            }),
+        };
+        if let Some(m) = found.filter(|&m| self.ast.decls.get(m).has(DeclFlags::IMPLICIT)) {
+            self.probe_member_extent(m);
+        }
+    }
+
+    /// A T1 trait reads a lazily formed member fact it does not form
+    /// (WP-5033 r2: the deletedness of a trivial implicit default
+    /// constructor read by `__builtin_is_implicit_lifetime`): whether it is
+    /// already formed depends on unrelated uses, so the read charges
+    /// whatever the order (fail-closed).
+    pub(crate) fn note_unformed_member_read(&mut self) {
+        if self.extent_events_recorded() {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Begins the declaration extent of class `r` (WP-5033 r2, WP-5055
+    /// addendum A1): a class no extent of its own is open for (a
+    /// non-template class, an explicit or member specialization, a local
+    /// class) is accounted like a specialization with no arguments. The
+    /// extent opens at the class's head, before its base clause
+    /// (`act_on_start_record_definition`; a class with no start hook opens
+    /// it at its `}`), and is kept through the completion at `}` (destructor
+    /// and eligible member selection, the implicit members declared there,
+    /// the defaulted members' deletedness). It is re-opened for the replay
+    /// of the class's default arguments, exception specifications and
+    /// default member initializers (A2), not for its member bodies. A miss
+    /// puts the class in `extent_miss` (`MemberFact::Declaration`), where
+    /// X3 at every completion link and the M2 walk of every trait over it,
+    /// or over a class built on it, find it; the holder below is charged
+    /// (observed).
+    pub(crate) fn begin_class_extent(&mut self, r: DeclId) -> Option<MemberExtent> {
+        if !self.extent_events_possible() || self.ast.decls.get(r).has(DeclFlags::DEPENDENT_CTX) {
+            return None;
+        }
+        let first = self.ast.first(r);
+        if self.key_scopes.extents.iter().any(|e| e.entity == first) {
+            return None;
+        }
+        Some(self.begin_member_extent(r, true))
+    }
+
+    /// Ends an extent begun by [`Self::begin_class_extent`]. The extent is
+    /// the innermost open one: every exit of the class's definition ends
+    /// it (`ClassBuild` teardown, spec/ast.md §18.14.11).
+    pub(crate) fn end_class_extent(&mut self, me: Option<MemberExtent>, r: DeclId) {
+        if let Some(me) = me {
+            debug_assert!(
+                !me.active
+                    || self.key_scopes.extents.last().map(|e| e.entity) == Some(self.ast.first(r)),
+                "a class extent ends as the innermost open extent"
+            );
+            self.end_member_extent(me, Some(r), MemberFact::Declaration);
+        }
+    }
+
+    /// Re-opens the extent of class `r` for the replay of its late-parsed
+    /// default arguments, exception specifications and default member
+    /// initializers (WP-5055 addendum A2); paired with
+    /// [`Self::act_on_finish_late_member_parts`]. Member bodies are not
+    /// declarations and replay outside it.
+    pub fn act_on_start_late_member_parts(&mut self, r: DeclId) {
+        let me = self.begin_class_extent(r);
+        self.key_scopes.late_part_extents.push(me);
+    }
+
+    /// Re-opens the extent of class `r` for the replay of the inline body
+    /// of member or hidden friend `f` when `f` is declared with a
+    /// placeholder return type (`auto`, `decltype(auto)`, `operator auto`;
+    /// spec/ast.md §18.14.11, WP-5055 r3 F6): the body's deduction decides
+    /// the member's declared type, so a miss in it is a miss of the class's
+    /// declarations. A body of a member with a written return type stays
+    /// outside the extent. Paired with
+    /// [`Self::act_on_finish_late_member_parts`].
+    pub fn act_on_start_late_member_body(&mut self, r: DeclId, f: DeclId) {
+        let me = if self.declared_with_placeholder_return(f) {
+            self.begin_class_extent(r)
+        } else {
+            None
+        };
+        self.key_scopes.late_part_extents.push(me);
+    }
+
+    /// X3 for a member alias template (spec/ast.md §18.14.11, WP-5055 r3
+    /// F7): the alias `tmpl`'s aliased type is one of its class's
+    /// declarations, read by every substitution of the alias, so the alias
+    /// key consults the bit of a class accounted through its declaration
+    /// extent (a non-template class, an explicit specialization). A class
+    /// still under an open extent of its own reads as missed iff that
+    /// extent has already missed (A4). A member alias template of an
+    /// instantiated class is not linked (a known gap: its class's bit is
+    /// class-wide), nor is a non-dependent read of a class template's
+    /// definition, which is in no extent.
+    pub(crate) fn link_member_alias_class(&mut self, tmpl: DeclId) {
+        if !self.extent_events_recorded() {
+            return;
+        }
+        let Some(ctx) = self.ast.decls.get(tmpl).ctx() else { return };
+        let declared = match self.ast.spec_info(ctx) {
+            Some((_, i)) => i.kind == SpecKind::ExplicitSpecialization,
+            None => self.ast.instantiated_from(ctx).is_none(),
+        };
+        if !declared
+            || !matches!(
+                self.kind_of(ctx),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            )
+            || self.ast.decls.get(ctx).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return;
+        }
+        let c = self.ast.first(ctx);
+        // Under the class's own open extent (A4), or a re-opened one that
+        // keeps an earlier miss (r4 F9).
+        let missed = self.templ.extent_miss.contains(&c)
+            || self.key_scopes.extents.iter().any(|e| e.entity == c && e.missed);
+        if missed {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Ends the extent [`Self::act_on_start_late_member_parts`] or
+    /// [`Self::act_on_start_late_member_body`] opened.
+    pub fn act_on_finish_late_member_parts(&mut self, r: DeclId) {
+        if let Some(me) = self.key_scopes.late_part_extents.pop() {
+            self.end_class_extent(me, r);
+        }
+    }
+
+    /// The number of entity extents open at the end of the unit: zero
+    /// unless an exit of an extent's region was missed (verified under
+    /// `KILN_VERIFY_WRITTEN_REFS`).
+    pub(crate) fn open_extent_count(&self) -> usize {
+        self.key_scopes.extents.len() + self.key_scopes.late_part_extents.len()
+    }
+
+    /// Whether substitution keys are recorded at all (an extent can open).
+    fn extent_events_possible(&self) -> bool {
+        self.records_written_refs() && self.ast.written_refs.subst_keys_on()
+    }
+
+    /// The class a subobject of type `ty` (canonical) is or is an array
+    /// of, as a first declaration; `None` for a non-class (a reference or
+    /// pointer member is no subobject of its referent).
+    fn subobject_class(&self, mut ty: QualType) -> Option<DeclId> {
+        let ast = &self.ast;
+        while let Some(e) = ast.types.element(ty) {
+            ty = ast.types.canonical(e);
+        }
+        ast.types.as_record(ty).map(|r| ast.first(r))
+    }
+
+    /// The memoized M2 walk of class `first` reached at `depth` below the
+    /// trait operand (spec/ast.md §18.14.11, WP-5033 r3 F5). The answer is
+    /// a function of the class alone: missed iff a class of its subobject
+    /// closure is in `extent_miss` or its subobject height exceeds
+    /// [`OPERAND_WALK_CAP`] (a class reached deeper than the cap proves the
+    /// operand's height does). Only answers that read no open extent and no
+    /// unwalkable subobject are memoized; the subobject graph of complete
+    /// classes is acyclic, so the recursion ends, and it is at most
+    /// `OPERAND_WALK_CAP + 1` deep.
+    fn operand_walk(&mut self, first: DeclId, depth: u32) -> WalkStep {
+        match self.key_scopes.operand_walks.get(&first) {
+            Some(OperandWalk::Missed) => {
+                return WalkStep { missed: true, cacheable: true, height: 0 };
+            }
+            Some(&OperandWalk::Clean(h)) => {
+                return WalkStep { missed: false, cacheable: true, height: u32::from(h) };
+            }
+            None => {}
+        }
+        if depth > OPERAND_WALK_CAP {
+            // The operand's height is past the cap: unproved, as for
+            // `type_has_fixed_layout` (r2 F1). This class's own answer is
+            // not known here.
+            return WalkStep { missed: true, cacheable: false, height: 0 };
+        }
+        if let Some(e) = self.key_scopes.extents.iter().find(|e| e.entity == first) {
+            // Being declared or completed under an open extent of its own,
+            // which takes its misses: missed iff that extent already missed
+            // (WP-5055 addendum A4; a read before the miss cannot depend on
+            // it), or, for a re-opened class extent (A2, F6), iff an earlier
+            // extent of the class missed (r4 F9). Not memoized: the extent
+            // may still miss.
+            let missed = e.missed || self.templ.extent_miss.contains(&first);
+            return WalkStep { missed, cacheable: false, height: 0 };
+        }
+        if self.templ.extent_miss.contains(&first) {
+            let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
+            return WalkStep { missed: true, cacheable: true, height: 0 };
+        }
+        let ast = &self.ast;
+        let Some(def) = ast.definition(first) else {
+            // An incomplete or otherwise unwalkable subobject: unproved.
+            return WalkStep { missed: true, cacheable: false, height: 0 };
+        };
+        if ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX)
+            || ast.decls.get(def).has(DeclFlags::INVALID)
+            || ast.decls.get(first).has(DeclFlags::INVALID)
+        {
+            // A pattern class, or an invalid class whose subobjects may
+            // have been dropped: unproved.
+            return WalkStep { missed: true, cacheable: false, height: 0 };
+        }
+        if !ast.decls.record(def).is_some_and(|x| x.defn.contains(DefinitionBits::COMPLETE)) {
+            // A definition still being completed with no open extent of
+            // its own (WP-5055 §3.3): what it reads so far is accounted
+            // nowhere. Unproved, and not memoized (it completes later).
+            return WalkStep { missed: true, cacheable: false, height: 0 };
+        }
+        let mut subs: Vec<QualType> =
+            ast.decls.bases(def, &ast.lists).map(|b| ast.types.canonical(b.ty)).collect();
+        for m in ast.members(def) {
+            if self.kind_of(m) == DeclKind::Field {
+                match ast.decls.get(m).ty() {
+                    Some(fty) => subs.push(ast.types.canonical(fty)),
+                    None => return WalkStep { missed: true, cacheable: false, height: 0 },
+                }
+            }
+        }
+        let mut height = 0u32;
+        let mut cacheable = true;
+        for sub in subs {
+            if self.ast.types.flags(sub.ty()).intersects(TypeFlags::DEPENDENT) {
+                return WalkStep { missed: true, cacheable: false, height: 0 };
+            }
+            let Some(c) = self.subobject_class(sub) else { continue };
+            let w = self.operand_walk(c, depth + 1);
+            if w.missed {
+                if w.cacheable {
+                    // A permanent miss of a subobject is one of the class.
+                    let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
+                }
+                return WalkStep { missed: true, cacheable: w.cacheable, height: 0 };
+            }
+            cacheable &= w.cacheable;
+            height = height.max(w.height + 1);
+        }
+        if height > OPERAND_WALK_CAP {
+            let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
+            return WalkStep { missed: true, cacheable: true, height: 0 };
+        }
+        if cacheable {
+            let h = u8::try_from(height).unwrap_or(u8::MAX);
+            let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Clean(h));
+        }
+        WalkStep { missed: false, cacheable, height }
+    }
+
+    /// Begins a lazy member extent (spec/ast.md §18.14.11, WP-5033 M3)
+    /// for `entity` (a placeholder until the member is formed; see
+    /// [`Self::set_extent_entity`]). Inside it every exception-specification
+    /// read is observed: the extent records what the member's fact read.
+    /// `observed`: the holder below reads the fact now.
+    pub(crate) fn begin_member_extent(&mut self, entity: DeclId, observed: bool) -> MemberExtent {
+        let active = self.begin_extent(entity);
+        let saved_unobservable =
+            if active { std::mem::take(&mut self.key_scopes.unobservable_exc_depth) } else { 0 };
+        MemberExtent { active, saved_unobservable, observed: observed && saved_unobservable == 0 }
+    }
+
+    /// Ends a lazy member extent: a miss records `entity` (or the extent's
+    /// entity) in the set of `fact` and, when observed, charges the holder
+    /// below.
+    pub(crate) fn end_member_extent(
+        &mut self,
+        me: MemberExtent,
+        entity: Option<DeclId>,
+        fact: MemberFact,
+    ) {
+        if !me.active {
+            return;
+        }
+        self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
+        if let Some(e) = self.key_scopes.extents.pop()
+            && e.missed
+        {
+            let target = entity.map_or(e.entity, |d| self.ast.first(d));
+            let _ = match fact {
+                MemberFact::Declaration => self.insert_extent_miss(target),
+                MemberFact::ExceptionSpec => self.templ.exc_spec_miss.insert(target),
+            };
+            if me.observed {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            }
+        }
+        self.maybe_clear_trait_holders();
+        #[cfg(debug_assertions)]
+        self.sync_read_audit();
+    }
+
+    /// M4 (spec/ast.md §18.14.11, WP-5033): the operation a T2 trait built
+    /// (`e`, an unevaluated operand of its SFINAE frame) reads the default
+    /// arguments and default member initializers it uses, the lazily formed
+    /// members it names and, for a `nothrow` trait, the exception
+    /// specifications `can_throw` reads.
+    pub(crate) fn trait_operation_walk(&mut self, e: ExprId, nothrow: bool) {
+        if !self.extent_events_recorded() {
+            return;
+        }
+        let mut stack = vec![e];
+        let mut steps = 0usize;
+        while let Some(x) = stack.pop() {
+            steps += 1;
+            if steps > 4096 {
+                // Too large to walk: fail closed.
+                self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                return;
+            }
+            let ex = &self.ast.exprs;
+            let mut named: [Option<DeclId>; 2] = [None, None];
+            match ex.get(x).kind() {
+                ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::TypeTraitExpr
+                | ExprKind::ArrayTypeTraitExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::CXXTypeidExpr
+                | ExprKind::RequiresExpr => continue,
+                ExprKind::CXXDefaultArgExpr => {
+                    let param = ex.default_arg_param(x);
+                    let def = self.ast.default_arg_expr(x);
+                    self.reach_part(OnDemandPart::DefaultArg, param);
+                    if nothrow && let Some(def) = def {
+                        stack.push(def);
+                    }
+                    continue;
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    let field = ex.default_init_field(x);
+                    let init = self.ast.default_init_expr(x);
+                    self.reach_part(OnDemandPart::DefaultMemberInit, field);
+                    if nothrow && let Some(init) = init {
+                        stack.push(init);
+                    }
+                    continue;
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::UserDefinedLiteral => named[0] = self.callee_decl(x),
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    named[0] = Some(ex.constructor(x));
+                }
+                ExprKind::CXXBindTemporaryExpr => {
+                    // G10 (WP-5055 addendum §3): the temporary's class,
+                    // whose destructor is looked up, is read.
+                    self.note_type_read(ex.get(x).ty());
+                    named[0] = self
+                        .ast
+                        .types
+                        .as_record(ex.get(x).ty())
+                        .and_then(|r| self.ast.definition(r))
+                        .and_then(|r| self.ast.destructor(r));
+                }
+                ExprKind::CXXNewExpr => {
+                    named[0] = ex.new_extra(x).operator_new;
+                    named[1] = ex.new_extra(x).operator_delete;
+                }
+                ExprKind::CXXDeleteExpr => {
+                    named[0] = ex.operator_delete(x);
+                    let t = &self.ast.types;
+                    let mut dt = t.pointee(ex.get(ex.delete_operand(x)).ty());
+                    while let Some(el) = dt.and_then(|d| t.element(d)) {
+                        dt = Some(el);
+                    }
+                    if let Some(d) = dt {
+                        // G10: the deleted object's class is read.
+                        self.note_type_read(d);
+                    }
+                    named[1] = dt
+                        .and_then(|d| t.as_record(d))
+                        .and_then(|r| self.ast.definition(r))
+                        .and_then(|r| self.ast.destructor(r));
+                }
+                _ => {}
+            }
+            for f in named.into_iter().flatten() {
+                if !self.kind_of(f).is_function() {
+                    continue;
+                }
+                self.probe_member_extent(f);
+                if nothrow {
+                    self.reach_part(OnDemandPart::ExceptionSpec, f);
+                }
+            }
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
         }
     }
 
@@ -4889,6 +5910,10 @@ impl Sema<'_, '_> {
 
     fn exception_spec_is_proved(&self, func: DeclId) -> bool {
         let first = self.ast.first(func);
+        if self.templ.exc_spec_miss.contains(&first) {
+            // Computed from an unproved part (WP-5033 M3).
+            return false;
+        }
         let mut pattern = self.ast.function_pattern(first);
         while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
             pattern = outer;
@@ -4900,6 +5925,17 @@ impl Sema<'_, '_> {
         let from_template = self.ast.first(pattern) != first || parent_is_templated;
         if !from_template {
             return true;
+        }
+        if self.ast.decls.function(first).is_some_and(|fd| fd.spec.exc_spec_computed()) {
+            // Computed (implicit, defaulted, inheriting, or a destructor
+            // without a noexcept-specifier) in a lazy member extent that
+            // did not miss (WP-5033 M3).
+            return self
+                .ast
+                .decls
+                .get(first)
+                .ty()
+                .is_some_and(|ty| !matches!(self.written_exc_spec(ty), ExcSpec::Deferred(_)));
         }
         if self.ast.decls.get(first).has(DeclFlags::IMPLICIT)
             || self.inherited_ctor_base(first).is_some()
@@ -5067,7 +6103,12 @@ impl Sema<'_, '_> {
                             owner_kind,
                             Some(SubstKind::VarInit | SubstKind::ConstexprBody)
                         );
+                    // WP-5033 M1: a T1 / T2 trait evaluated under this
+                    // holder already charged it what it read.
+                    let trait_proved = self.ast.exprs.get(e).kind() == ExprKind::TypeTraitExpr
+                        && self.trait_evaluated_under(e, holder);
                     if !deferred_to_closing_proof
+                        && !trait_proved
                         && !self.unevaluated_operand_is_proven(e, owner_kind)
                     {
                         charge = Some(ExtentChargeEvent::Unevaluated);
@@ -5573,9 +6614,10 @@ impl Sema<'_, '_> {
             ExprKind::CXXNoexceptExpr => concrete
                 .zip(closed)
                 .is_some_and(|(c, ks)| self.is_closed_r2_noexcept_functor_call(source, c, ks)),
-            ExprKind::TypeTraitExpr => {
-                concrete.is_some_and(|c| self.is_pure_builtin_type_trait(source, c, own_params))
-            }
+            ExprKind::TypeTraitExpr => concrete.is_some_and(|c| {
+                self.is_pure_builtin_type_trait(source, c, own_params)
+                    || closed.is_some_and(|ks| self.is_closed_trait_under_scope(source, c, ks))
+            }),
             ExprKind::UnaryOperator => {
                 let Some(c) = concrete else { return false };
                 if ex.get(c).kind() != ExprKind::UnaryOperator {
@@ -5666,7 +6708,8 @@ impl Sema<'_, '_> {
         }
         let src_ty = ex.cast_written_type(source).unwrap_or_else(|| ex.get(source).ty());
         let conc_ty = ex.get(concrete).ty();
-        self.pure_type_param_matches(src_ty, conc_ty, own_params)
+        (self.pure_type_param_matches(src_ty, conc_ty, own_params)
+            || (own_params.is_none() && self.is_owner_typedef_cast_target(src_ty, conc_ty)))
             && self.is_pure_dependent_value_expr(
                 ex.operand(source),
                 Some(ex.operand(concrete)),
@@ -5674,6 +6717,667 @@ impl Sema<'_, '_> {
                 depth + 1,
                 closed,
             )
+    }
+
+    /// Rule R3 (WP-5061, spec/ast.md §18.14.11): an explicit cast whose
+    /// written type is a member typedef `M` of a class template pattern and
+    /// whose concrete type is `M'`, the member typedef of a concrete class
+    /// instantiated from `M`, with an arithmetic canonical type. The cast is
+    /// a builtin conversion to a type the class specialization fixed when it
+    /// instantiated `M'` (P2), provided that substitution is recorded
+    /// ([`Self::owner_typedef_recorded`]).
+    fn is_owner_typedef_cast_target(&self, src_ty: QualType, conc_ty: QualType) -> bool {
+        let ast = &self.ast;
+        if src_ty.quals_bits() != 0 || conc_ty.quals_bits() != 0 {
+            return false;
+        }
+        let TypeView::Typedef { decl: m, .. } = ast.types.view(src_ty.ty()) else { return false };
+        let TypeView::Typedef { decl: mc, .. } = ast.types.view(conc_ty.ty()) else {
+            return false;
+        };
+        ast.types.is_arithmetic(ast.types.canonical(conc_ty))
+            && self.owner_typedef_recorded(&std::cell::Cell::new(0), m, mc, 0)
+    }
+
+    /// Whether concrete member typedef `mc` is the instantiation of pattern
+    /// member typedef `m` and that substitution is recorded (WP-5061 R3):
+    /// a closed grammar over `m`'s written type ([`Self::typedef_type_recorded`]).
+    /// A typedef that is not a direct member of a class, a member of a
+    /// dependent context, or a walk past [`R3_DEPTH_LIMIT`] or [`R3_STEP_LIMIT`]
+    /// is `false`.
+    fn owner_typedef_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        m: DeclId,
+        mc: DeclId,
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        if !r3_tick(b, depth)
+            || !matches!(self.kind_of(m), DeclKind::Typedef | DeclKind::TypeAlias)
+            || self.kind_of(mc) != self.kind_of(m)
+            || ast.described_template(m).is_some()
+            || ast.instantiated_from(mc) != Some(m)
+            || ast.decls.get(mc).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return false;
+        }
+        let (Some(p), Some(c)) = (ast.decls.get(m).ctx(), ast.decls.get(mc).ctx()) else {
+            return false;
+        };
+        if !matches!(
+            self.kind_of(p),
+            DeclKind::CXXRecord | DeclKind::ClassTemplatePartialSpecialization
+        ) || self.kind_of(c) != DeclKind::CXXRecord
+        {
+            return false;
+        }
+        let (Some(w), Some(x)) = (ast.decls.typedef(m), ast.decls.typedef(mc)) else {
+            return false;
+        };
+        self.typedef_type_recorded(b, w.underlying, Some(x.underlying), (p, c), depth + 1)
+    }
+
+    /// Closed grammar of WP-5061 R3 over written type `w` of a member
+    /// typedef of pattern class `pc.0`, paired with its substituted type `x`
+    /// in concrete class `pc.1` where the concrete counterpart sits at a
+    /// fixed position (`None` where it does not). Accepted: a non-dependent
+    /// type; a non-pack template type parameter; another member typedef of
+    /// `pc.0` or an enclosing class, recursively, with its instantiation in
+    /// the paired concrete class ([`Self::owner_member_instance`]); a class
+    /// template-id whose arguments pass; an alias template-id only where
+    /// paired, with a complete Alias key for the concrete arguments
+    /// ([`Self::alias_key_complete`]); a dependent member name `typename Q::n`
+    /// only where paired, read back as a member typedef of the class `Q`
+    /// names ([`Self::dependent_member_recorded`]); `typename Q::template
+    /// t<A...>` only where paired, as a member alias template with a
+    /// complete Alias key ([`Self::dependent_member_alias_recorded`]); and
+    /// `Elaborated` with at most a namespace qualifier, `Paren`, pointers and
+    /// references around those. Every other form is `false`.
+    #[allow(clippy::too_many_lines, reason = "one arm per form of the closed grammar")]
+    fn typedef_type_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        w: QualType,
+        x: Option<QualType>,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        if !r3_tick(b, depth) {
+            return false;
+        }
+        if !self.is_instantiation_dependent_type(w) {
+            return true;
+        }
+        let xv = x.map(|x| ast.types.view(x.ty()));
+        match ast.types.view(w.ty()) {
+            TypeView::TemplateTypeParm(d) => !self.is_pack_decl(d),
+            TypeView::Typedef { decl: m2, .. } => {
+                let mc2 = match xv {
+                    Some(TypeView::Typedef { decl, .. }) => Some(decl),
+                    _ => self.owner_member_instance(m2, pc),
+                };
+                mc2.is_some_and(|mc2| self.owner_typedef_recorded(b, m2, mc2, depth + 1))
+            }
+            TypeView::TemplateSpecialization { name, args, alias, .. } => {
+                let Some(tmpl) = ast.types.template_decl(name).map(|d| ast.first(d)) else {
+                    return false;
+                };
+                let paired = match xv {
+                    Some(TypeView::TemplateSpecialization {
+                        name: xn,
+                        args: xa,
+                        alias: xal,
+                        ..
+                    }) if xal == alias
+                        && ast.types.template_decl(xn).map(|d| ast.first(d)) == Some(tmpl) =>
+                    {
+                        Some(xa)
+                    }
+                    _ => None,
+                };
+                if alias {
+                    let (Some(xa), Some(x)) = (paired, x) else { return false };
+                    // The alias type keeps its arguments as written; its
+                    // identity is the converted list, defaults filled in.
+                    let full = ast.types.alias_converted(x.ty(), xa);
+                    self.kind_of(tmpl) == DeclKind::TypeAliasTemplate
+                        && self.alias_key_complete(tmpl, full)
+                        && self.template_args_recorded(
+                            b,
+                            tmpl,
+                            args,
+                            Some(xa),
+                            Some(full),
+                            pc,
+                            depth + 1,
+                        )
+                } else {
+                    // The class type may keep its arguments as written;
+                    // the specialization it denotes has them all.
+                    let full = x.and_then(|x| self.r3_specialization_args(x, tmpl));
+                    self.kind_of(tmpl) == DeclKind::ClassTemplate
+                        && self.template_args_recorded(b, tmpl, args, paired, full, pc, depth + 1)
+                }
+            }
+            TypeView::DependentName { nns, name, .. } => {
+                x.is_some_and(|x| self.dependent_member_recorded(b, nns, name, x, pc, depth + 1))
+            }
+            TypeView::DependentTemplateSpecialization { nns, name, args, .. } => {
+                x.is_some_and(|x| {
+                    self.dependent_member_alias_recorded(b, nns, name, args, x, pc, depth + 1)
+                })
+            }
+            TypeView::Elaborated { nns, named, .. }
+                if nns.is_none_or(|n| self.is_namespace_only_nns(n, 0)) =>
+            {
+                let xn = match xv {
+                    Some(TypeView::Elaborated { named, .. }) => Some(named),
+                    _ => x,
+                };
+                self.typedef_type_recorded(b, named, xn, pc, depth + 1)
+            }
+            TypeView::Paren(inner) => {
+                let xi = match xv {
+                    Some(TypeView::Paren(i)) => Some(i),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, inner, xi, pc, depth + 1)
+            }
+            TypeView::Pointer(inner) => {
+                let xi = match xv {
+                    Some(TypeView::Pointer(i)) => Some(i),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, inner, xi, pc, depth + 1)
+            }
+            TypeView::LValueRef(inner) => {
+                let xi = match xv {
+                    Some(TypeView::LValueRef(i)) => Some(i),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, inner, xi, pc, depth + 1)
+            }
+            TypeView::RValueRef(inner) => {
+                let xi = match xv {
+                    Some(TypeView::RValueRef(i)) => Some(i),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, inner, xi, pc, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// The pattern/concrete class pairs of R3 from `pc` outwards: `pc`
+    /// itself, then each enclosing pair `(ctx(p), ctx(c))` while `c`'s
+    /// enclosing class is a concrete class instantiated from `p`'s enclosing
+    /// class (a member class of a class template). At most 8 levels.
+    fn enclosing_pairs(&self, pc: (DeclId, DeclId)) -> Vec<(DeclId, DeclId)> {
+        let ast = &self.ast;
+        let mut out = vec![pc];
+        let (mut p, mut c) = pc;
+        for _ in 0..8 {
+            let (Some(p2), Some(c2)) = (ast.decls.get(p).ctx(), ast.decls.get(c).ctx()) else {
+                break;
+            };
+            if self.kind_of(p2) != DeclKind::CXXRecord
+                || self.kind_of(c2) != DeclKind::CXXRecord
+                || ast.decls.get(c2).has(DeclFlags::DEPENDENT_CTX)
+                || ast.instantiated_from(c2) != Some(p2)
+            {
+                break;
+            }
+            (p, c) = (p2, c2);
+            out.push((p, c));
+        }
+        out
+    }
+
+    /// The member of concrete class `c` instantiated from member `m` of
+    /// pattern class `p`, for the pair `(p, c)` of `pc` or an enclosing pair
+    /// ([`Self::enclosing_pairs`]) whose pattern class declares `m` (`None`
+    /// otherwise).
+    fn owner_member_instance(&self, m: DeclId, pc: (DeclId, DeclId)) -> Option<DeclId> {
+        let ast = &self.ast;
+        let owner = ast.decls.get(m).ctx()?;
+        let (_, c) = self.enclosing_pairs(pc).into_iter().find(|&(p, _)| p == owner)?;
+        ast.members(c).find(|&d| ast.instantiated_from(d) == Some(m))
+    }
+
+    /// WP-5061 R3 for a dependent member name `typename Q::n` (qualifier
+    /// `nns`) whose substituted type `x` sits at a fixed position: `x`,
+    /// through `Elaborated` sugar, is a member typedef `f` named `n` of a class `K`
+    /// (not a dependent context) and `Q` names `K` itself
+    /// ([`Self::qualifier_names_class`]), so `n` was found directly in the
+    /// class the qualifier names, not through a base clause or an alias; and
+    /// `f`'s own substitution passes ([`Self::member_typedef_recorded`]).
+    fn dependent_member_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        nns: NnsId,
+        name: Symbol,
+        x: QualType,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let mut x = x;
+        for _ in 0..8 {
+            match ast.types.view(x.ty()) {
+                TypeView::Elaborated { named, .. } => x = named,
+                _ => break,
+            }
+        }
+        let TypeView::Typedef { decl: f, .. } = ast.types.view(x.ty()) else { return false };
+        if !matches!(self.kind_of(f), DeclKind::Typedef | DeclKind::TypeAlias)
+            || ast.described_template(f).is_some()
+            || ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return false;
+        }
+        if ast.decls.get(f).name() != DeclName::ident(name) {
+            return false;
+        }
+        let Some(k) = ast.decls.get(f).ctx() else { return false };
+        self.kind_of(k) == DeclKind::CXXRecord
+            && self.nns_names_class(b, nns, k, pc, depth + 1)
+            && self.member_typedef_recorded(b, f, depth + 1)
+    }
+
+    /// WP-5061 R3 for `typename Q::template t<A...>` used as a type, whose
+    /// substituted type `x` sits at a fixed position: `x`, through
+    /// `Elaborated` sugar, is the alias template-id of a member alias
+    /// template named `t` of a class `K` that `Q` names itself
+    /// ([`Self::nns_names_class`]), with a complete Alias key for the
+    /// concrete arguments ([`Self::alias_key_complete`]) and arguments that
+    /// pass ([`Self::template_args_recorded`]).
+    #[allow(clippy::too_many_arguments, reason = "R3 walk state plus the written template-id")]
+    fn dependent_member_alias_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        nns: NnsId,
+        name: Symbol,
+        args: ArgListId,
+        x: QualType,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let mut x = x;
+        for _ in 0..8 {
+            match ast.types.view(x.ty()) {
+                TypeView::Elaborated { named, .. } => x = named,
+                _ => break,
+            }
+        }
+        let TypeView::TemplateSpecialization { name: xn, args: xa, alias: true, .. } =
+            ast.types.view(x.ty())
+        else {
+            return false;
+        };
+        let Some(t) = ast.types.template_decl(xn) else { return false };
+        let Some(k) = ast.decls.get(t).ctx() else { return false };
+        self.kind_of(t) == DeclKind::TypeAliasTemplate
+            && ast.decls.get(t).name() == DeclName::ident(name)
+            && self.kind_of(k) == DeclKind::CXXRecord
+            && !ast.decls.get(k).has(DeclFlags::DEPENDENT_CTX)
+            && self.nns_names_class(b, nns, k, pc, depth + 1)
+            && self.alias_key_complete(ast.first(t), ast.types.alias_converted(x.ty(), xa))
+            && self.template_args_recorded(
+                b,
+                ast.first(t),
+                args,
+                Some(xa),
+                Some(ast.types.alias_converted(x.ty(), xa)),
+                pc,
+                depth + 1,
+            )
+    }
+
+    /// The member typedef `f` of another class specialization, reached by
+    /// R3, has its own substitution recorded by the same grammar: written
+    /// directly (no pattern) it substituted nothing; instantiated from
+    /// pattern member `m`, `m`'s written type must pass
+    /// [`Self::owner_typedef_recorded`] against `f`'s class.
+    fn member_typedef_recorded(&self, b: &std::cell::Cell<u32>, f: DeclId, depth: u32) -> bool {
+        match self.ast.instantiated_from(f).filter(|&m| m != f) {
+            None => true,
+            Some(m) => self.owner_typedef_recorded(b, m, f, depth),
+        }
+    }
+
+    /// A dependent qualifier `nns` that is one type component (after a
+    /// non-dependent namespace prefix at most) naming class `k`.
+    fn nns_names_class(
+        &self,
+        b: &std::cell::Cell<u32>,
+        nns: NnsId,
+        k: DeclId,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let Nns::Type { prefix, ty, .. } = ast.types.nns_view(nns) else { return false };
+        // A dependent prefix is accepted only as the qualifier's own
+        // `Q2::` of `Q2::template t<...>` / `typename Q2::t`, which
+        // `qualifier_names_class` checks names `k`'s enclosing class.
+        let own_nns = match ast.types.view(ty.ty()) {
+            TypeView::DependentTemplateSpecialization { nns, .. }
+            | TypeView::DependentName { nns, .. } => Some(nns),
+            _ => None,
+        };
+        prefix.is_none_or(|p| {
+            own_nns == Some(p)
+                || !ast.types.nns_flags(p).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        }) && self.qualifier_names_class(b, ty, k, pc, depth + 1)
+    }
+
+    /// Whether written qualifier type `q` (in a member typedef of pattern
+    /// class `pc.0`) names concrete class `k` in `pc.1`, read back from `k`
+    /// at a fixed position for each form (WP-5061 R3): a template type
+    /// parameter whose concrete argument is `k` itself (lookup found `n`
+    /// directly in the argument's class, not in one of its bases); another member typedef of
+    /// `pc.0` whose instantiation is recorded and is canonically `k`; a class
+    /// template-id whose template is `k`'s; `Q2::template t<...>` or
+    /// `typename Q2::t` where `k` is named `t` and `Q2` names `k`'s enclosing
+    /// class. `k` must not rest on a partial match with a miss: neither
+    /// the accepted partial's key nor any rejected partial's committed key
+    /// ([`Self::any_partial_match_has_miss`]). Anything else
+    /// (including an alias template-id) is `false`.
+    fn qualifier_names_class(
+        &self,
+        b: &std::cell::Cell<u32>,
+        q: QualType,
+        k: DeclId,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        if !r3_tick(b, depth)
+            || ast.decls.get(k).has(DeclFlags::DEPENDENT_CTX)
+            || self.collect_accepted_partial_delegation(k, &mut Vec::new()).is_err()
+            || self.any_partial_match_has_miss(k)
+        {
+            return false;
+        }
+        let k_template = || ast.spec_info(k).map(|(_, info)| ast.first(info.template));
+        let spec_args = || ast.spec_info(k).map(|(_, info)| info.args);
+        if !self.is_instantiation_dependent_type(q) {
+            return ast.types.as_record(ast.types.canonical(q)).map(|r| ast.first(r))
+                == Some(ast.first(k));
+        }
+        match ast.types.view(q.ty()) {
+            TypeView::TemplateTypeParm(d) => self.own_type_param_arg(d, pc).is_some_and(|t| {
+                ast.types.as_record(ast.types.canonical(t)).map(|r| ast.first(r))
+                    == Some(ast.first(k))
+            }),
+            TypeView::Typedef { decl: m2, .. } => {
+                self.owner_member_instance(m2, pc).is_some_and(|mc2| {
+                    self.owner_typedef_recorded(b, m2, mc2, depth + 1)
+                        && ast
+                            .decls
+                            .typedef(mc2)
+                            .and_then(|t| ast.types.as_record(ast.types.canonical(t.underlying)))
+                            .map(|r| ast.first(r))
+                            == Some(ast.first(k))
+                })
+            }
+            TypeView::TemplateSpecialization { name, args, alias: false, .. } => {
+                let Some(tmpl) = ast.types.template_decl(name).map(|d| ast.first(d)) else {
+                    return false;
+                };
+                self.kind_of(tmpl) == DeclKind::ClassTemplate
+                    && k_template() == Some(tmpl)
+                    && self.template_args_recorded(
+                        b,
+                        tmpl,
+                        args,
+                        spec_args(),
+                        spec_args(),
+                        pc,
+                        depth + 1,
+                    )
+            }
+            TypeView::DependentTemplateSpecialization { nns, name, args, .. } => {
+                let Some(t) = k_template() else { return false };
+                ast.decls.get(t).name() == DeclName::ident(name)
+                    && ast.decls.get(k).ctx().is_some_and(|k2| {
+                        self.kind_of(k2) == DeclKind::CXXRecord
+                            && self.nns_names_class(b, nns, k2, pc, depth + 1)
+                    })
+                    && self.template_args_recorded(
+                        b,
+                        t,
+                        args,
+                        spec_args(),
+                        spec_args(),
+                        pc,
+                        depth + 1,
+                    )
+            }
+            TypeView::DependentName { nns, name, .. } => {
+                ast.decls.get(k).name() == DeclName::ident(name)
+                    && ast.decls.get(k).ctx().is_some_and(|k2| {
+                        self.kind_of(k2) == DeclKind::CXXRecord
+                            && self.nns_names_class(b, nns, k2, pc, depth + 1)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// The concrete type argument of `c` for non-pack type parameter `d` of
+    /// the primary class template whose pattern is `p`, for the pair `pc` or
+    /// an enclosing pair ([`Self::enclosing_pairs`]); `None` for a partial
+    /// specialization's pattern, a non-type argument, or no matching level.
+    fn own_type_param_arg(&self, d: DeclId, pc: (DeclId, DeclId)) -> Option<QualType> {
+        let ast = &self.ast;
+        let parm = ast.template_parm(d)?;
+        if parm.pack || self.kind_of(d) != DeclKind::TemplateTypeParm {
+            return None;
+        }
+        self.enclosing_pairs(pc).into_iter().find_map(|(p, c)| {
+            let (_, info) = ast.spec_info(c)?;
+            let t = ast.template_info(info.template)?;
+            if t.pattern.map(|q| ast.first(q)) != Some(ast.first(p))
+                || ast.templates.param_list(t.params).depth != parm.depth
+            {
+                return None;
+            }
+            match ast.types.args(info.args).get(usize::from(parm.index))?.view() {
+                ArgView::Type(t) => Some(t),
+                _ => None,
+            }
+        })
+    }
+
+    /// The arguments of a template-id of `tmpl` in WP-5061 R3. Written
+    /// argument `i` is paired with concrete argument `i` of `xargs` where
+    /// that is a type (the written arguments precede any default and are
+    /// not pack expansions, so positions agree up to a pack parameter,
+    /// whose concrete argument is a pack): a type passes
+    /// [`Self::typedef_type_recorded`]; an expression or a converted value
+    /// passes [`Self::r3_value_arg_recorded`]. Every parameter past the
+    /// written arguments took its default, which must be recorded against
+    /// the full concrete list `full` ([`Self::r3_defaults_recorded`]).
+    /// Anything else is `false`.
+    #[allow(clippy::too_many_arguments, reason = "R3 walk state plus the template-id")]
+    fn template_args_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        tmpl: DeclId,
+        args: ArgListId,
+        xargs: Option<ArgListId>,
+        full: Option<ArgListId>,
+        pc: (DeclId, DeclId),
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let wa = ast.types.args(args);
+        let xa = xargs.map(|a| ast.types.args(a));
+        wa.iter().enumerate().all(|(i, a)| match a.view() {
+            ArgView::Type(t) => {
+                let xt = xa.and_then(|xa| match xa.get(i)?.view() {
+                    ArgView::Type(xt) => Some(xt),
+                    _ => None,
+                });
+                self.typedef_type_recorded(b, t, xt, pc, depth + 1)
+            }
+            _ => self.r3_value_arg_recorded(*a),
+        }) && self.r3_defaults_recorded(b, tmpl, wa.len(), full, depth + 1)
+    }
+
+    /// The arguments of the class template specialization of `tmpl` that
+    /// concrete type `x` denotes (canonically), one per parameter with the
+    /// defaults filled in.
+    fn r3_specialization_args(&self, x: QualType, tmpl: DeclId) -> Option<ArgListId> {
+        let ast = &self.ast;
+        let r = ast.types.as_record(ast.types.canonical(x))?;
+        let (_, info) = ast.spec_info(r)?;
+        (ast.first(info.template) == tmpl).then_some(info.args)
+    }
+
+    /// A non-type template argument in WP-5061 R3: an expression that is
+    /// not value-dependent or names a non-pack non-type template parameter,
+    /// or a converted value of non-dependent type.
+    fn r3_value_arg_recorded(&self, a: TemplateArg) -> bool {
+        let ast = &self.ast;
+        match a.view() {
+            ArgView::Expr { expr, .. } => {
+                let e = self.strip_pure_value_wrappers(expr, true);
+                !self.expr_is_value_dependent(e)
+                    || (ast.exprs.get(e).kind() == ExprKind::DeclRefExpr
+                        && self.kind_of(ast.exprs.decl(e)) == DeclKind::NonTypeTemplateParm
+                        && !self.is_pack_decl(ast.exprs.decl(e)))
+            }
+            ArgView::Value { ty, .. } => {
+                !self.is_dependent_type(ty) && !self.is_instantiation_dependent_type(ty)
+            }
+            _ => false,
+        }
+    }
+
+    /// WP-5061 R3 for the parameters of `tmpl` from position `n` on, which
+    /// took their defaults: the concrete argument at such a position was
+    /// substituted from the default, so it is fixed only when that
+    /// substitution is recorded. Per parameter: a trailing pack is empty;
+    /// a default used as written (not dependent, not retargetable) is the
+    /// same in every specialization; otherwise, with the full concrete
+    /// list `full` (one argument per parameter), the `DefaultArg` key for
+    /// the canonical arguments before it must have outcome `Substituted`,
+    /// account 0 and complete delegations ([`Self::delegation_complete`]).
+    /// With no key, the default's written form, paired with its concrete
+    /// argument, must pass this closed grammar itself
+    /// ([`Self::r3_default_written_recorded`]). No `full`, a list of
+    /// another length, or a parameter without a default is `false`.
+    fn r3_defaults_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        tmpl: DeclId,
+        n: usize,
+        full: Option<ArgListId>,
+        depth: u32,
+    ) -> bool {
+        let ast = &self.ast;
+        let params = self.template_params(tmpl);
+        if n >= params.len() {
+            return true;
+        }
+        let xs = full.map(|f| ast.types.args(f));
+        let canon = full.map(|f| ast.types.args(ast.types.canonical_args(f)));
+        params.iter().enumerate().skip(n).all(|(i, &p)| {
+            let Some(parm) = ast.template_parm(p) else { return false };
+            if parm.pack {
+                return i + 1 == params.len();
+            }
+            let Some(def) = self.template_default(p) else { return false };
+            let (dependent, retargetable) = self.default_arg_substitution(tmpl, p, def);
+            if !dependent && !retargetable {
+                return true;
+            }
+            let (Some(xs), Some(canon)) = (xs, canon) else { return false };
+            if xs.len() != params.len() || canon.len() != params.len() {
+                return false;
+            }
+            let Some(prior) = ast.types.find_arg_list(&canon[..i]) else { return false };
+            let d = SubstDelegation {
+                kind: SubstKind::DefaultArg,
+                template: ast.first(tmpl),
+                args: prior,
+                extra: self.written_default_param(tmpl, p).raw(),
+            };
+            let refs = &ast.written_refs;
+            match refs.subst_delegation_key(d) {
+                Some(id) => {
+                    refs.subst_key(id).outcome == SubstOutcome::Substituted
+                        && self.delegation_complete(d, 0)
+                }
+                None => {
+                    !retargetable && self.r3_default_written_recorded(b, tmpl, def, xs[i], depth)
+                }
+            }
+        })
+    }
+
+    /// A default of `tmpl` with no `DefaultArg` key (a pattern the key
+    /// system calls trivial) is still held to the R3 grammar: a type passes
+    /// [`Self::typedef_type_recorded`] paired with concrete argument `x`, an
+    /// expression [`Self::r3_value_arg_recorded`]. Template parameters in it
+    /// are `tmpl`'s (or an enclosing class's), fixed by the arguments; the
+    /// class pair `(tmpl, tmpl)` names no class specialization, so no
+    /// member typedef or type parameter is read back through it (those
+    /// forms fail closed).
+    fn r3_default_written_recorded(
+        &self,
+        b: &std::cell::Cell<u32>,
+        tmpl: DeclId,
+        def: TemplateArg,
+        x: TemplateArg,
+        depth: u32,
+    ) -> bool {
+        match def.view() {
+            ArgView::Type(t) => {
+                let xt = match x.view() {
+                    ArgView::Type(xt) => Some(xt),
+                    _ => None,
+                };
+                self.typedef_type_recorded(b, t, xt, (tmpl, tmpl), depth + 1)
+            }
+            _ => self.r3_value_arg_recorded(def),
+        }
+    }
+
+    /// Whether the substitution of alias template `tmpl` with canonical
+    /// arguments `args` is recorded completely (WP-5061 R3): its committed
+    /// Alias key has outcome `Substituted`, account 0 and every delegation
+    /// it carries complete in turn ([`Self::delegation_complete`]); with no
+    /// key, the alias pattern is provably trivial
+    /// ([`WrittenRefs::is_delegation_trivial`]).
+    fn alias_key_complete(&self, tmpl: DeclId, args: ArgListId) -> bool {
+        let d = SubstDelegation { kind: SubstKind::Alias, template: tmpl, args, extra: 0 };
+        let refs = &self.ast.written_refs;
+        refs.subst_delegation_key(d)
+            .is_none_or(|id| refs.subst_key(id).outcome == SubstOutcome::Substituted)
+            && self.delegation_complete(d, 0)
+    }
+
+    /// A delegation target with account 0 whose own delegations are complete
+    /// (at most 8 levels), or no key and a provably trivial pattern.
+    fn delegation_complete(&self, d: SubstDelegation, depth: u32) -> bool {
+        let refs = &self.ast.written_refs;
+        match refs.subst_delegation_key(d) {
+            Some(id) => {
+                depth <= 8
+                    && refs.subst_key(id).unaccounted() == Some(0)
+                    && refs
+                        .subst_delegations(id)
+                        .iter()
+                        .all(|&n| self.delegation_complete(n, depth + 1))
+            }
+            None => refs.is_delegation_trivial(&self.ast, d),
+        }
     }
 
     fn is_pure_decl_ref_value(
@@ -5731,6 +7435,21 @@ impl Sema<'_, '_> {
         };
         self.pure_type_param_matches(src_ty, conc_ty, own_params)
             && self.size_operand_has_fixed_layout(conc_ty)
+    }
+
+    /// M1 for the closing proofs (spec/ast.md §18.14.11, WP-5033): a T1 /
+    /// T2 trait of the pattern whose concrete node was evaluated under the
+    /// closing key scope `ks` itself, which received every event its
+    /// evaluation raised.
+    fn is_closed_trait_under_scope(&self, source: ExprId, concrete: ExprId, ks: usize) -> bool {
+        let ex = &self.ast.exprs;
+        ex.get(concrete).kind() == ExprKind::TypeTraitExpr
+            && ex.type_trait(source) == ex.type_trait(concrete)
+            && trait_reads_extents(ex.type_trait(concrete))
+            && self.key_scopes.scopes.get(ks).is_some_and(|scope| {
+                self.key_scopes.trait_holders.get(&concrete)
+                    == Some(&HolderStamp::Key(ks as u32, scope.serial))
+            })
     }
 
     fn is_pure_builtin_type_trait(
@@ -8449,7 +10168,8 @@ impl Sema<'_, '_> {
                 decls.var(d).and_then(|v| v.init).is_some_and(|init| {
                     self.expr_is_value_dependent(init)
                         && !self.is_pure_dependent_value_expr(init, concrete, None, 0, None)
-                }) || self.has_dependent_enumerator_value(d)
+                }) || (self.has_dependent_enumerator_value(d)
+                    && !self.enumerator_value_is_proved(d, entity))
             }) {
                 return true;
             }
@@ -8645,6 +10365,87 @@ impl Sema<'_, '_> {
                 .last()
         };
         enumerator.init.or_else(previous).is_some_and(|e| self.expr_is_value_dependent(e))
+    }
+
+    /// The explicit initializer enumerator `d`'s value counts from, with the
+    /// enumerator that wrote it: `d`'s own, else the last earlier one.
+    fn enumerator_value_init(&self, d: DeclId) -> Option<(DeclId, ExprId)> {
+        let decls = &self.ast.decls;
+        if let Some(init) = decls.enumerator(d)?.init {
+            return Some((d, init));
+        }
+        decls
+            .members(decls.get(d).ctx()?)
+            .take_while(|&member| member != d)
+            .filter_map(|member| Some((member, decls.enumerator(member)?.init?)))
+            .last()
+    }
+
+    /// Rule E1 (WP-5061, spec/ast.md §18.14.11): the value-dependent value
+    /// of pattern enumerator `d` is proved for concrete enumerator `concrete`
+    /// (a member of a class specialization) when the pattern initializer it
+    /// counts from, paired with the concrete initializer at the same
+    /// position (written by an instantiation of the same enumerator), is
+    /// built from pure dependent value forms (`is_pure_dependent_value_expr`
+    /// with no own parameters: literals, builtin operators, non-type
+    /// template parameters, and `sizeof` / `alignof` of a template parameter
+    /// whose concrete type has a fixed layout), and the pattern enumeration
+    /// has no dependent fixed underlying type. Everything the value reads is
+    /// then fixed by the specialization's arguments; a read of another
+    /// enumerator, a variable, a call or any other form stays unproved.
+    fn enumerator_value_is_proved(&self, d: DeclId, concrete: DeclId) -> bool {
+        let ast = &self.ast;
+        let decls = &ast.decls;
+        let (Some(pe), Some(ce)) = (decls.get(d).ctx(), decls.get(concrete).ctx()) else {
+            return false;
+        };
+        if decls.enumerator(concrete).is_none()
+            || decls.get(concrete).has(DeclFlags::DEPENDENT_CTX)
+            || decls.enumeration(pe).is_none_or(|e| {
+                e.flags & EnumData::FIXED != 0
+                    && e.int_type.is_none_or(|t| self.is_instantiation_dependent_type(t))
+            })
+        {
+            return false;
+        }
+        // An enumeration without a fixed underlying type takes its
+        // underlying and promoted type from every enumerator's value
+        // ([dcl.enum]/7, [conv.prom]/3), so every value-dependent sibling,
+        // paired by position, must be proved as well.
+        let pattern: Vec<DeclId> =
+            decls.members(pe).filter(|&m| decls.enumerator(m).is_some()).collect();
+        let concrete_members: Vec<DeclId> =
+            decls.members(ce).filter(|&m| decls.enumerator(m).is_some()).collect();
+        pattern.len() == concrete_members.len()
+            && pattern.iter().zip(&concrete_members).any(|(&p, &c)| p == d && c == concrete)
+            && pattern.iter().zip(&concrete_members).all(|(&p, &c)| {
+                !self.has_dependent_enumerator_value(p) || self.enumerator_init_is_pure(p, c)
+            })
+    }
+
+    /// E1 for one enumerator: its value's initializer, paired with the
+    /// concrete one written by an instantiation of the same enumerator, is
+    /// a pure dependent value expression.
+    fn enumerator_init_is_pure(&self, d: DeclId, concrete: DeclId) -> bool {
+        let ast = &self.ast;
+        let (Some((src_owner, source)), Some((conc_owner, conc))) =
+            (self.enumerator_value_init(d), self.enumerator_value_init(concrete))
+        else {
+            return false;
+        };
+        let mut cur = conc_owner;
+        let mut paired = false;
+        for _ in 0..8 {
+            match ast.instantiated_from(cur).filter(|&p| p != cur) {
+                Some(p) if p == src_owner => {
+                    paired = true;
+                    break;
+                }
+                Some(p) => cur = p,
+                None => break,
+            }
+        }
+        paired && self.is_pure_dependent_value_expr(source, Some(conc), None, 0, None)
     }
 
     fn repeated_attempt_key(&mut self, s: &KeyScope, close: CloseKind<'_>) -> Option<SubstKeyId> {
@@ -16706,6 +18507,88 @@ mod tests {
             assert!(!s.shed_non_attempt_keys(&mut mixed));
             assert_eq!(mixed.len(), 2);
             assert_eq!(s.ast.written_refs.subst_place_incomplete(alias), None);
+        });
+    }
+
+    /// A complete `struct` with the given subobjects (bases, then fields)
+    /// at namespace scope (WP-5033 r3 helper).
+    fn test_class(s: &mut Sema<'_, '_>, bases: &[DeclId], fields: &[DeclId]) -> DeclId {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::{DefinitionBits, TagKind};
+        use kiln_ast::names::DeclName;
+        let tu = s.ast.tu;
+        let r = s.ast.builder().record(
+            DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        s.ast.builder().begin_record_definition(r).expect("new class");
+        let specs: Vec<kiln_ast::decl::BaseSpec> = bases
+            .iter()
+            .map(|&b| kiln_ast::decl::BaseSpec {
+                ty: s.ast.decls.get(b).ty().expect("class type"),
+                loc: Loc::INVALID,
+                is_virtual: false,
+                access: kiln_ast::decl::Access::Public,
+                pack_expansion: false,
+            })
+            .collect();
+        let ast = &mut s.ast;
+        ast.decls.set_bases(r, &specs, &mut ast.lists).expect("bases once");
+        for &f in fields {
+            let ty = s.ast.decls.get(f).ty().expect("class type");
+            let _ =
+                s.ast.builder().field(DeclHead::new(r, DeclName::EMPTY, Loc::INVALID), ty, None, 0);
+        }
+        s.ast.builder().complete_record_definition(r, DefinitionBits::empty());
+        r
+    }
+
+    /// WP-5033 r3 (spec/ast.md §18.14.11): the memoized M2 operand walk
+    /// answers as a fresh walk would. A clean answer memoized for `Outer`
+    /// (and its subobject `Inner`) is dropped when `Inner` enters
+    /// `extent_miss` after it, so `Outer` then charges (no fail-open); a
+    /// missed answer survives an unrelated insertion; `Inner` leaving the set
+    /// clears the memo; a chain of clean classes is clean up to height 16 and
+    /// missed past it, whichever class of it was walked first.
+    #[test]
+    fn operand_walk_memo_follows_extent_miss() {
+        with_sema(|s| {
+            let inner = test_class(s, &[], &[]);
+            let outer = test_class(s, &[], &[inner]);
+            let derived = test_class(s, &[outer], &[]);
+            let other = test_class(s, &[], &[]);
+            let active = s.begin_extent(s.ast.tu);
+            assert!(active);
+            assert!(!s.operand_walk(derived, 0).missed);
+            assert!(!s.operand_walk(outer, 0).missed);
+            assert_eq!(s.operand_walk(derived, 0).height, 2);
+            // `Inner` enters `extent_miss` after `Outer` was memoized clean.
+            assert!(s.insert_extent_miss(inner));
+            assert!(s.operand_walk(outer, 0).missed);
+            assert!(s.operand_walk(derived, 0).missed);
+            // A missed answer is kept across an unrelated insertion.
+            assert!(s.insert_extent_miss(other));
+            assert!(s.operand_walk(derived, 0).missed);
+            // Leaving the set clears the memo: clean again.
+            s.remove_extent_miss(inner);
+            assert!(!s.operand_walk(derived, 0).missed);
+            // A chain: `chain[i]` has height `i`.
+            let mut chain = vec![test_class(s, &[], &[])];
+            for i in 1..=20 {
+                let prev = chain[i - 1];
+                chain.push(test_class(s, &[], &[prev]));
+            }
+            // Walked top-down (deepest first) and bottom-up: the same answers.
+            let top_down: Vec<bool> =
+                (0..=20).rev().map(|i| s.operand_walk(chain[i], 0).missed).collect();
+            s.key_scopes.operand_walks.clear();
+            let bottom_up: Vec<bool> =
+                (0..=20).map(|i| s.operand_walk(chain[i], 0).missed).collect();
+            let want: Vec<bool> = (0..=20).map(|i| i > 16).collect();
+            assert_eq!(bottom_up, want);
+            assert_eq!(top_down.into_iter().rev().collect::<Vec<_>>(), want);
+            s.end_extent(active, None);
         });
     }
 

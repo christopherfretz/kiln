@@ -7568,7 +7568,7 @@ impl Sema<'_, '_> {
                     && matches!(self.written_exc_spec(pty), ExcSpec::Deferred(_))
                     && self.special.cmp.default_loc.contains_key(&self.ast.first(p))
                 {
-                    let _ = self.resolve_cmp_exc(self.ast.first(p));
+                    let _ = self.resolve_cmp_exc(self.ast.first(p), true);
                     pty = self.declared_fn_type(p).unwrap_or(QualType::ERROR);
                 }
                 // A GNU `noreturn` function type (spec/types.md §5.4) is
@@ -14057,8 +14057,24 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// `{` of a class definition: the class becomes the current context.
+    /// The head of a class definition (before its base clause): the class
+    /// becomes the current context, and its declaration extent opens
+    /// (spec/ast.md §18.14.11, WP-5055 addendum A1).
     pub fn act_on_start_record_definition(&mut self, r: DeclId) {
+        self.start_record_definition(r);
+        let extent = self.begin_class_extent(r);
+        if let Some(b) = self.classes.last_mut() {
+            b.decl_extent = extent;
+        }
+    }
+
+    /// The start of a synthesized or reflection-defined class (no head is
+    /// parsed): its extent opens at its `}`, as for a closure type.
+    pub(crate) fn start_synthesized_record_definition(&mut self, r: DeclId) {
+        self.start_record_definition(r);
+    }
+
+    fn start_record_definition(&mut self, r: DeclId) {
         // clang's `AddAlignmentAttributesForRecord`: the `#pragma pack`
         // value in effect where the definition begins.
         let pack = self.ambient().pack.current.max_field_align();
@@ -14251,7 +14267,14 @@ impl Sema<'_, '_> {
         let bits = self.virtual_class_bits(r, bits);
         // Special members (spec/sema-class.md §4.1, §4.2, §4.4), after
         // selecting the destructor among prospective ones (sema-class.md §4.7.1)
-        // and the eligible other special members (§4.7.2).
+        // and the eligible other special members (§4.7.2). A class no
+        // instantiation extent is open for reads them in its declaration
+        // extent, open from its head, or from here for a class with no
+        // start hook (spec/ast.md §18.14.11, WP-5033 r2, WP-5055 A1).
+        let completion = match build.as_mut().and_then(|b| b.decl_extent.take()) {
+            Some(me) => Some(me),
+            None => self.begin_class_extent(r),
+        };
         self.select_destructor(r);
         self.select_eligible_special_members(r);
         let bits = self.special_member_bits(r, bits);
@@ -14281,6 +14304,7 @@ impl Sema<'_, '_> {
         self.check_alignas_underalignment(r, &own);
         self.hide_inherited_ctors(r);
         self.check_pending_defaulted(r);
+        self.end_class_extent(completion, r);
         self.act_on_complete_virtual(r);
         self.note_pattern_member_spec_defined(r);
         self.note_template_spec_defined(r);

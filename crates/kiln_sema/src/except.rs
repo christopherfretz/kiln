@@ -463,6 +463,11 @@ impl Sema<'_, '_> {
         let mut stack = vec![e];
         while let Some(x) = stack.pop() {
             let n = exprs.get(x);
+            if n.kind() == ExprKind::CXXBindTemporaryExpr {
+                // G10 (spec/ast.md §18.14.11, WP-5055 addendum §3): the
+                // temporary's class, whose destructor is looked up, is read.
+                self.note_type_read(n.ty());
+            }
             match n.kind() {
                 ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::CXXNoexceptExpr
@@ -575,6 +580,9 @@ impl Sema<'_, '_> {
         while let Some(el) = t.element(dt) {
             dt = el;
         }
+        // G10 (spec/ast.md §18.14.11, WP-5055 addendum §3): the deleted
+        // object's class is read.
+        self.note_type_read(dt);
         // A trivial destructor is implicit and non-throwing ([except.spec]/8)
         // whether or not its specification was resolved.
         t.as_record(dt)

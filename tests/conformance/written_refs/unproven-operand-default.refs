@@ -101,13 +101,11 @@ keys  key=default:S@23:56<Yes>#1 rows=0 unaccounted=1
 keys  key=default:S@23:56<Yes>#1 place=written:nns@28:15
 keys  key=default:S@23:56<Yes>#1 root[0]=4
 keys  key=default:S@23:56<Yes>#1 unaccounted-misses=1
-keys  key=default:Tr@24:64<No>#1 rows=0 unaccounted=1
+keys  key=default:Tr@24:64<No>#1 rows=0 unaccounted=0
 keys  key=default:Tr@24:64<No>#1 place=written:nns@29:34
 keys  key=default:Tr@24:64<No>#1 root[0]=false
-keys  key=default:Tr@24:64<No>#1 unaccounted-misses=1
-keys  key=default:Tr@24:64<Yes>#1 rows=0 unaccounted=1
+keys  key=default:Tr@24:64<Yes>#1 rows=0 unaccounted=0
 keys  key=default:Tr@24:64<Yes>#1 place=written:nns@29:15
 keys  key=default:Tr@24:64<Yes>#1 root[0]=true
-keys  key=default:Tr@24:64<Yes>#1 unaccounted-misses=1
 token-less  28:23  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
 token-less  28:63  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin

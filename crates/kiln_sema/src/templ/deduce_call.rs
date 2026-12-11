@@ -2324,6 +2324,9 @@ impl Sema<'_, '_> {
     /// inherited, that is not a copy or move constructor and is callable
     /// with one argument ([class.conv.ctor]; explicit ones included).
     fn has_converting_ctor(&self, r: DeclId) -> bool {
+        // Which pass checks the conversion reads the class (trait read
+        // sets, spec/ast.md §18.14.11).
+        self.note_class_read(r);
         let Some(def) = self.ast.definition(r) else { return false };
         let one_arg = |fd: DeclId| {
             let mut f = fd;

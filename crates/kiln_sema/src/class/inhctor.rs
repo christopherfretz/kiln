@@ -39,8 +39,18 @@ impl Sema<'_, '_> {
         let Some(d) = self.ast.decls.get(shadow).ctx() else { return bc };
         let d = self.class_def(d);
         if let Some(&dc) = self.inh_ctors.get(&(d, bc)) {
+            // M3 reuse probe (spec/ast.md §18.14.11, WP-5033).
+            self.probe_member_extent(dc);
             return dc;
         }
+        // A lazy member extent (WP-5033 M3): its deletedness reads.
+        let me = self.begin_member_extent(d, true);
+        let dc = self.declare_inheriting_ctor(shadow, d, bc);
+        self.end_member_extent(me, Some(dc), crate::written_keys::MemberFact::Declaration);
+        dc
+    }
+
+    fn declare_inheriting_ctor(&mut self, shadow: DeclId, d: DeclId, bc: DeclId) -> DeclId {
         let bty = self.ast.decls.get(bc).ty().unwrap_or(QualType::ERROR);
         let info =
             self.ast.types.proto(bty).map(kiln_ast::types::FuncProto::info).unwrap_or_default();

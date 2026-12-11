@@ -410,7 +410,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 306 (WP-5043) carries `PpRecord::fates` (the fate logs: runs,
 /// puncts, `__VA_OPT__` outcomes, directive lines) and
 /// `PpRecord::restored_why`: a carried `Full` record is complete.
-pub(crate) const FORMAT_VERSION: u32 = 306;
+/// Version 307 (WP-5033) adds `TemplState::exc_spec_miss`, the functions
+/// whose computed exception specification read an unproved part.
+pub(crate) const FORMAT_VERSION: u32 = 307;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

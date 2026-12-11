@@ -212,7 +212,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// with `Inst` links (tag `0xFE`) to nested or reused instantiations.
 /// Version 194 (WP-5026) carries `TemplState::extent_miss` in `refs` for
 /// cross-module entity-extent accounting (spec/ast.md §18.14.11).
-pub(crate) const IMAGE_VERSION: u32 = 194;
+/// Version 195 (WP-5033) carries `TemplState::exc_spec_miss` in `refs`
+/// (computed exception specifications that read an unproved part).
+pub(crate) const IMAGE_VERSION: u32 = 195;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
