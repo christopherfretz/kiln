@@ -926,6 +926,38 @@ static_assert(E<short>::a == 2);
             assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{std} {compat}");
         }
     }
+    // Each shape alone, with a class nothing else instantiates: an alias
+    // with dependent arguments whose type does not depend on them (used in
+    // a function template and a class template), and non-dependent uses
+    // looked up at a class or function template's definition.
+    let prelude = "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+";
+    for shape in [
+        "template <class U> using K3 = typename Pick<true, IC<int, 9>, int>::type;
+template <class T> constexpr int k3() { return K3<T>::value; }
+template <class T> struct W { static const int v = K3<T>::value; };
+static_assert(k3<void>() == 9 && W<int>::v == 9);
+",
+        "template <class U> using S5 = typename Pick<__is_same(U, int), IC<int, 1>, IC<int, 2>>::type;
+template <class T> struct User { static constexpr long w = S5<double>::value; };
+static_assert(User<int>::w == 2);
+",
+        "template <class U> using S6 = typename Pick<__is_same(U, int), IC<int, 1>, IC<int, 2>>::type;
+template <class T> constexpr long f() { return S6<char>::value; }
+static_assert(f<int>() == 2);
+",
+    ] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let o = kiln(
+                &["-std=c++20", compat, "-fsyntax-only", "-x", "c++", "-"],
+                &format!("{prelude}{shape}"),
+            );
+            assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{compat}\n{shape}");
+        }
+    }
     // The class is instantiated, so an undefined one is diagnosed as such.
     let bad = "\
 template <bool B, class A, class B2> struct Pick { using type = A; };
