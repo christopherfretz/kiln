@@ -426,6 +426,8 @@ sema_using_decl_redeclaration = Error (0) "redeclaration of using declaration";
 // `err_using_decl_redeclaration_expansion`).
 sema_using_decl_redeclaration_expansion = Error (0) "using declaration pack expansion at block scope produces multiple values";
 sema_using_decl_refers_to_own_class = Error (0) "using declaration refers to its own class";
+// [temp.res.general]/5 (clang `err_using_dependent_value_is_type`).
+sema_using_dependent_value_is_type = Error (0) "dependent using declaration resolved to type without 'typename'";
 sema_using_enum_incomplete = Error (1) "enumeration '{0}' is incomplete";
 sema_using_enum_is_dependent = Error (0) "using-enum cannot name a dependent type";
 sema_using_enum_not_enum = Error (1) "'{0}' is not an enumerated type";
