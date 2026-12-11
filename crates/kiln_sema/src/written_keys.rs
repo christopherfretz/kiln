@@ -6402,10 +6402,10 @@ impl Sema<'_, '_> {
                 ExprKind::CXXDefaultArgExpr => {
                     descend = false;
                     let param = self.ast.exprs.default_arg_param(e);
-                    if !self.default_arg_is_proved(param) {
-                        charge = Some(ExtentChargeEvent::MemberPart);
-                    } else {
+                    if self.default_arg_is_proved(param) {
                         closure_exprs.extend(self.ast.default_arg_expr(e));
+                    } else {
+                        charge = Some(ExtentChargeEvent::MemberPart);
                     }
                 }
                 // (d) Default member initializer.
@@ -6435,8 +6435,7 @@ impl Sema<'_, '_> {
             }
         }
         self.put_walk_stack(pending);
-        if !broke
-            && !(closure.is_empty() && closure_exprs.is_empty())
+        if !(broke || closure.is_empty() && closure_exprs.is_empty())
             && let Some(ev) = self.body_closure(closure, closure_exprs, holder)
         {
             self.note_extent_miss(None, ev);
@@ -6564,9 +6563,6 @@ impl Sema<'_, '_> {
                             return Some(ExtentChargeEvent::Unevaluated);
                         }
                     }
-                    // Evaluated when the body was formed, under its extent:
-                    // its read set charged that extent (WP-5055).
-                    ExprKind::TypeTraitExpr => descend = false,
                     ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                         let decl = ex.decl(e);
                         if self.kind_of(decl).is_function() {
@@ -6636,8 +6632,11 @@ impl Sema<'_, '_> {
                         }
                         exprs.extend(self.ast.default_init_expr(e));
                     }
-                    // A closure's call operator is walked where it is called.
-                    ExprKind::LambdaExpr => descend = false,
+                    // A builtin trait was evaluated when the body was formed,
+                    // under its extent: its read set charged that extent
+                    // (WP-5055). A closure's call operator is walked where it
+                    // is called.
+                    ExprKind::TypeTraitExpr | ExprKind::LambdaExpr => descend = false,
                     _ => {}
                 }
                 for g in named.into_iter().flatten() {
@@ -6719,6 +6718,7 @@ impl Sema<'_, '_> {
     /// its sub-statements, its expressions, a local variable's initializer
     /// and the destructor of its class. `false` for a statement form the
     /// walk does not list (a coroutine, `asm`): the evaluation charges.
+    #[allow(clippy::too_many_lines, reason = "closed walk over StmtKind")]
     fn body_stmt_parts(
         &self,
         s: kiln_ast::StmtId,
@@ -6759,7 +6759,7 @@ impl Sema<'_, '_> {
             | StmtKind::ContinueStmt
             | StmtKind::GotoStmt => {}
             StmtKind::CompoundStmt => {
-                stmts.extend(lists.iter::<kiln_ast::StmtId>(st.compound_body(s)))
+                stmts.extend(lists.iter::<kiln_ast::StmtId>(st.compound_body(s)));
             }
             StmtKind::DeclStmt => {
                 for d in lists.iter::<DeclId>(st.decl_stmt_decls(s)) {
