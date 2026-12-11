@@ -718,6 +718,15 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
     if rest.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
         return true;
     }
+    // A child key that committed under a partial match keys-off blamed (a
+    // default argument read by an alias the failed match substituted) owns
+    // the occurrence; the match's key reaches it through its delegations
+    // (spec/ast.md §18.14.11).
+    if matches!(kind, "alias" | "default" | "nttp-type" | "sat")
+        && partial_delegations_reach(dump, owner, key)
+    {
+        return true;
+    }
     // An instantiated member partial's key also names its outer arguments.
     let Some((name, loc)) = owner.rsplit_once('@') else { return false };
     failed_partial
@@ -739,6 +748,32 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
                 .collect();
             pattern == name
         })
+}
+
+/// Whether a delegation path printed in `dump` leads from a `partial:` key
+/// of `owner` to the key a row names (`key`: its header, then the row's
+/// own suffixes).
+fn partial_delegations_reach(dump: &str, owner: &str, key: &str) -> bool {
+    let edges: Vec<(&str, &str)> = dump
+        .lines()
+        .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" delegation="))
+        .collect();
+    let from = format!("partial:{owner}<");
+    let mut reached: Vec<&str> =
+        edges.iter().filter(|(p, _)| p.starts_with(&from)).map(|&(_, c)| c).collect();
+    let mut i = 0;
+    while i < reached.len() && reached.len() <= 256 {
+        let at = reached[i];
+        i += 1;
+        for &(p, c) in &edges {
+            if p == at && !reached.contains(&c) {
+                reached.push(c);
+            }
+        }
+    }
+    reached
+        .iter()
+        .any(|h| key.strip_prefix(h).is_some_and(|tail| tail.is_empty() || tail.starts_with(' ')))
 }
 
 /// The qualifier position of the keys-off still-dependent carry row at `at`
