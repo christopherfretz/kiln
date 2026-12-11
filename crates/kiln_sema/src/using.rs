@@ -206,7 +206,11 @@ impl Sema<'_, '_> {
                 self.diag(DiagId::sema_using_decl_can_not_refer_to_class_member, name_loc);
             if let Some(&t) = found.decls.first() {
                 let k = self.kind_of(t);
-                if is_type_kind(k) {
+                // The qualifier's own injected-class-name (`using M::M;`)
+                // names its constructors, not a member type
+                // ([class.qual]/2): no alias note, as clang.
+                let own_name = self.ast.first(t) == self.ast.first(q.ctx);
+                if is_type_kind(k) && !own_name {
                     msg =
                         msg.with_note(self.diag(DiagId::note_using_decl_class_member_alias, q.loc));
                 } else if k == DeclKind::Var {
