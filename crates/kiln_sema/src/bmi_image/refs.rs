@@ -34,17 +34,17 @@ use crate::Sema;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, DeductionExtra, FailReason, FoundDecl, FoundSetId, KnownDivergence,
-    KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink,
-    QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
-    REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
-    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
-    SUBST_NO_ACCOUNT, SelectionPlace, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation,
-    SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEPENDENT, TokenLessCause,
-    TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef,
-    WrittenRefId, search_names, search_reversible,
+    AdlSet, AdlSetId, DeduceRegion, DeduceRegions, DeductionExtra, FailReason, FoundDecl,
+    FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
+    REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
+    RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace, SpecRef, SpecRefId,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
+    UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{CallerEvent, InstReach, LookupMark, MARK_IMPORTED, SubstKey};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -340,6 +340,14 @@ pub(super) struct RefsRec {
     key_regions: Vec<RegionRec>,
     /// Carried explicit outer-bound records per member partial (WP-4245 D7).
     key_outer_bounds: Vec<OuterBoundRec>,
+    /// The `Deduction` step identities the unit passed (§18.14.12, WP-5001),
+    /// as delegation records of kind `Deduction`; one the image cannot carry
+    /// is counted in `keys_left_out`.
+    key_passes: Vec<DelegRec>,
+    /// The regions the unit's `Deduce`-step `Failed` keys failed in, as
+    /// tagged delegation records of kind `Deduction` (§18.14.12, WP-5001);
+    /// one the image cannot carry is counted in `keys_left_out`.
+    key_fail_regions: Vec<DelegRec>,
     /// Token-less selections (spec/ast.md §18.15, WP-3706).
     token_less: Vec<TokenLessRec>,
     /// Friend template-head written-reference ranges (`[friend_rec, head_idx,
@@ -1528,6 +1536,34 @@ impl Writer<'_, '_, '_> {
                 out.key_outer_bounds.push(OuterBoundRec { decl: dw, entries: out_entries });
             }
         }
+        // Carry the passed `Deduction` steps and the regions failed keys
+        // failed in (WP-5001): one the image cannot name leaves the
+        // importer's keys incomplete, like a key left out.
+        for (fail, list) in
+            [(false, t.deduction_passed_sorted()), (true, t.deduction_failed_regions_sorted())]
+        {
+            for d in list {
+                let rec = (|| {
+                    if fail {
+                        DeduceRegion::tagged_ok(d.extra)?;
+                    } else {
+                        DeduceRegions::tagged_ok(d.extra)?;
+                    }
+                    Some(DelegRec {
+                        kind: SubstKind::Deduction as u8,
+                        accounted_attempt: false,
+                        template: self.ref_word(d.template)?,
+                        args: self.spec_arg_recs_with_holes(d.args, false).ok()?,
+                        extra: d.extra,
+                    })
+                })();
+                match (rec, fail) {
+                    (Some(rec), false) => out.key_passes.push(rec),
+                    (Some(rec), true) => out.key_fail_regions.push(rec),
+                    (None, _) => out.keys_left_out[0] += 1,
+                }
+            }
+        }
         key_map
     }
 
@@ -2256,6 +2292,14 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u32(spec);
         }
     }
+    for list in [&t.key_passes, &t.key_fail_regions] {
+        b.len(list.len());
+        for d in list {
+            b.u32(d.template);
+            b.args(&d.args);
+            b.u32(d.extra);
+        }
+    }
 }
 
 /// The `N` words of a fixed-size record, in order.
@@ -2654,6 +2698,18 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             entries.push([r.u32()?, r.u32()?]);
         }
         t.key_outer_bounds.push(OuterBoundRec { decl, entries });
+    }
+    for fail in [false, true] {
+        for _ in 0..r.count(4 + 4 + 4)? {
+            let d = DelegRec {
+                kind: SubstKind::Deduction as u8,
+                accounted_attempt: false,
+                template: r.u32()?,
+                args: r.args_with_holes(false)?,
+                extra: r.u32()?,
+            };
+            if fail { t.key_fail_regions.push(d) } else { t.key_passes.push(d) }
+        }
     }
     Ok(())
 }
@@ -3297,6 +3353,23 @@ fn keys_ok(
                 && !ob.entries.is_empty()
                 && ob.entries.iter().all(|&[e, spec]| e < ne && word_ok(spec))
         })
+        && [(false, &t.key_passes), (true, &t.key_fail_regions)].into_iter().all(|(fail, list)| {
+            // A pass carries a region set exactly on the `Deduce` step; a
+            // failed key's region is only recorded on that step.
+            list.iter().all(|d| {
+                let (raw, tagged) = if fail {
+                    (DeduceRegion::split(d.extra).0, DeduceRegion::tagged_ok(d.extra))
+                } else {
+                    (DeduceRegions::split(d.extra).0, DeduceRegions::tagged_ok(d.extra))
+                };
+                d.kind == SubstKind::Deduction as u8
+                    && !d.accounted_attempt
+                    && word_ok(d.template)
+                    && list_ok(&d.args, false)
+                    && tagged.is_some()
+                    && key_extra_ok(img, SubstKind::Deduction, d.template, raw, word_ok)
+            })
+        })
         && t.inst_caller_events
             .windows(2)
             .all(|w| (w[0].entity, w[0].reach) < (w[1].entity, w[1].reach))
@@ -3334,6 +3407,8 @@ fn keys_ok(
                 && t.keys_left_out == [0, 0]
                 && t.key_regions.is_empty()
                 && t.key_outer_bounds.is_empty()
+                && t.key_passes.is_empty()
+                && t.key_fail_regions.is_empty()
                 && t.inst_caller_events.is_empty()))
 }
 
@@ -4302,6 +4377,28 @@ impl Sema<'_, '_> {
                 refs.note_subst_missing_delegations(id, u16::try_from(lost).unwrap_or(u16::MAX));
             }
         }
+        // The exporter's passed `Deduction` steps and the regions its
+        // failed keys failed in (§18.14.12, WP-5001): an imported failed key
+        // a pass contradicts, or the importer's own, is `diverged`.
+        for (fail, list) in [(false, &t.key_passes), (true, &t.key_fail_regions)] {
+            for d in list {
+                let pass = (|| {
+                    let template = self.ast.first(dec(d.template)?);
+                    let args = self.image_key_args(img, tys, cx.ids, &d.args, false)?;
+                    Some((template, args))
+                })();
+                let refs = &mut self.ast.written_refs;
+                match pass {
+                    Some((template, args)) if fail => {
+                        if let (extra, Some(region)) = DeduceRegion::split(d.extra) {
+                            refs.note_deduction_failed_region(template, args, extra, region);
+                        }
+                    }
+                    Some((template, args)) => refs.note_deduction_passed(template, args, d.extra),
+                    None => left_keys += 1,
+                }
+            }
+        }
         if left_keys != 0 {
             let u = Unrecorded::ModuleKeysLeftOut {
                 module: img.module.clone(),
@@ -4808,6 +4905,27 @@ mod tests {
             args: partial_args,
             extra: 0,
         });
+        // A passed `Deduction` step (WP-5001).
+        let pass = &t.keys[3];
+        t.key_passes.push(DelegRec {
+            kind: SubstKind::Deduction as u8,
+            accounted_attempt: false,
+            template: pass.template,
+            args: pass.args.clone(),
+            extra: DeductionExtra::new(DeductionStep::Signature, 1, 0).encode(),
+        });
+        let deduce = DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode();
+        let rec = |extra| DelegRec {
+            kind: SubstKind::Deduction as u8,
+            accounted_attempt: false,
+            template: pass.template,
+            args: pass.args.clone(),
+            extra,
+        };
+        let (passed, failed) =
+            (rec(DeduceRegions::CALL.tag(deduce)), rec(DeduceRegion::TrailingReturn.tag(deduce)));
+        t.key_passes.push(passed);
+        t.key_fail_regions.push(failed);
         img
     }
 
@@ -4859,6 +4977,34 @@ mod tests {
             ("unknown delegated deduction step", |t| t.keys[1].delegations[0].extra = 0),
             ("delegated deduction index out of range", |t| t.keys[1].delegations[0].extra += 1),
             ("nonzero partial-match delegation payload", |t| t.keys[1].delegations[1].extra = 1),
+            ("unknown passed deduction step", |t| t.key_passes[0].extra = 0),
+            ("passed step of a non-template", |t| t.key_passes[0].template = LEX_TU),
+            ("regions on a passed step but Deduce", |t| {
+                t.key_passes[0].extra = DeduceRegions::CALL.tag(t.key_passes[0].extra);
+            }),
+            ("passed Deduce step without regions", |t| {
+                t.key_passes[1].extra = DeduceRegions::split(t.key_passes[1].extra).0;
+            }),
+            ("failed region on a step but Deduce", |t| {
+                t.key_fail_regions[0].extra = t.key_passes[0].extra;
+            }),
+            ("failed region of a non-template", |t| t.key_fail_regions[0].template = LEX_TU),
+            ("unknown failed region", |t| t.key_fail_regions[0].extra |= 0xF << 28),
+            ("passed step with keys off", |t| {
+                t.keys.clear();
+                t.key_rows.clear();
+                t.key_regions.clear();
+                t.key_outer_bounds.clear();
+                t.keys_on = false;
+            }),
+            ("failed region with keys off", |t| {
+                t.keys.clear();
+                t.key_rows.clear();
+                t.key_regions.clear();
+                t.key_outer_bounds.clear();
+                t.key_passes.clear();
+                t.keys_on = false;
+            }),
         ];
         for (what, corrupt) in corrupt {
             let mut img = with_attempt_keys();
@@ -6218,6 +6364,8 @@ mod tests {
         t.keys_left_out = [0, 0];
         t.key_regions.clear();
         t.key_outer_bounds.clear();
+        t.key_passes.clear();
+        t.key_fail_regions.clear();
         let mut off = bad.clone();
         table(&mut off).inst_caller_events.clear();
         let off = decode(&encode(&off));

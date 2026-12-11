@@ -56,7 +56,7 @@ keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 fail=child child=alias:A@14:26<n::K>
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 delegation=alias:A@14:26<n::K>
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@22:11
-keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 rows=0 unaccounted=1 diverged failed
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 fail=child child=alias:B@25:26<m::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 delegation=alias:B@25:26<m::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 place=written:expr@28:11

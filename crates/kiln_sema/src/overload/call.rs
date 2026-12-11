@@ -471,23 +471,36 @@ impl Sema<'_, '_> {
             cands.iter().filter(|&&(d, _)| self.kind_of(d) != DeclKind::FunctionTemplate).count();
         let nns = self.ast.templates.expr_nns.get(ule).copied();
         if !addr && plain == 1 && !templates && !only_invalid {
-            // A constrained function found by argument-dependent lookup goes
-            // through overload resolution, as clang's `BuildOverloadedCallExpr`
-            // for an ADL lookup: unsatisfied, it is a non-viable candidate
-            // ([over.match.viable]/3), not an invalid reference.
-            let adl_constrained =
-                adl && self.ast.templates.trailing_requires.get(cands[0].0).is_some();
+            let (d, f) = cands[0];
+            // A sole candidate of an unqualified (ADL) call goes through
+            // overload resolution (clang `BuildOverloadedCallExpr`) whenever
+            // the one-candidate shortcut would diagnose or side-effect before
+            // viability is known: constrained ([over.match.viable]/3),
+            // arity-non-viable ([over.match.viable]/2: avoids premature
+            // deduced-return-type, deleted, deprecation, or body-instantiation
+            // diagnostics before "no matching function"), undeduced return
+            // type (argument conversion failures must diagnose "no matching
+            // function", not "cannot be used before it is defined"), or
+            // deleted (non-viable calls diagnose "no matching function", not
+            // "call to deleted function"). Viable non-deleted, non-undeduced
+            // single candidates keep the direct path so converting-ctor
+            // attempts attach to the argument conversion rather than the
+            // callee.
+            let adl_needs_ovl = adl
+                && (self.ast.templates.trailing_requires.get(d).is_some()
+                    || !self.single_candidate_arity_viable(d, args.len())
+                    || self.fn_has_undeduced_return(d)
+                    || self.is_deleted_fn(d));
             // An invalid candidate (e.g. a duplicate definition of a valid
             // function, kept by `is_invalid_candidate`) still goes through
             // overload resolution rather than the one-candidate shortcut,
             // because `build_decl_ref_extra` turns an invalid function into a
             // silent recovery expr and would swallow deleted-function or
             // argument-conversion diagnostics.
-            let single_invalid = self.ast.decls.get(cands[0].0).has(DeclFlags::INVALID);
-            if !adl_constrained && !single_invalid {
+            let single_invalid = self.ast.decls.get(d).has(DeclFlags::INVALID);
+            if !adl_needs_ovl && !single_invalid {
                 // One candidate: the direct path's conversions and
                 // diagnostics are clang's for a one-candidate set.
-                let (d, f) = cands[0];
                 // In an instantiation, the entry's row names `d` only once the
                 // call's arguments convert to its parameters: a candidate that
                 // is not viable leaves the name unresolved, as a set of two
@@ -581,6 +594,23 @@ impl Sema<'_, '_> {
             self.diagnose_adl_only_template_id(n.loc());
         }
         r
+    }
+
+    /// Whether function `f` can accept `nargs` arguments ([over.match.viable]/2).
+    fn single_candidate_arity_viable(&self, f: DeclId, nargs: usize) -> bool {
+        let Some(ty) = self.ast.decls.get(f).ty() else { return true };
+        let Some(p) = self.ast.types.proto(ty) else { return true };
+        let variadic = p.info().variadic();
+        let nparams = self.ast.types.params(p).len();
+        let min = self.fn_min_args(f);
+        nargs >= min && (variadic || nargs <= nparams)
+    }
+
+    /// Whether function `d` still has an undeduced placeholder return type.
+    fn fn_has_undeduced_return(&self, d: DeclId) -> bool {
+        self.ast.decls.get(d).ty().is_some_and(|fty| {
+            self.ast.types.proto(fty).is_some_and(|p| self.contains_undeduced_auto(p.ret()))
+        })
     }
 
     /// The call of the overloaded name `ule` (its candidates `cands`,
