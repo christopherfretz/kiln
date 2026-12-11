@@ -355,10 +355,10 @@ pub struct VarInitReads {
     mark: usize,
 }
 
-/// An open enum-base read ([`Sema::begin_enum_base_reads`]): the head's
+/// An open tag-head read ([`Sema::begin_tag_head_reads`]): the head's
 /// read scope and, outside a template, an extent of no entity yet.
 #[derive(Debug)]
-pub struct EnumBaseReads {
+pub struct TagHeadReads {
     reads: Option<VarInitReads>,
     extent: Option<MemberExtent>,
 }
@@ -5334,33 +5334,36 @@ impl Sema<'_, '_> {
         missed
     }
 
-    /// Opens the reads of an enum-base (spec/ast.md §18.14.11, WP-5078):
-    /// the [`PartRead::TagHead`] read scope notes the classes it reads, and
-    /// an extent, as a class's opens at its head before its base clause,
-    /// holds what a substitution under it misses (a partial selection it
-    /// does not record, an unproved `noexcept`). The enumeration is not
-    /// declared yet, so the extent stands for no entity: its miss charges
-    /// the read scope, which [`Self::end_enum_base_reads`] reports for
-    /// [`Self::note_tag_head_read_miss`]. In a template the instantiated
-    /// enumeration is accounted as a specialization and no extent opens.
-    pub fn begin_enum_base_reads(&mut self) -> EnumBaseReads {
+    /// Opens the reads of a tag head's attributes or an enum-base
+    /// (spec/ast.md §18.14.11, WP-5078): the [`PartRead::TagHead`] read
+    /// scope notes the classes they read, and an extent, as a class's opens
+    /// at its head before its base clause, holds what a substitution under
+    /// it misses (a partial selection it does not record, an unproved
+    /// `noexcept`). The tag may not be declared yet, so the extent stands
+    /// for no entity: its miss charges the read scope, which
+    /// [`Self::end_tag_head_reads`] reports. In a template the instantiated
+    /// tag is accounted as a specialization and no extent opens.
+    pub fn begin_tag_head_reads(&mut self) -> TagHeadReads {
         let reads = self.begin_part_reads(PartRead::TagHead, false);
         let extent = (reads.is_some() && !self.in_template())
             .then(|| self.begin_member_extent(self.ast.tu, true));
-        EnumBaseReads { reads, extent }
+        TagHeadReads { reads, extent }
     }
 
-    /// Closes [`Self::begin_enum_base_reads`]: whether the enum-base read a
-    /// missed class or its extent missed.
-    pub fn end_enum_base_reads(&mut self, r: EnumBaseReads) -> bool {
+    /// Closes [`Self::begin_tag_head_reads`]: whether the reads missed a
+    /// class or the extent missed. A tag `owner` already declared (the
+    /// attributes after its body) enters `extent_miss` here; the leading
+    /// ones are recorded by [`Self::note_tag_head_read_miss`].
+    pub fn end_tag_head_reads(&mut self, r: TagHeadReads, owner: Option<DeclId>) -> bool {
         if let Some(me) = r.extent
             && me.is_active()
         {
             self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
             if self.key_scopes.extents.pop().is_some_and(|e| e.missed) {
-                // The enum-base's read scope is the innermost one; the
-                // holder below (an enclosing class's extent) is charged as
-                // it was before this extent opened.
+                // The head's read scope is the innermost one; the holder
+                // below (an enclosing class's extent, or the tag's own for
+                // the attributes after its body) is charged as it was
+                // before this extent opened.
                 self.charge_var_init_reads();
                 if me.observed {
                     self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
@@ -5370,7 +5373,7 @@ impl Sema<'_, '_> {
             #[cfg(debug_assertions)]
             self.sync_read_audit();
         }
-        self.end_part_reads(r.reads, PartRead::TagHead, None)
+        self.end_part_reads(r.reads, PartRead::TagHead, owner)
     }
 
     /// Records that the head attributes or enum-base of tag `d`, parsed

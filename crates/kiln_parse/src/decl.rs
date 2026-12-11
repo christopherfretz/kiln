@@ -3241,12 +3241,12 @@ impl Parser<'_, '_> {
         let kw_loc = self.bump().span.lo;
         let (keyword, scoped, scoped_loc) = self.parse_tag_key(ds, k);
         let tag_amark = self.s.ast.clause_extents.attr_mark();
-        // The head's attributes read under a scope of their own (a
-        // requested alignment, spec/ast.md §18.14.11): the tag they
+        // The head's attributes read under a scope and an extent of their
+        // own (a requested alignment, spec/ast.md §18.14.11): the tag they
         // declare is not known yet.
-        let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
+        let reads = self.s.begin_tag_head_reads();
         let mut attrs = self.parse_tag_key_attrs(keyword, inst_head);
-        let mut head_missed = self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, None);
+        let mut head_missed = self.s.end_tag_head_reads(reads, None);
         // clang `ParseClassSpecifier`: `struct __is_void` makes a
         // revertible trait keyword an identifier for the rest of the
         // translation unit (`TryKeywordIdentFallback`), so library headers
@@ -3315,16 +3315,16 @@ impl Parser<'_, '_> {
         // clang `ParseEnumSpecifier`: a `:` after the name in a type-name
         // is not an enum-base (`_Generic(a, enum E: 1)`).
         let base_allowed = !(self.s.is_c() && ctx == DeclaratorContext::TypeName);
-        // An enum-base reads under the head's scope and an extent: the
+        // An enum-base reads under the head's scope and extent: the
         // underlying type it names is the enumeration's layout.
         let fixed = if keyword == TagKeyword::Enum && base_allowed {
-            let reads = self.s.begin_enum_base_reads();
+            let reads = self.s.begin_tag_head_reads();
             let fixed = if name.is_some() {
                 self.with_decl_order_exempt(Self::parse_enum_base)
             } else {
                 self.parse_enum_base()
             };
-            head_missed |= self.s.end_enum_base_reads(reads);
+            head_missed |= self.s.end_tag_head_reads(reads, None);
             fixed
         } else {
             None
@@ -3392,9 +3392,9 @@ impl Parser<'_, '_> {
         }
         let mut final_loc = None;
         if is_class && name.is_some() {
-            let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
+            let reads = self.s.begin_tag_head_reads();
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
-            head_missed |= self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, None);
+            head_missed |= self.s.end_tag_head_reads(reads, None);
             final_loc = self.parse_class_virt_specifiers();
         }
         let tag_amark_end = self.s.ast.clause_extents.attr_mark();
@@ -3814,9 +3814,9 @@ impl Parser<'_, '_> {
         let parsed = self.parse_template_arg_list().map(|a| {
             arg_hi = self.s.written_ref_len();
             name_end = self.prev_end();
-            let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
+            let reads = self.s.begin_tag_head_reads();
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
-            head_missed |= self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, None);
+            head_missed |= self.s.end_tag_head_reads(reads, None);
             let final_loc = self.parse_class_virt_specifiers();
             (a, final_loc, self.tag_use(ds, true, final_loc, ctx))
         });
@@ -4112,9 +4112,9 @@ impl Parser<'_, '_> {
         if self.at_kw(Kw::Attribute) {
             let amark = self.s.ast.clause_extents.attr_mark();
             let mut attrs = Vec::new();
-            let reads = self.s.begin_part_reads(kiln_sema::PartRead::TagHead, false);
+            let reads = self.s.begin_tag_head_reads();
             self.parse_gnu_attr_seq(&mut attrs);
-            self.s.end_part_reads(reads, kiln_sema::PartRead::TagHead, Some(e));
+            self.s.end_tag_head_reads(reads, Some(e));
             self.s
                 .ast
                 .clause_extents
