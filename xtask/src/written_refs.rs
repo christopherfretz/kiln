@@ -139,6 +139,12 @@ pub(crate) struct CensusReport {
     pub written_rows_under_declared_performer: u64,
     /// Extent-accounting charge counts for events (a)–(h) (spec/ast.md §18.14.11, WP-5026).
     pub extent_charges: [u64; 8],
+    /// Where the `Subst` chains of nested keys end: `construct`, `reason`,
+    /// `cycle`, `dead` (spec/ast.md §18.14.12, WP-5087).
+    pub nested_place: [u64; 4],
+    /// Template-keyed operand rows: `made`, `unkeyed`, `unattributed`
+    /// (spec/ast.md §18.14.12, WP-5087).
+    pub operand_rows: [u64; 3],
     pub kinds: BTreeMap<String, KindStats>,
     /// Grouped by `(template, frame)`.
     pub spec_misses_by_template: BTreeMap<(String, String), SpecMissGroup>,
@@ -312,6 +318,7 @@ impl UnsweptRatchet {
         if unplaced != 0 {
             errs.push(format!("{suite}: observed {unplaced} `unplaced` key(s) (must be 0)"));
         }
+        errs.extend(unattributed_nested_errs(suite, rep));
     }
 
     fn push_unknown_unswept(suite: &str, rep: &CensusReport, errs: &mut Vec<String>) {
@@ -359,6 +366,61 @@ impl UnsweptRatchet {
         Self::push_unknown_unswept(suite, rep, &mut errs);
         errs
     }
+}
+
+/// The `census-nested-place` fields, in the order kiln prints them.
+const NESTED_PLACE_FIELDS: [&str; 4] = ["construct", "reason", "cycle", "dead"];
+/// The `census-operand-rows` fields, in the order kiln prints them.
+const OPERAND_ROW_FIELDS: [&str; 3] = ["made", "unkeyed", "unattributed"];
+
+/// The nested-attempt counts that must be 0 in every run (spec/ast.md
+/// §18.14.12, WP-5087): a nested key whose `Subst` chain is a `cycle` or
+/// ends at a `dead` key, and a template-keyed row with neither a maker nor
+/// an `unkeyed` mark (`unattributed`).
+pub(crate) fn unattributed_nested_errs(suite: &str, rep: &CensusReport) -> Vec<String> {
+    let mut errs = Vec::new();
+    for (name, n) in [
+        ("nested-place cycle", rep.nested_place[2]),
+        ("nested-place dead", rep.nested_place[3]),
+        ("operand-rows unattributed", rep.operand_rows[2]),
+    ] {
+        if n != 0 {
+            errs.push(format!("{suite}: observed {n} `{name}` (must be 0)"));
+        }
+    }
+    errs
+}
+
+/// Adds each `name=<n>` of `rest` to the field of the same name.
+fn add_fields<const N: usize>(rest: &str, names: &[&str; N], out: &mut [u64; N]) {
+    for tok in rest.split_whitespace() {
+        if let Some((k, v)) = tok.split_once('=')
+            && let Some(i) = names.iter().position(|&n| n == k)
+        {
+            out[i] += v.parse::<u64>().unwrap_or(0);
+        }
+    }
+}
+
+fn format_fields<const N: usize>(names: &[&str; N], vals: &[u64; N]) -> String {
+    names.iter().zip(vals).map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
+}
+
+fn parse_fields<const N: usize>(
+    rest: &str,
+    names: &[&str; N],
+    out: &mut [u64; N],
+) -> Result<(), String> {
+    for tok in rest.split_whitespace() {
+        let Some((k, v)) = tok.split_once('=') else {
+            return Err(format!("bad field `{tok}`"));
+        };
+        let Some(i) = names.iter().position(|&n| n == k) else {
+            return Err(format!("unknown field `{k}`"));
+        };
+        out[i] = v.parse().map_err(|e| format!("bad `{k}` count `{v}`: {e}"))?;
+    }
+    Ok(())
 }
 
 /// File name of the per-test keys-sweep ceilings under
@@ -842,6 +904,14 @@ impl CensusReport {
                 }
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("census-nested-place ") {
+                add_fields(rest, &NESTED_PLACE_FIELDS, &mut self.nested_place);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("census-operand-rows ") {
+                add_fields(rest, &OPERAND_ROW_FIELDS, &mut self.operand_rows);
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("census-unkeyed ")
                 && let Some((kind, count)) = rest.split_once(' ')
             {
@@ -1003,6 +1073,20 @@ impl CensusReport {
                 out,
                 "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={}",
                 ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7],
+            );
+        }
+        if self.nested_place.iter().any(|&n| n != 0) {
+            let _ = writeln!(
+                out,
+                "nested-place: {}",
+                format_fields(&NESTED_PLACE_FIELDS, &self.nested_place)
+            );
+        }
+        if self.operand_rows.iter().any(|&n| n != 0) {
+            let _ = writeln!(
+                out,
+                "operand-rows: {}",
+                format_fields(&OPERAND_ROW_FIELDS, &self.operand_rows)
             );
         }
         for (kind, st) in &self.kinds {
@@ -1276,6 +1360,10 @@ impl CensusReport {
                             .map_err(|e| format!("bad extent-charges `{k}` count `{v}`: {e}"))?;
                     }
                 }
+            } else if let Some(rest) = line.strip_prefix("nested-place:") {
+                parse_fields(rest, &NESTED_PLACE_FIELDS, &mut rep.nested_place)?;
+            } else if let Some(rest) = line.strip_prefix("operand-rows:") {
+                parse_fields(rest, &OPERAND_ROW_FIELDS, &mut rep.operand_rows)?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -2481,6 +2569,9 @@ census-inert-key-commits 2
 census-dependent-no-account-commits 1
 census-failed-run-no-remark 3
 census-shadow-repeat-mismatches 1
+census-nested-place construct=4 reason=1 cycle=0 dead=0
+census-operand-rows made=2 unkeyed=1 unattributed=0
+census-nested-place construct=1 reason=0 cycle=0 dead=0
 ";
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest(raw);
@@ -2524,10 +2615,25 @@ census-shadow-repeat-mismatches 1
         assert_eq!(rep.kinds["alias"].reason_deleg_attempt, 1);
         assert_eq!(rep.kinds["deduce"].rejected, 1);
         assert_eq!(rep.kinds["deduce"].diverged, 1);
+        assert_eq!(rep.nested_place, [5, 1, 0, 0]);
+        assert_eq!(rep.operand_rows, [2, 1, 0]);
         let text = rep.format_text();
+        assert!(text.contains("nested-place: construct=5 reason=1 cycle=0 dead=0\n"), "{text}");
+        assert!(text.contains("operand-rows: made=2 unkeyed=1 unattributed=0\n"), "{text}");
         let back = CensusReport::parse_text(&text).expect("parse");
         assert_eq!(back, rep);
         assert!(back.check_regressions(&rep, "test").is_empty());
+        assert!(unattributed_nested_errs("test", &rep).is_empty());
+        // WP-5087: a cycle, a dead chain end or an unattributed row fails every run.
+        let mut bad = rep.clone();
+        bad.nested_place[2] = 1;
+        bad.nested_place[3] = 2;
+        bad.operand_rows[2] = 3;
+        let errs = unattributed_nested_errs("test", &bad);
+        assert_eq!(errs.len(), 3, "{errs:?}");
+        assert!(errs[2].contains("3 `operand-rows unattributed`"), "{errs:?}");
+        assert_eq!(UnsweptRatchet::check_gates_only("test", &bad).len(), 3);
+        assert!(CensusReport::parse_text("nested-place: construct=1 loop=2\n").is_err());
 
         let mut worse = rep.clone();
         worse.kinds.get_mut("partial").unwrap().reason_silent += 1;
