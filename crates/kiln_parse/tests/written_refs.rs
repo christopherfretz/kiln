@@ -38219,6 +38219,7 @@ using u6 = Ctor<T6, Src2>;
             assert_eq!(account("T6").as_deref(), Some("1"), "{decl:?} {compat}:\n{dump}");
             assert_eq!(account("T6C").as_deref(), Some("0"), "{decl:?} {compat}:\n{dump}");
         }
+    }
 }
 
 /// WP-4999 (`spec/ast.md` §18.9.3, §18.14.12): keyless first instantiations
