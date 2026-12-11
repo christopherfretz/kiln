@@ -8,9 +8,9 @@ failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 151  unswept:spec-replay 5
 written-rows-under-declared-performer=3
 extent-charges: a=5 b=145 c=85 d=45 e=12 f=0 g=231 h=28
-kind=alias keys=543 complete=527 no-account=0 rows=385 unkeyed=0 failed=19 rejected=0 diverged=0
+kind=alias keys=543 complete=523 no-account=0 rows=385 unkeyed=0 failed=19 rejected=0 diverged=0
   unaccounted by role:   operator 1
-  unaccounted by reason: silent 1  miss 15  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 1  miss 19  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 4
   foreign: 0  expanded: 0
 kind=base-clause keys=385 complete=349 no-account=0 rows=159 unkeyed=0
@@ -75,10 +75,13 @@ unaccounted leaves by template family:
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__end::__member_end
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__end::__unqualified_end
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::range
+  kind=alias unaccounted=2 no-account=0 tus=1 template=std::__has_random_access_iterator_category
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::__span_compatible_sentinel_for
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::convertible_to
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::indirectly_readable_traits
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::sized_sentinel_for
+  kind=alias unaccounted=1 no-account=0 tus=1 template=std::__has_bidirectional_iterator_category
+  kind=alias unaccounted=1 no-account=0 tus=1 template=std::__has_input_iterator_category
   kind=alias unaccounted=1 no-account=0 tus=1 template=std::__integer_sequence::__to_tuple_indices
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::is_nothrow_default_constructible
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__iterator_traits_detail::__cpp17_iterator

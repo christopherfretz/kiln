@@ -2986,8 +2986,11 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                                 caller_checks += 1;
                             }
                             (SubstKind::Satisfaction, "ClassDefault") => {
+                                // Filling the charged default charges the
+                                // check itself (WP-5085).
                                 assert_eq!(key.outcome, outcome);
-                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
                                 let [edge] = refs.subst_delegations(id) else {
                                     panic!("the class default needs a delegation");
                                 };
@@ -9886,7 +9889,8 @@ fn misses_are_local_to_the_substitution_key() {
 /// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's
 /// keyed miss does not replace its ordinary specialization miss. The miss
 /// comes from a repeated dependent type in a requires-expression parameter
-/// inside the default's lambda body.
+/// inside the default's lambda body; the partial match filling that default
+/// takes its charge (WP-5085).
 #[test]
 fn default_argument_key_keeps_the_specialization_miss() {
     use kiln_ast::written_refs::SubstKind;
@@ -9916,7 +9920,8 @@ fn default_argument_key_keeps_the_specialization_miss() {
                 assert_eq!(default.kind, SubstKind::DefaultArg);
                 assert_eq!(refs.subst_misses(id), 1);
                 assert_eq!(partial.kind, SubstKind::PartialMatch);
-                assert_eq!(partial.unaccounted(), Some(0));
+                // The match fills the charged default (WP-5085).
+                assert_eq!(partial.unaccounted(), Some(1));
             }
         });
     }
@@ -39436,6 +39441,97 @@ struct M : B { friend class B; };
             assert_eq!(m.found.map(first), Some(m_base), "friend class B found");
             assert_eq!(m.how, RefLookup::Injected);
         });
+    }
+}
+
+/// The keys of `extent-default-template-arg.cpp` that fill a charged default
+/// template argument (WP-5085): every default kind read through an alias,
+/// then the default filled under a base-clause, satisfaction, nested
+/// default, partial-match and non-type parameter type key, then a partial
+/// match and an alias that fail with `sizeof(int)` and pass with
+/// `sizeof(long)`.
+const WP5085_CHARGED: [&str; 18] = [
+    "alias:AN<long>",
+    "alias:ATy<long>",
+    "alias:ATt<long>",
+    "alias:AG<long>",
+    "alias:AI<long>",
+    "alias:AP<long>",
+    "alias:AM<long>",
+    "alias:AA<long>",
+    "alias:AV<long>",
+    "alias:AF<long>",
+    "alias:AR<long>",
+    "base-clause:B<long>",
+    "sat:C1<long>",
+    "default:D<long>",
+    "partial:P<long, void>",
+    "nttp-type:N<long>",
+    "partial:PR<long, void>",
+    "alias:FL<long>",
+];
+/// Its function template deduction filling the charged default: it fails
+/// with `sizeof(int)` and is charged; with `sizeof(long)` it passes and
+/// records no key.
+const WP5085_CHARGED_FAILED: [&str; 1] = ["deduce:fd<long>"];
+/// Its keys that stay complete: an explicit argument where the default
+/// would go (`SN<T, 1>`, and `SN<T, 2>`, the specialization the default
+/// formed), and defaults reading only keyed specializations, also under a
+/// failing partial match, alias and deduction.
+const WP5085_COMPLETE: [&str; 11] = [
+    "alias:AE<long>",
+    "alias:AE2<long>",
+    "alias:ACT<long>",
+    "alias:ACN<long>",
+    "base-clause:CB<long>",
+    "default:CT<long>",
+    "default:CN<long>",
+    "partial:PRC<long, void>",
+    "alias:FLC<long>",
+    "partial:HFC<long, void>",
+    "deduce:fdc<long>",
+];
+
+/// WP-5085 value-flip twins (spec/ast.md §18.14.11): with `W`'s `noexcept`
+/// over `sizeof(int)` and over `sizeof(long)` every default the file fills
+/// flips (`EXP`, the value clang 19 and 22 give, checked by the static
+/// assertions), and every key that fills one charges both ways, whether it
+/// completes or fails, at both compat levels and under the verifier; the
+/// explicit-argument and clean controls answer the same and stay complete.
+#[test]
+fn wp5085_default_template_arg_readers_value_flip_twins() {
+    let src =
+        include_str!("../../../tests/conformance/written_refs/extent-default-template-arg.cpp");
+    for compat in [19, 22] {
+        for (size, exp) in [("int", 2), ("long", 1)] {
+            let twin = format!(
+                "#define EXP {exp}\n{}",
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"))
+            );
+            let (accounts, dump) = key_accounts("default_arg_flip.cpp", &twin, compat);
+            for label in WP5085_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5085_CHARGED_FAILED {
+                let expected = if size == "int" { Some(&Some(1)) } else { None };
+                assert_eq!(
+                    accounts.get(label),
+                    expected,
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5085_COMPLETE {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
     }
 }
 

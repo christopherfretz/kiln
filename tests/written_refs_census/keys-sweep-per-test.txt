@@ -409,6 +409,7 @@ tests/conformance/stmt.return.coroutine/immediate-invocation-in-template-operand
 tests/conformance/stmt.return/returned-temporary-make-from-tuple-cxx23.cpp unrecorded-selection=1
 tests/conformance/stringbuf.virtuals/libcxx-intmax-payload-compile-mem.cpp unswept:spec-replay=5 unrecorded-selection=179
 tests/conformance/support.c.headers.other/stddef-global-nullptr-t-ok.cpp unrecorded-selection=1
+tests/conformance/temp.alias/nested-name-alias-of-member-typedef-controls.cpp unrecorded-selection=2
 tests/conformance/temp.arg.general/default-after-instantiation-dependent-argument.cpp unrecorded-selection=1
 tests/conformance/temp.arg.general/member-template-default-using-typename-run.cpp unrecorded-selection=2
 tests/conformance/temp.arg.nontype/consteval-call-in-substituted-argument.cpp unswept:spec-replay=1 unrecorded-selection=82
@@ -631,6 +632,7 @@ tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-sele
 tests/conformance/written_refs/extent-body-return.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-class-declarations.cpp unrecorded-selection=4
 tests/conformance/written_refs/extent-default-arg.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-default-template-arg.cpp unrecorded-selection=6
 tests/conformance/written_refs/extent-dependent-object.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-signature-member.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-trait-reads.cpp unrecorded-selection=2
