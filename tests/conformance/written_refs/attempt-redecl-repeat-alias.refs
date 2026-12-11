@@ -38,25 +38,25 @@
 30:13-30:14  nns  'm' -> m@24:11 in=b2@30:6 routes=ord(::->m@29:11)
 30:16-30:17  type  'K' -> m::K@24:22 q=30:13 in=b2@30:6 routes=qual(m@24:11->m::K@24:22)
 30:11-30:12  expr  'q' -> q<m::K, B<m::K>>@26:49 found=q@26:49 in=b2@30:6 adl-ns= routes=ord(::->q@26:49)
-keys  key=alias:A@14:26<n::K> rows=2 unaccounted=0 failed
+keys  key=alias:A@14:26<n::K> rows=2 unaccounted=0 failed cert=1
 keys  key=alias:A@14:26<n::K> fail=sema_undeclared_var_use at=14:64
 keys  key=alias:A@14:26<n::K> not-reached=after-failure at=14:62
 keys  key=alias:A@14:26<n::K> place=subst:deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1
 keys  key=alias:A@14:26<n::K> place=subst:deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1
-keys  key=alias:B@25:26<m::K> rows=1 unaccounted=1 diverged failed
+keys  key=alias:B@25:26<m::K> rows=1 unaccounted=1 diverged failed cert=0
 keys  key=alias:B@25:26<m::K> fail=sema_ovl_no_viable_function_in_call at=25:39
 keys  key=alias:B@25:26<m::K> place=subst:deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1
 keys  key=alias:B@25:26<m::K> place=written:expr@30:11
-keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 fail=child child=alias:A@14:26<n::K>
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 delegation=alias:A@14:26<n::K>
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@17:11
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@19:11
-keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 fail=child child=alias:A@14:26<n::K>
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 delegation=alias:A@14:26<n::K>
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@22:11
-keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 rows=0 unaccounted=1 diverged failed
+keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 rows=0 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 fail=child child=alias:B@25:26<m::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 delegation=alias:B@25:26<m::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 place=written:expr@28:11

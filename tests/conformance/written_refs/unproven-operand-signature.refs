@@ -299,106 +299,106 @@
 76:24-76:29  expr  'value' -> IC<bool, true>::value@13:56 q=76:15 in=static_assert@76:1
 76:34-76:36  nns  'CT' -> CT@74:62 in=static_assert@76:1
 76:44-76:49  expr  'value' -> IC<bool, false>::value@13:56 q=76:34 in=static_assert@76:1
-keys  key=alias:A@54:26<int> rows=2 unaccounted=1
+keys  key=alias:A@54:26<int> rows=2 unaccounted=1 cert=0
 keys  key=alias:A@54:26<int> place=written:nns@64:15
 keys  key=alias:A@54:26<int> root[0]=IC<bool, decltype(rn(int{}))::value>
 keys  key=alias:A@54:26<int> unaccounted-misses=1
-keys  key=alias:A@54:26<long> rows=2 unaccounted=1
+keys  key=alias:A@54:26<long> rows=2 unaccounted=1 cert=0
 keys  key=alias:A@54:26<long> place=written:nns@64:33
 keys  key=alias:A@54:26<long> root[0]=IC<bool, decltype(rn(long{}))::value>
 keys  key=alias:A@54:26<long> unaccounted-misses=1
-keys  key=default:CS@73:66<char>#1 rows=2 unaccounted=0
+keys  key=default:CS@73:66<char>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:CS@73:66<char>#1 place=written:nns@75:38
 keys  key=default:CS@73:66<char>#1 root[0]=1
-keys  key=default:CS@73:66<int>#1 rows=2 unaccounted=0
+keys  key=default:CS@73:66<int>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:CS@73:66<int>#1 place=written:nns@75:15
 keys  key=default:CS@73:66<int>#1 root[0]=4
-keys  key=default:CT@74:62<char>#1 rows=2 unaccounted=0
+keys  key=default:CT@74:62<char>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:CT@74:62<char>#1 place=written:nns@76:34
 keys  key=default:CT@74:62<char>#1 root[0]=false
-keys  key=default:CT@74:62<int>#1 rows=2 unaccounted=0
+keys  key=default:CT@74:62<int>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:CT@74:62<int>#1 place=written:nns@76:15
 keys  key=default:CT@74:62<int>#1 root[0]=true
-keys  key=default:NE@50:64<int>#1 rows=2 unaccounted=1
+keys  key=default:NE@50:64<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:NE@50:64<int>#1 place=written:nns@51:15
 keys  key=default:NE@50:64<int>#1 root[0]=true
 keys  key=default:NE@50:64<int>#1 unaccounted-misses=1
-keys  key=default:NE@50:64<long>#1 rows=2 unaccounted=1
+keys  key=default:NE@50:64<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:NE@50:64<long>#1 place=written:nns@51:34
 keys  key=default:NE@50:64<long>#1 root[0]=false
 keys  key=default:NE@50:64<long>#1 unaccounted-misses=1
-keys  key=default:PN@41:62<int>#1 rows=2 unaccounted=1
+keys  key=default:PN@41:62<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:PN@41:62<int>#1 place=written:nns@44:15
 keys  key=default:PN@41:62<int>#1 root[0]=true
 keys  key=default:PN@41:62<int>#1 unaccounted-misses=1
-keys  key=default:PN@41:62<long>#1 rows=2 unaccounted=1
+keys  key=default:PN@41:62<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:PN@41:62<long>#1 place=written:nns@44:33
 keys  key=default:PN@41:62<long>#1 root[0]=true
 keys  key=default:PN@41:62<long>#1 unaccounted-misses=1
-keys  key=default:PS@42:62<int>#1 rows=2 unaccounted=1
+keys  key=default:PS@42:62<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:PS@42:62<int>#1 place=written:nns@45:15
 keys  key=default:PS@42:62<int>#1 root[0]=true
 keys  key=default:PS@42:62<int>#1 unaccounted-misses=1
-keys  key=default:PS@42:62<long>#1 rows=2 unaccounted=1
+keys  key=default:PS@42:62<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:PS@42:62<long>#1 place=written:nns@45:33
 keys  key=default:PS@42:62<long>#1 root[0]=true
 keys  key=default:PS@42:62<long>#1 unaccounted-misses=1
-keys  key=default:PT@43:62<No>#1 rows=2 unaccounted=0
+keys  key=default:PT@43:62<No>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:PT@43:62<No>#1 place=written:nns@46:33
 keys  key=default:PT@43:62<No>#1 root[0]=true
-keys  key=default:PT@43:62<Yes>#1 rows=2 unaccounted=0
+keys  key=default:PT@43:62<Yes>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:PT@43:62<Yes>#1 place=written:nns@46:15
 keys  key=default:PT@43:62<Yes>#1 root[0]=true
-keys  key=default:RN@30:62<int>#1 rows=2 unaccounted=1
+keys  key=default:RN@30:62<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:RN@30:62<int>#1 place=written:nns@33:15
 keys  key=default:RN@30:62<int>#1 place=unplaced reason=class-definition
 keys  key=default:RN@30:62<int>#1 root[0]=true
 keys  key=default:RN@30:62<int>#1 unaccounted-misses=1
-keys  key=default:RN@30:62<long>#1 rows=2 unaccounted=1
+keys  key=default:RN@30:62<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:RN@30:62<long>#1 place=written:nns@33:34
 keys  key=default:RN@30:62<long>#1 place=unplaced reason=class-definition
 keys  key=default:RN@30:62<long>#1 root[0]=false
 keys  key=default:RN@30:62<long>#1 unaccounted-misses=1
-keys  key=default:RS@31:66<int>#1 rows=2 unaccounted=1
+keys  key=default:RS@31:66<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:RS@31:66<int>#1 place=written:nns@34:15
 keys  key=default:RS@31:66<int>#1 root[0]=1
 keys  key=default:RS@31:66<int>#1 unaccounted-misses=1
-keys  key=default:RS@31:66<long>#1 rows=2 unaccounted=1
+keys  key=default:RS@31:66<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:RS@31:66<long>#1 place=written:nns@34:38
 keys  key=default:RS@31:66<long>#1 root[0]=1
 keys  key=default:RS@31:66<long>#1 unaccounted-misses=1
-keys  key=default:RT@32:62<No>#1 rows=2 unaccounted=0
+keys  key=default:RT@32:62<No>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:RT@32:62<No>#1 place=written:nns@35:34
 keys  key=default:RT@32:62<No>#1 root[0]=false
-keys  key=default:RT@32:62<Yes>#1 rows=2 unaccounted=0
+keys  key=default:RT@32:62<Yes>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:RT@32:62<Yes>#1 place=written:nns@35:15
 keys  key=default:RT@32:62<Yes>#1 root[0]=true
-keys  key=nttp-type:N@55:70<int>#1 rows=2 unaccounted=1
+keys  key=nttp-type:N@55:70<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=nttp-type:N@55:70<int>#1 place=written:nns@65:15
 keys  key=nttp-type:N@55:70<int>#1 root[0]=IC<bool, decltype(rn(int{}))::value>
 keys  key=nttp-type:N@55:70<int>#1 unaccounted-misses=1
-keys  key=nttp-type:N@55:70<long>#1 rows=2 unaccounted=1
+keys  key=nttp-type:N@55:70<long>#1 rows=2 unaccounted=1 cert=0
 keys  key=nttp-type:N@55:70<long>#1 place=written:nns@65:33
 keys  key=nttp-type:N@55:70<long>#1 root[0]=IC<bool, decltype(rn(long{}))::value>
 keys  key=nttp-type:N@55:70<long>#1 unaccounted-misses=1
-keys  key=partial:P@61:27<int, void> rows=3 unaccounted=1
+keys  key=partial:P@61:27<int, void> rows=3 unaccounted=1 cert=0
 keys  key=partial:P@61:27<int, void> place=written:nns@66:15
 keys  key=partial:P@61:27<int, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@61:27<int, void> root[0]=int
 keys  key=partial:P@61:27<int, void> root[1]=typename En<decltype(rn(int{}))::value>::type
 keys  key=partial:P@61:27<int, void> unaccounted-misses=1
-keys  key=partial:P@61:27<long, void> rows=3 unaccounted=1 failed
+keys  key=partial:P@61:27<long, void> rows=3 unaccounted=1 failed cert=0
 keys  key=partial:P@61:27<long, void> fail=sema_typename_nested_not_found at=61:71
 keys  key=partial:P@61:27<long, void> place=written:nns@66:33
 keys  key=partial:P@61:27<long, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@61:27<long, void> root[0]=long
 keys  key=partial:P@61:27<long, void> root[1]=failed
 keys  key=partial:P@61:27<long, void> unaccounted-misses=1
-keys  key=sat:C@62:28<int> rows=2 unaccounted=1
+keys  key=sat:C@62:28<int> rows=2 unaccounted=1 cert=0
 keys  key=sat:C@62:28<int> place=written:concept@67:15
 keys  key=sat:C@62:28<int> root[0]=decltype(rn(int{}))::value
 keys  key=sat:C@62:28<int> unaccounted-misses=1
-keys  key=sat:C@62:28<long> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:C@62:28<long> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:C@62:28<long> place=written:concept@67:26
 keys  key=sat:C@62:28<long> root[0]=decltype(rn(long{}))::value
 keys  key=sat:C@62:28<long> unaccounted-misses=1

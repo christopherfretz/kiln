@@ -56,32 +56,35 @@ constraint-variable-template-initializer.h:35:15-35:20  concept  'Fixed' -> Fixe
 constraint-variable-template-initializer.h:36:27-36:28  nns  'N' -> N@constraint-variable-template-initializer.h:1:11 in=static_assert@constraint-variable-template-initializer.h:36:1 routes=ord(::->N@constraint-variable-template-initializer.h:12:11)
 constraint-variable-template-initializer.h:36:30-36:31  type  'X' -> N::X@constraint-variable-template-initializer.h:1:22 q=constraint-variable-template-initializer.h:36:27 in=static_assert@constraint-variable-template-initializer.h:36:1 routes=qual(N@constraint-variable-template-initializer.h:1:11->N::X@constraint-variable-template-initializer.h:1:22)
 constraint-variable-template-initializer.h:36:15-36:26  concept  'Unevaluated' -> Unevaluated@constraint-variable-template-initializer.h:28:27 in=static_assert@constraint-variable-template-initializer.h:36:1
-keys  key=sat:ExplicitValue@constraint-variable-template-initializer.h:26:27<Explicit> rows=0 unaccounted=0
+keys  key=sat:ExplicitValue@constraint-variable-template-initializer.h:26:27<Explicit> rows=0 unaccounted=0 cert=1
 keys  key=sat:ExplicitValue@constraint-variable-template-initializer.h:26:27<Explicit> place=written:concept@constraint-variable-template-initializer.h:34:15
 keys  key=sat:ExplicitValue@constraint-variable-template-initializer.h:26:27<Explicit> root[0]=flag
-keys  key=sat:Fixed@constraint-variable-template-initializer.h:27:27<N::X> rows=0 unaccounted=0
+keys  key=sat:Fixed@constraint-variable-template-initializer.h:27:27<N::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:Fixed@constraint-variable-template-initializer.h:27:27<N::X> place=written:concept@constraint-variable-template-initializer.h:35:15
 keys  key=sat:Fixed@constraint-variable-template-initializer.h:27:27<N::X> root[0]=fixed
-keys  key=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::X> rows=1 unaccounted=0
+keys  key=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::Y> rows=1 unaccounted=0
+keys  key=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::Y> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::Y> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::Y> root[0]=requires (N::Y t) { }
-keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 0> rows=0 unaccounted=0
+keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 0> rows=0 unaccounted=0 cert=1
+keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 0> delegation=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::X>
 keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 0> place=written:concept@constraint-variable-template-initializer.h:30:15
 keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 0> root[0]=flag
-keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 1> rows=0 unaccounted=0
+keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 1> rows=0 unaccounted=0 cert=1
+keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 1> delegation=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::X>
 keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 1> place=written:concept@constraint-variable-template-initializer.h:31:15
 keys  key=sat:K@constraint-variable-template-initializer.h:23:32<N::X, 1> root[0]=flag
-keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> rows=0 unaccounted=1
+keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> rows=0 unaccounted=1 cert=0
 keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> place=written:concept@constraint-variable-template-initializer.h:33:15
 keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> root[0]=projected
 keys  key=sat:Projected@constraint-variable-template-initializer.h:25:27<Field> unaccounted-misses=1
-keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> rows=0 unaccounted=0
+keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> place=written:concept@constraint-variable-template-initializer.h:36:15
 keys  key=sat:Unevaluated@constraint-variable-template-initializer.h:28:27<N::X> root[0]=requires { }
-keys  key=sat:Warm@constraint-variable-template-initializer.h:24:27<N::Y> rows=0 unaccounted=0
+keys  key=sat:Warm@constraint-variable-template-initializer.h:24:27<N::Y> rows=0 unaccounted=0 cert=1
+keys  key=sat:Warm@constraint-variable-template-initializer.h:24:27<N::Y> delegation=sat:HasBar@constraint-variable-template-initializer.h:5:27<N::Y>
 keys  key=sat:Warm@constraint-variable-template-initializer.h:24:27<N::Y> place=written:concept@constraint-variable-template-initializer.h:32:15
 keys  key=sat:Warm@constraint-variable-template-initializer.h:24:27<N::Y> root[0]=flag
 token-less  constraint-variable-template-initializer.h:21:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer.h:21:1 how=builtin

@@ -19,10 +19,11 @@
 19:17-19:18  type  'A' -> A@9:8 in=static_assert@19:1
 19:15-19:16  nns  'P' -> P@15:40 in=static_assert@19:1
 19:21-19:22  expr  'v' -> P<A>::v@17:24 q=19:15 in=static_assert@19:1
-keys  key=default:O<A>::I@7:10<B>#1 rows=2 unaccounted=0
+keys  key=default:O<A>::I@7:10<B>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:O<A>::I@7:10<B>#1 place=subst:partial:P@16:26<A, void>
 keys  key=default:O<A>::I@7:10<B>#1 root[0]=typename A::template R<typename B::X>
-keys  key=partial:P@16:26<A, void> rows=2 unaccounted=0
+keys  key=partial:P@16:26<A, void> rows=2 unaccounted=0 cert=1
+keys  key=partial:P@16:26<A, void> delegation=default:O<A>::I@7:10<B>#1
 keys  key=partial:P@16:26<A, void> place=written:nns@19:15
 keys  key=partial:P@16:26<A, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:P@16:26<A, void> root[0]=A

@@ -538,249 +538,250 @@
 384:30-384:32  base  'IC' -> IC@15:8 in=UseExplicitSpecCand@384:8
 385:15-385:34  nns  'UseExplicitSpecCand' -> UseExplicitSpecCand@384:8 in=static_assert@385:1
 385:41-385:46  expr  'value' -> IC<bool, true>::value@16:22 q=385:15 in=static_assert@385:1
-keys  key=alias:decay_like_t@60:7<int> rows=1 unaccounted=0
+keys  key=alias:decay_like_t@60:7<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:decay_like_t@60:7<int> place=spec:expr@222:36 in=HasOwnAliasDecay<int>@217:8
 keys  key=alias:decay_like_t@60:7<int> root[0]=typename remove_ref<int>::type
-keys  key=alias:decay_like_t@60:7<long> rows=1 unaccounted=0
+keys  key=alias:decay_like_t@60:7<long> rows=1 unaccounted=0 cert=1
 keys  key=alias:decay_like_t@60:7<long> place=spec:expr@222:36 in=HasOwnAliasDecay<long>@217:8
 keys  key=alias:decay_like_t@60:7<long> root[0]=typename remove_ref<long>::type
-keys  key=base-clause:DerivedArg@362:8<int> rows=1 unaccounted=1
+keys  key=base-clause:DerivedArg@362:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:DerivedArg@362:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:DerivedArg@362:8<int> root[0]=CondT<noexcept(WrapCtor<int>()), BaseArg<int>, OtherBase>::type
 keys  key=base-clause:DerivedArg@362:8<int> unaccounted-misses=1
-keys  key=base-clause:DerivedArg@362:8<long> rows=1 unaccounted=1
+keys  key=base-clause:DerivedArg@362:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:DerivedArg@362:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:DerivedArg@362:8<long> root[0]=CondT<noexcept(WrapCtor<long>()), BaseArg<long>, OtherBase>::type
 keys  key=base-clause:DerivedArg@362:8<long> unaccounted-misses=1
-keys  key=base-clause:Extract@201:8<int> rows=0 unaccounted=1
+keys  key=base-clause:Extract@201:8<int> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Extract@201:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:Extract@201:8<int> root[0]=EI<noexcept(WrapCtor<int>()), int>
 keys  key=base-clause:Extract@201:8<int> unaccounted-misses=1
-keys  key=base-clause:Extract@201:8<long> rows=0 unaccounted=1
+keys  key=base-clause:Extract@201:8<long> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:Extract@201:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:Extract@201:8<long> root[0]=EI<noexcept(WrapCtor<long>()), int>
 keys  key=base-clause:Extract@201:8<long> unaccounted-misses=1
-keys  key=base-clause:TagProv@237:8<int> rows=0 unaccounted=1
+keys  key=base-clause:TagProv@237:8<int> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:TagProv@237:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:TagProv@237:8<int> root[0]=MaybeTag<noexcept(WrapCtor<int>())>
 keys  key=base-clause:TagProv@237:8<int> unaccounted-misses=1
-keys  key=base-clause:TagProv@237:8<long> rows=0 unaccounted=1
+keys  key=base-clause:TagProv@237:8<long> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:TagProv@237:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:TagProv@237:8<long> root[0]=MaybeTag<noexcept(WrapCtor<long>())>
 keys  key=base-clause:TagProv@237:8<long> unaccounted-misses=1
-keys  key=base-clause:UseCandAutoRet@295:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandAutoRet@295:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandAutoRet@295:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandAutoRet@295:8<int> root[0]=IC<bool, HasCandAutoRet<int>::value>
 keys  key=base-clause:UseCandAutoRet@295:8<int> unaccounted-misses=1
-keys  key=base-clause:UseCandAutoRet@295:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandAutoRet@295:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandAutoRet@295:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandAutoRet@295:8<long> root[0]=IC<bool, HasCandAutoRet<long>::value>
 keys  key=base-clause:UseCandAutoRet@295:8<long> unaccounted-misses=1
-keys  key=base-clause:UseCandClassParam@353:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandClassParam@353:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandClassParam@353:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandClassParam@353:8<int> root[0]=IC<bool, HasCandClassParam<int>::value>
 keys  key=base-clause:UseCandClassParam@353:8<int> unaccounted-misses=1
-keys  key=base-clause:UseCandClassParam@353:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandClassParam@353:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandClassParam@353:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandClassParam@353:8<long> root[0]=IC<bool, HasCandClassParam<long>::value>
 keys  key=base-clause:UseCandClassParam@353:8<long> unaccounted-misses=1
-keys  key=base-clause:UseCandDecltypeParam@336:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandDecltypeParam@336:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandDecltypeParam@336:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandDecltypeParam@336:8<int> root[0]=IC<bool, HasCandDecltypeParam<int>::value>
 keys  key=base-clause:UseCandDecltypeParam@336:8<int> unaccounted-misses=1
-keys  key=base-clause:UseCandDecltypeParam@336:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandDecltypeParam@336:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandDecltypeParam@336:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandDecltypeParam@336:8<long> root[0]=IC<bool, HasCandDecltypeParam<long>::value>
 keys  key=base-clause:UseCandDecltypeParam@336:8<long> unaccounted-misses=1
-keys  key=base-clause:UseCandDefTarg@265:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandDefTarg@265:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandDefTarg@265:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandDefTarg@265:8<int> root[0]=IC<bool, HasCandDefTarg<int>::value>
 keys  key=base-clause:UseCandDefTarg@265:8<int> unaccounted-misses=1
-keys  key=base-clause:UseCandDefTarg@265:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandDefTarg@265:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandDefTarg@265:8<long> delegation=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1
 keys  key=base-clause:UseCandDefTarg@265:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandDefTarg@265:8<long> root[0]=IC<bool, HasCandDefTarg<long>::value>
 keys  key=base-clause:UseCandDefTarg@265:8<long> unaccounted-misses=1
-keys  key=base-clause:UseCandFnPack@308:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandFnPack@308:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandFnPack@308:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandFnPack@308:8<int> root[0]=IC<bool, HasCandFnPack<int>::value>
 keys  key=base-clause:UseCandFnPack@308:8<int> unaccounted-misses=1
-keys  key=base-clause:UseCandFnPack@308:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandFnPack@308:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandFnPack@308:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandFnPack@308:8<long> root[0]=IC<bool, HasCandFnPack<long>::value>
 keys  key=base-clause:UseCandFnPack@308:8<long> unaccounted-misses=1
-keys  key=base-clause:UseCandNoexceptExpr@322:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandNoexceptExpr@322:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandNoexceptExpr@322:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandNoexceptExpr@322:8<int> root[0]=IC<bool, HasCandNoexceptExpr<int>::value>
 keys  key=base-clause:UseCandNoexceptExpr@322:8<int> unaccounted-misses=1
-keys  key=base-clause:UseCandNoexceptExpr@322:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandNoexceptExpr@322:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandNoexceptExpr@322:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandNoexceptExpr@322:8<long> root[0]=IC<bool, HasCandNoexceptExpr<long>::value>
 keys  key=base-clause:UseCandNoexceptExpr@322:8<long> unaccounted-misses=1
-keys  key=base-clause:UseCandNttp@279:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCandNttp@279:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandNttp@279:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandNttp@279:8<int> root[0]=IC<bool, HasCandNttp<int>::value>
 keys  key=base-clause:UseCandNttp@279:8<int> unaccounted-misses=1
-keys  key=base-clause:UseCandNttp@279:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCandNttp@279:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCandNttp@279:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCandNttp@279:8<long> root[0]=IC<bool, HasCandNttp<long>::value>
 keys  key=base-clause:UseCandNttp@279:8<long> unaccounted-misses=1
-keys  key=base-clause:UseClassLevel@160:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseClassLevel@160:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseClassLevel@160:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseClassLevel@160:8<int> root[0]=IC<bool, HasClassLevel<int>::value>
 keys  key=base-clause:UseClassLevel@160:8<int> unaccounted-misses=1
-keys  key=base-clause:UseClassLevel@160:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseClassLevel@160:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseClassLevel@160:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseClassLevel@160:8<long> root[0]=IC<bool, HasClassLevel<long>::value>
 keys  key=base-clause:UseClassLevel@160:8<long> unaccounted-misses=1
-keys  key=base-clause:UseClassTypedef@175:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseClassTypedef@175:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseClassTypedef@175:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseClassTypedef@175:8<int> root[0]=IC<bool, HasClassTypedef<int>::value>
 keys  key=base-clause:UseClassTypedef@175:8<int> unaccounted-misses=1
-keys  key=base-clause:UseClassTypedef@175:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseClassTypedef@175:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseClassTypedef@175:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseClassTypedef@175:8<long> root[0]=IC<bool, HasClassTypedef<long>::value>
 keys  key=base-clause:UseClassTypedef@175:8<long> unaccounted-misses=1
-keys  key=base-clause:UseCtorValRead@96:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseCtorValRead@96:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCtorValRead@96:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCtorValRead@96:8<int> root[0]=IC<bool, HasCtorValRead<int>::value>
 keys  key=base-clause:UseCtorValRead@96:8<int> unaccounted-misses=1
-keys  key=base-clause:UseCtorValRead@96:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseCtorValRead@96:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCtorValRead@96:8<long> delegation=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1
 keys  key=base-clause:UseCtorValRead@96:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCtorValRead@96:8<long> root[0]=IC<bool, HasCtorValRead<long>::value>
 keys  key=base-clause:UseCtorValRead@96:8<long> unaccounted-misses=1
-keys  key=base-clause:UseDepDefaultArg@249:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseDepDefaultArg@249:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseDepDefaultArg@249:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseDepDefaultArg@249:8<int> root[0]=IC<bool, HasDepDefaultArg<int>::value>
 keys  key=base-clause:UseDepDefaultArg@249:8<int> unaccounted-misses=1
-keys  key=base-clause:UseDepDefaultArg@249:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseDepDefaultArg@249:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseDepDefaultArg@249:8<long> delegation=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1
 keys  key=base-clause:UseDepDefaultArg@249:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseDepDefaultArg@249:8<long> root[0]=IC<bool, HasDepDefaultArg<long>::value>
 keys  key=base-clause:UseDepDefaultArg@249:8<long> unaccounted-misses=1
-keys  key=base-clause:UseDerivedCastArg@370:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseDerivedCastArg@370:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseDerivedCastArg@370:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseDerivedCastArg@370:8<int> root[0]=IC<bool, HasDerivedCastArg<int>::value>
 keys  key=base-clause:UseDerivedCastArg@370:8<int> unaccounted-misses=1
-keys  key=base-clause:UseDerivedCastArg@370:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseDerivedCastArg@370:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseDerivedCastArg@370:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseDerivedCastArg@370:8<long> root[0]=IC<bool, HasDerivedCastArg<long>::value>
 keys  key=base-clause:UseDerivedCastArg@370:8<long> unaccounted-misses=1
-keys  key=base-clause:UseEnumRead@128:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseEnumRead@128:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseEnumRead@128:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseEnumRead@128:8<int> root[0]=IC<bool, HasEnumRead<int>::value>
 keys  key=base-clause:UseEnumRead@128:8<int> unaccounted-misses=1
-keys  key=base-clause:UseEnumRead@128:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseEnumRead@128:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseEnumRead@128:8<long> delegation=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1
 keys  key=base-clause:UseEnumRead@128:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseEnumRead@128:8<long> root[0]=IC<bool, HasEnumRead<long>::value>
 keys  key=base-clause:UseEnumRead@128:8<long> unaccounted-misses=1
-keys  key=base-clause:UseExplicitSpecCand@384:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseExplicitSpecCand@384:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseExplicitSpecCand@384:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseExplicitSpecCand@384:8<int> root[0]=IC<bool, HasExplicitSpecCand<int>::value>
 keys  key=base-clause:UseExplicitSpecCand@384:8<int> unaccounted-misses=1
-keys  key=base-clause:UseOwnAliasDecay@225:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnAliasDecay@225:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOwnAliasDecay@225:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseOwnAliasDecay@225:8<int> root[0]=IC<bool, HasOwnAliasDecay<int>::value>
 keys  key=base-clause:UseOwnAliasDecay@225:8<int> unaccounted-misses=1
-keys  key=base-clause:UseOwnAliasDecay@225:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnAliasDecay@225:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOwnAliasDecay@225:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseOwnAliasDecay@225:8<long> root[0]=IC<bool, HasOwnAliasDecay<long>::value>
 keys  key=base-clause:UseOwnAliasDecay@225:8<long> unaccounted-misses=1
-keys  key=base-clause:UseOwnQualMember@195:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnQualMember@195:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOwnQualMember@195:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseOwnQualMember@195:8<int> root[0]=IC<bool, HasOwnQualMember<int>::value>
 keys  key=base-clause:UseOwnQualMember@195:8<int> unaccounted-misses=1
-keys  key=base-clause:UseOwnQualMember@195:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnQualMember@195:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOwnQualMember@195:8<long> delegation=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1
 keys  key=base-clause:UseOwnQualMember@195:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseOwnQualMember@195:8<long> root[0]=IC<bool, HasOwnQualMember<long>::value>
 keys  key=base-clause:UseOwnQualMember@195:8<long> unaccounted-misses=1
-keys  key=base-clause:UseOwnQualTmpl@211:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnQualTmpl@211:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOwnQualTmpl@211:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseOwnQualTmpl@211:8<int> root[0]=IC<bool, HasOwnQualTmpl<int>::value>
 keys  key=base-clause:UseOwnQualTmpl@211:8<int> unaccounted-misses=1
-keys  key=base-clause:UseOwnQualTmpl@211:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOwnQualTmpl@211:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseOwnQualTmpl@211:8<long> delegation=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1
 keys  key=base-clause:UseOwnQualTmpl@211:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseOwnQualTmpl@211:8<long> root[0]=IC<bool, HasOwnQualTmpl<long>::value>
 keys  key=base-clause:UseOwnQualTmpl@211:8<long> unaccounted-misses=1
-keys  key=base-clause:UseSizeofRead@146:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseSizeofRead@146:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseSizeofRead@146:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseSizeofRead@146:8<int> root[0]=IC<bool, HasSizeofRead<int>::value>
 keys  key=base-clause:UseSizeofRead@146:8<int> unaccounted-misses=1
-keys  key=base-clause:UseSizeofRead@146:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseSizeofRead@146:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseSizeofRead@146:8<long> delegation=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1
 keys  key=base-clause:UseSizeofRead@146:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseSizeofRead@146:8<long> root[0]=IC<bool, HasSizeofRead<long>::value>
 keys  key=base-clause:UseSizeofRead@146:8<long> unaccounted-misses=1
-keys  key=base-clause:UseValRead@78:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseValRead@78:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseValRead@78:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseValRead@78:8<int> root[0]=IC<bool, HasValRead<int>::value>
 keys  key=base-clause:UseValRead@78:8<int> unaccounted-misses=1
-keys  key=base-clause:UseValRead@78:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseValRead@78:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseValRead@78:8<long> delegation=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1
 keys  key=base-clause:UseValRead@78:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseValRead@78:8<long> root[0]=IC<bool, HasValRead<long>::value>
 keys  key=base-clause:UseValRead@78:8<long> unaccounted-misses=1
-keys  key=base-clause:UseValReadFailed@110:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseValReadFailed@110:8<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseValReadFailed@110:8<int> delegation=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1
 keys  key=base-clause:UseValReadFailed@110:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseValReadFailed@110:8<int> root[0]=IC<bool, HasValReadFailed<int>::value>
 keys  key=base-clause:UseValReadFailed@110:8<int> unaccounted-misses=1
-keys  key=base-clause:UseValReadFailed@110:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseValReadFailed@110:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseValReadFailed@110:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseValReadFailed@110:8<long> root[0]=IC<bool, HasValReadFailed<long>::value>
 keys  key=base-clause:UseValReadFailed@110:8<long> unaccounted-misses=1
-keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 fail=sema_typename_nested_not_found at=258:68
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 place=spec:expr@262:36 in=HasCandDefTarg<long>@257:8
-keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=90:48
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 place=spec:expr@93:36 in=HasCtorValRead<long>@88:8
-keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 rows=0 unaccounted=0 failed
+keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 rows=0 unaccounted=0 failed cert=0
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 fail=child child=default:BoxDefault@239:8<TagProv<long>>#1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 delegation=default:BoxDefault@239:8<TagProv<long>>#1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 place=spec:expr@246:36 in=HasDepDefaultArg<long>@241:8
-keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=122:47
 keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 place=spec:expr@125:36 in=HasEnumRead<long>@120:8
-keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=189:41
 keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 place=spec:expr@192:36 in=HasOwnQualMember<long>@187:8
-keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 fail=sema_typename_nested_not_found at=205:41
 keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 place=spec:expr@208:36 in=HasOwnQualTmpl<long>@203:8
-keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=140:54
 keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 place=spec:expr@143:36 in=HasSizeofRead<long>@138:8
-keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=72:48
 keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 place=spec:expr@75:36 in=HasValRead<long>@70:8
-keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 rows=3 unaccounted=0 failed
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 fail=sema_typename_nested_not_found at=104:51
 keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 place=spec:expr@107:36 in=HasValReadFailed<int>@102:8
-keys  key=default:BoxDefault@239:8<TagProv<int>>#1 rows=1 unaccounted=0
+keys  key=default:BoxDefault@239:8<TagProv<int>>#1 rows=1 unaccounted=0 cert=0
+keys  key=default:BoxDefault@239:8<TagProv<int>>#1 delegation=base-clause:TagProv@237:8<int>
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 place=spec:expr@246:36 in=HasDepDefaultArg<int>@241:8
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 root[0]=typename TagProv<int>::tag
-keys  key=default:BoxDefault@239:8<TagProv<long>>#1 rows=1 unaccounted=1 failed
+keys  key=default:BoxDefault@239:8<TagProv<long>>#1 rows=1 unaccounted=1 failed cert=0
 keys  key=default:BoxDefault@239:8<TagProv<long>>#1 fail=sema_typename_nested_not_found at=238:44
 keys  key=default:BoxDefault@239:8<TagProv<long>>#1 place=subst:deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1
 keys  key=default:BoxDefault@239:8<TagProv<long>>#1 unaccounted-misses=1
-keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> rows=0 unaccounted=0
+keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> rows=0 unaccounted=0 cert=1
 keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> place=subst:base-clause:DerivedArg@362:8<long>
 keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> root[0]=false
 keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> root[1]=BaseArg<long>
 keys  key=partial:CondT@37:8<false, BaseArg<long>, OtherBase> root[2]=OtherBase
-keys  key=partial:CondT@37:8<false, int *, int> rows=0 unaccounted=0
+keys  key=partial:CondT@37:8<false, int *, int> rows=0 unaccounted=0 cert=1
 keys  key=partial:CondT@37:8<false, int *, int> place=spec-entry:nns@155:29 in=HasClassLevel<long>@154:8
 keys  key=partial:CondT@37:8<false, int *, int> place=spec-entry:nns@167:22 in=HasClassTypedef<long>@166:8
 keys  key=partial:CondT@37:8<false, int *, int> place=unplaced reason=unrecorded-selection
 keys  key=partial:CondT@37:8<false, int *, int> root[0]=false
 keys  key=partial:CondT@37:8<false, int *, int> root[1]=int *
 keys  key=partial:CondT@37:8<false, int *, int> root[2]=int
-keys  key=partial:EI@28:8<true, int> rows=0 unaccounted=0
+keys  key=partial:EI@28:8<true, int> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@28:8<true, int> place=spec-entry:base@201:18 in=Extract<int>@201:8
 keys  key=partial:EI@28:8<true, int> place=spec:expr@107:36 in=HasValReadFailed<long>@102:8
 keys  key=partial:EI@28:8<true, int> place=spec:expr@125:36 in=HasEnumRead<int>@120:8
@@ -790,7 +791,7 @@ keys  key=partial:EI@28:8<true, int> place=spec:expr@75:36 in=HasValRead<int>@70
 keys  key=partial:EI@28:8<true, int> place=spec:expr@93:36 in=HasCtorValRead<int>@88:8
 keys  key=partial:EI@28:8<true, int> root[0]=true
 keys  key=partial:EI@28:8<true, int> root[1]=int
-keys  key=partial:EI@28:8<true, void> rows=0 unaccounted=0
+keys  key=partial:EI@28:8<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@28:8<true, void> place=spec:expr@262:36 in=HasCandDefTarg<int>@257:8
 keys  key=partial:EI@28:8<true, void> root[0]=true
 keys  key=partial:EI@28:8<true, void> root[1]=void

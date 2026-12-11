@@ -138,22 +138,22 @@
 56:14-56:15  nns  'n' -> n@12:11 in=pm2@56:21 routes=ord(::->n@12:11)
 56:17-56:19  type  'S2' -> n::S2@14:8 q=56:14 in=pm2@56:21 routes=qual(n@12:11->n::S2@14:8)
 56:1-56:13  template  'PartialMacro' -> PartialMacro@45:40 in=pm2@56:21
-keys  key=partial:Partial@40:26<n::S1, void> rows=1 unaccounted=0
+keys  key=partial:Partial@40:26<n::S1, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:Partial@40:26<n::S1, void> place=written:template@53:1
 keys  key=partial:Partial@40:26<n::S1, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Partial@40:26<n::S1, void> root[0]=n::S1
 keys  key=partial:Partial@40:26<n::S1, void> root[1]=Void<typename n::S1::X>
-keys  key=partial:Partial@40:26<n::S2, void> rows=1 unaccounted=0
+keys  key=partial:Partial@40:26<n::S2, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:Partial@40:26<n::S2, void> place=written:template@54:1
 keys  key=partial:Partial@40:26<n::S2, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Partial@40:26<n::S2, void> root[0]=n::S2
 keys  key=partial:Partial@40:26<n::S2, void> root[1]=Void<typename n::S2::X>
-keys  key=partial:PartialMacro@46:26<n::S1, void> rows=1 unaccounted=0
+keys  key=partial:PartialMacro@46:26<n::S1, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PartialMacro@46:26<n::S1, void> place=written:template@55:1
 keys  key=partial:PartialMacro@46:26<n::S1, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PartialMacro@46:26<n::S1, void> root[0]=n::S1
 keys  key=partial:PartialMacro@46:26<n::S1, void> root[1]=Void<typename n::S1::X>
-keys  key=partial:PartialMacro@46:26<n::S2, void> rows=1 unaccounted=0
+keys  key=partial:PartialMacro@46:26<n::S2, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PartialMacro@46:26<n::S2, void> place=written:template@56:1
 keys  key=partial:PartialMacro@46:26<n::S2, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PartialMacro@46:26<n::S2, void> root[0]=n::S2

@@ -103,40 +103,44 @@ constraint-implicit-subobject.h:37:15-37:21  concept  'Stable' -> Stable@constra
 constraint-implicit-subobject.h:37:43-37:44  nns  'N' -> N@constraint-implicit-subobject.h:1:11 in=static_assert@constraint-implicit-subobject.h:37:1 routes=ord(::->N@constraint-implicit-subobject.h:1:11)
 constraint-implicit-subobject.h:37:46-37:47  type  'X' -> N::X@constraint-implicit-subobject.h:1:22 q=constraint-implicit-subobject.h:37:43 in=static_assert@constraint-implicit-subobject.h:37:1 routes=qual(N@constraint-implicit-subobject.h:1:11->N::X@constraint-implicit-subobject.h:1:22)
 constraint-implicit-subobject.h:37:31-37:42  concept  'Unevaluated' -> Unevaluated@constraint-implicit-subobject.h:27:27 in=static_assert@constraint-implicit-subobject.h:37:1
-keys  key=sat:F@constraint-implicit-subobject.h:23:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:F@constraint-implicit-subobject.h:23:27<N::X> rows=1 unaccounted=0 unsatisfied cert=0
+keys  key=sat:F@constraint-implicit-subobject.h:23:27<N::X> delegation=sat:f@constraint-implicit-subobject.h:10:52<N::X>
 keys  key=sat:F@constraint-implicit-subobject.h:23:27<N::X> place=written:concept@constraint-implicit-subobject.h:31:16
 keys  key=sat:F@constraint-implicit-subobject.h:23:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:G@constraint-implicit-subobject.h:24:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:G@constraint-implicit-subobject.h:24:27<N::X> rows=1 unaccounted=0 unsatisfied cert=0
+keys  key=sat:G@constraint-implicit-subobject.h:24:27<N::X> delegation=sat:g@constraint-implicit-subobject.h:11:52<N::X>
 keys  key=sat:G@constraint-implicit-subobject.h:24:27<N::X> place=written:concept@constraint-implicit-subobject.h:31:28
 keys  key=sat:G@constraint-implicit-subobject.h:24:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:H@constraint-implicit-subobject.h:25:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:H@constraint-implicit-subobject.h:25:27<N::X> rows=1 unaccounted=0 unsatisfied cert=0
+keys  key=sat:H@constraint-implicit-subobject.h:25:27<N::X> delegation=sat:h@constraint-implicit-subobject.h:12:53<N::X>
 keys  key=sat:H@constraint-implicit-subobject.h:25:27<N::X> place=written:concept@constraint-implicit-subobject.h:31:40
 keys  key=sat:H@constraint-implicit-subobject.h:25:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:J@constraint-implicit-subobject.h:26:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:J@constraint-implicit-subobject.h:26:27<N::X> rows=1 unaccounted=0 unsatisfied cert=0
+keys  key=sat:J@constraint-implicit-subobject.h:26:27<N::X> delegation=sat:j@constraint-implicit-subobject.h:13:52<N::X>
 keys  key=sat:J@constraint-implicit-subobject.h:26:27<N::X> place=written:concept@constraint-implicit-subobject.h:31:52
 keys  key=sat:J@constraint-implicit-subobject.h:26:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> rows=2 unaccounted=0
+keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> rows=2 unaccounted=0 cert=1
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> place=written:concept@constraint-implicit-subobject.h:37:15
 keys  key=sat:Stable@constraint-implicit-subobject.h:36:27<N::X> root[0]=StableOuter<X>().i.b
-keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> rows=0 unaccounted=0
+keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> rows=0 unaccounted=0 cert=1
 keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> place=written:concept@constraint-implicit-subobject.h:37:31
 keys  key=sat:Unevaluated@constraint-implicit-subobject.h:27:27<N::X> root[0]=requires { }
-keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> place=subst:sat:F@constraint-implicit-subobject.h:23:27<N::X>
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> root[0]=Explicit<X>().i.b
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> unaccounted-misses=1
-keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> place=subst:sat:G@constraint-implicit-subobject.h:24:27<N::X>
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> root[0]=Implicit<X>().i.b
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> unaccounted-misses=1
-keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> rows=2 unaccounted=1 unsatisfied
+keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> place=subst:sat:H@constraint-implicit-subobject.h:25:27<N::X>
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> root[0]=Defaulted<X>().i.b
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> unaccounted-misses=1
-keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> rows=3 unaccounted=1 unsatisfied
+keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> rows=3 unaccounted=1 unsatisfied cert=0
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> place=subst:sat:J@constraint-implicit-subobject.h:26:27<N::X>
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> root[0]=Nested<X>().i.i.b
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> unaccounted-misses=1

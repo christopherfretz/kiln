@@ -71,37 +71,45 @@ constraint-dependent-initializer.h:25:49-25:54  expr  'value' -> Constant<N::X>:
 constraint-dependent-initializer.h:26:22-26:23  nns  'N' -> N@constraint-dependent-initializer.h:1:11 in=static_assert@constraint-dependent-initializer.h:26:1 routes=ord(::->N@constraint-dependent-initializer.h:12:11)
 constraint-dependent-initializer.h:26:25-26:26  type  'X' -> N::X@constraint-dependent-initializer.h:1:22 q=constraint-dependent-initializer.h:26:22 in=static_assert@constraint-dependent-initializer.h:26:1 routes=qual(N@constraint-dependent-initializer.h:1:11->N::X@constraint-dependent-initializer.h:1:22)
 constraint-dependent-initializer.h:26:15-26:21  concept  'Stable' -> Stable@constraint-dependent-initializer.h:25:27 in=static_assert@constraint-dependent-initializer.h:26:1
-keys  key=sat:D@constraint-dependent-initializer.h:14:27<S<N::X>> rows=1 unaccounted=0
+keys  key=sat:D@constraint-dependent-initializer.h:14:27<S<N::X>> rows=1 unaccounted=0 cert=0
+keys  key=sat:D@constraint-dependent-initializer.h:14:27<S<N::X>> delegation=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X>
 keys  key=sat:D@constraint-dependent-initializer.h:14:27<S<N::X>> place=written:concept@constraint-dependent-initializer.h:19:15
 keys  key=sat:D@constraint-dependent-initializer.h:14:27<S<N::X>> root[0]=requires (S<N::X> u) { }
-keys  key=sat:DT@constraint-dependent-initializer.h:15:27<S<N::X>> rows=1 unaccounted=0
+keys  key=sat:DT@constraint-dependent-initializer.h:15:27<S<N::X>> rows=1 unaccounted=0 cert=0
+keys  key=sat:DT@constraint-dependent-initializer.h:15:27<S<N::X>> delegation=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int>
 keys  key=sat:DT@constraint-dependent-initializer.h:15:27<S<N::X>> place=written:concept@constraint-dependent-initializer.h:19:29
 keys  key=sat:DT@constraint-dependent-initializer.h:15:27<S<N::X>> root[0]=requires (S<N::X> u) { }
-keys  key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> rows=1 unaccounted=0
+keys  key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> rows=1 unaccounted=0 cert=0
+keys  key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> delegation=sat:ft@constraint-dependent-initializer.h:10:47<N::X>
 keys  key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> place=written:concept@constraint-dependent-initializer.h:19:59
 keys  key=sat:FT@constraint-dependent-initializer.h:17:27<N::X> root[0]=requires (N::X u) { }
-keys  key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> rows=1 unaccounted=0
+keys  key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X> root[0]=requires (N::X t) { }
-keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> rows=1 unaccounted=1
+keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> rows=1 unaccounted=1 cert=0
+keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> delegation=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X>
 keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> place=subst:sat:D@constraint-dependent-initializer.h:14:27<S<N::X>>
 keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> root[0]=In::v
 keys  key=sat:S<N::X>::d@constraint-dependent-initializer.h:6:7<N::X> unaccounted-misses=1
-keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> rows=1 unaccounted=1
+keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> rows=1 unaccounted=1 cert=0
+keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> delegation=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X>
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> place=spec:member@constraint-dependent-initializer.h:15:50 in=DT@constraint-dependent-initializer.h:15:27
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> root[0]=In::v
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> unaccounted-misses=1
-keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> rows=1 unaccounted=1
+keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> rows=1 unaccounted=1 cert=0
+keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> delegation=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X>
 keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> place=subst:sat:T1@constraint-dependent-initializer.h:16:27<S<N::X>>
 keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> root[0]=Tr<N::X>::value
 keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> unaccounted-misses=1
-keys  key=sat:Stable@constraint-dependent-initializer.h:25:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Stable@constraint-dependent-initializer.h:25:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:Stable@constraint-dependent-initializer.h:25:27<N::X> place=written:concept@constraint-dependent-initializer.h:26:15
 keys  key=sat:Stable@constraint-dependent-initializer.h:25:27<N::X> root[0]=Constant<N::X>::value
-keys  key=sat:T1@constraint-dependent-initializer.h:16:27<S<N::X>> rows=1 unaccounted=0
+keys  key=sat:T1@constraint-dependent-initializer.h:16:27<S<N::X>> rows=1 unaccounted=0 cert=0
+keys  key=sat:T1@constraint-dependent-initializer.h:16:27<S<N::X>> delegation=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X>
 keys  key=sat:T1@constraint-dependent-initializer.h:16:27<S<N::X>> place=written:concept@constraint-dependent-initializer.h:19:44
 keys  key=sat:T1@constraint-dependent-initializer.h:16:27<S<N::X>> root[0]=requires (S<N::X> u) { }
-keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> rows=1 unaccounted=1
+keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> rows=1 unaccounted=1 cert=0
+keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> delegation=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X>
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> place=spec:expr@constraint-dependent-initializer.h:17:48 in=FT@constraint-dependent-initializer.h:17:27
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> root[0]=Tr<N::X>::value
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> unaccounted-misses=1

@@ -79,9 +79,9 @@
 45:54-45:55  type  'T' -> T@45:17 in=IC::value@45:56
 45:64-45:65  expr  'V' -> V@45:22 in=IC::value@45:56
 46:51-46:52  type  'T' -> T@46:17 in=W::W<T>@46:31
-47:66-47:67  type  'T' -> T@47:17 in=UnkA::tag@47:40
-47:64-47:65  template  'W' -> W@46:27 in=UnkA::tag@47:40
-47:46-47:48  template  'IC' -> IC@45:32 in=UnkA::tag@47:40
+47:54-47:55  type  'T' -> T@47:17 in=UnkA::tag@47:61
+47:52-47:53  template  'W' -> W@46:27 in=UnkA::tag@47:61
+47:34-47:36  template  'IC' -> IC@45:32 in=UnkA::tag@47:61
 48:16-48:19  type  'Str' -> Str@26:8 in=Meta2::d@48:20
 48:23-48:27  template  'UnkA' -> UnkA@47:27 in=Meta2::u@48:34
 50:15-50:18  type  'Str' -> Str@26:8 in=(anonymous)@50:21
@@ -115,51 +115,51 @@
 72:33-72:34  nns  'f' -> f@66:11 in=use4@72:5 routes=ord(::->f@66:11)
 72:36-72:41  expr  'begin' -> f::begin@67:5 q=72:33 in=use4@72:5 routes=qual(f@66:11->f::begin@67:5)
 72:42-72:43  expr  'd' -> d@72:21 in=use4@72:5
-keys  key=base-clause:is_convertible@18:36<Str, Meta2> rows=0 unaccounted=1
+keys  key=base-clause:is_convertible@18:36<Str, Meta2> rows=0 unaccounted=1 cert=0
 keys  key=base-clause:is_convertible@18:36<Str, Meta2> place=unplaced reason=class-definition
 keys  key=base-clause:is_convertible@18:36<Str, Meta2> root[0]=bool_constant<__is_convertible(Str, Meta2)>
 keys  key=base-clause:is_convertible@18:36<Str, Meta2> unaccounted-misses=1
-keys  key=base-clause:is_convertible@18:36<Str, Meta3> rows=0 unaccounted=0
+keys  key=base-clause:is_convertible@18:36<Str, Meta3> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:is_convertible@18:36<Str, Meta3> place=unplaced reason=class-definition
 keys  key=base-clause:is_convertible@18:36<Str, Meta3> root[0]=bool_constant<__is_convertible(Str, Meta3)>
-keys  key=base-clause:is_convertible@18:36<Str, Meta> rows=0 unaccounted=0
+keys  key=base-clause:is_convertible@18:36<Str, Meta> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:is_convertible@18:36<Str, Meta> place=unplaced reason=class-definition
 keys  key=base-clause:is_convertible@18:36<Str, Meta> root[0]=bool_constant<__is_convertible(Str, Meta)>
-keys  key=deduce:ref<Meta ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta ()>::(enclosing function)::type-parameter-0-0>()()), Meta>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=8 unaccounted=0 failed
+keys  key=deduce:ref<Meta ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta ()>::(enclosing function)::type-parameter-0-0>()()), Meta>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=8 unaccounted=0 failed cert=1
 keys  key=deduce:ref<Meta ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta ()>::(enclosing function)::type-parameter-0-0>()()), Meta>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 fail=sema_typename_nested_not_found_requirement at=32:79
 keys  key=deduce:ref<Meta ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta ()>::(enclosing function)::type-parameter-0-0>()()), Meta>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@42:35
-keys  key=deduce:ref<Meta2 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta2 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>()()), Meta2>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=8 unaccounted=0 failed
+keys  key=deduce:ref<Meta2 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta2 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>()()), Meta2>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=8 unaccounted=0 failed cert=1
 keys  key=deduce:ref<Meta2 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta2 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>()()), Meta2>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 fail=sema_typename_nested_not_found_requirement at=32:79
 keys  key=deduce:ref<Meta2 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta2 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>()()), Meta2>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@53:36
-keys  key=deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=8 unaccounted=0 failed
+keys  key=deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=8 unaccounted=0 failed cert=1
 keys  key=deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 fail=sema_typename_nested_not_found_requirement at=32:79
 keys  key=deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@62:36
-keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Str ()>::(enclosing function)::type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Str ()>::(enclosing function)::type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=4 unaccounted=0 failed
+keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Str ()>::(enclosing function)::type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Str ()>::(enclosing function)::type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 rows=4 unaccounted=0 failed cert=1
 keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Str ()>::(enclosing function)::type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Str ()>::(enclosing function)::type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 fail=sema_typename_nested_not_found_requirement at=31:79
 keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Str ()>::(enclosing function)::type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Str ()>::(enclosing function)::type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@42:35
 keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Str ()>::(enclosing function)::type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Str ()>::(enclosing function)::type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@53:36
 keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Str ()>::(enclosing function)::type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Str ()>::(enclosing function)::type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@62:36
 keys  key=deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Str ()>::(enclosing function)::type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Str ()>::(enclosing function)::type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0 place=written:expr@72:36
-keys  key=partial:enable_if@22:27<true, void> rows=0 unaccounted=0
+keys  key=partial:enable_if@22:27<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:enable_if@22:27<true, void> place=subst:deduce:ref<Meta ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta ()>::(enclosing function)::type-parameter-0-0>()()), Meta>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
 keys  key=partial:enable_if@22:27<true, void> place=subst:deduce:ref<Meta2 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta2 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>()()), Meta2>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
 keys  key=partial:enable_if@22:27<true, void> place=subst:deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
 keys  key=partial:enable_if@22:27<true, void> root[0]=true
 keys  key=partial:enable_if@22:27<true, void> root[1]=void
-keys  key=partial:is_same@20:27<ref<Str ()>, ref<Str ()>> rows=0 unaccounted=0
+keys  key=partial:is_same@20:27<ref<Str ()>, ref<Str ()>> rows=0 unaccounted=0 cert=1
 keys  key=partial:is_same@20:27<ref<Str ()>, ref<Str ()>> place=subst:deduce:ref<Str ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Str ()>::(enclosing function)::type-parameter-0-0>::type, ref<Str ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Str ()>::(enclosing function)::type-parameter-0-0>()()), Str>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
 keys  key=partial:is_same@20:27<ref<Str ()>, ref<Str ()>> root[0]=ref<Str ()>
 keys  key=partial:is_same@20:27<ref<Str ()>, ref<Str ()>> root[1]=ref<Str ()>
-keys  key=partial:ref@28:27<Meta ()> rows=0 unaccounted=0
+keys  key=partial:ref@28:27<Meta ()> rows=0 unaccounted=0 cert=1
 keys  key=partial:ref@28:27<Meta ()> place=written:expr@42:35
 keys  key=partial:ref@28:27<Meta ()> root[0]=Meta ()
-keys  key=partial:ref@28:27<Meta2 ()> rows=0 unaccounted=0
+keys  key=partial:ref@28:27<Meta2 ()> rows=0 unaccounted=0 cert=1
 keys  key=partial:ref@28:27<Meta2 ()> place=written:expr@53:36
 keys  key=partial:ref@28:27<Meta2 ()> root[0]=Meta2 ()
-keys  key=partial:ref@28:27<Meta3 ()> rows=0 unaccounted=0
+keys  key=partial:ref@28:27<Meta3 ()> rows=0 unaccounted=0 cert=1
 keys  key=partial:ref@28:27<Meta3 ()> place=written:expr@62:36
 keys  key=partial:ref@28:27<Meta3 ()> root[0]=Meta3 ()
-keys  key=partial:ref@28:27<Str ()> rows=0 unaccounted=0
+keys  key=partial:ref@28:27<Str ()> rows=0 unaccounted=0 cert=1
 keys  key=partial:ref@28:27<Str ()> place=written:expr@42:35
 keys  key=partial:ref@28:27<Str ()> place=written:expr@53:36
 keys  key=partial:ref@28:27<Str ()> place=written:expr@62:36
@@ -169,7 +169,7 @@ keys  key=partial:ref@28:27<Str ()> place=written:template@53:10
 keys  key=partial:ref@28:27<Str ()> place=written:template@62:10
 keys  key=partial:ref@28:27<Str ()> place=written:template@72:10
 keys  key=partial:ref@28:27<Str ()> root[0]=Str ()
-keys  key=partial:remove_ref@25:27<ref<Str ()> &> rows=0 unaccounted=0
+keys  key=partial:remove_ref@25:27<ref<Str ()> &> rows=0 unaccounted=0 cert=1
 keys  key=partial:remove_ref@25:27<ref<Str ()> &> place=subst:deduce:ref<Meta ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta ()>::(enclosing function)::type-parameter-0-0>()()), Meta>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
 keys  key=partial:remove_ref@25:27<ref<Str ()> &> place=subst:deduce:ref<Meta2 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta2 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta2 ()>::(enclosing function)::type-parameter-0-0>()()), Meta2>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0
 keys  key=partial:remove_ref@25:27<ref<Str ()> &> place=subst:deduce:ref<Meta3 ()>::ref(type-parameter-0-0 &&, typename enable_if<(<dependent type>)!is_same<typename remove_ref<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>::type, ref<Meta3 ()>>::value, void>::type *, typename enable_if<(<dependent type>)is_convertible<decltype(declval<ref<Meta3 ()>::(enclosing function)::type-parameter-0-0>()()), Meta3>::value, void>::type *) -> void template<type-parameter-0-0><ref<Str ()> &>#signature/e0

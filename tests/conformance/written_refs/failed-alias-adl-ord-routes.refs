@@ -33,20 +33,20 @@
 23:29-23:30  type  'W' -> legacy::W@10:8 q=23:21 in=static_assert@23:1 routes=qual(legacy@8:11->legacy::W@10:8)
 23:16-23:20  nns  'HasP' -> HasP@20:40 in=static_assert@23:1
 23:33-23:38  expr  'value' -> HasP<legacy::W>::value@20:69 q=23:16 in=static_assert@23:1
-keys  key=alias:P@16:25<legacy::W> rows=2 unaccounted=0 failed
+keys  key=alias:P@16:25<legacy::W> rows=2 unaccounted=0 failed cert=1
 keys  key=alias:P@16:25<legacy::W> fail=sema_ovl_no_viable_function_in_call at=16:38
 keys  key=alias:P@16:25<legacy::W> place=subst:partial:HasP@21:26<legacy::W, void>
-keys  key=alias:R@15:25<legacy::S> rows=2 unaccounted=0 failed
+keys  key=alias:R@15:25<legacy::S> rows=2 unaccounted=0 failed cert=1
 keys  key=alias:R@15:25<legacy::S> fail=sema_ovl_no_viable_function_in_call at=15:38
 keys  key=alias:R@15:25<legacy::S> place=subst:partial:HasR@19:26<legacy::S, void>
-keys  key=partial:HasP@21:26<legacy::W, void> rows=0 unaccounted=0 failed
+keys  key=partial:HasP@21:26<legacy::W, void> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:HasP@21:26<legacy::W, void> fail=child child=alias:P@16:25<legacy::W>
 keys  key=partial:HasP@21:26<legacy::W, void> delegation=alias:P@16:25<legacy::W>
 keys  key=partial:HasP@21:26<legacy::W, void> place=written:nns@23:16
 keys  key=partial:HasP@21:26<legacy::W, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:HasP@21:26<legacy::W, void> root[0]=legacy::W
 keys  key=partial:HasP@21:26<legacy::W, void> root[1]=failed
-keys  key=partial:HasR@19:26<legacy::S, void> rows=0 unaccounted=0 failed
+keys  key=partial:HasR@19:26<legacy::S, void> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:HasR@19:26<legacy::S, void> fail=child child=alias:R@15:25<legacy::S>
 keys  key=partial:HasR@19:26<legacy::S, void> delegation=alias:R@15:25<legacy::S>
 keys  key=partial:HasR@19:26<legacy::S, void> place=written:nns@22:16
