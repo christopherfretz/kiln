@@ -69,8 +69,8 @@ using cA1 = Ret<UC1>;
 // Open paths outside the rule's two clauses (follow-ups): an enumeration
 // passed as a template argument, a name bound before its declaration's
 // bit exists, an explicit or partial specialization declared by a missed
-// argument (the variable template's form charges once the missed argument
-// selects it, under `long`).
+// argument (the variable template's and the class template's forms charge
+// once the missed argument selects them, under `long`).
 enum E9 : Pick<noexcept(W<long>()), char, int>::type {};
 template <class U> using XA10 = IC<unsigned long, sizeof(U)>;
 using gA10 = XA10<E9>;
@@ -95,11 +95,12 @@ template <class T> struct P13<T, TrB<long>::type> { using type = Meta; };
 template <class U> using XA13 = typename P13<U>::type;
 using gA13 = XA13<int>;
 
-// Not held: non-dependent reads while parsing a template pattern (a class
-// template's members, a function template's default argument or
-// requires-clause, a template-head default argument, a concept
-// definition). In `gB9`, `gB12`, `gB13` (and `gB16h`) the satisfaction key
-// under the reader is charged; the reader itself is complete.
+// Not held: non-dependent reads while parsing a template pattern (a
+// function template's default argument or requires-clause, a template-head
+// default argument, a concept definition). In `gB9`, `gB12`, `gB13` (and
+// `gB16h`) the satisfaction key under the reader is charged; the reader
+// itself is complete. A class template's members (`gB1`-`gB3`, `gB5`-`gB7`)
+// are held by their member extents (WP-5068) and charge.
 template <class T> struct K1 { static constexpr bool k = vb; };
 template <class T> using XB1 = IC<bool, K1<T>::k>;
 using gB1 = XB1<int>;

@@ -1,12 +1,13 @@
-// Template-head reads that are not charged yet (spec/ast.md §18.14.11, known
-// limits). A template's head reads are its pattern's only for rule L and rule
+// Template-head reads (spec/ast.md §18.14.11, known limits). A template's head reads are its pattern's only for rule L and rule
 // M reads logged since the defining head of a template formed through the
 // template-declaration path or a class extent. Each shape below reads a
 // missed base choice (`SN<long>`'s base follows `W`'s `noexcept`), so its
-// value flips with `W` (Other over `sizeof(int)`, Meta over `sizeof(long)`),
-// yet its reader is certified in both worlds: known gap, WP-5106 (the
-// template head as a holder). The tests pin `cert=1` so that a fix flips them
-// deliberately. `NR::rd<char>` is the twin that charges today.
+// value flips with `W` (Other over `sizeof(int)`, Meta over `sizeof(long)`).
+// The namespace-scope declaration extent (WP-5062) opens before the template
+// head, so most of these readers charge (`cert=0`); `GA2`, `GC1` and `GD1`
+// are still certified in both worlds: known gap, WP-5106 (the template head
+// as a holder). The tests pin both so that a change flips them deliberately.
+// `NR::rd<char>` is the twin that charged before either.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-head-gaps.refs
@@ -35,8 +36,9 @@ template <class T> using TA = typename TrB<T>::type;
 
 // F14. A default template argument written on another declaration than the
 // defining one: an out-of-line member class template (GA), a forward
-// declaration (GA2), a function template redeclaration (GA3). Known gap,
-// WP-5106.
+// declaration (GA2), a function template redeclaration (GA3). GA and GA3
+// charge (WP-5062); GA2, a class template's forward declaration, is a known
+// gap, WP-5106.
 struct NA : SN<long> { template <class U, class V = type> struct In; };
 template <class U, class V> struct NA::In { using mine = V; };
 template <class U> using GA = GetMine<typename NA::template In<U>>;
@@ -51,8 +53,8 @@ template <class U> using GA3 = decltype(fa3(decl<U>()));
 using ga3 = GA3<char>;
 
 // F15. Rule K in a head, an aliased type, a declaration or a variable
-// initializer: the missed alias key `TA<long>` committed under it. Known
-// gap, WP-5106.
+// initializer: the missed alias key `TA<long>` committed under it. Charged
+// (WP-5062).
 struct NB2 { template <class U, class V = TA<long>> struct In { using mine = V; }; };
 template <class U> using GB2 = GetMine<typename NB2::template In<U>>;
 using gb2 = GB2<char>;
@@ -68,8 +70,8 @@ using gf4 = GF4<char>;
 
 // F16. Rule M at namespace scope: a member whose own declaration missed
 // (`NF8::t`, `NF8::k`) found from a namespace-scope template's aliased type,
-// head or initializer. Known gap, WP-5106. The same read in a member alias
-// template of a non-template class (`NR::rd`) charges.
+// head or initializer. Charged (WP-5062), as the same read in a member alias
+// template of a non-template class (`NR::rd`) is.
 struct NF8 : SN<long> {
   using t = q;
   static constexpr int k = v;
@@ -86,8 +88,8 @@ struct NR { template <class U> using rd = Pick<sizeof(U) == 1, NF8::t, int>; };
 using nr = NR::rd<char>;
 
 // F17. A variable template partial specialization's initializer (GC1) and a
-// concept's constraint expression (GC2) are not replayed. Known gap,
-// WP-5106.
+// concept's constraint expression (GC2) are not replayed. GC2 charges
+// (WP-5062); GC1 is a known gap, WP-5106.
 template <class U> constexpr int vc1 = 0;
 template <class U> constexpr int vc1<U *> = SN<long>::v;
 template <class U> using GC1 = IC<int, vc1<U *>>;
@@ -98,7 +100,8 @@ using gc2 = GC2<char>;
 
 // F18. An explicit specialization's template-argument list, in a class (GF5)
 // and at namespace scope (GD1): it decides which specialization a reader
-// gets. Known gap, WP-5106.
+// gets. GF5 charges (WP-5062); GD1, a class's explicit specialization at
+// namespace scope, is a known gap, WP-5106.
 struct NF5 : SN<long> {
   template <class X> struct In { static constexpr int val = 0; };
   template <> struct In<type> { static constexpr int val = 1; };

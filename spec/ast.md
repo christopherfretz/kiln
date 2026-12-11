@@ -13708,15 +13708,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   the pattern when the template is formed; a variable template's, with its initializer's, when its head
   ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
   P), by the lookups that find it (rule M) and by the instantiation of a variable template's
-  specialization. Known limits of head reads, later work (WP-5106, the template head as a holder): a
-  default template argument written on another declaration than the defining one (an out-of-line
-  member class template, a forward declaration, a function template redeclaration that adds it) is not
-  replayed; rule K reads in a head, an aliased type, a declaration or a variable initializer (a missed
-  alias key committed under it) are not logged; rule M reads at namespace scope (a member whose own
-  declaration missed, found from a namespace-scope template's head, aliased type or initializer) are not
-  charged; a variable template partial specialization's head and initializer and a concept's constraint
-  expression are not replayed; an explicit specialization's template-argument list, in a class or at
-  namespace scope, is not replayed. Not a head read, and also a known limit: a
+  specialization. Most head reads that are not replayed are
+  still charged, since a namespace-scope declaration's extent (below, WP-5062) opens before its
+  template head: a default template argument written on an out-of-line member class template or a
+  function template redeclaration, rule K reads in a head, an aliased type, a declaration or a variable
+  initializer (a missed alias key committed under it), rule M reads at namespace scope (a member whose
+  own declaration missed, found from a namespace-scope template's head, aliased type or initializer), a
+  concept's constraint expression, and an explicit specialization's template-argument list in a class.
+  Known limits of head reads, later work (WP-5106, the template head as a holder): a default template
+  argument written on a class template's forward declaration, a variable template partial
+  specialization's head and initializer, and the template-argument list of a class's explicit
+  specialization at namespace scope are not replayed and not charged. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
   default argument read, so its reader is not charged by a missed base choice it found. A declaration at namespace scope is accounted the same way, through an
@@ -13772,7 +13774,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
   non-dependent read made while parsing a template pattern at a point that is not itself a
-  namespace-scope declaration head. That is: any member declaration of a class template; a
+  namespace-scope declaration head. That is: a
   function-template default argument or requires-clause; a template-head default argument; a concept
   definition; a function body under a written return type; and the body of a call operator that is
   specialized after the declaration containing its lambda-expression has ended. The last clause is
@@ -13781,11 +13783,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   written; a generic lambda's non-dependent body reads are otherwise charged only when they are the
   translation unit's first read of that part. A call through a `constexpr` variable or static data
   member holding a closure charges whatever the body reads (conservative: a clean closure charges
-  too), so it is no evidence for that boundary. Open besides, outside the rule (WP-5111; each pinned by a test): an
+  too), so it is no evidence for that boundary. A class template's member declarations are held by
+  their member extents (WP-5068), so a reader of a member whose declaration read a missed part
+  charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument, a name bound before its declaration's bit exists, and an
-  explicit or partial specialization declared by a missed argument. Planned: pattern bits for the
-  "not held" clauses (one bit per pattern member declaration, the generic call operator template
-  included). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  explicit or partial specialization declared by a missed argument (complete until that argument
+  selects it, then charged). Planned: pattern bits for the
+  remaining "not held" clauses (the generic call operator template included). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
   `constexpr` function body, a generic lambda's body, a class template's static member), which no bit
