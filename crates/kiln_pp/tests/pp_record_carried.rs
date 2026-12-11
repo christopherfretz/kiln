@@ -367,10 +367,11 @@ fn structure_scope_is_empty() {
     assert_eq!(rec.carried(&sm, DefIx::from_index(0), 0).len(), 0);
 }
 
-/// PCH round trip: a carried prefix is `RESTORED` (its fate logs are not
-/// carried); a prefix expansion whose first token was delivered when the
-/// PCH was built is `Unrecorded`, while made rows (`Pasted`) and argument
-/// entries (`Empty`) still answer; the consumer's own expansions are exact.
+/// PCH round trip: the prefix's fate logs are carried (WP-5043), so the
+/// record is complete and a prefix expansion whose first token was
+/// delivered when the PCH was built answers `Delivered` as in the producer;
+/// `check_fates`, given the consumer's tokens only, counts the deliveries in
+/// the carried runs as received and is clean, with nothing unrecorded.
 #[test]
 fn pch_prefix_round_trip() {
     let prefix = "#define P(x) [x]\n#define CAT(a, b) a ## b\nP(h) CAT(u, v) P()\n";
@@ -407,14 +408,11 @@ fn pch_prefix_round_trip() {
     pp.enter_next_main_file(mf).unwrap();
     let seen = drain(&mut pp);
     let rec = pp.record().unwrap();
-    // (a) never silent: the gap flag names the prefix.
-    assert!(rec.gaps().contains(RecordFlags::RESTORED), "{:?}", rec.gaps());
+    assert!(rec.is_complete(), "{:?}", rec.gaps());
     let run = Run { sm: &sm, interner: &interner, rec, seen: &seen };
-    assert_eq!(run.kinds("P", 1), ["unrecorded", "empty", "delivered m 1"]);
+    assert_eq!(run.kinds("P", 1), ["delivered h 1", "empty", "delivered m 1"]);
     assert_eq!(run.kinds("CAT", 0), ["pasted", "pasted"]);
     let c = rec.check_fates(&sm, &seen);
     assert!(c.mismatches.is_empty() && c.carried.mismatches.is_empty(), "{c:?}");
-    assert_eq!(c.carried.unrecorded, 1, "{c:?}");
-    // The live run's KM-1 lists stay closed under a carried prefix.
-    assert_eq!(c.unrecorded, 3, "only `h` and `P`'s `[`, `]` (a prefix expansion): {c:?}");
+    assert_eq!((c.unrecorded, c.carried.unrecorded), (0, 0), "{c:?}");
 }

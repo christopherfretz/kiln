@@ -2761,7 +2761,7 @@ impl Parser<'_, '_> {
         if !(self.at(Punct::ColonColon)
             || (self.ident().is_some() && self.peek_is(1, Punct::ColonColon))
             || template_id_qual()
-            || (self.at_splice() && self.decltype_scope_end(self.pos()).is_some()))
+            || self.decltype_scope_end(self.pos()).is_some())
         {
             return None;
         }
@@ -2770,6 +2770,7 @@ impl Parser<'_, '_> {
         self.s.set_entering_context(saved);
         q.unwrap_or_else(|()| {
             ds.invalid = true;
+            self.skip_nested_name_rest();
             None
         })
     }
@@ -3036,14 +3037,16 @@ impl Parser<'_, '_> {
         ds: &DeclSpec,
         keyword: TagKeyword,
         qual_loc: Loc,
-    ) {
+    ) -> bool {
         if ds.friend.is_none()
             && ds.storage.is_none()
             && self.incomplete_scope_name(self.pos())
             && let Some((end, ..)) = self.scan_name_qual_at(self.pos())
             && Self::punct_of(self.tok_at(end)) == Some(Punct::Semi)
         {
-            self.s.check_standalone_tag_qualifier(keyword, qual_loc);
+            self.s.check_standalone_tag_qualifier(keyword, qual_loc)
+        } else {
+            false
         }
     }
 
@@ -3285,7 +3288,7 @@ impl Parser<'_, '_> {
             self.revert_trait_keyword(s);
         }
         let qual_loc = self.tok().span.lo;
-        self.incomplete_standalone_tag_qualifier(ds, keyword, qual_loc);
+        let incomplete_standalone = self.incomplete_standalone_tag_qualifier(ds, keyword, qual_loc);
         let splice_qual = self.at_splice().then_some(qual_loc);
         let qual_pos = self.pos();
         // The tag's qualifier and name are claimed by the tag it declares
@@ -3312,6 +3315,24 @@ impl Parser<'_, '_> {
             && self.parse_tag_template_kw(ds, q, keyword, kw_loc)
         {
             ds.keyword = keyword;
+            return;
+        }
+        if qual_failed
+            && keyword != TagKeyword::Enum
+            && self.at_kw(Kw::Template)
+            && self.ident_of(self.peek(1)).is_some()
+        {
+            self.bump();
+            self.bump();
+            if self.at(Punct::Less)
+                && let Some((close, false)) = self.skip_template_args(self.pos())
+            {
+                while self.pos() <= close && self.tok().kind != TokKind::Eof {
+                    self.bump();
+                }
+            }
+            ds.invalid = true;
+            let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
             return;
         }
         let name = self.ident().map(|n| (n, self.bump().span.lo));
@@ -3460,6 +3481,9 @@ impl Parser<'_, '_> {
         if qual_failed && use_ != TagUse::Definition {
             // The qualifier named nothing (diagnosed): no tag is declared
             // or found (clang's invalid `CXXScopeSpec` recovery).
+            if use_ == TagUse::Declaration && !incomplete_standalone {
+                self.s.check_standalone_tag_qualifier(keyword, qual_loc);
+            }
             let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
             return;
         }
@@ -3830,6 +3854,7 @@ impl Parser<'_, '_> {
         let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
         let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
+        let collecting = self.s.push_attempt_collector();
         let r = self.s.act_on_class_template_id_tag(
             keyword,
             tmpl,
@@ -3842,6 +3867,7 @@ impl Parser<'_, '_> {
             kw_loc,
             (arg_lo, arg_hi),
         );
+        let tag_attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
         let named = instantiation.or_else(|| r.as_ref().ok().and_then(|(d, _)| *d));
@@ -3860,6 +3886,14 @@ impl Parser<'_, '_> {
             let id = self.s.note_written_type_found(range, None, Some(tmpl), role, link, lookup);
             if let Some(id) = id {
                 ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, range.lo));
+                if !tag_attempts.is_empty() {
+                    self.s.attach_selection_attempts(
+                        kiln_sema::performer::Performer::written_type(id, range.lo),
+                        tag_attempts,
+                    );
+                }
+            } else if !tag_attempts.is_empty() {
+                self.s.propagate_selection_attempts(tag_attempts);
             }
             if role == RefRole::Elaborated {
                 ds.friend_written_ref = id;
@@ -3871,6 +3905,8 @@ impl Parser<'_, '_> {
             if let (Some(q), Some(d), RefRole::SpecTarget) = (qmark, named, role) {
                 self.s.claim_written_names(Some(q), Some(d));
             }
+        } else if !tag_attempts.is_empty() {
+            self.s.propagate_selection_attempts(tag_attempts);
         }
         // Each written occurrence has its own extent, including a
         // rejected instantiation that names an existing specialization.

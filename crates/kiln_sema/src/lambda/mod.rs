@@ -1572,14 +1572,14 @@ impl Sema<'_, '_> {
                 self.push_local(sym, p);
             }
             let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-            if !self.require_complete(pty, self.ast.decls.get(p).loc())
+            let ploc = self.ast.decls.get(p).loc();
+            let place = self.decl_type_performer(p);
+            if !self.with_selection_place(Some(place), |s| s.require_complete(pty, ploc))
                 && !self.ast.types.is_reference(pty)
                 && !self.is_error_type(pty)
             {
-                let msg = self
-                    .diag(DiagId::sema_typecheck_decl_incomplete_type, self.ast.decls.get(p).loc())
-                    .arg(self.ty_arg(pty));
-                self.emit(self.incomplete_note(msg, pty));
+                let msg = self.diag(DiagId::sema_typecheck_decl_incomplete_type, ploc);
+                self.emit(self.incomplete_note(msg.arg(self.ty_arg(pty)), pty));
             }
         }
         if let Some(id) = id {

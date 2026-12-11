@@ -15,8 +15,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use kiln_lex::{Interner, Symbol};
 use kiln_source::fx::FxHashMap;
@@ -67,7 +67,7 @@ mod stage3;
 mod written;
 pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
-pub use fates::{Fate, FateCheck};
+pub use fates::{DeliveredBefore, Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
@@ -1217,6 +1217,64 @@ impl RecordFlags {
     }
 }
 
+/// Why a record is [`RecordFlags::RESTORED`] ([`PpRecord::restored_why`],
+/// spec/pp.md "Coverage"): one bit per cause, empty exactly when the
+/// record is not `RESTORED`. A `Full` record carried with a PCH snapshot
+/// is complete; these are what cannot be carried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RestoredWhy(u8);
+
+impl RestoredWhy {
+    /// A PCH snapshot was restored without a record (the PCH was built
+    /// with recording off): the prefix's rows are absent.
+    pub const NOT_CARRIED: RestoredWhy = RestoredWhy(1);
+    /// A `Full` consumer restored a PCH whose record is `Structure`
+    /// scoped: the prefix's macro tables are absent.
+    pub const STRUCTURE_PREFIX: RestoredWhy = RestoredWhy(2);
+    /// A preprocessor-state record was installed
+    /// (`Preprocessor::install_state`): its macros came without rows.
+    pub const STATE_RECORD: RestoredWhy = RestoredWhy(4);
+    /// A definition was met that the record did not see made (source
+    /// [`DefSource::Restored`]).
+    pub const UNSEEN_DEFINITION: RestoredWhy = RestoredWhy(8);
+    /// Every cause, with its name in the dump.
+    pub const ALL: [(RestoredWhy, &'static str); 4] = [
+        (RestoredWhy::NOT_CARRIED, "not-carried"),
+        (RestoredWhy::STRUCTURE_PREFIX, "structure-prefix"),
+        (RestoredWhy::STATE_RECORD, "state-record"),
+        (RestoredWhy::UNSEEN_DEFINITION, "unseen-definition"),
+    ];
+
+    /// No cause.
+    pub const fn empty() -> RestoredWhy {
+        RestoredWhy(0)
+    }
+
+    /// All of `w` are set.
+    pub const fn contains(self, w: RestoredWhy) -> bool {
+        self.0 & w.0 == w.0
+    }
+
+    /// No cause is set.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The causes as bits.
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// The names of the causes set, in bit order.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        Self::ALL.into_iter().filter(move |&(w, _)| self.contains(w)).map(|(_, n)| n)
+    }
+
+    const fn known(self) -> bool {
+        self.0 & !0xf == 0
+    }
+}
+
 /// The preprocessing record of one translation unit.
 #[derive(Debug, Snap)]
 pub struct PpRecord {
@@ -1249,6 +1307,8 @@ pub struct PpRecord {
     #[snap(skip)]
     image_by_file: BTreeMap<FileId, usize>,
     flags: SharedFlags,
+    /// Why the record is `RESTORED` ([`RestoredWhy`] bits).
+    restored_why: AtomicU8,
     /// Parameter locations of the `#define` being read.
     #[snap(skip)]
     pub(crate) pending_params: Vec<Loc>,
@@ -1281,8 +1341,8 @@ pub struct PpRecord {
     shadow: Option<Box<RecShadow>>,
     /// What became of each written token ([`PpRecord::fates`]): the
     /// delivered runs, invocation punctuation, `__VA_OPT__` outcomes and
-    /// directive lines, with their index; not carried by a snapshot.
-    #[snap(skip)]
+    /// directive lines, carried by a snapshot (WP-5043), with their index
+    /// (not carried).
     fates: fates::FateLog,
     /// Every file location where a `__COUNTER__` that was expanded is
     /// written or taken in (`Full` scope; spec/pp.md "Written ranges"),
@@ -1299,6 +1359,86 @@ pub struct PpRecord {
     /// carried by a snapshot.
     #[snap(skip)]
     written: lazy::LazyIndex<(usize, usize), written::NameIndex>,
+    /// Argument token position index for [`PpRecord::origin`], built on the
+    /// first binary-search miss on a long argument and extended incrementally
+    /// as new arguments append; not carried by a snapshot.
+    #[snap(skip)]
+    arg_pos: OnceLock<ArgPosIndex>,
+}
+
+/// Arguments with at most this many tokens scan linearly on a binary-search
+/// miss instead of building [`ArgPosIndex`].
+const SMALL_ARG_SCAN: usize = 8;
+
+/// Incremental index of argument token positions for [`PpRecord::origin`]:
+/// marks which arguments are sorted by `Loc` (so a binary-search miss is O(1)
+/// `None`), and stores a per-row sorted `(tok, pos)` table for any unsorted
+/// long argument (so a miss is O(log n) and returns the first matching
+/// position). Because argument rows are append-only, once built the index
+/// extends in O(new argument length) per `arg()` without discarding prior rows.
+#[derive(Debug, Default)]
+struct ArgPosIndex {
+    /// Number of [`ArgRow`]s indexed (`0..indexed`).
+    indexed: usize,
+    /// One bit per indexed [`ArgRow`] (`1` iff its `toks` slice is
+    /// `<= SMALL_ARG_SCAN` or sorted by `Loc`).
+    sorted: Vec<u64>,
+    /// `(arg_row, sorted (tok, pos) pairs)` for unsorted arguments with more
+    /// than [`SMALL_ARG_SCAN`] tokens, in ascending `arg_row` order.
+    unsorted: Vec<(u32, Vec<(Loc, u32)>)>,
+}
+
+impl ArgPosIndex {
+    fn bytes(&self) -> usize {
+        self.sorted.capacity() * size_of::<u64>()
+            + self.unsorted.capacity() * size_of::<(u32, Vec<(Loc, u32)>)>()
+            + self
+                .unsorted
+                .iter()
+                .map(|(_, v)| v.capacity() * size_of::<(Loc, u32)>())
+                .sum::<usize>()
+    }
+
+    fn push_row(&mut self, row: usize, slice: &[Loc]) {
+        debug_assert_eq!(row, self.indexed);
+        #[cfg(test)]
+        ORIGIN_ARG_WORK.with(|n| n.set(n.get() + slice.len().max(1)));
+        let word = row / 64;
+        if word >= self.sorted.len() {
+            self.sorted.resize(word + 1, 0);
+        }
+        if slice.len() <= SMALL_ARG_SCAN || slice.windows(2).all(|w| w[0] <= w[1]) {
+            self.sorted[word] |= 1u64 << (row % 64);
+        } else if let Ok(r) = u32::try_from(row) {
+            let mut pairs: Vec<(Loc, u32)> = slice
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, &tok)| u32::try_from(pos).ok().map(|p| (tok, p)))
+                .collect();
+            pairs.sort_unstable();
+            pairs.shrink_to_fit();
+            self.unsorted.push((r, pairs));
+        }
+        self.indexed = row + 1;
+    }
+
+    fn is_sorted(&self, row: usize) -> bool {
+        self.sorted.get(row / 64).is_some_and(|&w| (w >> (row % 64)) & 1 != 0)
+    }
+
+    fn find_unsorted(&self, row: u32, tok: Loc) -> Option<u32> {
+        let idx = self.unsorted.binary_search_by_key(&row, |&(r, _)| r).ok()?;
+        let pairs = &self.unsorted[idx].1;
+        let i = pairs.partition_point(|&(t, _)| t < tok);
+        pairs.get(i).filter(|&&(t, _)| t == tok).map(|&(_, pos)| pos)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Token comparisons and index-build steps done by
+    /// [`PpRecord::arg_token_index`] on this thread (for scaling tests).
+    static ORIGIN_ARG_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// [`RecordFlags`] that the preprocessor may set through a shared
@@ -1377,6 +1517,7 @@ record_methods! {
             images: Vec::new(),
             image_by_file: BTreeMap::new(),
             flags: SharedFlags::default(),
+            restored_why: AtomicU8::new(0),
             pending_params: Vec::new(),
             pending_end: Loc::INVALID,
             predef_tail: None,
@@ -1396,6 +1537,7 @@ record_methods! {
             counter_at: Vec::new(),
             dir_bytes: Vec::new(),
             written: lazy::LazyIndex::default(),
+            arg_pos: OnceLock::new(),
         }
     }
 
@@ -1637,18 +1779,29 @@ record_methods! {
     // ---- building (the preprocessor's hooks) ----
 
     /// Sets `f`, a flag that never makes the record `SHADOW_INCOMPLETE`
-    /// (`RESTORED`, `IMPORTED`), from a shared borrow.
+    /// (`IMPORTED`), from a shared borrow. `RESTORED` is set with its
+    /// cause ([`Self::set_restored`]).
     pub(crate) fn set_plain_flag(&self, f: RecordFlags) {
         debug_assert!(
             f.0 & (RecordFlags::TRUNCATED.0
                 | RecordFlags::LOC_SPACE_EXHAUSTED.0
-                | RecordFlags::SHADOW_INCOMPLETE.0)
+                | RecordFlags::SHADOW_INCOMPLETE.0
+                | RecordFlags::RESTORED.0)
                 == 0
         );
-        if f.0 & RecordFlags::RESTORED.0 != 0 {
-            self.fates.restored_other();
-        }
         self.flags.insert(f);
+    }
+
+    /// [`Self::restored_why`], not counted as a read.
+    fn why(&self) -> RestoredWhy {
+        RestoredWhy(self.restored_why.load(Ordering::Relaxed))
+    }
+
+    /// Sets `RESTORED` for `why`, from a shared borrow.
+    pub(crate) fn set_restored(&self, why: RestoredWhy) {
+        debug_assert!(!why.is_empty());
+        self.restored_why.fetch_or(why.0, Ordering::Relaxed);
+        self.flags.insert(RecordFlags::RESTORED);
     }
 
     /// Sets `f`; dropped reads or locations make a shadow record
@@ -1662,9 +1815,7 @@ record_methods! {
         {
             f |= RecordFlags::SHADOW_INCOMPLETE.0;
         }
-        if f & RecordFlags::RESTORED.0 != 0 {
-            self.fates.restored_other();
-        }
+        debug_assert!(f & RecordFlags::RESTORED.0 == 0, "RESTORED is set with its cause");
         let was = self.flags.get();
         self.flags.set(RecordFlags(was.0 | f));
         if f & RecordFlags::SHADOW_INCOMPLETE.0 != 0
@@ -1754,7 +1905,7 @@ record_methods! {
         let source = if def.builtin.is_some() {
             DefSource::Builtin
         } else {
-            self.set_flag(RecordFlags::RESTORED);
+            self.set_restored(RestoredWhy::UNSEEN_DEFINITION);
             DefSource::Restored
         };
         self.pending_params.clear();
@@ -1894,7 +2045,12 @@ record_methods! {
         }
         let tok_start = u32::try_from(self.arg_toks.len()).unwrap_or(u32::MAX);
         self.arg_toks.extend(toks);
+        let row = self.args.len();
         self.args.push(ArgRow { tok_start, hi });
+        if let Some(ix) = self.arg_pos.get_mut() {
+            let slice = &self.arg_toks[tok_start as usize..];
+            ix.push_row(row, slice);
+        }
     }
 
     /// A Macro entry with base `base` was made for expansion `e`.
@@ -2304,6 +2460,12 @@ record_methods! {
         self.flags.get()
     }
 
+    /// Why the record is [`RecordFlags::RESTORED`]: every cause met so
+    /// far, empty exactly when it is not.
+    pub fn restored_why(&self) -> RestoredWhy {
+        self.why()
+    }
+
     /// The record covers the whole translation unit.
     pub fn is_complete(&self) -> bool {
         self.flags.get().is_empty()
@@ -2353,6 +2515,7 @@ record_methods! {
             + self.counter_at.capacity() * size_of::<Loc>()
             + self.dir_bytes.capacity() * size_of::<(Loc, Loc)>()
             + self.written.built().map_or(0, written::NameIndex::bytes)
+            + self.arg_pos.get().map_or(0, ArgPosIndex::bytes)
             + self.shadow.as_deref().map_or(0, |s| {
                 size_of::<RecShadow>() + s.rows.capacity() + s.exp_div.capacity() * 8
             });
@@ -2527,17 +2690,7 @@ record_methods! {
                     return Origin::Unknown;
                 };
                 let from = sm.immediate_spelling_loc(loc);
-                let index = if ARG_INDEX {
-                    self.args(e).nth(arg).and_then(|a| {
-                        let i = match a.toks.binary_search(&from) {
-                            Ok(i) => Some(i),
-                            Err(_) => a.toks.iter().position(|&t| t == from),
-                        };
-                        i.and_then(|i| u32::try_from(i).ok())
-                    })
-                } else {
-                    None
-                };
+                let index = if ARG_INDEX { self.arg_token_index(e, arg, from) } else { None };
                 Origin::Arg {
                     exp: e,
                     arg: u32::try_from(arg).unwrap_or(u32::MAX),
@@ -2550,6 +2703,47 @@ record_methods! {
                 Origin::Made { exp: None, kind: MadeKind::Embed, from: info.expansion, body: None }
             }
         }
+    }
+
+    /// Position of `from` in argument `arg` of expansion `e`, if present.
+    /// O(log n) after the first miss on a long argument builds `arg_pos`.
+    fn arg_token_index(&self, e: ExpIx, arg: usize, from: Loc) -> Option<u32> {
+        let x = self.exps.get(e.index())?;
+        let lo = x.args as usize;
+        let hi = self.exps.get(e.index() + 1).map_or(self.args.len(), |n| n.args as usize);
+        let row_ix = lo.checked_add(arg)?;
+        if row_ix >= hi {
+            return None;
+        }
+        let toks = self.arg_at(row_ix).toks;
+        #[cfg(test)]
+        ORIGIN_ARG_WORK.with(|n| n.set(n.get() + 1));
+        if let Ok(i) = toks.binary_search(&from) {
+            return u32::try_from(i).ok();
+        }
+        if toks.len() <= SMALL_ARG_SCAN {
+            #[cfg(test)]
+            ORIGIN_ARG_WORK.with(|n| n.set(n.get() + toks.len()));
+            return toks.iter().position(|&t| t == from).and_then(|i| u32::try_from(i).ok());
+        }
+        let ix = self.arg_pos.get_or_init(|| {
+            let mut ix = ArgPosIndex {
+                indexed: 0,
+                sorted: vec![0u64; self.args.len().div_ceil(64)],
+                unsorted: Vec::new(),
+            };
+            for row in 0..self.args.len() {
+                ix.push_row(row, self.arg_at(row).toks);
+            }
+            ix.unsorted.shrink_to_fit();
+            ix
+        });
+        debug_assert_eq!(ix.indexed, self.args.len());
+        if ix.is_sorted(row_ix) {
+            return None;
+        }
+        let r = u32::try_from(row_ix).ok()?;
+        ix.find_unsorted(r, from)
     }
 
     // ---- the dump ----
@@ -3245,6 +3439,10 @@ impl<'r, 's> Dumper<'r, 's> {
                 if g.contains(flag) {
                     out.push_str(s);
                 }
+                if flag == RecordFlags::RESTORED && g.contains(flag) {
+                    let names: Vec<&str> = self.r.why().names().collect();
+                    let _ = write!(out, " ({})", names.join(", "));
+                }
             }
             out.push('\n');
         }
@@ -3468,5 +3666,303 @@ mod tests {
         assert_eq!(size_of::<(u32, u32)>(), 8);
         assert_eq!(size_of::<(u32, u32, u32)>(), 12);
         assert_eq!(size_of::<(u32, Read)>(), 20);
+    }
+
+    fn run_full_record<R>(
+        src: String,
+        f: impl FnOnce(
+            &kiln_source::SourceManager,
+            &kiln_lex::Interner,
+            &super::PpRecord,
+            &[(Loc, kiln_source::Span)],
+        ) -> R,
+    ) -> R {
+        use crate::{PpOptions, PpRecordScope, Preprocessor};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Std, TokKind};
+        use kiln_source::{SourceManager, symbol::Interner};
+
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src).unwrap();
+        let interner = Interner::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+        pp.enter_main_file(file);
+        let mut seen = Vec::new();
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            seen.push((t.span.lo, t.span));
+        }
+        f(&sm, &interner, pp.record().unwrap(), &seen)
+    }
+
+    /// WP-5034: `origin`, `dump`, `dump_fates`, `fates`, `carried`, and
+    /// `written_range` scale linearly when many expansions run inside one
+    /// macro argument's pre-expansion (4x input -> ~4x work).
+    #[test]
+    fn origin_and_fates_dump_scale_linearly_in_long_arg() {
+        use super::ORIGIN_ARG_WORK;
+        use super::fates::FATES_WALK_STEPS;
+        use std::fmt::Write as _;
+
+        let measure = |n: usize| -> (usize, usize) {
+            let mut src = String::from("#define H(y) y\n#define F(x) x\nH(\n");
+            for i in 1..=n {
+                let _ = writeln!(src, "int v{i} = F({i});");
+            }
+            src.push_str(")\n");
+            run_full_record(src, |sm, interner, rec, seen| {
+                let locs: Vec<Loc> = seen.iter().map(|&(l, _)| l).collect();
+                let toks: Vec<(Loc, String)> = locs
+                    .iter()
+                    .copied()
+                    .filter(|&l| sm.is_macro_loc(l))
+                    .map(|l| (l, "x".to_string()))
+                    .collect();
+                ORIGIN_ARG_WORK.with(|c| c.set(0));
+                FATES_WALK_STEPS.with(|c| c.set(0));
+                let _ = rec.dump(sm, interner, &toks);
+                let _ = rec.dump_fates(sm, interner, &locs);
+                let check = rec.check_fates(sm, &locs);
+                assert!(check.mismatches.is_empty(), "{check:?}");
+                assert_eq!(check.unrecorded, 0, "{check:?}");
+                assert!(check.carried.mismatches.is_empty(), "{check:?}");
+                assert_eq!(check.carried.forward_dangling, 0);
+                assert_eq!(check.carried.forward_cycles, 0);
+                // Placement (`written_range`) on individual tokens and whole
+                // `int vI = F(I);` statements (5 tokens per line).
+                for &(_, sp) in seen {
+                    assert!(rec.written_range(sm, sp).is_ok());
+                }
+                for line in seen.chunks_exact(5) {
+                    let stmt = kiln_source::Span::new(line[0].1.lo, line[4].1.hi);
+                    assert!(rec.written_range(sm, stmt).is_ok());
+                }
+                (
+                    ORIGIN_ARG_WORK.with(std::cell::Cell::get),
+                    FATES_WALK_STEPS.with(std::cell::Cell::get),
+                )
+            })
+        };
+
+        let (orig_small, walk_small) = measure(500);
+        let (orig_big, walk_big) = measure(2000);
+        assert!(orig_small > 0 && walk_small > 0);
+        assert!(
+            orig_big <= orig_small * 5,
+            "origin arg work must scale linearly: 500 -> {orig_small}, 2000 -> {orig_big}"
+        );
+        assert_eq!(
+            walk_big,
+            walk_small * 4,
+            "fates walk steps must scale linearly: 500 -> {walk_small}, 2000 -> {walk_big}"
+        );
+    }
+
+    /// WP-5034: an unsorted long argument (reordered through a forwarding
+    /// macro on rescan) returns the exact `Origin::Arg::index` matching a
+    /// linear scan, and scales linearly (4x input -> ~4x work).
+    #[test]
+    fn origin_unsorted_long_arg_matches_linear_and_scales_linearly() {
+        use super::{ORIGIN_ARG_WORK, Origin};
+        use std::fmt::Write as _;
+
+        let measure = |n: usize| -> usize {
+            let mut src =
+                String::from("#define H(y) y\n#define F(x) x\n#define REV(a, b) H(b a)\nREV(\n");
+            for i in 1..=n {
+                let _ = writeln!(src, "int a{i} = F({i});");
+            }
+            src.push_str(",\n");
+            for i in 1..=n {
+                let _ = writeln!(src, "int b{i} = F({i});");
+            }
+            src.push_str(")\n");
+            run_full_record(src, |sm, _, rec, seen| {
+                ORIGIN_ARG_WORK.with(|c| c.set(0));
+                let mut found_index = 0usize;
+                let mut missing_index = 0usize;
+                for &(l, _) in seen {
+                    let mut cur = l;
+                    for _ in 0..8 {
+                        let Origin::Arg { exp, arg, from, index, .. } = rec.origin(sm, cur) else {
+                            break;
+                        };
+                        let want = rec
+                            .args(exp)
+                            .nth(arg as usize)
+                            .and_then(|a| a.toks.iter().position(|&t| t == from))
+                            .and_then(|i| u32::try_from(i).ok());
+                        assert_eq!(index, want, "origin index mismatch for {cur:?}");
+                        if index.is_some() {
+                            found_index += 1;
+                        } else {
+                            missing_index += 1;
+                        }
+                        cur = from;
+                    }
+                }
+                assert!(found_index >= 8 * n, "found_index={found_index}");
+                assert!(missing_index >= 2 * n, "missing_index={missing_index}");
+                ORIGIN_ARG_WORK.with(std::cell::Cell::get)
+            })
+        };
+
+        let small = measure(250);
+        let big = measure(1000);
+        assert!(small > 0);
+        assert!(
+            big <= small * 5,
+            "unsorted arg origin work must scale linearly: 250 -> {small}, 1000 -> {big}"
+        );
+    }
+
+    /// WP-5034: `fates()` and `carried()` inside a `#if` directive call
+    /// `origin()` directly; a long argument with many pre-expansions in a
+    /// directive must also scale linearly.
+    #[test]
+    fn directive_long_arg_fates_scale_linearly() {
+        use super::ORIGIN_ARG_WORK;
+        use std::fmt::Write as _;
+
+        let measure = |n: usize| -> usize {
+            let mut src = String::from("#define H(y) y\n#define F(x) x\n#if H(0");
+            for i in 1..=n {
+                let _ = write!(src, " + F({i})");
+            }
+            src.push_str(")\nint ok;\n#endif\n");
+            run_full_record(src, |sm, _, rec, seen| {
+                let locs: Vec<Loc> = seen.iter().map(|&(l, _)| l).collect();
+                ORIGIN_ARG_WORK.with(|c| c.set(0));
+                let check = rec.check_fates(sm, &locs);
+                assert!(check.mismatches.is_empty(), "{check:?}");
+                assert_eq!(check.unrecorded, 0, "{check:?}");
+                assert!(check.carried.mismatches.is_empty(), "{check:?}");
+                ORIGIN_ARG_WORK.with(std::cell::Cell::get)
+            })
+        };
+
+        let small = measure(250);
+        let big = measure(1000);
+        assert!(small > 0);
+        assert!(
+            big <= small * 5,
+            "directive long-arg origin work must scale linearly: 250 -> {small}, 1000 -> {big}"
+        );
+    }
+
+    /// WP-5034: querying `origin()` per token while recording (`Preprocessor::record()`
+    /// between tokens) extends `arg_pos` incrementally as new arguments append
+    /// instead of discarding and rebuilding it, keeping work strictly linear
+    /// (~2x per doubling across n = 1000 / 2000 / 4000).
+    #[test]
+    fn origin_live_recording_scales_linearly() {
+        use super::{ORIGIN_ARG_WORK, Origin};
+        use crate::{PpOptions, PpRecordScope, Preprocessor};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Std, TokKind};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::fmt::Write as _;
+
+        let measure = |n: usize| -> usize {
+            let mut src = String::from("#define H(y) y\n#define F(x) x\n");
+            for i in 1..=n {
+                let _ = writeln!(src, "H(int v{i} = F({i}) + 1 + 2;)");
+            }
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("t.cpp", src).unwrap();
+            let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut opts = PpOptions::new(Std::Cxx26);
+            opts.pp_record = true;
+            opts.pp_record_scope = PpRecordScope::Full;
+            let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+            pp.enter_main_file(file);
+            ORIGIN_ARG_WORK.with(|c| c.set(0));
+            let mut args = 0usize;
+            let mut indexed = 0usize;
+            loop {
+                let t = pp.next();
+                if t.kind == TokKind::Eof {
+                    break;
+                }
+                if let Origin::Arg { index, .. } = pp.record().unwrap().origin(&sm, t.span.lo) {
+                    args += 1;
+                    if index.is_some() {
+                        indexed += 1;
+                    }
+                }
+            }
+            assert_eq!(args, 9 * n);
+            assert_eq!(indexed, 8 * n);
+            ORIGIN_ARG_WORK.with(std::cell::Cell::get)
+        };
+
+        let w1000 = measure(1000);
+        let w2000 = measure(2000);
+        let w4000 = measure(4000);
+        assert!(w1000 > 0);
+        assert_eq!(w2000, w1000 * 2, "live recording work must double: {w1000} -> {w2000}");
+        assert_eq!(w4000, w2000 * 2, "live recording work must double: {w2000} -> {w4000}");
+    }
+
+    /// WP-5034: querying `origin()` while recording extends `arg_pos`
+    /// incrementally across both sorted and unsorted subsequent expansions.
+    #[test]
+    fn origin_arg_index_extends_while_recording() {
+        use super::Origin;
+        use crate::{PpOptions, PpRecordScope, Preprocessor};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Std, TokKind};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::fmt::Write as _;
+
+        let mut src = String::from("#define H(y) y\n#define F(x) x\n#define REV(a, b) H(b a)\n");
+        for batch in 0..2 {
+            src.push_str("H(\n");
+            for i in 1..=12 {
+                let _ = writeln!(src, "int v{batch}_{i} = F({i});");
+            }
+            src.push_str(")\n");
+            src.push_str("REV(int p1 = F(1); int p2 = F(2);, int q1 = F(3); int q2 = F(4);)\n");
+        }
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src).unwrap();
+        let interner = Interner::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+        pp.enter_main_file(file);
+        let mut checked = 0usize;
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            let rec = pp.record().unwrap();
+            let mut cur = t.span.lo;
+            for _ in 0..8 {
+                let Origin::Arg { exp, arg, from, index, .. } = rec.origin(&sm, cur) else {
+                    break;
+                };
+                let want = rec
+                    .args(exp)
+                    .nth(arg as usize)
+                    .and_then(|a| a.toks.iter().position(|&x| x == from))
+                    .and_then(|i| u32::try_from(i).ok());
+                assert_eq!(index, want);
+                checked += 1;
+                cur = from;
+            }
+        }
+        assert!(checked > 2 * 12 * 5);
     }
 }

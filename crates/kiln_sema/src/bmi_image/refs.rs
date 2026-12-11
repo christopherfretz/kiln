@@ -90,6 +90,9 @@ const DELEG_BYTES: usize = 1 + 4 + 4 + 4;
 /// The kind byte of a miss among an instantiation's caller events
 /// (WP-4987); an edge's is its delegation's kind.
 const INST_EVENT_MISS: u8 = 0xFF;
+/// The kind byte of a link to a nested or reused instantiation among an
+/// instantiation's caller events (WP-4999).
+const INST_EVENT_INST: u8 = 0xFE;
 const TOKEN_LESS_BYTES: usize = 1 + 10 * 4 + 3;
 const FRIEND_HEAD_REF_BYTES: usize = 4 * 4;
 const SEARCH_BYTES: usize = 5 * 4;
@@ -401,14 +404,23 @@ pub(super) struct RefsRec {
     inst_caller_events: Vec<InstCallerRec>,
 }
 
-/// One carried instantiation's caller events (spec/ast.md §18.9.3,
-/// WP-4987): its record word, its [`InstReach`] and its events in the
-/// order given, a miss as `None`, an edge as its delegation.
+/// One event inside a carried instantiation's caller-event set
+/// (spec/ast.md §18.9.3, WP-4987, WP-4999).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum InstCallerEvent {
+    Miss,
+    Edge(DelegRec),
+    Inst { entity: u32, reach: u8 },
+}
+
+/// One carried instantiation's caller-event set (spec/ast.md §18.9.3,
+/// WP-4987, WP-4999): its record word, its [`InstReach`] and its events in
+/// insertion order.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct InstCallerRec {
     entity: u32,
     reach: u8,
-    events: Vec<Option<DelegRec>>,
+    events: Vec<InstCallerEvent>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -1221,9 +1233,9 @@ impl Writer<'_, '_, '_> {
     /// recorded them without a gap; a key whose template, arguments or
     /// rows the image cannot carry is left out whole and counted.
     /// The caller events of the instantiations the image carries as
-    /// records (§18.9.3, WP-4987). An instantiation with an event the image
-    /// cannot carry is left out whole: the importer's reuse of it then
-    /// records no events, as its own first run would not have.
+    /// records (§18.9.3, WP-4987, WP-4999). An instantiation with an event
+    /// the image cannot carry, or with a link to an instantiation that is
+    /// left out, is left out whole (cascading to a fixed point).
     fn ref_inst_caller_events(&mut self, out: &mut RefsRec) {
         if !out.keys_on {
             return;
@@ -1232,19 +1244,33 @@ impl Writer<'_, '_, '_> {
         for ((entity, reach), events) in all {
             let rec = (|| {
                 let entity = self.ref_word_non_proto(entity).filter(|&w| w != LEX_TU)?;
+                let reach = reach as u8;
                 let mut recs = Vec::with_capacity(events.len());
                 for e in events {
-                    recs.push(match e {
-                        CallerEvent::Miss => None,
-                        CallerEvent::Edge(d) => Some(self.deleg_rec(d, false)?),
-                    });
+                    let ev = match e {
+                        CallerEvent::Miss => InstCallerEvent::Miss,
+                        CallerEvent::Edge(d) => InstCallerEvent::Edge(self.deleg_rec(d, false)?),
+                        CallerEvent::Inst(target, target_reach) => {
+                            let target =
+                                self.ref_word_non_proto(target).filter(|&w| w != LEX_TU)?;
+                            let target_reach = target_reach as u8;
+                            if (target, target_reach) == (entity, reach) {
+                                return None;
+                            }
+                            InstCallerEvent::Inst { entity: target, reach: target_reach }
+                        }
+                    };
+                    if !recs.contains(&ev) {
+                        recs.push(ev);
+                    }
                 }
-                Some(InstCallerRec { entity, reach: reach as u8, events: recs })
+                (!recs.is_empty()).then_some(InstCallerRec { entity, reach, events: recs })
             })();
             out.inst_caller_events.extend(rec);
         }
         out.inst_caller_events.sort_unstable_by_key(|r| (r.entity, r.reach));
         out.inst_caller_events.dedup_by_key(|r| (r.entity, r.reach));
+        drop_dangling_inst_caller_recs(&mut out.inst_caller_events);
     }
 
     /// The image form of delegation `d` (WP-4245 D1a).
@@ -1638,11 +1664,15 @@ impl Writer<'_, '_, '_> {
                 continue;
             }
             out.nodes.push(match n {
-                PatternNode::Expr(e) => NodeRec::Expr {
-                    entry,
-                    expr: self
-                        .expr_word(e)
-                        .map_err(|_| "a dependent written name outside the image's bodies")?,
+                PatternNode::Expr(e) => match self.expr_word(e) {
+                    Ok(expr) => NodeRec::Expr { entry, expr },
+                    Err(_) => {
+                        if let Some(&decl) = self.bs.nttp_sect_defaults.get(&e) {
+                            NodeRec::Decl { entry, decl }
+                        } else {
+                            return Err("a dependent written name outside the image's bodies");
+                        }
+                    }
                 },
                 PatternNode::Type(q, l) => {
                     let loc = self.ref_loc(l)?;
@@ -2002,8 +2032,13 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         b.len(rec.events.len());
         for e in &rec.events {
             match e {
-                None => b.u8(INST_EVENT_MISS),
-                Some(d) => {
+                InstCallerEvent::Miss => b.u8(INST_EVENT_MISS),
+                InstCallerEvent::Inst { entity, reach } => {
+                    b.u8(INST_EVENT_INST);
+                    b.u32(*entity);
+                    b.u8(*reach);
+                }
+                InstCallerEvent::Edge(d) => {
                     b.u8(d.kind);
                     b.u32(d.template);
                     b.args(&d.args);
@@ -2433,9 +2468,11 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         for _ in 0..r.count(1)? {
             let kind = r.u8()?;
             events.push(if kind == INST_EVENT_MISS {
-                None
+                InstCallerEvent::Miss
+            } else if kind == INST_EVENT_INST {
+                InstCallerEvent::Inst { entity: r.u32()?, reach: r.u8()? }
             } else {
-                Some(DelegRec {
+                InstCallerEvent::Edge(DelegRec {
                     kind,
                     accounted_attempt: false,
                     template: r.u32()?,
@@ -3231,15 +3268,28 @@ fn keys_ok(
                 && word_ok(rec.entity)
                 && InstReach::from_u8(rec.reach).is_some()
                 && !rec.events.is_empty()
-                && rec.events.iter().flatten().all(|d| {
-                    let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
-                    !d.accounted_attempt
-                        && word_ok(d.template)
-                        && list_ok(
-                            &d.args,
-                            matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType),
-                        )
-                        && key_extra_ok(img, dk, d.template, d.extra, word_ok)
+                && rec.events.iter().enumerate().all(|(i, e)| !rec.events[..i].contains(e))
+                && rec.events.iter().all(|e| match e {
+                    InstCallerEvent::Miss => true,
+                    InstCallerEvent::Inst { entity, reach } => {
+                        *entity != LEX_TU
+                            && word_ok(*entity)
+                            && InstReach::from_u8(*reach).is_some()
+                            && (*entity, *reach) != (rec.entity, rec.reach)
+                            && t.inst_caller_events
+                                .binary_search_by_key(&(*entity, *reach), |r| (r.entity, r.reach))
+                                .is_ok()
+                    }
+                    InstCallerEvent::Edge(d) => {
+                        let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
+                        !d.accounted_attempt
+                            && word_ok(d.template)
+                            && list_ok(
+                                &d.args,
+                                matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType),
+                            )
+                            && key_extra_ok(img, dk, d.template, d.extra, word_ok)
+                    }
                 })
         })
         && (t.keys_on
@@ -3300,6 +3350,47 @@ pub(super) struct RefsCtx<'x> {
     pub(super) built: &'x super::body::Built,
     pub(super) main: &'x Locs,
     pub(super) files: &'x [FileId],
+}
+
+/// Drops any carried instantiation record whose event set links to a
+/// `(entity, reach)` not present in `recs` (which must be sorted by
+/// `(entity, reach)`), repeating to a fixed point (§18.9.3, WP-4999).
+fn drop_dangling_inst_caller_recs(recs: &mut Vec<InstCallerRec>) {
+    loop {
+        let before = recs.len();
+        let present: FxHashSet<(u32, u8)> = recs.iter().map(|r| (r.entity, r.reach)).collect();
+        recs.retain(|r| {
+            r.events.iter().all(|e| match *e {
+                InstCallerEvent::Inst { entity, reach } => present.contains(&(entity, reach)),
+                InstCallerEvent::Miss | InstCallerEvent::Edge(_) => true,
+            })
+        });
+        if recs.len() == before {
+            break;
+        }
+    }
+}
+
+/// Drops any mapped instantiation record whose event set links to an
+/// instantiation with no list in `mapped` or `already_present`, repeating to
+/// a fixed point (§18.9.3, WP-4999).
+fn drop_dangling_imported_inst_events(
+    mapped: &mut Vec<((DeclId, InstReach), Vec<CallerEvent>)>,
+    already_present: impl Fn(DeclId, InstReach) -> bool,
+) {
+    loop {
+        let before = mapped.len();
+        let present: FxHashSet<(DeclId, InstReach)> = mapped.iter().map(|&(k, _)| k).collect();
+        mapped.retain(|(_, events)| {
+            events.iter().all(|e| match *e {
+                CallerEvent::Inst(te, tr) => present.contains(&(te, tr)) || already_present(te, tr),
+                CallerEvent::Miss | CallerEvent::Edge(_) => true,
+            })
+        });
+        if mapped.len() == before {
+            break;
+        }
+    }
 }
 
 impl Sema<'_, '_> {
@@ -3520,7 +3611,17 @@ impl Sema<'_, '_> {
             NodeRec::Type { entry, ty, loc: l } => {
                 (entry, PatternNode::Type(self.image_ty(img, tys, cx.ids, ty), loc(l)), None)
             }
-            NodeRec::Decl { entry, decl } => (entry, PatternNode::Decl(dec(decl)?), None),
+            NodeRec::Decl { entry, decl } => {
+                let d = dec(decl)?;
+                if self.kind_of(d) == kiln_ast::decl::DeclKind::NonTypeTemplateParm
+                    && let Some(kiln_ast::types::ArgView::Expr { expr, .. }) =
+                        self.ast.templates.defaults.get(d).map(TemplateArg::view)
+                {
+                    (entry, PatternNode::Expr(self.addr_operand(expr)), None)
+                } else {
+                    (entry, PatternNode::Decl(d), None)
+                }
+            }
             NodeRec::Oper { entry, expr, slot } => {
                 (entry, PatternNode::Oper(cx.built.expr(expr), slot), None)
             }
@@ -3832,9 +3933,10 @@ impl Sema<'_, '_> {
     }
 
     /// Gives this table the caller events of the unit's carried
-    /// instantiations (§18.9.3, WP-4987), so a reuse of one gives its
+    /// instantiations (§18.9.3, WP-4987, WP-4999), so a reuse of one gives its
     /// caller what the unit's own reuse would. An instantiation with an
-    /// event this importer cannot map is left out whole.
+    /// event this importer cannot map, or linking to an instantiation that has
+    /// no list in the importer, is left out whole (cascading to a fixed point).
     fn image_inst_caller_events(
         &mut self,
         img: &Image,
@@ -3843,38 +3945,58 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         dec: &dyn Fn(u32) -> Option<DeclId>,
     ) {
+        let mut mapped: Vec<((DeclId, InstReach), Vec<CallerEvent>)> =
+            Vec::with_capacity(t.inst_caller_events.len());
         for rec in &t.inst_caller_events {
-            let events = (|| {
+            let entry = (|| {
                 let entity = self.ast.first(dec(rec.entity)?);
                 let reach = InstReach::from_u8(rec.reach)?;
                 let mut events = Vec::with_capacity(rec.events.len());
                 for e in &rec.events {
-                    let Some(d) = e else {
-                        events.push(CallerEvent::Miss);
-                        continue;
-                    };
-                    let kind = SubstKind::from_u8(d.kind)?;
-                    let args = self.image_key_args(
-                        img,
-                        tys,
-                        cx.ids,
-                        &d.args,
-                        matches!(kind, SubstKind::Satisfaction | SubstKind::NttpType),
-                    )?;
-                    let extra = match kind {
-                        SubstKind::DefaultArg | SubstKind::NttpType => dec(d.extra)?.raw(),
-                        SubstKind::Deduction => d.extra,
-                        _ => 0,
-                    };
-                    let template = self.ast.first(dec(d.template)?);
-                    events.push(CallerEvent::Edge(SubstDelegation { kind, template, args, extra }));
+                    match e {
+                        InstCallerEvent::Miss => events.push(CallerEvent::Miss),
+                        InstCallerEvent::Inst { entity: te, reach: tr } => {
+                            let te = self.ast.first(dec(*te)?);
+                            let tr = InstReach::from_u8(*tr)?;
+                            if (te, tr) == (entity, reach) {
+                                return None;
+                            }
+                            events.push(CallerEvent::Inst(te, tr));
+                        }
+                        InstCallerEvent::Edge(d) => {
+                            let kind = SubstKind::from_u8(d.kind)?;
+                            let args = self.image_key_args(
+                                img,
+                                tys,
+                                cx.ids,
+                                &d.args,
+                                matches!(kind, SubstKind::Satisfaction | SubstKind::NttpType),
+                            )?;
+                            let extra = match kind {
+                                SubstKind::DefaultArg | SubstKind::NttpType => dec(d.extra)?.raw(),
+                                SubstKind::Deduction => d.extra,
+                                _ => 0,
+                            };
+                            let template = self.ast.first(dec(d.template)?);
+                            events.push(CallerEvent::Edge(SubstDelegation {
+                                kind,
+                                template,
+                                args,
+                                extra,
+                            }));
+                        }
+                    }
                 }
-                Some((entity, reach, events))
+                (!events.is_empty()).then_some(((entity, reach), events))
             })();
-            if let Some((entity, reach, events)) = events {
-                for e in events {
-                    self.ast.written_refs.note_inst_caller_event(entity, reach, e);
-                }
+            mapped.extend(entry);
+        }
+        drop_dangling_imported_inst_events(&mut mapped, |e, r| {
+            !self.ast.written_refs.inst_caller_events(e, r).is_empty()
+        });
+        for ((entity, reach), events) in mapped {
+            for e in events {
+                let _ = self.ast.written_refs.note_inst_caller_event(entity, reach, e);
             }
         }
     }
@@ -5909,21 +6031,31 @@ mod tests {
         check_bad("non-empty exc_spec_miss with keys_on=false", bad);
     }
 
-    /// WP-4987: the caller events of carried instantiations round-trip,
-    /// and a malformed list fails the image.
+    /// WP-4987 / WP-4999: the caller-event sets of carried instantiations
+    /// (including `Inst` links) round-trip, malformed lists fail the image,
+    /// writer and importer cascades drop dangling links to a fixed point, and
+    /// double-importing an entity is idempotent.
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "round-trip, corruption matrix, cascades, and idempotence"
+    )]
     fn inst_caller_events_round_trip_and_validation() {
         let mut img = with_attempt_keys();
         let edge = |t: &RefsRec, i: usize| {
-            Some(DelegRec { accounted_attempt: false, ..t.keys[1].delegations[i].clone() })
+            InstCallerEvent::Edge(DelegRec {
+                accounted_attempt: false,
+                ..t.keys[1].delegations[i].clone()
+            })
         };
         let t = table(&mut img);
         let (deduce, partial) = (edge(t, 0), edge(t, 1));
+        let link = InstCallerEvent::Inst { entity: 7, reach: InstReach::Body as u8 };
         t.inst_caller_events = vec![
             InstCallerRec {
                 entity: 7,
                 reach: InstReach::Definition as u8,
-                events: vec![deduce.clone(), None, None],
+                events: vec![deduce.clone(), InstCallerEvent::Miss, link],
             },
             InstCallerRec { entity: 7, reach: InstReach::Body as u8, events: vec![partial] },
         ];
@@ -5953,13 +6085,50 @@ mod tests {
         table(&mut bad).inst_caller_events[0].events.clear();
         check_bad("no events", bad);
         let mut bad = img.clone();
-        table(&mut bad).inst_caller_events[0].events[0].as_mut().unwrap().template = 9999;
+        table(&mut bad).inst_caller_events[0].events.push(InstCallerEvent::Miss);
+        check_bad("repeated miss", bad);
+        let mut bad = img.clone();
+        table(&mut bad).inst_caller_events[0].events.push(deduce.clone());
+        check_bad("repeated edge", bad);
+        let mut bad = img.clone();
+        table(&mut bad).inst_caller_events[0]
+            .events
+            .push(InstCallerEvent::Inst { entity: 7, reach: InstReach::Definition as u8 });
+        check_bad("self link", bad);
+        let mut bad = img.clone();
+        table(&mut bad).inst_caller_events[0]
+            .events
+            .push(InstCallerEvent::Inst { entity: 7, reach: InstReach::Initializer as u8 });
+        check_bad("dangling link", bad);
+        let mut bad = img.clone();
+        table(&mut bad).inst_caller_events[0]
+            .events
+            .push(InstCallerEvent::Inst { entity: 9999, reach: InstReach::Body as u8 });
+        check_bad("link entity out of range", bad);
+        let mut bad = img.clone();
+        table(&mut bad).inst_caller_events[0]
+            .events
+            .push(InstCallerEvent::Inst { entity: LEX_TU, reach: InstReach::Body as u8 });
+        check_bad("link entity LEX_TU", bad);
+        let mut bad = img.clone();
+        table(&mut bad).inst_caller_events[0]
+            .events
+            .push(InstCallerEvent::Inst { entity: 7, reach: 3 });
+        check_bad("link unknown reach", bad);
+        let mut bad = img.clone();
+        if let InstCallerEvent::Edge(d) = &mut table(&mut bad).inst_caller_events[0].events[0] {
+            d.template = 9999;
+        }
         check_bad("edge template out of range", bad);
         let mut bad = img.clone();
-        table(&mut bad).inst_caller_events[0].events[0].as_mut().unwrap().extra = 0;
+        if let InstCallerEvent::Edge(d) = &mut table(&mut bad).inst_caller_events[0].events[0] {
+            d.extra = 0;
+        }
         check_bad("edge deduction payload", bad);
         let mut bad = img.clone();
-        table(&mut bad).inst_caller_events[0].events[0].as_mut().unwrap().kind = 99;
+        if let InstCallerEvent::Edge(d) = &mut table(&mut bad).inst_caller_events[0].events[0] {
+            d.kind = 99;
+        }
         check_bad("edge kind", bad);
         let mut bad = img.clone();
         let t = table(&mut bad);
@@ -5976,5 +6145,187 @@ mod tests {
         let off = decode(&encode(&off));
         assert!(off.is_ok(), "keys off without events: {off:?}");
         check_bad("events while keys are off", bad);
+
+        // Writer cascade: 1 -> 2 -> 3 (3 missing) cascades to drop 2 and 1, keeping 4.
+        let def = InstReach::Definition as u8;
+        let mut recs = vec![
+            InstCallerRec {
+                entity: 1,
+                reach: def,
+                events: vec![InstCallerEvent::Inst { entity: 2, reach: def }],
+            },
+            InstCallerRec {
+                entity: 2,
+                reach: def,
+                events: vec![InstCallerEvent::Inst { entity: 3, reach: def }],
+            },
+            InstCallerRec { entity: 4, reach: def, events: vec![InstCallerEvent::Miss] },
+        ];
+        drop_dangling_inst_caller_recs(&mut recs);
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].entity, 4);
+
+        // Importer cascade + double-import idempotence (D5).
+        let mut wr = kiln_ast::written_refs::WrittenRefs::default();
+        wr.set_on(true);
+        wr.set_keys_on(true);
+        let r = InstReach::Definition;
+        // Pre-existing entity 5 in the importer satisfies links to 5; missing 6 cascades.
+        assert!(wr.note_inst_caller_event(DeclId::new(5), r, CallerEvent::Miss));
+        let mut mapped = vec![
+            ((DeclId::new(1), r), vec![CallerEvent::Inst(DeclId::new(2), r)]),
+            ((DeclId::new(2), r), vec![CallerEvent::Inst(DeclId::new(6), r)]),
+            ((DeclId::new(3), r), vec![CallerEvent::Inst(DeclId::new(5), r), CallerEvent::Miss]),
+        ];
+        drop_dangling_imported_inst_events(&mut mapped, |e, reach| {
+            !wr.inst_caller_events(e, reach).is_empty()
+        });
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(mapped[0].0, (DeclId::new(3), r));
+        for _ in 0..2 {
+            for &((entity, reach), ref events) in &mapped {
+                for &ev in events {
+                    let _ = wr.note_inst_caller_event(entity, reach, ev);
+                }
+            }
+        }
+        assert_eq!(
+            wr.inst_caller_events(DeclId::new(3), r),
+            &[CallerEvent::Inst(DeclId::new(5), r), CallerEvent::Miss]
+        );
+    }
+
+    /// WP-4999 (`spec/ast.md` §18.9.3): exercises the BMI declaration-image
+    /// writer (`ref_inst_caller_events`) and importer (`image_inst_caller_events`)
+    /// end-to-end on a `WrittenRefs` table holding `CallerEvent::Inst` links,
+    /// verifying that surviving links round-trip through encode/decode/import
+    /// and that an uncarried target cascades leave-out through callers.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "producer/writer/encode/decode/importer round-trip and leave-out cascade"
+    )]
+    fn inst_caller_event_links_writer_and_reader_round_trip() {
+        use kiln_abi::Target;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{CallerEvent, InstReach, SubstDelegation, SubstKind};
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm
+            .add_virtual("inst_links.cppm", "struct A; struct B; struct C; struct D;\n".into())
+            .unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        producer.act_on_module_directive(
+            sm.loc(main, 0),
+            true,
+            crate::modules::Directive::Module {
+                name: "inst_links",
+                partition: None,
+                kw_loc: sm.loc(main, 0),
+            },
+        );
+        let mk_struct = |s: &mut Sema<'_, '_>, name: &str, off: u32| {
+            let sym = s.ast.symbols().intern(name);
+            let loc = sm.loc(main, off);
+            s.act_on_tag(
+                kiln_ast::types::TagKeyword::Struct,
+                Some((sym, loc)),
+                None,
+                crate::decl::TagUse::Declaration,
+                0,
+                None,
+                loc,
+            )
+        };
+        let a = mk_struct(&mut producer, "A", 7);
+        let b = mk_struct(&mut producer, "B", 17);
+        let c = mk_struct(&mut producer, "C", 27);
+        let d = mk_struct(&mut producer, "D", 37);
+        let uncarried = mk_struct(&mut producer, "U", 39);
+
+        let int = TemplateArg::ty(QualType::INT);
+        let args = producer.ast.types.arg_list(&[int]);
+        let edge = SubstDelegation { kind: SubstKind::Alias, template: d, args, extra: 0 };
+        let def = InstReach::Definition;
+        let t = &mut producer.ast.written_refs;
+        // Surviving chain: A -> B (which carries Miss + Edge).
+        assert!(t.note_inst_caller_event(a, def, CallerEvent::Inst(b, def)));
+        assert!(t.note_inst_caller_event(b, def, CallerEvent::Miss));
+        assert!(t.note_inst_caller_event(b, def, CallerEvent::Edge(edge)));
+        // Cascading leave-out: C -> D -> uncarried (uncarried is omitted from
+        // the image, so D is left out and cascades to leave C out too).
+        assert!(t.note_inst_caller_event(c, def, CallerEvent::Inst(d, def)));
+        assert!(t.note_inst_caller_event(d, def, CallerEvent::Inst(uncarried, def)));
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        let mut st = super::super::Pass::default();
+        for decl in [a, b, c, d] {
+            writer.one(decl, &mut st).unwrap();
+        }
+        writer.refs_section().unwrap();
+        let rec_a = writer.recs[&a];
+        let rec_b = writer.recs[&b];
+        let rec_c = writer.recs[&c];
+        let rec_d = writer.recs[&d];
+        let written = &table(&mut writer.img).inst_caller_events;
+        assert_eq!(written.len(), 2, "expected only A and B after C->D->U cascade: {written:?}");
+        assert!(
+            written.iter().any(|r| {
+                r.entity == rec_a
+                    && r.reach == def as u8
+                    && r.events == [InstCallerEvent::Inst { entity: rec_b, reach: def as u8 }]
+            }),
+            "writer dropped A -> B Inst link: {written:?}"
+        );
+        assert!(
+            written
+                .iter()
+                .any(|r| r.entity == rec_b && r.reach == def as u8 && r.events.len() == 2),
+            "writer dropped B events: {written:?}"
+        );
+        assert!(
+            written.iter().all(|r| r.entity != rec_c && r.entity != rec_d),
+            "C and D must cascade out: {written:?}"
+        );
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok(), "encoded image with Inst links must validate");
+
+        let mut consumer = sema();
+        consumer.load_module_image("inst_links.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        let find_struct = |s: &Sema<'_, '_>, name: &str| {
+            let sym = s.ast.symbols().intern(name);
+            s.ast
+                .decls
+                .members(s.ast.tu)
+                .find(|&id| s.ast.decls.get(id).name().as_ident() == Some(sym))
+                .expect(name)
+        };
+        let ca = find_struct(&consumer, "A");
+        let cb = find_struct(&consumer, "B");
+        let cc = find_struct(&consumer, "C");
+        let cd = find_struct(&consumer, "D");
+        let cargs = consumer.ast.types.arg_list(&[int]);
+        let cedge = SubstDelegation { kind: SubstKind::Alias, template: cd, args: cargs, extra: 0 };
+        let ct = &consumer.ast.written_refs;
+        assert_eq!(ct.inst_caller_events(ca, def), &[CallerEvent::Inst(cb, def)]);
+        assert_eq!(ct.inst_caller_events(cb, def), &[CallerEvent::Miss, CallerEvent::Edge(cedge)]);
+        assert!(ct.inst_caller_events(cc, def).is_empty());
+        assert!(ct.inst_caller_events(cd, def).is_empty());
     }
 }

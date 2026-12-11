@@ -618,7 +618,7 @@
 307:14-307:18  nns  'TrBC' -> TrBC@37:27 in=DDC@307:8
 307:26-307:30  base  'type' -> TrBC<long>::type@37:40 q=307:14 in=DDC@307:8
 308:20-308:23  type  'DDC' -> DDC@307:8 in=DDC::k2c@308:9 how=injected
-308:27-308:31  type  'Meta' -> Meta@27:8 in=DDC::k2c@308:9 how=injected
+308:27-308:31  type  'Meta' -> Meta@27:8 found=Meta@27:8 in=DDC::k2c@308:9 how=injected
 308:15-308:19  template  'Conv' -> Conv@41:35 in=DDC::k2c@308:9
 318:22-318:25  nns  'TrB' -> TrB@34:27 in=S9::operator Other@318:13
 318:33-318:37  type  'type' -> TrB<long>::type@34:39 q=318:22 in=S9::operator Other@318:13

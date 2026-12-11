@@ -545,13 +545,11 @@ const unsigned char e[] = {
     }
 }
 
-/// WP-5024: a carried `Full` record is the original plus `RESTORED` (the
-/// prefix's fate logs are not carried): one bit of the encoding differs.
+/// WP-5043: a carried `Full` record is the original, fate logs included:
+/// complete, and its encoding the original's byte for byte.
 fn assert_carried_full(orig: &PpRecord, carried: &PpRecord) {
-    assert_eq!(carried.gaps(), RecordFlags::RESTORED);
-    let (o, c) = (to_bytes(orig), to_bytes(carried));
-    let diff: Vec<u8> = o.iter().zip(&c).filter(|(x, y)| x != y).map(|(x, y)| x ^ y).collect();
-    assert!(o.len() == c.len() && diff == [1], "carried record bytes differ");
+    assert_eq!(carried.gaps(), RecordFlags::default());
+    assert!(to_bytes(orig) == to_bytes(carried), "carried record bytes differ");
 }
 
 /// Stringize space-before flags survive a `kiln_pp` snapshot round-trip (inline,

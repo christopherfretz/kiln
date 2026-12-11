@@ -278,6 +278,7 @@ keys  key=sat:SatVarRead@43:28<int> place=written:concept@57:15
 keys  key=sat:SatVarRead@43:28<int> root[0]=var_read
 keys  key=sat:SatVarRead@43:28<int> unaccounted-misses=1
 keys  key=sat:SatVarRead@43:28<long> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:SatVarRead@43:28<long> delegation=partial:Prov@19:8<long, void>
 keys  key=sat:SatVarRead@43:28<long> place=written:concept@57:35
 keys  key=sat:SatVarRead@43:28<long> root[0]=var_read
 keys  key=sat:SatVarRead@43:28<long> unaccounted-misses=1
