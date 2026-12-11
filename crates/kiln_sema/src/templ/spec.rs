@@ -178,6 +178,30 @@ impl Sema<'_, '_> {
         self.templ.explicit_inst_named = Some(d);
     }
 
+    /// Adopts prototype `ParmVar`s of an explicit-instantiation declarator `d`
+    /// onto `owner` (the directive's written declaration, or the lexically
+    /// enclosing context when the directive matched nothing) so none stays
+    /// unowned or attached to a non-enclosing qualifier scope (spec/ast.md
+    /// §18.3, WP-5011).
+    pub fn adopt_explicit_inst_params(&mut self, d: &Declarator, owner: DeclId) {
+        for c in &d.chunks {
+            if let crate::declspec::Chunk::Function { params, .. } = c {
+                for p in params {
+                    if let Some(pd) = p.decl
+                        && self.unowned_params.remove(&pd)
+                    {
+                        self.ast.decls.set_param_owner(pd, owner);
+                    }
+                }
+            }
+        }
+        for &pd in &d.scope_params {
+            if self.unowned_params.remove(&pd) {
+                self.ast.decls.set_param_owner(pd, owner);
+            }
+        }
+    }
+
     /// [temp.explicit]/3: an explicit instantiation of a function or
     /// variable has no definition. The parser met declarator `d` of one
     /// (`function`: a function declarator) followed by `at`, which is not
@@ -343,6 +367,14 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
+        // [expr.prim.id.qual]/3: a declarative nested-name-specifier cannot
+        // begin with a decltype-specifier; explicit instantiations and
+        // elaborated-type-specifier references/friends are not declarative.
+        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+            && qual_nns.is_some_and(|n| self.nns_starts_with_decltype(n))
+        {
+            self.error(DiagId::sema_decltype_in_declarator, name_loc);
+        }
         if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
             && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
             && self.diagnose_ambiguous_namespace_redecl(
@@ -1215,6 +1247,11 @@ impl Sema<'_, '_> {
                 return Ok(d);
             }
         }
+        // Drop any `deprecated`/`unavailable` inherited from the primary
+        // template while `spec` was `SpecKind::Undeclared` (clang
+        // `CheckTemplateIdType`): an explicit specialization carries only its
+        // own class-head attributes.
+        self.drop_inherited_avail_attrs(spec);
         self.ast.templates.update_spec(i, |s| {
             s.kind = SpecKind::ExplicitSpecialization;
             s.from = spec;

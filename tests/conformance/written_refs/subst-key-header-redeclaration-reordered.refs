@@ -25,10 +25,13 @@ equal.h:26:42-26:43  type  'T' -> T@equal.h:26:16 in=FromForward@equal.h:26:25
 equal.h:26:45-26:50  type  'Fixed' -> Fixed@equal.h:8:8 in=FromForward@equal.h:26:25
 equal.h:26:39-26:41  template  'Fw' -> Fw@equal.h:22:63 in=FromForward@equal.h:26:25
 keys  key=default:Fw@equal.h:22:63<type-parameter-0-0, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:Fw@equal.h:22:63<type-parameter-0-0, Fixed>#2 place=written:template@equal.h:26:39
 keys  key=default:Fw@equal.h:22:63<type-parameter-0-0, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:ValueKey@equal.h:9:62<(unsigned long)(f(int)(0) + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@equal.h:9:62<(unsigned long)(f(int)(0) + sizeof(type-parameter-0-0)), Fixed>#2 place=written:template@equal.h:10:39
 keys  key=default:ValueKey@equal.h:9:62<(unsigned long)(f(int)(0) + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:ValueKey@equal.h:9:62<(unsigned long)(fx(X)(X{}) + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@equal.h:9:62<(unsigned long)(fx(X)(X{}) + sizeof(type-parameter-0-0)), Fixed>#2 place=written:template@equal.h:17:38
 keys  key=default:ValueKey@equal.h:9:62<(unsigned long)(fx(X)(X{}) + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
 token-less  equal.h:10:50  builtin-conversion -> (builtin) in=FromHeaders@equal.h:10:25 how=builtin
 token-less  equal.h:17:50  builtin-conversion -> (builtin) in=FromFriend@equal.h:17:25 how=builtin

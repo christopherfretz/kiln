@@ -227,6 +227,10 @@ pub use snap::{FieldClass, SNAPSHOT_FIELDS};
 pub use template_id_typo::TemplateIdTypo;
 pub use vector_ops::LaxVectorConversions;
 pub use written_keys::{AttemptBuf, ShadowFailedRepeat};
+#[cfg(feature = "inst-work-counter")]
+#[doc(hidden)]
+pub use written_keys::{inst_event_work, reset_inst_event_work};
+pub use written_refs::MeasuredName;
 
 /// A delayed-typo diagnostic held for the end of its full-expression
 /// ([`Sema::begin_delayed_typos`]): its sequence number and the recovery
@@ -1140,17 +1144,21 @@ pub struct Sema<'a, 'sm> {
     /// Special-member state (spec/sema-class.md §8.3).
     pub(crate) special: class::SpecialState,
     /// Access checks delayed until their declaration exists
-    /// (spec/sema-class.md §2.4).
-    pub(crate) delayed_access: Vec<class::AccessCheck>,
+    /// (spec/sema-class.md §2.4), tagged with a recording sequence number.
+    pub(crate) delayed_access: Vec<(u64, class::AccessCheck)>,
     /// `delayed_access.len()`, the context and whether the checks are
     /// dropped ([temp.spec.general]/6) at each open delay point,
     /// innermost last.
     pub(crate) delayed_access_depth: Vec<(usize, DeclId, bool)>,
     /// Deprecation warnings held by the open delay points (with the
-    /// 1-based depth of the point holding them), emitted when the
-    /// declaration they belong to is formed and is not deprecated
-    /// (spec/sema.md "Deprecation warnings").
-    pub(crate) delayed_deprecations: Vec<(usize, Diag, bool)>,
+    /// 1-based depth of the point holding them and a recording sequence
+    /// number), emitted when the declaration they belong to is formed
+    /// and is not deprecated (spec/sema.md "Deprecation warnings").
+    pub(crate) delayed_deprecations: Vec<(usize, Diag, bool, u64)>,
+    /// Monotonic sequence counter shared by `delayed_access` and
+    /// `delayed_deprecations` so interleaved delayed diagnostics flush in
+    /// recording order (clang's single `ParsingDeclRAIIObject` pool).
+    pub(crate) delayed_diag_seq: u64,
     /// The open deprecation delay points: the context each was opened in.
     pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is
@@ -1901,6 +1909,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_access: Vec::new(),
             delayed_access_depth: Vec::new(),
             delayed_deprecations: Vec::new(),
+            delayed_diag_seq: 0,
             depr_points: Vec::new(),
             depr_init: None,
             member_depr_init: None,

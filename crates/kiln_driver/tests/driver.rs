@@ -816,6 +816,78 @@ fn syntax_only() {
     assert_eq!((o.code, o.stderr.as_str()), (0, ""));
 }
 
+#[test]
+fn wp4875_ast_dump_dependent_template_qualifier_compat() {
+    let src = "\
+template <class X> struct Outer {
+  template <class Q> struct In { using type = Q; };
+  struct Mid { template <class Q> struct Deep { using type = Q; }; };
+};
+template <class X> struct Top {
+  template <class Y> struct Level {
+    template <class Z> struct Leaf { using type = Z; };
+  };
+};
+template <class T> int f() {
+  typename Outer<T>::template In<int>::type x = 1;
+  typename Outer<T>::Mid::template Deep<int>::type y = 2;
+  typename Top<T>::template Level<short>::template Leaf<int>::type z = 3;
+  return x + y + z;
+}
+int r = f<char>();
+";
+    let o22 = kiln(
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fclang-compat=22",
+            "-fdump-ast",
+            "-fdump-ast-filter=f",
+            "-",
+        ],
+        src,
+    );
+    assert_eq!((o22.code, o22.stderr.as_str()), (0, ""));
+    for expected in [
+        "VarDecl used x 'typename Outer<char>::template In<int>::type':'int' cinit",
+        "VarDecl used y 'typename Outer<char>::Mid::template Deep<int>::type':'int' cinit",
+        "VarDecl used z 'typename Top<char>::template Level<short>::template Leaf<int>::type':'int' cinit",
+    ] {
+        assert!(o22.stdout.contains(expected), "compat=22 missing `{expected}`:\n{}", o22.stdout);
+    }
+    assert!(!o22.stdout.contains("template template"), "compat=22:\n{}", o22.stdout);
+    assert!(
+        !o22.stdout.contains("Outer<char>::template Outer<char>"),
+        "compat=22:\n{}",
+        o22.stdout
+    );
+
+    let o19 = kiln(
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fclang-compat=19",
+            "-fdump-ast",
+            "-fdump-ast-filter=f",
+            "-",
+        ],
+        src,
+    );
+    assert_eq!((o19.code, o19.stderr.as_str()), (0, ""));
+    for expected in [
+        "VarDecl used x 'typename Outer<char>::template template In<int>::type':'int' cinit",
+        "VarDecl used y 'typename Outer<char>::Mid::template template Deep<int>::type':'int' cinit",
+        "VarDecl used z 'typename Top<char>::template template Level<short>::template template Leaf<int>::type':'int' cinit",
+    ] {
+        assert!(o19.stdout.contains(expected), "compat=19 missing `{expected}`:\n{}", o19.stdout);
+    }
+    assert!(
+        !o19.stdout.contains("Outer<char>::template Outer<char>"),
+        "compat=19:\n{}",
+        o19.stdout
+    );
+}
+
 /// `-flax-vector-conversions[=none|integer|all]`, `-fno-lax-vector-conversions`
 /// (clang's driver flags; GNU vector extension, spec/sema.md §5.8): which
 /// same-size vector bitcasts are implicit. clang is the oracle.
@@ -2443,6 +2515,53 @@ fn fixits_in_macro_expansions_like_clang() {
         let args = ["-std=c++26", "-fsyntax-only", compat, "-Wunreachable-code", "-"];
         let o = kiln(&args, MACRO_FIXIT_SOURCE);
         assert_eq!((o.code, o.stderr.as_str()), (0, MACRO_FIXIT_GOLDEN), "{compat}");
+    }
+}
+
+/// [expr.log.and], [cpp.predefined] (WP-4976): diagnostic fix-its map with
+/// `editable_range_raw` (skipping rule 6's volatile refusal), so
+/// `-Wconstant-logical-operand` still attaches its removal fix-it and snippet
+/// on `x && __COUNTER__` and `x && NEXT` as clang 19 and 22 do.
+const COUNTER_FIXIT_SOURCE: &str = r"#define NEXT __COUNTER__
+int f(int x) {
+  (void)__COUNTER__;
+  (void)__COUNTER__;
+  return x && __COUNTER__;
+}
+int g(int x) {
+  return x && NEXT;
+}
+";
+
+const COUNTER_FIXIT_GOLDEN: &str = r"<stdin>:5:12: warning: use of logical '&&' with constant operand [-Wconstant-logical-operand]
+    5 |   return x && __COUNTER__;
+      |            ^  ~~~~~~~~~~~
+<stdin>:5:12: note: use '&' for a bitwise operation
+    5 |   return x && __COUNTER__;
+      |            ^~
+      |            &
+<stdin>:5:12: note: remove constant to silence this warning
+    5 |   return x && __COUNTER__;
+      |            ^~~~~~~~~~~~~~
+<stdin>:8:12: warning: use of logical '&&' with constant operand [-Wconstant-logical-operand]
+    8 |   return x && NEXT;
+      |            ^  ~~~~
+<stdin>:8:12: note: use '&' for a bitwise operation
+    8 |   return x && NEXT;
+      |            ^~
+      |            &
+<stdin>:8:12: note: remove constant to silence this warning
+    8 |   return x && NEXT;
+      |            ^~~~~~~
+2 warnings generated.
+";
+
+#[test]
+fn fixits_over_counter_like_clang() {
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let args = ["-std=c++26", "-fsyntax-only", compat, "-"];
+        let o = kiln(&args, COUNTER_FIXIT_SOURCE);
+        assert_eq!((o.code, o.stderr.as_str()), (0, COUNTER_FIXIT_GOLDEN), "{compat}");
     }
 }
 

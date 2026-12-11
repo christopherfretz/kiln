@@ -808,6 +808,12 @@ impl TemplateTables {
         self.member_map.get(&(spec, pattern)).copied()
     }
 
+    /// Every instantiated member, as `(specialization, pattern member,
+    /// instantiated member)`, in no particular order.
+    pub fn member_insts(&self) -> impl Iterator<Item = (DeclId, DeclId, DeclId)> + '_ {
+        self.member_map.iter().map(|(&(spec, pattern), &inst)| (spec, pattern, inst))
+    }
+
     /// Records that `inst`, a member of specialization `spec`, was
     /// instantiated from the pattern member `pattern`.
     pub fn record_member(&mut self, spec: DeclId, pattern: DeclId, inst: DeclId) {

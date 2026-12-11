@@ -1,0 +1,111 @@
+10:20-10:21  type  'T' -> T@10:17 in=IC@10:32
+10:54-10:55  type  'T' -> T@10:17 in=IC::value@10:56
+10:64-10:65  expr  'v' -> v@10:22 in=IC::value@10:56
+11:20-11:21  type  'T' -> T@11:17 in=declval@11:24
+13:14-13:18  base  'Base' -> Base@12:8 in=Yes@13:8
+15:12-15:15  type  'Yes' -> Yes@13:8 in=(anonymous)@15:15
+16:12-16:14  type  'No' -> No@14:8 in=(anonymous)@16:14
+18:23-18:24  type  'T' -> T@17:17 in=Inner::Inner<T>@18:26
+18:52-18:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@18:26 def=2+adl
+18:52-18:57  expr  'probe' def=probe@15:6
+18:52-18:57  expr  'probe' def=probe@16:6
+18:52-18:57  expr  'probe' -> probe@15:6 spec=Inner<Yes>::Inner<Yes>@18:26 how=both adl-ns=:: adl-cls=Yes@13:8,Base@12:8 adl-bring=::<-Yes@13:8,Base@12:8 routes=ord(::->probe@15:6),adl-ns(::->probe@15:6)
+18:52-18:57  expr  'probe' -> probe@16:6 spec=Inner<No>::Inner<No>@18:26 how=both adl-ns=:: adl-cls=No@14:8 adl-bring=::<-No@14:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
+18:66-18:67  type  'U' -> U@18:19 in=Inner::Inner<T>@18:26
+18:58-18:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@18:26 def=1+adl
+18:58-18:65  expr  'declval' def=declval@11:24
+18:58-18:65  expr  'declval' -> declval<No>@11:24 found=declval@11:24 spec=Inner<No>::Inner<No>@18:26 adl-ns= routes=ord(::->declval@11:24)
+18:58-18:65  expr  'declval' -> declval<Yes>@11:24 found=declval@11:24 spec=Inner<Yes>::Inner<Yes>@18:26 adl-ns= routes=ord(::->declval@11:24)
+20:37-20:38  type  'T' -> T@20:17 in=W::m@20:40
+20:31-20:36  template  'Inner' -> Inner@17:27 in=W::m@20:40
+21:33-21:34  base  'T' -> T@21:17 in=Box@21:27
+22:40-22:41  type  'T' -> T@22:17 in=N@22:62
+22:38-22:39  template  'W' -> W@20:27 in=N@22:62
+22:20-22:22  template  'IC' -> IC@10:32 in=N@22:62
+23:33-23:34  expr  'V' -> V@22:47 in=N::value@23:25
+23:35-23:40  member  'value' -> (dependent) in=N::value@23:25
+23:35-23:40  member  'value' -> IC<bool, false>::value@10:56 spec=N<No>::value@23:25
+23:35-23:40  member  'value' -> IC<bool, true>::value@10:56 spec=N<Yes>::value@23:25
+25:44-25:45  type  'T' -> T@25:17 in=S@25:64
+25:40-25:43  template  'Box' -> Box@21:27 in=S@25:64
+25:20-25:22  template  'IC' -> IC@10:32 in=S@25:64
+26:37-26:38  expr  'V' -> V@25:49 in=S::value@26:29
+26:39-26:44  member  'value' -> (dependent) in=S::value@26:29
+26:39-26:44  member  'value' -> IC<unsigned int, 1>::value@10:56 spec=S<No>::value@26:29
+26:39-26:44  member  'value' -> IC<unsigned int, 4>::value@10:56 spec=S<Yes>::value@26:29
+28:42-28:46  type  'Base' -> Base@12:8 in=Tr@28:72
+28:52-28:53  type  'T' -> T@28:17 in=Tr@28:72
+28:48-28:51  template  'Box' -> Box@21:27 in=Tr@28:72
+28:20-28:22  template  'IC' -> IC@10:32 in=Tr@28:72
+29:33-29:34  expr  'V' -> V@28:57 in=Tr::value@29:25
+29:35-29:40  member  'value' -> (dependent) in=Tr::value@29:25
+29:35-29:40  member  'value' -> IC<bool, false>::value@10:56 spec=Tr<No>::value@29:25
+29:35-29:40  member  'value' -> IC<bool, true>::value@10:56 spec=Tr<Yes>::value@29:25
+31:38-31:39  type  'T' -> T@31:17 in=Rq@31:68
+31:45-31:46  expr  't' -> t@31:40 in=Rq@31:68
+31:47-31:48  member  'v' -> (dependent) in=Rq@31:68
+31:47-31:48  member  'v' -> Yes::v@13:25 spec=Rq@31:68
+31:47-31:48  member  'v' -> (unresolved) key=nttp-type:Rq@31:68<No>#1
+31:47-31:48  member  'v' -> Yes::v@13:25 key=nttp-type:Rq@31:68<Yes>#1
+31:20-31:22  template  'IC' -> IC@10:32 in=Rq@31:68
+32:33-32:34  expr  'V' -> V@31:53 in=Rq::value@32:25
+32:35-32:40  member  'value' -> (dependent) in=Rq::value@32:25
+32:35-32:40  member  'value' -> IC<bool, false>::value@10:56 spec=Rq<No>::value@32:25
+32:35-32:40  member  'value' -> IC<bool, true>::value@10:56 spec=Rq<Yes>::value@32:25
+34:17-34:20  type  'Yes' -> Yes@13:8 in=static_assert@34:1
+34:15-34:16  nns  'N' -> N@22:62 in=static_assert@34:1
+34:23-34:28  expr  'value' -> N<Yes>::value@23:25 q=34:15 in=static_assert@34:1
+34:35-34:37  type  'No' -> No@14:8 in=static_assert@34:1
+34:33-34:34  nns  'N' -> N@22:62 in=static_assert@34:1
+34:40-34:45  expr  'value' -> N<No>::value@23:25 q=34:33 in=static_assert@34:1
+35:17-35:20  type  'Yes' -> Yes@13:8 in=static_assert@35:1
+35:15-35:16  nns  'S' -> S@25:64 in=static_assert@35:1
+35:23-35:28  expr  'value' -> S<Yes>::value@26:29 q=35:15 in=static_assert@35:1
+35:49-35:51  type  'No' -> No@14:8 in=static_assert@35:1
+35:47-35:48  nns  'S' -> S@25:64 in=static_assert@35:1
+35:54-35:59  expr  'value' -> S<No>::value@26:29 q=35:47 in=static_assert@35:1
+36:18-36:21  type  'Yes' -> Yes@13:8 in=static_assert@36:1
+36:15-36:17  nns  'Tr' -> Tr@28:72 in=static_assert@36:1
+36:24-36:29  expr  'value' -> Tr<Yes>::value@29:25 q=36:15 in=static_assert@36:1
+36:37-36:39  type  'No' -> No@14:8 in=static_assert@36:1
+36:34-36:36  nns  'Tr' -> Tr@28:72 in=static_assert@36:1
+36:42-36:47  expr  'value' -> Tr<No>::value@29:25 q=36:34 in=static_assert@36:1
+37:18-37:21  type  'Yes' -> Yes@13:8 in=static_assert@37:1
+37:15-37:17  nns  'Rq' -> Rq@31:68 in=static_assert@37:1
+37:24-37:29  expr  'value' -> Rq<Yes>::value@32:25 q=37:15 in=static_assert@37:1
+37:37-37:39  type  'No' -> No@14:8 in=static_assert@37:1
+37:34-37:36  nns  'Rq' -> Rq@31:68 in=static_assert@37:1
+37:42-37:47  expr  'value' -> Rq<No>::value@32:25 q=37:34 in=static_assert@37:1
+keys  key=nttp-type:N@22:62<No>#1 rows=0 unaccounted=1
+keys  key=nttp-type:N@22:62<No>#1 place=written:nns@34:33
+keys  key=nttp-type:N@22:62<No>#1 root[0]=IC<bool, noexcept(W<No>())>
+keys  key=nttp-type:N@22:62<No>#1 unaccounted-misses=1
+keys  key=nttp-type:N@22:62<Yes>#1 rows=0 unaccounted=1
+keys  key=nttp-type:N@22:62<Yes>#1 place=written:nns@34:15
+keys  key=nttp-type:N@22:62<Yes>#1 root[0]=IC<bool, noexcept(W<Yes>())>
+keys  key=nttp-type:N@22:62<Yes>#1 unaccounted-misses=1
+keys  key=nttp-type:Rq@31:68<No>#1 rows=1 unaccounted=1
+keys  key=nttp-type:Rq@31:68<No>#1 place=written:nns@37:34
+keys  key=nttp-type:Rq@31:68<No>#1 root[0]=IC<bool, requires (No t) { }>
+keys  key=nttp-type:Rq@31:68<No>#1 unaccounted-misses=1
+keys  key=nttp-type:Rq@31:68<Yes>#1 rows=1 unaccounted=1
+keys  key=nttp-type:Rq@31:68<Yes>#1 place=written:nns@37:15
+keys  key=nttp-type:Rq@31:68<Yes>#1 root[0]=IC<bool, requires (Yes t) { }>
+keys  key=nttp-type:Rq@31:68<Yes>#1 unaccounted-misses=1
+keys  key=nttp-type:S@25:64<No>#1 rows=0 unaccounted=1
+keys  key=nttp-type:S@25:64<No>#1 place=written:nns@35:47
+keys  key=nttp-type:S@25:64<No>#1 root[0]=IC<unsigned int, sizeof(Box<No>)>
+keys  key=nttp-type:S@25:64<No>#1 unaccounted-misses=1
+keys  key=nttp-type:S@25:64<Yes>#1 rows=0 unaccounted=1
+keys  key=nttp-type:S@25:64<Yes>#1 place=written:nns@35:15
+keys  key=nttp-type:S@25:64<Yes>#1 root[0]=IC<unsigned int, sizeof(Box<Yes>)>
+keys  key=nttp-type:S@25:64<Yes>#1 unaccounted-misses=1
+keys  key=nttp-type:Tr@28:72<No>#1 rows=0 unaccounted=0
+keys  key=nttp-type:Tr@28:72<No>#1 place=written:nns@36:34
+keys  key=nttp-type:Tr@28:72<No>#1 root[0]=IC<bool, __is_base_of(Base, Box<No>)>
+keys  key=nttp-type:Tr@28:72<Yes>#1 rows=0 unaccounted=0
+keys  key=nttp-type:Tr@28:72<Yes>#1 place=written:nns@36:15
+keys  key=nttp-type:Tr@28:72<Yes>#1 root[0]=IC<bool, __is_base_of(Base, Box<Yes>)>
+token-less  25:33  builtin-conversion -> (builtin) in=S@25:64 spec=S@25:64 how=builtin
+token-less  35:23  builtin-conversion -> (builtin) in=static_assert@35:1 how=builtin
+token-less  35:63  builtin-conversion -> (builtin) in=static_assert@35:1 how=builtin
