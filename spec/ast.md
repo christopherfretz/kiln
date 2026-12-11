@@ -13273,17 +13273,33 @@ Over-reporting is acceptable; under-reporting is a defect.
   `bad<U>`) puts the members it declares in `extent_miss`. Each member an instantiation declares is
   also a member extent: the substitution of the class's arguments into it, its pattern being in
   `extent_miss`, and a sibling member it names (through the instantiation's lookup of an instantiated
-  declaration) whose own extent missed charge it, and so does a name it looks up in a class and finds
-  in that class's base set: the lookup reads which bases the class has, so it reads the class's
-  dependent base-specifier choices and those of the classes in its base set, and a choice whose
-  `BaseClause` key has an unaccounted miss (or an impure base-clause with no committed key, a key a
-  module image left out included) charges the member (`S5<long>::rd<char>` naming `typename
-  S5::type`, `S5::v` or `S5::template t<U>` inherited from a base its base-clause chose through a
-  missed specialization). A lookup that stays in the class, or one into a class whose bases are
-  non-dependent or pure, reads no choice, and so does a reader of the class's completion alone (D2
-  below). A member alias template, a member typedef or any member of a dependent context so charged
-  enters `extent_miss`, which a PCH and a module image carry (an instantiated member with no
-  declaration word of its own as its class and the pattern member it was instantiated from,
+  declaration) whose own extent missed charge it. Class member lookup itself reads base-specifier
+  choices ([class.member.lookup]): a search that does not find the name in a class's own scope goes
+  on into that class's bases, so it reads that class's base-specifier choice, whatever the lookup form
+  (a qualified name, a member access `.m`/`.f()`/`->`, the class-scope step of an unqualified name, a
+  lookup made while a helper alias such as `GetT<X> = typename X::type` is substituted, the lookup of
+  a key at namespace scope). When the search finds the name in a base, or a qualified search or
+  member access finds nothing (a failed lookup reads the same choices: a choice that brought the name
+  in would flip a substitution failure), each class it went through whose choice is missed charges
+  the innermost open holder (H1: the innermost key, extent or deduced-default attempt) and every open
+  member extent the lookup sits in, up to an on-demand frame (X2) or a `lend_oven` boundary
+  (`S5<long>::rd<char>` naming `typename S5::type`, `S5::v` or `S5::template t<U>`, a member access
+  `decl<SC&>().m`, `GetT<SB>` inside `SB<long>::rd`, and `GetT<SN<long>>` itself). A class's choice
+  is missed when its committed `BaseClause` key has an unaccounted miss, or, with no committed key (a
+  key a module image left out included), when its pattern has an impure base-clause; a declared class
+  (non-template, explicit specialization) carries its bases in its own declaration extent instead. A
+  key of a kind that accounts for dependent values (a partial match, a default argument, a
+  base-clause, ...) that finds the name already delegates its row to the `BaseClause` keys of the
+  naming class's base set (WP-4986), and is not charged again, nor through a deduction it runs; its
+  open member extents are. A name found in the class's own scope, or in a nearer class that hides
+  the chosen base, never enters the chosen base, so that choice is not read (a using-declaration is
+  a member: what its own declaration read charges through its member extent); a class whose bases
+  are non-dependent or pure, or whose choice is fully keyed, charges nothing; and so does a reader
+  of the class's completion alone (D2 below). The reads are taken at the lookup and applied before
+  the next holder closes (`Sema::drain_base_choice_reads`), each class's answer memoized once the
+  class is complete. A member alias template, a member typedef or any member of a dependent context
+  so charged enters `extent_miss`, which a PCH and a module image carry (an instantiated member with
+  no declaration word of its own as its class and the pattern member it was instantiated from,
   `member_extent_miss`, marked again when the importer builds the class), so a member of a nested
   class instantiated later, in this unit or in one that imports it, that names the typedef charges;
   any other member (a static data member, a function, an enumerator, a field, a member class) is
