@@ -13561,7 +13561,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
   charges every call that considers it (its signature is read for viability); another enumerator of a
   missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
-  with a deduced return type charges as a whole; a closure whose body under a written return type
+  with a deduced return type charges as a whole (a generic lambda's only as far as its body's reads
+  are charged, see the known gaps); a closure whose body under a written return type
   missed charges every use naming its call operator, static invoker or conversion function, even an
   unevaluated one that reads only the call's type or its invocability (`decltype(f())`, an
   invocability trait), which do not depend on the body; and a `constexpr` or `const` variable whose
@@ -13572,7 +13573,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   of an implicitly instantiated class, whose class-wide bit is not linked; and the body of a
   non-template `constexpr` function (at namespace scope or a member) read by a constant
   evaluation: the body is outside the declaration, since a use naming the function without evaluating a call (an
-  overload candidate) does not read it, and the evaluation walk does not consult it. A
+  overload candidate) does not read it, and the evaluation walk does not consult it. Nor is the body
+  of a generic lambda (an `auto` or explicit object parameter) at namespace scope, whatever its return
+  type: its call operator is a template, and its body's non-dependent reads are charged only when they
+  are the translation unit's first read of that part, so after an earlier read a call is complete
+  while its value depends on the body (order-dependent; a planned fix records those reads with the
+  call operator). A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a

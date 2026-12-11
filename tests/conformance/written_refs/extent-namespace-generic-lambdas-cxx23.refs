@@ -1,0 +1,30 @@
+12:20-12:21  type  'T' -> T@12:17 in=IC@12:32
+12:54-12:55  type  'T' -> T@12:17 in=IC::value@12:56
+12:64-12:65  expr  'V' -> V@12:22 in=IC::value@12:56
+13:51-13:52  type  'T' -> T@13:17 in=W::W<T>@13:31
+14:33-14:34  template  'W' -> W@13:27 in=prior@14:16
+15:68-15:69  template  'W' -> W@13:27 in=(lambda)::operator()@15:20
+16:49-16:53  expr  'lame' -> lame@15:13 in=GE@16:26
+16:56-16:57  operator  '(' -> (lambda)::operator()<decltype(lame)>@15:20 found=(lambda)::operator()@15:20 close=16:57 in=GE@16:26 how=member routes=none search=operator():member+conversions
+16:69-16:70  type  'T' -> T@16:17 in=GE@16:26
+16:31-16:33  template  'IC' -> IC@12:32 in=GE@16:26
+17:12-17:14  template  'GE' -> GE@16:26 in=g1@17:7
+18:68-18:69  template  'W' -> W@13:27 in=(lambda)::operator()@18:20
+19:49-19:53  expr  'lamf' -> lamf@18:13 in=KE@19:26
+19:56-19:57  operator  '(' -> (lambda)::operator()<decltype(lamf)>@18:20 found=(lambda)::operator()@18:20 close=19:57 in=KE@19:26 how=member routes=none search=operator():member+conversions
+19:69-19:70  type  'T' -> T@19:17 in=KE@19:26
+19:31-19:33  template  'IC' -> IC@12:32 in=KE@19:26
+20:12-20:14  template  'KE' -> KE@19:26 in=k2@20:7
+21:16-21:18  nns  'g1' -> g1@17:7 in=static_assert@21:1
+21:20-21:25  expr  'value' -> IC<bool, false>::value@12:56 q=21:16 in=static_assert@21:1
+21:30-21:32  nns  'k2' -> k2@20:7 in=static_assert@21:1
+21:34-21:39  expr  'value' -> IC<bool, false>::value@12:56 q=21:30 in=static_assert@21:1
+keys  key=alias:GE@16:26<int> rows=0 unaccounted=0
+keys  key=alias:GE@16:26<int> place=written:template@17:12
+keys  key=alias:GE@16:26<int> root[0]=IC<bool, decltype(lame){}() && sizeof(int)>
+keys  key=alias:KE@19:26<int> rows=0 unaccounted=1
+keys  key=alias:KE@19:26<int> place=written:template@20:12
+keys  key=alias:KE@19:26<int> root[0]=IC<bool, decltype(lamf){}() && sizeof(int)>
+keys  key=alias:KE@19:26<int> unaccounted-misses=1
+token-less  16:62  builtin-conversion -> (builtin) in=GE@16:26 how=builtin
+token-less  19:62  builtin-conversion -> (builtin) in=KE@19:26 how=builtin

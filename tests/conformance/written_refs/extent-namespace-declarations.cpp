@@ -17,8 +17,8 @@
 // introducer through its declarator and, for a deduced return type, its
 // body. Each `k` row charges (its value flips with `W`'s `noexcept`); the
 // `c` rows are clean twins, which stay complete; `o` rows are conservative
-// charges (no flip). Known gap (`g7`, `unaccounted=0` while the value
-// flips): a constexpr function body read by a constant evaluation.
+// charges (no flip). Known gaps (`g` rows, `unaccounted=0` while the
+// value flips): constexpr and generic lambda bodies (see `g7`, `g45`).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-namespace-declarations.refs
@@ -250,6 +250,8 @@ template <class T> using CLP = IC<bool, decltype(lamv){}() && sizeof(T)>;
 using k38 = CLP<int>;
 template <class T> using CLF = IC<bool, (+decltype(lamv){})() && sizeof(T)>;
 using k39 = CLF<int>;
+// `k40` charges because its body reads a dependent part (`sizeof(x)`);
+// a generic body's non-dependent reads alone are a known gap (`g45`).
 inline auto lamg = [](auto x) -> bool { return noexcept(W<long>()) && sizeof(x); };
 template <class T> using CLG = IC<bool, decltype(lamg){}(0) && sizeof(T)>;
 using k40 = CLG<int>;
@@ -269,3 +271,17 @@ struct UK { decltype(lamk) f() const; };
 using c43 = Ret<UK>;
 template <class F> using Inv = decltype((void)(*(F *)0)(), true);
 using o44 = Inv<decltype(lamv)>;
+
+// Known gap (`g45`..`g47`): a generic lambda's call operator is a
+// template, and its body's non-dependent reads charge only when they are
+// the translation unit's first read of that part. `vb` read
+// `noexcept(W<long>())` first, so these calls are complete while their
+// values flip, under a written and a deduced return type alike.
+inline auto lg1 = [](auto) -> bool { return noexcept(W<long>()); };
+template <class T> using G1 = IC<bool, decltype(lg1){}(0) && sizeof(T)>;
+using g45 = G1<int>;
+template <class T> using G1V = IC<bool, lg1(0) && sizeof(T)>;
+using g46 = G1V<int>;
+inline auto lg3 = [](auto) { return noexcept(W<long>()); };
+template <class T> using G3V = IC<bool, lg3(0) && sizeof(T)>;
+using g47 = G3V<int>;
