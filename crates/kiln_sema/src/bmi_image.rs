@@ -4063,6 +4063,10 @@ struct Writer<'s, 'a, 'b> {
     /// WP-4702: function-prototype `ParmVar`s carried in `refs.proto_params`
     /// (`DeclId` -> index in `RefsRec::proto_params`).
     proto_params: FxHashMap<DeclId, u32>,
+    /// The declarations `refs` could not emit on demand for a substitution
+    /// key or a per-specialization row (`Writer::ref_key_word`), so a
+    /// refused specialization or member is not tried again.
+    key_word_fails: FxHashSet<DeclId>,
     /// WP-5041: the static data members of carried class template
     /// patterns whose initializers go to the bodies, with their records
     /// ([`specinit`]).
@@ -6298,6 +6302,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             redecl_ttps: None,
             late: latedef::LateDefs::default(),
             proto_params: FxHashMap::default(),
+            key_word_fails: FxHashSet::default(),
             pending_static_inits: Vec::new(),
         })
     }

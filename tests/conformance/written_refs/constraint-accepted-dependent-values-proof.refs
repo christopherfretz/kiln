@@ -213,9 +213,10 @@ keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> pl
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> place=spec:expr@constraint-accepted-dependent-values.h:71:62 in=ValueFromPartial@constraint-accepted-dependent-values.h:71:27
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> root[0]=true
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> root[1]=void
-keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> rows=0 unaccounted=0
+keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> rows=0 unaccounted=1
 keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:40:41
 keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> root[0]=__is_same(Direct<X>, Direct<X, Bv<true>>)
+keys  key=sat:ClassDefault@constraint-accepted-dependent-values.h:32:27<N::X> unaccounted-misses=1
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> rows=1 unaccounted=1
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> place=written:concept@constraint-accepted-dependent-values.h:39:32
 keys  key=sat:DeducedDefault@constraint-accepted-dependent-values.h:27:27<N::X> made=spec:constraint-accepted-dependent-values.h:27:60-constraint-accepted-dependent-values.h:27:61 expr 'f' -> f<N::X, void>@constraint-accepted-dependent-values.h:11:64 found=f@constraint-accepted-dependent-values.h:11:64 spec=DeducedDefault@constraint-accepted-dependent-values.h:27:27 adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->f@constraint-accepted-dependent-values.h:11:64)

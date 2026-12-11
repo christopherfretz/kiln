@@ -9713,7 +9713,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `at` is the written occurrence (or the substitution's anchor if no occurrence
   is available). A translation-unit miss with neither takes the nearest frame's
   valid point of instantiation, if any. An overload set awaits concrete
-  selection before its pending miss is recorded.
+  selection before its pending miss is recorded. A module declaration image
+  writes a miss (frame `instantiation`) for a row of a complete class
+  specialization it carries whose declarations it cannot carry, at the
+  pattern entry's location, since the importer takes that specialization's
+  rows from the image (spec/modules.md §11.11).
   `frame: SpecMissFrame` (`#[repr(u8)]`, WP-4788) classifies why the miss
   happened so downstream consumers can distinguish real specialization gaps
   from discarded/repeat/keyless misses, ordered from strongest to weakest
@@ -13761,6 +13765,29 @@ Over-reporting is acceptable; under-reporting is a defect.
     An active parent key records its delegation to that default.
     Inherited defaults and instantiated member-template defaults account
     for the original parameter that wrote the default.
+    A default's value is part of the identity of the specialization it
+    forms (`S<T>` with `template <class T, int V = ...> struct S` names
+    `S<T, V'>`), and nothing re-reads it there: a static member
+    initialized from `V`, a partial specialization selected by it, or a
+    member typedef reading a type default are pure in the specialization
+    itself. So the default's charge is not left to a recursive reader: a
+    key committing with a `DefaultArg` delegation whose committed target
+    has a nonzero account takes one miss of its own (`unaccounted-misses`),
+    whether it closes completed or failed (a failing partial match or
+    alias whose own failure reads the default's value), and so does a
+    function template `Deduction` key, passed or failed, that formed such
+    a specialization in its signature; for every default kind an owning class, variable or alias template
+    writes (type, non-type, and template template parameters, defaults
+    inherited from an earlier declaration, and instantiated member-template
+    defaults) and for every key kind that fills it (`Alias`, `BaseClause`,
+    `PartialMatch`, `Satisfaction`, `NttpType`, an enclosing `DefaultArg`,
+    and the others). A target with no account is already unlinked. Only
+    the key that filled the default delegates to it: a template-id with an
+    explicit argument in that position (`S<T, 1>`) does not, and stays
+    complete even when the same specialization was formed elsewhere from
+    the default. A function template's defaults commit no `DefaultArg`
+    key; their rows stay with the calling key (§18.9.2, §18.9.3), which
+    is charged directly (WP-5085).
   - **Explicit outer-bound records for member partials.** When an enclosing
     class specialization creates member partial `M`, live qualifying `specs()`
     rows for entries in the written partial's region are captured as explicit
