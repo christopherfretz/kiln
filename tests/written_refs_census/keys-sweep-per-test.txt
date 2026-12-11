@@ -627,6 +627,7 @@ tests/conformance/vector.modifiers/constexpr-fill-insert-reserved.cpp unswept:sp
 tests/conformance/written_refs/attempt-pass-region.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
+tests/conformance/written_refs/deduction-value-reads.cpp unrecorded-selection=2
 tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-selection=1
 tests/conformance/written_refs/extent-body-return.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-class-declarations.cpp unrecorded-selection=4
@@ -676,6 +677,7 @@ tests/conformance/written_refs/subst-account-delegations.cpp unrecorded-selectio
 tests/conformance/written_refs/subst-account-empty-pack-order.cpp unrecorded-selection=4
 tests/conformance/written_refs/subst-account-member-partial.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-account-surface.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-child-charges.cpp unrecorded-selection=6
 tests/conformance/written_refs/subst-constexpr-body-closed-grammar-charge.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-macro-lambda.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-requires-param-miss.cpp unrecorded-selection=1

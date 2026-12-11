@@ -5,9 +5,9 @@ withheld-run=10466
 inert-key-commits=146
 dependent-no-account-commits=0
 failed-run-no-remark=0
-place-incomplete:  unrecorded-selection 611  unswept:hook 2  unswept:spec-replay 17
+place-incomplete:  unrecorded-selection 613  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=69
-extent-charges: a=25 b=369 c=547 d=147 e=48 f=1 g=2990 h=56 i=547 j=16
+extent-charges: a=25 b=369 c=539 d=139 e=48 f=1 g=3041 h=56 i=549 j=40
 nested-place: construct=3124 reason=1407 cycle=0 dead=0
 operand-rows: made=3636 unkeyed=36 unattributed=0
 kind=alias keys=2246 complete=2021 certified=1936 no-account=0 rows=1875 unkeyed=36 failed=146 rejected=0 diverged=0
@@ -25,9 +25,9 @@ kind=constexpr-body keys=7 complete=7 certified=7 no-account=0 rows=3 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=367 complete=367 certified=324 no-account=0 rows=269 unkeyed=0 failed=289 rejected=78 diverged=0
+kind=deduce keys=369 complete=333 certified=302 no-account=0 rows=269 unkeyed=0 failed=289 rejected=80 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 36  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=678 complete=634 certified=632 no-account=0 rows=456 unkeyed=40
@@ -75,6 +75,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=18 no-account=0 tus=1 template=std::_Require
   kind=alias unaccounted=18 no-account=0 tus=1 template=std::__detail::__range_iter_t
   kind=sat unaccounted=18 no-account=0 tus=1 template=std::common_type
+  kind=deduce unaccounted=17 no-account=0 tus=1 template=std::__detail::__and_fn
   kind=alias unaccounted=15 no-account=0 tus=1 template=std::chrono::duration::__divide
   kind=alias unaccounted=15 no-account=0 tus=1 template=std::chrono::duration::__is_harmonic
   kind=base-clause unaccounted=15 no-account=0 tus=1 template=std::is_convertible
@@ -84,6 +85,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=14 no-account=0 tus=1 template=std::ranges::__imove::__adl_imove
   kind=sat unaccounted=14 no-account=0 tus=1 template=std::ranges::__swap::__adl_swap
   kind=alias unaccounted=13 no-account=0 tus=1 template=std::__detail::__iter_diff_t
+  kind=deduce unaccounted=12 no-account=0 tus=1 template=std::tuple::tuple<type-parameter-0-0...>
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::__detail::__dereferenceable
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::range
   kind=alias unaccounted=11 no-account=0 tus=1 template=std::__detail::__iter_value_t
@@ -111,6 +113,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::__common_ref
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::__is_nothrow_constructible_impl
   kind=base-clause unaccounted=6 no-account=0 tus=1 template=std::indirectly_readable_traits
+  kind=deduce unaccounted=6 no-account=0 tus=1 template=std::pair::pair<_T1, _T2>
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::__detail::__has_member_element_type
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::__detail::__has_member_value_type
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::basic_string_view::basic_string_view<_CharT, _Traits>
@@ -186,6 +189,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=__gnu_cxx::__aligned_buffer
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::__common_type_fold
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::is_base_of
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=std::chrono::duration::duration<_Rep, _Period>
   kind=default unaccounted=1 no-account=0 tus=1 template=std::chrono::__common_rep_t
   kind=default unaccounted=1 no-account=0 tus=1 template=std::chrono::time_point
   kind=partial unaccounted=1 no-account=0 tus=1 template=std::__common_type_fold

@@ -7,7 +7,7 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 151  unswept:spec-replay 5
 written-rows-under-declared-performer=3
-extent-charges: a=5 b=74 c=163 d=34 e=9 f=1 g=724 h=21 i=154 j=0
+extent-charges: a=5 b=144 c=165 d=34 e=9 f=1 g=724 h=21 i=169 j=0
 nested-place: construct=1089 reason=272 cycle=0 dead=0
 operand-rows: made=610 unkeyed=0 unattributed=0
 kind=alias keys=543 complete=450 certified=436 no-account=0 rows=385 unkeyed=0 failed=19 rejected=0 diverged=0
@@ -20,9 +20,9 @@ kind=base-clause keys=385 complete=348 certified=348 no-account=0 rows=159 unkey
   unaccounted by reason: silent 0  miss 37  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=149 complete=149 certified=147 no-account=0 rows=209 unkeyed=0 failed=108 rejected=41 diverged=0
+kind=deduce keys=149 complete=145 certified=143 no-account=0 rows=209 unkeyed=0 failed=108 rejected=41 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 4  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=378 complete=373 certified=366 no-account=0 rows=144 unkeyed=0 failed=22 rejected=0 diverged=0
@@ -70,6 +70,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::invocable
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::iter_rvalue_reference_t
   kind=base-clause unaccounted=5 no-account=0 tus=1 template=std::__libcpp_is_final
+  kind=deduce unaccounted=4 no-account=0 tus=1 template=std::_CmpUnspecifiedParam::_CmpUnspecifiedParam
   kind=default unaccounted=4 no-account=0 tus=1 template=std::__has_iterator_category_convertible_to
   kind=sat unaccounted=4 no-account=0 tus=1 template=std::span::span
   kind=alias unaccounted=3 no-account=0 tus=1 template=std::ranges::iterator_t

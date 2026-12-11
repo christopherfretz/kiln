@@ -13460,10 +13460,57 @@ Over-reporting is acceptable; under-reporting is a defect.
   (unevaluated operand forms, variable template reads, calls and
   constructions with dependent constexpr definitions), whether the
   deduction is accepted or rejected (WP-5018): a succeeding `Deduction`
-  key commits nothing (§18.14.3) and a failed one does not account for
-  evaluations, so no other key holds that evidence. This applies to
-  every key kind with a constant-evaluation account (Alias included),
-  and through nested deductions (a call in the callee's signature).
+  key commits nothing (§18.14.3), so no other key holds that evidence.
+  This applies to every key kind with a constant-evaluation account
+  (Alias included), and through nested deductions (a call in the
+  callee's signature).
+  **Failed `Deduction` keys (WP-5102).** A failed or rejected
+  `Deduction` key accounts the values its own substitution reads by
+  constant evaluation, as an Alias key does: it does not account for
+  dependent values itself, only for what the evaluation hook reports.
+  Every charge or committed-key delegation raised while a recording
+  `Deduction` scope is open below the charge's holder is also recorded
+  on that scope (each such scope gets its own copy; the holder keeps
+  its charge). A delegation is copied even when the holder is an
+  entity extent, which cannot take it, so a deduction inside a class
+  completion and its repeat outside one, where the scope itself is the
+  holder, record the same edges and the repeat does not diverge. When no
+  other holder is found the innermost such scope is the holder. The
+  signature (and explicit-specifier) extent of the specialization a
+  `Deduction` scope is forming is that scope's own substitution: the scope
+  takes the extent's charges and delegations as above, although the walk
+  stops at the extent, and the extent's summary charge at its end passes
+  it over, so a read in the signature delegates to the read value's
+  complete key exactly as one in a default template argument does. A copy
+  of a charge carries its expression, which the scope accounts at close as
+  a key holder does, and a charge is not copied when the scope took the
+  delegation that accounts that read itself (a committed `VarInit`,
+  `ConstexprBody` or concept key of the value read); one raised along the
+  way for another read (the partial specialization a variable template
+  read selects, a nested evaluation) does not stand in for it, so a value
+  a partial selects charges from the signature as from a default; a
+  constant-evaluation walk under an extent or attempt holder
+  goes on past its first charge while such a scope takes copies. A
+  base-choice or member-bit read (rules L and M), queued with its holder
+  until that holder closes, is queued for each such scope too (the
+  signature extent's own scope included) and charges it when applied,
+  unless the scope recorded the delegation to the class's `BaseClause` key;
+  without this, a failed deduction whose signature finds a member through a
+  missed base choice stayed complete while its value flipped. A succeeded
+  deduction hands what it took to the holder that ran it (rule K), so that
+  holder relies on a delegation copied to the scope as well. At close,
+  a failed key also links the `VarInit` / `ConstexprBody` delegations of
+  its constexpr lookups (one miss when one has no committed key). When the
+  failure is at the signature or after it and the scope did not substitute
+  the signature itself, a memoized function specialization whose
+  `extent_miss` is set charges one miss, so a replay charges as the first
+  substitution did, unless the replay delegates to the committed key of a
+  memoized failure, which has the first substitution's account. A `Deduction` key that delegates to nothing and
+  reads only pure forms (a pure trait over the arguments, an explicit
+  specialization's value) stays complete. Before this, a failed key's
+  values were unaccounted, so a caller delegating to it, a partial
+  specialization or an Alias over `decltype(g(T()))`, could be complete
+  while the value decided the deduction.
   The specialization keeps the answer (`extent_miss`, recorded whenever an
   entity extent raises a charge with keys on and carried in PCH snapshots and
   module declaration images), so a deduction or completion request that finds
@@ -13563,7 +13610,35 @@ Over-reporting is acceptable; under-reporting is a defect.
   part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
   template specialization as for a class specialization (an Alias key records an attempt edge to each
-  attempt key instead, WP-4649). In a constant evaluation
+  attempt key instead, WP-4649). **A charged child placed under its parent.** A recording key that
+  closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
+  delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
+  recorded (§18.14.12) whose closure is charged, unless a delegation it already records reaches that key. A child's closure is
+  charged when following its delegation records from it reaches a key, the child included, whose
+  account is not zero, or a `Deduction` key that a passed step recorded in another order would mark
+  `diverged` (a failed one, or one rejected at the `Default` step), so the edge does not depend on
+  which ran first. A child whose own account is zero but whose charge is one level down or deeper (a
+  partial match whose miss is in the concept-id it delegates to) is thus delegated to. The close
+  walks the keys its unreached children reach once, together; past 1024 keys every such child is
+  delegated to. A consumer following the parent's delegations thus reaches every charge placed under
+  it (at its `Subst` place or at a row it recorded), on the parent's success and failure alike,
+  except for the known limits below (WP-5107): before this rule an Alias key whose substitution selected an accepted partial
+  specialization with a miss (`template <class T> using A = IC<int, H<T>::value>;`) committed with
+  account zero and no edge to the `PartialMatch` key, since an Alias key has no row-based value
+  accounting and only a failed attempt records an attempt edge. A child that is not read for the
+  parent's value (a discarded operand, an unselected branch, a `sizeof`) is still delegated to:
+  over-reporting is allowed. A successful deduction commits no key; its attempts are placed at the
+  call's row instead, and when that row is one an enclosing recording key recorded they are that
+  key's children like those at its `Subst` place (in `template <class T> using A = IC<int,
+  decltype(f(T()))::value + 0>;`, `A` delegates to a charged partial match `f`'s signature selects).
+  Known limits (WP-5107), where a parent whose value depends on a charged selection records no
+  edge to it: an attempt placed at a row of a successful deduction nested in another keyless
+  successful deduction (a call in a function template's signature or default template argument,
+  itself called from the parent), since neither deduction commits a key; an attempt placed in an
+  entity home (a class template specialization's member declaration, such as the return type of a
+  static member function the parent calls); and a call whose deduction is memoized, which places
+  no attempt (§18.14.12), including a second alias making the same call as a first. In a
+  constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
   **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits
@@ -13599,8 +13674,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   through, and dependent types are skipped. At its end each read class that has a definition
   is linked as a completion of the holder (as a requested completion is) and charges when its subobject
   walk misses: when it, or transitively a subobject class of it (a base, or the class of a non-static
-  data member, arrays peeled; a pointer or reference member is no subobject), is in `extent_miss`, when
-  that subobject closure is deeper than 16 (unproved, as for `sizeof`), or when a class of it cannot be
+  data member, arrays peeled; a pointer or reference member is no subobject), is in `extent_miss` or
+  has a missed base-specifier choice (as class member lookup reads it, below: the subobjects and the
+  derivation the trait reads come from that choice; WP-5074), when that subobject closure is deeper
+  than 16 (unproved, as for `sizeof`), or when a class of it cannot be
   walked (incomplete, invalid, dependent, or a definition still being completed without an open extent
   of its own). A class read through a conversion function's result, a converting constructor's
   parameter or a candidate that lost or failed is thus charged although no operand names it, for a
@@ -13733,7 +13810,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   class's own scope, or in a nearer class that hides the chosen base, never enters the chosen base, so
   that choice is not read (a using-declaration is a member: what its own declaration read charges
   through its member extent); a class whose bases are non-dependent or pure, or whose choice is fully
-  keyed, charges nothing; and so does a reader of the class's completion alone (D2 below). The reads
+  keyed, charges nothing; and so does a completion requested only to look a member up (rule B below). The reads
   are taken at the lookup and applied before the next holder closes (`Sema::drain_base_choice_reads`),
   each class's answer memoized once the class is complete. A member alias template, a member typedef
   or any member of a dependent context so charged enters `extent_miss`, which a PCH and a module image
@@ -13930,14 +14007,43 @@ Over-reporting is acceptable; under-reporting is a defect.
   Not covered: a lambda's call operator defined outside every `constexpr`
   body (a namespace-scope lambda), and a namespace-scope variable's
   initializer. A
-  specialization's own completion is linked as for any other read, so a reader of `KeyedBase<int>` whose
-  `BaseClause` key is charged is still complete (D2: the class's own key holds that charge). Known
-  limits: a reader of the class's completion that reads the base choice with no lookup (a conversion to
-  a base, `__is_base_of`/`__is_convertible`, argument-dependent lookup through an associated base's
-  friend, an inherited conversion function) is not charged by it (rule B, later work); a child key's
-  account that grows after an extent resolved it as certified is not seen again; a base reader with no
-  completion request is not charged (the read audit that would find it is later work); a child key relied on while it is still open (a
-  cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
+  specialization's own completion is linked as for any other read. The class's own `BaseClause` key
+  holds a charge of its base-specifier choice and the class stays out of `extent_miss` (D2), so a
+  member the class declares itself, found by a lookup that never enters the bases, stays complete
+  (`typename S8<long>::own`). Rule B: a reader of the class's completion reads the base choice with it
+  and is charged when the choice is missed (rule L's definition), whether the class was first
+  instantiated under the reader or before it (by `sizeof`, a member use, a PCH prefix or a module
+  image): the completion link (`Sema::link_completion`) queues the read as a lookup does (one in a
+  template head is logged and replayed into the pattern's extent like a lookup's), for every
+  caller, for the class and each of its direct and indirect bases (a class derived from a missed
+  choice reads it through its base). Its layout, its subobjects, its class-property traits, a
+  conversion to a base (overload resolution, a reference binding, `__is_convertible`),
+  `__is_base_of` and an inherited conversion function all come from those choices. Two completions
+  are exempt (`Sema::link_completion_no_base_read`): one requested only to look a member up, which
+  rule L charges exactly where the search enters the bases (a nested-name-specifier, both
+  completion checks of a member access, and an instantiation mapping a member of the pattern to the
+  class's own member, as a requires-clause naming `typename X::own` does when it is checked); and a
+  base-specifier's own completion, whose base choices the derived class's readers read through the
+  closure, so a derived class's `BaseClause` key stays complete over a clean choice of its own. A
+  wrong exemption would fail open, so the list is kept to these two. The selection of a class's
+  eligible special members at its `}` is not exempt: a requires-clause that converts the class
+  through its chosen base (`VC2() requires __is_convertible(VC2 *, Meta *) = default`) charges the
+  member's constraint key, while one naming only the class's own member (`requires dc<own>`) stays
+  complete through the lookup exemption. The class's own extent read the charged constraint key, so
+  a later lookup of a member the class declares itself charges too (`typename VC2<long>::own`),
+  conservatively: the class's extent bit is class-wide, and a lookup-only reader such as an explicit
+  destructor call does read the selection. A class being defined, or a holder that is the class's own
+  extent, is not charged by it (its bases are read by its own `BaseClause` key). Argument-dependent lookup enters bases without a completion request; it reads the
+  choice of each class whose bases it entered, and the declaration-extent bit of such a class that has
+  bases (a member class, a non-template class), since the associated classes and namespaces, and so the hidden friends
+  found through a base, come from them. Known conservative charges, unchanged by rule
+  B: the size and alignment of a class template specialization, its implicit members' exception
+  specifications, aggregate initialization with a base element, and derived-to-base and dynamic casts
+  and virtual calls in a constant evaluation are not proved part by part, so they charge over a clean
+  choice too. Known limits: a child key's account that grows after an extent resolved it as certified
+  is not seen again; a base reader with no completion request is not charged (the read audit that would find it is later
+  work); a
+  child key relied on while it is still open (a cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
   would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default
@@ -13969,7 +14075,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   caller before the default's rows are rekeyed (WP-4636).
   Accepted-side evidence through a substituted function return type, an
   alias-template key or a typedef that depends on a partial's value is
-  covered separately by WP-4649.
+  covered separately by WP-4649; an alias-template key reaches an accepted
+  partial selected during its substitution through the delegation above.
   These rules are the coverage of dependence that a definition-time
   binding hides: would-be-dependent spellings in constraint regions
   (WP-4529), reads of value-dependent variables through resolved
@@ -14600,7 +14707,9 @@ when lookup reached an unusable declaration and `naming=` when available.
 A failed key prints
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
-and `delegation=<header>` for a linked edge to or from a committed attempt.
+and `delegation=<header>` for a linked edge to or from a committed attempt,
+or to a key whose closure is charged (§18.14.11: a charge a consumer
+reaches only through that edge).
 A deduction header uses the function template's semantic signature,
 template head and constraints, followed by the key arguments and
 `#<step>[<index>]/e<count>`.
@@ -15046,7 +15155,10 @@ special-member, type-trait, and partial-specialization match attempts:
   A memoized **successful** deduction hit is not counted as a reuse of nested
   `PartialMatch` keys: its result is identical by construction, and any
   selection change at the repeat call appears directly as a written-ref
-  difference at the call row itself.
+  difference at the call row itself. Nor does the hit re-link the attempt
+  keys its signature placed, so a recording key whose call hits the memo
+  (a second alias making the same call as a first, among others) records
+  no delegation to a charged one (§18.14.11): a known limit, WP-5107.
 - **Rollback and rekeying:** `truncate`, `drop_specs_since`, `update_spec`,
   `pin_token_less_since`, `replace_token_less_cause_since`,
   `drop_token_less_matching`, `rekey_token_less_since`, and `claim_range`

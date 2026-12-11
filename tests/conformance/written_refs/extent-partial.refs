@@ -151,6 +151,7 @@
 57:15-57:25  concept  'SatVarRead' -> SatVarRead@43:28 in=static_assert@57:1
 57:35-57:45  concept  'SatVarRead' -> SatVarRead@43:28 in=static_assert@57:1
 keys  key=alias:AliasTag1@37:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:AliasTag1@37:26<int> delegation=partial:Prov@19:8<int, void>
 keys  key=alias:AliasTag1@37:26<int> place=written:nns@51:15
 keys  key=alias:AliasTag1@37:26<int> made=spec:37:56-37:59 type 'tag' -> Prov<int>::tag@21:9 spec=AliasTag1@37:26
 keys  key=alias:AliasTag1@37:26<int> root[0]=typename Prov<int>::tag
@@ -162,6 +163,7 @@ keys  key=alias:AliasTag1@37:26<long> made=spec:37:56-37:59 type 'tag' -> Prov<l
 keys  key=alias:AliasTag1@37:26<long> root[0]=typename Prov<long>::tag
 keys  key=alias:AliasTag1@37:26<long> unaccounted-misses=1
 keys  key=alias:AliasTag2@38:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:AliasTag2@38:26<int> delegation=partial:Prov@19:8<int, void>
 keys  key=alias:AliasTag2@38:26<int> place=written:nns@52:15
 keys  key=alias:AliasTag2@38:26<int> made=spec:38:56-38:59 type 'tag' -> Prov<int>::tag@21:9 spec=AliasTag2@38:26
 keys  key=alias:AliasTag2@38:26<int> root[0]=typename Prov<int>::tag
@@ -173,6 +175,7 @@ keys  key=alias:AliasTag2@38:26<long> made=spec:38:56-38:59 type 'tag' -> Prov<l
 keys  key=alias:AliasTag2@38:26<long> root[0]=typename Prov<long>::tag
 keys  key=alias:AliasTag2@38:26<long> unaccounted-misses=1
 keys  key=base-clause:BaseTag1@39:27<int> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:BaseTag1@39:27<int> delegation=partial:Prov@19:8<int, void>
 keys  key=base-clause:BaseTag1@39:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseTag1@39:27<int> root[0]=Prov<int>::tag
 keys  key=base-clause:BaseTag1@39:27<int> unaccounted-misses=1
@@ -182,6 +185,7 @@ keys  key=base-clause:BaseTag1@39:27<long> place=unplaced reason=class-definitio
 keys  key=base-clause:BaseTag1@39:27<long> root[0]=Prov<long>::tag
 keys  key=base-clause:BaseTag1@39:27<long> unaccounted-misses=1
 keys  key=base-clause:BaseTag2@40:27<int> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:BaseTag2@40:27<int> delegation=partial:Prov@19:8<int, void>
 keys  key=base-clause:BaseTag2@40:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:BaseTag2@40:27<int> root[0]=Prov<int>::tag
 keys  key=base-clause:BaseTag2@40:27<int> unaccounted-misses=1
@@ -191,6 +195,7 @@ keys  key=base-clause:BaseTag2@40:27<long> place=unplaced reason=class-definitio
 keys  key=base-clause:BaseTag2@40:27<long> root[0]=Prov<long>::tag
 keys  key=base-clause:BaseTag2@40:27<long> unaccounted-misses=1
 keys  key=default:Def1@29:48<int>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:Def1@29:48<int>#1 delegation=partial:Prov@19:8<int, void>
 keys  key=default:Def1@29:48<int>#1 place=written:nns@47:15
 keys  key=default:Def1@29:48<int>#1 made=spec:29:38-29:39 expr 'v' -> Prov<int>::v@20:25 spec=Def1@29:48
 keys  key=default:Def1@29:48<int>#1 root[0]=true
@@ -202,6 +207,7 @@ keys  key=default:Def1@29:48<long>#1 made=spec:29:38-29:39 expr 'v' -> Prov<long
 keys  key=default:Def1@29:48<long>#1 root[0]=false
 keys  key=default:Def1@29:48<long>#1 unaccounted-misses=1
 keys  key=default:Def2@30:48<int>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:Def2@30:48<int>#1 delegation=partial:Prov@19:8<int, void>
 keys  key=default:Def2@30:48<int>#1 place=written:nns@48:15
 keys  key=default:Def2@30:48<int>#1 made=spec:30:38-30:39 expr 'v' -> Prov<int>::v@20:25 spec=Def2@30:48
 keys  key=default:Def2@30:48<int>#1 root[0]=true
@@ -213,6 +219,7 @@ keys  key=default:Def2@30:48<long>#1 made=spec:30:38-30:39 expr 'v' -> Prov<long
 keys  key=default:Def2@30:48<long>#1 root[0]=false
 keys  key=default:Def2@30:48<long>#1 unaccounted-misses=1
 keys  key=default:DefTypedef1@31:57<int>#1 rows=2 unaccounted=1 cert=0
+keys  key=default:DefTypedef1@31:57<int>#1 delegation=partial:Prov@19:8<int, void>
 keys  key=default:DefTypedef1@31:57<int>#1 place=written:nns@49:15
 keys  key=default:DefTypedef1@31:57<int>#1 made=spec:31:38-31:41 nns 'tag' -> Prov<int>::tag@21:9 spec=DefTypedef1@31:57
 keys  key=default:DefTypedef1@31:57<int>#1 made=spec:31:43-31:48 expr 'value' -> IC<bool, true>::value@9:56 spec=DefTypedef1@31:57
@@ -226,6 +233,7 @@ keys  key=default:DefTypedef1@31:57<long>#1 made=spec:31:43-31:48 expr 'value' -
 keys  key=default:DefTypedef1@31:57<long>#1 root[0]=false
 keys  key=default:DefTypedef1@31:57<long>#1 unaccounted-misses=1
 keys  key=default:DefTypedef2@34:57<int>#1 rows=2 unaccounted=1 cert=0
+keys  key=default:DefTypedef2@34:57<int>#1 delegation=partial:Prov@19:8<int, void>
 keys  key=default:DefTypedef2@34:57<int>#1 place=written:nns@50:15
 keys  key=default:DefTypedef2@34:57<int>#1 made=spec:34:38-34:41 nns 'tag' -> Prov<int>::tag@21:9 spec=DefTypedef2@34:57
 keys  key=default:DefTypedef2@34:57<int>#1 made=spec:34:43-34:48 expr 'value' -> IC<bool, true>::value@9:56 spec=DefTypedef2@34:57
@@ -276,6 +284,7 @@ keys  key=partial:Prov@19:8<long, void> root[0]=long
 keys  key=partial:Prov@19:8<long, void> root[1]=failed
 keys  key=partial:Prov@19:8<long, void> unaccounted-misses=1
 keys  key=sat:SatVal1@41:28<int> rows=1 unaccounted=1 cert=0
+keys  key=sat:SatVal1@41:28<int> delegation=partial:Prov@19:8<int, void>
 keys  key=sat:SatVal1@41:28<int> place=written:concept@55:15
 keys  key=sat:SatVal1@41:28<int> made=spec:41:47-41:48 expr 'v' -> Prov<int>::v@20:25 spec=SatVal1@41:28
 keys  key=sat:SatVal1@41:28<int> root[0]=Prov<int>::v
@@ -287,6 +296,7 @@ keys  key=sat:SatVal1@41:28<long> made=spec:41:47-41:48 expr 'v' -> Prov<long>::
 keys  key=sat:SatVal1@41:28<long> root[0]=Prov<long>::v
 keys  key=sat:SatVal1@41:28<long> unaccounted-misses=1
 keys  key=sat:SatVal2@42:28<int> rows=1 unaccounted=1 cert=0
+keys  key=sat:SatVal2@42:28<int> delegation=partial:Prov@19:8<int, void>
 keys  key=sat:SatVal2@42:28<int> place=written:concept@56:15
 keys  key=sat:SatVal2@42:28<int> made=spec:42:47-42:48 expr 'v' -> Prov<int>::v@20:25 spec=SatVal2@42:28
 keys  key=sat:SatVal2@42:28<int> root[0]=Prov<int>::v

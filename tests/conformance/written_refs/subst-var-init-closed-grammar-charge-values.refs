@@ -735,35 +735,43 @@ keys  key=base-clause:UseValReadFailed@110:8<long> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseValReadFailed@110:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseValReadFailed@110:8<long> root[0]=IC<bool, HasValReadFailed<long>::value>
 keys  key=base-clause:UseValReadFailed@110:8<long> unaccounted-misses=1
-keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 fail=sema_typename_nested_not_found at=258:68
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 place=spec:expr@262:36 in=HasCandDefTarg<long>@257:8
-keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 unaccounted-misses=1
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=90:48
 keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 place=spec:expr@93:36 in=HasCtorValRead<long>@88:8
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 unaccounted-misses=1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 rows=0 unaccounted=1 failed cert=0
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 fail=child child=default:BoxDefault@239:8<TagProv<long>>#1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 delegation=default:BoxDefault@239:8<TagProv<long>>#1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 place=spec:expr@246:36 in=HasDepDefaultArg<long>@241:8
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 unaccounted-misses=1
-keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=122:47
 keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 place=spec:expr@125:36 in=HasEnumRead<long>@120:8
-keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=189:41
 keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 place=spec:expr@192:36 in=HasOwnQualMember<long>@187:8
-keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 fail=sema_typename_nested_not_found at=205:41
 keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 place=spec:expr@208:36 in=HasOwnQualTmpl<long>@203:8
-keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>::type *) -> char template<type-parameter-0-0><long>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=140:54
 keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 place=spec:expr@143:36 in=HasSizeofRead<long>@138:8
-keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=72:48
 keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 place=spec:expr@75:36 in=HasValRead<long>@70:8
-keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 rows=3 unaccounted=0 failed cert=1
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 unaccounted-misses=1
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 fail=sema_typename_nested_not_found at=104:51
 keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 place=spec:expr@107:36 in=HasValReadFailed<int>@102:8
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 unaccounted-misses=1
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 rows=1 unaccounted=0 cert=0
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 delegation=base-clause:TagProv@237:8<int>
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 place=spec:expr@246:36 in=HasDepDefaultArg<int>@241:8
