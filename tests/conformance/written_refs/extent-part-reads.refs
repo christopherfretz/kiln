@@ -188,18 +188,23 @@
 120:48-120:51  type  'Sig' -> Has18::Sig@119:9 in=(anonymous)@120:61
 120:54-120:55  nns  'U' -> U@120:19 in=(anonymous)@120:61
 120:57-120:58  expr  'f' -> (dependent) q=120:54 in=(anonymous)@120:61 dep-lookup=type-member
+120:57-120:58  expr  'f' -> Prov18<int>::f@117:46 key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&Has18<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 failed
 120:53-120:54  operator  '&' -> (dependent) in=(anonymous)@120:61 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+120:53-120:54  operator  '&' -> (builtin) key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&Has18<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 how=builtin routes=none failed
 120:39-120:47  template  'SameDecl' -> SameDecl@53:32 in=(anonymous)@120:61
 122:49-122:50  type  'T' -> T@118:17 in=Has18::value@122:21
 122:42-122:48  template  'Prov18' -> Prov18@116:27 in=Has18::value@122:21
 122:37-122:41  expr  'test' -> (dependent) in=Has18::value@122:21 def=2
 122:37-122:41  expr  'test' def=Has18::test@120:34
 122:37-122:41  expr  'test' def=Has18::test@121:36
-124:48-124:49  type  'T' -> T@124:17 in=P18@124:27
-124:42-124:47  nns  'Has18' -> Has18@118:27 in=P18@124:27
-124:52-124:57  expr  'value' -> (dependent) q=124:42 in=P18@124:27 dep-lookup=type-member
-124:33-124:35  base  'IC' -> IC@33:32 in=P18@124:27
-125:13-125:16  template  'P18' -> P18@124:27 in=p18@125:7
+122:37-122:41  expr  'test' -> Has18<int>::test<Prov18<int>>@121:36 found=Has18<int>::test@121:36 spec=Has18<int>@118:27 routes=none
+124:47-124:48  type  'T' -> T@124:17 in=P18@124:26
+124:41-124:46  nns  'Has18' -> Has18@118:27 in=P18@124:26
+124:51-124:56  expr  'value' -> (dependent) q=124:41 in=P18@124:26 dep-lookup=type-member
+124:51-124:56  expr  'value' -> Has18<int>::value@122:21 spec=P18@124:26
+124:51-124:56  expr  'value' -> Has18<int>::value@122:21 key=alias:P18@124:26<int>
+124:32-124:34  template  'IC' -> IC@33:32 in=P18@124:26
+125:13-125:16  template  'P18' -> P18@124:26 in=p18@125:7
 127:67-127:68  type  'X' -> X@44:8 in=M19::g@127:54
 127:69-127:70  type  'S' -> S@40:8 in=M19::g@127:54
 127:74-127:75  member  'v' -> X::v@45:7 in=M19::g@127:54
@@ -372,18 +377,24 @@
 201:48-201:51  type  'Sig' -> CHas18::Sig@200:9 in=(anonymous)@201:61
 201:54-201:55  nns  'U' -> U@201:19 in=(anonymous)@201:61
 201:57-201:58  expr  'f' -> (dependent) q=201:54 in=(anonymous)@201:61 dep-lookup=type-member
+201:57-201:58  expr  'f' -> CProv18<int>::f@198:47 spec=CHas18<int>::test<CProv18<int>>@201:34
 201:53-201:54  operator  '&' -> (dependent) in=(anonymous)@201:61 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+201:53-201:54  operator  '&' -> (builtin) spec=CHas18<int>::test<CProv18<int>>@201:34 how=builtin routes=none
 201:39-201:47  template  'SameDecl' -> SameDecl@53:32 in=(anonymous)@201:61
 203:50-203:51  type  'T' -> T@199:17 in=CHas18::value@203:21
 203:42-203:49  template  'CProv18' -> CProv18@197:27 in=CHas18::value@203:21
 203:37-203:41  expr  'test' -> (dependent) in=CHas18::value@203:21 def=2
 203:37-203:41  expr  'test' def=CHas18::test@201:34
 203:37-203:41  expr  'test' def=CHas18::test@202:36
-205:50-205:51  type  'T' -> T@205:17 in=CP18@205:27
-205:43-205:49  nns  'CHas18' -> CHas18@199:27 in=CP18@205:27
-205:54-205:59  expr  'value' -> (dependent) q=205:43 in=CP18@205:27 dep-lookup=type-member
-205:34-205:36  base  'IC' -> IC@33:32 in=CP18@205:27
-206:14-206:18  template  'CP18' -> CP18@205:27 in=cp18@206:7
+203:37-203:41  expr  'test' -> CHas18<int>::test<CProv18<int>>@201:34 found=CHas18<int>::test@201:34 spec=CHas18<int>@199:27 routes=none
+203:37-203:41  expr  'test' -> CHas18<int>::test<CProv18<int>>@201:34 found=CHas18<int>::test@201:34 key=var-init:CHas18::value@203:21<int> routes=none
+205:49-205:50  type  'T' -> T@205:17 in=CP18@205:26
+205:42-205:48  nns  'CHas18' -> CHas18@199:27 in=CP18@205:26
+205:53-205:58  expr  'value' -> (dependent) q=205:42 in=CP18@205:26 dep-lookup=type-member
+205:53-205:58  expr  'value' -> CHas18<int>::value@203:21 spec=CP18@205:26
+205:53-205:58  expr  'value' -> CHas18<int>::value@203:21 key=alias:CP18@205:26<int>
+205:33-205:35  template  'IC' -> IC@33:32 in=CP18@205:26
+206:14-206:18  template  'CP18' -> CP18@205:26 in=cp18@206:7
 207:68-207:69  type  'X' -> X@44:8 in=CM19::g@207:55
 207:70-207:72  type  'SC' -> SC@41:8 in=CM19::g@207:55
 207:76-207:77  member  'v' -> X::v@45:7 in=CM19::g@207:55
@@ -491,6 +502,9 @@ keys  key=alias:CP16@192:26<int> root[0]=IC<int, sizeof(CK16) + 0 * sizeof(int)>
 keys  key=alias:CP17@195:26<int> rows=0 unaccounted=0
 keys  key=alias:CP17@195:26<int> place=written:template@196:14
 keys  key=alias:CP17@195:26<int> root[0]=IC<int, sizeof(CE17) + 0 * sizeof(int)>
+keys  key=alias:CP18@205:26<int> rows=1 unaccounted=0
+keys  key=alias:CP18@205:26<int> place=written:template@206:14
+keys  key=alias:CP18@205:26<int> root[0]=IC<bool, CHas18<int>::value>
 keys  key=alias:CP19@209:26<int> rows=1 unaccounted=0
 keys  key=alias:CP19@209:26<int> place=written:template@210:14
 keys  key=alias:CP19@209:26<int> root[0]=IC<int, CM19<int>::g()>
@@ -580,6 +594,11 @@ keys  key=alias:P17@114:26<int> rows=0 unaccounted=1
 keys  key=alias:P17@114:26<int> place=written:template@115:13
 keys  key=alias:P17@114:26<int> root[0]=IC<int, sizeof(E17) + 0 * sizeof(int)>
 keys  key=alias:P17@114:26<int> unaccounted-misses=1
+keys  key=alias:P18@124:26<int> rows=1 unaccounted=1
+keys  key=alias:P18@124:26<int> delegation=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&Has18<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1
+keys  key=alias:P18@124:26<int> place=written:template@125:13
+keys  key=alias:P18@124:26<int> root[0]=IC<bool, Has18<int>::value>
+keys  key=alias:P18@124:26<int> unaccounted-misses=1
 keys  key=alias:P19@129:26<int> rows=1 unaccounted=1
 keys  key=alias:P19@129:26<int> place=written:template@130:13
 keys  key=alias:P19@129:26<int> root[0]=IC<int, M19<int>::g()>
@@ -624,12 +643,17 @@ keys  key=alias:P9@87:26<int> rows=0 unaccounted=1
 keys  key=alias:P9@87:26<int> place=written:template@88:12
 keys  key=alias:P9@87:26<int> root[0]=IC<int, e9 + 0 * sizeof(int)>
 keys  key=alias:P9@87:26<int> unaccounted-misses=1
+keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&Has18<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&Has18<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&Has18<int>::(enclosing function)::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 place=spec:expr@122:37 in=Has18<int>@118:27
 keys  key=partial:Pick@32:37<false, Meta, Other> rows=0 unaccounted=0
 keys  key=partial:Pick@32:37<false, Meta, Other> place=spec-entry:nns@36:55 in=TrB<long>@36:27
 keys  key=partial:Pick@32:37<false, Meta, Other> place=unplaced reason=unrecorded-selection
 keys  key=partial:Pick@32:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@32:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@32:37<false, Meta, Other> root[2]=Other
+keys  key=var-init:CHas18::value@203:21<int> rows=1 unaccounted=0
+keys  key=var-init:CHas18::value@203:21<int> place=unplaced reason=class-definition
 token-less  40:53  builtin-conversion -> (builtin) in=S::operator D6 *@40:22 how=builtin
 token-less  41:55  builtin-conversion -> (builtin) in=SC::operator D6C *@41:23 how=builtin
 token-less  42:63  builtin-conversion -> (builtin) in=SN::operator D6 *@42:23 how=builtin
@@ -765,6 +789,7 @@ token-less  195:54  builtin-conversion -> (builtin) in=CP17@195:26 spec=CP17@195
 token-less  195:56  builtin-conversion -> (builtin) in=CP17@195:26 how=builtin
 token-less  198:62  conversion-function -> SC::operator D6C *@41:23 in=CProv18<int>::f@198:47 how=member
 token-less  198:62  builtin-conversion -> (builtin) in=CProv18<int>::f@198:47 how=builtin
+token-less  203:54  builtin-conversion -> (builtin) in=CHas18::value@203:21 spec=CHas18<int>@199:27 how=builtin
 token-less  203:61  builtin-conversion -> (builtin) in=CHas18::value@203:21 how=builtin
 token-less  207:70  conversion-function -> SC::operator D6C *@41:23 in=CM19::g@207:55 how=member
 token-less  207:70  builtin-conversion -> (builtin) in=CM19::g@207:55 how=builtin

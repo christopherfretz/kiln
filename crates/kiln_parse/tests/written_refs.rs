@@ -38067,7 +38067,7 @@ const WP5078_PART_CHARGED: [&str; 20] = [
     "alias:P17<int>",
     "alias:P19<int>",
     "alias:P20<int>",
-    "base-clause:P18<int>",
+    "alias:P18<int>",
 ];
 const WP5078_PART_CLEAN: [&str; 20] = [
     "alias:CP1<int>",
@@ -38089,7 +38089,7 @@ const WP5078_PART_CLEAN: [&str; 20] = [
     "alias:CP17<int>",
     "alias:CP19<int>",
     "alias:CP20<int>",
-    "base-clause:CP18<int>",
+    "alias:CP18<int>",
 ];
 const WP5078_PART_UNREAD: [&str; 8] = [
     "alias:O1<int>",

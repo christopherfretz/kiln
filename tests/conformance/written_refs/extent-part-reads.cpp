@@ -121,7 +121,7 @@ template <class T> struct Has18 {
   template <class U> static double test(...);
   static bool const value = (sizeof(test<Prov18<T>>(0)) == 1);
 };
-template <class T> struct P18 : IC<bool, Has18<T>::value> {};
+template <class T> using P18 = IC<bool, Has18<T>::value>;
 using p18 = P18<int>;
 // Read first outside any key.
 template <class T> struct M19 { static constexpr int g() { return X(S{}).v; } };
@@ -202,7 +202,7 @@ template <class T> struct CHas18 {
   template <class U> static double test(...);
   static bool const value = (sizeof(test<CProv18<T>>(0)) == 1);
 };
-template <class T> struct CP18 : IC<bool, CHas18<T>::value> {};
+template <class T> using CP18 = IC<bool, CHas18<T>::value>;
 using cp18 = CP18<int>;
 template <class T> struct CM19 { static constexpr int g() { return X(SC{}).v; } };
 constexpr int cw19 = CM19<int>::g();
