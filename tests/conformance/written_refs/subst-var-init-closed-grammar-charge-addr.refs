@@ -1,0 +1,661 @@
+spec-miss  223:38 spec=HasTargetFnTmpl::test@223:15 frame=discarded-no-key
+spec-miss  244:38 spec=HasTargetPlainPlusTmpl::test@244:15 frame=discarded-no-key
+13:20-13:21  type  'T' -> T@13:17 in=IC@14:8
+15:20-15:21  type  'T' -> T@13:17 in=IC::value@15:22
+15:30-15:31  expr  'v' -> v@13:22 in=IC::value@15:22
+19:1-19:2  type  'T' -> T@18:17 in=declval@19:5
+30:17-30:18  type  'T' -> T@29:17 in=EI@30:8
+30:8-30:10  spec-target  'EI' -> EI@28:8 in=EI@30:8
+31:16-31:17  type  'T' -> T@29:17 in=EI::type@31:9
+36:16-36:17  type  'A' -> A@34:25 in=CondT::type@36:9
+39:21-39:22  type  'A' -> A@38:17 in=CondT@39:8
+39:24-39:25  type  'C' -> C@38:26 in=CondT@39:8
+39:8-39:13  spec-target  'CondT' -> CondT@35:8 in=CondT@39:8
+40:16-40:17  type  'C' -> C@38:26 in=CondT::type@40:9
+45:23-45:24  type  'T' -> T@43:17 in=InnerCtor::InnerCtor<T>@46:3
+46:33-46:41  expr  'probe_fn' -> (dependent) in=InnerCtor::InnerCtor<T>@46:3 def=2+adl
+46:33-46:41  expr  'probe_fn' def=probe_fn@21:6
+46:33-46:41  expr  'probe_fn' def=probe_fn@22:6
+46:33-46:41  expr  'probe_fn' -> probe_fn@21:6 spec=InnerCtor<int>::InnerCtor<int>@46:3 adl-ns= routes=ord(::->probe_fn@21:6)
+46:33-46:41  expr  'probe_fn' -> probe_fn@22:6 spec=InnerCtor<long>::InnerCtor<long>@46:3 adl-ns= routes=ord(::->probe_fn@22:6)
+46:50-46:51  type  'U' -> U@45:19 in=InnerCtor::InnerCtor<T>@46:3
+46:42-46:49  expr  'declval' -> (dependent) in=InnerCtor::InnerCtor<T>@46:3 def=1+adl
+46:42-46:49  expr  'declval' def=declval@19:5
+46:42-46:49  expr  'declval' -> declval<int>@19:5 found=declval@19:5 spec=InnerCtor<int>::InnerCtor<int>@46:3 adl-ns= routes=ord(::->declval@19:5)
+46:42-46:49  expr  'declval' -> declval<long>@19:5 found=declval@19:5 spec=InnerCtor<long>::InnerCtor<long>@46:3 adl-ns= routes=ord(::->declval@19:5)
+50:13-50:14  type  'T' -> T@48:17 in=WrapCtor::m@50:16
+50:3-50:12  template  'InnerCtor' -> InnerCtor@44:8 in=WrapCtor::m@50:16
+53:20-53:21  type  'S' -> S@53:17 in=SameType@54:8
+59:20-59:21  type  'S' -> S@59:17 in=SameDecl@60:8
+61:20-61:21  type  'S' -> S@61:17 in=SameAlias@62:7
+70:37-70:45  expr  'probe_fn' -> (dependent) in=DepNoexceptProv::f@70:15 def=2+adl
+70:37-70:45  expr  'probe_fn' def=probe_fn@21:6
+70:37-70:45  expr  'probe_fn' def=probe_fn@22:6
+70:37-70:45  expr  'probe_fn' -> probe_fn@21:6 spec=DepNoexceptProv<int>::f@70:15 adl-ns= routes=ord(::->probe_fn@21:6)
+70:37-70:45  expr  'probe_fn' -> probe_fn@22:6 spec=DepNoexceptProv<long>::f@70:15 adl-ns= routes=ord(::->probe_fn@22:6)
+70:54-70:55  type  'T' -> T@68:17 in=DepNoexceptProv::f@70:15
+70:46-70:53  expr  'declval' -> (dependent) in=DepNoexceptProv::f@70:15 def=1+adl
+70:46-70:53  expr  'declval' def=declval@19:5
+70:46-70:53  expr  'declval' -> declval<int>@19:5 found=declval@19:5 spec=DepNoexceptProv<int>::f@70:15 adl-ns= routes=ord(::->declval@19:5)
+70:46-70:53  expr  'declval' -> declval<long>@19:5 found=declval@19:5 spec=DepNoexceptProv<long>::f@70:15 adl-ns= routes=ord(::->declval@19:5)
+78:38-78:41  type  'Sig' -> HasOffTypedef::Sig@76:9 in=(anonymous)@78:57
+78:44-78:45  nns  'U' -> U@77:19 in=(anonymous)@78:57
+78:47-78:48  expr  'f' -> (dependent) q=78:44 in=(anonymous)@78:57 dep-lookup=type-member
+78:47-78:48  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasOffTypedef<int>::test<DepNoexceptProv<int>>@78:15
+78:47-78:48  expr  'f' -> DepNoexceptProv<long>::f@70:15 key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 failed
+78:43-78:44  operator  '&' -> (dependent) in=(anonymous)@78:57 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+78:43-78:44  operator  '&' -> (builtin) spec=HasOffTypedef<int>::test<DepNoexceptProv<int>>@78:15 how=builtin routes=none
+78:43-78:44  operator  '&' -> (builtin) key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 how=builtin routes=none failed
+78:29-78:37  nns  'SameType' -> SameType@54:8 in=(anonymous)@78:57
+78:51-78:55  type  'type' -> (dependent) q=78:29 in=(anonymous)@78:57 dep-lookup=type-member
+78:51-78:55  type  'type' -> SameType<void (*)() noexcept, &DepNoexceptProv<int>::f>::type@55:9 spec=HasOffTypedef<int>::test<DepNoexceptProv<int>>@78:15
+81:57-81:58  type  'T' -> T@74:17 in=HasOffTypedef::value@81:21
+81:41-81:56  template  'DepNoexceptProv' -> DepNoexceptProv@69:8 in=HasOffTypedef::value@81:21
+81:36-81:40  expr  'test' -> (dependent) in=HasOffTypedef::value@81:21 def=2
+81:36-81:40  expr  'test' def=HasOffTypedef::test@78:15
+81:36-81:40  expr  'test' def=HasOffTypedef::test@80:17
+81:36-81:40  expr  'test' -> HasOffTypedef<int>::test<DepNoexceptProv<int>>@78:15 found=HasOffTypedef<int>::test@78:15 spec=HasOffTypedef<int>@75:8 routes=none
+81:36-81:40  expr  'test' -> HasOffTypedef<long>::test<DepNoexceptProv<long>>@80:17 found=HasOffTypedef<long>::test@80:17 spec=HasOffTypedef<long>@75:8 routes=none
+84:47-84:48  type  'T' -> T@83:17 in=UseOffTypedef@84:8
+84:33-84:46  nns  'HasOffTypedef' -> HasOffTypedef@75:8 in=UseOffTypedef@84:8
+84:51-84:56  expr  'value' -> (dependent) q=84:33 in=UseOffTypedef@84:8 dep-lookup=type-member
+84:51-84:56  expr  'value' -> HasOffTypedef<int>::value@81:21 spec=UseOffTypedef<int>@84:8
+84:51-84:56  expr  'value' -> HasOffTypedef<long>::value@81:21 spec=UseOffTypedef<long>@84:8
+84:51-84:56  expr  'value' -> HasOffTypedef<int>::value@81:21 key=base-clause:UseOffTypedef@84:8<int>
+84:51-84:56  expr  'value' -> HasOffTypedef<long>::value@81:21 key=base-clause:UseOffTypedef@84:8<long>
+84:24-84:26  base  'IC' -> IC@14:8 in=UseOffTypedef@84:8
+85:15-85:28  nns  'UseOffTypedef' -> UseOffTypedef@84:8 in=static_assert@85:1
+85:35-85:40  expr  'value' -> IC<bool, true>::value@15:22 q=85:15 in=static_assert@85:1
+86:16-86:29  nns  'UseOffTypedef' -> UseOffTypedef@84:8 in=static_assert@86:1
+86:37-86:42  expr  'value' -> IC<bool, false>::value@15:22 q=86:16 in=static_assert@86:1
+93:38-93:41  type  'Sig' -> HasOffNestedClass::Sig@91:9 in=(anonymous)@93:59
+93:44-93:45  nns  'U' -> U@92:19 in=(anonymous)@93:59
+93:47-93:48  expr  'f' -> (dependent) q=93:44 in=(anonymous)@93:59 dep-lookup=type-member
+93:47-93:48  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasOffNestedClass<int>::test<DepNoexceptProv<int>>@93:15
+93:47-93:48  expr  'f' -> DepNoexceptProv<long>::f@70:15 key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 failed
+93:43-93:44  operator  '&' -> (dependent) in=(anonymous)@93:59 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+93:43-93:44  operator  '&' -> (builtin) spec=HasOffNestedClass<int>::test<DepNoexceptProv<int>>@93:15 how=builtin routes=none
+93:43-93:44  operator  '&' -> (builtin) key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 how=builtin routes=none failed
+93:29-93:37  nns  'SameType' -> SameType@54:8 in=(anonymous)@93:59
+93:51-93:57  type  'Nested' -> (dependent) q=93:29 in=(anonymous)@93:59 dep-lookup=type-member
+93:51-93:57  type  'Nested' -> SameType<void (*)() noexcept, &DepNoexceptProv<int>::f>::Nested@56:10 spec=HasOffNestedClass<int>::test<DepNoexceptProv<int>>@93:15
+96:57-96:58  type  'T' -> T@89:17 in=HasOffNestedClass::value@96:21
+96:41-96:56  template  'DepNoexceptProv' -> DepNoexceptProv@69:8 in=HasOffNestedClass::value@96:21
+96:36-96:40  expr  'test' -> (dependent) in=HasOffNestedClass::value@96:21 def=2
+96:36-96:40  expr  'test' def=HasOffNestedClass::test@93:15
+96:36-96:40  expr  'test' def=HasOffNestedClass::test@95:17
+96:36-96:40  expr  'test' -> HasOffNestedClass<int>::test<DepNoexceptProv<int>>@93:15 found=HasOffNestedClass<int>::test@93:15 spec=HasOffNestedClass<int>@90:8 routes=none
+96:36-96:40  expr  'test' -> HasOffNestedClass<long>::test<DepNoexceptProv<long>>@95:17 found=HasOffNestedClass<long>::test@95:17 spec=HasOffNestedClass<long>@90:8 routes=none
+99:55-99:56  type  'T' -> T@98:17 in=UseOffNestedClass@99:8
+99:37-99:54  nns  'HasOffNestedClass' -> HasOffNestedClass@90:8 in=UseOffNestedClass@99:8
+99:59-99:64  expr  'value' -> (dependent) q=99:37 in=UseOffNestedClass@99:8 dep-lookup=type-member
+99:59-99:64  expr  'value' -> HasOffNestedClass<int>::value@96:21 spec=UseOffNestedClass<int>@99:8
+99:59-99:64  expr  'value' -> HasOffNestedClass<long>::value@96:21 spec=UseOffNestedClass<long>@99:8
+99:59-99:64  expr  'value' -> HasOffNestedClass<int>::value@96:21 key=base-clause:UseOffNestedClass@99:8<int>
+99:59-99:64  expr  'value' -> HasOffNestedClass<long>::value@96:21 key=base-clause:UseOffNestedClass@99:8<long>
+99:28-99:30  base  'IC' -> IC@14:8 in=UseOffNestedClass@99:8
+100:15-100:32  nns  'UseOffNestedClass' -> UseOffNestedClass@99:8 in=static_assert@100:1
+100:39-100:44  expr  'value' -> IC<bool, true>::value@15:22 q=100:15 in=static_assert@100:1
+101:16-101:33  nns  'UseOffNestedClass' -> UseOffNestedClass@99:8 in=static_assert@101:1
+101:41-101:46  expr  'value' -> IC<bool, false>::value@15:22 q=101:16 in=static_assert@101:1
+108:38-108:41  type  'Sig' -> HasOffNestedEnum::Sig@106:9 in=(anonymous)@108:63
+108:44-108:45  nns  'U' -> U@107:19 in=(anonymous)@108:63
+108:47-108:48  expr  'f' -> (dependent) q=108:44 in=(anonymous)@108:63 dep-lookup=type-member
+108:47-108:48  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasOffNestedEnum<int>::test<DepNoexceptProv<int>>@108:15
+108:47-108:48  expr  'f' -> DepNoexceptProv<long>::f@70:15 key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 failed
+108:43-108:44  operator  '&' -> (dependent) in=(anonymous)@108:63 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+108:43-108:44  operator  '&' -> (builtin) spec=HasOffNestedEnum<int>::test<DepNoexceptProv<int>>@108:15 how=builtin routes=none
+108:43-108:44  operator  '&' -> (builtin) key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 how=builtin routes=none failed
+108:29-108:37  nns  'SameType' -> SameType@54:8 in=(anonymous)@108:63
+108:51-108:61  type  'NestedEnum' -> (dependent) q=108:29 in=(anonymous)@108:63 dep-lookup=type-member
+108:51-108:61  type  'NestedEnum' -> SameType<void (*)() noexcept, &DepNoexceptProv<int>::f>::NestedEnum@57:8 spec=HasOffNestedEnum<int>::test<DepNoexceptProv<int>>@108:15
+111:57-111:58  type  'T' -> T@104:17 in=HasOffNestedEnum::value@111:21
+111:41-111:56  template  'DepNoexceptProv' -> DepNoexceptProv@69:8 in=HasOffNestedEnum::value@111:21
+111:36-111:40  expr  'test' -> (dependent) in=HasOffNestedEnum::value@111:21 def=2
+111:36-111:40  expr  'test' def=HasOffNestedEnum::test@108:15
+111:36-111:40  expr  'test' def=HasOffNestedEnum::test@110:17
+111:36-111:40  expr  'test' -> HasOffNestedEnum<int>::test<DepNoexceptProv<int>>@108:15 found=HasOffNestedEnum<int>::test@108:15 spec=HasOffNestedEnum<int>@105:8 routes=none
+111:36-111:40  expr  'test' -> HasOffNestedEnum<long>::test<DepNoexceptProv<long>>@110:17 found=HasOffNestedEnum<long>::test@110:17 spec=HasOffNestedEnum<long>@105:8 routes=none
+114:53-114:54  type  'T' -> T@113:17 in=UseOffNestedEnum@114:8
+114:36-114:52  nns  'HasOffNestedEnum' -> HasOffNestedEnum@105:8 in=UseOffNestedEnum@114:8
+114:57-114:62  expr  'value' -> (dependent) q=114:36 in=UseOffNestedEnum@114:8 dep-lookup=type-member
+114:57-114:62  expr  'value' -> HasOffNestedEnum<int>::value@111:21 spec=UseOffNestedEnum<int>@114:8
+114:57-114:62  expr  'value' -> HasOffNestedEnum<long>::value@111:21 spec=UseOffNestedEnum<long>@114:8
+114:57-114:62  expr  'value' -> HasOffNestedEnum<int>::value@111:21 key=base-clause:UseOffNestedEnum@114:8<int>
+114:57-114:62  expr  'value' -> HasOffNestedEnum<long>::value@111:21 key=base-clause:UseOffNestedEnum@114:8<long>
+114:27-114:29  base  'IC' -> IC@14:8 in=UseOffNestedEnum@114:8
+115:15-115:31  nns  'UseOffNestedEnum' -> UseOffNestedEnum@114:8 in=static_assert@115:1
+115:38-115:43  expr  'value' -> IC<bool, true>::value@15:22 q=115:15 in=static_assert@115:1
+116:16-116:32  nns  'UseOffNestedEnum' -> UseOffNestedEnum@114:8 in=static_assert@116:1
+116:40-116:45  expr  'value' -> IC<bool, false>::value@15:22 q=116:16 in=static_assert@116:1
+123:30-123:33  type  'Sig' -> HasOffAlias::Sig@121:9 in=(anonymous)@123:43
+123:36-123:37  nns  'U' -> U@122:19 in=(anonymous)@123:43
+123:39-123:40  expr  'f' -> (dependent) q=123:36 in=(anonymous)@123:43 dep-lookup=type-member
+123:39-123:40  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasOffAlias<int>::test<DepNoexceptProv<int>>@123:15
+123:39-123:40  expr  'f' -> DepNoexceptProv<long>::f@70:15 key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 failed
+123:35-123:36  operator  '&' -> (dependent) in=(anonymous)@123:43 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+123:35-123:36  operator  '&' -> (builtin) spec=HasOffAlias<int>::test<DepNoexceptProv<int>>@123:15 how=builtin routes=none
+123:35-123:36  operator  '&' -> (builtin) key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 how=builtin routes=none failed
+123:20-123:29  template  'SameAlias' -> SameAlias@62:7 in=(anonymous)@123:43
+126:57-126:58  type  'T' -> T@119:17 in=HasOffAlias::value@126:21
+126:41-126:56  template  'DepNoexceptProv' -> DepNoexceptProv@69:8 in=HasOffAlias::value@126:21
+126:36-126:40  expr  'test' -> (dependent) in=HasOffAlias::value@126:21 def=2
+126:36-126:40  expr  'test' def=HasOffAlias::test@123:15
+126:36-126:40  expr  'test' def=HasOffAlias::test@125:17
+126:36-126:40  expr  'test' -> HasOffAlias<int>::test<DepNoexceptProv<int>>@123:15 found=HasOffAlias<int>::test@123:15 spec=HasOffAlias<int>@120:8 routes=none
+126:36-126:40  expr  'test' -> HasOffAlias<long>::test<DepNoexceptProv<long>>@125:17 found=HasOffAlias<long>::test@125:17 spec=HasOffAlias<long>@120:8 routes=none
+129:43-129:44  type  'T' -> T@128:17 in=UseOffAlias@129:8
+129:31-129:42  nns  'HasOffAlias' -> HasOffAlias@120:8 in=UseOffAlias@129:8
+129:47-129:52  expr  'value' -> (dependent) q=129:31 in=UseOffAlias@129:8 dep-lookup=type-member
+129:47-129:52  expr  'value' -> HasOffAlias<int>::value@126:21 spec=UseOffAlias<int>@129:8
+129:47-129:52  expr  'value' -> HasOffAlias<long>::value@126:21 spec=UseOffAlias<long>@129:8
+129:47-129:52  expr  'value' -> HasOffAlias<int>::value@126:21 key=base-clause:UseOffAlias@129:8<int>
+129:47-129:52  expr  'value' -> HasOffAlias<long>::value@126:21 key=base-clause:UseOffAlias@129:8<long>
+129:22-129:24  base  'IC' -> IC@14:8 in=UseOffAlias@129:8
+130:15-130:26  nns  'UseOffAlias' -> UseOffAlias@129:8 in=static_assert@130:1
+130:33-130:38  expr  'value' -> IC<bool, true>::value@15:22 q=130:15 in=static_assert@130:1
+131:16-131:27  nns  'UseOffAlias' -> UseOffAlias@129:8 in=static_assert@131:1
+131:35-131:40  expr  'value' -> IC<bool, false>::value@15:22 q=131:16 in=static_assert@131:1
+138:42-138:45  type  'Sig' -> HasOffNestedArg::Sig@136:9 in=(anonymous)@138:62
+138:48-138:49  nns  'U' -> U@137:19 in=(anonymous)@138:62
+138:51-138:52  expr  'f' -> (dependent) q=138:48 in=(anonymous)@138:62 dep-lookup=type-member
+138:51-138:52  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasOffNestedArg<int>::test<DepNoexceptProv<int>>@138:15
+138:51-138:52  expr  'f' -> DepNoexceptProv<long>::f@70:15 key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 failed
+138:47-138:48  operator  '&' -> (dependent) in=(anonymous)@138:62 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+138:47-138:48  operator  '&' -> (builtin) spec=HasOffNestedArg<int>::test<DepNoexceptProv<int>>@138:15 how=builtin routes=none
+138:47-138:48  operator  '&' -> (builtin) key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 how=builtin routes=none failed
+138:33-138:41  nns  'SameType' -> SameType@54:8 in=(anonymous)@138:62
+138:55-138:59  type  'type' -> (dependent) q=138:33 in=(anonymous)@138:62 dep-lookup=type-member
+138:55-138:59  type  'type' -> SameType<void (*)() noexcept, &DepNoexceptProv<int>::f>::type@55:9 spec=HasOffNestedArg<int>::test<DepNoexceptProv<int>>@138:15
+138:20-138:23  template  'Box' -> Box@64:8 in=(anonymous)@138:62
+141:57-141:58  type  'T' -> T@134:17 in=HasOffNestedArg::value@141:21
+141:41-141:56  template  'DepNoexceptProv' -> DepNoexceptProv@69:8 in=HasOffNestedArg::value@141:21
+141:36-141:40  expr  'test' -> (dependent) in=HasOffNestedArg::value@141:21 def=2
+141:36-141:40  expr  'test' def=HasOffNestedArg::test@138:15
+141:36-141:40  expr  'test' def=HasOffNestedArg::test@140:17
+141:36-141:40  expr  'test' -> HasOffNestedArg<int>::test<DepNoexceptProv<int>>@138:15 found=HasOffNestedArg<int>::test@138:15 spec=HasOffNestedArg<int>@135:8 routes=none
+141:36-141:40  expr  'test' -> HasOffNestedArg<long>::test<DepNoexceptProv<long>>@140:17 found=HasOffNestedArg<long>::test@140:17 spec=HasOffNestedArg<long>@135:8 routes=none
+144:51-144:52  type  'T' -> T@143:17 in=UseOffNestedArg@144:8
+144:35-144:50  nns  'HasOffNestedArg' -> HasOffNestedArg@135:8 in=UseOffNestedArg@144:8
+144:55-144:60  expr  'value' -> (dependent) q=144:35 in=UseOffNestedArg@144:8 dep-lookup=type-member
+144:55-144:60  expr  'value' -> HasOffNestedArg<int>::value@141:21 spec=UseOffNestedArg<int>@144:8
+144:55-144:60  expr  'value' -> HasOffNestedArg<long>::value@141:21 spec=UseOffNestedArg<long>@144:8
+144:55-144:60  expr  'value' -> HasOffNestedArg<int>::value@141:21 key=base-clause:UseOffNestedArg@144:8<int>
+144:55-144:60  expr  'value' -> HasOffNestedArg<long>::value@141:21 key=base-clause:UseOffNestedArg@144:8<long>
+144:26-144:28  base  'IC' -> IC@14:8 in=UseOffNestedArg@144:8
+145:15-145:30  nns  'UseOffNestedArg' -> UseOffNestedArg@144:8 in=static_assert@145:1
+145:37-145:42  expr  'value' -> IC<bool, true>::value@15:22 q=145:15 in=static_assert@145:1
+146:16-146:31  nns  'UseOffNestedArg' -> UseOffNestedArg@144:8 in=static_assert@146:1
+146:39-146:44  expr  'value' -> IC<bool, false>::value@15:22 q=146:16 in=static_assert@146:1
+153:28-153:31  type  'Sig' -> HasOffReturn::Sig@151:9 in=HasOffReturn::test@153:47
+153:34-153:35  nns  'U' -> U@152:19 in=HasOffReturn::test@153:47
+153:37-153:38  expr  'f' -> (dependent) q=153:34 in=HasOffReturn::test@153:47 dep-lookup=type-member
+153:37-153:38  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasOffReturn<int>::test<DepNoexceptProv<int>>@153:47
+153:37-153:38  expr  'f' -> DepNoexceptProv<long>::f@70:15 key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 failed
+153:33-153:34  operator  '&' -> (dependent) in=HasOffReturn::test@153:47 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+153:33-153:34  operator  '&' -> (builtin) spec=HasOffReturn<int>::test<DepNoexceptProv<int>>@153:47 how=builtin routes=none
+153:33-153:34  operator  '&' -> (builtin) key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 how=builtin routes=none failed
+153:19-153:27  nns  'SameType' -> SameType@54:8 in=HasOffReturn::test@153:47
+153:41-153:45  type  'type' -> (dependent) q=153:19 in=HasOffReturn::test@153:47 dep-lookup=type-member
+153:41-153:45  type  'type' -> SameType<void (*)() noexcept, &DepNoexceptProv<int>::f>::type@55:9 spec=HasOffReturn<int>::test<DepNoexceptProv<int>>@153:47
+156:57-156:58  type  'T' -> T@149:17 in=HasOffReturn::value@156:21
+156:41-156:56  template  'DepNoexceptProv' -> DepNoexceptProv@69:8 in=HasOffReturn::value@156:21
+156:36-156:40  expr  'test' -> (dependent) in=HasOffReturn::value@156:21 def=2
+156:36-156:40  expr  'test' def=HasOffReturn::test@153:47
+156:36-156:40  expr  'test' def=HasOffReturn::test@155:15
+156:36-156:40  expr  'test' -> HasOffReturn<int>::test<DepNoexceptProv<int>>@153:47 found=HasOffReturn<int>::test@153:47 spec=HasOffReturn<int>@150:8 routes=none
+156:36-156:40  expr  'test' -> HasOffReturn<long>::test<DepNoexceptProv<long>>@155:15 found=HasOffReturn<long>::test@155:15 spec=HasOffReturn<long>@150:8 routes=none
+159:45-159:46  type  'T' -> T@158:17 in=UseOffReturn@159:8
+159:32-159:44  nns  'HasOffReturn' -> HasOffReturn@150:8 in=UseOffReturn@159:8
+159:49-159:54  expr  'value' -> (dependent) q=159:32 in=UseOffReturn@159:8 dep-lookup=type-member
+159:49-159:54  expr  'value' -> HasOffReturn<int>::value@156:21 spec=UseOffReturn<int>@159:8
+159:49-159:54  expr  'value' -> HasOffReturn<long>::value@156:21 spec=UseOffReturn<long>@159:8
+159:49-159:54  expr  'value' -> HasOffReturn<int>::value@156:21 key=base-clause:UseOffReturn@159:8<int>
+159:49-159:54  expr  'value' -> HasOffReturn<long>::value@156:21 key=base-clause:UseOffReturn@159:8<long>
+159:23-159:25  base  'IC' -> IC@14:8 in=UseOffReturn@159:8
+160:15-160:27  nns  'UseOffReturn' -> UseOffReturn@159:8 in=static_assert@160:1
+160:34-160:39  expr  'value' -> IC<bool, true>::value@15:22 q=160:15 in=static_assert@160:1
+161:16-161:28  nns  'UseOffReturn' -> UseOffReturn@159:8 in=static_assert@161:1
+161:36-161:41  expr  'value' -> IC<bool, false>::value@15:22 q=161:16 in=static_assert@161:1
+168:29-168:32  type  'Sig' -> HasOffClassQual::Sig@166:9 in=(anonymous)@168:59
+168:51-168:52  type  'T' -> T@164:17 in=(anonymous)@168:59
+168:35-168:50  nns  'DepNoexceptProv' -> DepNoexceptProv@69:8 in=(anonymous)@168:59
+168:55-168:56  expr  'f' -> (dependent) q=168:35 in=(anonymous)@168:59 dep-lookup=type-member
+168:55-168:56  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasOffClassQual<int>::test<int>@168:15
+168:55-168:56  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasOffClassQual<int>@165:8
+168:34-168:35  operator  '&' -> (dependent) in=(anonymous)@168:59 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+168:34-168:35  operator  '&' -> (builtin) spec=HasOffClassQual<int>::test<int>@168:15 how=builtin routes=none
+168:34-168:35  operator  '&' -> (builtin) spec=HasOffClassQual<int>@165:8 how=builtin routes=none
+168:20-168:28  template  'SameDecl' -> SameDecl@60:8 in=(anonymous)@168:59
+171:41-171:42  type  'T' -> T@164:17 in=HasOffClassQual::value@171:21
+171:36-171:40  expr  'test' -> (dependent) in=HasOffClassQual::value@171:21 def=2
+171:36-171:40  expr  'test' def=HasOffClassQual::test@168:15
+171:36-171:40  expr  'test' def=HasOffClassQual::test@170:17
+171:36-171:40  expr  'test' -> HasOffClassQual<int>::test<int>@168:15 found=HasOffClassQual<int>::test@168:15 spec=HasOffClassQual<int>@165:8 routes=none
+174:51-174:52  type  'T' -> T@173:17 in=UseOffClassQual@174:8
+174:35-174:50  nns  'HasOffClassQual' -> HasOffClassQual@165:8 in=UseOffClassQual@174:8
+174:55-174:60  expr  'value' -> (dependent) q=174:35 in=UseOffClassQual@174:8 dep-lookup=type-member
+174:55-174:60  expr  'value' -> HasOffClassQual<int>::value@171:21 spec=UseOffClassQual<int>@174:8
+174:55-174:60  expr  'value' -> HasOffClassQual<int>::value@171:21 key=base-clause:UseOffClassQual@174:8<int>
+174:26-174:28  base  'IC' -> IC@14:8 in=UseOffClassQual@174:8
+175:15-175:30  nns  'UseOffClassQual' -> UseOffClassQual@174:8 in=static_assert@175:1
+175:37-175:42  expr  'value' -> IC<bool, true>::value@15:22 q=175:15 in=static_assert@175:1
+184:31-184:34  type  'Sig' -> HasTargetDepNoexcept::Sig@182:9 in=(anonymous)@184:44
+184:37-184:38  nns  'U' -> U@183:19 in=(anonymous)@184:44
+184:40-184:41  expr  'f' -> (dependent) q=184:37 in=(anonymous)@184:44 dep-lookup=type-member
+184:40-184:41  expr  'f' -> DepNoexceptProv<int>::f@70:15 spec=HasTargetDepNoexcept<int>::test<DepNoexceptProv<int>>@184:17
+184:40-184:41  expr  'f' -> DepNoexceptProv<long>::f@70:15 key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 failed
+184:36-184:37  operator  '&' -> (dependent) in=(anonymous)@184:44 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+184:36-184:37  operator  '&' -> (builtin) spec=HasTargetDepNoexcept<int>::test<DepNoexceptProv<int>>@184:17 how=builtin routes=none
+184:36-184:37  operator  '&' -> (builtin) key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 how=builtin routes=none failed
+184:22-184:30  template  'SameDecl' -> SameDecl@60:8 in=(anonymous)@184:44
+187:57-187:58  type  'T' -> T@180:17 in=HasTargetDepNoexcept::value@187:21
+187:41-187:56  template  'DepNoexceptProv' -> DepNoexceptProv@69:8 in=HasTargetDepNoexcept::value@187:21
+187:36-187:40  expr  'test' -> (dependent) in=HasTargetDepNoexcept::value@187:21 def=2
+187:36-187:40  expr  'test' def=HasTargetDepNoexcept::test@184:17
+187:36-187:40  expr  'test' def=HasTargetDepNoexcept::test@186:15
+187:36-187:40  expr  'test' -> HasTargetDepNoexcept<int>::test<DepNoexceptProv<int>>@184:17 found=HasTargetDepNoexcept<int>::test@184:17 spec=HasTargetDepNoexcept<int>@181:8 routes=none
+187:36-187:40  expr  'test' -> HasTargetDepNoexcept<long>::test<DepNoexceptProv<long>>@186:15 found=HasTargetDepNoexcept<long>::test@186:15 spec=HasTargetDepNoexcept<long>@181:8 routes=none
+190:61-190:62  type  'T' -> T@189:17 in=UseTargetDepNoexcept@190:8
+190:40-190:60  nns  'HasTargetDepNoexcept' -> HasTargetDepNoexcept@181:8 in=UseTargetDepNoexcept@190:8
+190:65-190:70  expr  'value' -> (dependent) q=190:40 in=UseTargetDepNoexcept@190:8 dep-lookup=type-member
+190:65-190:70  expr  'value' -> HasTargetDepNoexcept<int>::value@187:21 spec=UseTargetDepNoexcept<int>@190:8
+190:65-190:70  expr  'value' -> HasTargetDepNoexcept<long>::value@187:21 spec=UseTargetDepNoexcept<long>@190:8
+190:65-190:70  expr  'value' -> HasTargetDepNoexcept<int>::value@187:21 key=base-clause:UseTargetDepNoexcept@190:8<int>
+190:65-190:70  expr  'value' -> HasTargetDepNoexcept<long>::value@187:21 key=base-clause:UseTargetDepNoexcept@190:8<long>
+190:31-190:33  base  'IC' -> IC@14:8 in=UseTargetDepNoexcept@190:8
+191:16-191:36  nns  'UseTargetDepNoexcept' -> UseTargetDepNoexcept@190:8 in=static_assert@191:1
+191:43-191:48  expr  'value' -> IC<bool, false>::value@15:22 q=191:16 in=static_assert@191:1
+192:15-192:35  nns  'UseTargetDepNoexcept' -> UseTargetDepNoexcept@190:8 in=static_assert@192:1
+192:43-192:48  expr  'value' -> IC<bool, true>::value@15:22 q=192:15 in=static_assert@192:1
+197:28-197:36  expr  'pick_ret' -> (dependent) in=AutoRetProv::f@197:15 def=2+adl
+197:28-197:36  expr  'pick_ret' def=pick_ret@24:5
+197:28-197:36  expr  'pick_ret' def=pick_ret@25:6
+197:28-197:36  expr  'pick_ret' -> pick_ret@24:5 spec=AutoRetProv<int>::f@197:15 adl-ns= routes=ord(::->pick_ret@24:5)
+197:28-197:36  expr  'pick_ret' -> pick_ret@25:6 spec=AutoRetProv<long>::f@197:15 adl-ns= routes=ord(::->pick_ret@25:6)
+197:37-197:38  type  'T' -> T@195:17 in=AutoRetProv::f@197:15
+203:29-203:32  type  'Sig' -> HasTargetAutoRet::Sig@201:9 in=(anonymous)@203:42
+203:35-203:36  nns  'U' -> U@202:19 in=(anonymous)@203:42
+203:38-203:39  expr  'f' -> (dependent) q=203:35 in=(anonymous)@203:42 dep-lookup=type-member
+203:38-203:39  expr  'f' -> AutoRetProv<int>::f@197:15 spec=HasTargetAutoRet<int>::test<AutoRetProv<int>>@203:15
+203:38-203:39  expr  'f' -> AutoRetProv<long>::f@197:15 key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 failed
+203:34-203:35  operator  '&' -> (dependent) in=(anonymous)@203:42 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+203:34-203:35  operator  '&' -> (builtin) spec=HasTargetAutoRet<int>::test<AutoRetProv<int>>@203:15 how=builtin routes=none
+203:34-203:35  operator  '&' -> (builtin) key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 how=builtin routes=none failed
+203:20-203:28  template  'SameDecl' -> SameDecl@60:8 in=(anonymous)@203:42
+206:53-206:54  type  'T' -> T@199:17 in=HasTargetAutoRet::value@206:21
+206:41-206:52  template  'AutoRetProv' -> AutoRetProv@196:8 in=HasTargetAutoRet::value@206:21
+206:36-206:40  expr  'test' -> (dependent) in=HasTargetAutoRet::value@206:21 def=2
+206:36-206:40  expr  'test' def=HasTargetAutoRet::test@203:15
+206:36-206:40  expr  'test' def=HasTargetAutoRet::test@205:17
+206:36-206:40  expr  'test' -> HasTargetAutoRet<int>::test<AutoRetProv<int>>@203:15 found=HasTargetAutoRet<int>::test@203:15 spec=HasTargetAutoRet<int>@200:8 routes=none
+206:36-206:40  expr  'test' -> HasTargetAutoRet<long>::test<AutoRetProv<long>>@205:17 found=HasTargetAutoRet<long>::test@205:17 spec=HasTargetAutoRet<long>@200:8 routes=none
+209:53-209:54  type  'T' -> T@208:17 in=UseTargetAutoRet@209:8
+209:36-209:52  nns  'HasTargetAutoRet' -> HasTargetAutoRet@200:8 in=UseTargetAutoRet@209:8
+209:57-209:62  expr  'value' -> (dependent) q=209:36 in=UseTargetAutoRet@209:8 dep-lookup=type-member
+209:57-209:62  expr  'value' -> HasTargetAutoRet<int>::value@206:21 spec=UseTargetAutoRet<int>@209:8
+209:57-209:62  expr  'value' -> HasTargetAutoRet<long>::value@206:21 spec=UseTargetAutoRet<long>@209:8
+209:57-209:62  expr  'value' -> HasTargetAutoRet<int>::value@206:21 key=base-clause:UseTargetAutoRet@209:8<int>
+209:57-209:62  expr  'value' -> HasTargetAutoRet<long>::value@206:21 key=base-clause:UseTargetAutoRet@209:8<long>
+209:27-209:29  base  'IC' -> IC@14:8 in=UseTargetAutoRet@209:8
+210:15-210:31  nns  'UseTargetAutoRet' -> UseTargetAutoRet@209:8 in=static_assert@210:1
+210:38-210:43  expr  'value' -> IC<bool, true>::value@15:22 q=210:15 in=static_assert@210:1
+211:16-211:32  nns  'UseTargetAutoRet' -> UseTargetAutoRet@209:8 in=static_assert@211:1
+211:40-211:45  expr  'value' -> IC<bool, false>::value@15:22 q=211:16 in=static_assert@211:1
+216:23-216:24  type  'T' -> T@214:17 in=FnTmplProv::f@217:68
+217:31-217:39  expr  'probe_fn' -> (dependent) in=FnTmplProv::f@217:68 def=2+adl
+217:31-217:39  expr  'probe_fn' def=probe_fn@21:6
+217:31-217:39  expr  'probe_fn' def=probe_fn@22:6
+217:31-217:39  expr  'probe_fn' -> probe_fn@21:6 spec=FnTmplProv<int>::f<int>@217:68 adl-ns= routes=ord(::->probe_fn@21:6)
+217:31-217:39  expr  'probe_fn' -> probe_fn@22:6 key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 adl-ns= routes=ord(::->probe_fn@22:6) failed
+217:48-217:49  type  'V' -> V@216:19 in=FnTmplProv::f@217:68
+217:40-217:47  expr  'declval' -> (dependent) in=FnTmplProv::f@217:68 def=1+adl
+217:40-217:47  expr  'declval' def=declval@19:5
+217:40-217:47  expr  'declval' -> declval<int>@19:5 found=declval@19:5 spec=FnTmplProv<int>::f<int>@217:68 adl-ns= routes=ord(::->declval@19:5)
+217:40-217:47  expr  'declval' -> declval<long>@19:5 found=declval@19:5 key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 adl-ns= routes=ord(::->declval@19:5) failed
+217:19-217:21  nns  'EI' -> EI@28:8 in=FnTmplProv::f@217:68
+217:63-217:67  type  'type' -> (dependent) q=217:19 in=FnTmplProv::f@217:68 dep-lookup=type-member
+217:63-217:67  type  'type' -> EI<true>::type@31:9 spec=FnTmplProv<int>::f<int>@217:68
+217:63-217:67  type  'type' -> (unresolved) key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false>@28:8 failed
+223:29-223:32  type  'Sig' -> HasTargetFnTmpl::Sig@221:9 in=(anonymous)@223:42
+223:35-223:36  nns  'U' -> U@222:19 in=(anonymous)@223:42
+223:38-223:39  expr  'f' -> (dependent) q=223:35 in=(anonymous)@223:42 dep-lookup=type-member
+223:38-223:39  expr  'f' -> FnTmplProv<int>::f<int>@217:68 found=FnTmplProv<int>::f@217:68 spec=HasTargetFnTmpl<int>::test<FnTmplProv<int>>@223:15
+223:34-223:35  operator  '&' -> (dependent) in=(anonymous)@223:42 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+223:34-223:35  operator  '&' -> (builtin) spec=HasTargetFnTmpl<int>::test<FnTmplProv<int>>@223:15 how=builtin routes=none
+223:34-223:35  operator  '&' -> (builtin) key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 how=builtin routes=none failed
+223:20-223:28  template  'SameDecl' -> SameDecl@60:8 in=(anonymous)@223:42
+226:52-226:53  type  'T' -> T@219:17 in=HasTargetFnTmpl::value@226:21
+226:41-226:51  template  'FnTmplProv' -> FnTmplProv@215:8 in=HasTargetFnTmpl::value@226:21
+226:36-226:40  expr  'test' -> (dependent) in=HasTargetFnTmpl::value@226:21 def=2
+226:36-226:40  expr  'test' def=HasTargetFnTmpl::test@223:15
+226:36-226:40  expr  'test' def=HasTargetFnTmpl::test@225:17
+226:36-226:40  expr  'test' -> HasTargetFnTmpl<int>::test<FnTmplProv<int>>@223:15 found=HasTargetFnTmpl<int>::test@223:15 spec=HasTargetFnTmpl<int>@220:8 routes=none
+226:36-226:40  expr  'test' -> HasTargetFnTmpl<long>::test<FnTmplProv<long>>@225:17 found=HasTargetFnTmpl<long>::test@225:17 spec=HasTargetFnTmpl<long>@220:8 routes=none
+229:51-229:52  type  'T' -> T@228:17 in=UseTargetFnTmpl@229:8
+229:35-229:50  nns  'HasTargetFnTmpl' -> HasTargetFnTmpl@220:8 in=UseTargetFnTmpl@229:8
+229:55-229:60  expr  'value' -> (dependent) q=229:35 in=UseTargetFnTmpl@229:8 dep-lookup=type-member
+229:55-229:60  expr  'value' -> HasTargetFnTmpl<int>::value@226:21 spec=UseTargetFnTmpl<int>@229:8
+229:55-229:60  expr  'value' -> HasTargetFnTmpl<long>::value@226:21 spec=UseTargetFnTmpl<long>@229:8
+229:55-229:60  expr  'value' -> HasTargetFnTmpl<int>::value@226:21 key=base-clause:UseTargetFnTmpl@229:8<int>
+229:55-229:60  expr  'value' -> HasTargetFnTmpl<long>::value@226:21 key=base-clause:UseTargetFnTmpl@229:8<long>
+229:26-229:28  base  'IC' -> IC@14:8 in=UseTargetFnTmpl@229:8
+230:15-230:30  nns  'UseTargetFnTmpl' -> UseTargetFnTmpl@229:8 in=static_assert@230:1
+230:37-230:42  expr  'value' -> IC<bool, true>::value@15:22 q=230:15 in=static_assert@230:1
+231:16-231:31  nns  'UseTargetFnTmpl' -> UseTargetFnTmpl@229:8 in=static_assert@231:1
+231:39-231:44  expr  'value' -> IC<bool, false>::value@15:22 q=231:16 in=static_assert@231:1
+237:23-237:24  type  'T' -> T@234:17 in=PlainPlusTmplProv::f@238:68
+238:31-238:39  expr  'probe_fn' -> (dependent) in=PlainPlusTmplProv::f@238:68 def=2+adl
+238:31-238:39  expr  'probe_fn' def=probe_fn@21:6
+238:31-238:39  expr  'probe_fn' def=probe_fn@22:6
+238:31-238:39  expr  'probe_fn' -> probe_fn@21:6 spec=PlainPlusTmplProv<int>::f<int>@238:68 adl-ns= routes=ord(::->probe_fn@21:6)
+238:31-238:39  expr  'probe_fn' -> probe_fn@22:6 key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 adl-ns= routes=ord(::->probe_fn@22:6) failed
+238:48-238:49  type  'V' -> V@237:19 in=PlainPlusTmplProv::f@238:68
+238:40-238:47  expr  'declval' -> (dependent) in=PlainPlusTmplProv::f@238:68 def=1+adl
+238:40-238:47  expr  'declval' def=declval@19:5
+238:40-238:47  expr  'declval' -> declval<int>@19:5 found=declval@19:5 spec=PlainPlusTmplProv<int>::f<int>@238:68 adl-ns= routes=ord(::->declval@19:5)
+238:40-238:47  expr  'declval' -> declval<long>@19:5 found=declval@19:5 key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 adl-ns= routes=ord(::->declval@19:5) failed
+238:19-238:21  nns  'EI' -> EI@28:8 in=PlainPlusTmplProv::f@238:68
+238:63-238:67  type  'type' -> (dependent) q=238:19 in=PlainPlusTmplProv::f@238:68 dep-lookup=type-member
+238:63-238:67  type  'type' -> EI<true>::type@31:9 spec=PlainPlusTmplProv<int>::f<int>@238:68
+238:63-238:67  type  'type' -> (unresolved) key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false>@28:8 failed
+244:29-244:32  type  'Sig' -> HasTargetPlainPlusTmpl::Sig@242:9 in=(anonymous)@244:42
+244:35-244:36  nns  'U' -> U@243:19 in=(anonymous)@244:42
+244:38-244:39  expr  'f' -> (dependent) q=244:35 in=(anonymous)@244:42 dep-lookup=type-member
+244:38-244:39  expr  'f' -> PlainPlusTmplProv<int>::f<int>@238:68 found=PlainPlusTmplProv<int>::f@238:68 spec=HasTargetPlainPlusTmpl<int>::test<PlainPlusTmplProv<int>>@244:15
+244:34-244:35  operator  '&' -> (dependent) in=(anonymous)@244:42 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+244:34-244:35  operator  '&' -> (builtin) spec=HasTargetPlainPlusTmpl<int>::test<PlainPlusTmplProv<int>>@244:15 how=builtin routes=none
+244:34-244:35  operator  '&' -> (builtin) key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 how=builtin routes=none failed
+244:20-244:28  template  'SameDecl' -> SameDecl@60:8 in=(anonymous)@244:42
+247:59-247:60  type  'T' -> T@240:17 in=HasTargetPlainPlusTmpl::value@247:21
+247:41-247:58  template  'PlainPlusTmplProv' -> PlainPlusTmplProv@235:8 in=HasTargetPlainPlusTmpl::value@247:21
+247:36-247:40  expr  'test' -> (dependent) in=HasTargetPlainPlusTmpl::value@247:21 def=2
+247:36-247:40  expr  'test' def=HasTargetPlainPlusTmpl::test@244:15
+247:36-247:40  expr  'test' def=HasTargetPlainPlusTmpl::test@246:17
+247:36-247:40  expr  'test' -> HasTargetPlainPlusTmpl<int>::test<PlainPlusTmplProv<int>>@244:15 found=HasTargetPlainPlusTmpl<int>::test@244:15 spec=HasTargetPlainPlusTmpl<int>@241:8 routes=none
+247:36-247:40  expr  'test' -> HasTargetPlainPlusTmpl<long>::test<PlainPlusTmplProv<long>>@246:17 found=HasTargetPlainPlusTmpl<long>::test@246:17 spec=HasTargetPlainPlusTmpl<long>@241:8 routes=none
+250:65-250:66  type  'T' -> T@249:17 in=UseTargetPlainPlusTmpl@250:8
+250:42-250:64  nns  'HasTargetPlainPlusTmpl' -> HasTargetPlainPlusTmpl@241:8 in=UseTargetPlainPlusTmpl@250:8
+250:69-250:74  expr  'value' -> (dependent) q=250:42 in=UseTargetPlainPlusTmpl@250:8 dep-lookup=type-member
+250:69-250:74  expr  'value' -> HasTargetPlainPlusTmpl<int>::value@247:21 spec=UseTargetPlainPlusTmpl<int>@250:8
+250:69-250:74  expr  'value' -> HasTargetPlainPlusTmpl<long>::value@247:21 spec=UseTargetPlainPlusTmpl<long>@250:8
+250:69-250:74  expr  'value' -> HasTargetPlainPlusTmpl<int>::value@247:21 key=base-clause:UseTargetPlainPlusTmpl@250:8<int>
+250:69-250:74  expr  'value' -> HasTargetPlainPlusTmpl<long>::value@247:21 key=base-clause:UseTargetPlainPlusTmpl@250:8<long>
+250:33-250:35  base  'IC' -> IC@14:8 in=UseTargetPlainPlusTmpl@250:8
+251:15-251:37  nns  'UseTargetPlainPlusTmpl' -> UseTargetPlainPlusTmpl@250:8 in=static_assert@251:1
+251:44-251:49  expr  'value' -> IC<bool, true>::value@15:22 q=251:15 in=static_assert@251:1
+252:16-252:38  nns  'UseTargetPlainPlusTmpl' -> UseTargetPlainPlusTmpl@250:8 in=static_assert@252:1
+252:46-252:51  expr  'value' -> IC<bool, false>::value@15:22 q=252:16 in=static_assert@252:1
+257:50-257:58  expr  'pick_ret' -> (dependent) in=StaticVarProv::f@257:25 def=2+adl
+257:50-257:58  expr  'pick_ret' def=pick_ret@24:5
+257:50-257:58  expr  'pick_ret' def=pick_ret@25:6
+257:50-257:58  expr  'pick_ret' -> pick_ret@24:5 spec=StaticVarProv<int>@256:8 adl-ns= routes=ord(::->pick_ret@24:5)
+257:50-257:58  expr  'pick_ret' -> pick_ret@25:6 spec=StaticVarProv<long>@256:8 adl-ns= routes=ord(::->pick_ret@25:6)
+257:59-257:60  type  'T' -> T@255:17 in=StaticVarProv::f@257:25
+263:29-263:32  type  'Sig' -> HasTargetStaticVar::Sig@261:9 in=(anonymous)@263:42
+263:35-263:36  nns  'U' -> U@262:19 in=(anonymous)@263:42
+263:38-263:39  expr  'f' -> (dependent) q=263:35 in=(anonymous)@263:42 dep-lookup=type-member
+263:38-263:39  expr  'f' -> StaticVarProv<int>::f@257:25 spec=HasTargetStaticVar<int>::test<StaticVarProv<int>>@263:15
+263:38-263:39  expr  'f' -> StaticVarProv<long>::f@257:25 key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 failed
+263:34-263:35  operator  '&' -> (dependent) in=(anonymous)@263:42 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+263:34-263:35  operator  '&' -> (builtin) spec=HasTargetStaticVar<int>::test<StaticVarProv<int>>@263:15 how=builtin routes=none
+263:34-263:35  operator  '&' -> (builtin) key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 how=builtin routes=none failed
+263:20-263:28  template  'SameDecl' -> SameDecl@60:8 in=(anonymous)@263:42
+266:55-266:56  type  'T' -> T@259:17 in=HasTargetStaticVar::value@266:21
+266:41-266:54  template  'StaticVarProv' -> StaticVarProv@256:8 in=HasTargetStaticVar::value@266:21
+266:36-266:40  expr  'test' -> (dependent) in=HasTargetStaticVar::value@266:21 def=2
+266:36-266:40  expr  'test' def=HasTargetStaticVar::test@263:15
+266:36-266:40  expr  'test' def=HasTargetStaticVar::test@265:17
+266:36-266:40  expr  'test' -> HasTargetStaticVar<int>::test<StaticVarProv<int>>@263:15 found=HasTargetStaticVar<int>::test@263:15 spec=HasTargetStaticVar<int>@260:8 routes=none
+266:36-266:40  expr  'test' -> HasTargetStaticVar<long>::test<StaticVarProv<long>>@265:17 found=HasTargetStaticVar<long>::test@265:17 spec=HasTargetStaticVar<long>@260:8 routes=none
+269:57-269:58  type  'T' -> T@268:17 in=UseTargetStaticVar@269:8
+269:38-269:56  nns  'HasTargetStaticVar' -> HasTargetStaticVar@260:8 in=UseTargetStaticVar@269:8
+269:61-269:66  expr  'value' -> (dependent) q=269:38 in=UseTargetStaticVar@269:8 dep-lookup=type-member
+269:61-269:66  expr  'value' -> HasTargetStaticVar<int>::value@266:21 spec=UseTargetStaticVar<int>@269:8
+269:61-269:66  expr  'value' -> HasTargetStaticVar<long>::value@266:21 spec=UseTargetStaticVar<long>@269:8
+269:61-269:66  expr  'value' -> HasTargetStaticVar<int>::value@266:21 key=base-clause:UseTargetStaticVar@269:8<int>
+269:61-269:66  expr  'value' -> HasTargetStaticVar<long>::value@266:21 key=base-clause:UseTargetStaticVar@269:8<long>
+269:29-269:31  base  'IC' -> IC@14:8 in=UseTargetStaticVar@269:8
+270:15-270:33  nns  'UseTargetStaticVar' -> UseTargetStaticVar@269:8 in=static_assert@270:1
+270:40-270:45  expr  'value' -> IC<bool, true>::value@15:22 q=270:15 in=static_assert@270:1
+271:16-271:34  nns  'UseTargetStaticVar' -> UseTargetStaticVar@269:8 in=static_assert@271:1
+271:42-271:47  expr  'value' -> IC<bool, false>::value@15:22 q=271:16 in=static_assert@271:1
+281:48-281:49  type  'T' -> T@280:17 in=InheritedProv@281:8
+281:39-281:47  template  'WrapCtor' -> WrapCtor@49:8 in=InheritedProv@281:8
+281:55-281:61  type  'BaseNt' -> BaseNt@274:8 in=InheritedProv@281:8
+281:63-281:72  type  'BaseThrow' -> BaseThrow@277:8 in=InheritedProv@281:8
+281:24-281:29  nns  'CondT' -> CondT@35:8 in=InheritedProv@281:8
+281:75-281:79  base  'type' -> (dependent) q=281:24 in=InheritedProv@281:8 dep-lookup=type-member
+281:75-281:79  base  'type' -> CondT<false, BaseNt, BaseThrow>::type@40:9 spec=InheritedProv<long>@281:8
+281:75-281:79  base  'type' -> CondT<true, BaseNt, BaseThrow>::type@36:9 spec=InheritedProv<int>@281:8
+281:75-281:79  base  'type' -> CondT<false, BaseNt, BaseThrow>::type@40:9 key=base-clause:InheritedProv@281:8<long>
+281:75-281:79  base  'type' -> CondT<true, BaseNt, BaseThrow>::type@36:9 key=base-clause:InheritedProv@281:8<int>
+286:29-286:32  type  'Sig' -> HasTargetInherited::Sig@284:9 in=(anonymous)@286:42
+286:35-286:36  nns  'U' -> U@285:19 in=(anonymous)@286:42
+286:38-286:39  expr  'f' -> (dependent) q=286:35 in=(anonymous)@286:42 dep-lookup=type-member
+286:38-286:39  expr  'f' -> BaseNt::f@275:15 spec=HasTargetInherited<int>::test<InheritedProv<int>>@286:15 naming=InheritedProv<int>@281:8
+286:38-286:39  expr  'f' -> BaseThrow::f@278:15 key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 naming=InheritedProv<long>@281:8 failed
+286:34-286:35  operator  '&' -> (dependent) in=(anonymous)@286:42 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+286:34-286:35  operator  '&' -> (builtin) spec=HasTargetInherited<int>::test<InheritedProv<int>>@286:15 how=builtin routes=none
+286:34-286:35  operator  '&' -> (builtin) key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 how=builtin routes=none failed
+286:20-286:28  template  'SameDecl' -> SameDecl@60:8 in=(anonymous)@286:42
+289:55-289:56  type  'T' -> T@282:17 in=HasTargetInherited::value@289:21
+289:41-289:54  template  'InheritedProv' -> InheritedProv@281:8 in=HasTargetInherited::value@289:21
+289:36-289:40  expr  'test' -> (dependent) in=HasTargetInherited::value@289:21 def=2
+289:36-289:40  expr  'test' def=HasTargetInherited::test@286:15
+289:36-289:40  expr  'test' def=HasTargetInherited::test@288:17
+289:36-289:40  expr  'test' -> HasTargetInherited<int>::test<InheritedProv<int>>@286:15 found=HasTargetInherited<int>::test@286:15 spec=HasTargetInherited<int>@283:8 routes=none
+289:36-289:40  expr  'test' -> HasTargetInherited<long>::test<InheritedProv<long>>@288:17 found=HasTargetInherited<long>::test@288:17 spec=HasTargetInherited<long>@283:8 routes=none
+292:57-292:58  type  'T' -> T@291:17 in=UseTargetInherited@292:8
+292:38-292:56  nns  'HasTargetInherited' -> HasTargetInherited@283:8 in=UseTargetInherited@292:8
+292:61-292:66  expr  'value' -> (dependent) q=292:38 in=UseTargetInherited@292:8 dep-lookup=type-member
+292:61-292:66  expr  'value' -> HasTargetInherited<int>::value@289:21 spec=UseTargetInherited<int>@292:8
+292:61-292:66  expr  'value' -> HasTargetInherited<long>::value@289:21 spec=UseTargetInherited<long>@292:8
+292:61-292:66  expr  'value' -> HasTargetInherited<int>::value@289:21 key=base-clause:UseTargetInherited@292:8<int>
+292:61-292:66  expr  'value' -> HasTargetInherited<long>::value@289:21 key=base-clause:UseTargetInherited@292:8<long>
+292:29-292:31  base  'IC' -> IC@14:8 in=UseTargetInherited@292:8
+293:15-293:33  nns  'UseTargetInherited' -> UseTargetInherited@292:8 in=static_assert@293:1
+293:40-293:45  expr  'value' -> IC<bool, true>::value@15:22 q=293:15 in=static_assert@293:1
+294:16-294:34  nns  'UseTargetInherited' -> UseTargetInherited@292:8 in=static_assert@294:1
+294:42-294:47  expr  'value' -> IC<bool, false>::value@15:22 q=294:16 in=static_assert@294:1
+keys  key=base-clause:InheritedProv@281:8<int> rows=1 unaccounted=1
+keys  key=base-clause:InheritedProv@281:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:InheritedProv@281:8<int> root[0]=CondT<noexcept(WrapCtor<int>()), BaseNt, BaseThrow>::type
+keys  key=base-clause:InheritedProv@281:8<int> unaccounted-misses=1
+keys  key=base-clause:InheritedProv@281:8<long> rows=1 unaccounted=1
+keys  key=base-clause:InheritedProv@281:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:InheritedProv@281:8<long> root[0]=CondT<noexcept(WrapCtor<long>()), BaseNt, BaseThrow>::type
+keys  key=base-clause:InheritedProv@281:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffAlias@129:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOffAlias@129:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffAlias@129:8<int> root[0]=IC<bool, HasOffAlias<int>::value>
+keys  key=base-clause:UseOffAlias@129:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffAlias@129:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOffAlias@129:8<long> delegation=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
+keys  key=base-clause:UseOffAlias@129:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffAlias@129:8<long> root[0]=IC<bool, HasOffAlias<long>::value>
+keys  key=base-clause:UseOffAlias@129:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffClassQual@174:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOffClassQual@174:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffClassQual@174:8<int> root[0]=IC<bool, HasOffClassQual<int>::value>
+keys  key=base-clause:UseOffClassQual@174:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedArg@144:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOffNestedArg@144:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffNestedArg@144:8<int> root[0]=IC<bool, HasOffNestedArg<int>::value>
+keys  key=base-clause:UseOffNestedArg@144:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedArg@144:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOffNestedArg@144:8<long> delegation=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
+keys  key=base-clause:UseOffNestedArg@144:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffNestedArg@144:8<long> root[0]=IC<bool, HasOffNestedArg<long>::value>
+keys  key=base-clause:UseOffNestedArg@144:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedClass@99:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOffNestedClass@99:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffNestedClass@99:8<int> root[0]=IC<bool, HasOffNestedClass<int>::value>
+keys  key=base-clause:UseOffNestedClass@99:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedClass@99:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOffNestedClass@99:8<long> delegation=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
+keys  key=base-clause:UseOffNestedClass@99:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffNestedClass@99:8<long> root[0]=IC<bool, HasOffNestedClass<long>::value>
+keys  key=base-clause:UseOffNestedClass@99:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedEnum@114:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOffNestedEnum@114:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffNestedEnum@114:8<int> root[0]=IC<bool, HasOffNestedEnum<int>::value>
+keys  key=base-clause:UseOffNestedEnum@114:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffNestedEnum@114:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOffNestedEnum@114:8<long> delegation=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
+keys  key=base-clause:UseOffNestedEnum@114:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffNestedEnum@114:8<long> root[0]=IC<bool, HasOffNestedEnum<long>::value>
+keys  key=base-clause:UseOffNestedEnum@114:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffReturn@159:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOffReturn@159:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffReturn@159:8<int> root[0]=IC<bool, HasOffReturn<int>::value>
+keys  key=base-clause:UseOffReturn@159:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffReturn@159:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOffReturn@159:8<long> delegation=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
+keys  key=base-clause:UseOffReturn@159:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffReturn@159:8<long> root[0]=IC<bool, HasOffReturn<long>::value>
+keys  key=base-clause:UseOffReturn@159:8<long> unaccounted-misses=1
+keys  key=base-clause:UseOffTypedef@84:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseOffTypedef@84:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffTypedef@84:8<int> root[0]=IC<bool, HasOffTypedef<int>::value>
+keys  key=base-clause:UseOffTypedef@84:8<int> unaccounted-misses=1
+keys  key=base-clause:UseOffTypedef@84:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseOffTypedef@84:8<long> delegation=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
+keys  key=base-clause:UseOffTypedef@84:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseOffTypedef@84:8<long> root[0]=IC<bool, HasOffTypedef<long>::value>
+keys  key=base-clause:UseOffTypedef@84:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetAutoRet@209:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetAutoRet@209:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetAutoRet@209:8<int> root[0]=IC<bool, HasTargetAutoRet<int>::value>
+keys  key=base-clause:UseTargetAutoRet@209:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetAutoRet@209:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetAutoRet@209:8<long> delegation=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1
+keys  key=base-clause:UseTargetAutoRet@209:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetAutoRet@209:8<long> root[0]=IC<bool, HasTargetAutoRet<long>::value>
+keys  key=base-clause:UseTargetAutoRet@209:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetDepNoexcept@190:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetDepNoexcept@190:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetDepNoexcept@190:8<int> root[0]=IC<bool, HasTargetDepNoexcept<int>::value>
+keys  key=base-clause:UseTargetDepNoexcept@190:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetDepNoexcept@190:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetDepNoexcept@190:8<long> delegation=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1
+keys  key=base-clause:UseTargetDepNoexcept@190:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetDepNoexcept@190:8<long> root[0]=IC<bool, HasTargetDepNoexcept<long>::value>
+keys  key=base-clause:UseTargetDepNoexcept@190:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetFnTmpl@229:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetFnTmpl@229:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetFnTmpl@229:8<int> root[0]=IC<bool, HasTargetFnTmpl<int>::value>
+keys  key=base-clause:UseTargetFnTmpl@229:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetFnTmpl@229:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetFnTmpl@229:8<long> delegation=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1
+keys  key=base-clause:UseTargetFnTmpl@229:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetFnTmpl@229:8<long> root[0]=IC<bool, HasTargetFnTmpl<long>::value>
+keys  key=base-clause:UseTargetFnTmpl@229:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetInherited@292:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetInherited@292:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetInherited@292:8<int> root[0]=IC<bool, HasTargetInherited<int>::value>
+keys  key=base-clause:UseTargetInherited@292:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetInherited@292:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetInherited@292:8<long> delegation=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1
+keys  key=base-clause:UseTargetInherited@292:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetInherited@292:8<long> root[0]=IC<bool, HasTargetInherited<long>::value>
+keys  key=base-clause:UseTargetInherited@292:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> root[0]=IC<bool, HasTargetPlainPlusTmpl<int>::value>
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> delegation=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> root[0]=IC<bool, HasTargetPlainPlusTmpl<long>::value>
+keys  key=base-clause:UseTargetPlainPlusTmpl@250:8<long> unaccounted-misses=1
+keys  key=base-clause:UseTargetStaticVar@269:8<int> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetStaticVar@269:8<int> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetStaticVar@269:8<int> root[0]=IC<bool, HasTargetStaticVar<int>::value>
+keys  key=base-clause:UseTargetStaticVar@269:8<int> unaccounted-misses=1
+keys  key=base-clause:UseTargetStaticVar@269:8<long> rows=1 unaccounted=1
+keys  key=base-clause:UseTargetStaticVar@269:8<long> delegation=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1
+keys  key=base-clause:UseTargetStaticVar@269:8<long> place=unplaced reason=class-definition
+keys  key=base-clause:UseTargetStaticVar@269:8<long> root[0]=IC<bool, HasTargetStaticVar<long>::value>
+keys  key=base-clause:UseTargetStaticVar@269:8<long> unaccounted-misses=1
+keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=0 failed
+keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=217:63
+keys  key=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 place=subst:deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1
+keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasOffAlias<long>::test(int *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@126:36 in=HasOffAlias<long>@120:8
+keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasOffNestedArg<long>::test(Box<typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type> *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@141:36 in=HasOffNestedArg<long>@135:8
+keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasOffNestedClass<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::Nested *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@96:36 in=HasOffNestedClass<long>@90:8
+keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasOffNestedEnum<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::NestedEnum *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@111:36 in=HasOffNestedEnum<long>@105:8
+keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasOffReturn<long>::test(int) -> typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type * template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@156:36 in=HasOffReturn<long>@150:8
+keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasOffTypedef<long>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@81:36 in=HasOffTypedef<long>@75:8
+keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasTargetAutoRet<long>::test(SameDecl<int (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><AutoRetProv<long>>#deduce/e1 place=spec:expr@206:36 in=HasTargetAutoRet<long>@200:8
+keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasTargetDepNoexcept<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> double template<type-parameter-0-0><DepNoexceptProv<long>>#deduce/e1 place=spec:expr@187:36 in=HasTargetDepNoexcept<long>@181:8
+keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 rows=1 unaccounted=1 failed
+keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 delegation=deduce:FnTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0
+keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 place=spec:expr@226:36 in=HasTargetFnTmpl<long>@220:8
+keys  key=deduce:HasTargetFnTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><FnTmplProv<long>>#deduce/e1 unaccounted-reach-short=223:38 expr 'f'
+keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasTargetInherited<long>::test(SameDecl<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><InheritedProv<long>>#deduce/e1 place=spec:expr@289:36 in=HasTargetInherited<long>@283:8
+keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 rows=1 unaccounted=1 failed
+keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 delegation=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0
+keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 place=spec:expr@247:36 in=HasTargetPlainPlusTmpl<long>@241:8
+keys  key=deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1 unaccounted-reach-short=244:38 expr 'f'
+keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
+keys  key=deduce:HasTargetStaticVar<long>::test(SameDecl<const int *, (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><StaticVarProv<long>>#deduce/e1 place=spec:expr@266:36 in=HasTargetStaticVar<long>@260:8
+keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=0 failed
+keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=238:63
+keys  key=deduce:PlainPlusTmplProv<long>::f() -> typename EI<(bool)noexcept(probe_fn(declval<DepNoexceptProv::type-parameter-0-0>())), void>::type template<type-parameter-0-0><long>#signature/e0 place=subst:deduce:HasTargetPlainPlusTmpl<long>::test(SameDecl<void (*)(), (<dependent type>)&HasOffTypedef<int>::test(typename SameType<void (*)() noexcept, (<dependent type>)&HasOffTypedef<int>::(enclosing function)::type-parameter-0-0::f>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::f> *) -> char template<type-parameter-0-0><PlainPlusTmplProv<long>>#deduce/e1
+keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> rows=0 unaccounted=0
+keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> place=subst:base-clause:InheritedProv@281:8<long>
+keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> root[0]=false
+keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> root[1]=BaseNt
+keys  key=partial:CondT@39:8<false, BaseNt, BaseThrow> root[2]=BaseThrow
+keys  key=partial:EI@30:8<true, void> rows=0 unaccounted=0
+keys  key=partial:EI@30:8<true, void> place=spec:expr@226:36 in=HasTargetFnTmpl<int>@220:8
+keys  key=partial:EI@30:8<true, void> place=spec:expr@247:36 in=HasTargetPlainPlusTmpl<int>@241:8
+keys  key=partial:EI@30:8<true, void> root[0]=true
+keys  key=partial:EI@30:8<true, void> root[1]=void
+token-less  81:61  builtin-conversion -> (builtin) in=HasOffTypedef::value@81:21 spec=HasOffTypedef<int>@75:8 how=builtin
+token-less  81:68  builtin-conversion -> (builtin) in=HasOffTypedef::value@81:21 how=builtin
+token-less  96:61  builtin-conversion -> (builtin) in=HasOffNestedClass::value@96:21 spec=HasOffNestedClass<int>@90:8 how=builtin
+token-less  96:68  builtin-conversion -> (builtin) in=HasOffNestedClass::value@96:21 how=builtin
+token-less  111:61  builtin-conversion -> (builtin) in=HasOffNestedEnum::value@111:21 spec=HasOffNestedEnum<int>@105:8 how=builtin
+token-less  111:68  builtin-conversion -> (builtin) in=HasOffNestedEnum::value@111:21 how=builtin
+token-less  126:61  builtin-conversion -> (builtin) in=HasOffAlias::value@126:21 spec=HasOffAlias<int>@120:8 how=builtin
+token-less  126:68  builtin-conversion -> (builtin) in=HasOffAlias::value@126:21 how=builtin
+token-less  141:61  builtin-conversion -> (builtin) in=HasOffNestedArg::value@141:21 spec=HasOffNestedArg<int>@135:8 how=builtin
+token-less  141:68  builtin-conversion -> (builtin) in=HasOffNestedArg::value@141:21 how=builtin
+token-less  171:44  builtin-conversion -> (builtin) in=HasOffClassQual::value@171:21 spec=HasOffClassQual<int>@165:8 how=builtin
+token-less  171:51  builtin-conversion -> (builtin) in=HasOffClassQual::value@171:21 how=builtin
+token-less  187:61  builtin-conversion -> (builtin) in=HasTargetDepNoexcept::value@187:21 spec=HasTargetDepNoexcept<int>@181:8 how=builtin
+token-less  187:68  builtin-conversion -> (builtin) in=HasTargetDepNoexcept::value@187:21 how=builtin
+token-less  206:57  builtin-conversion -> (builtin) in=HasTargetAutoRet::value@206:21 spec=HasTargetAutoRet<int>@200:8 how=builtin
+token-less  206:64  builtin-conversion -> (builtin) in=HasTargetAutoRet::value@206:21 how=builtin
+token-less  226:56  builtin-conversion -> (builtin) in=HasTargetFnTmpl::value@226:21 spec=HasTargetFnTmpl<int>@220:8 how=builtin
+token-less  226:63  builtin-conversion -> (builtin) in=HasTargetFnTmpl::value@226:21 how=builtin
+token-less  247:63  builtin-conversion -> (builtin) in=HasTargetPlainPlusTmpl::value@247:21 spec=HasTargetPlainPlusTmpl<int>@241:8 how=builtin
+token-less  247:70  builtin-conversion -> (builtin) in=HasTargetPlainPlusTmpl::value@247:21 how=builtin
+token-less  257:66  builtin-conversion -> (builtin) in=StaticVarProv::f@257:25 spec=StaticVarProv<long>@256:8 how=builtin
+token-less  266:59  builtin-conversion -> (builtin) in=HasTargetStaticVar::value@266:21 spec=HasTargetStaticVar<int>@260:8 how=builtin
+token-less  266:66  builtin-conversion -> (builtin) in=HasTargetStaticVar::value@266:21 how=builtin
+token-less  289:59  builtin-conversion -> (builtin) in=HasTargetInherited::value@289:21 spec=HasTargetInherited<int>@283:8 how=builtin
+token-less  289:66  builtin-conversion -> (builtin) in=HasTargetInherited::value@289:21 how=builtin

@@ -582,16 +582,23 @@ impl Sema<'_, '_> {
     /// expression of its body may throw. Without a body, the body is
     /// built in an unevaluated context and discarded. Sets it on every
     /// declaration; returns whether it is non-throwing.
-    pub(crate) fn resolve_cmp_exc(&mut self, first: DeclId) -> bool {
+    ///
+    /// The computation is a lazy member extent (spec/ast.md §18.14.11,
+    /// WP-5033 M3): `observed` when the caller reads the result now.
+    pub(crate) fn resolve_cmp_exc(&mut self, first: DeclId, observed: bool) -> bool {
         if self.special.cmp.defining.contains(&first) {
+            if observed {
+                self.reach_part(crate::written_keys::OnDemandPart::ExceptionSpec, first);
+            }
             return false;
         }
+        let me = self.begin_member_extent(first, observed);
         let def = self
             .ast
             .redecls_of(first)
             .find_map(|r| self.ast.decls.function(r).and_then(|x| x.body));
-        let nothrow = if let Some(body) = def {
-            !self.stmt_can_throw(body, 0)
+        let read = if let Some(body) = def {
+            Some(body)
         } else if let Some((d, k, loc)) = self.cmp_to_define(first) {
             let saved = self.push_synth(d, SynthKind::Comparison(k), loc);
             self.unevaluated += 1;
@@ -599,10 +606,21 @@ impl Sema<'_, '_> {
             let body = self.build_cmp_body(d, k, loc);
             let _ = self.special.cmp.defining.pop();
             self.pop_synth(saved);
-            body.is_none_or(|b| !self.stmt_can_throw(b, 0))
+            body
         } else {
-            true
+            None
         };
+        let nothrow = read.is_none_or(|b| !self.stmt_can_throw(b, 0));
+        if me.is_active()
+            && let Some(b) = read
+        {
+            let mut exprs = Vec::new();
+            self.stmt_exprs(b, 0, &mut exprs);
+            for e in exprs {
+                self.trait_operation_walk(e, true);
+            }
+        }
+        self.end_member_extent(me, None, crate::written_keys::MemberFact::ExceptionSpec);
         let spec = if nothrow {
             ExcSpec::BasicNoexcept
         } else {
@@ -621,6 +639,47 @@ impl Sema<'_, '_> {
             }
         }
         nothrow
+    }
+
+    /// The expressions [`Self::stmt_can_throw`] may read in `s`.
+    fn stmt_exprs(&self, s: StmtId, depth: u32, out: &mut Vec<ExprId>) {
+        if depth > MAX_DEPTH * 4 {
+            return;
+        }
+        let st = &self.ast.stmts;
+        let var_init = |d: DeclId| self.ast.decls.var(d).and_then(|v| v.init);
+        match st.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                for c in self.ast.lists.iter(st.compound_body(s)) {
+                    self.stmt_exprs(c, depth + 1, out);
+                }
+            }
+            StmtKind::IfStmt => {
+                let d = st.if_data(s);
+                out.extend(d.cond_var.and_then(var_init));
+                out.extend(d.cond);
+                for c in [d.init, d.then, d.els].into_iter().flatten() {
+                    self.stmt_exprs(c, depth + 1, out);
+                }
+            }
+            StmtKind::ForStmt => {
+                let d = st.loop_data(s);
+                out.extend(d.cond);
+                out.extend(d.inc);
+                for c in [d.init, d.body].into_iter().flatten() {
+                    self.stmt_exprs(c, depth + 1, out);
+                }
+            }
+            StmtKind::ReturnStmt => out.extend(st.return_value(s)),
+            StmtKind::IndirectGotoStmt => out.push(st.indirect_goto_target(s)),
+            StmtKind::DeclStmt => {
+                out.extend(
+                    self.ast.lists.iter::<DeclId>(st.decl_stmt_decls(s)).filter_map(var_init),
+                );
+            }
+            StmtKind::ExprStmt => out.push(st.expr_stmt_expr(s)),
+            _ => {}
+        }
     }
 
     /// Whether an expression of the synthesized statement `s` may throw.

@@ -842,6 +842,23 @@ impl Substituter<'_, '_, '_> {
             self.sema.act_on_end_template_param_default(saved);
             let a = a?;
             let _ = self.sema.builder().set_template_default(np, a);
+            // Record the exact `written_spec_row()` owner under which a
+            // deferred member-template NTTP default was substituted so PCH
+            // snapshots carry it and BMI `image_complete_spec` records it
+            // live without a second structural walk (spec/ast.md §18.11.1,
+            // §18.16, WP-5037).
+            if self.sema.records_written_refs()
+                && let kiln_ast::types::ArgView::Expr { expr, .. } = a.view()
+            {
+                let sub_ule = self.sema.addr_operand(expr);
+                if self.sema.ast.exprs.get(sub_ule).kind()
+                    == kiln_ast::expr::ExprKind::UnresolvedLookupExpr
+                    && let Some((owner, None)) = self.sema.written_spec_row()
+                {
+                    let owner = self.sema.ast.first(owner);
+                    self.sema.ast.written_refs.note_member_default_spec_owner(np, owner);
+                }
+            }
             // Keep the parameter's pattern origin. Written-reference
             // accounting uses it to locate the default's written region.
             self.sema.ast.templates.set_instantiated_from(np, p);

@@ -132,16 +132,23 @@ impl Sema<'_, '_> {
     /// with one or more eligible default constructors, all trivial. The
     /// implicit default constructor is declared first when it decides the
     /// answer (whether it is deleted, [class.default.ctor]/2, needs
-    /// overload resolution on the subobjects).
+    /// overload resolution on the subobjects). Its declaration is read
+    /// exactly then, whoever declared it (spec/ast.md §18.14.11, WP-5033
+    /// M3): declared now, its lazy member extent charges; declared before,
+    /// the M3 probe charges as that declaration did. Otherwise the answer
+    /// does not depend on its deletedness (a non-trivial one leaves it
+    /// false either way).
     pub(crate) fn is_trivial_class(&mut self, r: DeclId) -> bool {
         if !self.is_trivially_copyable_class(r) {
             return false;
         }
         let d = self.class_def(r);
-        if self.needs_implicit(d, SpecialKind::DefaultCtor)
-            && self.has_trivial(d, SpecialKind::DefaultCtor)
-        {
-            self.ensure_implicit(d, SpecialKind::DefaultCtor);
+        if self.has_trivial(d, SpecialKind::DefaultCtor) {
+            if self.needs_implicit(d, SpecialKind::DefaultCtor) {
+                self.ensure_implicit(d, SpecialKind::DefaultCtor);
+            } else {
+                self.probe_implicit_special(d, SpecialKind::DefaultCtor);
+            }
         }
         let e = self.eligible_specials(d, SpecialKind::DefaultCtor);
         e.any && e.all_trivial

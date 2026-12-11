@@ -867,8 +867,27 @@ impl Sema<'_, '_> {
     /// `e`, a function template-id not called: the `DeclRefExpr` naming
     /// the one specialization it names ([over.over]/3), else `e`.
     pub fn resolve_single_template_id(&mut self, e: ExprId) -> ExprId {
-        if self.ast.exprs.get(e).kind() != ExprKind::UnresolvedLookupExpr {
+        let node = self.ast.exprs.get(e);
+        if node.kind() != ExprKind::UnresolvedLookupExpr {
             return e;
+        }
+        // [temp.dep.expr]/3, [over.over]/1: keep a type-dependent template-id
+        // unresolved until instantiation whenever instantiation or target
+        // deduction can still select a different overload (multiple
+        // candidates, a static member template, or the operand of unary `&`).
+        // A sole non-static member template-id not under `&` (e.g.
+        // `F::tm<long>` inside a class template pattern) still resolves at
+        // definition time so invalid uncalled / no-object uses diagnose there,
+        // matching clang.
+        if node.ty() == QualType::DEPENDENT {
+            let cands = self.ule_candidates(e);
+            let sole_non_static_member = !self.address_operand
+                && cands.len() == 1
+                && self.kind_of(cands[0].0) == DeclKind::FunctionTemplate
+                && self.is_class_member_ref(self.templated_or_self(cands[0].0));
+            if !sole_non_static_member {
+                return e;
+            }
         }
         // A template-id whose omitted template parameter has a lambda in its
         // default template argument yields a fresh closure type on every
@@ -876,6 +895,16 @@ impl Sema<'_, '_> {
         // resolution (perform step) selects the specialization matching
         // clang, without forming a throwaway specialization here.
         if self.ule_may_use_default_lambda(e) {
+            return e;
+        }
+        // Keep a multi-template function template-id in a non-type template
+        // parameter default argument as an `UnresolvedLookupExpr`, matching
+        // clang and keeping `TemplateTables::defaults`, AST, PCH and BMI
+        // independent of use order (WP-5035). Single-template template-ids
+        // still resolve early as before.
+        if (self.templ.nttp_default_parse || self.templ.member_head_default)
+            && self.ule_has_multiple_function_templates(e)
+        {
             return e;
         }
         // clang resolves the template-id only where it is used: the
@@ -919,6 +948,21 @@ impl Sema<'_, '_> {
         // overload. Keep the `UnresolvedLookupExpr` unresolved until a
         // target type arrives or a no-target context resolves it late.
         if self.has_undeduced_return_type(d) {
+            rollback(self);
+            return e;
+        }
+        // A non-static member specialization would rewrite the template-id
+        // into a bound-member `this->m<...>` (capturing `this` and rejecting
+        // `&m<...>` before a target type arrives). When the overload set also
+        // contains a static member template, keep `e` unresolved so
+        // `[over.over]` can select the static template against the target.
+        if self.is_class_member_ref(d)
+            && !self.address_operand
+            && self.ule_candidates(e).iter().any(|&(c, _)| {
+                self.kind_of(c) == DeclKind::FunctionTemplate
+                    && self.is_static_method(self.templated_or_self(c))
+            })
+        {
             rollback(self);
             return e;
         }

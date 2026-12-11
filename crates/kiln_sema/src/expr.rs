@@ -3371,7 +3371,11 @@ impl Sema<'_, '_> {
         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
             let at = self.eloc(e);
             self.exc_spec_needed(d, at);
-            if self.deferring_template_id_use.is_none() {
+            if let Some(ule) = self.deferring_template_id_use {
+                if self.unevaluated == 0 && self.in_template() {
+                    self.defer_template_def_id_use(ule, e, d, at, true);
+                }
+            } else {
                 self.note_immediate_ref(e, d);
             }
         } else if self.unevaluated == 0
@@ -4316,11 +4320,22 @@ impl Sema<'_, '_> {
                     m.nns,
                     at,
                 );
-                (self.ast.exprs.get(ule).kind() == ExprKind::UnresolvedLookupExpr)
-                    .then_some((ule, targs))
+                if self.ast.exprs.get(ule).kind() == ExprKind::UnresolvedLookupExpr {
+                    // Record `expr_targs` unconditionally without a template-id
+                    // `end_loc`: `ule` is a synthetic `[over.over]` carrier
+                    // (never attached to the AST), so leaving `end_loc` unset
+                    // prevents `WrittenExtents` from attributing a partial
+                    // `sf<args>` orphan extent to `ule` (or to a discarded
+                    // `DeclRefExpr` during `retarget_template_id`), while the
+                    // live `MemberExpr` `r` keeps the full `base.sf<args>`
+                    // extent via `keep_template_id_end(x, r)` (WP-4993).
+                    let _ = self.ast.templates.expr_targs.insert(ule, targs);
+                    Some(ule)
+                } else {
+                    None
+                }
             });
-            let saved_defer =
-                std::mem::replace(&mut self.deferring_template_id_use, ule.map(|(u, _)| u));
+            let saved_defer = std::mem::replace(&mut self.deferring_template_id_use, ule);
             let r = self.finish_member_winner(&m, d, f, at);
             self.deferring_template_id_use = saved_defer;
             // Move any template-pattern written-ref node from the discarded
@@ -4329,14 +4344,10 @@ impl Sema<'_, '_> {
             // `&this->sf<int>` ends at the template-id's `>` (spec/ast.md §21).
             self.keep_template_id_end(x, r);
             if !self.is_err_expr(r)
-                && let Some((ule, targs)) = ule
+                && let Some(ule) = ule
             {
-                let _ = self.ast.templates.expr_targs.insert(ule, targs);
                 if let Some(&b) = self.ast.templates.expr_begin.get(x) {
                     let _ = self.ast.templates.expr_begin.insert(ule, b);
-                }
-                if let Some(end) = self.ast.exprs.end_loc(x) {
-                    self.set_template_id_end(ule, end);
                 }
                 let _ = self.ovl.template_id_refs.insert(r, ule);
             }

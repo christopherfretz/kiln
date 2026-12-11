@@ -851,6 +851,112 @@ vec_t v_gnu;
     assert!(id_uncovered.is_empty(), "uncovered written expr IDs: {id_uncovered:?}");
 }
 
+/// WP-4993: `&s_obj.sf<int>` and related explicit-object static member
+/// function template-id forms (single, qualified, pointer/arrow, `this->`,
+/// parenthesized, `[over.over]`-retargeted, and template-instantiated) have
+/// zero uncovered written extents while preserving full `base.sf<args>` /
+/// `&base.sf<args>` extents on the live `MemberExpr` / `UnaryOperator` nodes.
+#[test]
+fn member_template_id_address_zero_orphans() {
+    let src = "\
+struct S {
+  template <typename T> static void sf(T) {}
+  template <typename T> static void ov(T) {}
+  template <typename T, typename U> static void ov(T, U) {}
+  void in_class() {
+    void (*a1)(int) = &this->sf<int>;
+    void (*a2)(int) = &this->S::sf<int>;
+    void (*a3)(int, double) = &this->ov<int>;
+    void (*a4)(int, double) = &this->S::ov<int>;
+    (void)a1; (void)a2; (void)a3; (void)a4;
+  }
+};
+S s_obj;
+S *s_ptr = &s_obj;
+void (*mem_obj_decay)(int) = s_obj.sf<int>;
+void (*mem_obj_addr)(int) = &s_obj.sf<int>;
+void (*mem_ptr_addr)(int) = &s_ptr->sf<int>;
+void (*mem_qual_addr)(int) = &s_obj.S::sf<int>;
+void (*mem_paren_addr)(int) = &(s_obj.sf<int>);
+void (*mem_retarget_obj)(int, double) = &s_obj.ov<int>;
+void (*mem_retarget_ptr)(int, double) = &s_ptr->ov<int>;
+void (*mem_retarget_qual)(int, double) = &s_obj.S::ov<int>;
+template <typename C, typename T> void inst_mem(C &c, C *p) {
+  void (*i1)(T) = &c.template sf<T>;
+  void (*i2)(T, double) = &p->template ov<T>;
+  (void)i1; (void)i2;
+}
+void run_inst() { inst_mem<S, int>(s_obj, s_ptr); }
+";
+    let p = parse(src);
+    let reached = walk_reachable(&p.ast);
+    let unreachable_set: HashSet<ExprId> = p.ast.unreachable_exprs().into_iter().collect();
+    let extents = WrittenExtents::new(&p.ast);
+    let client_ext =
+        ExprExtents::new(&p.ast, &p.sm, &p.interner, LexOptions::new(ParseOptions::default().std));
+    let mut reached_extents: HashSet<(Loc, Loc)> = HashSet::new();
+    let mut live_texts: Vec<(ExprKind, String)> = Vec::new();
+    for &e in &reached {
+        if let Some(ext) = extents.get(e) {
+            reached_extents.insert(ext);
+        }
+        if let Some((fid, b, en)) = client_ext.written_range(e) {
+            live_texts.push((
+                p.ast.exprs.get(e).kind(),
+                p.sm.text(fid)[b as usize..en as usize].to_owned(),
+            ));
+        }
+    }
+
+    let mut orphans = Vec::new();
+    let mut live_missed = Vec::new();
+    for raw in 1..=p.ast.exprs.len() as u32 {
+        let e = ExprId::new(raw);
+        let Some(ext) = extents.get(e) else { continue };
+        if reached.contains(&e) {
+            continue;
+        }
+        if !reached_extents.contains(&ext) {
+            let kind = p.ast.exprs.get(e).kind();
+            let lc = p.sm.line_col(p.ast.exprs.get(e).loc()).map(|l| (l.line, l.col));
+            let text = client_ext
+                .written_range(e)
+                .map(|(fid, b, en)| p.sm.text(fid)[b as usize..en as usize].to_owned());
+            orphans.push(format!("e{raw} {kind:?}@{lc:?} {text:?}"));
+            if !unreachable_set.contains(&e) {
+                live_missed.push(format!("e{raw} {kind:?}@{lc:?}"));
+            }
+        }
+    }
+    assert!(live_missed.is_empty(), "live exprs missed: {live_missed:?}");
+    assert!(orphans.is_empty(), "unexpected extent orphans: {orphans:?}");
+
+    for (kind, text) in [
+        (ExprKind::MemberExpr, "s_obj.sf<int>"),
+        (ExprKind::UnaryOperator, "&s_obj.sf<int>"),
+        (ExprKind::MemberExpr, "s_ptr->sf<int>"),
+        (ExprKind::UnaryOperator, "&s_ptr->sf<int>"),
+        (ExprKind::MemberExpr, "s_obj.S::sf<int>"),
+        (ExprKind::UnaryOperator, "&s_obj.S::sf<int>"),
+        (ExprKind::UnaryOperator, "&(s_obj.sf<int>)"),
+        (ExprKind::MemberExpr, "this->sf<int>"),
+        (ExprKind::UnaryOperator, "&this->sf<int>"),
+        (ExprKind::MemberExpr, "this->S::sf<int>"),
+        (ExprKind::UnaryOperator, "&this->S::sf<int>"),
+        (ExprKind::MemberExpr, "s_obj.ov<int>"),
+        (ExprKind::UnaryOperator, "&s_obj.ov<int>"),
+        (ExprKind::MemberExpr, "s_ptr->ov<int>"),
+        (ExprKind::UnaryOperator, "&s_ptr->ov<int>"),
+        (ExprKind::MemberExpr, "s_obj.S::ov<int>"),
+        (ExprKind::UnaryOperator, "&s_obj.S::ov<int>"),
+    ] {
+        assert!(
+            live_texts.iter().any(|(k, t)| *k == kind && t == text),
+            "missing live {kind:?} extent `{text}`"
+        );
+    }
+}
+
 fn cpp_files(dir: &Path) -> Vec<PathBuf> {
     fn visit(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -907,11 +1013,11 @@ fn regression_gate_written_refs_corpus_orphans() {
     // structured-binding lookups and references at the `[` (token-less
     // rows, §18.15), and a member coroutine's promise-constructor argument
     // `*this` at the function's name ([dcl.fct.def.coroutine]/5;
-    // `is_synth_protocol_node`).
-    // +1 (42): the unreachable `sf` UnresolvedLookupExpr of `&s_obj.sf<int>` in
-    // template-id-value-routes.cpp (WP-4964 test on WP-4790 code); no live
-    // expression is missed. Tracked to remove as a follow-up.
-    const MAX_EXTENT_ORPHANS: usize = 42;
+    // `is_synth_protocol_node`). 56 since pseudo-dtor-late-and-arrow-attempt.cpp
+    // (15 uncovered pseudo-destructor name extents, the same without its fix).
+    // 72 since extent-trait-reads.cpp: 16 unreachable nodes of the
+    // synthesized body of a defaulted `operator==` (line 67).
+    const MAX_EXTENT_ORPHANS: usize = 72;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
