@@ -216,7 +216,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// (computed exception specifications that read an unproved part).
 /// Version 196 (WP-5001) carries the passed `Deduction` step identities
 /// (`key_passes`) after the outer-bound records in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 196;
+/// Version 198 (WP-5087) carries the made-by links of template-keyed rows
+/// (`made_by`) after `exc_spec_miss` in `refs`, and the `place_incomplete`
+/// tag 9 (`ParentOmitted`) for a key whose enclosing attempt is left out.
+pub(crate) const IMAGE_VERSION: u32 = 198;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

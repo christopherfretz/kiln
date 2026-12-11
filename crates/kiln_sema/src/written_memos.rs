@@ -212,6 +212,11 @@ impl Sema<'_, '_> {
                     if let Some(search) = search {
                         self.ast.written_refs.set_spec_search(id, search);
                     }
+                    // A replayed made-by row gains the replaying key as a
+                    // maker (§18.14.12).
+                    if let Some(kind) = self.ast.written_refs.spec_template_kind(id) {
+                        self.note_key_scope_twin(None, id, kind);
+                    }
                     self.capture_written_memo(natural, Event::Row(id));
                 }
                 Lookup::Miss(at, frame) => {

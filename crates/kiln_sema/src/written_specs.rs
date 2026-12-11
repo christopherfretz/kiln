@@ -330,7 +330,7 @@ impl Sema<'_, '_> {
                     || (self.alias_guide_frame(f)
                         && frames[scope.depth..i].iter().all(|f| self.direct_alias_frame(f))))
             {
-                return Some(Rows(scope.owner, None));
+                return Some(Rows(scope.owner, self.alias_guide_row_kind(scope.owner)));
             }
             if let Some((depth, s)) = over
                 && i < depth as usize
@@ -372,7 +372,7 @@ impl Sema<'_, '_> {
                 FrameKind::BuildingDeductionGuides => {
                     if self.kind_of(f.template) == DeclKind::TypeAliasTemplate {
                         let alias = self.written_template_owner(f.template).unwrap_or(f.template);
-                        return Some(Rows(alias, None));
+                        return Some(Rows(alias, self.alias_guide_row_kind(alias)));
                     }
                     return frames[..=i]
                         .iter()
@@ -384,7 +384,17 @@ impl Sema<'_, '_> {
                 _ => return None,
             }
         }
-        guide.map(|scope| Rows(scope.owner, None)).or_else(|| over.map(|(_, s)| Rows(s, None)))
+        guide
+            .map(|scope| Rows(scope.owner, self.alias_guide_row_kind(scope.owner)))
+            .or_else(|| over.map(|(_, s)| Rows(s, None)))
+    }
+
+    /// The made-by kind of a row an alias template's deduction guides
+    /// record under `owner`: `Alias` when `owner` is the alias template
+    /// itself (a template-keyed row no key scope makes, §18.14.12), none
+    /// for a specialization.
+    fn alias_guide_row_kind(&self, owner: DeclId) -> Option<SpecUnkeyedKind> {
+        kiln_ast::templates::is_template_kind(self.kind_of(owner)).then_some(SpecUnkeyedKind::Alias)
     }
 
     /// A cached alias lookup has the same write-time owner it would have
@@ -3225,10 +3235,14 @@ impl Sema<'_, '_> {
             let id = self.ast.written_refs.push_spec(row);
             self.note_spec_row_for_entry(row.spec, row.entry, id);
             if let Some(kind) = keys.template_kind
-                && row.unkeyed == 0
                 && (entity.is_some() || builtin)
             {
-                self.note_key_scope_twin(key.map(|(scope, _)| scope), id, kind);
+                // A made-by row (§18.14.12): linked to the key its run
+                // commits, else marked.
+                self.ast.written_refs.note_template_keyed_spec(id, kind);
+                if row.unkeyed == 0 {
+                    self.note_key_scope_twin(key.map(|(scope, _)| scope), id, kind);
+                }
             }
             self.capture_written_memo_row(id);
             id

@@ -410,6 +410,22 @@ pub(super) struct RefsRec {
     /// The caller events of the carried instantiations (§18.9.3, WP-4987),
     /// strictly sorted by `(entity, reach)`.
     inst_caller_events: Vec<InstCallerRec>,
+    /// The made-by links of template-keyed rows (§18.14.12, WP-5087):
+    /// `(row_tag, row_idx, kind, unkeyed, keys)` with `row_tag` `1=Spec,
+    /// 2=TokenLess`, `kind` and `unkeyed` `SpecUnkeyedKind` bits (a maker
+    /// left out of the image sets `unkeyed`), `keys` strictly sorted key
+    /// indices; strictly sorted by `(row_tag, row_idx)`.
+    made_by: Vec<MadeByRec>,
+}
+
+/// One template-keyed row's made-by links in an image (§18.14.12).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct MadeByRec {
+    tag: u8,
+    row: u32,
+    kind: u8,
+    unkeyed: u8,
+    keys: Vec<u32>,
 }
 
 /// One event inside a carried instantiation's caller-event set
@@ -1112,6 +1128,57 @@ impl Writer<'_, '_, '_> {
         Ok(tl_map)
     }
 
+    /// The made-by links of the carried template-keyed rows (§18.14.12):
+    /// a maker left out of the image gives the row its `unkeyed` mark.
+    fn ref_made_by(
+        t: &kiln_ast::written_refs::WrittenRefs,
+        spec_map: &FxHashMap<SpecRefId, u32>,
+        tl_map: &FxHashMap<TokenLessId, u32>,
+        key_map: &FxHashMap<SubstKeyId, u32>,
+    ) -> Vec<MadeByRec> {
+        let rec = |tag: u8, row: u32, kind: u8, unkeyed: u8, keys: &[SubstKeyId]| {
+            let mut mapped: Vec<u32> =
+                keys.iter().filter_map(|k| key_map.get(k).copied()).collect();
+            mapped.sort_unstable();
+            mapped.dedup();
+            let lost = mapped.len() != keys.len();
+            MadeByRec {
+                tag,
+                row,
+                kind,
+                unkeyed: unkeyed | if lost { kind } else { 0 },
+                keys: mapped,
+            }
+        };
+        let mut out: Vec<MadeByRec> = Vec::new();
+        for (row, kind, keys) in t.spec_made_by_rows() {
+            if let Some(&idx) = spec_map.get(&row) {
+                out.push(rec(1, idx, kind, 0, keys));
+            }
+        }
+        for (id, kind, unkeyed, keys) in t.token_less_made_by_rows() {
+            if let Some(&idx) = tl_map.get(&id) {
+                out.push(rec(2, idx, kind, unkeyed, keys));
+            }
+        }
+        out.sort_unstable_by_key(|m| (m.tag, m.row));
+        // Rows the image merged (equal after mapping) keep the union.
+        let mut merged: Vec<MadeByRec> = Vec::with_capacity(out.len());
+        for m in out {
+            match merged.last_mut() {
+                Some(last) if (last.tag, last.row) == (m.tag, m.row) => {
+                    last.kind |= m.kind;
+                    last.unkeyed |= m.unkeyed;
+                    last.keys.extend(m.keys);
+                    last.keys.sort_unstable();
+                    last.keys.dedup();
+                }
+                _ => merged.push(m),
+            }
+        }
+        merged
+    }
+
     fn ref_place_attempts(
         &self,
         map: &[u32],
@@ -1125,6 +1192,7 @@ impl Writer<'_, '_, '_> {
         }
         let t = &self.s.ast.written_refs;
         let mut links = Vec::new();
+        let mut parent_omitted = Vec::new();
         for (place, key) in t.sorted_selection_attempt_links() {
             let Some(&kidx) = key_map.get(&key) else { continue };
             let mapped = match place {
@@ -1152,19 +1220,29 @@ impl Writer<'_, '_, '_> {
                 && !(tag == 3 && pidx == kidx)
             {
                 links.push((tag, pidx, extra, kidx));
+            } else if mapped.is_none() && matches!(place, SelectionPlace::Subst(_)) {
+                // The enclosing attempt is left out of the image: the key
+                // fails closed (§18.14.12).
+                parent_omitted.push(kidx);
             }
         }
         links.sort_unstable();
         links.dedup();
         out.place_attempts = links;
-        let mut incomplete = Vec::new();
+        let mut incomplete: FxHashMap<u32, u8> = FxHashMap::default();
         for (key, reason) in t.sorted_place_incomplete() {
             if let Some(&kidx) = key_map.get(&key) {
-                incomplete.push((kidx, reason as u8));
+                incomplete.insert(kidx, reason as u8);
             }
         }
+        for kidx in parent_omitted {
+            let r = incomplete.entry(kidx).or_insert(PlaceIncomplete::ParentOmitted as u8);
+            *r = (*r).min(PlaceIncomplete::ParentOmitted as u8);
+        }
+        let mut incomplete: Vec<(u32, u8)> = incomplete.into_iter().collect();
         incomplete.sort_unstable_by_key(|&(k, _)| k);
         out.place_incomplete = incomplete;
+        out.made_by = Self::ref_made_by(t, spec_map, tl_map, key_map);
         let mut extent_miss: Vec<u32> = self
             .s
             .templ
@@ -2091,6 +2169,17 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     for &w in &t.exc_spec_miss {
         b.u32(w);
     }
+    b.len(t.made_by.len());
+    for m in &t.made_by {
+        b.u8(m.tag);
+        b.u32(m.row);
+        b.u8(m.kind);
+        b.u8(m.unkeyed);
+        b.len(m.keys.len());
+        for &k in &m.keys {
+            b.u32(k);
+        }
+    }
 }
 
 fn encode_proto_params(b: &mut Wr, rows: &[ProtoParamRec]) {
@@ -2535,6 +2624,14 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(4)? {
         t.exc_spec_miss.push(r.u32()?);
+    }
+    for _ in 0..r.count(1 + 4 + 1 + 1 + 1)? {
+        let (tag, row, kind, unkeyed) = (r.u8()?, r.u32()?, r.u8()?, r.u8()?);
+        let mut keys = Vec::new();
+        for _ in 0..r.count(4)? {
+            keys.push(r.u32()?);
+        }
+        t.made_by.push(MadeByRec { tag, row, kind, unkeyed, keys });
     }
     Ok(())
 }
@@ -3002,6 +3099,22 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             };
             kind_ok && place_ok
         });
+    let mask = kiln_ast::written_refs::SPEC_UNKEYED_MASK;
+    let ok_made_by = (t.keys_on || t.made_by.is_empty())
+        && t.made_by.windows(2).all(|w| (w[0].tag, w[0].row) < (w[1].tag, w[1].row))
+        && t.made_by.iter().all(|m| {
+            let row_ok = match m.tag {
+                1 => (m.row as usize) < t.specs.len(),
+                2 => (m.row as usize) < t.token_less.len(),
+                _ => false,
+            };
+            row_ok
+                && m.kind != 0
+                && m.kind & !mask == 0
+                && m.unkeyed & !mask == 0
+                && m.keys.windows(2).all(|w| w[0] < w[1])
+                && m.keys.iter().all(|&k| (k as usize) < t.keys.len())
+        });
     let ok_place_incomplete = (t.keys_on || t.place_incomplete.is_empty())
         && t.place_incomplete.windows(2).all(|w| w[0].0 < w[1].0)
         && t.place_incomplete.iter().all(|&(key, _)| (key as usize) < t.keys.len());
@@ -3038,6 +3151,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_dtor_companions
         && ok_place_attempts
         && ok_place_incomplete
+        && ok_made_by
         && ok_extent_miss
         && ok_exc_spec_miss
         && ok_proto_params
@@ -3639,12 +3753,37 @@ impl Sema<'_, '_> {
             };
             if let Some(p) = mapped {
                 self.ast.written_refs.restore_selection_attempt_link(p, kid);
+            } else if tag == 3 {
+                // The enclosing attempt did not import (§18.14.12).
+                self.ast.written_refs.note_place_incomplete(kid, PlaceIncomplete::ParentOmitted);
             }
         }
         for &(key, reason) in &t.place_incomplete {
             if let Some(kid) = key_ids.get(key as usize).copied().flatten() {
                 let r = PlaceIncomplete::from_u8_fail_closed(reason);
                 self.ast.written_refs.note_place_incomplete(kid, r);
+            }
+        }
+        for m in &t.made_by {
+            let keys: Vec<SubstKeyId> =
+                m.keys.iter().filter_map(|&k| key_ids.get(k as usize).copied().flatten()).collect();
+            let lost = keys.len() != m.keys.len();
+            match m.tag {
+                1 => {
+                    if let Some(row) = spec_ids.get(m.row as usize).copied().flatten() {
+                        self.ast
+                            .written_refs
+                            .import_spec_made_by(row, m.kind, m.unkeyed, &keys, lost);
+                    }
+                }
+                2 => {
+                    if let Some(id) = tl_ids.get(m.row as usize).copied().flatten() {
+                        self.ast
+                            .written_refs
+                            .import_token_less_made_by(id, m.kind, m.unkeyed, &keys, lost);
+                    }
+                }
+                _ => {}
             }
         }
         if t.keys_on {
@@ -6175,6 +6314,41 @@ mod tests {
         table(&mut bad).place_incomplete.clear();
         table(&mut bad).keys.clear();
         check_bad("non-empty exc_spec_miss with keys_on=false", bad);
+
+        // WP-5087: the parent-omitted reason and the made-by links
+        // round-trip; a malformed made-by section is refused.
+        let alias = kiln_ast::written_refs::SpecUnkeyedKind::Alias.bit();
+        let mut with_made = img.clone();
+        table(&mut with_made).place_incomplete.push((4, PlaceIncomplete::ParentOmitted as u8));
+        table(&mut with_made).made_by = vec![
+            MadeByRec { tag: 1, row: 0, kind: alias, unkeyed: 0, keys: vec![0, 3] },
+            MadeByRec { tag: 2, row: 0, kind: alias, unkeyed: alias, keys: vec![] },
+        ];
+        assert_eq!(decode(&encode(&with_made)), Ok(with_made.clone()));
+        assert_eq!(
+            PlaceIncomplete::from_u8_fail_closed(PlaceIncomplete::ParentOmitted as u8),
+            PlaceIncomplete::ParentOmitted
+        );
+        let made_bad = |why: &str, f: &dyn Fn(&mut Vec<MadeByRec>)| {
+            let mut bad = with_made.clone();
+            f(&mut table(&mut bad).made_by);
+            check_bad(why, bad);
+        };
+        made_bad("made-by rows out of order", &|m| m.swap(0, 1));
+        made_bad("unknown made-by row tag", &|m| m[0].tag = 3);
+        made_bad("made-by spec row out of range", &|m| m[0].row = 9999);
+        made_bad("made-by token-less row out of range", &|m| m[1].row = 99);
+        made_bad("made-by without a kind", &|m| m[0].kind = 0);
+        made_bad("made-by mark outside the mask", &|m| m[1].unkeyed = 0x80);
+        made_bad("made-by makers out of order", &|m| m[0].keys = vec![3, 0]);
+        made_bad("made-by maker out of range", &|m| m[0].keys = vec![99]);
+        let mut bad = with_made;
+        table(&mut bad).keys_on = false;
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        table(&mut bad).keys.clear();
+        table(&mut bad).made_by[0].keys.clear();
+        check_bad("made-by links with keys_on=false", bad);
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of carried instantiations
