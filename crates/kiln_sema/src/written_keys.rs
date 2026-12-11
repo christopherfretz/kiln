@@ -355,6 +355,24 @@ pub struct VarInitReads {
     mark: usize,
 }
 
+/// What one cached computation read, as a variable initialization read
+/// scope would have noted it (spec/ast.md §18.14.11, WP-5058 r4): the
+/// classes (first declarations, sorted) and whether it was charged
+/// outright. Kept beside a satisfaction or atomic constraint cache entry
+/// (and carried with it in a PCH) so a cache hit inside a variable's
+/// initialization replays what the computation read.
+#[derive(Debug, Clone, Default, kiln_snap::Snap)]
+pub(crate) struct ReadSummary {
+    pub(crate) reads: Vec<DeclId>,
+    pub(crate) charged: bool,
+}
+
+/// An open [`Sema::begin_read_capture`] scope.
+#[derive(Debug)]
+pub(crate) struct ReadCapture {
+    mark: usize,
+}
+
 /// Which set a lazily computed member fact records its miss in (WP-5033
 /// M3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -5499,7 +5517,11 @@ impl Sema<'_, '_> {
             self.charge_var_init_reads();
         }
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
-        if self.drain_class_reads(&mut reads, false) || charged {
+        let init = self.ast.redecls_of(var).find_map(|d| self.ast.decls.var(d)?.init);
+        if self.drain_class_reads(&mut reads, false)
+            || charged
+            || init.is_some_and(|init| self.var_init_expr_charges(var, init))
+        {
             let _ = self.insert_extent_miss(self.ast.first(var));
             if matches!(self.extent_holder(), ExtentHolder::Key(_)) {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
@@ -5508,6 +5530,179 @@ impl Sema<'_, '_> {
         if depth > 1 {
             self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
         }
+    }
+
+    /// Opens a read capture around a cached computation (a constraint
+    /// satisfaction or an atomic constraint, WP-5058 r4): a variable
+    /// initialization read scope of its own, so it notes what the
+    /// computation reads whether or not a variable's initialization is
+    /// open. `None` inside a trait read scope that no variable scope
+    /// encloses: a capture there would change what that trait's holder
+    /// reads, so the entry is left without a summary (a later hit inside a
+    /// variable's initialization charges it).
+    pub(crate) fn begin_read_capture(&mut self) -> Option<ReadCapture> {
+        if self.key_scopes.class_read_depth.get() != 0 && self.key_scopes.var_read_scopes.is_empty()
+        {
+            return None;
+        }
+        self.begin_var_init_reads().map(|r| ReadCapture { mark: r.mark })
+    }
+
+    /// Closes a read capture: what it read, which also stays noted for an
+    /// enclosing scope (a charge charges the enclosing variable scope).
+    pub(crate) fn end_read_capture(&mut self, c: Option<ReadCapture>) -> Option<ReadSummary> {
+        let c = c?;
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
+        let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
+        if charged {
+            self.charge_var_init_reads();
+        }
+        let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(c.mark);
+        if depth > 1 {
+            self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
+        }
+        for d in &mut reads {
+            *d = self.ast.first(*d);
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        Some(ReadSummary { reads, charged })
+    }
+
+    /// Replays a cache hit's summary into the open variable initialization
+    /// read scope (WP-5058 r4): its reads are noted as if computed here, and
+    /// a charged one, or an entry with no summary, charges the variable.
+    pub(crate) fn replay_read_summary(&self, summary: Option<&ReadSummary>) {
+        if self.key_scopes.var_read_scopes.is_empty() || self.key_scopes.class_read_depth.get() == 0
+        {
+            return;
+        }
+        match summary {
+            Some(s) => {
+                self.key_scopes.class_reads.borrow_mut().extend_from_slice(&s.reads);
+                if s.charged {
+                    self.charge_var_init_reads();
+                }
+            }
+            None => self.charge_var_init_reads(),
+        }
+    }
+
+    /// A use of the substitution keyed by `d` (an alias template
+    /// specialization, cached or just substituted) inside a variable's
+    /// initialization (WP-5058 r4): the variable reads its result, so a key
+    /// that is not complete, or a non-trivial substitution with no key,
+    /// charges it, as a key reading it would delegate.
+    pub(crate) fn note_var_init_key_use(&self, d: SubstDelegation) {
+        if self.key_scopes.var_read_scopes.is_empty() || self.key_scopes.class_read_depth.get() == 0
+        {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let charged = match refs.subst_delegation_key(d) {
+            Some(k) => refs.subst_key(k).unaccounted() != Some(0),
+            None => !refs.is_delegation_trivial(&self.ast, d),
+        };
+        if charged {
+            self.charge_var_init_reads();
+        }
+    }
+
+    /// Whether the concrete initializer `init` of variable `var` reads a
+    /// value that no class read accounts for (WP-5058 r4), by a closed walk
+    /// of the expression: a read of a variable whose own initialization is
+    /// charged ([`Self::var_init_read_missed`]), a `noexcept` operator that
+    /// is not value-dependent (an exception specification, which a key
+    /// never proves either), a lambda (the walk does not enter its body),
+    /// or a call of or reference to a function whose instantiated body no
+    /// complete key accounts for ([`Self::var_init_body_charges`]). The
+    /// default arguments and default member initializers it uses
+    /// are walked as part of it; unevaluated operands read no value.
+    pub(crate) fn var_init_expr_charges(&self, var: DeclId, init: ExprId) -> bool {
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        let mut pending = vec![init];
+        let mut steps = 0u32;
+        while let Some(e) = pending.pop() {
+            steps += 1;
+            if steps > 1 << 14 {
+                return true;
+            }
+            match ex.get(e).kind() {
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    let d = ex.decl(e);
+                    if self.kind_of(d).is_function() && self.var_init_body_charges(d) {
+                        return true;
+                    }
+                    if d != var
+                        && ast.decls.var(d).is_some()
+                        && !ast.decls.get(d).ctx().is_some_and(|c| self.kind_of(c).is_function())
+                        && self.var_init_read_missed(d)
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::CXXNoexceptExpr => {
+                    if !self.expr_is_value_dependent(e) {
+                        return true;
+                    }
+                    continue;
+                }
+                ExprKind::LambdaExpr => return true,
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral => {
+                    if self.callee_decl(e).is_some_and(|f| self.var_init_body_charges(f)) {
+                        return true;
+                    }
+                }
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    if self.var_init_body_charges(ex.constructor(e)) {
+                        return true;
+                    }
+                }
+                ExprKind::CXXDefaultArgExpr => {
+                    pending.extend(
+                        ast.decls.param(ex.default_arg_param(e)).and_then(|p| p.default_arg),
+                    );
+                    continue;
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    pending.extend(ast.decls.field(ex.default_init_field(e)).and_then(|f| f.init));
+                    continue;
+                }
+                ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::TypeTraitExpr
+                | ExprKind::ArrayTypeTraitExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::OffsetOfExpr
+                | ExprKind::ConceptSpecializationExpr => continue,
+                _ => {}
+            }
+            ex.children_into(e, &ast.lists, &mut pending);
+        }
+        false
+    }
+
+    /// Whether a variable initializer's call of, or reference to, function
+    /// `f` charges the variable (WP-5058 r4), as a key's closed walk
+    /// charges it: `f` has a constexpr definition instantiated from a
+    /// pattern that needs dependent lookup (a function template
+    /// specialization, a member of a class template specialization), and
+    /// no complete `ConstexprBody` key accounts for it. Its body was
+    /// instantiated once, here or earlier, so the reads it made are not
+    /// this initialization's to note.
+    fn var_init_body_charges(&self, f: DeclId) -> bool {
+        self.has_dependent_constexpr_definition(f)
+            && self.collect_constexpr_body_delegation(f).is_none_or(|d| {
+                let refs = &self.ast.written_refs;
+                refs.subst_delegation_key(d)
+                    .is_none_or(|k| refs.subst_key(k).unaccounted() != Some(0))
+            })
     }
 
     /// Accounts the evaluation of builtin trait `t` on `operands` inside a
@@ -5550,7 +5745,7 @@ impl Sema<'_, '_> {
 
     /// Charges the innermost open variable initialization read scope
     /// outright (WP-5058): its variable enters `extent_miss` when it ends.
-    fn charge_var_init_reads(&self) {
+    pub(crate) fn charge_var_init_reads(&self) {
         if let Some(innermost) = self.key_scopes.var_read_scopes.last() {
             innermost.set(true);
         }

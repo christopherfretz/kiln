@@ -697,6 +697,7 @@ impl Sema<'_, '_> {
             self.inst.concepts.counters.atom_hits += 1;
             recs.extend(r.iter().cloned());
             let ok = *ok;
+            self.replay_read_summary(self.inst.concepts.atom_reads.get(k));
             if let (Some(roots), Some(atom)) = (roots.as_mut(), keyed_atom) {
                 roots.push(atom.root);
                 self.replay_keyed_atom(&atom);
@@ -721,6 +722,7 @@ impl Sema<'_, '_> {
         let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
         let mark = (roots.is_some() && key.is_some()).then(|| self.key_scope_mark()).flatten();
         let mut root = RootSlot::FAILED;
+        let capture = self.begin_read_capture();
         let ok = self.sat_atom_uncached(
             entity,
             e,
@@ -728,6 +730,12 @@ impl Sema<'_, '_> {
             &mut mine,
             roots.is_some().then_some(&mut root),
         );
+        if capture.is_some() && self.var_init_expr_charges(entity, e) {
+            // The atom as written reads a charged variable, a `noexcept`
+            // or a function body no key accounts for (WP-5058 r4).
+            self.charge_var_init_reads();
+        }
+        let summary = self.end_read_capture(capture);
         if let Some(roots) = roots.as_mut() {
             roots.push(root);
         }
@@ -747,6 +755,14 @@ impl Sema<'_, '_> {
             }
             if let Some(atom) = mark.and_then(|mark| self.keyed_atom_since(mark, root)) {
                 self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
+            }
+            match summary {
+                Some(s) => {
+                    self.inst.concepts.atom_reads.insert(k.clone(), s);
+                }
+                None => {
+                    self.inst.concepts.atom_reads.remove(&k);
+                }
             }
             self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
         }

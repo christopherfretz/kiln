@@ -13496,10 +13496,28 @@ Over-reporting is acceptable; under-reporting is a defect.
   consults the bit), and its initializer is not proved, whatever its type, for the variable and for
   every specialization instantiated from it: a constructor chosen by a base query of a missed class
   (`X(Meta *)` over `X(Other *)` for a `D6 *` argument) charges every reader although the built
-  expression names neither class. Not covered (known gaps): non-dependent reads in the other parts of
-  a template's definition (a function template's body, a default argument, a default member
-  initializer, an enumerator) and the body of a non-template constexpr function or constructor, which
-  their static proofs accept. A scope that closes without a key after it recorded a charge
+  expression names neither class. The scope also accounts the variables and the cached answers the
+  initialization reads (WP-5058 r4). When it closes, a closed walk of the concrete initializer
+  (default arguments and default member initializers it uses included; trait and `sizeof`-like
+  operands and concept-ids excepted, which the gates account) charges the variable for a read of a
+  variable in `extent_miss` (its own, its pattern's or that of what it was instantiated from), so a
+  chain of variables of any kind, whatever their dependence (`constexpr int n = m;`, a static data
+  member, a reference, a variable template or a class template's static data member instantiated
+  here or earlier), charges each reader; for a `noexcept` operator that is not value-dependent and a
+  lambda, as a key's walk charges them; and for a call of, or reference to, a function with a
+  constexpr definition that needs dependent lookup and no complete `ConstexprBody` key, whose body
+  was instantiated once, possibly before the scope opened. A satisfaction and an atomic constraint
+  are computed under a read scope of their own (nested in a variable's when one is open) whose read
+  set (the classes noted, or a charge) is kept with the cache entry (`ConceptState::sat_reads` and
+  `atom_reads`, carried in a PCH); a cache hit inside a variable's read scope replays it. An entry
+  computed under a trait's read scope with no variable's open keeps none, so its hit there charges. An atom that reads a charged
+  variable charges its satisfaction. An alias template specialization used inside a variable's read
+  scope, from the alias cache as when computed, charges unless its key is complete. A concept-id checked by a
+  `static_assert` before the variable thus charges as one checked first inside it does. Not covered
+  (known gaps): non-dependent reads in the other parts of a template's definition (a function
+  template's body, a default argument, a default member initializer, an enumerator) as a key's static
+  proofs read them, and the body of a non-template constexpr function or constructor, which their
+  static proofs accept, and which a variable's initialization calling it does not charge either. A scope that closes without a key after it recorded a charge
   charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
   every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable

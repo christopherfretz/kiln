@@ -416,7 +416,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// not written in snapshots, which changes only the schema hash.
 /// Version 309 (WP-5001) carries the passed `Deduction` step identities
 /// (`subst_deduction_passed`) in written references.
-pub(crate) const FORMAT_VERSION: u32 = 309;
+/// Version 310 (WP-5058) carries `ConceptState::sat_reads` and
+/// `ConceptState::atom_reads`, what each cached satisfaction and atomic
+/// constraint read.
+pub(crate) const FORMAT_VERSION: u32 = 310;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
