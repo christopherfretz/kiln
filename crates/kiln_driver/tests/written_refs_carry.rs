@@ -14366,16 +14366,8 @@ static_assert(__is_same(u5::type, Meta));
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
-/// WP-5068 round 5 (spec/ast.md §18.14.11): what a template's head reads (a
-/// default template argument found through a base chosen by a missed read)
-/// and what a member variable template's initializer reads are the
-/// pattern's: the bit the pattern's keys and the lookups that find it read
-/// is carried by a PCH and by a module (image and replay), so the consumer's
-/// readers charge in both worlds and the clean twins stay certified, with
-/// the accounts of one file.
-#[test]
-fn wp5068_head_reads_carry_through_pch_and_bmi() {
-    let shared = "\
+/// The shared header of `wp5068_head_reads_carry_through_pch_and_bmi`.
+const WP5068_HEAD_SHARED: &str = "\
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 template <bool B, class A, class B2> struct Pick { using type = A; };
@@ -14407,7 +14399,9 @@ template <class U> using H2C = GetMine<typename NH2C::template In<U>>;
 template <class U> using H3C = decltype(NH3C::f(dv<U>()));
 template <class U> using H5C = IC<int, NH5C::w<U>>;
 ";
-    let consumer = "\
+
+/// Its consumer; `{exp}` and `{e}` are the world's values.
+const WP5068_HEAD_CONSUMER: &str = "\
 using h2 = H2<char>;
 using h6 = H6<char>;
 using h3 = H3<char>;
@@ -14420,11 +14414,21 @@ static_assert(__is_same(h2, {exp}) && __is_same(h3, {exp}) && __is_same(h4, {exp
 static_assert(h6::value == {e} && h5::value == {e});
 static_assert(__is_same(h2c, Meta) && __is_same(h3c, Meta) && h5c::value == 1);
 ";
+
+/// WP-5068 round 5 (spec/ast.md §18.14.11): what a template's head reads (a
+/// default template argument found through a base chosen by a missed read)
+/// and what a member variable template's initializer reads are the
+/// pattern's: the bit the pattern's keys and the lookups that find it read
+/// is carried by a PCH and by a module (image and replay), so the consumer's
+/// readers charge in both worlds and the clean twins stay certified, with
+/// the accounts of one file.
+#[test]
+fn wp5068_head_reads_carry_through_pch_and_bmi() {
     for (size, exp, e) in [("int", "Other", "2"), ("long", "Meta", "1")] {
         let dir = scratch(&format!("wp5068-head-carry-{size}"));
-        let shared =
-            shared.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
-        let consumer = consumer.replace("{exp}", exp).replace("{e}", e);
+        let shared = WP5068_HEAD_SHARED
+            .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+        let consumer = WP5068_HEAD_CONSUMER.replace("{exp}", exp).replace("{e}", e);
         std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
         std::fs::write(dir.join("h.h"), &shared).unwrap();
         std::fs::write(dir.join("use.cpp"), &consumer).unwrap();
