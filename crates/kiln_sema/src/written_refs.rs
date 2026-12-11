@@ -1717,7 +1717,7 @@ impl Sema<'_, '_> {
             Some((d, _)) => {
                 let first = self.ast.using_shadows(d).next().map(|s| self.ast.strip_shadow(s));
                 let e = first.or_else(|| {
-                    let f = self.lookup_qualified_dn(qual?, name, crate::lookup::LookupKind::All);
+                    let f = self.lookup_using_target(qual?, name);
                     f.decls.first().map(|&x| self.ast.strip_shadow(x))
                 });
                 (e, false)
@@ -4662,7 +4662,9 @@ impl Sema<'_, '_> {
         // An elaborated class name (`friend class TO;`, `friend class
         // TO<K, int>;`) is looked up through the class scopes too, and
         // finds an injected-class-name there ([dcl.type.elab]/4,
-        // [class.pre]/2; WP-5069 r2).
+        // [class.pre]/2; WP-5069 r2), and a using-declarator's name in a
+        // class qualifier finds a base's as a member (`using M::B;`,
+        // [class.member.lookup]).
         let may_inject = class.is_some()
             && matches!(
                 r.role,
@@ -4672,6 +4674,7 @@ impl Sema<'_, '_> {
                     | RefRole::Base
                     | RefRole::MemInit
                     | RefRole::Elaborated
+                    | RefRole::UsingDecl
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
         let qual_ns = self.written_namespace_qualifier(id, r);
@@ -4944,7 +4947,13 @@ impl Sema<'_, '_> {
             QualLink::Global => self.lookup_qualified_walk(self.ast.tu, name, kind, true),
             QualLink::Entry(q) => {
                 let ctx = self.written_qualifier_scope(self.ast.written_refs.get(q).entity?)?;
-                self.lookup_qualified_walk(ctx, name, kind, true)
+                if r.role == RefRole::UsingDecl {
+                    // As the declarator's own lookup: a base's
+                    // injected-class-name is found too.
+                    self.lookup_using_target_walk(ctx, name, true)
+                } else {
+                    self.lookup_qualified_walk(ctx, name, kind, true)
+                }
             }
         })
     }
