@@ -5,12 +5,12 @@ withheld-run=561
 inert-key-commits=16
 dependent-no-account-commits=0
 failed-run-no-remark=2
-place-incomplete:  unrecorded-selection 297
+place-incomplete:  unrecorded-selection 298
 written-rows-under-declared-performer=38
-extent-charges: a=201 b=129 c=158 d=231 e=32 f=0 g=400 h=89
-kind=alias keys=492 complete=305 no-account=0 rows=312 unkeyed=8 failed=33 rejected=0 diverged=1
+extent-charges: a=201 b=132 c=158 d=232 e=32 f=0 g=401 h=89
+kind=alias keys=498 complete=308 no-account=0 rows=312 unkeyed=8 failed=33 rejected=0 diverged=1
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 186  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 189  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=276 complete=91 no-account=0 rows=230 unkeyed=0
@@ -38,7 +38,7 @@ kind=nttp-type keys=83 complete=58 no-account=0 rows=100 unkeyed=1 failed=4 reje
   unaccounted by reason: silent 0  miss 24  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=456 complete=357 no-account=0 rows=507 unkeyed=0 failed=120 rejected=0 diverged=0
+kind=partial keys=457 complete=358 no-account=0 rows=507 unkeyed=0 failed=120 rejected=0 diverged=0
   unaccounted by role:   expr 16  member 1  nns 3  operator 1  template 2  type 13
   unaccounted by reason: silent 35  miss 98  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
@@ -358,6 +358,9 @@ unaccounted leaves by template family:
   kind=sat unaccounted=0 no-account=2 tus=2 template=nested(A)::(anonymous class)::operator()(A)::(anonymous class)::operator()
   kind=alias unaccounted=1 no-account=0 tus=1 template=A1
   kind=alias unaccounted=1 no-account=0 tus=1 template=A10
+  kind=alias unaccounted=1 no-account=0 tus=1 template=A11
+  kind=alias unaccounted=1 no-account=0 tus=1 template=A12
+  kind=alias unaccounted=1 no-account=0 tus=1 template=A13
   kind=alias unaccounted=1 no-account=0 tus=1 template=A2
   kind=alias unaccounted=1 no-account=0 tus=1 template=A3
   kind=alias unaccounted=1 no-account=0 tus=1 template=A4
