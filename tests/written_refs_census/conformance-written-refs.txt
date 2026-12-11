@@ -1,36 +1,36 @@
-files=451
-spec-misses=18
-spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 2
-withheld-run=561
-inert-key-commits=16
+files=472
+spec-misses=28
+spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
+withheld-run=634
+inert-key-commits=18
 dependent-no-account-commits=0
 failed-run-no-remark=2
-place-incomplete:  unrecorded-selection 298
+place-incomplete:  unrecorded-selection 358  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=201 b=132 c=158 d=232 e=32 f=0 g=401 h=89
-kind=alias keys=498 complete=308 no-account=0 rows=312 unkeyed=8 failed=33 rejected=0 diverged=1
+extent-charges: a=222 b=126 c=162 d=231 e=32 f=0 g=438 h=126
+kind=alias keys=485 complete=304 no-account=0 rows=315 unkeyed=9 failed=33 rejected=0 diverged=1
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 189  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 182  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
-kind=base-clause keys=276 complete=91 no-account=0 rows=230 unkeyed=0
+kind=base-clause keys=362 complete=127 no-account=0 rows=316 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 185  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 235  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=constexpr-body keys=9 complete=9 no-account=0 rows=24 unkeyed=0
+kind=constexpr-body keys=10 complete=10 no-account=0 rows=24 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=198 complete=170 no-account=0 rows=234 unkeyed=0 failed=195 rejected=3 diverged=26
-  unaccounted by role:   expr 3
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 3
+kind=deduce keys=240 complete=210 no-account=0 rows=314 unkeyed=0 failed=237 rejected=3 diverged=26
+  unaccounted by role:   expr 3  operator 2
+  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 5
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=393 complete=251 no-account=0 rows=442 unkeyed=18 failed=16 rejected=0 diverged=4
+kind=default keys=417 complete=265 no-account=0 rows=460 unkeyed=18 failed=17 rejected=0 diverged=4
   unaccounted by role:   type 1
-  unaccounted by reason: silent 1  miss 137  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 1  miss 147  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
 kind=nttp-type keys=83 complete=58 no-account=0 rows=100 unkeyed=1 failed=4 rejected=0 diverged=1
@@ -38,28 +38,35 @@ kind=nttp-type keys=83 complete=58 no-account=0 rows=100 unkeyed=1 failed=4 reje
   unaccounted by reason: silent 0  miss 24  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=457 complete=358 no-account=0 rows=507 unkeyed=0 failed=120 rejected=0 diverged=0
-  unaccounted by role:   expr 16  member 1  nns 3  operator 1  template 2  type 13
-  unaccounted by reason: silent 35  miss 98  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
+kind=partial keys=532 complete=418 no-account=0 rows=589 unkeyed=0 failed=161 rejected=0 diverged=0
+  unaccounted by role:   expr 16  member 1  nns 3  operator 14  template 2  type 13
+  unaccounted by reason: silent 48  miss 113  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
   foreign: 0  expanded: 0
-kind=sat keys=578 complete=383 no-account=16 rows=533 unkeyed=0
+kind=sat keys=585 complete=388 no-account=16 rows=537 unkeyed=0
   unaccounted by role:   expr 13  type 2
-  unaccounted by reason: silent 15  miss 162  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 15  miss 164  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 6
   foreign: 0  expanded: 0
-kind=var-init keys=17 complete=17 no-account=0 rows=8 unkeyed=0
+kind=var-init keys=19 complete=19 no-account=0 rows=10 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 spec-misses by template:
+  misses=3 tus=3 frame=discarded-no-key template=miss_fn
   misses=2 tus=2 frame=keyless-frame template=Outer::Inner
   misses=2 tus=1 frame=instantiation template=k
+  misses=2 tus=2 frame=discarded-no-key template=miss2_fn
   misses=2 tus=1 frame=committed-repeat template=neg::probe
+  misses=1 tus=1 frame=discarded-no-key template=E
+  misses=1 tus=1 frame=discarded-no-key template=EL
   misses=1 tus=1 frame=discarded-no-key template=HasTargetFnTmpl::test
   misses=1 tus=1 frame=discarded-no-key template=HasTargetPlainPlusTmpl::test
+  misses=1 tus=1 frame=discarded-no-key template=PN
+  misses=1 tus=1 frame=discarded-no-key template=PX
   misses=1 tus=1 frame=instantiation template=R
+  misses=1 tus=1 frame=discarded-no-key template=fe
   misses=1 tus=1 frame=committed-repeat template=n9::Val::Val
   misses=1 tus=1 frame=committed-repeat template=probe
   misses=1 tus=1 frame=committed-repeat template=q1
@@ -79,6 +86,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=10 no-account=0 tus=2 template=Empty
   kind=alias unaccounted=8 no-account=0 tus=3 template=Ctor
   kind=default unaccounted=8 no-account=0 tus=4 template=D
+  kind=partial unaccounted=7 no-account=0 tus=1 template=E
   kind=alias unaccounted=6 no-account=0 tus=1 template=NtCtor0
   kind=base-clause unaccounted=6 no-account=0 tus=3 template=Bc
   kind=default unaccounted=6 no-account=0 tus=3 template=DefTypedef1
@@ -100,6 +108,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=3 no-account=0 tus=1 template=UseFunctor
   kind=default unaccounted=3 no-account=0 tus=2 template=R
   kind=partial unaccounted=3 no-account=0 tus=1 template=IE
+  kind=partial unaccounted=3 no-account=0 tus=2 template=PN
   kind=sat unaccounted=3 no-account=0 tus=3 template=Nested
   kind=sat unaccounted=0 no-account=3 tus=1 template=non_templ()::(anonymous class)::operator()
   kind=alias unaccounted=2 no-account=0 tus=1 template=AC
@@ -132,6 +141,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=2 no-account=0 tus=1 template=AliasVarDecl1
   kind=alias unaccounted=2 no-account=0 tus=1 template=AliasVarDecl2
   kind=alias unaccounted=2 no-account=0 tus=2 template=Asg
+  kind=alias unaccounted=2 no-account=0 tus=2 template=Consumer
   kind=alias unaccounted=2 no-account=0 tus=2 template=Ctor0
   kind=alias unaccounted=2 no-account=0 tus=1 template=Ctor2
   kind=alias unaccounted=2 no-account=0 tus=2 template=Empty2
@@ -140,8 +150,10 @@ unaccounted leaves by template family:
   kind=alias unaccounted=2 no-account=0 tus=1 template=N
   kind=alias unaccounted=2 no-account=0 tus=2 template=NtConv
   kind=alias unaccounted=2 no-account=0 tus=1 template=NtDtor
+  kind=alias unaccounted=2 no-account=0 tus=1 template=OuterN::m_t
   kind=alias unaccounted=2 no-account=0 tus=1 template=Rq
   kind=alias unaccounted=2 no-account=0 tus=1 template=S
+  kind=alias unaccounted=2 no-account=0 tus=1 template=nx_t
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=BaseDirect
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=BaseEnum
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=BaseFn
@@ -155,8 +167,27 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=Extract
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=InheritedProv
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=TagProv
+  kind=base-clause unaccounted=2 no-account=0 tus=2 template=U
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseArgH
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseBoundaryTypedef
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseBoxCap
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByArg
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByDefTraits
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByDefault
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByDfltAlias
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByEarlierMiss
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByForeign
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByForeignDefault
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByMemberDefault
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByMemberMiss
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByMissAlias
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByMissPartial
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByNested
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByNestedDefault
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByPartialDefault
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByQualAlias
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseBySizeof
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseByWrap
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseCandAutoRet
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseCandClassParam
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseCandDecltypeParam
@@ -195,6 +226,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseUsingG
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseValRead
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=UseValReadFailed
+  kind=base-clause unaccounted=2 no-account=0 tus=2 template=W
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=u_dep_exc_addr
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_agg
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_binop
@@ -213,6 +245,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_pm
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_pnew
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=use_tmpl_def
+  kind=deduce unaccounted=2 no-account=0 tus=1 template=fe
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q1
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q2
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q3
@@ -252,6 +285,8 @@ unaccounted leaves by template family:
   kind=default unaccounted=2 no-account=0 tus=1 template=G
   kind=default unaccounted=2 no-account=0 tus=1 template=N
   kind=default unaccounted=2 no-account=0 tus=1 template=NE
+  kind=default unaccounted=2 no-account=0 tus=1 template=OuterD::m_t
+  kind=default unaccounted=2 no-account=0 tus=1 template=PD
   kind=default unaccounted=2 no-account=0 tus=1 template=PN
   kind=default unaccounted=2 no-account=0 tus=1 template=PS
   kind=default unaccounted=2 no-account=0 tus=2 template=Parent
@@ -264,12 +299,16 @@ unaccounted leaves by template family:
   kind=default unaccounted=2 no-account=0 tus=1 template=SigCtor
   kind=default unaccounted=2 no-account=0 tus=1 template=SigNsdmi
   kind=default unaccounted=2 no-account=0 tus=1 template=SigOp
+  kind=default unaccounted=2 no-account=0 tus=1 template=TrAN
+  kind=default unaccounted=2 no-account=0 tus=1 template=TrD
   kind=default unaccounted=2 no-account=0 tus=1 template=V
+  kind=default unaccounted=2 no-account=0 tus=1 template=dflt_t
   kind=nttp-type unaccounted=2 no-account=0 tus=1 template=NttpFn
   kind=nttp-type unaccounted=2 no-account=0 tus=1 template=NttpNoexcept
   kind=nttp-type unaccounted=2 no-account=0 tus=1 template=NttpSig
   kind=nttp-type unaccounted=2 no-account=0 tus=1 template=Rq
   kind=nttp-type unaccounted=2 no-account=0 tus=1 template=S
+  kind=partial unaccounted=2 no-account=0 tus=1 template=EL
   kind=partial unaccounted=2 no-account=0 tus=1 template=N
   kind=partial unaccounted=2 no-account=0 tus=2 template=Owner::Member
   kind=partial unaccounted=2 no-account=0 tus=1 template=PCall
@@ -282,11 +321,13 @@ unaccounted leaves by template family:
   kind=partial unaccounted=2 no-account=0 tus=1 template=PMidType
   kind=partial unaccounted=2 no-account=0 tus=2 template=PQualCallLast
   kind=partial unaccounted=2 no-account=0 tus=2 template=PQualLast
+  kind=partial unaccounted=2 no-account=0 tus=1 template=PX
   kind=partial unaccounted=2 no-account=0 tus=1 template=PartFn
   kind=partial unaccounted=2 no-account=0 tus=1 template=PartMatchRet
   kind=partial unaccounted=2 no-account=0 tus=1 template=PartSig
   kind=partial unaccounted=2 no-account=0 tus=1 template=Rq
   kind=partial unaccounted=2 no-account=0 tus=1 template=S
+  kind=partial unaccounted=2 no-account=0 tus=1 template=TrM
   kind=partial unaccounted=2 no-account=0 tus=2 template=TypeSource
   kind=partial unaccounted=2 no-account=0 tus=2 template=ValueSource
   kind=partial unaccounted=2 no-account=0 tus=1 template=vs
@@ -356,21 +397,6 @@ unaccounted leaves by template family:
   kind=sat unaccounted=2 no-account=0 tus=1 template=mh::CC
   kind=sat unaccounted=2 no-account=0 tus=2 template=nested
   kind=sat unaccounted=0 no-account=2 tus=2 template=nested(A)::(anonymous class)::operator()(A)::(anonymous class)::operator()
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A1
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A10
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A11
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A12
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A13
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A2
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A3
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A4
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A5
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A58
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A58b
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A6
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A7
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A8
-  kind=alias unaccounted=1 no-account=0 tus=1 template=A9
   kind=alias unaccounted=1 no-account=0 tus=1 template=AdlH
   kind=alias unaccounted=1 no-account=0 tus=1 template=AdlR
   kind=alias unaccounted=1 no-account=0 tus=1 template=B
@@ -392,11 +418,21 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=Sz
   kind=alias unaccounted=1 no-account=0 tus=1 template=Triv
   kind=alias unaccounted=1 no-account=0 tus=1 template=XS<int>::xty
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=D
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=DBadArg
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=E
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=H
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=ImpureAdlBase
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseByBase
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseByEnum
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseCall
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseCap
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseChain
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseExplicitSpecCand
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseFixed
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseOffClassQual
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=UseSibling
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=is_convertible
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=u_by_value
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=u_decltype_probe
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=u_declval_arg
@@ -453,7 +489,6 @@ unaccounted leaves by template family:
   kind=partial unaccounted=1 no-account=0 tus=1 template=PMemNonScopeQual
   kind=partial unaccounted=1 no-account=0 tus=1 template=PMemTidArg
   kind=partial unaccounted=1 no-account=0 tus=1 template=PMidPrefix
-  kind=partial unaccounted=1 no-account=0 tus=1 template=PN
   kind=partial unaccounted=1 no-account=0 tus=1 template=PNestedPack
   kind=partial unaccounted=1 no-account=0 tus=1 template=PNestedReqInTmplArg
   kind=partial unaccounted=1 no-account=0 tus=1 template=PNestedReqInnerThenOuter
@@ -487,7 +522,9 @@ unaccounted leaves by template family:
   kind=sat unaccounted=1 no-account=0 tus=1 template=EvaluatedDefault
   kind=sat unaccounted=1 no-account=0 tus=1 template=FnAgain
   kind=sat unaccounted=1 no-account=0 tus=1 template=FnCheck
+  kind=sat unaccounted=1 no-account=0 tus=1 template=K
   kind=sat unaccounted=1 no-account=0 tus=1 template=KSDf
+  kind=sat unaccounted=1 no-account=0 tus=1 template=KT
   kind=sat unaccounted=1 no-account=0 tus=1 template=KVD
   kind=sat unaccounted=1 no-account=0 tus=1 template=RSDf
   kind=sat unaccounted=1 no-account=0 tus=1 template=S::S<T>

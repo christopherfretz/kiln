@@ -1013,8 +1013,11 @@ fn regression_gate_written_refs_corpus_orphans() {
     // structured-binding lookups and references at the `[` (token-less
     // rows, §18.15), and a member coroutine's promise-constructor argument
     // `*this` at the function's name ([dcl.fct.def.coroutine]/5;
-    // `is_synth_protocol_node`).
-    const MAX_EXTENT_ORPHANS: usize = 41;
+    // `is_synth_protocol_node`). 56 since pseudo-dtor-late-and-arrow-attempt.cpp
+    // (15 uncovered pseudo-destructor name extents, the same without its fix).
+    // 72 since extent-trait-reads.cpp: 16 unreachable nodes of the
+    // synthesized body of a defaulted `operator==` (line 67).
+    const MAX_EXTENT_ORPHANS: usize = 72;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;

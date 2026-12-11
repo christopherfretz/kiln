@@ -245,6 +245,12 @@ impl TypeContext {
         }
     }
 
+    /// The interned list with exactly these arguments, without interning
+    /// it (`None` when no such list exists).
+    pub fn find_arg_list(&self, args: &[TemplateArg]) -> Option<ArgListId> {
+        self.args.find(args).ok().map(ArgListId::new)
+    }
+
     /// The arguments of list `l`.
     pub fn args(&self, l: ArgListId) -> &[TemplateArg] {
         self.args.slice(&self.args.lists[l.index() as usize])

@@ -80,7 +80,7 @@
 92:16-92:26  nns  'u_by_value' -> u_by_value@91:8 in=static_assert@92:1
 92:33-92:38  expr  'value' -> IC<bool, false>::value@10:22 q=92:16 in=static_assert@92:1
 100:24-100:33  base  'BaseProbe' -> BaseProbe@95:8 in=r1_using_decl@100:8
-101:9-101:18  nns  'BaseProbe' -> BaseProbe@95:8 in=r1_using_decl::test@101:20 how=injected
+101:9-101:18  nns  'BaseProbe' -> BaseProbe@95:8 found=BaseProbe@95:8 in=r1_using_decl::test@101:20 how=injected
 101:20-101:24  using-decl  'test' -> BaseProbe::test@97:15 q=101:9 in=r1_using_decl::test@101:20
 104:42-104:43  type  'T' -> T@99:17 in=r1_using_decl::value@104:21
 104:37-104:41  expr  'test' -> (dependent) in=r1_using_decl::value@104:21 def=2
