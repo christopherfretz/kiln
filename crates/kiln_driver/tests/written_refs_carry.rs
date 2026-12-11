@@ -645,6 +645,11 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A dump's key header without its certified verdict (` cert=N`, WP-5068).
+fn no_cert(line: &str) -> &str {
+    line.rsplit_once(" cert=").map_or(line, |(head, _)| head)
+}
+
 fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &str) -> bool {
     if !line.strip_prefix(at).is_some_and(|after| after.starts_with('-')) {
         return false;
@@ -710,9 +715,9 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
         // when keys-off attributed the miss to an enclosing partial or deduction.
         let header = rest.split_whitespace().next().unwrap_or_default();
         let summary = format!("keys  key={kind}:{header} ");
-        return dump
-            .lines()
-            .any(|l| l.starts_with(&summary) && l.contains(" rows=") && l.ends_with(" failed"));
+        return dump.lines().any(|l| {
+            l.starts_with(&summary) && l.contains(" rows=") && no_cert(l).ends_with(" failed")
+        });
     }
     // The key's kind precedes the owner and its arguments follow it.
     if rest.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
@@ -12044,7 +12049,9 @@ HoldInvoc<int> hinvoc;
         for want in ["is_empty", "is_final", "is_trivially_copyable"] {
             let head = format!("keys  key=base-clause:std::{want}@");
             assert!(
-                stdout.lines().any(|l| l.starts_with(&head) && l.ends_with(" unaccounted=0")),
+                stdout
+                    .lines()
+                    .any(|l| l.starts_with(&head) && no_cert(l).ends_with(" unaccounted=0")),
                 "{std_flag} {compat}: expected a closed std::{want} base-clause key"
             );
         }
@@ -12058,7 +12065,8 @@ HoldInvoc<int> hinvoc;
                         && !l.contains("unaccounted=0"));
                 charged
                     && !(trait_key(l)
-                        && (l.ends_with(" unaccounted=1") || l.ends_with(" unaccounted-misses=1")))
+                        && (no_cert(l).ends_with(" unaccounted=1")
+                            || l.ends_with(" unaccounted-misses=1")))
             })
             .collect();
         assert!(
