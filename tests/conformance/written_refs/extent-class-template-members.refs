@@ -1114,6 +1114,7 @@ keys  key=alias:MemT@39:26<B3<int>> made=spec:39:45-39:49 type 'type' -> B3<int>
 keys  key=alias:MemT@39:26<B3<int>> root[0]=typename B3<int>::type
 keys  key=alias:MemT@39:26<B3<int>> unaccounted-misses=1
 keys  key=alias:MemT@39:26<BP<char, int>> rows=1 unaccounted=1 cert=0
+keys  key=alias:MemT@39:26<BP<char, int>> delegation=partial:BP@124:27<char, int>
 keys  key=alias:MemT@39:26<BP<char, int>> place=written:template@125:13
 keys  key=alias:MemT@39:26<BP<char, int>> made=spec:39:45-39:49 type 'type' -> BP<char, int>::type@124:46 spec=MemT@39:26
 keys  key=alias:MemT@39:26<BP<char, int>> root[0]=typename BP<char, int>::type

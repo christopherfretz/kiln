@@ -13510,7 +13510,35 @@ Over-reporting is acceptable; under-reporting is a defect.
   proved part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
   template specialization as for a class specialization (an Alias key records an attempt edge to each
-  attempt key instead, WP-4649). In a constant evaluation
+  attempt key instead, WP-4649). **A charged child placed under its parent.** A recording key that
+  closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
+  delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
+  recorded (§18.14.12) whose closure is charged, unless a delegation it already records reaches that key. A child's closure is
+  charged when following its delegation records from it reaches a key, the child included, whose
+  account is not zero, or a `Deduction` key that a passed step recorded in another order would mark
+  `diverged` (a failed one, or one rejected at the `Default` step), so the edge does not depend on
+  which ran first. A child whose own account is zero but whose charge is one level down or deeper (a
+  partial match whose miss is in the concept-id it delegates to) is thus delegated to. The close
+  walks the keys its unreached children reach once, together; past 1024 keys every such child is
+  delegated to. A consumer following the parent's delegations thus reaches every charge placed under
+  it (at its `Subst` place or at a row it recorded), on the parent's success and failure alike,
+  except for the known limits below (WP-5107): before this rule an Alias key whose substitution selected an accepted partial
+  specialization with a miss (`template <class T> using A = IC<int, H<T>::value>;`) committed with
+  account zero and no edge to the `PartialMatch` key, since an Alias key has no row-based value
+  accounting and only a failed attempt records an attempt edge. A child that is not read for the
+  parent's value (a discarded operand, an unselected branch, a `sizeof`) is still delegated to:
+  over-reporting is allowed. A successful deduction commits no key; its attempts are placed at the
+  call's row instead, and when that row is one an enclosing recording key recorded they are that
+  key's children like those at its `Subst` place (in `template <class T> using A = IC<int,
+  decltype(f(T()))::value + 0>;`, `A` delegates to a charged partial match `f`'s signature selects).
+  Known limits (WP-5107), where a parent whose value depends on a charged selection records no
+  edge to it: an attempt placed at a row of a successful deduction nested in another keyless
+  successful deduction (a call in a function template's signature or default template argument,
+  itself called from the parent), since neither deduction commits a key; an attempt placed in an
+  entity home (a class template specialization's member declaration, such as the return type of a
+  static member function the parent calls); and a call whose deduction is memoized, which places
+  no attempt (§18.14.12), including a second alias making the same call as a first. In a
+  constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
   **Builtin type traits** (WP-5033; `docs/design/wp-5033-trait-extents.md`). Besides the 28 pure traits
@@ -13833,7 +13861,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   caller before the default's rows are rekeyed (WP-4636).
   Accepted-side evidence through a substituted function return type, an
   alias-template key or a typedef that depends on a partial's value is
-  covered separately by WP-4649.
+  covered separately by WP-4649; an alias-template key reaches an accepted
+  partial selected during its substitution through the delegation above.
   These rules are the coverage of dependence that a definition-time
   binding hides: would-be-dependent spellings in constraint regions
   (WP-4529), reads of value-dependent variables through resolved
@@ -14464,7 +14493,9 @@ when lookup reached an unusable declaration and `naming=` when available.
 A failed key prints
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
-and `delegation=<header>` for a linked edge to or from a committed attempt.
+and `delegation=<header>` for a linked edge to or from a committed attempt,
+or to a key whose closure is charged (§18.14.11: a charge a consumer
+reaches only through that edge).
 A deduction header uses the function template's semantic signature,
 template head and constraints, followed by the key arguments and
 `#<step>[<index>]/e<count>`.
@@ -14910,7 +14941,10 @@ special-member, type-trait, and partial-specialization match attempts:
   A memoized **successful** deduction hit is not counted as a reuse of nested
   `PartialMatch` keys: its result is identical by construction, and any
   selection change at the repeat call appears directly as a written-ref
-  difference at the call row itself.
+  difference at the call row itself. Nor does the hit re-link the attempt
+  keys its signature placed, so a recording key whose call hits the memo
+  (a second alias making the same call as a first, among others) records
+  no delegation to a charged one (§18.14.11): a known limit, WP-5107.
 - **Rollback and rekeying:** `truncate`, `drop_specs_since`, `update_spec`,
   `pin_token_less_since`, `replace_token_less_cause_since`,
   `drop_token_less_matching`, `rekey_token_less_since`, and `claim_range`

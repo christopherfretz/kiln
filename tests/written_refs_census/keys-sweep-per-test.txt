@@ -672,6 +672,7 @@ tests/conformance/written_refs/subst-account-delegations.cpp unrecorded-selectio
 tests/conformance/written_refs/subst-account-empty-pack-order.cpp unrecorded-selection=4
 tests/conformance/written_refs/subst-account-member-partial.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-account-surface.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-child-charges.cpp unrecorded-selection=6
 tests/conformance/written_refs/subst-constexpr-body-closed-grammar-charge.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-macro-lambda.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-default-requires-param-miss.cpp unrecorded-selection=1

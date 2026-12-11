@@ -16351,6 +16351,14 @@ fn wp4994_base_clause_partials_packs_and_delegations() {
                             Some(1),
                             "BadP partial must surface impure miss (compat {compat}):\n{dump}"
                         );
+                        // The charged attempt placed under the alias is also
+                        // one of its delegations, which a consumer follows.
+                        assert!(
+                            refs.subst_delegations(alias_id)
+                                .iter()
+                                .any(|&d| refs.subst_delegation_key(d) == Some(part_id)),
+                            "bad_p_t must delegate to PartialMatch(BadP) (compat {compat}):\n{dump}"
+                        );
                         saw_bad_alias_chain = true;
                         continue;
                     }
@@ -40879,6 +40887,171 @@ namespace n2 {
                 "compat={compat}: duplicate headers in:\n{dump}"
             );
         });
+    }
+}
+
+/// The keys of `src` by label (as [`key_accounts`]) with their own account
+/// and whether a consumer following their delegation records recursively
+/// (spec/ast.md §18.14.11) reaches a key whose account is not zero, the key
+/// itself included.
+fn key_closures(
+    name: &str,
+    src: &str,
+    compat: u32,
+) -> (std::collections::BTreeMap<String, (Option<u16>, bool)>, String) {
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+    let ast = &tu.ast;
+    let refs = &ast.written_refs;
+    let mut out = std::collections::BTreeMap::new();
+    for (id, key) in refs.subst_keys() {
+        let tmpl = ast
+            .decls
+            .get(key.template)
+            .name()
+            .as_ident()
+            .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
+        let args: Vec<String> = ast
+            .types
+            .args(key.args)
+            .iter()
+            .map(|a| match a.view() {
+                ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+                v => format!("{v:?}"),
+            })
+            .collect();
+        let label = format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "));
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![id];
+        let mut charged = false;
+        while let Some(k) = stack.pop() {
+            if !seen.insert(k) {
+                continue;
+            }
+            if refs.subst_key(k).unaccounted() != Some(0) {
+                charged = true;
+                break;
+            }
+            for &d in refs.subst_delegations(k) {
+                match refs.subst_delegation_key(d) {
+                    Some(t) => stack.push(t),
+                    None if refs.is_delegation_trivial(ast, d) => {}
+                    None => charged = true,
+                }
+            }
+        }
+        let _ = out.insert(label, (key.unaccounted(), charged));
+    }
+    (out, dump)
+}
+
+/// The parent keys of `subst-child-charges.cpp` whose charged child is
+/// placed at `subst:` under them: charged through their delegations or,
+/// under rule K (spec/ast.md §18.14.11), on their own account. The last
+/// nine were known gaps before rule K: `AH` and `AM2` call a function
+/// whose deduction is memoized; `AJ`, `AK`, `CN`, `DO` and `HP` call one
+/// whose successful deduction calls another; `AL` and `AL2` read a class
+/// template specialization's member that makes that call.
+const SUBST_CHILD_CHARGED: [&str; 28] = [
+    "alias:K2<int>",
+    "default:DS<int>",
+    "partial:PS<int, void>",
+    "sat:SS<int>",
+    "sat:NS<int>",
+    "partial:HV<long, void>",
+    "alias:FL<long>",
+    "partial:HF<long, void>",
+    "partial:HV2<long, void>",
+    "alias:AA<long>",
+    "alias:AA2<long>",
+    "alias:AE<long>",
+    "alias:AD<long>",
+    "alias:AP2<int>",
+    "alias:AW2<int>",
+    "alias:AZ2<int>",
+    "alias:AF<int>",
+    "alias:AG<int>",
+    "alias:AM<int>",
+    "alias:AH<int>",
+    "alias:AM2<int>",
+    "alias:AJ<int>",
+    "alias:AK<int>",
+    "sat:CN<int>",
+    "default:DO<int>",
+    "partial:HP<int, void>",
+    "alias:AL<int>",
+    "alias:AL2<int>",
+];
+
+/// Their clean twins, and the reads that cannot reach the selection.
+const SUBST_CHILD_COMPLETE: [&str; 16] = [
+    "alias:K2C<int>",
+    "default:DSC<int>",
+    "partial:PSC<int, void>",
+    "sat:SSC<int>",
+    "sat:NSC<int>",
+    "alias:AAC<long>",
+    "alias:AAC2<long>",
+    "alias:AEC<long>",
+    "partial:HAC<long, void>",
+    "alias:AS<long>",
+    "alias:AP<long>",
+    "alias:AP2C<int>",
+    "alias:AW2C<int>",
+    "alias:AZ2C<int>",
+    "alias:AFC<int>",
+    "alias:AGC<int>",
+];
+
+/// A charged child key placed under a parent key (a concept-id
+/// under an alias, a default, a partial match and a concept; an alias under
+/// a partial match, failing and succeeding; a default under an alias; an
+/// accepted partial specialization under an alias, an alias in an alias and
+/// a function template's return type; a partial match charged one level
+/// down, through the concept-id it delegates to, selected by an alias cold,
+/// warm and inside an expression; a partial match selected by a successful
+/// deduction, placed at an alias's call row) passes its charge to the parent
+/// through a delegation edge, and the dump prints that delegation; the clean
+/// twins stay complete. With `W`'s `noexcept` over `sizeof(int)` and over
+/// `sizeof(long)`, every charged parent's value flips (clang 19's and 22's,
+/// checked by the static assertions) while it stays charged, at compat 19
+/// and 22.
+#[test]
+fn subst_child_charges_reach_their_parent() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/subst-child-charges.cpp");
+    for compat in [19, 22] {
+        for (size, a, b) in [("int", 2, 1), ("long", 1, 2)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(k2::value == {a} && DS<int>::value == {a} && PS<int>::value == {a});
+static_assert(k2c::value == 1 && DSC<int>::value == 1 && PSC<int>::value == 1);
+static_assert(NS<int> == ({a} == 1) && SS<int> == ({a} == 1) && NSC<int> && SSC<int>);
+static_assert(HV<long>::value == ({b} == 2) && HF<long>::value == ({b} == 2));
+static_assert(HV2<long>::value == ({a} == 2));
+static_assert(AA<long>::value == {b} && AA2<long>::value == {b} && decltype(fe(0L))::value == {b});
+static_assert(AAC<long>::value == 1 && AAC2<long>::value == 1 && decltype(fec(0L))::value == 1);
+static_assert(AP2<int>::value == {a} && AW2<int>::value == {a} && AZ2<int>::value == {a});
+static_assert(AP2C<int>::value == 1 && AW2C<int>::value == 1 && AZ2C<int>::value == 1);
+static_assert(AF<int>::value == {a} && AG<int>::value == {a} && AH<int>::value == {a});
+static_assert(AFC<int>::value == 1 && AGC<int>::value == 1);
+static_assert(AJ<int>::value == {a} && AK<int>::value == {a} && CN<int> == ({a} == 1));
+static_assert(DO<int>::value == {a} && HP<int>::value == {a} && AL<int>::value == {a});
+static_assert(AL2<int>::value == {a} && AM<int>::value == {a} && AM2<int>::value == {a});
+"
+            );
+            let (keys, dump) = key_closures("subst_child_charges.cpp", &twin, compat);
+            let at = |label: &str| format!("{label} sizeof({size}) compat {compat}:\n{dump}");
+            for label in SUBST_CHILD_CHARGED {
+                assert!(keys.get(label).is_some_and(|&(_, charged)| charged), "{}", at(label));
+            }
+            for label in SUBST_CHILD_COMPLETE {
+                assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
+            }
+        }
     }
 }
 
