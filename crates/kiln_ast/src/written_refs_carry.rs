@@ -624,6 +624,7 @@ impl WrittenRefs {
         .unwrap_or(u32::MAX);
         Ok(SubstTable {
             on: s.keys_on,
+            account_epoch: 0,
             keys: std::mem::take(&mut s.subst_keys),
             rows: std::mem::take(&mut s.subst_rows),
             root_spans: std::mem::take(&mut s.subst_root_spans),
