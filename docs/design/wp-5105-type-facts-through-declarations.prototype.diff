@@ -1,0 +1,898 @@
+# Prototype for docs/design/wp-5105-type-facts-through-declarations.md, against 98125ee29 (WP-5078 round 3). Measured with KILN_5105=1023; the diff defaults to 31.
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 7f491b015..ffe5e36a4 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -766,6 +766,9 @@ impl SyntaxJob<'_> {
+         if a.dump_written_refs {
+             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
+         }
++        if std::env::var_os("KILN_5105_STATS").is_some() {
++            eprintln!("{}", kiln_sema::rule_t_stats_line());
++        }
+         if a.dump_written_ref_census {
+             result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
+             if !tu.shadow_failed_repeat_mismatches.is_empty() {
+diff --git a/crates/kiln_parse/src/class.rs b/crates/kiln_parse/src/class.rs
+index f26224b9b..a78d74461 100644
+--- a/crates/kiln_parse/src/class.rs
++++ b/crates/kiln_parse/src/class.rs
+@@ -2106,7 +2106,15 @@ impl Parser<'_, '_> {
+         // The member's first token (spec/ast.md §19.3).
+         let read_mark = self.s.decl_read_scope_mark();
+         self.ext_lead();
++        // Rule T (WP-5105 prototype): a member typedef declaration is a
++        // holder of the typedef-names it declares.
++        let type_decl = (self.kw() == Some(Kw::Typedef)
++            || (self.kw() == Some(Kw::Extension) && self.kw_of(self.peek(1)) == Some(Kw::Typedef)))
++        .then(|| (self.s.begin_type_decl_reads(false), self.s.type_decl_mark()));
+         self.parse_member_declaration_inner();
++        if let Some((r, mark)) = type_decl {
++            self.s.end_type_decl_reads_since(r, mark);
++        }
+         self.ext_drop_lead();
+         self.s.truncate_decl_read_scopes(read_mark);
+         self.member_ref_mark = wmark;
+diff --git a/crates/kiln_parse/src/decl.rs b/crates/kiln_parse/src/decl.rs
+index 77f718e03..ee76d9303 100644
+--- a/crates/kiln_parse/src/decl.rs
++++ b/crates/kiln_parse/src/decl.rs
+@@ -930,10 +930,17 @@ impl Parser<'_, '_> {
+             let nl = self.bump().span.lo;
+             let n_hi = self.prev_end();
+             let alias_amark = self.s.ast.clause_extents.attr_mark();
++            // Rule T (WP-5105 prototype): the alias-declaration is a
++            // holder of its typedef-name.
++            let type_decl = {
++                let templated = self.s.has_open_template_head();
++                self.s.begin_type_decl_reads(templated)
++            };
+             let mut attrs = Vec::new();
+             self.parse_attributes(&mut attrs);
+             let alias_amark_end = self.s.ast.clause_extents.attr_mark();
+             if self.expect(Punct::Equal).is_none() {
++                self.s.end_type_decl_reads(type_decl, &[]);
+                 self.skip_to_semi();
+                 return Vec::new();
+             }
+@@ -957,6 +964,7 @@ impl Parser<'_, '_> {
+                 self.s.discard_top_delayed_deprecations();
+             }
+             let Some(parsed) = parsed else {
++                self.s.end_type_decl_reads(type_decl, &[]);
+                 self.skip_to_semi();
+                 return Vec::new();
+             };
+@@ -976,6 +984,7 @@ impl Parser<'_, '_> {
+             } else {
+                 Some(self.s.act_on_alias_decl(name, nl, ty, &attrs, own, tl, loc, parsed.anon_tag))
+             };
++            self.s.end_type_decl_reads(type_decl, d.as_slice());
+             if let Some(d) = d {
+                 self.s.ast.clause_extents.bind_attrs_range(
+                     alias_amark,
+@@ -6397,7 +6406,19 @@ impl Parser<'_, '_> {
+                 _ => false,
+             };
+         self.s.begin_delayed_access_with_fn_depr(delay_in_fn);
++        // Rule T (WP-5105 prototype): a typedef declaration is a holder
++        // of the typedef-names it declares.
++        let type_decl = (self.kw() == Some(Kw::Typedef)
++            || (self.kw() == Some(Kw::Extension) && self.kw_of(self.peek(1)) == Some(Kw::Typedef)))
++        .then(|| self.s.begin_type_decl_reads(false));
++        let declared_type = type_decl.is_none() && self.s.begin_decl_type_reads();
+         let decls = self.parse_simple_declaration_delayed(ctx, allow_fn_def, level);
++        if let Some(r) = type_decl {
++            self.s.end_type_decl_reads(r, &decls);
++        }
++        if declared_type {
++            self.s.close_decl_type_reads(None, true);
++        }
+         self.s.end_delayed_access_to(level, None);
+         decls
+     }
+@@ -6698,6 +6719,7 @@ impl Parser<'_, '_> {
+                 .or(ds_place);
+             let collecting = decl_place.is_none() && self.s.push_attempt_collector();
+             let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
++            self.s.close_decl_type_reads(v, false);
+             let decl_attempts =
+                 if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+             if let Some(vd) = v
+@@ -7080,6 +7102,7 @@ impl Parser<'_, '_> {
+                 )),
+         );
+         let made = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(ds, base, d));
++        self.s.close_decl_type_reads(made, false);
+         self.s.act_function_def_next(false);
+         self.s.end_delayed_access_to(level, made);
+         // An invalid declarator sema did not make a function (an unknown
+diff --git a/crates/kiln_sema/src/conv/mod.rs b/crates/kiln_sema/src/conv/mod.rs
+index 7e2cb6269..027a97c9c 100644
+--- a/crates/kiln_sema/src/conv/mod.rs
++++ b/crates/kiln_sema/src/conv/mod.rs
+@@ -219,6 +219,8 @@ pub(crate) fn cast_to(
+     {
+         let inner = s.ast.exprs.operand(e);
+         let loc = s.ast.exprs.get(inner).loc();
++        let inner_ty = s.ast.exprs.get(inner).ty();
++        s.note_enum_fact_read(inner_ty);
+         let id = s.ast.builder().cast(
+             ExprKind::ImplicitCastExpr,
+             ck,
+@@ -253,6 +255,18 @@ pub(crate) fn raw_cast(
+     path: Option<kiln_ast::ListId>,
+ ) -> ExprId {
+     let loc = s.ast.exprs.get(e).loc();
++    // Rule T read R2 (WP-5105 prototype): a conversion from an
++    // enumeration reads its underlying type.
++    if matches!(
++        ck,
++        CastKind::IntegralCast
++            | CastKind::IntegralToBoolean
++            | CastKind::IntegralToFloating
++            | CastKind::IntegralToPointer
++    ) {
++        let from = s.ast.exprs.get(e).ty();
++        s.note_enum_fact_read(from);
++    }
+     let id = s.ast.builder().cast(
+         ExprKind::ImplicitCastExpr,
+         ck,
+diff --git a/crates/kiln_sema/src/decl.rs b/crates/kiln_sema/src/decl.rs
+index a939dc6d7..85a4e0fcb 100644
+--- a/crates/kiln_sema/src/decl.rs
++++ b/crates/kiln_sema/src/decl.rs
+@@ -8742,6 +8742,9 @@ impl Sema<'_, '_> {
+         invalid: bool,
+     ) -> DeclId {
+         let ctx = self.ctx;
++        // Rule T read R3 (WP-5105 prototype): the class's layout reads
++        // the layout of the member's type.
++        self.note_member_layout_read(ty);
+         let name = d.name.map(|n| n.0);
+         let nm = name.map(|n| sym_str(self, n));
+         let (mut flags, spec_invalid) = self.field_spec_flags(ds, ty);
+diff --git a/crates/kiln_sema/src/lib.rs b/crates/kiln_sema/src/lib.rs
+index 6842258e7..4afe23064 100644
+--- a/crates/kiln_sema/src/lib.rs
++++ b/crates/kiln_sema/src/lib.rs
+@@ -226,10 +226,11 @@ pub use scope::ScopeKind;
+ pub use snap::{FieldClass, SNAPSHOT_FIELDS};
+ pub use template_id_typo::TemplateIdTypo;
+ pub use vector_ops::LaxVectorConversions;
+-pub use written_keys::{AttemptBuf, EnumBaseReads, PartRead, ShadowFailedRepeat};
++pub use written_keys::{AttemptBuf, EnumBaseReads, PartRead, ShadowFailedRepeat, TypeDeclReads};
+ #[cfg(feature = "inst-work-counter")]
+ #[doc(hidden)]
+ pub use written_keys::{inst_event_work, reset_inst_event_work};
++pub use written_keys::rule_t_stats_line;
+ pub use written_refs::MeasuredName;
+ 
+ /// A delayed-typo diagnostic held for the end of its full-expression
+diff --git a/crates/kiln_sema/src/templ/builtins/transforms.rs b/crates/kiln_sema/src/templ/builtins/transforms.rs
+index d2fa069e1..14c19e708 100644
+--- a/crates/kiln_sema/src/templ/builtins/transforms.rs
++++ b/crates/kiln_sema/src/templ/builtins/transforms.rs
+@@ -145,6 +145,8 @@ impl Sema<'_, '_> {
+                     self.emit(d);
+                     return None;
+                 }
++                // Rule T read R2 (WP-5105 prototype).
++                self.note_enum_fact_read(t);
+                 crate::conv::rank::enum_data(self, t).and_then(|d| d.int_type)?
+             }
+         })
+diff --git a/crates/kiln_sema/src/written_keys.rs b/crates/kiln_sema/src/written_keys.rs
+index 4d0b4a56a..d8da6767a 100644
+--- a/crates/kiln_sema/src/written_keys.rs
++++ b/crates/kiln_sema/src/written_keys.rs
+@@ -353,6 +353,9 @@ pub(crate) struct TraitReads {
+ #[derive(Debug)]
+ pub struct VarInitReads {
+     mark: usize,
++    /// Rule T prototype (WP-5105, mode bits 128 and 256): the extent of
++    /// no entity that holds what the part misses beside its class reads.
++    extent: Option<MemberExtent>,
+ }
+ 
+ /// An open enum-base read ([`Sema::begin_enum_base_reads`]): the head's
+@@ -363,6 +366,78 @@ pub struct EnumBaseReads {
+     extent: Option<MemberExtent>,
+ }
+ 
++/// An open typedef or alias-declaration holder
++/// ([`Sema::begin_type_decl_reads`], Rule T prototype, WP-5105).
++#[derive(Debug)]
++pub struct TypeDeclReads {
++    reads: Option<VarInitReads>,
++    extent: Option<MemberExtent>,
++    mark: bool,
++}
++
++/// Rule T prototype switches (`KILN_5105`, a bit mask; default 31).
++const RULE_T_WRITERS: u32 = 1;
++const RULE_T_R1: u32 = 2;
++const RULE_T_R2: u32 = 4;
++const RULE_T_STATIC: u32 = 8;
++const RULE_T_ALIAS_TEMPLATE_T: u32 = 16;
++const RULE_T_ALIAS_TEMPLATE_FULL: u32 = 32;
++const RULE_T_DECLARED_TYPES: u32 = 64;
++const RULE_T_PART_EXTENTS: u32 = 128;
++const RULE_T_PATTERN_PART_EXTENTS: u32 = 256;
++const RULE_T_PART_NO_WALK: u32 = 512;
++const RULE_T_SETTLE: u32 = 1024;
++
++fn rule_t_mode() -> u32 {
++    static MODE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
++    *MODE.get_or_init(|| {
++        std::env::var("KILN_5105").ok().and_then(|v| v.parse().ok()).unwrap_or(31)
++    })
++}
++
++/// Rule T prototype counters.
++#[derive(Default)]
++struct RuleTStats {
++    decl_holders: std::sync::atomic::AtomicU64,
++    decl_missed: std::sync::atomic::AtomicU64,
++    r1_probes: std::sync::atomic::AtomicU64,
++    r1_hits: std::sync::atomic::AtomicU64,
++    r2_probes: std::sync::atomic::AtomicU64,
++    r2_hits: std::sync::atomic::AtomicU64,
++    part_missed: std::sync::atomic::AtomicU64,
++}
++
++static RULE_T_STATS: RuleTStats = RuleTStats {
++    decl_holders: std::sync::atomic::AtomicU64::new(0),
++    decl_missed: std::sync::atomic::AtomicU64::new(0),
++    r1_probes: std::sync::atomic::AtomicU64::new(0),
++    r1_hits: std::sync::atomic::AtomicU64::new(0),
++    r2_probes: std::sync::atomic::AtomicU64::new(0),
++    r2_hits: std::sync::atomic::AtomicU64::new(0),
++    part_missed: std::sync::atomic::AtomicU64::new(0),
++};
++
++fn rule_t_count(c: &std::sync::atomic::AtomicU64) {
++    let _ = c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++}
++
++/// Rule T prototype statistics for the census log.
++#[must_use]
++pub fn rule_t_stats_line() -> String {
++    let g = |c: &std::sync::atomic::AtomicU64| c.load(std::sync::atomic::Ordering::Relaxed);
++    format!(
++        "5105-stats mode={} decl_holders={} decl_missed={} r1_probes={} r1_hits={} r2_probes={} r2_hits={} part_missed={}",
++        rule_t_mode(),
++        g(&RULE_T_STATS.decl_holders),
++        g(&RULE_T_STATS.decl_missed),
++        g(&RULE_T_STATS.r1_probes),
++        g(&RULE_T_STATS.r1_hits),
++        g(&RULE_T_STATS.r2_probes),
++        g(&RULE_T_STATS.r2_hits),
++        g(&RULE_T_STATS.part_missed),
++    )
++}
++
+ /// The written declaration part a read scope covers (spec/ast.md
+ /// §18.14.11, WP-5078), beside a variable's initialization: what its
+ /// owner's bit stands for.
+@@ -659,6 +734,10 @@ struct Extent {
+     missed: bool,
+     /// The holder serial of this extent (WP-5033 M1).
+     serial: u32,
++    /// Rule T prototype (WP-5105, mode bit 512): whether constant
++    /// evaluations under this extent take the closed root walk. A part's
++    /// extent opened under no holder does not: its read scope proves them.
++    walk: bool,
+ }
+ 
+ /// On-demand instantiation parts governed by Rule X2 (§18.14.11, WP-5026).
+@@ -1176,6 +1255,13 @@ pub(crate) struct KeyScopes {
+     /// last: whether each was charged outright ([`VarInitTraitRead::Charge`]).
+     /// A trait scope closing inside one hands its reads on to it.
+     var_read_scopes: Vec<std::cell::Cell<bool>>,
++    /// Rule T prototype (WP-5105): the open type-declaration holders,
++    /// innermost last: whether a type-fact read under each found a set
++    /// bit.
++    type_decl_marks: Vec<std::cell::Cell<bool>>,
++    /// Rule T prototype, stage 2 (mode bit 64): the open declared-type
++    /// holder of a namespace-scope declaration, with its context.
++    pending_decl_type: Option<(TypeDeclReads, DeclId)>,
+     /// The class extents re-opened for late-parsed member declaration
+     /// parts (WP-5055 addendum A2), innermost last. Transient.
+     late_part_extents: Vec<Option<MemberExtent>>,
+@@ -1913,6 +1999,11 @@ impl Sema<'_, '_> {
+         let frame_events_start = self.frame_events_len(frame);
+         let serial = self.key_scopes.serial;
+         self.key_scopes.serial = serial.wrapping_add(1);
++        // Rule T (WP-5105 prototype): the aliased type of an alias
++        // template whose declaration read a set bit.
++        let alias_bit = kind == SubstKind::Alias
++            && rule_t_mode() & (RULE_T_ALIAS_TEMPLATE_T | RULE_T_ALIAS_TEMPLATE_FULL) != 0
++            && self.type_decl_missed(template);
+         let rows = self.key_scopes.pool.pop().unwrap_or_default();
+         let root = self.key_scopes.root_pool.pop().unwrap_or_default();
+         let events = self.key_scopes.event_pool.pop().unwrap_or_default();
+@@ -1937,7 +2028,7 @@ impl Sema<'_, '_> {
+             poisoned: false,
+             errors: self.diags.error_count(),
+             serial,
+-            misses: 0,
++            misses: u16::from(alias_bit),
+             concrete_dedup_hits: 0,
+             rows,
+             root,
+@@ -4814,6 +4905,13 @@ impl Sema<'_, '_> {
+             return;
+         }
+         let holder = self.extent_holder();
++        if std::env::var_os("KILN_5105_TRACE").is_some() {
++            eprintln!(
++                "5105-trace miss event={event:?} holder={holder:?} depth={} tmpl={}",
++                self.inst.stack.len(),
++                self.in_template()
++            );
++        }
+         if self.is_no_value_suppressed(holder) {
+             return;
+         }
+@@ -4878,6 +4976,7 @@ impl Sema<'_, '_> {
+             entity: self.ast.first(entity),
+             missed: false,
+             serial,
++            walk: true,
+         });
+         #[cfg(debug_assertions)]
+         self.sync_read_audit();
+@@ -5226,7 +5325,29 @@ impl Sema<'_, '_> {
+         let depth = self.key_scopes.class_read_depth.get();
+         self.key_scopes.class_read_depth.set(depth + 1);
+         self.key_scopes.var_read_scopes.push(std::cell::Cell::new(false));
+-        Some(VarInitReads { mark })
++        // Rule T (WP-5105 prototype): every written part is a holder. Its
++        // extent holds what a substitution under it misses (a partial
++        // selection it does not record, an unproved `noexcept`).
++        let mode = rule_t_mode();
++        let extent = (mode & RULE_T_PART_EXTENTS != 0
++            && self.inst.stack.is_empty()
++            && (mode & RULE_T_PATTERN_PART_EXTENTS != 0 || !self.in_template()))
++        .then(|| {
++            // At a pattern the part reaches nothing on demand, so the
++            // closed walk is its only reader of an entity instantiated
++            // before it.
++            let held = self.holder_walks() || self.in_template();
++            let me = self.begin_member_extent(self.ast.tu, true);
++            if me.is_active()
++                && mode & RULE_T_PART_NO_WALK != 0
++                && !held
++                && let Some(e) = self.key_scopes.extents.last_mut()
++            {
++                e.walk = false;
++            }
++            me
++        });
++        Some(VarInitReads { mark, extent })
+     }
+ 
+     /// Opens the read scope of the initialization of variable `v`, as
+@@ -5267,6 +5388,21 @@ impl Sema<'_, '_> {
+     /// enclosing scope.
+     fn finish_read_scope(&mut self, r: Option<VarInitReads>) -> bool {
+         let Some(r) = r else { return false };
++        if let Some(me) = r.extent
++            && me.is_active()
++        {
++            self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
++            if self.key_scopes.extents.pop().is_some_and(|e| e.missed) {
++                rule_t_count(&RULE_T_STATS.part_missed);
++                self.charge_var_init_reads();
++                if me.observed {
++                    self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
++                }
++            }
++            self.maybe_clear_trait_holders();
++            #[cfg(debug_assertions)]
++            self.sync_read_audit();
++        }
+         let depth = self.key_scopes.class_read_depth.get();
+         self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
+         let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
+@@ -5296,7 +5432,11 @@ impl Sema<'_, '_> {
+     /// the function whose body this is is a templated entity; the body of
+     /// any other function is no part a template proof reuses.
+     pub fn begin_part_reads(&mut self, part: PartRead, templated: bool) -> Option<VarInitReads> {
+-        if part == PartRead::Body && !templated && !self.in_template() {
++        if part == PartRead::Body
++            && !templated
++            && !self.in_template()
++            && rule_t_mode() & RULE_T_PART_EXTENTS == 0
++        {
+             return None;
+         }
+         self.begin_var_init_reads()
+@@ -5373,6 +5513,363 @@ impl Sema<'_, '_> {
+         self.end_part_reads(r.reads, PartRead::TagHead, None)
+     }
+ 
++    /// Rule T prototype (WP-5105): opens the holder of a typedef or
++    /// alias-declaration, before its decl-specifiers (its attributes and
++    /// type-id). Outside a template: a read scope and an extent of no
++    /// entity yet, as an enum-base's. In a template: a read scope only
++    /// (the instantiation is accounted on its own). An alias template at
++    /// namespace scope: a marker for type-fact reads only (mode bit 16),
++    /// or the full pair (mode bit 32, a stand-in for a template head
++    /// holder).
++    pub fn begin_type_decl_reads(&mut self, alias_template: bool) -> TypeDeclReads {
++        let mode = rule_t_mode();
++        if mode & RULE_T_WRITERS == 0
++            || !self.records_written_refs()
++            || !self.ast.written_refs.subst_keys_on()
++            || !self.inst.stack.is_empty()
++        {
++            return TypeDeclReads { reads: None, extent: None, mark: false };
++        }
++        if alias_template && mode & (RULE_T_ALIAS_TEMPLATE_T | RULE_T_ALIAS_TEMPLATE_FULL) == 0 {
++            return TypeDeclReads { reads: None, extent: None, mark: false };
++        }
++        let templated = alias_template || self.in_template();
++        let full = !templated || (alias_template && mode & RULE_T_ALIAS_TEMPLATE_FULL != 0);
++        let scoped = full || !alias_template;
++        let reads = if scoped { self.begin_part_reads(PartRead::TagHead, false) } else { None };
++        let extent = (full && reads.is_some()).then(|| {
++            let held = self.holder_walks() || self.in_template() || alias_template;
++            let me = self.begin_member_extent(self.ast.tu, true);
++            if me.is_active()
++                && mode & RULE_T_PART_NO_WALK != 0
++                && !held
++                && let Some(e) = self.key_scopes.extents.last_mut()
++            {
++                e.walk = false;
++            }
++            me
++        });
++        self.key_scopes.type_decl_marks.push(std::cell::Cell::new(false));
++        rule_t_count(&RULE_T_STATS.decl_holders);
++        TypeDeclReads { reads, extent, mark: true }
++    }
++
++    /// Closes [`Self::begin_type_decl_reads`]: when the declaration read a
++    /// missed class, a set bit, or its extent missed, every typedef-name
++    /// in `decls` (an alias template with its pattern) enters
++    /// `extent_miss`.
++    pub fn end_type_decl_reads(&mut self, r: TypeDeclReads, decls: &[DeclId]) {
++        if !r.mark {
++            return;
++        }
++        let mut missed = self.key_scopes.type_decl_marks.pop().is_some_and(|c| c.get());
++        if let Some(me) = r.extent
++            && me.is_active()
++        {
++            self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
++            if self.key_scopes.extents.pop().is_some_and(|e| e.missed) {
++                missed = true;
++                if me.observed {
++                    self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
++                }
++            }
++            self.maybe_clear_trait_holders();
++            #[cfg(debug_assertions)]
++            self.sync_read_audit();
++        }
++        missed |= self.end_part_reads(r.reads, PartRead::TagHead, None);
++        if !missed {
++            return;
++        }
++        rule_t_count(&RULE_T_STATS.decl_missed);
++        if let Some(outer) = self.key_scopes.type_decl_marks.last() {
++            outer.set(true);
++        }
++        let declared = rule_t_mode() & RULE_T_DECLARED_TYPES != 0;
++        for &d in decls {
++            if matches!(
++                self.kind_of(d),
++                DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::TypeAliasTemplate
++            ) || (declared
++                && (self.kind_of(d) == DeclKind::Var || self.ast.decls.function(d).is_some()))
++            {
++                if std::env::var_os("KILN_5105_TRACE").is_some() {
++                    eprintln!(
++                        "5105-trace decl-missed {} at {:?}",
++                        self.qualified_decl_name(d),
++                        self.ast.decls.get(d).loc()
++                    );
++                }
++                let _ = self.insert_extent_miss(self.ast.first(d));
++                if let Some(t) = self.ast.described_template(d) {
++                    let _ = self.insert_extent_miss(self.ast.first(t));
++                }
++            }
++        }
++    }
++
++    /// Rule T prototype, stage 2 (mode bit 64): opens the declared-type
++    /// holder of a namespace-scope declaration that is no template, before
++    /// its decl-specifiers. Whether it opened.
++    pub fn begin_decl_type_reads(&mut self) -> bool {
++        if rule_t_mode() & RULE_T_DECLARED_TYPES == 0
++            || self.key_scopes.pending_decl_type.is_some()
++            || self.in_template()
++            || self.has_open_template_head()
++            || !matches!(self.kind_of(self.ctx), DeclKind::TranslationUnit | DeclKind::Namespace)
++        {
++            return false;
++        }
++        let r = self.begin_type_decl_reads(false);
++        if !r.mark {
++            return false;
++        }
++        self.key_scopes.pending_decl_type = Some((r, self.ctx));
++        true
++    }
++
++    /// Closes the declared-type holder at the first declarator's
++    /// declaration `d` (before its initializer or body), or at the end of
++    /// a declaration that declared nothing.
++    pub fn close_decl_type_reads(&mut self, d: Option<DeclId>, force: bool) {
++        let Some((_, ctx)) = &self.key_scopes.pending_decl_type else { return };
++        if !force && *ctx != self.ctx {
++            return;
++        }
++        if let Some((r, _)) = self.key_scopes.pending_decl_type.take() {
++            self.end_type_decl_reads(r, d.as_slice());
++        }
++    }
++
++    /// Whether the innermost open holder takes the closed root walk of a
++    /// constant evaluation (Rule T prototype, mode bit 512).
++    fn holder_walks(&self) -> bool {
++        match self.extent_holder() {
++            ExtentHolder::None => false,
++            ExtentHolder::Extent => self.key_scopes.extents.last().is_none_or(|e| e.walk),
++            _ => true,
++        }
++    }
++
++    /// The mark [`Self::end_type_decl_reads_since`] scans from.
++    pub fn type_decl_mark(&self) -> DeclId {
++        self.ast.decls.next_id()
++    }
++
++    /// [`Self::end_type_decl_reads`] for the typedef-names declared in the
++    /// current context since `mark` (a member-declaration, whose
++    /// declarations the parser does not hand back).
++    pub fn end_type_decl_reads_since(&mut self, r: TypeDeclReads, mark: DeclId) {
++        if !r.mark {
++            return;
++        }
++        let end = self.ast.decls.next_id().raw();
++        let ctx = self.ctx;
++        let decls: Vec<DeclId> = (mark.raw()..end)
++            .filter_map(DeclId::from_raw)
++            .filter(|&d| {
++                matches!(self.kind_of(d), DeclKind::Typedef | DeclKind::TypeAlias)
++                    && self.ast.decls.get(d).ctx() == Some(ctx)
++                    && self.ast.instantiated_from(d).is_none()
++            })
++            .collect();
++        self.end_type_decl_reads(r, &decls);
++    }
++
++    /// Whether typedef-name `d`, or a declaration it was instantiated
++    /// from, is in `extent_miss` (Rule T): its declaration read a missed
++    /// class.
++    fn type_decl_missed(&self, d: DeclId) -> bool {
++        if self.templ.extent_miss.is_empty() {
++            return false;
++        }
++        let ast = &self.ast;
++        let mut cur = d;
++        for _ in 0..32 {
++            if self.templ.extent_miss.contains(&ast.first(cur)) {
++                return true;
++            }
++            match ast.instantiated_from(cur).filter(|&p| p != cur) {
++                Some(p) => cur = p,
++                None => return false,
++            }
++        }
++        true
++    }
++
++    /// Whether the underlying type of enumeration `e` is not proved
++    /// (Rule T): its enum-base or head read a missed class, or it has no
++    /// fixed underlying type and a written value did.
++    fn enum_fact_missed(&self, e: DeclId) -> bool {
++        if self.templ.extent_miss.is_empty() {
++            return false;
++        }
++        let ast = &self.ast;
++        if self.type_decl_missed(e) {
++            return true;
++        }
++        let def = ast.definition(e).unwrap_or(e);
++        let fixed = ast.decls.enumeration(def).is_some_and(EnumData::is_fixed);
++        !fixed && self.enum_values_read_missed(e)
++    }
++
++    /// Rule T read R1 (WP-5105 prototype): a written name resolved to
++    /// typedef-name `d`. Its type is what `d`'s declaration computed, so a
++    /// set bit charges the innermost read scope, the innermost holder and
++    /// the innermost type-declaration holder.
++    pub(crate) fn note_type_decl_read(&mut self, d: DeclId) {
++        if (self.templ.extent_miss.is_empty() && self.templ.body_miss.is_empty())
++            || rule_t_mode() & RULE_T_R1 == 0
++        {
++            return;
++        }
++        let mode = rule_t_mode();
++        let reads = match self.kind_of(d) {
++            DeclKind::Typedef | DeclKind::TypeAlias => true,
++            DeclKind::TypeAliasTemplate => {
++                mode & (RULE_T_ALIAS_TEMPLATE_T | RULE_T_ALIAS_TEMPLATE_FULL) != 0
++            }
++            DeclKind::Var => mode & RULE_T_DECLARED_TYPES != 0,
++            _ => mode & RULE_T_DECLARED_TYPES != 0 && self.ast.decls.function(d).is_some(),
++        };
++        if !reads {
++            return;
++        }
++        rule_t_count(&RULE_T_STATS.r1_probes);
++        // A function whose return type is deduced takes it from its body.
++        let deduced_from_body = !self.templ.body_miss.is_empty()
++            && self.ast.decls.function(d).is_some()
++            && self.body_read_missed(d)
++            && self.ast.decls.get(d).ty().is_some_and(|t| self.type_has_placeholder(t, 0));
++        if deduced_from_body || self.type_decl_missed(d) {
++            rule_t_count(&RULE_T_STATS.r1_hits);
++            self.charge_type_fact_read();
++        }
++    }
++
++    /// Rule T read R2 (WP-5105 prototype): the underlying or promoted type
++    /// of enumeration type `q` is read (`__underlying_type`, a conversion
++    /// from the enumeration, the layout of a member of its type).
++    pub(crate) fn note_enum_fact_read(&mut self, q: QualType) {
++        if self.templ.extent_miss.is_empty() || rule_t_mode() & RULE_T_R2 == 0 {
++            return;
++        }
++        let Some(e) = self.ast.types.as_enum(self.ast.types.canonical(q)) else { return };
++        rule_t_count(&RULE_T_STATS.r2_probes);
++        if self.enum_fact_missed(e) {
++            rule_t_count(&RULE_T_STATS.r2_hits);
++            self.charge_type_fact_read();
++        }
++    }
++
++    /// Rule T read R3 (WP-5105 prototype): the layout of the type `q` of a
++    /// member being declared is read by its class's layout. A class type
++    /// is read by the class walks; an enumeration (arrays peeled) is read
++    /// here.
++    pub(crate) fn note_member_layout_read(&mut self, q: QualType) {
++        if self.templ.extent_miss.is_empty() || rule_t_mode() & RULE_T_R2 == 0 {
++            return;
++        }
++        let t = &self.ast.types;
++        let mut c = t.canonical(q);
++        for _ in 0..64 {
++            match t.view(c.ty()) {
++                TypeView::ConstantArray(a) => c = t.canonical(a.elem),
++                TypeView::IncompleteArray(x) | TypeView::Atomic(x) => c = t.canonical(x),
++                _ => break,
++            }
++        }
++        self.note_enum_fact_read(c);
++    }
++
++    fn charge_type_fact_read(&mut self) {
++        if std::env::var_os("KILN_5105_TRACE").is_some() {
++            eprintln!(
++                "5105-trace charge holder={:?} read_scopes={} marks={}",
++                self.extent_holder(),
++                self.key_scopes.var_read_scopes.len(),
++                self.key_scopes.type_decl_marks.len()
++            );
++        }
++        self.charge_var_init_reads();
++        self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
++        if self.inst.stack.is_empty()
++            && let Some(m) = self.key_scopes.type_decl_marks.last()
++        {
++            m.set(true);
++        }
++    }
++
++    /// Rule T static reader (WP-5105 prototype): whether the layout of
++    /// `q` as written reads a typedef-name or an enumeration's underlying
++    /// type whose bit is set. Follows the sugar the layout follows; a
++    /// type substituted for a template type parameter is read canonical.
++    fn type_sugar_reads_missed(&self, q: QualType, depth: u32) -> bool {
++        if self.templ.extent_miss.is_empty() || rule_t_mode() & RULE_T_STATIC == 0 {
++            return false;
++        }
++        if depth > 32 {
++            return true;
++        }
++        let ast = &self.ast;
++        let mut x = q;
++        for _ in 0..64 {
++            if ast.types.is_canonical(x.ty()) {
++                return match ast.types.view(x.ty()) {
++                    TypeView::Enum(e) => self.enum_fact_missed(e),
++                    _ => false,
++                };
++            }
++            match ast.types.view(x.ty()) {
++                TypeView::Typedef { decl, .. } => {
++                    if self.type_decl_missed(decl) {
++                        return true;
++                    }
++                }
++                TypeView::Using { shadow, .. } => {
++                    if self.type_decl_missed(ast.strip_shadow(shadow)) {
++                        return true;
++                    }
++                }
++                TypeView::UnaryTransform { base, .. } => {
++                    if self.type_sugar_reads_missed(base, depth + 1) {
++                        return true;
++                    }
++                }
++                TypeView::SubstTemplateTypeParm { .. } => return false,
++                TypeView::LValueRef(t) | TypeView::RValueRef(t) if depth == 0 => {
++                    // `sizeof(T&)` is `sizeof(T)`.
++                    x = t;
++                    continue;
++                }
++                TypeView::Pointer(_)
++                | TypeView::LValueRef(_)
++                | TypeView::RValueRef(_)
++                | TypeView::MemberPointer { .. }
++                | TypeView::Function(_) => return false,
++                TypeView::QualifiedArray { base, .. } => {
++                    x = QualType::unqual(base);
++                    continue;
++                }
++                TypeView::ConstantArray(a) => {
++                    x = a.elem;
++                    continue;
++                }
++                TypeView::IncompleteArray(elem) | TypeView::Atomic(elem) => {
++                    x = elem;
++                    continue;
++                }
++                _ => {}
++            }
++            let d = ast.types.desugar_once(x);
++            if d.ty() == x.ty() {
++                return false;
++            }
++            x = d;
++        }
++        true
++    }
++
+     /// Records that the head attributes or enum-base of tag `d`, parsed
+     /// before `d` is declared, read a missed class (a [`PartRead::TagHead`]
+     /// scope, WP-5078): a requested alignment or a fixed underlying type
+@@ -5590,6 +6087,14 @@ impl Sema<'_, '_> {
+                     self.push_class_read(r);
+                     return;
+                 }
++                TypeView::Enum(e) => {
++                    // Rule T read R2 (WP-5105 prototype): the layout of
++                    // an enumeration is its underlying type's.
++                    if rule_t_mode() & RULE_T_R2 != 0 && self.enum_fact_missed(e) {
++                        self.charge_var_init_reads();
++                    }
++                    return;
++                }
+                 _ => {
+                     if let Some(r) = t.as_record(c) {
+                         self.push_class_read(r);
+@@ -6217,10 +6722,25 @@ impl Sema<'_, '_> {
+                 if self.function_body_is_proved(entity) {
+                     return true;
+                 }
+-                if let Some(d) = self.collect_constexpr_body_delegation(entity)
+-                    && self.record_delegation_on_holder(holder, d)
+-                {
+-                    return true;
++                if let Some(d) = self.collect_constexpr_body_delegation(entity) {
++                    if self.record_delegation_on_holder(holder, d) {
++                        return true;
++                    }
++                    // Rule T (WP-5105 prototype, mode bit 1024): an extent
++                    // cannot carry a delegation, so it settles one at
++                    // once against the committed key of the body.
++                    if rule_t_mode() & RULE_T_SETTLE != 0
++                        && matches!(holder, ExtentHolder::Extent)
++                        && self
++                            .ast
++                            .written_refs
++                            .subst_key_of(d.kind, d.template, d.args, d.extra)
++                            .is_some_and(|k| {
++                                self.ast.written_refs.subst_key(k).unaccounted() == Some(0)
++                            })
++                    {
++                        return true;
++                    }
+                 }
+                 false
+             }
+@@ -6334,6 +6854,11 @@ impl Sema<'_, '_> {
+             return false;
+         }
+         if self.ast.first(pattern) == self.ast.first(function) {
++            // Rule T (WP-5105 prototype): the written body of a function
++            // that is no template is a part too.
++            if rule_t_mode() & RULE_T_PART_EXTENTS != 0 && self.body_read_missed(function) {
++                return false;
++            }
+             // Check friend redeclarations instantiated from a template.
+             for r in self.ast.redecls_of(function) {
+                 if let Some(rp) = self.ast.instantiated_from(r).filter(|&p| p != r) {
+@@ -6663,6 +7188,13 @@ impl Sema<'_, '_> {
+         {
+             return;
+         }
++        if matches!(holder, ExtentHolder::Extent)
++            && self.key_scopes.extents.last().is_some_and(|e| !e.walk)
++        {
++            // Rule T (WP-5105 prototype): a part's read scope proves its
++            // constant evaluations.
++            return;
++        }
+         let owner_scope = match holder {
+             ExtentHolder::Key(id) => Some(id),
+             _ => None,
+@@ -7066,6 +7598,11 @@ impl Sema<'_, '_> {
+     /// `_Atomic` type's layout is its value type's ([`Self::type_has_fixed_layout`]).
+     fn size_operand_has_fixed_layout(&self, ty: QualType) -> bool {
+         let ast = &self.ast;
++        if self.type_sugar_reads_missed(ty, 0) {
++            // Rule T (WP-5105 prototype): the operand's type as written
++            // reads an unproved declaration.
++            return false;
++        }
+         let canon = ast.types.canonical(ty);
+         let referenced = match ast.types.view(canon.ty()) {
+             TypeView::LValueRef(t) | TypeView::RValueRef(t) => t,
+@@ -7086,6 +7623,11 @@ impl Sema<'_, '_> {
+         if depth > 16 {
+             return false;
+         }
++        if self.type_sugar_reads_missed(ty, 0) {
++            // Rule T (WP-5105 prototype): the type as written reads an
++            // unproved declaration.
++            return false;
++        }
+         let ast = &self.ast;
+         let canon = ast.types.canonical(ty);
+         match ast.types.view(canon.ty()) {
+@@ -8146,7 +8688,7 @@ impl Sema<'_, '_> {
+             return true;
+         }
+         if self.ast.first(pattern) == self.ast.first(function) {
+-            return false;
++            return rule_t_mode() & RULE_T_PART_EXTENTS != 0 && self.body_read_missed(function);
+         }
+         if self.body_read_missed(pattern) {
+             // The written body read a missed class (WP-5078).
+diff --git a/crates/kiln_sema/src/written_refs.rs b/crates/kiln_sema/src/written_refs.rs
+index 9b0656480..3f8ce210f 100644
+--- a/crates/kiln_sema/src/written_refs.rs
++++ b/crates/kiln_sema/src/written_refs.rs
+@@ -5880,6 +5880,13 @@ impl Sema<'_, '_> {
+         qualifier: RefQualifier,
+         flags: u8,
+     ) -> Option<WrittenRefId> {
++        // Rule T read R1 (WP-5105 prototype): a written name that
++        // resolved to a typedef-name reads what its declaration computed.
++        if let Some(d) = entity
++            && !matches!(role, RefRole::Redecl | RefRole::Label)
++        {
++            self.note_type_decl_read(d);
++        }
+         let enclosing = Some(self.written_holder_ctx());
+         let MeasuredName { written, range, exact } = at;
+         let written_lo = written.lo;
