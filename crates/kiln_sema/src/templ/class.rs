@@ -1269,6 +1269,23 @@ impl Sema<'_, '_> {
         complete
     }
 
+    /// [`Sema::require_complete`] for a lookup-only completion (rule B,
+    /// spec/ast.md §18.14.11; [`Sema::link_completion_no_base_read`]): a
+    /// base-specifier (the base's base-specifier choice is read by the
+    /// derived class's readers) and a class member access (its lookup
+    /// reads the choices of the bases it enters).
+    pub(crate) fn require_complete_no_base_read(&mut self, q: QualType, loc: Loc) -> bool {
+        if let Some(r) = self.undefined_spec_at(q, loc) {
+            let _ = self.instantiate_class(r, loc, true);
+        }
+        if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
+            self.link_completion_no_base_read(r);
+        }
+        let complete = self.is_complete(q);
+        self.note_complete_required(q);
+        complete
+    }
+
     /// As [`Sema::require_complete`], but the class is not noted as
     /// required: clang's `isCompleteType` followed, only for an
     /// incomplete type, by `RequireCompleteType` for its diagnostic
@@ -1321,6 +1338,17 @@ impl Sema<'_, '_> {
     /// definition, a construction), so a class found complete is noted
     /// as required ([`Sema::note_complete_required`]).
     pub(crate) fn instantiation_fails(&mut self, q: QualType, loc: Loc) -> bool {
+        self.instantiation_fails_as(q, loc, true)
+    }
+
+    /// [`Sema::instantiation_fails`] for a member access, whose completion
+    /// is requested only to look the member up, and for a base-specifier
+    /// ([`Sema::link_completion_no_base_read`]).
+    pub(crate) fn instantiation_fails_no_base_read(&mut self, q: QualType, loc: Loc) -> bool {
+        self.instantiation_fails_as(q, loc, false)
+    }
+
+    fn instantiation_fails_as(&mut self, q: QualType, loc: Loc, reads_bases: bool) -> bool {
         let mut failed = false;
         if let Some(r) = self.undefined_spec_at(q, loc)
             && !self.instantiate_class(r, loc, true)
@@ -1331,7 +1359,11 @@ impl Sema<'_, '_> {
             failed = true;
         }
         if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
-            self.link_completion(r, None);
+            if reads_bases {
+                self.link_completion(r, None);
+            } else {
+                self.link_completion_no_base_read(r);
+            }
         }
         if failed {
             return true;
@@ -1343,11 +1375,19 @@ impl Sema<'_, '_> {
     /// As [`Sema::require_complete`], but an undefined template is not
     /// diagnosed (the caller reports the incomplete type).
     pub fn require_complete_silent(&mut self, q: QualType, loc: Loc) -> bool {
+        self.require_complete_silent_as(q, loc, true)
+    }
+
+    fn require_complete_silent_as(&mut self, q: QualType, loc: Loc, reads_bases: bool) -> bool {
         if let Some(r) = self.undefined_spec_at(q, loc) {
             let _ = self.instantiate_class(r, loc, false);
         }
         if let Some(r) = self.ast.types.as_record(self.base_element(q)) {
-            self.link_completion(r, None);
+            if reads_bases {
+                self.link_completion(r, None);
+            } else {
+                self.link_completion_no_base_read(r);
+            }
         }
         self.is_complete(q)
     }
@@ -1358,6 +1398,16 @@ impl Sema<'_, '_> {
     /// ([`Sema::note_complete_required`]).
     pub(crate) fn require_complete_reported(&mut self, q: QualType, loc: Loc) -> bool {
         let complete = self.require_complete_silent(q, loc);
+        self.note_complete_required(q);
+        complete
+    }
+
+    /// As [`Sema::require_complete_reported`] for the class whose own
+    /// member an instantiation maps a pattern member to: that lookup
+    /// never enters the bases, so it does not read their choices (rule B,
+    /// spec/ast.md §18.14.11; [`Sema::link_completion_no_base_read`]).
+    pub(crate) fn require_complete_own_member(&mut self, q: QualType, loc: Loc) -> bool {
+        let complete = self.require_complete_silent_as(q, loc, false);
         self.note_complete_required(q);
         complete
     }
@@ -1402,11 +1452,11 @@ impl Sema<'_, '_> {
         if let Some(r) = self.undefined_spec(q) {
             let poi = self.nns_poi(loc);
             if self.instantiate_class(r, poi, true) {
-                self.link_completion(r, None);
+                self.link_completion_no_base_read(r);
                 self.note_complete_required(q);
                 return true;
             }
-            self.link_completion(r, None);
+            self.link_completion_no_base_read(r);
             // A declared, never defined explicit specialization
             // ([temp.expl.spec]/1) is reported here as incomplete.
             if self
@@ -1447,7 +1497,7 @@ impl Sema<'_, '_> {
             return false;
         }
         if let Some(r) = self.ast.types.as_record(q) {
-            self.link_completion(r, None);
+            self.link_completion_no_base_read(r);
         }
         self.note_complete_required(q);
         true
@@ -1466,7 +1516,7 @@ impl Sema<'_, '_> {
         if !self.nns_ctx_incomplete(ctx) {
             self.nns_start = None;
             if self.kind_of(ctx) == DeclKind::CXXRecord {
-                self.link_completion(ctx, None);
+                self.link_completion_no_base_read(ctx);
                 if let Some(q) = self.ast.decls.get(ctx).ty() {
                     self.note_complete_required(q);
                 }

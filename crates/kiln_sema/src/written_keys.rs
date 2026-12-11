@@ -4241,7 +4241,25 @@ impl Sema<'_, '_> {
     /// into the requester's current home at explicit `site`, else via R1
     /// (innermost collector / key scope / boundary-stamped declared performer /
     /// unplaced). First completion and cached reuse take one identical path.
+    /// The reader also reads the class's base-specifier choice (rule B,
+    /// [`Self::note_completion_base_read`]).
     pub(crate) fn link_completion(&mut self, spec: DeclId, site: Option<Performer>) {
+        self.link_completion_as(spec, site, true);
+    }
+
+    /// [`Self::link_completion`] for a completion requested only to look a
+    /// member up in the class (a nested-name-specifier, a member access),
+    /// or by a base-specifier naming it: the class's base-specifier choice
+    /// is not read here. The lookup that follows reads it exactly where it
+    /// leaves the class for its bases (rule L), and a reader of the derived
+    /// class's completion reads it with the derived class's base closure
+    /// (rule B), so a member found in the derived class or in a base that
+    /// hides the chosen one stays complete. The exemptions of rule B.
+    pub(crate) fn link_completion_no_base_read(&mut self, spec: DeclId) {
+        self.link_completion_as(spec, None, false);
+    }
+
+    fn link_completion_as(&mut self, spec: DeclId, site: Option<Performer>, reads_bases: bool) {
         if !self.ast.written_refs.subst_keys_on() {
             return;
         }
@@ -4273,6 +4291,9 @@ impl Sema<'_, '_> {
                 // Excused by the reader's context (WP-5059 r3).
                 self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
             }
+        }
+        if reads_bases && !being_defined {
+            self.note_completion_base_read(spec);
         }
         if !matches!(self.kind_of(spec), DeclKind::CXXRecord | DeclKind::Var)
             || self.ast.spec_info(spec).is_none()
@@ -4315,6 +4336,90 @@ impl Sema<'_, '_> {
         } else {
             self.propagate_selection_attempts(stamped);
         }
+    }
+
+    /// Rule B (spec/ast.md §18.14.11): a reader of class `spec`'s
+    /// completion reads the base-specifier choices of `spec` and of every
+    /// class in its base set. Its layout, its subobjects, its conversions to
+    /// a base, `__is_base_of` and the conversion functions it inherits all
+    /// come from those choices, whether or not a member lookup follows. The
+    /// classes stay out of `extent_miss` (D2: each one's own `BaseClause`
+    /// key holds the charge); the read is queued as a class member lookup's
+    /// read (rule L) and charges the innermost holder when a choice is
+    /// missed. A holder that is the class's own extent is not charged (D2),
+    /// and neither is a class being defined (its bases are read by its own
+    /// `BaseClause` key).
+    fn note_completion_base_read(&self, spec: DeclId) {
+        if !matches!(
+            self.kind_of(spec),
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+        ) || !self.records_written_refs()
+            || self.key_scopes.reads_muted.get() != 0
+        {
+            return;
+        }
+        if self.extent_holder() == ExtentHolder::Extent
+            && self.key_scopes.extents.last().is_some_and(|e| self.ast.first(e.entity) == spec)
+        {
+            return;
+        }
+        let closure = self.base_closure_unaudited(spec);
+        self.note_base_choice_reads(&closure);
+    }
+
+    /// Rule B for argument-dependent lookup (spec/ast.md §18.14.11): it
+    /// entered the bases of each class in `classes` (first declarations)
+    /// without a completion request, so it reads their base-specifier
+    /// choices and, for a class with bases that its own declaration extent
+    /// substituted (a member class, a non-template class), that extent's
+    /// bit. A class without bases is not read through its bit: its hidden
+    /// friends are candidates whose own declarations overload resolution
+    /// reads. A class being defined is not read (its friends and bases are
+    /// its own extent's).
+    pub(crate) fn note_adl_bases_read(&mut self, classes: &[DeclId]) {
+        if classes.is_empty() || !self.records_written_refs() {
+            return;
+        }
+        self.note_base_choice_reads(classes);
+        let being_defined = |s: &Self, c: DeclId| {
+            s.defining.iter().chain(&s.suspended_defining).any(|&x| s.ast.first(x) == c)
+        };
+        let substituted_bases = |s: &Self, c: DeclId| {
+            s.ast
+                .definition_unaudited(c)
+                .is_some_and(|d| s.ast.decls.bases(d, &s.ast.lists).next().is_some())
+        };
+        if classes.iter().any(|&c| {
+            self.templ.extent_miss.contains(&c)
+                && substituted_bases(self, c)
+                && !being_defined(self, c)
+        }) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// `c` and every (direct or indirect) base class of `c`, each once (as
+    /// a first declaration), read from the AST without auditing:
+    /// bookkeeping for rule B, whose classes the completion request has
+    /// read. Bounded like a base-path walk.
+    fn base_closure_unaudited(&self, c: DeclId) -> Vec<DeclId> {
+        let ast = &self.ast;
+        let mut out = vec![ast.first(c)];
+        let mut i = 0;
+        while i < out.len() && out.len() <= 1024 {
+            if let Some(def) = ast.definition_unaudited(out[i]) {
+                for spec in ast.decls.bases(def, &ast.lists) {
+                    if let Some(b) = ast.types.as_record(spec.ty) {
+                        let b = ast.first(b);
+                        if !out.contains(&b) {
+                            out.push(b);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
     }
 
     /// Closes a function template `Deduction` key scope (§18.14.12).
@@ -6799,6 +6904,10 @@ impl Sema<'_, '_> {
             return;
         }
         let keep = exts.iter().rposition(|e| !e.body).map_or(0, |i| i + 1);
+        // A read queued on a hidden body extent is applied while that
+        // extent is still in place: a holder that closes during the walk
+        // drains the queue, and would otherwise find the target gone.
+        self.drain_base_choice_reads();
         let hidden = self.key_scopes.extents.split_off(keep);
         walk(self);
         self.key_scopes.extents.extend(hidden);

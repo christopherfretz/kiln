@@ -8182,7 +8182,7 @@ impl Sema<'_, '_> {
         // a function body: its members declared so far are found (a
         // trailing return type naming `this->m`, [class.mem]/7).
         let collecting = self.push_attempt_collector();
-        if self.instantiation_fails(obj_ty, op_loc) {
+        if self.instantiation_fails_no_base_read(obj_ty, op_loc) {
             if collecting {
                 let attempts = self.pop_attempt_collector();
                 self.propagate_selection_attempts(attempts);
@@ -8208,8 +8208,10 @@ impl Sema<'_, '_> {
                 .iter()
                 .chain(&self.suspended_defining)
                 .any(|&d| self.ast.first(d) == self.ast.first(rec));
-        let complete =
-            resolved || self.this_outside_member_body(rec) || self.require_complete(obj_ty, op_loc);
+        // A lookup-only completion (rule B, spec/ast.md §18.14.11).
+        let complete = resolved
+            || self.this_outside_member_body(rec)
+            || self.require_complete_no_base_read(obj_ty, op_loc);
         if collecting {
             let attempts = self.pop_attempt_collector();
             if !attempts.is_empty() {
