@@ -157,7 +157,7 @@ impl Sema<'_, '_> {
         if let Some(class) = self.member_spec_class()
             && qk != DeclKind::Enum
         {
-            return self.class_using_declarator(class, q, name, name_loc, using_loc, false);
+            return self.class_using_declarator(class, q, name, name_loc, using_loc, false, false);
         }
         let dependent = self.dependent_qualifier(q);
         if self.in_local_scope() && dependent {
@@ -402,8 +402,10 @@ impl Sema<'_, '_> {
     /// qualifier's last component (`using B::B;`, [class.qual]/2) or the
     /// nominated class's own name (WP-724), the constructors of a direct
     /// base (WP-114). A dependent qualifier makes
-    /// an `UnresolvedUsingValue` redone at instantiation.
+    /// an `UnresolvedUsingValue` redone at instantiation, where
+    /// `dependent_value` is set.
     #[allow(clippy::too_many_lines, reason = "one arm per using-declarator form")]
+    #[allow(clippy::too_many_arguments, reason = "the declarator and how it is redone")]
     fn class_using_declarator(
         &mut self,
         class: DeclId,
@@ -412,6 +414,7 @@ impl Sema<'_, '_> {
         name_loc: Loc,
         using_loc: Loc,
         force_inheriting: bool,
+        dependent_value: bool,
     ) -> Option<DeclId> {
         let qk = self.kind_of(q.ctx);
         if matches!(qk, DeclKind::Namespace | DeclKind::TranslationUnit) {
@@ -542,6 +545,19 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return None;
         }
+        // [temp.res.general]/5: a dependent using-declarator without
+        // `typename` that names a type once instantiated is ill-formed
+        // (clang `err_using_dependent_value_is_type`, for one type found).
+        if dependent_value
+            && let [t] = found.decls[..]
+            && is_type_kind(self.kind_of(t))
+        {
+            let msg = self
+                .diag(DiagId::sema_using_dependent_value_is_type, name_loc)
+                .with_note(self.diag(DiagId::note_using_decl_target, self.ast.decls.get(t).loc()));
+            self.emit(msg);
+            return None;
+        }
         // [class.mem.general]/22: a member named by a using-declarator has
         // a name different from the class; a non-static data member only
         // when the class has a user-declared constructor, checked as the
@@ -588,16 +604,18 @@ impl Sema<'_, '_> {
     /// replayed in the instantiation being defined ([temp.inst]/3):
     /// `inheriting` when the pattern's declarator named the base's
     /// constructors (`using B<T>::B;`, `using T::T;`, `using __base::__base;`),
-    /// which the substituted qualifier may no longer spell.
+    /// which the substituted qualifier may no longer spell; `dependent`
+    /// when the pattern's was an `UnresolvedUsingValue` (no `typename`).
     pub(crate) fn instantiate_class_using(
         &mut self,
         q: Qualifier,
         name: DeclName,
         name_loc: Loc,
         inheriting: bool,
+        dependent: bool,
     ) -> Option<DeclId> {
         let class = self.member_spec_class()?;
-        self.class_using_declarator(class, q, name, name_loc, name_loc, inheriting)
+        self.class_using_declarator(class, q, name, name_loc, name_loc, inheriting, dependent)
     }
 
     /// Whether `base` is a direct base class of `class`.

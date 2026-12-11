@@ -6962,7 +6962,13 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     declarator names the class `B` (the specialization), a type member
     of the class, and its access is the base's injected-class-name's
     (a private base's is inaccessible, `'B' is a private member of
-    'B'`). Tests: `namespace.udecl/base-injected-class-name*.cpp`.
+    'B'`). In a class template, a dependent declarator without
+    `typename` (`using T::B;`) that names one type once instantiated is
+    ill-formed: `dependent using declaration resolved to type without
+    'typename'`, with the `target of using declaration` note (clang
+    `err_using_dependent_value_is_type`; the declarator is dropped).
+    Tests: `namespace.udecl/base-injected-class-name*.cpp`,
+    `namespace.udecl/dependent-value-is-type.cpp`.
 - **`using enum`** ([enum.udecl]): `act_on_using_enum(qual, class, name,
   name_loc)` takes the parser's classification of the (possibly
   qualified) name.
