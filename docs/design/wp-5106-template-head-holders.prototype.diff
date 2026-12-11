@@ -1,0 +1,762 @@
+# Prototype for docs/design/wp-5106-template-head-holders.md, against e63b9cf18 (WP-5068 round 5).
+diff --git a/crates/kiln_sema/src/decl.rs b/crates/kiln_sema/src/decl.rs
+index 23a34fe79..d5affb1bb 100644
+--- a/crates/kiln_sema/src/decl.rs
++++ b/crates/kiln_sema/src/decl.rs
+@@ -11830,6 +11830,10 @@ impl Sema<'_, '_> {
+     /// redefinition, opens the function scope with the parameters.
+     #[allow(clippy::too_many_lines, reason = "one declaration's semantic checks in clang's order")]
+     pub fn act_on_start_function_def(&mut self, f: DeclId) {
++        // PROTOTYPE (rule H): a function's body is not its declaration.
++        if !self.key_scopes.head_holders.is_empty() && self.inst.stack.is_empty() {
++            let _ = self.harvest_head_holders(0);
++        }
+         self.check_alias_definition(f);
+         self.check_sme_definition(f);
+         self.no_builtin_defined(f, false);
+diff --git a/crates/kiln_sema/src/lambda/mod.rs b/crates/kiln_sema/src/lambda/mod.rs
+index 14f2a42d5..b5b2e9590 100644
+--- a/crates/kiln_sema/src/lambda/mod.rs
++++ b/crates/kiln_sema/src/lambda/mod.rs
+@@ -342,6 +342,7 @@ impl Sema<'_, '_> {
+             .map(|scope| scope.saved_ctx);
+         let id = self.act_on_lambda_start_in(intro, false, false, None);
+         self.lambdas.last_mut().expect("open lambda").declarator_lexical_ctx = lexical;
++        self.begin_lambda_holder();
+         id
+     }
+ 
+@@ -826,6 +827,7 @@ impl Sema<'_, '_> {
+         if let Some(top) = self.lambdas.last_mut() {
+             top.call_template = call_template;
+         }
++        self.finish_lambda_holder();
+         let defaults = self.lambda_default_args(&params);
+         self.create_params(f, &params, &defaults);
+         let attrs: Vec<AttrId> = specs.attrs.iter().chain(&d.attrs).copied().collect();
+@@ -1635,6 +1637,7 @@ impl Sema<'_, '_> {
+     /// completes the closure type and returns the `LambdaExpr`
+     /// ([expr.prim.lambda.general]/2: a prvalue of the closure type).
+     pub fn act_on_lambda_end(&mut self, id: LambdaId, body: StmtId, rbrace: Loc) -> ExprId {
++        self.finish_lambda_holder();
+         let Some(mut top) = self.end_lambda_body(Some((body, rbrace))) else {
+             return self.act_on_error_expr(&[], rbrace);
+         };
+@@ -1795,6 +1798,7 @@ impl Sema<'_, '_> {
+     /// Abandons the innermost lambda (its body failed to parse): the
+     /// closure is completed and marked invalid.
+     pub fn act_on_lambda_error(&mut self, id: LambdaId) {
++        self.finish_lambda_holder();
+         let Some(mut top) = self.end_lambda_body(None) else { return };
+         debug_assert_eq!(top.id, id);
+         if top.body_open {
+diff --git a/crates/kiln_sema/src/templ/args.rs b/crates/kiln_sema/src/templ/args.rs
+index 02b83a6b9..16d0cab3b 100644
+--- a/crates/kiln_sema/src/templ/args.rs
++++ b/crates/kiln_sema/src/templ/args.rs
+@@ -309,6 +309,7 @@ impl Sema<'_, '_> {
+     ) -> Result<ConvertedArgs, ()> {
+         let head = self.head_template(tmpl);
+         let tmpl = self.ast.first(tmpl);
++        self.note_template_head_bit(tmpl);
+         let params = self.template_params(head);
+         let depth = self.template_param_depth(head);
+         let mut out: Vec<TemplateArg> = Vec::with_capacity(params.len());
+diff --git a/crates/kiln_sema/src/templ/class.rs b/crates/kiln_sema/src/templ/class.rs
+index 240ba6ade..8a02f3537 100644
+--- a/crates/kiln_sema/src/templ/class.rs
++++ b/crates/kiln_sema/src/templ/class.rs
+@@ -1465,7 +1465,9 @@ impl Sema<'_, '_> {
+         if !self.nns_ctx_incomplete(ctx) {
+             self.nns_start = None;
+             if self.kind_of(ctx) == DeclKind::CXXRecord {
++                self.key_scopes.in_nns_link = true;
+                 self.link_completion(ctx, None);
++                self.key_scopes.in_nns_link = false;
+                 if let Some(q) = self.ast.decls.get(ctx).ty() {
+                     self.note_complete_required(q);
+                 }
+diff --git a/crates/kiln_sema/src/templ/mod.rs b/crates/kiln_sema/src/templ/mod.rs
+index e9c132e68..012f3de78 100644
+--- a/crates/kiln_sema/src/templ/mod.rs
++++ b/crates/kiln_sema/src/templ/mod.rs
+@@ -979,6 +979,7 @@ impl Sema<'_, '_> {
+             refs: (ref_start, ref_start),
+             region_spans: Vec::new(),
+         });
++        self.begin_head_holder(false);
+         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
+         self.ast.templates.dependent_depth += 1;
+         depth
+@@ -1053,6 +1054,7 @@ impl Sema<'_, '_> {
+         }
+         self.templ.heads.pop();
+         self.ast.templates.dependent_depth = self.ast.templates.dependent_depth.saturating_sub(1);
++        self.finish_head_holders(self.templ.heads.len(), false);
+         self.clear_head_reads();
+     }
+ 
+@@ -2444,6 +2446,7 @@ impl Sema<'_, '_> {
+             DeclKind::VarTemplate => {
+                 let depth = self.templ.heads.len();
+                 self.key_scopes.head_vars.push((depth, pattern, t));
++                self.begin_var_init_holder(pattern);
+             }
+             _ => self.note_template_head_reads(pattern, t),
+         }
+diff --git a/crates/kiln_sema/src/templ/spec.rs b/crates/kiln_sema/src/templ/spec.rs
+index 6f3124bca..53a3d652b 100644
+--- a/crates/kiln_sema/src/templ/spec.rs
++++ b/crates/kiln_sema/src/templ/spec.rs
+@@ -74,10 +74,12 @@ impl Sema<'_, '_> {
+         self.templ.explicit_spec_c_linkage = self.check_explicit_spec_c_linkage(loc);
+         self.templ.explicit_spec = Some(loc);
+         self.templ.explicit_depth = self.inst.stack.len();
++        self.begin_head_holder(true);
+     }
+ 
+     /// The declaration after `template<>` ended.
+     pub fn act_explicit_spec_end(&mut self) {
++        self.finish_head_holders(0, true);
+         self.templ.explicit_spec = None;
+         self.templ.explicit_spec_c_linkage = false;
+         self.templ.spec_headers.clear();
+diff --git a/crates/kiln_sema/src/templ/var.rs b/crates/kiln_sema/src/templ/var.rs
+index 101b95fd5..4042482cc 100644
+--- a/crates/kiln_sema/src/templ/var.rs
++++ b/crates/kiln_sema/src/templ/var.rs
+@@ -836,6 +836,7 @@ impl Sema<'_, '_> {
+         }
+         // Its initializer follows (as `act_on_declarator`).
+         self.lambda_mangle.var = Some(v);
++        self.begin_var_init_holder(v);
+         Some(v)
+     }
+ 
+diff --git a/crates/kiln_sema/src/written_keys.rs b/crates/kiln_sema/src/written_keys.rs
+index 1366f9b8b..3d62bcc00 100644
+--- a/crates/kiln_sema/src/written_keys.rs
++++ b/crates/kiln_sema/src/written_keys.rs
+@@ -334,6 +334,81 @@ pub(crate) struct MemoAccount {
+     probe: bool,
+ }
+ 
++/// PROTOTYPE (rule H): an open template-head holder: the extent that
++/// holds every read made under one `template<...>` head (or one
++/// `template<>` run) until the declaration it introduces takes it.
++#[derive(Clone, Copy, Debug)]
++pub(crate) struct HeadHolder {
++    me: MemberExtent,
++    /// The extent's holder serial (it must be the innermost extent when
++    /// it is harvested).
++    serial: u32,
++    /// `Sema::decl_count` when the head began: the declarations it
++    /// introduces follow.
++    decl_mark: u32,
++    /// `templ.heads.len()` after the head was pushed (0 for `template<>`).
++    heads_len: usize,
++    /// A `template<>` run (an explicit specialization).
++    explicit: bool,
++    /// A lambda-expression's holder (introducer to the end of its
++    /// declarator); `heads_len` is then the open-lambda count.
++    lambda: bool,
++    /// The open-lambda count when the holder began: a class or function
++    /// body that starts inside a deeper lambda is not this head's.
++    lambda_depth: usize,
++    /// The second holder of a variable template declaration (its
++    /// initializer): the variable it charges.
++    init_of: Option<DeclId>,
++}
++
++/// PROTOTYPE switches (environment, read once).
++pub(crate) static PROTO_STATS: [std::sync::atomic::AtomicU64; 6] = [
++    std::sync::atomic::AtomicU64::new(0),
++    std::sync::atomic::AtomicU64::new(0),
++    std::sync::atomic::AtomicU64::new(0),
++    std::sync::atomic::AtomicU64::new(0),
++    std::sync::atomic::AtomicU64::new(0),
++    std::sync::atomic::AtomicU64::new(0),
++];
++pub(crate) fn proto_stat(i: usize) {
++    PROTO_STATS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++}
++
++pub(crate) fn proto_h(name: &str) -> bool {
++    use std::sync::OnceLock;
++    static V: OnceLock<[bool; 11]> = OnceLock::new();
++    let v = V.get_or_init(|| {
++        let on = |n: &str| std::env::var_os(n).is_some();
++        [
++            on("KILN_PROTO_NO_H"),
++            on("KILN_PROTO_NO_R2"),
++            on("KILN_PROTO_NO_XFER"),
++            on("KILN_PROTO_H_TRACE"),
++            on("KILN_PROTO_NO_OBS"),
++            on("KILN_PROTO_NO_SPECBIT"),
++            on("KILN_PROTO_NO_LAMBDA"),
++            on("KILN_PROTO_NO_PARTPRIM"),
++            on("KILN_PROTO_NO_LDEPTH"),
++            on("KILN_PROTO_NO_SPLIT"),
++            on("KILN_PROTO_NO_NNS"),
++        ]
++    });
++    match name {
++        "NO_H" => v[0],
++        "NO_R2" => v[1],
++        "NO_XFER" => v[2],
++        "TRACE" => v[3],
++        "NO_OBS" => v[4],
++        "NO_SPECBIT" => v[5],
++        "NO_LAMBDA" => v[6],
++        "NO_PARTPRIM" => v[7],
++        "NO_LDEPTH" => v[8],
++        "NO_SPLIT" => v[9],
++        "NO_NNS" => v[10],
++        _ => false,
++    }
++}
++
+ /// An open lazy member extent ([`Sema::begin_member_extent`]).
+ #[derive(Clone, Copy, Debug)]
+ pub(crate) struct MemberExtent {
+@@ -1502,6 +1577,12 @@ pub(crate) struct KeyScopes {
+     /// ([`Sema::begin_class_extent`]). Cleared when no head is open.
+     /// Transient.
+     head_reads: std::cell::RefCell<Vec<(u32, DeclId, bool)>>,
++    /// PROTOTYPE (rule H): the open template-head holders, innermost
++    /// last. Transient.
++    pub(crate) head_holders: Vec<HeadHolder>,
++    pub(crate) head_extra: Option<DeclId>,
++    pub(crate) head_nns: Vec<(u32, DeclId)>,
++    pub(crate) in_nns_link: bool,
+     /// The variable templates whose head is open, with the number of heads
+     /// open when each took its head: its head's, declaration's and
+     /// initializer's reads are taken over when that head ends
+@@ -4166,7 +4247,9 @@ impl Sema<'_, '_> {
+             .chain(&self.suspended_defining)
+             .any(|&x| self.ast.first(x) == spec);
+         if self.templ.extent_miss.contains(&spec) {
+-            if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
++            let charges = !being_defined && !self.key_scopes.extents.iter().any(excuses);
++            if charges && self.defer_head_nns_read(spec) {
++            } else if charges {
+                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+             } else {
+                 // Excused by the reader's context (WP-5059 r3).
+@@ -5281,6 +5364,23 @@ impl Sema<'_, '_> {
+                 newly && !s.shadow_failed && !s.shadow_dependent
+             }
+             ExtentHolder::Extent => {
++                if proto_h("TRACE") {
++                    if let Some(ext) = self.key_scopes.extents.get(target.index) {
++                        if ext.entity == self.ast.tu && !ext.missed {
++                            eprintln!("proto-h: charge head serial={} event={:?}", ext.serial, event);
++                            if std::env::var_os("KILN_PROTO_H_BT").is_some() {
++                                let bt = std::backtrace::Backtrace::force_capture().to_string();
++                                let fr: Vec<&str> = bt
++                                    .lines()
++                                    .filter(|l| l.contains("kiln_") && !l.contains("apply_extent_charge") && !l.contains("note_extent_miss"))
++                                    .map(|l| l.trim())
++                                    .take(9)
++                                    .collect();
++                                eprintln!("proto-h: bt {}", fr.join(" <- "));
++                            }
++                        }
++                    }
++                }
+                 if let Some(ext) = self.key_scopes.extents.get_mut(target.index) {
+                     let newly = !ext.missed;
+                     ext.missed = true;
+@@ -5363,6 +5463,9 @@ impl Sema<'_, '_> {
+             return false;
+         }
+         let serial = self.next_holder_serial();
++        if proto_h("TRACE") {
++            eprintln!("proto-h: begin_extent serial={serial} {} depth={}", self.decl_name(entity), self.inst.stack.len());
++        }
+         self.key_scopes.extents.push(Extent {
+             depth: self.inst.stack.len() as u32,
+             const_eval_depth: self.key_scopes.const_eval_stamps.len() as u32,
+@@ -5891,21 +5994,442 @@ impl Sema<'_, '_> {
+         if self.key_scopes.extents.iter().any(|e| e.entity == first) {
+             return None;
+         }
++        // PROTOTYPE (rule H): the class's own head holders end where its
++        // extent begins; what they read is the template's (its bit) and,
++        // as on r5, the pattern's.
++        let head_missed = !proto_h("NO_H") && !self.is_closure_class(r) && {
++            self.key_scopes.head_extra = Some(r);
++            let m = self.harvest_head_holders(0);
++            self.key_scopes.head_extra = None;
++            m
++        };
+         let me = self.begin_member_extent(r, true);
+-        // A class template's head (its default template arguments) and a
+-        // partial specialization's template-argument list were read before
+-        // this extent opened (rules L and M): those reads are the
+-        // pattern's too, read by every instantiation (F12).
+-        if me.active
+-            && (self.kind_of(r) == DeclKind::ClassTemplatePartialSpecialization
+-                || self.ast.partial_spec_info(r).is_some()
+-                || self.ast.described_template(r).is_some())
+-        {
+-            self.replay_head_reads();
++        if proto_h("NO_H") {
++            if me.active
++                && (self.kind_of(r) == DeclKind::ClassTemplatePartialSpecialization
++                    || self.ast.partial_spec_info(r).is_some()
++                    || self.ast.described_template(r).is_some())
++            {
++                self.replay_head_reads();
++            }
++        } else if head_missed && me.active && !proto_h("NO_XFER") {
++            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+         }
+         Some(me)
+     }
+ 
++    fn is_closure_class(&self, r: DeclId) -> bool {
++        let def = self.ast.definition(r).unwrap_or(r);
++        self.ast.decls.record(def).is_some_and(|rd| rd.lambda.is_some())
++            || self.ast.decls.record(r).is_some_and(|rd| rd.lambda.is_some())
++    }
++
++    /// PROTOTYPE (rule H): opens the holder of a template head (`explicit`:
++    /// a `template<>` run). Every read made until the declaration the head
++    /// introduces takes it charges this extent, whatever its kind.
++    pub(crate) fn begin_head_holder(&mut self, explicit: bool) {
++        if proto_h("NO_H") || !self.extent_events_possible() || !self.inst.stack.is_empty() {
++            return;
++        }
++        let me = self.begin_member_extent(self.ast.tu, !proto_h("NO_OBS"));
++        if !me.active {
++            return;
++        }
++        let serial = self.key_scopes.extents.last().map_or(u32::MAX, |e| e.serial);
++        let heads_len = if explicit { 0 } else { self.templ.heads.len() };
++        let decl_mark = self.decl_count();
++        if proto_h("TRACE") {
++            eprintln!("proto-h: begin serial={serial} heads_len={heads_len} extents={}", self.key_scopes.extents.len());
++        }
++        proto_stat(0);
++        self.key_scopes.head_holders.push(HeadHolder { me, serial, decl_mark, heads_len, explicit, lambda: false, lambda_depth: self.lambdas.len(), init_of: None });
++    }
++
++    /// PROTOTYPE (rule H): a parsed lambda-expression's declarator is the
++    /// head of its call operator (a template when the lambda is generic).
++    pub(crate) fn begin_lambda_holder(&mut self) {
++        if proto_h("NO_H") || proto_h("NO_LAMBDA") || !self.extent_events_possible() || !self.inst.stack.is_empty() {
++            return;
++        }
++        let me = self.begin_member_extent(self.ast.tu, !proto_h("NO_OBS"));
++        if !me.active {
++            return;
++        }
++        let serial = self.key_scopes.extents.last().map_or(u32::MAX, |e| e.serial);
++        let decl_mark = self.decl_count();
++        let heads_len = self.lambdas.len();
++        proto_stat(1);
++        self.key_scopes.head_holders.push(HeadHolder { me, serial, decl_mark, heads_len, explicit: false, lambda: true, lambda_depth: heads_len, init_of: None });
++    }
++
++    /// PROTOTYPE (rule H): a variable template (or a partial or explicit
++    /// specialization of one) `var` was declared and its initializer
++    /// follows: its head holders end here (what they read is the head's)
++    /// and one holder of the initializer begins, charging `var` alone
++    /// (`primary`: and its template, for the primary declaration and an
++    /// explicit specialization).
++    pub(crate) fn begin_var_init_holder(&mut self, var: DeclId) {
++        if proto_h("NO_H") || proto_h("NO_SPLIT") || !self.inst.stack.is_empty() {
++            return;
++        }
++        let Some(&hh) = self.key_scopes.head_holders.last() else { return };
++        if hh.lambda
++            || hh.init_of.is_some()
++            || self.lambdas.len() != hh.lambda_depth
++            || self.key_scopes.extents.last().map(|e| e.serial) != Some(hh.serial)
++        {
++            return;
++        }
++        let _ = self.harvest_head_holders(0);
++        let me = self.begin_member_extent(self.ast.tu, !proto_h("NO_OBS"));
++        if !me.active {
++            return;
++        }
++        let serial = self.key_scopes.extents.last().map_or(u32::MAX, |e| e.serial);
++        let heads_len = self.templ.heads.len();
++        let decl_mark = self.decl_count();
++        self.key_scopes.head_holders.push(HeadHolder {
++            me,
++            serial,
++            decl_mark,
++            heads_len,
++            explicit: heads_len == 0,
++            lambda: false,
++            lambda_depth: self.lambdas.len(),
++            init_of: Some(var),
++        });
++    }
++
++    /// PROTOTYPE (rule H): ends the innermost lambda's holder, if open.
++    pub(crate) fn finish_lambda_holder(&mut self) {
++        let Some(&hh) = self.key_scopes.head_holders.last() else { return };
++        if !hh.lambda || hh.heads_len != self.lambdas.len() || !self.inst.stack.is_empty() {
++            return;
++        }
++        let _ = self.key_scopes.head_holders.pop();
++        if self.key_scopes.extents.last().map(|e| e.serial) != Some(hh.serial) {
++            return;
++        }
++        self.settle_head_nns_reads(hh);
++        if self.end_member_extent_as(hh.me, None) {
++            self.mark_head_entities(hh);
++        }
++    }
++
++    /// PROTOTYPE (rule H): ends every head holder that is the innermost
++    /// extent and belongs to a head deeper than `floor` open heads (an
++    /// explicit run counts as deeper than any floor only when `floor` is
++    /// 0). A holder that missed sets the bit of each templated entity
++    /// declared since it began. Returns whether any missed.
++    pub(crate) fn harvest_head_holders(&mut self, floor: usize) -> bool {
++        let mut any = false;
++        while let Some(&hh) = self.key_scopes.head_holders.last() {
++            if hh.lambda || !(hh.heads_len > floor || (hh.explicit && floor == 0)) {
++                break;
++            }
++            if !proto_h("NO_LDEPTH") && self.lambdas.len() != hh.lambda_depth {
++                break;
++            }
++            if self.key_scopes.extents.last().map(|e| e.serial) != Some(hh.serial) {
++                break;
++            }
++            let _ = self.key_scopes.head_holders.pop();
++            if proto_h("TRACE") {
++                eprintln!("proto-h: harvest serial={} floor={floor} extents={} inst={}", hh.serial, self.key_scopes.extents.len(), self.inst.stack.len());
++            }
++            self.settle_head_nns_reads(hh);
++            if self.end_member_extent_as(hh.me, None) {
++                any = true;
++                self.mark_head_entities(hh);
++            }
++        }
++        any
++    }
++
++    /// PROTOTYPE (rule H): drops the holders of heads deeper than `floor`
++    /// at the end of their template declaration (harvesting what is still
++    /// open).
++    pub(crate) fn finish_head_holders(&mut self, floor: usize, explicit: bool) {
++        if self.key_scopes.head_holders.is_empty() || !self.inst.stack.is_empty() {
++            return;
++        }
++        let _ = self.harvest_head_holders(if explicit { 0 } else { floor });
++        while let Some(&hh) = self.key_scopes.head_holders.last() {
++            let mine = if explicit { hh.explicit } else { !hh.explicit && hh.heads_len > floor };
++            if !mine || hh.lambda {
++                break;
++            }
++            // Not innermost (an error path left an extent open above it).
++            let _ = self.key_scopes.head_holders.pop();
++            if proto_h("TRACE") {
++                let names: Vec<(u32, String, u32)> = self.key_scopes.extents.iter().map(|e| (e.serial, self.decl_name(e.entity), e.depth)).collect();
++                eprintln!("proto-h: head holder not innermost at its end: serial={} extents={:?}", hh.serial, names);
++            }
++        }
++    }
++
++    /// PROTOTYPE (rule H): the entities a missed head holder charges: every
++    /// template, partial specialization, explicit specialization (with its
++    /// primary template: the specialization set is the template's) and
++    /// redeclared member of a dependent context declared since the head
++    /// began, by first declaration.
++    fn mark_head_entities(&mut self, hh: HeadHolder) {
++        proto_stat(2);
++        if hh.init_of.is_some() {
++            self.mark_init_entities(hh);
++            return;
++        }
++        let targets = self.head_targets(hh);
++        if proto_h("TRACE") {
++            let names: Vec<String> = targets.iter().map(|&d| self.decl_name(d)).collect();
++            eprintln!("proto-h: head missed explicit={} -> {:?}", hh.explicit, names);
++        }
++        for d in targets {
++            let d = self.ast.first(d);
++            let _ = self.insert_extent_miss(d);
++        }
++    }
++
++    /// PROTOTYPE (rule H): the completion reads of classes named by a
++    /// nested-name-specifier under head holder `hh` that were deferred
++    /// ([`Self::defer_head_nns_read`]) charge it now unless the class is
++    /// one the head's declaration is a member of (an out-of-line
++    /// definition names its own class, as an in-class one is in it).
++    fn settle_head_nns_reads(&mut self, hh: HeadHolder) {
++        if !self.key_scopes.head_nns.iter().any(|&(s, _)| s == hh.serial) {
++            return;
++        }
++        let mut classes: Vec<DeclId> = Vec::new();
++        self.key_scopes.head_nns.retain(|&(s, c)| {
++            if s == hh.serial {
++                classes.push(c);
++            }
++            s != hh.serial
++        });
++        if hh.lambda || hh.init_of.is_some() {
++            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
++            return;
++        }
++        let targets = self.head_targets(hh);
++        let member_of = |sema: &Self, c: DeclId| {
++            targets.iter().any(|&t| {
++                let mut x = sema.ast.decls.get(t).ctx();
++                while let Some(y) = x {
++                    if sema.ast.first(y) == c {
++                        return true;
++                    }
++                    x = sema.ast.decls.get(y).ctx();
++                }
++                false
++            })
++        };
++        for c in classes {
++            if !member_of(self, c) {
++                if proto_h("TRACE") {
++                    eprintln!("proto-h: nns read of {} charges", self.decl_name(c));
++                }
++                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
++                return;
++            } else if proto_h("TRACE") {
++                eprintln!("proto-h: nns read of {} excused (own class)", self.decl_name(c));
++            }
++        }
++    }
++
++    /// PROTOTYPE (rule H): whether the completion read of missed class
++    /// `c`, named by a nested-name-specifier, was deferred to the end of
++    /// the innermost head holder.
++    pub(crate) fn defer_head_nns_read(&mut self, c: DeclId) -> bool {
++        if proto_h("NO_NNS") || !self.key_scopes.in_nns_link || !self.inst.stack.is_empty() {
++            return false;
++        }
++        let Some(&hh) = self.key_scopes.head_holders.last() else { return false };
++        if hh.lambda
++            || hh.init_of.is_some()
++            || self.key_scopes.extents.last().map(|e| e.serial) != Some(hh.serial)
++            || self.extent_holder() != ExtentHolder::Extent
++        {
++            return false;
++        }
++        self.key_scopes.head_nns.push((hh.serial, c));
++        true
++    }
++
++    fn mark_init_entities(&mut self, hh: HeadHolder) {
++        let mut targets: Vec<DeclId> = Vec::new();
++        if let Some(v) = hh.init_of {
++            targets.push(v);
++            if let Some(t) = self.ast.described_template(v) {
++                targets.push(t);
++            }
++            if let Some((_, si)) = self.ast.spec_info(v) {
++                if si.kind == SpecKind::ExplicitSpecialization {
++                    targets.push(si.template);
++                }
++            }
++            if let Some((_, mi)) = self.ast.member_spec_info(v) {
++                let mut c = Some(mi.instantiated_from);
++                while let Some(x) = c {
++                    targets.push(x);
++                    c = self.ast.instantiated_from(x).filter(|&y| y != x);
++                }
++            }
++            if proto_h("TRACE") {
++                let names: Vec<String> = targets.iter().map(|&d| self.decl_name(d)).collect();
++                eprintln!("proto-h: initializer missed -> {:?}", names);
++            }
++            for d in targets {
++                let d = self.ast.first(d);
++                let _ = self.insert_extent_miss(d);
++            }
++        }
++    }
++
++    fn head_targets(&self, hh: HeadHolder) -> Vec<DeclId> {
++        let len = self.decl_count();
++        let mut targets: Vec<DeclId> = Vec::new();
++        // The class this head defines, its template, and, for a member of
++        // a specialization, what each was instantiated from.
++        if let Some(r) = self.key_scopes.head_extra {
++            for x in [Some(r), self.ast.described_template(r)].into_iter().flatten() {
++                let mut c = Some(self.ast.first(x));
++                let mut depth = 0;
++                while let Some(y) = c {
++                    if depth > 0 || self.ast.described_template(r).is_some() || self.ast.partial_spec_info(r).is_some() || self.ast.instantiated_from(y).is_some() {
++                        targets.push(y);
++                    }
++                    depth += 1;
++                    c = self.ast.instantiated_from(y).filter(|&z| z != y).map(|z| self.ast.first(z));
++                }
++            }
++        }
++        for i in hh.decl_mark + 1..=len {
++            let d = DeclId::new(i);
++            let k = self.kind_of(d);
++            if kiln_ast::templates::is_template_parm_kind(k) || k == DeclKind::ParmVar {
++                continue;
++            }
++            if let Some(info) = self.ast.template_info(d) {
++                // A friend declaration of a class template declares nothing
++                // of the template (no default arguments, no definition).
++                let friend_class = k == DeclKind::ClassTemplate
++                    && info.pattern.is_some_and(|p| {
++                        self.ast.decls.get(p).misc().friend() != kiln_ast::decl::FriendKind::None
++                    });
++                let member_spec = self
++                    .ast
++                    .member_spec_info(d)
++                    .filter(|(_, mi)| mi.kind == SpecKind::ExplicitSpecialization)
++                    .map(|(_, mi)| mi.instantiated_from);
++                if info.decl == d
++                    && !friend_class
++                    && (member_spec.is_some() || !self.proto_instantiated(d))
++                {
++                    targets.push(d);
++                    if let Some(p) = info.pattern {
++                        targets.push(p);
++                    }
++                    let mut c = member_spec;
++                    while let Some(x) = c {
++                        targets.push(x);
++                        c = self.ast.instantiated_from(x).filter(|&y| y != x);
++                    }
++                }
++                continue;
++            }
++            if let Some((_, pi)) = self.ast.partial_spec_info(d) {
++                if self.proto_instantiated(d) {
++                    continue;
++                }
++                targets.push(d);
++                if hh.explicit || !proto_h("NO_PARTPRIM") {
++                    targets.push(pi.template);
++                }
++                continue;
++            }
++            if let Some((_, si)) = self.ast.spec_info(d) {
++                if si.kind == SpecKind::ExplicitSpecialization {
++                    targets.push(d);
++                    targets.push(si.template);
++                }
++                continue;
++            }
++            if let Some((_, mi)) = self.ast.member_spec_info(d) {
++                if mi.kind == SpecKind::ExplicitSpecialization {
++                    targets.push(d);
++                    let mut c = Some(mi.instantiated_from);
++                    while let Some(x) = c {
++                        targets.push(x);
++                        c = self.ast.instantiated_from(x).filter(|&y| y != x);
++                    }
++                    continue;
++                }
++                if self.proto_instantiated(d) {
++                    continue;
++                }
++            }
++            if self.proto_instantiated(d) {
++                continue;
++            }
++            if hh.lambda {
++                if k.is_function() {
++                    targets.push(d);
++                }
++                continue;
++            }
++            // An out-of-line declaration of a member of a class template.
++            if self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
++                && self.ast.prev(d).is_some()
++                && matches!(k, DeclKind::Var | DeclKind::CXXRecord | DeclKind::Enum)
++                || (self.ast.prev(d).is_some() && k.is_function())
++            {
++                targets.push(d);
++            }
++        }
++        targets
++    }
++
++    /// PROTOTYPE: `d` was created by an instantiation (not parsed).
++    fn proto_instantiated(&self, d: DeclId) -> bool {
++        let mut c = Some(d);
++        while let Some(x) = c {
++            if self.ast.instantiated_from(x).is_some_and(|p| p != x)
++                || self
++                    .ast
++                    .spec_info(x)
++                    .is_some_and(|(_, i)| i.kind != SpecKind::ExplicitSpecialization)
++            {
++                return true;
++            }
++            c = self.ast.decls.get(x).ctx();
++        }
++        false
++    }
++
++    /// PROTOTYPE (rule H, reader R2): forming a specialization name of
++    /// template `tmpl` (checking arguments against its parameters) reads
++    /// its head: default arguments, parameter types and, for the set of
++    /// its explicit specializations, their argument lists.
++    pub(crate) fn note_template_head_bit(&mut self, tmpl: DeclId) {
++        proto_stat(3);
++        if proto_h("NO_H") || proto_h("NO_R2") || self.templ.extent_miss.is_empty() {
++            return;
++        }
++        if !self.extent_events_recorded() {
++            return;
++        }
++        proto_stat(4);
++        let mut c = Some(tmpl);
++        while let Some(x) = c {
++            if self.pattern_bit_set(x) {
++                proto_stat(5);
++                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
++                return;
++            }
++            c = self.ast.instantiated_from(x).filter(|&y| y != x);
++        }
++    }
++
+     /// Queues the reads (rules L and M) made since the innermost template
+     /// head began ([`KeyScopes::head_reads`]) on the innermost holder,
+     /// the extent of the entity that head declares.
+@@ -6243,7 +6767,7 @@ impl Sema<'_, '_> {
+     /// Logs a rule L or M read made in a template head
+     /// ([`KeyScopes::head_reads`]).
+     fn log_head_read(&self, class: DeclId, member: bool) {
+-        if !self.templ.heads.is_empty() && self.inst.stack.is_empty() {
++        if proto_h("NO_H") && !self.templ.heads.is_empty() && self.inst.stack.is_empty() {
+             let pos = u32::try_from(self.ast.written_refs.len()).unwrap_or(u32::MAX);
+             self.key_scopes.head_reads.borrow_mut().push((pos, class, member));
+         }
+@@ -6330,6 +6854,9 @@ impl Sema<'_, '_> {
+         if !fresh {
+             return;
+         }
++        if proto_h("TRACE") && r.target.holder == ExtentHolder::Extent {
++            eprintln!("proto-h: L/M read class={} member={}", self.decl_name(r.class), r.member);
++        }
+         if r.member {
+             self.apply_extent_charge(r.target, r.counted, None, ExtentChargeEvent::MemberBit);
+             return;
+@@ -6646,6 +7173,10 @@ impl Sema<'_, '_> {
+     /// unless an exit of an extent's region was missed (verified under
+     /// `KILN_VERIFY_WRITTEN_REFS`).
+     pub(crate) fn open_extent_count(&self) -> usize {
++        if std::env::var_os("KILN_PROTO_H_STATS").is_some() {
++            let v: Vec<u64> = PROTO_STATS.iter().map(|a| a.load(std::sync::atomic::Ordering::Relaxed)).collect();
++            eprintln!("proto-h stats: head_holders={} lambda_holders={} missed={} r2_calls={} r2_probes={} r2_hits={} extent_miss_bits={}", v[0], v[1], v[2], v[3], v[4], v[5], self.templ.extent_miss.len());
++        }
+         self.key_scopes.extents.len()
+             + self.key_scopes.late_part_extents.len()
+             + self.key_scopes.pattern_member_extents.len()
