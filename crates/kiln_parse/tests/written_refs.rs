@@ -38005,15 +38005,14 @@ static_assert(__is_same(guc5, Meta) && gzc5 == 2);
     }
 }
 
+/// Each key's label, own account and the labels of its delegations' keys.
+type Wp5074KeyGraph = std::collections::BTreeMap<String, (Option<u16>, Vec<String>)>;
+
 /// The keys of `src` (labelled as [`key_accounts`] does) with their own
 /// account and the labels of the keys their recorded delegations name
 /// (WP-5074: a delegation is read from the key, not from the dump, which
 /// prints `delegation=` only when one end failed).
-fn wp5074_key_graph(
-    name: &str,
-    src: &str,
-    compat: u32,
-) -> (std::collections::BTreeMap<String, (Option<u16>, Vec<String>)>, String) {
+fn wp5074_key_graph(name: &str, src: &str, compat: u32) -> (Wp5074KeyGraph, String) {
     use kiln_ast::types::{ArgView, PrintOptions, print_type};
     let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
     let ast = &tu.ast;
@@ -38200,19 +38199,9 @@ fn wp5074_base_choice_completion_readers_value_flip_twins() {
     }
 }
 
-/// WP-5074 (spec/ast.md §18.14.11): an `Alias` key read under an entity
-/// extent charges it, and the other kinds of key an extent holds are reached
-/// once, through their readers' delegations: a partial selection (`PT`), a
-/// satisfaction formed under a member's extent (`ST`) or not (`SD`), a
-/// base-specifier choice (`Cm`). A default argument reading a member of a
-/// missed-chosen base records its `BaseClause` delegation, and an alias over
-/// it delegates to the default (`IO`, `SX2<long>::rd`). A missed alias
-/// template key read by a member of an implicit instantiation (`SU11`,
-/// `SU9`) or of a non-template class (`NC`) charges the member and its
-/// readers. Values flip with `W` (clang 19 and 22).
-#[test]
-fn wp5074_held_keys_charge_once_and_alias_reads_under_extents() {
-    let src = "\
+/// The source of [`wp5074_held_keys_charge_once_and_alias_reads_under_extents`];
+/// `L` and `EXP` are the twin's.
+const WP5074_HELD_KEYS: &str = "\
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 template <bool B, class A, class B2> struct Pick { using type = A; };
@@ -38273,6 +38262,20 @@ static_assert(__is_same(nc::type, EXP));
 using nc2 = GetMine<NC>;
 static_assert(__is_same(nc2, EXP));
 ";
+
+/// WP-5074 (spec/ast.md §18.14.11): an `Alias` key read under an entity
+/// extent charges it, and the other kinds of key an extent holds are reached
+/// once, through their readers' delegations: a partial selection (`PT`), a
+/// satisfaction formed under a member's extent (`ST`) or not (`SD`), a
+/// base-specifier choice (`Cm`). A default argument reading a member of a
+/// missed-chosen base records its `BaseClause` delegation, and an alias over
+/// it delegates to the default (`IO`, `SX2<long>::rd`). A missed alias
+/// template key read by a member of an implicit instantiation (`SU11`,
+/// `SU9`) or of a non-template class (`NC`) charges the member and its
+/// readers. Values flip with `W` (clang 19 and 22).
+#[test]
+fn wp5074_held_keys_charge_once_and_alias_reads_under_extents() {
+    let src = WP5074_HELD_KEYS;
     for compat in [19, 22] {
         for long in [false, true] {
             let (size, l, exp) =

@@ -14992,18 +14992,9 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
     }
 }
 
-/// WP-5074 (spec/ast.md §18.14.11): the base-specifier choices of the
-/// implicit instantiations a PCH prefix or a module interface made (their
-/// `BaseClause` keys) and the extent of a class whose member typedef read a
-/// missed alias key are carried, so a consumer's trait over such a class or
-/// over a class derived from it, its overload resolution converting through
-/// the chosen base, its member found in the chosen base and the conversion
-/// function reading the typedef charge as in one file and under `-include`;
-/// a member the class declares itself and the clean twins stay complete.
-#[test]
-fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
-    let dir = scratch("wp5074-base-choice-carry");
-    let shared = "\
+/// The prefix (PCH, `-include`, module interface) of
+/// [`wp5074_base_choice_reads_carry_through_pch_and_bmi`].
+const WP5074_CARRY_SHARED: &str = "\
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 template <bool B, class A, class B2> struct Pick { using type = A; };
@@ -15043,7 +15034,9 @@ constexpr int zc10 = sizeof(S10C<long>);
 constexpr int zcv = sizeof(SVC<long>);
 constexpr int zc2 = sizeof(C2<long>);
 ";
-    let consumer = "\
+
+/// Its consumer.
+const WP5074_CARRY_CONSUMER: &str = "\
 using a1 = Cm<S10<long>>;
 using a2 = Cv<S9<long>>;
 using a3 = Mv<SV<long>>;
@@ -15060,6 +15053,19 @@ static_assert(!a1::value && !a2::value && a3::value == 2 && !a4::value && !a5::v
 static_assert(__is_same(a6, Other) && a7::value && __is_same(o1, int));
 static_assert(c1::value && c2::value == 1 && __is_same(c3, Meta));
 ";
+
+/// WP-5074 (spec/ast.md §18.14.11): the base-specifier choices of the
+/// implicit instantiations a PCH prefix or a module interface made (their
+/// `BaseClause` keys) and the extent of a class whose member typedef read a
+/// missed alias key are carried, so a consumer's trait over such a class or
+/// over a class derived from it, its overload resolution converting through
+/// the chosen base, its member found in the chosen base and the conversion
+/// function reading the typedef charge as in one file and under `-include`;
+/// a member the class declares itself and the clean twins stay complete.
+#[test]
+fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
+    let dir = scratch("wp5074-base-choice-carry");
+    let (shared, consumer) = (WP5074_CARRY_SHARED, WP5074_CARRY_CONSUMER);
     std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
     std::fs::write(dir.join("h.h"), shared).unwrap();
     std::fs::write(dir.join("use.cpp"), consumer).unwrap();
