@@ -1,0 +1,78 @@
+nested_spec_mod.cppm:2:51-2:52  type  'X' -> X@nested_spec_mod.cppm:2:24 in=T::type@nested_spec_mod.cppm:2:44
+nested_spec_mod.cppm:3:49-3:50  type  'X' -> X@nested_spec_mod.cppm:3:24 in=AT@nested_spec_mod.cppm:3:33
+nested_spec_mod.cppm:3:47-3:48  nns  'T' -> T@nested_spec_mod.cppm:2:34 in=AT@nested_spec_mod.cppm:3:33
+nested_spec_mod.cppm:3:53-3:57  type  'type' -> (dependent) q=nested_spec_mod.cppm:3:47 in=AT@nested_spec_mod.cppm:3:33 dep-lookup=type-member
+nested_spec_mod.cppm:3:53-3:57  type  'type' -> T<int>::type@nested_spec_mod.cppm:2:44 spec=AT@nested_spec_mod.cppm:3:33
+nested_spec_mod.cppm:3:53-3:57  type  'type' -> T<short>::type@nested_spec_mod.cppm:2:44 spec=AT@nested_spec_mod.cppm:3:33
+nested_spec_mod.cppm:4:64-4:65  type  'X' -> X@nested_spec_mod.cppm:4:24 in=vt@nested_spec_mod.cppm:4:41
+nested_spec_mod.cppm:4:62-4:63  nns  'T' -> T@nested_spec_mod.cppm:2:34 in=vt@nested_spec_mod.cppm:4:41
+nested_spec_mod.cppm:4:68-4:72  type  'type' -> (dependent) q=nested_spec_mod.cppm:4:62 in=vt@nested_spec_mod.cppm:4:41 dep-lookup=type-member
+nested_spec_mod.cppm:4:68-4:72  type  'type' -> T<const int *>::type@nested_spec_mod.cppm:2:44 spec=vt<const int *>@nested_spec_mod.cppm:4:41
+nested_spec_mod.cppm:4:68-4:72  type  'type' -> T<const int>::type@nested_spec_mod.cppm:2:44 spec=vt<const int>@nested_spec_mod.cppm:4:41
+nested_spec_mod.cppm:4:68-4:72  type  'type' -> T<int *>::type@nested_spec_mod.cppm:2:44 spec=vt<int *>@nested_spec_mod.cppm:4:41
+nested_spec_mod.cppm:4:68-4:72  type  'type' -> T<int>::type@nested_spec_mod.cppm:2:44 spec=vt<int>@nested_spec_mod.cppm:4:41
+nested_spec_mod.cppm:4:68-4:72  type  'type' -> T<long *>::type@nested_spec_mod.cppm:2:44 spec=vt<long *>@nested_spec_mod.cppm:4:41
+nested_spec_mod.cppm:4:68-4:72  type  'type' -> T<long>::type@nested_spec_mod.cppm:2:44 spec=vt<long>@nested_spec_mod.cppm:4:41
+nested_spec_mod.cppm:5:50-5:51  type  'X' -> X@nested_spec_mod.cppm:5:24 in=vt2@nested_spec_mod.cppm:5:41
+nested_spec_mod.cppm:5:47-5:49  expr  'vt' -> vt@nested_spec_mod.cppm:4:41 in=vt2@nested_spec_mod.cppm:5:41
+nested_spec_mod.cppm:5:58-5:59  type  'X' -> X@nested_spec_mod.cppm:5:24 in=vt2@nested_spec_mod.cppm:5:41
+nested_spec_mod.cppm:5:55-5:57  expr  'vt' -> vt@nested_spec_mod.cppm:4:41 in=vt2@nested_spec_mod.cppm:5:41
+nested_spec_mod.cppm:5:53-5:54  operator  '+' -> (dependent) in=vt2@nested_spec_mod.cppm:5:41 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+nested_spec_mod.cppm:5:53-5:54  operator  '+' -> (builtin) spec=vt2<const int>@nested_spec_mod.cppm:5:41 how=builtin routes=none
+nested_spec_mod.cppm:5:53-5:54  operator  '+' -> (builtin) spec=vt2<int>@nested_spec_mod.cppm:5:41 how=builtin routes=none
+nested_spec_mod.cppm:5:53-5:54  operator  '+' -> (builtin) spec=vt2<long>@nested_spec_mod.cppm:5:41 how=builtin routes=none
+nested_spec_mod.cppm:6:51-6:52  type  'X' -> X@nested_spec_mod.cppm:6:24 in=vt3@nested_spec_mod.cppm:6:41
+nested_spec_mod.cppm:6:47-6:50  expr  'vt2' -> vt2@nested_spec_mod.cppm:5:41 in=vt3@nested_spec_mod.cppm:6:41
+nested_spec_mod.cppm:6:66-6:67  type  'X' -> X@nested_spec_mod.cppm:6:24 in=vt3@nested_spec_mod.cppm:6:41
+nested_spec_mod.cppm:6:56-6:59  expr  'vt2' -> vt2@nested_spec_mod.cppm:5:41 in=vt3@nested_spec_mod.cppm:6:41
+nested_spec_mod.cppm:6:54-6:55  operator  '+' -> (dependent) in=vt3@nested_spec_mod.cppm:6:41 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+nested_spec_mod.cppm:6:54-6:55  operator  '+' -> (builtin) spec=vt3<int>@nested_spec_mod.cppm:6:41 how=builtin routes=none
+nested_spec_mod.cppm:7:74-7:75  type  'X' -> X@nested_spec_mod.cppm:7:24 in=G::touch@nested_spec_mod.cppm:7:59
+nested_spec_mod.cppm:8:49-8:50  type  'X' -> X@nested_spec_mod.cppm:8:24 in=vb@nested_spec_mod.cppm:8:42
+nested_spec_mod.cppm:8:47-8:48  nns  'G' -> G@nested_spec_mod.cppm:7:34 in=vb@nested_spec_mod.cppm:8:42
+nested_spec_mod.cppm:8:53-8:58  expr  'touch' -> (dependent) q=nested_spec_mod.cppm:8:47 in=vb@nested_spec_mod.cppm:8:42 dep-lookup=type-member
+nested_spec_mod.cppm:8:53-8:58  expr  'touch' -> G<long>::touch@nested_spec_mod.cppm:7:59 spec=vb<long>@nested_spec_mod.cppm:8:42
+nested_spec_mod.cppm:9:33-9:34  type  'X' -> X@nested_spec_mod.cppm:9:24 in=x@nested_spec_mod.cppm:9:35
+nested_spec_mod.cppm:9:48-9:49  type  'X' -> X@nested_spec_mod.cppm:9:24 in=q@nested_spec_mod.cppm:9:42
+nested_spec_mod.cppm:9:46-9:47  nns  'G' -> G@nested_spec_mod.cppm:7:34 in=q@nested_spec_mod.cppm:9:42
+nested_spec_mod.cppm:9:52-9:57  expr  'touch' -> (dependent) q=nested_spec_mod.cppm:9:46 in=q@nested_spec_mod.cppm:9:42 dep-lookup=type-member
+nested_spec_mod.cppm:9:52-9:57  expr  'touch' -> G<int>::touch@nested_spec_mod.cppm:7:59 spec=f<int>@nested_spec_mod.cppm:9:31
+nested_spec_mod.cppm:9:64-9:65  type  'X' -> X@nested_spec_mod.cppm:9:24 in=q@nested_spec_mod.cppm:9:42
+nested_spec_mod.cppm:9:60-9:63  expr  'vt2' -> vt2@nested_spec_mod.cppm:5:41 in=q@nested_spec_mod.cppm:9:42
+nested_spec_mod.cppm:9:58-9:59  operator  '+' -> (dependent) in=q@nested_spec_mod.cppm:9:42 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+nested_spec_mod.cppm:9:58-9:59  operator  '+' -> (builtin) spec=f<int>@nested_spec_mod.cppm:9:31 how=builtin routes=none
+nested_spec_mod.cppm:9:77-9:78  expr  'q' -> q@nested_spec_mod.cppm:9:42 in=f@nested_spec_mod.cppm:9:31
+nested_spec_mod.cppm:9:86-9:87  expr  'x' -> x@nested_spec_mod.cppm:9:35 in=f@nested_spec_mod.cppm:9:31
+nested_spec_mod.cppm:10:38-10:39  type  'X' -> X@nested_spec_mod.cppm:10:24 in=P::a@nested_spec_mod.cppm:10:40
+nested_spec_mod.cppm:10:43-10:44  type  'X' -> X@nested_spec_mod.cppm:10:24 in=P::b@nested_spec_mod.cppm:10:45
+nested_spec_mod.cppm:11:48-11:49  type  'X' -> X@nested_spec_mod.cppm:11:24 in=vd@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:46-11:47  template  'P' -> P@nested_spec_mod.cppm:10:34 in=vd@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:52-11:53  designator  'a' -> (dependent) in=vd@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:52-11:53  designator  'a' -> P<int>::a@nested_spec_mod.cppm:10:40 spec=vd<int>@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:52-11:53  designator  'a' -> P<short>::a@nested_spec_mod.cppm:10:40 spec=vd<short>@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:60-11:61  designator  'b' -> (dependent) in=vd@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:60-11:61  designator  'b' -> P<int>::b@nested_spec_mod.cppm:10:45 spec=vd<int>@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:60-11:61  designator  'b' -> P<short>::b@nested_spec_mod.cppm:10:45 spec=vd<short>@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:67-11:68  member  'b' -> (dependent) in=vd@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:67-11:68  member  'b' -> P<int>::b@nested_spec_mod.cppm:10:45 spec=vd<int>@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:67-11:68  member  'b' -> P<short>::b@nested_spec_mod.cppm:10:45 spec=vd<short>@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:86-11:87  type  'X' -> X@nested_spec_mod.cppm:11:24 in=vd@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:83-11:85  template  'AT' -> AT@nested_spec_mod.cppm:3:33 in=vd@nested_spec_mod.cppm:11:41
+nested_spec_mod.cppm:11:69-11:70  operator  '+' -> (dependent) in=vd@nested_spec_mod.cppm:11:41 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+nested_spec_mod.cppm:11:69-11:70  operator  '+' -> (builtin) spec=vd<int>@nested_spec_mod.cppm:11:41 how=builtin routes=none
+nested_spec_mod.cppm:11:69-11:70  operator  '+' -> (builtin) spec=vd<short>@nested_spec_mod.cppm:11:41 how=builtin routes=none
+nested_spec_mod.cppm:12:41-12:44  expr  'vt3' -> vt3@nested_spec_mod.cppm:6:41 found=vt3@nested_spec_mod.cppm:6:41 in=module_use@nested_spec_mod.cppm:12:19
+nested_spec_mod.cppm:12:52-12:54  expr  'vb' -> vb@nested_spec_mod.cppm:8:42 found=vb@nested_spec_mod.cppm:8:42 in=module_use@nested_spec_mod.cppm:12:19
+nested_spec_mod.cppm:12:63-12:64  expr  'f' -> f<int>@nested_spec_mod.cppm:9:31 found=f@nested_spec_mod.cppm:9:31 in=module_use@nested_spec_mod.cppm:12:19 adl-ns= routes=ord(::->f@nested_spec_mod.cppm:9:31)
+nested_spec_mod.cppm:12:75-12:77  expr  'vd' -> vd@nested_spec_mod.cppm:11:41 found=vd@nested_spec_mod.cppm:11:41 in=module_use@nested_spec_mod.cppm:12:19
+16:20-16:30  expr  'module_use' -> module_use@nested_spec_mod.cppm:12:19 in=run@16:5 adl-ns= routes=ord(::->module_use@nested_spec_mod.cppm:12:19)
+16:35-16:38  expr  'vt2' -> vt2@nested_spec_mod.cppm:5:41 found=vt2@nested_spec_mod.cppm:5:41 in=run@16:5
+16:47-16:49  expr  'vd' -> vd@nested_spec_mod.cppm:11:41 found=vd@nested_spec_mod.cppm:11:41 in=run@16:5
+token-less  nested_spec_mod.cppm:4:46  builtin-conversion -> (builtin) in=vt@nested_spec_mod.cppm:4:41 how=builtin
+token-less  nested_spec_mod.cppm:7:67  builtin-conversion -> (builtin) in=G::touch@nested_spec_mod.cppm:7:59 how=builtin
+token-less  nested_spec_mod.cppm:8:53  builtin-conversion -> (builtin) in=vb@nested_spec_mod.cppm:8:42 spec=vb<long>@nested_spec_mod.cppm:8:42 how=builtin
+token-less  nested_spec_mod.cppm:11:56  builtin-conversion -> (builtin) in=vd@nested_spec_mod.cppm:11:41 spec=vd<short>@nested_spec_mod.cppm:11:41 how=builtin
+token-less  nested_spec_mod.cppm:11:64  builtin-conversion -> (builtin) in=vd@nested_spec_mod.cppm:11:41 spec=vd<short>@nested_spec_mod.cppm:11:41 how=builtin
+token-less  nested_spec_mod.cppm:11:67  builtin-conversion -> (builtin) in=vd@nested_spec_mod.cppm:11:41 spec=vd<short>@nested_spec_mod.cppm:11:41 how=builtin
+token-less  nested_spec_mod.cppm:11:76  builtin-conversion -> (builtin) in=vd@nested_spec_mod.cppm:11:41 how=builtin
+token-less  nested_spec_mod.cppm:12:52  builtin-conversion -> (builtin) in=module_use@nested_spec_mod.cppm:12:19 how=builtin

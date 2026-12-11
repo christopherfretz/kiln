@@ -258,7 +258,7 @@ impl Writer<'_, '_, '_> {
         if !class && !var && ast.decls.function(d).is_none() {
             return Err(super::varspec::VAR_SPEC);
         }
-        if var && let Some(why) = self.var_spec_why(&si) {
+        if var && let Some(why) = self.var_spec_why(d, &si) {
             return Err(why);
         }
         // Instantiated (or to be) from the primary template's own

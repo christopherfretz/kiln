@@ -1,0 +1,60 @@
+11:42-11:43  type  'T' -> T@11:16 in=enable_if@11:26
+11:26-11:35  spec-target  'enable_if' -> enable_if@10:41 in=enable_if@11:26
+11:60-11:61  type  'T' -> T@11:16 in=enable_if::type@11:53
+12:64-12:65  expr  'v' -> v@12:15 in=bool_c::value@12:56
+13:59-13:60  nns  'T' -> T@13:16 in=edge_fn@13:24
+13:62-13:64  expr  'ok' -> (dependent) q=13:59 in=edge_fn@13:24 dep-lookup=type-member
+13:62-13:64  expr  'ok' -> (unresolved) key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 naming=Tag@19:8 failed
+13:66-13:72  template  'bool_c' -> bool_c@12:25 in=edge_fn@13:24
+13:49-13:58  nns  'enable_if' -> enable_if@10:41 in=edge_fn@13:24
+13:81-13:85  type  'type' -> (dependent) q=13:49 in=edge_fn@13:24 dep-lookup=type-member
+14:40-14:46  template  'bool_c' -> bool_c@12:25 in=edge_fn@14:24
+15:47-15:48  type  'T' -> T@15:16 in=M@15:26
+15:39-15:46  expr  'edge_fn' -> (dependent) in=M@15:26 def=2+adl
+15:39-15:46  expr  'edge_fn' def=edge_fn@13:24
+15:39-15:46  expr  'edge_fn' def=edge_fn@14:24
+15:39-15:46  expr  'edge_fn' -> edge_fn<Tag>@14:24 found=edge_fn@14:24 spec=M<Tag>@15:26 adl-ns= routes=ord(::->edge_fn@14:24)
+15:39-15:46  expr  'edge_fn' -> edge_fn<Tag>@14:24 found=edge_fn@14:24 key=base-clause:M@15:26<Tag> adl-ns= routes=ord(::->edge_fn@14:24)
+16:32-16:33  type  'T' -> T@16:16 in=K@16:26
+16:30-16:31  base  'M' -> M@15:26 in=K@16:26
+20:26-20:27  type  'T' -> T@20:16 in=(anonymous)@20:27
+20:53-20:54  type  'T' -> T@20:16 in=f@20:24
+20:51-20:52  nns  'M' -> M@15:26 in=f@20:24
+20:57-20:62  expr  'value' -> (dependent) q=20:51 in=f@20:24 dep-lookup=type-member
+20:57-20:62  expr  'value' -> bool_c<false>::value@12:56 key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<(enclosing function)::type-parameter-0-0>::value || K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 naming=M<Tag>@15:26 failed
+20:68-20:69  type  'T' -> T@20:16 in=f@20:24
+20:66-20:67  nns  'K' -> K@16:26 in=f@20:24
+20:72-20:76  expr  'kval' -> (dependent) q=20:66 in=f@20:24 dep-lookup=type-member
+20:72-20:76  expr  'kval' -> K<Tag>::kval@17:25 key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<(enclosing function)::type-parameter-0-0>::value || K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 failed
+20:63-20:65  operator  '||' -> (dependent) in=f@20:24 search=operator||:unqualified+per-instantiation(member,adl) def=0+adl
+20:63-20:65  operator  '||' -> (builtin) key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<(enclosing function)::type-parameter-0-0>::value || K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 how=builtin routes=none failed
+20:41-20:50  nns  'enable_if' -> enable_if@10:41 in=f@20:24
+20:84-20:88  type  'type' -> (dependent) q=20:41 in=f@20:24 dep-lookup=type-member
+20:84-20:88  type  'type' -> (unresolved) key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<(enclosing function)::type-parameter-0-0>::value || K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 naming=enable_if<false, int>@10:41 failed
+22:26-22:27  type  'T' -> T@22:16 in=(anonymous)@22:27
+22:53-22:54  type  'T' -> T@22:16 in=g@22:24
+22:51-22:52  nns  'K' -> K@16:26 in=g@22:24
+22:57-22:61  expr  'kval' -> (dependent) q=22:51 in=g@22:24 dep-lookup=type-member
+22:57-22:61  expr  'kval' -> K<Tag>::kval@17:25 key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 failed
+22:41-22:50  nns  'enable_if' -> enable_if@10:41 in=g@22:24
+22:69-22:73  type  'type' -> (dependent) q=22:41 in=g@22:24 dep-lookup=type-member
+22:69-22:73  type  'type' -> (unresolved) key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 naming=enable_if<false, int>@10:41 failed
+25:11-25:12  expr  'g' -> g@23:6 in=r1@25:6 how=both adl-ns=:: adl-cls=Tag@19:8 adl-bring=::<-Tag@19:8 routes=ord(::->g@23:6),adl-ns(::->g@23:6)
+25:13-25:16  type  'Tag' -> Tag@19:8 in=r1@25:6
+26:11-26:12  expr  'f' -> f@21:6 in=r2@26:6 how=both adl-ns=:: adl-cls=Tag@19:8 adl-bring=::<-Tag@19:8 routes=ord(::->f@21:6),adl-ns(::->f@21:6)
+26:13-26:16  type  'Tag' -> Tag@19:8 in=r2@26:6
+keys  key=base-clause:M@15:26<Tag> rows=1 unaccounted=0
+keys  key=base-clause:M@15:26<Tag> delegation=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1
+keys  key=base-clause:M@15:26<Tag> place=unplaced reason=class-definition
+keys  key=base-clause:M@15:26<Tag> root[0]=decltype(edge_fn<Tag>(0))
+keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 fail=sema_no_member at=13:62
+keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 place=spec:expr@15:39 in=M<Tag>@15:26
+keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<(enclosing function)::type-parameter-0-0>::value || K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 rows=4 unaccounted=0 failed
+keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<(enclosing function)::type-parameter-0-0>::value || K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 fail=sema_typename_nested_not_found_requirement at=20:84
+keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<(enclosing function)::type-parameter-0-0>::value || K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 delegation=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1
+keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<(enclosing function)::type-parameter-0-0>::value || K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 place=written:expr@26:11
+keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 rows=2 unaccounted=0 failed
+keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 fail=sema_typename_nested_not_found_requirement at=22:69
+keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 delegation=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)(enclosing function)::type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1
+keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<(enclosing function)::type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 place=written:expr@25:11

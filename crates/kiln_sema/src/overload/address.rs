@@ -897,6 +897,16 @@ impl Sema<'_, '_> {
         if self.ule_may_use_default_lambda(e) {
             return e;
         }
+        // Keep a multi-template function template-id in a non-type template
+        // parameter default argument as an `UnresolvedLookupExpr`, matching
+        // clang and keeping `TemplateTables::defaults`, AST, PCH and BMI
+        // independent of use order (WP-5035). Single-template template-ids
+        // still resolve early as before.
+        if (self.templ.nttp_default_parse || self.templ.member_head_default)
+            && self.ule_has_multiple_function_templates(e)
+        {
+            return e;
+        }
         // clang resolves the template-id only where it is used: the
         // numbers of a resolution that deduced nothing are taken back
         // (an overload set the target resolves numbers its own,

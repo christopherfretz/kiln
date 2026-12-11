@@ -675,6 +675,7 @@ impl Sema<'_, '_> {
         if f.kind.is_instantiation() {
             self.inst.report.charge(f.kind, f.template, nodes, bytes, incl, f.child_ns);
         }
+        self.complete_inst_frame(f.entity, f.kind);
     }
 
     /// The context notes the next diagnostic carries (§10.2).

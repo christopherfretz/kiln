@@ -418,7 +418,13 @@ record_methods! {
 impl PpRecord {
     /// The carried part of [`Self::check_fates`].
     #[allow(clippy::too_many_lines)]
-    pub(super) fn check_carried(&self, sm: &SourceManager, received: &[Loc]) -> CarriedCheck {
+    /// `at_build`: a location delivered when a carried PCH prefix was built.
+    pub(super) fn check_carried(
+        &self,
+        sm: &SourceManager,
+        received: &[Loc],
+        at_build: &dyn Fn(Loc) -> bool,
+    ) -> CarriedCheck {
         let mut c = CarriedCheck::default();
         if !self.is_full() {
             return c;
@@ -514,6 +520,13 @@ impl PpRecord {
                     Carried::Unrecorded => {
                         c.unrecorded += 1;
                         continue;
+                    }
+                    // Received when the PCH was built: this run's tokens
+                    // cannot show it.
+                    Carried::Delivered { first, .. }
+                        if at_build(first) && !first_at.contains_key(&p) =>
+                    {
+                        true
                     }
                     Carried::Delivered { first, count } => {
                         first_at.get(&p) == Some(&first) && count_at.get(&p).copied() == Some(count)
@@ -764,7 +777,7 @@ mod tests {
         with_record(src, |sm, rec, seen| {
             FORWARDED.with(|a| a.set(0));
             ARG_LOOKUPS.with(|a| a.set(0));
-            let k = rec.check_carried(sm, seen);
+            let k = rec.check_carried(sm, seen, &|_| false);
             assert!(k.mismatches.is_empty() && k.forward_dangling == 0 && k.forward_cycles == 0);
             assert_eq!((k.entries, k.unrecorded), (n + 1, 0), "{k:?}");
             (FORWARDED.with(std::cell::Cell::get), ARG_LOOKUPS.with(std::cell::Cell::get))

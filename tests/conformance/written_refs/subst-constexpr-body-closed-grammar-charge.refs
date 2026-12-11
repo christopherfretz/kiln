@@ -318,7 +318,7 @@
 167:15-167:25  nns  'UseFunctor' -> UseFunctor@166:8 in=static_assert@167:1
 167:50-167:55  expr  'value' -> IC<bool, true>::value@13:22 q=167:15 in=static_assert@167:1
 173:20-173:28  base  'BaseOpFn' -> BaseOpFn@170:8 in=UsingOpFn@173:8
-174:9-174:17  nns  'BaseOpFn' -> BaseOpFn@170:8 in=UsingOpFn::operator()@174:19 how=injected
+174:9-174:17  nns  'BaseOpFn' -> BaseOpFn@170:8 found=BaseOpFn@170:8 in=UsingOpFn::operator()@174:19 how=injected
 174:19-174:29  using-decl  'operator()' -> BaseOpFn::operator()@171:8 q=174:9 in=UsingOpFn::operator()@174:19
 176:32-176:41  type  'UsingOpFn' -> UsingOpFn@173:8 in=static_assert@176:1
 176:15-176:25  nns  'UseFunctor' -> UseFunctor@166:8 in=static_assert@176:1

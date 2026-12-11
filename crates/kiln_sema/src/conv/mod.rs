@@ -1097,7 +1097,11 @@ fn bind_reference(
             return bind_reference(s, x, to, ctx);
         }
         s.rerun_template_id_resolution(e, r_un);
-        let target = s.ast.types.qualify(r_un, rq);
+        let (conv_to, target) = if rs == AddrSpace::DEFAULT {
+            (to_ty, to_ty)
+        } else {
+            (r_un, s.ast.types.qualify(r_un, rq))
+        };
         // clang `FK_ReferenceInitFailed`: the referee as written.
         let Some(scs) = standard_conversion(s, e, r_un, ConvCtx::Initialization) else {
             return Err(reference_bind_failed(s, to_ty, from, vk));
@@ -1117,7 +1121,7 @@ fn bind_reference(
                 ));
             }
         }
-        let mut x = apply_standard_conversion(s, e, &scs, r_un)?;
+        let mut x = apply_standard_conversion(s, e, &scs, conv_to)?;
         if !rq.is_empty() {
             x = qualify_prvalue(s, x, target);
         }

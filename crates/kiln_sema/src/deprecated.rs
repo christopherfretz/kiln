@@ -644,14 +644,26 @@ impl Sema<'_, '_> {
 
     /// A template-id naming class template specialization `spec`, with
     /// the template name at `loc` (clang `CheckTemplateIdType`), also
-    /// when re-formed by substitution.
+    /// when re-formed by substitution. Copies `deprecated`/`unavailable`
+    /// from the primary template onto an undeclared specialization before
+    /// diagnosing (clang `InstantiateAttrsForDecl`), so a later implicit
+    /// or explicit instantiation matching a plain partial specialization
+    /// retains it, while a specialization first formed by an explicit
+    /// instantiation matching a plain partial does not acquire it.
     pub(crate) fn diagnose_template_id_use(&mut self, spec: DeclId, loc: Loc) {
+        if let Some((_, info)) = self.ast.spec_info(spec)
+            && info.kind == SpecKind::Undeclared
+        {
+            self.inherit_primary_avail_attrs(spec, info.template);
+        }
         self.diagnose_deprecated(spec, loc);
     }
 
     /// clang 22's diagnostic of class template specialization `spec`,
     /// just implicitly instantiated at `poi`: its `availability`
-    /// attributes arrive with the definition (`InstantiateClass`), so a
+    /// attributes (or `deprecated`/`unavailable` from a partial
+    /// specialization or out-of-line member class template definition)
+    /// arrive with the definition (`InstantiateClass`), so a
     /// specialization the template-id found available (no `deprecated`
     /// or `unavailable` of the primary template) is diagnosed at the
     /// point of instantiation (the variable, the expression, the base
@@ -659,19 +671,7 @@ impl Sema<'_, '_> {
     /// has no such diagnostic: only a later template-id naming the
     /// instantiated specialization reports it.
     pub(crate) fn diagnose_instantiated_availability(&mut self, spec: DeclId, poi: Loc) {
-        if self.clang_compat < 22
-            || !self.ast.attrs.has_kind(AttrKind::AVAILABILITY)
-            || self.ast.availability_target.is_none_or(|(_, v)| v.is_empty())
-        {
-            return;
-        }
-        let Some((_, info)) = self.ast.spec_info(spec) else { return };
-        let primary = self.pattern_of(info.template).map(|p| self.ast.latest(p));
-        let plain = |s: &Self, k: AttrKind| {
-            s.find_attr(s.ast.latest(spec), k).is_some()
-                || primary.is_some_and(|p| s.find_attr(p, k).is_some())
-        };
-        if plain(self, AttrKind::DEPRECATED) || plain(self, AttrKind::UNAVAILABLE) {
+        if self.clang_compat < 22 {
             return;
         }
         if let Some((v, owner)) = self.deprecation_of(spec) {

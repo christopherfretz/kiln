@@ -367,6 +367,14 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
+        // [expr.prim.id.qual]/3: a declarative nested-name-specifier cannot
+        // begin with a decltype-specifier; explicit instantiations and
+        // elaborated-type-specifier references/friends are not declarative.
+        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+            && qual_nns.is_some_and(|n| self.nns_starts_with_decltype(n))
+        {
+            self.error(DiagId::sema_decltype_in_declarator, name_loc);
+        }
         if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
             && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
             && self.diagnose_ambiguous_namespace_redecl(
@@ -492,6 +500,7 @@ impl Sema<'_, '_> {
                     );
                     self.diag_wrong_tag(self.ty_str(t), kw_loc, spec);
                 }
+                self.diagnose_template_id_use(spec, name_loc);
                 let rec = self.tag_type(spec);
                 let t =
                     self.ast.types.template_specialization(name, resolved_list, Some(rec), false);
@@ -1228,6 +1237,11 @@ impl Sema<'_, '_> {
                 return Ok(d);
             }
         }
+        // Drop any `deprecated`/`unavailable` inherited from the primary
+        // template while `spec` was `SpecKind::Undeclared` (clang
+        // `CheckTemplateIdType`): an explicit specialization carries only its
+        // own class-head attributes.
+        self.drop_inherited_avail_attrs(spec);
         self.ast.templates.update_spec(i, |s| {
             s.kind = SpecKind::ExplicitSpecialization;
             s.from = spec;

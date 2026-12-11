@@ -967,8 +967,18 @@ impl Substituter<'_, '_, '_> {
             }
             ExprKind::MemberExpr => self.subst_member_expr(e, n, loc, end),
             ExprKind::CXXPseudoDestructorExpr => {
+                // The object expression's failure is its own sites' to
+                // account, as for any member access (WP-5029).
+                let (orig_base, arrow, _) = self.sema.ast.exprs.pseudo_destructor(e);
+                let base = match self.member_base(orig_base) {
+                    Ok(b) => b,
+                    Err(err) => {
+                        self.poison_req_only_key();
+                        return Err(err);
+                    }
+                };
                 let before = self.sema.active_attempt_evidence_mark();
-                let r = self.pseudo_destructor_expr(e, loc);
+                let r = self.pseudo_destructor_expr(e, base, loc);
                 match r {
                     Err(_) => {
                         if self.sema.active_attempt_has_new_evidence(before) {
@@ -979,7 +989,9 @@ impl Substituter<'_, '_, '_> {
                     }
                     Ok(x) if self.sema.is_err_expr(x) => {
                         let nns = self.subst_expr_nns.filter(|(p, _)| *p == e).map(|(_, n)| n);
-                        if self.sema.has_unresolved_expr_evidence(e, x, nns) {
+                        if self.sema.has_unresolved_expr_evidence(e, x, nns)
+                            || self.pseudo_destructor_failed_attempt_accounted(e, base, arrow)
+                        {
                             self.poison_req_only_key();
                         } else {
                             self.poison_req_key();
@@ -3504,12 +3516,65 @@ impl Substituter<'_, '_, '_> {
         Ok(QualType::new(inner.ty(), inner.quals_bits() | quals))
     }
 
-    /// Substitutes a `CXXPseudoDestructorExpr`; failures inside a requirement
-    /// poison the key scope (fail-closed, WP-4254).
-    fn pseudo_destructor_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
-        let (base, arrow, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
+    /// Whether a failed rebuild of pseudo-destructor `e` on the substituted
+    /// object `base` can safely commit its failed attempt key instead of
+    /// hitting the fail-closed poison backstop (WP-5029, WP-5030;
+    /// spec/ast.md §18.14.12):
+    ///
+    /// - Non-late forms (`!pseudo_dtor_name`): the destroyed and first
+    ///   type-names were bound at the definition or substituted, so with `.`
+    ///   the failure is a type/destructor check and the `Failed` key is
+    ///   complete; with `->` on a class object (`arrow_base` searched
+    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)` so
+    ///   `written_arrow_sels` leaving `->` unrecorded on the error expression
+    ///   charges the `Failed` key (`unaccounted > 0`, fail-closed).
+    /// - Late `~Q` / `.T::~Q` / `.~C<args>` (`pseudo_dtor_name`): on a
+    ///   non-class object with `.`, no class exists or is read and
+    ///   `note_written_spec_expr` records `(unresolved)` for `Q` (complete
+    ///   `Failed` key); with `->`, committing requires `PatternNode::Oper(e, 0)`
+    ///   so `->` stays charged. A late `~Q` on a class object with `.` stays
+    ///   gated on `has_unresolved_expr_evidence` (`naming=<class>`).
+    fn pseudo_destructor_failed_attempt_accounted(
+        &self,
+        e: ExprId,
+        base: ExprId,
+        arrow: bool,
+    ) -> bool {
+        let bt = self.sema.ety(base);
+        let types = &self.sema.ast.types;
+        if types.is_dependent(bt) {
+            return false;
+        }
+        let late = self.sema.ast.templates.pseudo_dtor_name.contains(e);
+        if arrow {
+            if types.as_record(bt).is_some() || late {
+                return self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(kiln_ast::written_refs::PatternNode::Oper(e, 0))
+                    .is_some();
+            }
+            return true;
+        }
+        if !late {
+            return true;
+        }
+        types.as_record(bt).is_none()
+            && self
+                .sema
+                .ast
+                .written_refs
+                .pattern_entry(kiln_ast::written_refs::PatternNode::Expr(e))
+                .is_some()
+    }
+
+    /// Substitutes a `CXXPseudoDestructorExpr` on the substituted object
+    /// `base`; failures inside a requirement poison the key scope
+    /// (fail-closed, WP-4254).
+    fn pseudo_destructor_expr(&mut self, e: ExprId, base: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        let (_, arrow, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
         let qualified = self.sema.ast.exprs.pseudo_destructor_qualified(e);
-        let base = self.member_base(base)?;
         let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
         // `p->~N()` whose `N` named no type at the definition: it is looked
         // up now, in the object's class (clang

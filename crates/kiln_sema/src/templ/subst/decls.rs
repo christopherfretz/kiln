@@ -2127,6 +2127,10 @@ impl Substituter<'_, '_, '_> {
                 // A member template can be matched against its explicit
                 // specialization before class completion replays its default.
                 (pat, a)
+            } else if self.sema.image_texprs.pending_defaults.contains(&a) {
+                // A declaration image's parameter whose default comes with
+                // the image's bodies (WP-5040, `bmi_image/protoparams.rs`).
+                (pat, a)
             } else {
                 match self.sema.ast.decls.param(a).and_then(|x| x.default_arg) {
                     Some(def)

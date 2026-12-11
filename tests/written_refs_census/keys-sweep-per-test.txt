@@ -86,6 +86,9 @@ tests/conformance/dcl.attr.annotation/lambda-call-operator-members.cpp unswept:s
 tests/conformance/dcl.attr.annotation/lambda-call-operator.cpp unswept:spec-replay=1 unrecorded-selection=194
 tests/conformance/dcl.attr.annotation/templates.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.deprecated/dependent-template-id.cpp unrecorded-selection=2
+tests/conformance/dcl.attr.deprecated/explicit-inst-partial-spec-deprecated.cpp unrecorded-selection=9
+tests/conformance/dcl.attr.deprecated/member-class-and-friend-tag.cpp unrecorded-selection=1
+tests/conformance/dcl.attr.deprecated/member-class-partial-and-typename-clang22.cpp unrecorded-selection=1
 tests/conformance/dcl.attr.no-builtin/wildcard-std-move-run.cpp unrecorded-selection=31
 tests/conformance/dcl.attr.noreturn/gnu-noreturn-declarator-positions.cpp unrecorded-selection=3
 tests/conformance/dcl.attr.noreturn/gnu-noreturn-function-type.cpp unrecorded-selection=2
@@ -645,8 +648,12 @@ tests/conformance/written_refs/failed-substitution-lookups.cpp unrecorded-select
 tests/conformance/written_refs/inst-explicit-bool.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-member-template-head.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1
+tests/conformance/written_refs/inst-verify-partial-empty-pack.cpp unrecorded-selection=3
+tests/conformance/written_refs/lambda-param-partial-place.cpp unrecorded-selection=1
 tests/conformance/written_refs/member-using-shadow-template.cpp unrecorded-selection=3
 tests/conformance/written_refs/operators-udir-class.cpp unrecorded-selection=1
+tests/conformance/written_refs/pseudo-dtor-late-and-arrow-attempt.cpp unrecorded-selection=29
+tests/conformance/written_refs/pseudo-dtor-void-t-attempt.cpp unrecorded-selection=23
 tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1
 tests/conformance/written_refs/qualified-dependent-id-partial.cpp unrecorded-selection=2
 tests/conformance/written_refs/qualified-route-client.cpp unrecorded-selection=2
@@ -700,6 +707,7 @@ tests/conformance/written_refs/subst-partial-zero-rows.cpp unrecorded-selection=
 tests/conformance/written_refs/subst-pure-dependent-values.cpp unrecorded-selection=5
 tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-var-init-closed-grammar-charge-values.cpp unrecorded-selection=1
+tests/conformance/written_refs/subst-var-init-owner-typedef-cast.cpp unswept:spec-replay=2 unrecorded-selection=6
 tests/conformance/written_refs/token-less-holders.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch-include.cpp unrecorded-selection=2
 tests/conformance/written_refs/token-less-pch.cpp unrecorded-selection=2

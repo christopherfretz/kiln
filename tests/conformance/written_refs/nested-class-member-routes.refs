@@ -16,7 +16,7 @@
 40:7-40:9  expr  'nm' -> Base1::nm@18:8 in=O::I::g@36:10 would-be-dep routes=none
 46:34-46:39  base  'Base1' -> Base1@14:8 in=L@46:30
 46:41-46:42  base  'B' -> B@46:20 in=L@46:30
-48:18-48:23  base  'Base1' -> Base1@14:8 in=Loc@48:12 how=injected
+48:18-48:23  base  'Base1' -> Base1@14:8 found=Base1@14:8 in=Loc@48:12 how=injected
 58:33-58:35  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=L::Loc::mp@58:14 would-be-dep routes=none
 50:34-50:36  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=L::Loc::p@50:16 would-be-dep routes=none
 51:15-51:16  expr  'p' -> L::Loc::p@50:16 in=L::g()::Loc::h@49:12
@@ -32,7 +32,7 @@
 68:45-68:46  base  'B' -> B@68:20 in=Trans@68:30
 69:15-69:18  base  'Mid' -> Mid@20:8 in=Trans::I1@69:10
 75:15-75:25  base  'Base1Alias' -> Base1Alias@21:7 in=Trans::I2@75:10
-81:15-81:20  base  'Base1' -> Base1@14:8 in=Trans::I3@81:10 how=injected
+81:15-81:20  base  'Base1' -> Base1@14:8 found=Base1@14:8 in=Trans::I3@81:10 how=injected
 71:32-71:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=Trans::I1::p@71:14 would-be-dep routes=none
 72:13-72:14  expr  'p' -> Trans::I1::p@71:14 in=Trans::I1::g@70:10
 77:32-77:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=Trans::I2::p@77:14 would-be-dep routes=none
@@ -62,11 +62,11 @@
 130:11-130:12  member  'h' -> CtrlInnerDepBase::f()::Loc::h@125:12 in=CtrlInnerDepBase::f@123:8 would-be-dep
 136:49-136:54  base  'Base1' -> Base1@14:8 in=CtrlDepInnerBase@136:30
 136:56-136:57  base  'B' -> B@136:20 in=CtrlDepInnerBase@136:30
-137:19-137:24  base  'Base1' -> Base1@14:8 in=CtrlDepInnerBase::DepMid@137:10 how=injected
+137:19-137:24  base  'Base1' -> Base1@14:8 found=Base1@14:8 in=CtrlDepInnerBase::DepMid@137:10 how=injected
 138:14-138:20  base  'DepMid' -> CtrlDepInnerBase::DepMid@137:10 in=CtrlDepInnerBase::I@138:10
 140:32-140:34  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=CtrlDepInnerBase::I::p@140:14 would-be-dep routes=incomplete
 141:13-141:14  expr  'p' -> CtrlDepInnerBase::I::p@140:14 in=CtrlDepInnerBase::I::g@139:10
-145:23-145:28  base  'Base1' -> Base1@14:8 in=LocalMid@145:12 how=injected
+145:23-145:28  base  'Base1' -> Base1@14:8 found=Base1@14:8 in=LocalMid@145:12 how=injected
 146:18-146:26  base  'LocalMid' -> LocalMid@145:12 in=Loc@146:12
 148:34-148:36  expr  'bm' -> Base1::bm<int, double>@16:49 found=Base1::bm@16:49 in=CtrlDepInnerBase::Loc::p@148:16 would-be-dep routes=incomplete
 149:15-149:16  expr  'p' -> CtrlDepInnerBase::Loc::p@148:16 in=CtrlDepInnerBase::f()::Loc::h@147:12

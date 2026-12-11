@@ -11,13 +11,14 @@
 //! into it.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use kiln_snap::{Reader, SnapError, Writer};
-use kiln_source::{FileId, Loc};
+use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, Provenance,
-    RecordFlags, SkippedIncResolution, SkippedMacroKind, ptr,
+    RecordFlags, RestoredWhy, SkippedIncResolution, SkippedMacroKind, ptr,
 };
 use crate::Preprocessor;
 use crate::macros::MacroDef;
@@ -28,19 +29,21 @@ use crate::options::PpRecordScope;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordCarry {
     /// The prefix's record was restored: this translation unit's record
-    /// goes on from it, as if the prefix had been read here. (When the PCH
+    /// goes on from it, as if the prefix had been read here, fate logs
+    /// included (WP-5043): a carried `Full` record is complete. (When the PCH
     /// carried a [`PpRecordScope::Full`] record and the consumer asked for
     /// [`PpRecordScope::Structure`], the restored record is narrowed to
     /// `Structure` and stays complete.)
     Restored,
     /// Recording is on but the snapshot carries no record (the PCH was
     /// built with recording off): the prefix is not recorded, and the
-    /// record is [`RecordFlags::RESTORED`].
+    /// record is [`RecordFlags::RESTORED`] ([`RestoredWhy::NOT_CARRIED`]).
     NotCarried,
     /// Recording is on in [`PpRecordScope::Full`] scope, but the snapshot
     /// carries a [`PpRecordScope::Structure`] record (which lacks the
     /// prefix's macro tables): the prefix is not restored into the full
-    /// record, and the record stays [`RecordFlags::RESTORED`].
+    /// record, and the record stays [`RecordFlags::RESTORED`]
+    /// ([`RestoredWhy::STRUCTURE_PREFIX`]).
     NarrowerScope,
     /// Recording is off: the snapshot's record, if any, was skipped.
     Off,
@@ -90,6 +93,7 @@ record_methods! {
         self.counter_at = Vec::new();
         self.dir_bytes = Vec::new();
         self.written.reset();
+        self.arg_pos.take();
     }
 
     /// The unit of module `module`, imported at `at`, was built from its
@@ -117,6 +121,16 @@ record_methods! {
         }
     }
 
+    /// The named causes match `RESTORED` (WP-5043), and the carried fate
+    /// logs hold against the restored source manager (`FateLog::check`).
+    fn check_restored_and_fates(&self, sm: &SourceManager) -> Result<(), &'static str> {
+        let why = self.why();
+        if !why.known() || why.is_empty() == self.flags.get().contains(RecordFlags::RESTORED) {
+            return Err("the restored causes mismatch the RESTORED flag");
+        }
+        self.fates.check(self.exps.len(), sm)
+    }
+
     fn check_structure_empty(&self) -> Result<(), &'static str> {
         if self.scope == PpRecordScope::Structure
             && (!self.defs.is_empty()
@@ -130,6 +144,7 @@ record_methods! {
                 || !self.aliases.is_empty()
                 || !self.dir_bytes.is_empty()
                 || !self.counter_at.is_empty()
+                || !self.fates.is_empty()
                 || self.incs.iter().any(|x| !x.provenance.is_empty())
                 || !self.s3.is_structure_clean())
         {
@@ -188,7 +203,8 @@ record_methods! {
     /// decoded record: every index in range, every sorted table sorted,
     /// every start within its table and in order. `file` and `sym` say
     /// whether a file id is allocated and a symbol interned; `def` checks a
-    /// definition the macro table does not hold.
+    /// definition the macro table does not hold. The named causes and the
+    /// fate logs are [`Self::check_restored_and_fates`]'s.
     fn check(
         &self,
         file: &dyn Fn(FileId) -> bool,
@@ -311,9 +327,9 @@ impl Preprocessor<'_, '_> {
     /// Reads what [`Self::snap_put_record`] wrote: the rest of `r`, after
     /// every root has been restored and before the main file is entered
     /// ([`Self::enter_next_main_file`]). With recording on, the prefix's
-    /// record replaces the fresh one; when the snapshot has none the
-    /// record stays [`RecordFlags::RESTORED`]. With recording off the
-    /// bytes are skipped.
+    /// record replaces the fresh one, with its fate logs; when the snapshot
+    /// has none the record stays [`RecordFlags::RESTORED`]. With recording
+    /// off the bytes are skipped.
     ///
     /// # Errors
     /// A corrupt record ([`SnapError`], never a panic), or a main file
@@ -331,7 +347,7 @@ impl Preprocessor<'_, '_> {
         };
         let want_scope = fresh.scope;
         if r.remaining() == 0 {
-            fresh.set_plain_flag(RecordFlags::RESTORED);
+            fresh.set_restored(RestoredWhy::NOT_CARRIED);
             return Ok(RecordCarry::NotCarried);
         }
         let mut rec: PpRecord = r.get().map_err(|e| e.within("PpRecord"))?;
@@ -340,13 +356,18 @@ impl Preprocessor<'_, '_> {
         let file = |f: FileId| f.index() < nfile;
         let sym = |s: kiln_lex::Symbol| (s.index() as usize) < nsym;
         let def = |m: &MacroDef| self.def_consistent(m);
-        if let Err(why) = rec.check(&file, &sym, &def) {
+        if let Err(why) =
+            rec.check(&file, &sym, &def).and_then(|()| rec.check_restored_and_fates(self.sm))
+        {
             return Err(r.invalid::<PpRecord>(why));
         }
         match (rec.scope, want_scope) {
             (PpRecordScope::Structure, PpRecordScope::Full) => {
                 if let Some(fresh) = self.record.as_deref() {
-                    fresh.set_plain_flag(RecordFlags::RESTORED);
+                    // Carried, but narrower: not `not-carried` (set
+                    // pending this read, `Preprocessor::snap_restore`).
+                    fresh.restored_why.fetch_and(!RestoredWhy::NOT_CARRIED.0, Ordering::Relaxed);
+                    fresh.set_restored(RestoredWhy::STRUCTURE_PREFIX);
                 }
                 return Ok(RecordCarry::NarrowerScope);
             }
@@ -356,14 +377,9 @@ impl Preprocessor<'_, '_> {
             (PpRecordScope::Full, PpRecordScope::Full)
             | (PpRecordScope::Structure, PpRecordScope::Structure) => {}
         }
-        if rec.is_full() {
-            // The prefix's fate logs are not carried (spec/pp.md "Fates"):
-            // its tokens' fates, and `carried` for its expansions, end in
-            // `Unrecorded`, which the gap flag makes visible.
-            let only = !rec.gaps().contains(RecordFlags::RESTORED);
-            rec.set_plain_flag(RecordFlags::RESTORED);
-            rec.fates.restored_by_carry(only);
-        }
+        // The prefix's fate logs came with it (WP-5043): its runs were
+        // received when the PCH was built.
+        rec.fates.restored_from_snapshot();
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         self.record = Some(Box::new(rec));

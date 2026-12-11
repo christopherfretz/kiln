@@ -35,6 +35,7 @@ use crate::placement::{
 };
 
 mod in_place;
+mod landing;
 mod member;
 mod namespace_declarator;
 mod position;
@@ -46,6 +47,7 @@ pub use in_place::{
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
+pub use landing::{Before, Landing, LandingReason, PlacementCertificate, placement_certificate};
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
     respell_member_declarator_admissible,
@@ -73,12 +75,16 @@ pub struct RequalSession<'a, 'c> {
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
     qualified_frames: OnceCell<Positions<Frame>>,
+    /// Qualified frames written inside one macro expansion, by the
+    /// expansion's location (KM-3).
+    macro_frames: OnceCell<HashMap<Loc, Vec<(Span, Frame)>>>,
     written_template_scopes: OnceCell<Positions<Symbol>>,
     mangled_signature_positions: OnceCell<SignaturePositions>,
     written_ref_coverage: OnceCell<WrittenRefCoverage>,
     sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
     retained_use_memo: RefCell<RetainedUseCache>,
+    landing: landing::LandingState,
     #[cfg(test)]
     retained_use_scans: Cell<usize>,
 }
@@ -113,12 +119,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             edited: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
             qualified_frames: OnceCell::new(),
+            macro_frames: OnceCell::new(),
             written_template_scopes: OnceCell::new(),
             mangled_signature_positions: OnceCell::new(),
             written_ref_coverage: OnceCell::new(),
             sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
             boundary_tokens: RefCell::new(HashMap::new()),
             retained_use_memo: RefCell::new(HashMap::new()),
+            landing: landing::LandingState::default(),
             #[cfg(test)]
             retained_use_scans: Cell::new(0),
         }
@@ -499,8 +507,12 @@ pub enum RequalReason {
     NotLeader,
     /// The reference does not have one editable identifier token as its name.
     NoNameToken,
-    /// The written name is part of a macro invocation.
+    /// The written name is part of a macro invocation, or the edit's bytes
+    /// straddle argument text and a replacement list.
     InsideMacroInvocation,
+    /// A landing of an edit written in macro argument text or a
+    /// replacement list is refused (KM-3, [`placement_certificate`]).
+    Landing(LandingReason),
     /// Lookup depends on substitution or the edit can change the
     /// mangling of a signature expression.
     DependentName,
@@ -621,7 +633,15 @@ pub fn respell_admissible_projected(
 }
 
 struct WrittenName {
+    /// The first token (or the leading `::`); for a name received from a
+    /// macro expansion (KM-3), the expansion location of its outermost
+    /// invocation, where lookup and rescan ran.
     start: Loc,
+    /// The first token as received: `start`, or the location in the macro
+    /// expansion (KM-3, inside a query its placement certificate admitted).
+    written: Loc,
+    /// `written` is in a macro expansion.
+    in_macro: bool,
     rooted: bool,
     qualifier: Vec<Symbol>,
     terminal: Symbol,
@@ -636,6 +656,7 @@ fn check_spelling(
     rooted: bool,
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    let _certified = landing::certify(session, id, (replaced, target, rooted, declarative))?;
     let path = check_row_spelling(session, id, replaced, target, rooted, declarative)?;
     let refs = &session.ast.written_refs;
     let row = refs.get(id);
@@ -838,6 +859,7 @@ fn check_namespace_spelling_impl(
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
+    check_in_expansion(session, &original, target)?;
     if matches!(session.ast.names.view(original.name), DeclNameView::Conversion(_)) {
         if !declarative {
             return Err(R::DeclarativeRow);
@@ -925,6 +947,22 @@ fn check_namespace_spelling_impl(
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     Ok(path)
+}
+
+/// KM-3: the lookup of a name received from a macro expansion runs at the
+/// outermost invocation, where what the same expansion wrote before the
+/// name is not visible ([`landing::check_expansion_order`]).
+fn check_in_expansion(
+    session: &RequalSession<'_, '_>,
+    original: &WrittenName,
+    target: NsRef,
+) -> Result<(), RequalReason> {
+    if !original.in_macro {
+        return Ok(());
+    }
+    let added = session.edited_lookup()?.path(target).ok().flatten().unwrap_or_default();
+    let components: Vec<_> = original.qualifier.iter().chain(&added).copied().collect();
+    landing::check_expansion_order(session, original.written, &components, original.name)
 }
 
 /// Checks that `after` matches `expected` (or differs for a namespace function
@@ -1141,12 +1179,13 @@ fn member_declarator_class(
         class = parent;
     }
     let at = refs.get(class).range.lo;
-    if !at.is_file() {
+    if !at.is_file() && !session.landing.active() {
         return Err(
             written_macro(session, at).map_or(R::InsideMacroInvocation, R::QualifierIsMacro)
         );
     }
     if session.opening_split || !session.cf.is_empty() {
+        let at = session.sm.expansion_loc(at);
         check_member_class_placement(session, owner, at, friend)?;
     }
     Ok(Some(class))
@@ -1283,7 +1322,7 @@ fn check_edit_site_with_boundary(
         session,
         row,
         declared_head,
-        original.start,
+        original.written,
         original.rooted && rooted,
         &leaders,
     )?;
@@ -1312,7 +1351,9 @@ fn check_edit_site_with_boundary(
     {
         return Err(R::NoEvidence);
     }
-    if check_boundary && rooted != original.rooted {
+    // A name received from a macro: its placement certificate checked the
+    // boundary at the site and at every landing (KM-3).
+    if check_boundary && rooted != original.rooted && !original.in_macro {
         check_root_boundary(session, original.start, edit_at, rooted)?;
     }
     for &component in path {
@@ -1427,6 +1468,9 @@ fn is_deduction_guide_name(
     };
     if row.entity.is_none_or(|entity| ast.first(entity) != ast.first(template)) {
         return Ok(false);
+    }
+    if !row.range.lo.is_file() {
+        return Err(R::NoEvidence);
     }
     // The result's simple-template-id starts after `->`. A nested template
     // name can denote the same template but starts at a different token.
@@ -1793,6 +1837,7 @@ fn original_found_set(
 fn lexical_opening(session: &RequalSession<'_, '_>, at: Loc) -> Result<DeclId, RequalReason> {
     let ast = session.ast;
     let sm = session.sm;
+    let at = sm.expansion_loc(at);
     let index = session.source_index()?;
     let mut site = at;
     while site.is_valid() {
@@ -1919,7 +1964,7 @@ fn written_name(
         if refs.tilde(current).is_some() {
             return Err(R::NoNameToken);
         }
-        if !row.range.lo.is_file() || !row.range.hi.is_file() {
+        if (!row.range.lo.is_file() || !row.range.hi.is_file()) && !session.landing.active() {
             return Err(if current == id && row.role != RefRole::Nns {
                 R::InsideMacroInvocation
             } else {
@@ -1943,7 +1988,13 @@ fn written_name(
     } else {
         terminal.range.hi
     };
-    let raw = lex_written_name(session, Span::new(start, end), terminal.range.hi)?;
+    let raw = if start.is_file() && end.is_file() {
+        lex_written_name(session, Span::new(start, end), terminal.range.hi)?
+    } else {
+        // KM-3: the placement certificate checked the edited bytes; the
+        // name's tokens are read one row at a time at their spellings.
+        macro_written_name(session, id, rooted.then_some(start), &qualifier_spans)?
+    };
     if dependent {
         return Err(R::DependentName);
     }
@@ -1965,7 +2016,46 @@ fn written_name(
         raw = after_colon_colon(rest)?;
     }
     let (name, terminal) = written_terminal_name(session.ast, id, terminal, raw)?;
-    Ok(WrittenName { start, rooted, qualifier, terminal, name })
+    let (written, in_macro) = (start, !start.is_file());
+    let start = session.sm.expansion_loc(start);
+    Ok(WrittenName { start, written, in_macro, rooted, qualifier, terminal, name })
+}
+
+/// The tokens of a written name whose rows are received from a macro
+/// expansion (inside a certified query, KM-3): the leading `::`, each
+/// component and its `::`, and the terminal name, one identifier each.
+fn macro_written_name(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    colon: Option<Loc>,
+    qualifier_spans: &[Span],
+) -> Result<Vec<Token>, RequalReason> {
+    use RequalReason as R;
+    let refs = &session.ast.written_refs;
+    let colon_colon = |at: Loc| Token {
+        kind: TokKind::Punct(Punct::ColonColon),
+        span: Span::new(at, at),
+        flags: TokFlags::default(),
+    };
+    let mut raw = Vec::new();
+    if let Some(at) = colon {
+        raw.push(colon_colon(at));
+    }
+    let spans = qualifier_spans.iter().rev().copied().chain([refs.get(id).range]);
+    for (i, span) in spans.enumerate() {
+        if i > 0 {
+            raw.push(colon_colon(span.lo));
+        }
+        let token = landing::lex_at(session, span.lo).ok_or(R::NoEvidence)?;
+        let len = token.span.hi.to_raw() - token.span.lo.to_raw();
+        if !matches!(token.kind, TokKind::Identifier(_))
+            || session.sm.same_entry_distance(span.lo, span.hi) != Some(len)
+        {
+            return Err(R::UnsupportedForm);
+        }
+        raw.push(Token { span, ..token });
+    }
+    Ok(raw)
 }
 
 fn after_colon_colon(raw: &[Token]) -> Result<&[Token], RequalReason> {
@@ -2159,38 +2249,7 @@ fn check_root_boundary(
         }
         TokKind::Punct(Punct::Colon | Punct::ColonColon) if !separated => Err(R::QualifierGlues),
         TokKind::Identifier(word) => {
-            if !matches!(
-                word.as_str(session.ast.symbols()),
-                "return"
-                    | "throw"
-                    | "new"
-                    | "delete"
-                    | "using"
-                    | "typename"
-                    | "struct"
-                    | "class"
-                    | "union"
-                    | "enum"
-                    | "namespace"
-                    | "int"
-                    | "void"
-                    | "char"
-                    | "short"
-                    | "long"
-                    | "signed"
-                    | "unsigned"
-                    | "bool"
-                    | "float"
-                    | "double"
-                    | "auto"
-                    | "const"
-                    | "volatile"
-                    | "static"
-                    | "extern"
-                    | "inline"
-                    | "typedef"
-                    | "wchar_t"
-            ) {
+            if !is_root_keyword(word.as_str(session.ast.symbols())) {
                 return Err(R::QualifierGlues);
             }
             if [prev.span.lo, edit_at].into_iter().all(|at| {
@@ -2204,6 +2263,42 @@ fn check_root_boundary(
         TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
         _ => Ok(()),
     }
+}
+
+/// A keyword after which an added leading `::` starts a new name.
+fn is_root_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "return"
+            | "throw"
+            | "new"
+            | "delete"
+            | "using"
+            | "typename"
+            | "struct"
+            | "class"
+            | "union"
+            | "enum"
+            | "namespace"
+            | "int"
+            | "void"
+            | "char"
+            | "short"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "bool"
+            | "float"
+            | "double"
+            | "auto"
+            | "const"
+            | "volatile"
+            | "static"
+            | "extern"
+            | "inline"
+            | "typedef"
+            | "wchar_t"
+    )
 }
 
 /// Finds the edit token and, when the file proves it, its preceding token.

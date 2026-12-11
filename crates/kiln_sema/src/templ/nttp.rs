@@ -256,7 +256,8 @@ impl Sema<'_, '_> {
         let canon = self.ast.types.canonical(pty);
         let canon = crate::conv::strip_cv(self, canon);
         let cty = self.ast.types.qualify(canon, Quals::CONST);
-        let was_overload = self.ast.exprs.get(e).ty() == QualType::OVERLOAD;
+        let was_overload =
+            self.ast.exprs.get(e).ty() == QualType::OVERLOAD || self.overload_set_of(e).is_some();
         let c = self.perform_init(cty, Initializer::Expr(e), at, false);
         if self.is_err_expr(c) || self.has_errors_in(c) {
             return Err(());
@@ -461,11 +462,12 @@ impl Sema<'_, '_> {
             let rej = self.last_eval_rejected();
             self.note_expr_eval_rejected(e, rej);
         }
-        // The Oven reports the address of an automatic variable as a
-        // pointer: here it is the reference's referent.
+        // The Oven reports the address of an automatic variable or a consteval
+        // declaration as a pointer: here it is the reference's referent.
         let r = r.map_err(|mut f| {
             if let Some(n) = f.notes.first_mut()
-                && n.msg.starts_with("pointer to '")
+                && (n.msg.starts_with("pointer to '")
+                    || n.msg.starts_with("pointer to a consteval declaration"))
             {
                 n.msg.replace_range(.."pointer".len(), "reference");
             }
@@ -507,7 +509,7 @@ impl Sema<'_, '_> {
             Ok(v) if self.invalid_template_arg_base(v, true, at) => Err(()),
             Ok(v) if self.pre_cxx20_address_arg(v, e, pty, ploc) => Err(()),
             Ok(v) => {
-                if ety == QualType::OVERLOAD {
+                if ety == QualType::OVERLOAD || (inner != e && self.overload_set_of(e).is_some()) {
                     self.note_resolved_nttp_expr(e, inner);
                 }
                 Ok(TemplateArg::value(canon, v))

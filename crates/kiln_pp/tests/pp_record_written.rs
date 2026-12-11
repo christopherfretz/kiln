@@ -736,7 +736,9 @@ fn directive_bytes_carried_by_a_snapshot() {
     let rec = pp.record().unwrap();
     let r = Run { sm: &sm, interner: &interner, rec, dec: decoded(rec), toks: &toks };
     assert_eq!(r.written("b", 0, 3), "Directive");
-    assert_eq!(r.written("d", 0, 1), "Unknown");
+    // The carried record is complete (WP-5043): the prefix's span is not
+    // `Unknown`; its virtual text cannot be verified after the restore.
+    assert_eq!(r.written("d", 0, 1), "NotAFile");
     assert_eq!(r.written("f", 0, 3), "Directive");
     assert_eq!(r.written("h", 0, 1), "file `h`");
 }
@@ -958,8 +960,9 @@ int g = a + b;
     assert_eq!(run.written("a", 1, 5), "Made");
     assert_eq!(run.written("a", 2, 3), "Directive");
     assert_eq!(run.written("a", 3, 3), "Directive");
-    // The prefix's bytes are not known after a restore (W2).
-    assert_eq!(run.written("a", 4, 3), "Unknown");
+    // The prefix's virtual text cannot be verified after a restore (the
+    // carried record is complete, WP-5043, so not `Unknown`).
+    assert_eq!(run.written("a", 4, 3), "NotAFile");
     assert_eq!(run.written("(", 1, 5), "Made");
     assert_eq!(run.written("a", 5, 3), "Directive");
     assert_eq!(run.written("a", 6, 3), "file `a + b`");

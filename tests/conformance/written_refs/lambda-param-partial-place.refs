@@ -1,0 +1,22 @@
+13:15-13:16  type  'R' -> R@12:17 in=fn_ref@13:8
+13:17-13:18  type  'A' -> A@12:26 in=(anonymous)@13:18
+13:8-13:14  spec-target  'fn_ref' -> fn_ref@11:27 in=fn_ref@13:8
+15:19-15:20  type  'A' -> A@12:26 in=(anonymous)@15:20
+19:21-19:22  expr  'x' -> x@18:12 in=with_call@19:8
+19:31-19:37  template  'fn_ref' -> fn_ref@11:27 in=pred@19:49
+20:11-20:12  expr  'x' -> x@18:12 in=f(int)::(lambda)::operator()@19:20
+21:12-21:16  expr  'pred' -> pred@19:49 in=f(int)::(lambda)::operator()@19:20
+21:17-21:18  expr  'j' -> j@19:28 in=f(int)::(lambda)::operator()@19:20
+21:16-21:17  operator  '(' -> fn_ref<bool (int)>::operator()@15:8 close=21:18 in=f(int)::(lambda)::operator()@19:20 how=member routes=none search=operator():member+conversions
+23:21-23:27  template  'fn_ref' -> fn_ref@11:27 in=unused@23:39
+23:55-23:61  expr  'unused' -> unused@23:39 in=f(int)::(lambda)::operator()@23:18
+24:9-24:18  expr  'with_call' -> with_call@19:8 in=f@18:6
+25:9-25:16  expr  'no_call' -> no_call@23:8 in=f@18:6
+keys  key=partial:fn_ref@13:8<bool (int)> rows=0 unaccounted=0
+keys  key=partial:fn_ref@13:8<bool (int)> place=written:operator@21:16
+keys  key=partial:fn_ref@13:8<bool (int)> place=written:template@19:31
+keys  key=partial:fn_ref@13:8<bool (int)> root[0]=bool (int)
+keys  key=partial:fn_ref@13:8<int (char)> rows=0 unaccounted=0
+keys  key=partial:fn_ref@13:8<int (char)> place=written:template@23:21
+keys  key=partial:fn_ref@13:8<int (char)> place=unplaced reason=unrecorded-selection
+keys  key=partial:fn_ref@13:8<int (char)> root[0]=int (char)

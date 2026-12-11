@@ -40,7 +40,7 @@
    and bookkeeping lookups run under `audit_quiet`).
  M3 lazy member extents: `begin_member_extent`/`end_member_extent` around member facts computed lazily outside the class extent:
    `declare_implicit`, inheriting ctors, out-of-line defaulted `==`/`<=>` deletedness (Declaration: `extent_miss`), implicit/defaulted
-   exception specs (`implicit_nothrow`, `resolve_cmp_exc`; ExceptionSpec: new `exc_spec_miss`, carried in PCH (302) and BMI (194)).
+   exception specs (`implicit_nothrow`, `resolve_cmp_exc`; ExceptionSpec: new `exc_spec_miss`, carried in PCH (307) and BMI (195)).
    A miss charges the holder below. Reuse: `add_candidate`, dtor `select_special`, inheriting-ctor cache hits, `__is_trivial`'s
    trivial default ctor probe `extent_miss`; H4 accepts a computed member spec not in `exc_spec_miss`. Order-independent: a T1 trait
    reads a lazy member only where it declares it if absent; `__builtin_is_implicit_lifetime`'s trivial default ctor read charges.

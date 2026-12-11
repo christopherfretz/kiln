@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
@@ -1094,16 +1094,65 @@ impl WrittenRefs {
         self.subst.inst_caller_events.get(&(entity, reach)).map_or(&[], Vec::as_slice)
     }
 
-    /// Notes that the instantiation of `entity` (a first declaration) gave
-    /// its caller `event`, reached again at `reach` (§18.9.3, WP-4987). An
-    /// edge is kept once; each miss counts. Nothing while keys are off.
-    pub fn note_inst_caller_event(&mut self, entity: DeclId, reach: InstReach, event: CallerEvent) {
-        if !self.subst_keys_on() {
-            return;
+    /// Notes `event` in the caller-event set of `(entity, reach)`
+    /// (§18.9.3, WP-4987, WP-4999). Every event kind (`Edge`, `Miss`, `Inst`)
+    /// is kept once in insertion order; self-links and calls while keys are
+    /// off are ignored. Returns `true` when `event` was inserted.
+    pub fn note_inst_caller_event(
+        &mut self,
+        entity: DeclId,
+        reach: InstReach,
+        event: CallerEvent,
+    ) -> bool {
+        if !self.subst_keys_on() || event == CallerEvent::Inst(entity, reach) {
+            return false;
         }
-        let events = self.subst.inst_caller_events.entry((entity, reach)).or_default();
-        if !(matches!(event, CallerEvent::Edge(_)) && events.contains(&event)) {
-            events.push(event);
+        let key = (entity, reach);
+        let events = self.subst.inst_caller_events.entry(key).or_default();
+        if let Some(seen) = self.subst.inst_caller_seen.get_mut(&key) {
+            if !seen.insert(event) {
+                return false;
+            }
+        } else {
+            if events.contains(&event) {
+                return false;
+            }
+            if events.len() >= super::INST_CALLER_HASH_THRESHOLD {
+                let mut seen: FxHashSet<CallerEvent> = events.iter().copied().collect();
+                let _ = seen.insert(event);
+                self.subst.inst_caller_seen.insert(key, seen);
+            }
+        }
+        events.push(event);
+        true
+    }
+
+    /// Drops any instantiation list containing a `CallerEvent::Inst` link to
+    /// an instantiation that has no list, repeating to a fixed point so the
+    /// invariant "every link target has a list" holds (WP-4999).
+    pub(super) fn drop_dangling_inst_links(
+        map: &mut FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
+        seen: &mut FxHashMap<(DeclId, InstReach), FxHashSet<CallerEvent>>,
+    ) {
+        loop {
+            let dead: Vec<(DeclId, InstReach)> = map
+                .iter()
+                .filter_map(|(&k, events)| {
+                    events
+                        .iter()
+                        .any(
+                            |e| matches!(*e, CallerEvent::Inst(e, r) if !map.contains_key(&(e, r))),
+                        )
+                        .then_some(k)
+                })
+                .collect();
+            if dead.is_empty() {
+                break;
+            }
+            for k in dead {
+                map.remove(&k);
+                seen.remove(&k);
+            }
         }
     }
 
@@ -1370,16 +1419,20 @@ impl WrittenRefs {
         let entries_truncated = n < self.entries.len();
         let t = &mut self.subst;
         if !t.inst_caller_events.is_empty() {
-            // An instantiation, or an attempt it delegated to, made after the
-            // mark is gone: its declaration ids are reused (WP-4987).
+            // An instantiation, attempt delegation, or linked instantiation
+            // made after the mark is gone: its declaration ids are reused
+            // (WP-4987, WP-4999).
             let live = |d: DeclId| d.index() <= m.decls;
             t.inst_caller_events.retain(|&(entity, _), events| {
                 live(entity)
                     && events.iter().all(|e| match e {
                         CallerEvent::Edge(d) => live(d.template) && d.parameter().is_none_or(live),
                         CallerEvent::Miss => true,
+                        CallerEvent::Inst(e, _) => live(*e),
                     })
             });
+            t.inst_caller_seen.retain(|k, _| t.inst_caller_events.contains_key(k));
+            Self::drop_dangling_inst_links(&mut t.inst_caller_events, &mut t.inst_caller_seen);
         }
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
@@ -3187,6 +3240,59 @@ mod tests {
         );
         assert!(t.inst_caller_events(DeclId::new(7), reach).is_empty());
         assert!(t.inst_caller_events(DeclId::new(3), reach).is_empty());
+    }
+
+    /// §18.9.3 (WP-4999): dedup of `Edge`, `Miss`, and `Inst` holds past the
+    /// linear threshold (hash index), self-links are rejected, and a rollback
+    /// cascades across `Inst` links to a fixed point.
+    #[test]
+    fn caller_event_set_dedup_past_limit_and_rollback_cascade() {
+        let mut t = table(true);
+        let _ = dep_entry(&mut t);
+        let reach = InstReach::Definition;
+        // Dedup past INST_CALLER_HASH_THRESHOLD (= 16).
+        let host = DeclId::new(1);
+        assert!(!t.note_inst_caller_event(host, reach, CallerEvent::Inst(host, reach)));
+        for i in 2..=24 {
+            assert!(t.note_inst_caller_event(
+                host,
+                reach,
+                CallerEvent::Inst(DeclId::new(i), reach)
+            ));
+        }
+        assert!(t.note_inst_caller_event(host, reach, CallerEvent::Miss));
+        assert!(!t.note_inst_caller_event(host, reach, CallerEvent::Miss));
+        assert!(!t.note_inst_caller_event(host, reach, CallerEvent::Inst(DeclId::new(2), reach)));
+        assert!(!t.note_inst_caller_event(host, reach, CallerEvent::Inst(DeclId::new(24), reach)));
+        assert_eq!(t.inst_caller_events(host, reach).len(), 24);
+
+        // Rollback cascade: 2 -> 3 -> 4 (4 has a target past mark=5), plus
+        // surviving 5. Dropping 4 cascades to 3 and 2, leaving only 5.
+        let mut t2 = table(true);
+        let _ = dep_entry(&mut t2);
+        let mark = t2.mark(5);
+        assert!(t2.note_inst_caller_event(DeclId::new(6), reach, CallerEvent::Miss));
+        assert!(t2.note_inst_caller_event(
+            DeclId::new(4),
+            reach,
+            CallerEvent::Inst(DeclId::new(6), reach)
+        ));
+        assert!(t2.note_inst_caller_event(
+            DeclId::new(3),
+            reach,
+            CallerEvent::Inst(DeclId::new(4), reach)
+        ));
+        assert!(t2.note_inst_caller_event(
+            DeclId::new(2),
+            reach,
+            CallerEvent::Inst(DeclId::new(3), reach)
+        ));
+        assert!(t2.note_inst_caller_event(DeclId::new(5), reach, CallerEvent::Miss));
+        t2.truncate(mark);
+        assert_eq!(
+            t2.sorted_inst_caller_events(),
+            [((DeclId::new(5), reach), vec![CallerEvent::Miss])]
+        );
     }
 
     /// §18.14.7: with the table on and keys off nothing is kept or

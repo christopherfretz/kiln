@@ -1,0 +1,35 @@
+9:20-9:21  type  'T' -> T@9:17 in=dv@9:24
+11:46-11:47  type  'T' -> T@11:17 in=K@11:28
+11:43-11:45  expr  'dv' -> (dependent) in=K@11:28 def=1+adl
+11:43-11:45  expr  'dv' def=dv@9:24
+11:43-11:45  expr  'dv' -> dv<X &>@9:24 found=dv@9:24 spec=K@11:28 adl-ns= routes=ord(::->dv@9:24)
+11:43-11:45  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 spec=K@11:28 adl-ns= routes=ord(::->dv@9:24)
+11:43-11:45  expr  'dv' -> dv<X &>@9:24 found=dv@9:24 key=sat:K@11:28<X> adl-ns= routes=ord(::->dv@9:24)
+11:43-11:45  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 key=sat:K@11:28<int> adl-ns= routes=ord(::->dv@9:24) unsatisfied
+11:54-11:55  type  'X' -> X@10:8 tilde=11:53 in=K@11:28
+12:17-12:18  type  'X' -> X@10:8 in=static_assert@12:1
+12:15-12:16  concept  'K' -> K@11:28 in=static_assert@12:1
+13:16-13:17  concept  'K' -> K@11:28 in=static_assert@13:1
+14:47-14:48  type  'T' -> T@14:17 in=KT@14:28
+14:44-14:46  expr  'dv' -> (dependent) in=KT@14:28 def=1+adl
+14:44-14:46  expr  'dv' def=dv@9:24
+14:44-14:46  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 spec=KT@14:28 adl-ns= routes=ord(::->dv@9:24)
+14:44-14:46  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 key=sat:KT@14:28<int &> adl-ns= routes=ord(::->dv@9:24) unsatisfied
+14:44-14:46  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 key=sat:KT@14:28<int> adl-ns= routes=ord(::->dv@9:24)
+14:55-14:56  type  'T' -> T@14:17 tilde=14:54 in=KT@14:28
+15:15-15:17  concept  'KT' -> KT@14:28 in=static_assert@15:1
+16:16-16:18  concept  'KT' -> KT@14:28 in=static_assert@16:1
+keys  key=sat:K@11:28<X> rows=1 unaccounted=0
+keys  key=sat:K@11:28<X> place=written:concept@12:15
+keys  key=sat:K@11:28<X> root[0]=requires { }
+keys  key=sat:K@11:28<int> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:K@11:28<int> place=written:concept@13:16
+keys  key=sat:K@11:28<int> root[0]=requires { }
+keys  key=sat:K@11:28<int> unaccounted-misses=1
+keys  key=sat:KT@14:28<int &> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:KT@14:28<int &> place=written:concept@16:16
+keys  key=sat:KT@14:28<int &> root[0]=requires { }
+keys  key=sat:KT@14:28<int &> unaccounted-misses=1
+keys  key=sat:KT@14:28<int> rows=1 unaccounted=0
+keys  key=sat:KT@14:28<int> place=written:concept@15:15
+keys  key=sat:KT@14:28<int> root[0]=requires { }

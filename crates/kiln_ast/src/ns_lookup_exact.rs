@@ -948,8 +948,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The location or the elaborated-use table is unavailable.
     pub fn tag_at(&self, at: Loc) -> Result<Option<RequalTag>, NsViewError> {
         let view = &self.view;
-        let table = self.tag_evidence_at(at)?;
-        let Some(row) = Self::elaborated_at(table, at) else { return Ok(None) };
+        let (table, site) = self.tag_evidence_at(at)?;
+        let Some(row) = Self::elaborated_at(table, site, at) else { return Ok(None) };
         let ElaboratedOutcome::Found { found, .. } = row.outcome else {
             return Ok(Some(RequalTag::DeclaresTag));
         };
@@ -981,21 +981,25 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// # Errors
     /// The location or the elaborated-use table is unavailable.
     pub fn is_elaborated_at(&self, at: Loc) -> Result<bool, NsViewError> {
-        Ok(Self::elaborated_at(self.tag_evidence_at(at)?, at).is_some())
+        let (table, site) = self.tag_evidence_at(at)?;
+        Ok(Self::elaborated_at(table, site, at).is_some())
     }
 
-    fn tag_evidence_at(&self, at: Loc) -> Result<&NsLayout, NsViewError> {
-        if !at.is_file()
-            || self.view.exact.as_ref().is_none_or(|exact| exact.sm.offset_of(at).is_none())
-        {
+    /// The table and the use's site: `at`, or for a token received from a
+    /// macro expansion (KM-3) the file location of its outermost invocation.
+    fn tag_evidence_at(&self, at: Loc) -> Result<(&NsLayout, Loc), NsViewError> {
+        let site = self.view.exact.as_ref().map(|exact| (exact.sm.expansion_loc(at), exact.sm));
+        let Some((site, sm)) = site else { return Err(NsViewError::MacroStateUnknown) };
+        if !site.is_file() || sm.offset_of(site).is_none() {
             return Err(NsViewError::MacroStateUnknown);
         }
-        self.view.layout_evidence().ok_or(NsViewError::MacroStateUnknown)
+        let table = self.view.layout_evidence().ok_or(NsViewError::MacroStateUnknown)?;
+        Ok((table, site))
     }
 
-    fn elaborated_at(table: &NsLayout, at: Loc) -> Option<&ElaboratedUse> {
-        let first = table.uses.partition_point(|u| u.site < at);
-        table.uses[first..].iter().take_while(|u| u.site == at).find(|u| u.token == at)
+    fn elaborated_at(table: &NsLayout, site: Loc, token: Loc) -> Option<&ElaboratedUse> {
+        let first = table.uses.partition_point(|u| u.site < site);
+        table.uses[first..].iter().take_while(|u| u.site == site).find(|u| u.token == token)
     }
 
     /// Looks up `qualifier::name` at `at` in the enclosing declaration's
@@ -1041,10 +1045,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let refuse = NsViewError::Unanswerable(member);
         let extent = ast.decl_extent(member).ok_or(refuse)?;
         let decl = ast.decls.get(member);
+        // A qualifier received from a macro expansion is looked up at its
+        // outermost invocation (KM-3).
+        let qual =
+            self.view.exact.as_ref().map_or(extent.qual, |e| e.sm.expansion_loc(extent.qual));
         if !(decl.kind().is_function()
             || matches!(decl.kind(), DeclKind::FunctionTemplate | DeclKind::Var))
             || !extent.qual.is_valid()
-            || at != extent.qual
+            || (at != extent.qual && at != qual)
         {
             return Err(refuse);
         }

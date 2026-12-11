@@ -1905,6 +1905,9 @@ impl Sema<'_, '_> {
                 let msg = self.diag(DiagId::sema_dtor_name_undeclared, loc).arg(text);
                 self.emit(msg);
             }
+            if let Some(def) = obj.def {
+                return self.recover_member_lookup(obj.base, loc, def);
+            }
             return self.recover_err(&[obj.base], loc);
         };
         let name_loc = if tilde.is_valid() { tilde } else { loc };
@@ -2559,7 +2562,7 @@ impl Sema<'_, '_> {
                     .diag(DiagId::sema_member_reference_incomplete, op_loc)
                     .arg(self.ty_arg(ty));
                 self.emit(self.incomplete_note(msg, ty));
-                return Err(self.recover_err(&[base], loc));
+                return Err(self.recover_member_lookup(base, loc, r));
             };
             def = Some(d);
         }
@@ -3929,6 +3932,7 @@ impl Sema<'_, '_> {
                 if let Some(&ule) = self.ovl.template_id_refs.get(&operand) {
                     if self.in_template() {
                         self.exc_spec_needed(d, at);
+                        self.defer_template_def_id_use(ule, operand, d, at, true);
                     } else {
                         self.defer_template_id_use(ule, operand, d, at, true);
                     }

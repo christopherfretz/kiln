@@ -12,11 +12,11 @@
 29:3-29:7  type  'Base' -> Base@25:8 in=Base::operator=@29:9 how=injected
 29:25-29:29  type  'Base' -> Base@25:8 in=(anonymous)@29:31 how=injected
 31:18-31:22  base  'Base' -> Base@25:8 in=Derived@31:8
-32:9-32:13  nns  'Base' -> Base@25:8 in=Derived::Derived@32:15 how=injected
+32:9-32:13  nns  'Base' -> Base@25:8 found=Base@25:8 in=Derived::Derived@32:15 how=injected
 32:15-32:19  using-decl  'Base' -> Base::Base@26:3 q=32:9 in=Derived::Derived@32:15
-33:9-33:13  nns  'Base' -> Base@25:8 in=Derived::value@33:15 how=injected
+33:9-33:13  nns  'Base' -> Base@25:8 found=Base@25:8 in=Derived::value@33:15 how=injected
 33:15-33:20  using-decl  'value' -> Base::value@28:7 q=33:9 in=Derived::value@33:15
-33:22-33:26  nns  'Base' -> Base@25:8 in=Derived::operator=@33:28 how=injected
+33:22-33:26  nns  'Base' -> Base@25:8 found=Base@25:8 in=Derived::operator=@33:28 how=injected
 33:28-33:37  using-decl  'operator=' -> Base::operator=@29:9 q=33:22 in=Derived::operator=@33:28
 36:34-36:35  base  'T' -> T@36:17 in=Wrap@36:27
 37:18-37:19  nns  'T' -> T@36:17 in=Wrap::type@37:21

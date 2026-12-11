@@ -321,7 +321,9 @@ impl PpRecord {
         if self.counter_in(lo, hi) {
             return Err(NoWritten::Made);
         }
-        if sm.is_snapshot_prefix_loc(lo) {
+        // A restored prefix is known when its record was carried (WP-5043);
+        // under `RESTORED` its rows may be absent.
+        if sm.is_snapshot_prefix_loc(lo) && self.flags.get().contains(RecordFlags::RESTORED) {
             return Err(NoWritten::Unknown);
         }
         if !matches!(self.inclusion_of(sm, lo), IncContext::Main | IncContext::Inclusion(_))

@@ -1,0 +1,48 @@
+15:43-15:44  nns  'T' -> T@15:16 in=f@15:24
+15:46-15:50  type  'type' -> (dependent) q=15:43 in=f@15:24 dep-lookup=type-member
+15:46-15:50  type  'type' -> (unresolved) key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 failed
+16:43-16:44  nns  'T' -> T@16:16 in=g@16:24
+16:46-16:50  type  'type' -> (dependent) q=16:43 in=g@16:24 dep-lookup=type-member
+16:46-16:50  type  'type' -> (unresolved) key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 failed
+17:43-17:44  nns  'T' -> T@17:16 in=h@17:24
+17:46-17:50  type  'type' -> (dependent) q=17:43 in=h@17:24 dep-lookup=type-member
+17:46-17:50  type  'type' -> (unresolved) key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 failed
+18:51-18:52  type  'T' -> T@18:16 in=X::t@18:36
+18:49-18:50  expr  'h' -> (dependent) in=X::t@18:36 def=2+adl
+18:49-18:50  expr  'h' def=h@17:24
+18:49-18:50  expr  'h' def=h@17:75
+18:49-18:50  expr  'h' -> h<int>@17:75 found=h@17:75 spec=X<int>@18:26 adl-ns= routes=ord(::->h@17:75)
+21:46-21:47  type  'T' -> T@21:16 in=D@21:26
+21:44-21:45  expr  'f' -> (dependent) in=D@21:26 def=2+adl
+21:44-21:45  expr  'f' def=f@15:24
+21:44-21:45  expr  'f' def=f@15:75
+21:44-21:45  expr  'f' -> f<int>@15:75 found=f@15:75 spec=D<int>@21:26 adl-ns= routes=ord(::->f@15:75)
+21:44-21:45  expr  'f' -> f<int>@15:75 found=f@15:75 key=base-clause:D@21:26<int> adl-ns= routes=ord(::->f@15:75)
+21:65-21:66  type  'T' -> T@21:16 in=D@21:26
+21:63-21:64  nns  'X' -> X@18:26 in=D@21:26
+21:69-21:70  type  't' -> (dependent) q=21:63 in=D@21:26 dep-lookup=type-member
+21:69-21:70  type  't' -> X<int>::t@18:36 spec=D<int>@21:26
+21:69-21:70  type  't' -> X<int>::t@18:36 key=base-clause:D@21:26<int>
+21:83-21:84  type  'T' -> T@21:16 in=D@21:26
+21:81-21:82  expr  'g' -> (dependent) in=D@21:26 def=2+adl
+21:81-21:82  expr  'g' def=g@16:24
+21:81-21:82  expr  'g' def=g@16:75
+21:81-21:82  expr  'g' -> g<int>@16:75 found=g@16:75 spec=D<int>@21:26 adl-ns= routes=ord(::->g@16:75)
+21:81-21:82  expr  'g' -> g<int>@16:75 found=g@16:75 key=base-clause:D@21:26<int> adl-ns= routes=ord(::->g@16:75)
+21:30-21:34  base  'Base' -> Base@20:44 in=D@21:26
+22:1-22:2  template  'D' -> D@21:26 in=d@22:8
+keys  key=base-clause:D@21:26<int> rows=3 unaccounted=0
+keys  key=base-clause:D@21:26<int> delegation=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:D@21:26<int> delegation=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:D@21:26<int> delegation=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1
+keys  key=base-clause:D@21:26<int> place=unplaced reason=class-definition
+keys  key=base-clause:D@21:26<int> root[0]=Base<decltype(f<int>(0)), typename X<int>::t, decltype(g<int>(0))>
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=15:46
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@21:44 in=D<int>@21:26
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=16:46
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@21:81 in=D<int>@21:26
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=17:46
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@18:49 in=X<int>@18:26

@@ -61,6 +61,12 @@ pub fn respell_namespace_declarator_admissible(
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
     use RequalReason as R;
 
+    // KM-3: only the unrooted form edits nothing but the namespace prefix.
+    let _certified = if form == MemberDeclaratorForm::Unrooted {
+        super::landing::certify(session, id, (replaced, target, false, true))?
+    } else {
+        None
+    };
     if let Some((cert, declarator_id)) =
         try_unchanged_c_language_linkage(session, id, replaced, target)?
     {

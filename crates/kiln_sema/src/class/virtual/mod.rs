@@ -540,13 +540,20 @@ impl Sema<'_, '_> {
             return;
         }
         let name = self.ast.decls.get(f).name();
-        let inst_depth = self.inst.stack.len();
-        self.synth.push(SynthContext {
-            member: f,
-            kind: SynthKind::Declaring(kind),
-            loc: at,
-            inst_depth,
+        let already = self.synth.last().is_some_and(|c| {
+            c.member == f
+                && c.kind == SynthKind::Declaring(kind)
+                && c.inst_depth == self.inst.stack.len()
         });
+        if !already {
+            let inst_depth = self.inst.stack.len();
+            self.synth.push(SynthContext {
+                member: f,
+                kind: SynthKind::Declaring(kind),
+                loc: at,
+                inst_depth,
+            });
+        }
         for &o in overridden {
             // As for a declared overrider: calling convention, return
             // type, `final`, each for every overridden function.
@@ -554,10 +561,12 @@ impl Sema<'_, '_> {
             self.check_override_return(name, at, ty, o);
             self.check_overrides_final(name, at, o);
         }
-        if self.synth_noted.get() == self.synth.len() {
-            self.synth_noted.set(0);
+        if !already {
+            if self.synth_noted.get() == self.synth.len() {
+                self.synth_noted.set(0);
+            }
+            self.synth.pop();
         }
-        self.synth.pop();
     }
 
     /// clang `CheckOverridingFunctionAttributes`: an overrider has the
