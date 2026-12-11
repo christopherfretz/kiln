@@ -352,12 +352,12 @@
 128:49-128:50  type  'T' -> T@128:17 in=fd@128:25
 128:46-128:48  nns  'SN' -> SN@33:41 in=fd@128:25
 128:53-128:58  expr  'value' -> (dependent) q=128:46 in=fd@128:25 dep-lookup=type-member
-128:53-128:58  expr  'value' -> SN<long>::value@33:67 key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 failed
+128:53-128:58  expr  'value' -> SN<long>::value@33:67 key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 failed
 128:59-128:61  operator  '==' -> (dependent) in=fd@128:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
-128:59-128:61  operator  '==' -> (builtin) key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 how=builtin routes=none failed
+128:59-128:61  operator  '==' -> (builtin) key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 how=builtin routes=none failed
 128:43-128:45  nns  'EI' -> EI@119:42 in=fd@128:25
 128:71-128:75  type  'type' -> (dependent) q=128:43 in=fd@128:25 dep-lookup=type-member
-128:71-128:75  type  'type' -> (unresolved) key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@119:42 failed
+128:71-128:75  type  'type' -> (unresolved) key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@119:42 failed
 130:15-130:17  nns  'PR' -> PR@121:41 in=static_assert@130:1
 130:25-130:30  expr  'value' -> PR<long>::value@121:67 q=130:15 in=static_assert@130:1
 130:48-130:50  nns  'HF' -> HF@126:41 in=static_assert@130:1
@@ -393,12 +393,12 @@
 139:50-139:51  type  'T' -> T@139:17 in=fdc@139:25
 139:47-139:49  nns  'CN' -> CN@102:72 in=fdc@139:25
 139:54-139:59  expr  'value' -> (dependent) q=139:47 in=fdc@139:25 dep-lookup=type-member
-139:54-139:59  expr  'value' -> CN<long>::value@103:24 key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 failed
+139:54-139:59  expr  'value' -> CN<long>::value@103:24 key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0, (<dependent type>)Id<IC<int, (unsigned long)sizeof(type-parameter-0-0)>>::type::value>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 failed
 139:60-139:62  operator  '==' -> (dependent) in=fdc@139:25 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
-139:60-139:62  operator  '==' -> (builtin) key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 how=builtin routes=none failed
+139:60-139:62  operator  '==' -> (builtin) key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0, (<dependent type>)Id<IC<int, (unsigned long)sizeof(type-parameter-0-0)>>::type::value>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 how=builtin routes=none failed
 139:44-139:46  nns  'EI' -> EI@119:42 in=fdc@139:25
 139:72-139:76  type  'type' -> (dependent) q=139:44 in=fdc@139:25 dep-lookup=type-member
-139:72-139:76  type  'type' -> (unresolved) key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@119:42 failed
+139:72-139:76  type  'type' -> (unresolved) key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0, (<dependent type>)Id<IC<int, (unsigned long)sizeof(type-parameter-0-0)>>::type::value>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@119:42 failed
 141:15-141:18  nns  'PRC' -> PRC@132:41 in=static_assert@141:1
 141:26-141:31  expr  'value' -> PRC<long>::value@132:68 q=141:15 in=static_assert@141:1
 141:40-141:43  nns  'HFC' -> HFC@137:41 in=static_assert@141:1
@@ -481,15 +481,15 @@ keys  key=base-clause:CB@107:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:CB@107:27<long> root[0]=IC<int, CN<long>::value>
 keys  key=constexpr-body:fn@52:48<long, 2> rows=0 unaccounted=0
 keys  key=constexpr-body:fn@52:48<long, 2> place=unplaced reason=unswept:spec-replay
-keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed
-keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=128:71
-keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=default:SN@33:41<long>#1
-keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@131:34
-keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
-keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=0 failed
-keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=139:72
-keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=default:CN@102:72<long>#1
-keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@142:34
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=128:71
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=default:SN@33:41<long>#1
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@131:34
+keys  key=deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
+keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0, (<dependent type>)Id<IC<int, (unsigned long)sizeof(type-parameter-0-0)>>::type::value>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=0 failed
+keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0, (<dependent type>)Id<IC<int, (unsigned long)sizeof(type-parameter-0-0)>>::type::value>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=139:72
+keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0, (<dependent type>)Id<IC<int, (unsigned long)sizeof(type-parameter-0-0)>>::type::value>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=default:CN@102:72<long>#1
+keys  key=deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0, (<dependent type>)Id<IC<int, (unsigned long)sizeof(type-parameter-0-0)>>::type::value>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@142:34
 keys  key=default:AT@50:40<long>#1 rows=1 unaccounted=1
 keys  key=default:AT@50:40<long>#1 place=subst:alias:AA@63:26<long>
 keys  key=default:AT@50:40<long>#1 root[0]=2
@@ -498,7 +498,7 @@ keys  key=default:CN@102:72<long>#1 rows=2 unaccounted=0
 keys  key=default:CN@102:72<long>#1 place=subst:alias:ACN@106:26<long>
 keys  key=default:CN@102:72<long>#1 place=subst:alias:FLC@136:26<long>
 keys  key=default:CN@102:72<long>#1 place=subst:base-clause:CB@107:27<long>
-keys  key=default:CN@102:72<long>#1 place=subst:deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0
+keys  key=default:CN@102:72<long>#1 place=subst:deduce:fdc(type-parameter-0-0) -> typename EI<(<dependent type>)CN<type-parameter-0-0, (<dependent type>)Id<IC<int, (unsigned long)sizeof(type-parameter-0-0)>>::type::value>::value == 4, int>::type template<type-parameter-0-0><long>#signature/e0
 keys  key=default:CN@102:72<long>#1 place=subst:partial:PRC@133:27<long, void>
 keys  key=default:CN@102:72<long>#1 root[0]=8
 keys  key=default:CT@99:59<long>#1 rows=1 unaccounted=0
@@ -524,7 +524,7 @@ keys  key=default:SN@33:41<long>#1 rows=1 unaccounted=1
 keys  key=default:SN@33:41<long>#1 place=subst:alias:AN@56:26<long>
 keys  key=default:SN@33:41<long>#1 place=subst:alias:FL@125:26<long>
 keys  key=default:SN@33:41<long>#1 place=subst:base-clause:B@83:27<long>
-keys  key=default:SN@33:41<long>#1 place=subst:deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0
+keys  key=default:SN@33:41<long>#1 place=subst:deduce:fd(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0, (int)(__is_same(typename TrB<type-parameter-0-0>::type, Meta) ? 1 : 2)>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0
 keys  key=default:SN@33:41<long>#1 place=subst:default:D@85:50<long>#1
 keys  key=default:SN@33:41<long>#1 place=subst:nttp-type:N@90:57<long>#1
 keys  key=default:SN@33:41<long>#1 place=subst:partial:P@87:27<long, void>
@@ -548,7 +548,7 @@ keys  key=default:ST@34:60<long>#1 root[0]=typename TrB<long>::type
 keys  key=default:ST@34:60<long>#1 unaccounted-misses=1
 keys  key=default:STT@40:8<long>#1 rows=2 unaccounted=1
 keys  key=default:STT@40:8<long>#1 place=subst:alias:ATt@58:26<long>
-keys  key=default:STT@40:8<long>#1 root[0]=Sel<TrB<long>::type>::template Sel<Other>::tt
+keys  key=default:STT@40:8<long>#1 root[0]=Sel<TrB<long>::type>::template tt
 keys  key=default:STT@40:8<long>#1 unaccounted-misses=1
 keys  key=default:vt@51:48<long>#1 rows=1 unaccounted=1
 keys  key=default:vt@51:48<long>#1 place=subst:alias:AV@64:26<long>
