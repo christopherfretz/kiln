@@ -8,7 +8,9 @@ failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 611  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=69
 extent-charges: a=31 b=270 c=456 d=166 e=42 f=0 g=946 h=65
-kind=alias keys=2246 complete=2134 no-account=0 rows=1875 unkeyed=36 failed=146 rejected=0 diverged=0
+nested-place: construct=3124 reason=1407 cycle=0 dead=0
+operand-rows: made=3636 unkeyed=36 unattributed=0
+kind=alias keys=2246 complete=2134 no-account=0 rows=1875 unkeyed=40 failed=146 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 112  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -43,7 +45,7 @@ kind=partial keys=1724 complete=1723 no-account=0 rows=53 unkeyed=0 failed=334 r
   unaccounted by reason: silent 0  miss 1  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
-kind=sat keys=2916 complete=2240 no-account=6 rows=2089 unkeyed=0
+kind=sat keys=2916 complete=2240 no-account=6 rows=2089 unkeyed=1
   unaccounted by role:   expr 194  member 5  operator 256  type 124
   unaccounted by reason: silent 579  miss 432  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 529
