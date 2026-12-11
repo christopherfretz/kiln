@@ -2,19 +2,23 @@
 // (spec/ast.md §18.14.11): when a dependent base-specifier's substitution
 // reads a missed specialization, its `BaseClause` key charges, and every
 // key that reads the choice charges, whether the class was first
-// instantiated under the key (section 2) or before it (section 1): a trait
-// over the class (its read set walks the subobjects, a derived class's
-// too), a derivation or conversion through the class's bases, a member
-// found in the chosen base (directly or by a default argument, which
-// delegates to the `BaseClause` key), a member class of a class template.
-// A member the class declares itself does not read the choice and stays
-// complete (`MemOwn`). Section 3 keeps the same shapes complete when the
-// choice is fully keyed, the base is pure or non-dependent, or the key does
-// not read the class (its identity only, or the base side of a derivation
-// test). Section 4: a member typedef whose alias key misses is read by a
-// conversion function through a static member (`C1`) or directly (`C2`),
-// and both charge, whether the alias key is formed or reused. Section 5:
-// overload resolution converts a pointer through the chosen base.
+// instantiated under the key (section 2) or before it (section 1). A reader
+// of the class's completion reads the choice (rule B): a trait over the
+// class or over a class derived from it, a derivation or conversion through
+// the class's bases, a member class of a class template. A member found in
+// the chosen base charges through the lookup (rule L), directly or by a
+// default argument, which delegates to the `BaseClause` key. A member the
+// class declares itself does not read the choice and stays complete
+// (`MemOwn`): its completion is requested only for the lookup. Section 3
+// keeps the same shapes complete when the choice is fully keyed, the base is
+// pure or non-dependent, or the key does not read the class (its identity
+// only, or the base side of a derivation test). Section 4: a member typedef
+// whose alias key misses is read by a conversion function through a static
+// member (`C1`) or directly (`C2`), and both charge, whether the alias key is
+// formed or reused (rule K). Section 5: overload resolution converts a
+// pointer through the chosen base. Section 6: the other readers of the
+// completion, in three orders, through derived, partially specialized,
+// member and non-template classes, and argument-dependent lookup.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-class-template-bases.refs
@@ -136,3 +140,105 @@ template <class T> using Pk = decltype(pick((T *)0));
 using d1 = Pk<S10<long>>;
 using d2 = Pk<D10>;
 using d3 = Pk<S10C<long>>;
+
+// 6. Every reader of a class's completion reads its base-specifier choice
+//    (rule B), with the class first instantiated under the key (`Bk`), by
+//    `sizeof` before it (`Bi`) or by a member use before it (`Bm`): a
+//    derived-to-base pointer conversion in overload resolution (`RPtr`),
+//    `__is_base_of`, `__is_convertible` through an inherited conversion
+//    function and to a base pointer, argument-dependent lookup through a
+//    chosen base's hidden friend, with (`RAdl`) and without (`RAdt`) a
+//    conversion, and an inherited conversion function in an implicit
+//    conversion (`RIc`). The same through a class template derived from it
+//    (`BDn`), a base chosen by a partial specialization (`BPs`), a member
+//    class (`BOut<long>::In`) and a non-template derived class (`BDnt`). The
+//    clean twins (`BCk`, `BCi`, `BPsC`) and a member the class declares
+//    itself (`ROwn`, a completion requested only for the lookup) stay
+//    complete; a member found in the chosen base charges (`RV`).
+namespace bm {
+struct BMB {
+  static constexpr int v = 1;
+  operator Meta() const;
+  friend Meta adlf(const BMB &);
+  template <class U> friend Meta adlt(const U &) { return {}; }
+};
+} // namespace bm
+namespace bo {
+struct BOB {
+  static constexpr int v = 2;
+  friend Other adlf(const BOB &);
+  template <class U> friend Other adlt(const U &) { return {}; }
+};
+} // namespace bo
+template <class T> T &&dv();
+Meta bpick(const bm::BMB *);
+Other bpick(const void *);
+Meta icf(Meta);
+Other icf(...);
+template <class X> using RPtr = decltype(bpick(static_cast<X *>(nullptr)));
+template <class X> using RBo = IC<bool, __is_base_of(bm::BMB, X)>;
+template <class X> using RCv = IC<bool, __is_convertible(X, Meta)>;
+template <class X> using RCp = IC<bool, __is_convertible(X *, bm::BMB *)>;
+template <class X> using RAdl = decltype(adlf(dv<X &>()));
+template <class X> using RAdt = decltype(adlt(dv<X &>()));
+template <class X> using RIc = decltype(icf(dv<X &>()));
+template <class X> using ROwn = typename X::own;
+template <class X> using RV = IC<int, X::v>;
+template <class T> struct Bk : Pick<__is_same(typename TrB<T>::type, Meta), bm::BMB, bo::BOB>::type { using own = int; };
+template <class T> struct Bi : Pick<__is_same(typename TrB<T>::type, Meta), bm::BMB, bo::BOB>::type { using own = int; };
+template <class T> struct Bm : Pick<__is_same(typename TrB<T>::type, Meta), bm::BMB, bo::BOB>::type { using own = int; };
+template <class T> struct BCk : Pick<__is_same(typename TrBC<T>::type, Meta), bm::BMB, bo::BOB>::type { using own = int; };
+template <class T> struct BCi : Pick<__is_same(typename TrBC<T>::type, Meta), bm::BMB, bo::BOB>::type { using own = int; };
+constexpr int zbi = sizeof(Bi<long>);
+constexpr int zbci = sizeof(BCi<long>);
+constexpr int zbm = Bm<long>::v;
+template <class T> struct BDn : Bk<T> {};
+template <class T, class = void> struct BSel { using type = bo::BOB; };
+template <class T> struct BSel<T, typename Pick<__is_same(typename TrB<T>::type, Meta), void, int>::type> { using type = bm::BMB; };
+template <class T> struct BPs : BSel<T>::type {};
+template <class T, class = void> struct BSelC { using type = bo::BOB; };
+template <class T> struct BSelC<T, typename Pick<__is_same(typename TrBC<T>::type, Meta), void, int>::type> { using type = bm::BMB; };
+template <class T> struct BPsC : BSelC<T>::type {};
+template <class T> struct BOut { struct In : Pick<__is_same(typename TrB<T>::type, Meta), bm::BMB, bo::BOB>::type {}; };
+struct BDnt : Bi<long> {};
+using bk1 = RPtr<Bk<long>>;
+using bk2 = RBo<Bk<long>>;
+using bk3 = RCv<Bk<long>>;
+using bk4 = RCp<Bk<long>>;
+using bk5 = RAdl<Bk<long>>;
+using bk6 = RAdt<Bk<long>>;
+using bk7 = RIc<Bk<long>>;
+using bi1 = RPtr<Bi<long>>;
+using bi2 = RBo<Bi<long>>;
+using bi3 = RCv<Bi<long>>;
+using bi4 = RCp<Bi<long>>;
+using bi5 = RAdl<Bi<long>>;
+using bi6 = RAdt<Bi<long>>;
+using bi7 = RIc<Bi<long>>;
+using bm1 = RPtr<Bm<long>>;
+using bm2 = RBo<Bm<long>>;
+using bm6 = RAdt<Bm<long>>;
+using bd1 = RPtr<BDn<long>>;
+using bd2 = RBo<BDn<long>>;
+using bd6 = RAdt<BDn<long>>;
+using bp1 = RPtr<BPs<long>>;
+using bp2 = RBo<BPs<long>>;
+using bp6 = RAdt<BPs<long>>;
+using bo1 = RPtr<BOut<long>::In>;
+using bo2 = RBo<BOut<long>::In>;
+using bo6 = RAdt<BOut<long>::In>;
+using bt1 = RPtr<BDnt>;
+using bt2 = RBo<BDnt>;
+using bt6 = RAdt<BDnt>;
+using bv1 = RV<Bk<long>>;
+using bv2 = RV<Bi<long>>;
+using bc1 = RPtr<BCk<long>>;
+using bc2 = RBo<BCk<long>>;
+using bc3 = RCv<BCk<long>>;
+using bc6 = RAdt<BCk<long>>;
+using bc7 = RIc<BCi<long>>;
+using bc8 = RPtr<BCi<long>>;
+using bc9 = RAdt<BPsC<long>>;
+using bw1 = ROwn<Bk<long>>;
+using bw2 = ROwn<Bi<long>>;
+using bw3 = ROwn<BCk<long>>;

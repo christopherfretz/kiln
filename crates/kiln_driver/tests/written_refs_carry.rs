@@ -16118,6 +16118,33 @@ constexpr int z8 = sizeof(S8<long>);
 constexpr int zc10 = sizeof(S10C<long>);
 constexpr int zcv = sizeof(SVC<long>);
 constexpr int zc2 = sizeof(C2<long>);
+namespace bm {
+struct BMB {
+  operator Meta() const;
+  template <class U> friend Meta adlt(const U &) { return {}; }
+};
+} // namespace bm
+namespace bo {
+struct BOB {
+  template <class U> friend Other adlt(const U &) { return {}; }
+};
+} // namespace bo
+template <class T> T &&dv();
+Meta bpick(const bm::BMB *);
+Other bpick(const void *);
+Meta icf(Meta);
+Other icf(...);
+template <class X> using RPtr = decltype(bpick(static_cast<X *>(nullptr)));
+template <class X> using RBo = IC<bool, __is_base_of(bm::BMB, X)>;
+template <class X> using RCv = IC<bool, __is_convertible(X, Meta)>;
+template <class X> using RAdt = decltype(adlt(dv<X &>()));
+template <class X> using RIc = decltype(icf(dv<X &>()));
+template <class T> struct Bi : Pick<noexcept(W<T>()), bm::BMB, bo::BOB>::type {};
+template <class T> struct BCi : Pick<__is_same(T, long), bm::BMB, bo::BOB>::type {};
+template <class T> struct BDn : Bi<T> {};
+constexpr int zbi = sizeof(Bi<long>);
+constexpr int zbci = sizeof(BCi<long>);
+constexpr int zbd = sizeof(BDn<long>);
 ";
 
 /// Its consumer.
@@ -16137,6 +16164,19 @@ using c3 = Pk<S10C<long>>;
 static_assert(!a1::value && !a2::value && a3::value == 2 && !a4::value && !a5::value);
 static_assert(__is_same(a6, Other) && a7::value && __is_same(o1, int));
 static_assert(c1::value && c2::value == 1 && __is_same(c3, Meta));
+using b1 = RPtr<Bi<long>>;
+using b2 = RBo<Bi<long>>;
+using b3 = RCv<Bi<long>>;
+using b4 = RAdt<Bi<long>>;
+using b5 = RIc<Bi<long>>;
+using b6 = RPtr<BDn<long>>;
+using b7 = RAdt<BDn<long>>;
+using d1 = RPtr<BCi<long>>;
+using d2 = RAdt<BCi<long>>;
+using d3 = RCv<BCi<long>>;
+static_assert(__is_same(b1, Other) && !b2::value && !b3::value && __is_same(b4, Other));
+static_assert(__is_same(b5, Other) && __is_same(b6, Other) && __is_same(b7, Other));
+static_assert(__is_same(d1, Meta) && __is_same(d2, Meta) && d3::value);
 ";
 
 /// WP-5074 (spec/ast.md §18.14.11): the base-specifier choices of the
@@ -16146,7 +16186,11 @@ static_assert(c1::value && c2::value == 1 && __is_same(c3, Meta));
 /// over a class derived from it, its overload resolution converting through
 /// the chosen base, its member found in the chosen base and the conversion
 /// function reading the typedef charge as in one file and under `-include`;
-/// a member the class declares itself and the clean twins stay complete.
+/// so do the other readers of the class's completion (rule B: a
+/// derived-to-base conversion, `__is_base_of`, an inherited conversion
+/// function, argument-dependent lookup through a chosen base's hidden
+/// friend), on the class and on a class derived from it. A member the class
+/// declares itself and the clean twins stay complete.
 #[test]
 fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
     let dir = scratch("wp5074-base-choice-carry");
@@ -16187,6 +16231,16 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
             ("Cm<S10C<long>>", "0 unaccounted=0"),
             ("Mv<SVC<long>>", "1 unaccounted=0"),
             ("Pk<S10C<long>>", "1 unaccounted=0"),
+            ("RPtr<Bi<long>>", "1 unaccounted=1"),
+            ("RBo<Bi<long>>", "0 unaccounted=1"),
+            ("RCv<Bi<long>>", "0 unaccounted=1"),
+            ("RAdt<Bi<long>>", "2 unaccounted=1"),
+            ("RIc<Bi<long>>", "2 unaccounted=1"),
+            ("RPtr<BDn<long>>", "1 unaccounted=1"),
+            ("RAdt<BDn<long>>", "2 unaccounted=1"),
+            ("RPtr<BCi<long>>", "1 unaccounted=0"),
+            ("RAdt<BCi<long>>", "2 unaccounted=0"),
+            ("RCv<BCi<long>>", "0 unaccounted=0"),
         ];
         for (k, a) in want {
             assert_eq!(one.get(k).map(String::as_str), Some(a), "{k} {compat}: {one:?}");

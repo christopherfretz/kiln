@@ -38141,7 +38141,7 @@ fn wp5068_key_lines(dump: &str) -> std::collections::BTreeMap<String, String> {
 /// WP-5068 round 4: keys of `extent-holder-totality.cpp` whose value flips
 /// with `W`'s `noexcept` (rules L, K, M, P and O): not certified in either
 /// world. `{exp}` is the world's chosen type.
-const WP5068_HOLDER_FLIP: [&str; 70] = [
+const WP5068_HOLDER_FLIP: [&str; 77] = [
     "alias:TQ<int>::rd<char>",
     "alias:GetMq<TQ<int>>",
     "alias:N1::rd<char>",
@@ -38212,6 +38212,13 @@ const WP5068_HOLDER_FLIP: [&str; 70] = [
     "alias:KAg<AgM<long>>",
     "alias:NIn<long>",
     "alias:NOut<long>",
+    "alias:SC3a<long>::rd<char>",
+    "alias:NA<SN<long>>",
+    "alias:NB<SN<long>>",
+    "alias:NE2<SN<long>>",
+    "alias:SI1<long>::rd<char>",
+    "alias:IA<SN<long>>",
+    "alias:ICv<SN<long>>",
 ];
 
 /// WP-5068 round 4: the clean twins of [`WP5068_HOLDER_FLIP`]: certified in
@@ -38289,21 +38296,13 @@ const WP5068_HOLDER_CLEAN: [&str; 70] = [
     "alias:NOutC<long>",
 ];
 
-/// WP-5068 round 4: shapes whose reader is not on a lookup path (a
+/// WP-5068 round 4: a namespace-scope template's definition-time read: the
+/// namespace-scope declaration extents are later work, so it stays
+/// certified (pinned, open). The base readers without a member lookup (a
 /// conversion, `__is_base_of`/`__is_convertible`, ADL through an associated
-/// base's friend, an inherited conversion function) and a namespace-scope
-/// template's definition-time read: rule B and the namespace-scope
-/// declaration extents are later work, so these stay certified (pinned, open).
-const WP5068_HOLDER_RULE_B: [&str; 8] = [
-    "alias:SC3a<long>::rd<char>",
-    "alias:NA<SN<long>>",
-    "alias:NB<SN<long>>",
-    "alias:NE2<SN<long>>",
-    "alias:SI1<long>::rd<char>",
-    "alias:IA<SN<long>>",
-    "alias:ICv<SN<long>>",
-    "alias:G3<char>",
-];
+/// base's friend, an inherited conversion function) are charged by rule B
+/// (WP-5074) and are in [`WP5068_HOLDER_FLIP`].
+const WP5068_HOLDER_OPEN: [&str; 1] = ["alias:G3<char>"];
 
 const WP5068_HOLDER_ASSERTS: &str = r"// flip
 static_assert(__is_same(f8a::type, {exp}));
@@ -38473,7 +38472,7 @@ fn wp5068_holder_totality_value_flip_twins() {
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5068_HOLDER_CLEAN.into_iter().chain(WP5068_HOLDER_RULE_B) {
+            for label in WP5068_HOLDER_CLEAN.into_iter().chain(WP5068_HOLDER_OPEN) {
                 assert_eq!(
                     cert(label),
                     Some(true),
@@ -38817,9 +38816,11 @@ fn wp5074_key_graph(name: &str, src: &str, compat: u32) -> (Wp5074KeyGraph, Stri
 /// missed base-specifier choice: traits over the class and over a class
 /// derived from it, a member found in the chosen base, a member class,
 /// overload resolution converting through the base (both instantiation
-/// orders), and a member typedef whose alias key missed, read by a
-/// conversion function (`C1`, `C2`).
-const WP5074_BASES_CHARGED: [&str; 16] = [
+/// orders), a member typedef whose alias key missed, read by a conversion
+/// function (`C1`, `C2`), and section 6's readers of the completion (rule B)
+/// in three orders and through derived, partially specialized, member and
+/// non-template classes and argument-dependent lookup.
+const WP5074_BASES_CHARGED: [&str; 47] = [
     "Cm<S10<long>>",
     "Cv<S9<long>>",
     "Base<Meta, S10<long>>",
@@ -38836,10 +38837,42 @@ const WP5074_BASES_CHARGED: [&str; 16] = [
     "Conv<C2<long>, Meta>",
     "Pk<S10<long>>",
     "Pk<D10>",
+    "RPtr<Bk<long>>",
+    "RBo<Bk<long>>",
+    "RCv<Bk<long>>",
+    "RCp<Bk<long>>",
+    "RAdl<Bk<long>>",
+    "RAdt<Bk<long>>",
+    "RIc<Bk<long>>",
+    "RPtr<Bi<long>>",
+    "RBo<Bi<long>>",
+    "RCv<Bi<long>>",
+    "RCp<Bi<long>>",
+    "RAdl<Bi<long>>",
+    "RAdt<Bi<long>>",
+    "RIc<Bi<long>>",
+    "RPtr<Bm<long>>",
+    "RBo<Bm<long>>",
+    "RAdt<Bm<long>>",
+    "RPtr<BDn<long>>",
+    "RBo<BDn<long>>",
+    "RAdt<BDn<long>>",
+    "RPtr<BPs<long>>",
+    "RBo<BPs<long>>",
+    "RAdt<BPs<long>>",
+    "RPtr<BOut<long>::In>",
+    "RBo<BOut<long>::In>",
+    "RAdt<BOut<long>::In>",
+    "RPtr<BDnt>",
+    "RBo<BDnt>",
+    "RAdt<BDnt>",
+    "RV<Bk<long>>",
+    "RV<Bi<long>>",
 ];
 /// WP-5074: the clean twins, a pure and a non-dependent base, and a member
-/// the class declares itself (`MemOwn`), which reads no base choice.
-const WP5074_BASES_COMPLETE: [&str; 13] = [
+/// the class declares itself (`MemOwn`, `ROwn`), which reads no base choice:
+/// its completion is requested only for the lookup.
+const WP5074_BASES_COMPLETE: [&str; 23] = [
     "Cm<S10C<long>>",
     "Cv<S9C<long>>",
     "Base<Meta, S10C<long>>",
@@ -38853,17 +38886,28 @@ const WP5074_BASES_COMPLETE: [&str; 13] = [
     "MemOwn<S8<long>>",
     "MemOwn<S8b<long>>",
     "Pk<S10C<long>>",
+    "RPtr<BCk<long>>",
+    "RBo<BCk<long>>",
+    "RCv<BCk<long>>",
+    "RAdt<BCk<long>>",
+    "RIc<BCi<long>>",
+    "RPtr<BCi<long>>",
+    "RAdt<BPsC<long>>",
+    "ROwn<Bk<long>>",
+    "ROwn<Bi<long>>",
+    "ROwn<BCk<long>>",
 ];
 
 /// WP-5074 (spec/ast.md §18.14.11): the readers of a class template
 /// specialization's base-specifier choice charge member by member. With
 /// `W`'s `noexcept` over `sizeof(int)` and over `sizeof(long)`, every
 /// charged shape flips its value (clang 19's and 22's, checked by the
-/// static assertions) and charges both ways, whether the class was first
-/// instantiated under the key or before it; the clean twins and a member the
-/// class declares itself keep their values and stay complete. A default
-/// argument reading a member of the chosen base records its delegation to the
-/// charged `BaseClause` key. At both compat levels, under the verifier.
+/// static assertions) and is not certified either way, whether the class was
+/// first instantiated under the key, by `sizeof` or by a member use before
+/// it; the clean twins and a member the class declares itself keep their
+/// values and stay complete and certified. A default argument reading a
+/// member of the chosen base records its delegation to the charged
+/// `BaseClause` key. At both compat levels, under the verifier.
 #[test]
 fn wp5074_base_choice_readers_value_flip_twins() {
     use std::fmt::Write as _;
@@ -38889,12 +38933,39 @@ static_assert(c1i::value == {m} && c2i::value == {m} && c1l::value == !{m} && c2
 static_assert(__is_same(d1, {exp}) && __is_same(d2, {exp}) && __is_same(d3, Meta));
 "
             );
+            for p in ["bk", "bi"] {
+                let _ = writeln!(
+                    twin,
+                    "static_assert(__is_same({p}1, {exp}) && {p}2::value == {m} && {p}3::value == {m} \
+&& {p}4::value == {m} && __is_same({p}5, {exp}) && __is_same({p}6, {exp}) && __is_same({p}7, {exp}));"
+                );
+            }
+            for p in ["bm", "bd", "bp", "bo", "bt"] {
+                let _ = writeln!(
+                    twin,
+                    "static_assert(__is_same({p}1, {exp}) && {p}2::value == {m} && __is_same({p}6, {exp}));"
+                );
+            }
+            let _ = write!(
+                twin,
+                "static_assert(bv1::value == {v} && bv2::value == {v});
+static_assert(__is_same(bc1, Meta) && bc2::value && bc3::value && __is_same(bc6, Meta));
+static_assert(__is_same(bc7, Meta) && __is_same(bc8, Meta) && __is_same(bc9, Meta));
+static_assert(__is_same(bw1, int) && __is_same(bw2, int) && __is_same(bw3, int));
+"
+            );
             let (graph, dump) = wp5074_key_graph("base_choice_flip.cpp", &twin, compat);
             let accounts = wp5068_alias_accounts(&dump);
+            let certs = wp5068_certs(&dump);
             for label in WP5074_BASES_CHARGED {
                 assert_eq!(
                     accounts.get(label).map(String::as_str),
                     Some("1"),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+                assert_eq!(
+                    certs.get(&format!("alias:{label}")),
+                    Some(&false),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -38902,6 +38973,11 @@ static_assert(__is_same(d1, {exp}) && __is_same(d2, {exp}) && __is_same(d3, Meta
                 assert_eq!(
                     accounts.get(label).map(String::as_str),
                     Some("0"),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+                assert_eq!(
+                    certs.get(&format!("alias:{label}")),
+                    Some(&true),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
@@ -38925,17 +39001,16 @@ static_assert(__is_same(d1, {exp}) && __is_same(d2, {exp}) && __is_same(d3, Meta
 /// sizeof and alignof, the implicit special members' exception
 /// specifications, aggregate initialization with a base element, static,
 /// implicit and dynamic casts and a virtual call in a constant expression,
-/// and class-property traits. Every reader charges in every order, with one
-/// exception pinned as a known gap (a satisfaction formed before the key,
-/// `KAg<Agw<long>>`); the clean twins of the traits stay complete. The file's
-/// static assertions check clang's values in both twins.
+/// and class-property traits. Every reader charges in every order (rule B,
+/// at the completion link); the clean twins of the traits stay complete. The
+/// file's static assertions check clang's values in both twins.
 #[test]
 fn wp5074_base_choice_completion_readers_value_flip_twins() {
     let src = include_str!(
         "../../../tests/conformance/written_refs/extent-class-template-base-readers.cpp"
     );
     let complete = ["KTrC<Trc<long>>", "KTrCp<Trc<long>>", "KEm<Emc<long>>", "KSl<Slc<long>>"];
-    let complete = [&complete[..], &["KEm<DEmC>", "KAg<Agw<long>>"]].concat();
+    let complete = [&complete[..], &["KEm<DEmC>"]].concat();
     let labels: Vec<&str> = src
         .lines()
         .filter_map(|l| l.strip_prefix("using u_"))
@@ -39058,9 +39133,10 @@ fn wp5074_held_keys_charge_once_and_alias_reads_under_extents() {
             };
             // A selection attempt reaches the alias through its attempt edge
             // (the attempt placed under it), and also as a delegation when
-            // the partial failed (WP-4649).
+            // the partial failed (WP-4649); the alias's own account holds
+            // the member lookup's read of the selection (rule L).
             let (acc, delegs) = &graph["alias:PT<long>"];
-            assert_eq!(*acc, Some(0), "PT long={long} compat {compat}:\n{dump}");
+            assert_eq!(*acc, Some(1), "PT long={long} compat {compat}:\n{dump}");
             assert!(delegs.iter().all(|d| d == "partial:Prov<long, void>"), "{dump}");
             assert_eq!(graph["partial:Prov<long, void>"].0, Some(1), "{dump}");
             assert!(
