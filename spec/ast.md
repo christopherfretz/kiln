@@ -14856,8 +14856,10 @@ special-member, type-trait, and partial-specialization match attempts:
     printed sorted by the header printer, so they never depend on which
     outer attempt ran first, and they name no internal id. A chain is no
     deeper than the nesting of key scopes, which the instantiation depth
-    limit bounds; readers walk it with a memoized depth-first search,
-    O(keys + links), and treat a cycle as failing closed.
+    limit bounds. A key's end is the best end its chain reaches (construct,
+    then reason, then cycle, then dead), computed per strongly connected
+    component of the places, O(keys + links), so it does not depend on key
+    order; readers treat a cycle as failing closed.
   - *Made-by links:* an ordinary row keyed by a template rather than a
     specialization (§18.9.2: an alias template's, a default argument's
     template's, a constraint's template's or an NTTP type's template's row,
@@ -14870,8 +14872,17 @@ special-member, type-trait, and partial-specialization match attempts:
     `token_less_template_keyed(id)` give the kind bits, `None` for a row that
     is not template-keyed). The links are made when a key scope closes, from
     the rows the scope recorded: a scope that commits or repeats its key
-    (`KeyMode::Skip`) links them to that key, and a cache hit or memo replay
-    that re-records a row links it to the key it replays. A row recorded
+    (`KeyMode::Skip`) links them to that key. A cache hit that replays an
+    alias or constraint memo re-records each row under its natural owner:
+    the row is noted as template-keyed with the kind it had when the memo
+    captured it (under an alias guide, the guide's kind), whatever path
+    first recorded it, and linked to the key of the hit (the alias type-id
+    or satisfaction key it is for), else to the replaying scope's key, else
+    marked. An NTTP type substituted while matching a template template
+    argument records its rows as a `PriorArgSubstitution` frame would, as
+    made-by rows of its kind. So the set does not depend on which use came
+    first: a template used through CTAD and then by name gets the same
+    makers as the reverse order. A row recorded
     with no key to link to gets its `unkeyed` mark
     (`SpecRef::unkeyed`, or the token-less row's own mark) instead: a
     scope that closed without a key (whatever its outcome), a row recorded
@@ -14892,11 +14903,15 @@ special-member, type-trait, and partial-specialization match attempts:
     distinct), or `made=tokenless:<row>` with the token-less row's dump line.
   - *Census:* `census-nested-place` counts the nested keys by chain end;
     `census-operand-rows` counts the template-keyed rows that bind a
-    declaration or a builtin as `made`, `unkeyed` or `unattributed`. The keys
-    sweep and `cargo xtask written-refs census` fail on any `cycle`, `dead`
-    or `unattributed`.
+    declaration or a builtin as `made`, `unkeyed` or `unattributed`; a row
+    of a template declaration that binds but no path noted as template-keyed
+    also counts as `unattributed`. The keys sweep and `cargo xtask
+    written-refs census` fail on any `cycle`, `dead` or `unattributed`, and
+    `census --check` ratchets `unkeyed` and `reason` like the unaccounted
+    cells: a rise needs `--update` and a reason.
   - *Verifier:* `KILN_VERIFY_WRITTEN_REFS=1` reports a nested key whose
-    chain is a cycle or dead, and an unattributed row.
+    chain is a cycle or dead, an unattributed row, and a row of a template
+    declaration that was never noted as template-keyed.
   - *Consumer contract:* a record present on one side only is accounted
     with its outer attempts when every key it is linked to (its `Subst`
     places, or a row's makers) is an attempt accepted as lost or is itself
