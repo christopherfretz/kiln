@@ -39099,7 +39099,12 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
 /// clean `noexcept` and body, `CN1`-`CN4`, charge too, conservative); a
 /// concept-id's satisfaction charges cold, warmed by a `static_assert`,
 /// and warmed by a variable template for a namespace-scope variable
-/// (`SA1`-`SA4`), with twins over `D6C` that stay complete. At both compat
+/// (`SA1`-`SA4`), with twins over `D6C` that stay complete. WP-5058 r6: the
+/// same for a constexpr function instantiated from a pattern whose body
+/// needs no dependent lookup (a function template specialization, a static
+/// member function and a constructor of a class template specialization,
+/// and a class template static data member calling the first, `F1`-`F4`;
+/// their clean twins `CF1`-`CF4` charge too, conservative). At both compat
 /// levels.
 #[test]
 fn wp5058_var_init_chains_charge() {
@@ -39108,6 +39113,7 @@ fn wp5058_var_init_chains_charge() {
     let charged = [
         "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V14", "CV5", "CV6", "CV7", "C1",
         "B14", "N1", "N2", "N3", "N4", "CN1", "CN2", "CN3", "CN4", "SA1", "SA2", "SA3", "SA4",
+        "F1", "F2", "F3", "F4", "CF1", "CF2", "CF3", "CF4",
     ];
     let complete =
         ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "D16", "CSA1", "CSA2", "CSA3", "CSA4"];
@@ -39129,6 +39135,8 @@ static_assert(n1v::value == {v} && n2v::value == {v} && n3v::value == {v} && n4v
 static_assert(cn1v::value == 1 && cn2v::value == 1 && cn3v::value == 1 && cn4v::value == 1);
 static_assert(sa1::value == {v} && sa2::value == {v} && sa3::value == {v} && sa4::value == {v});
 static_assert(csa1::value == 1 && csa2::value == 1 && csa3::value == 1 && csa4::value == 1);
+static_assert(f1v::value == {v} && f2v::value == {v} && f3v::value == {v} && f4v::value == {v});
+static_assert(cf1v::value == 1 && cf2v::value == 1 && cf3v::value == 1 && cf4v::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("var_init_chains.cpp", &twin, compat);

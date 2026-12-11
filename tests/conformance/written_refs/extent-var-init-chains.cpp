@@ -147,8 +147,8 @@ using b14 = B14<int>;
 // 4. A variable of dependent type (a variable template of type `T`, a class
 // template's static data member of type `T`), whose value the static proof
 // stands for, charges for a `noexcept` operator that is not value-dependent
-// and for a call of a function template specialization whose constexpr body
-// no complete key accounts for (failing closed, WP-5058 r5).
+// and for a call of a function instantiated from a pattern whose constexpr
+// body no complete key accounts for (failing closed, WP-5058 r5).
 template <class T> constexpr T vn = noexcept(W<long>()) ? 1 : 2;
 template <class T> using N1 = IC<T, vn<T>>;
 using n1v = N1<int>;
@@ -219,3 +219,40 @@ using csa3 = CSA3<int>;
 constexpr int csn = Cko<D6C> ? 1 : 2;
 template <class T> using CSA4 = IC<int, csn + 0 * sizeof(T)>;
 using csa4 = CSA4<int>;
+
+// 6. The same rule for a constexpr function instantiated from a pattern
+// whose body needs no dependent lookup (WP-5058 r6): a function template
+// specialization (`F1`), a static member function (`F2`) and a constructor
+// (`F3`) of a class template specialization, and a class template's static
+// data member of type `T` calling the first (`F4`). Their twins over `cm`
+// charge too (conservative, `o` rows).
+template <class U> constexpr int gp() { return m; }
+template <class U> struct Qp { static constexpr int f() { return m; } };
+template <class U> struct Yp { int v; constexpr Yp() : v(m) {} };
+template <class T> constexpr T fw = gp<int>();
+template <class T> using F1 = IC<T, fw<T>>;
+using f1v = F1<int>;
+template <class T> constexpr T fw1 = Qp<int>::f();
+template <class T> using F2 = IC<T, fw1<T>>;
+using f2v = F2<int>;
+template <class T> constexpr T fw2 = Yp<int>().v;
+template <class T> using F3 = IC<T, fw2<T>>;
+using f3v = F3<int>;
+template <class T> struct Fp { static constexpr T k = gp<long>(); };
+template <class T> using F4 = IC<int, Fp<T>::k>;
+using f4v = F4<int>;
+template <class U> constexpr int gpc() { return cm; }
+template <class U> struct Qpc { static constexpr int f() { return cm; } };
+template <class U> struct Ypc { int v; constexpr Ypc() : v(cm) {} };
+template <class T> constexpr T cfw = gpc<int>();
+template <class T> using CF1 = IC<T, cfw<T>>;
+using cf1v = CF1<int>;
+template <class T> constexpr T cfw1 = Qpc<int>::f();
+template <class T> using CF2 = IC<T, cfw1<T>>;
+using cf2v = CF2<int>;
+template <class T> constexpr T cfw2 = Ypc<int>().v;
+template <class T> using CF3 = IC<T, cfw2<T>>;
+using cf3v = CF3<int>;
+template <class T> struct CFp { static constexpr T k = gpc<long>(); };
+template <class T> using CF4 = IC<int, CFp<T>::k>;
+using cf4v = CF4<int>;

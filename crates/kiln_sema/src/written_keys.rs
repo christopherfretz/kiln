@@ -6059,18 +6059,35 @@ impl Sema<'_, '_> {
     }
 
     /// Whether a variable initializer's call of, or reference to, function
-    /// `f` charges a variable of dependent type (WP-5058 r5), as a key's
-    /// closed walk charges it: `f` has a constexpr definition instantiated
-    /// from a pattern (a function template specialization, a member of a
-    /// class template specialization) and no complete `ConstexprBody` key
-    /// accounts for it.
+    /// `f` charges a variable of dependent type (WP-5058 r5, r6): `f` is
+    /// constexpr and instantiated from a pattern (a function template
+    /// specialization, a member of a class template specialization), even
+    /// when its body needs no dependent lookup, and no complete
+    /// `ConstexprBody` key accounts for it. This fails closed: a clean body
+    /// charges too.
     fn var_init_body_charges(&self, f: DeclId) -> bool {
-        self.has_dependent_constexpr_definition(f)
+        self.is_instantiated_constexpr(f)
             && self.collect_constexpr_body_delegation(f).is_none_or(|d| {
                 let refs = &self.ast.written_refs;
                 refs.subst_delegation_key(d)
                     .is_none_or(|k| refs.subst_key(k).unaccounted() != Some(0))
             })
+    }
+
+    /// Whether `f` is constexpr and instantiated from a pattern (a function
+    /// template specialization, a member of a class template
+    /// specialization), whether or not its body needs a dependent lookup
+    /// (WP-5058 r6): the fail-closed gate of [`var_init_body_charges`].
+    fn is_instantiated_constexpr(&self, f: DeclId) -> bool {
+        if self.ast.decls.function(f).is_none_or(|d| d.spec.constexpr_kind() == ConstexprKind::None)
+        {
+            return false;
+        }
+        let mut pattern = self.ast.function_pattern(f);
+        while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
+            pattern = outer;
+        }
+        self.ast.first(pattern) != self.ast.first(f)
     }
 
     /// Accounts the evaluation of builtin trait `t` on `operands` inside a
