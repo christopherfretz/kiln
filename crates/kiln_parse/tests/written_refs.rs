@@ -22521,7 +22521,7 @@ template <typename B> struct CtrlDepMid : Base1, B {
     }
 }
 
-fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
+fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize, expect_deduce: u16) {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
     for clang_compat in [19, 22] {
@@ -22572,8 +22572,8 @@ fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
                 failed_deductions += 1;
                 assert_eq!(
                     k.unaccounted(),
-                    Some(0),
-                    "{label} compat={clang_compat}: Deduction key must be complete, got {:?}",
+                    Some(expect_deduce),
+                    "{label} compat={clang_compat}: Deduction key account, got {:?}",
                     k.unaccounted()
                 );
             }
@@ -22699,12 +22699,15 @@ void test() {
 }
 ";
 
-    for (label, src, expect_alias_rows) in [
-        ("optional_converting_ctor", opt_src, 2usize),
-        ("from_chars_long_double", from_chars_src, 1usize),
-        ("carry_expr_with_alias_replay", carry_src, 1usize),
+    // `from_chars`'s key reads `or_<...>::value`, whose recursive
+    // initializer has no committed key: the one miss an Alias reader of
+    // the same value takes (WP-5102). The replay leaks nothing beyond it.
+    for (label, src, expect_alias_rows, expect_deduce) in [
+        ("optional_converting_ctor", opt_src, 2usize, 0),
+        ("from_chars_long_double", from_chars_src, 1usize, 1),
+        ("carry_expr_with_alias_replay", carry_src, 1usize, 0),
     ] {
-        assert_wp4757_case(label, src, expect_alias_rows);
+        assert_wp4757_case(label, src, expect_alias_rows, expect_deduce);
     }
 }
 
@@ -22763,7 +22766,7 @@ int r = probe_expr<MyInt>(0, 0, 0);
         ("carried_still_dependent_expr_with_nested_alias_replay", carried_expr_src),
         ("carried_still_dependent_type_with_nested_alias_replay", carried_type_src),
     ] {
-        assert_wp4757_case(label, src, 1);
+        assert_wp4757_case(label, src, 1, 0);
     }
 }
 
@@ -35265,7 +35268,8 @@ namespace lib {
 /// `[: ^^alias :]::`, and `template [: ^^Box :]<int>::`) are bound at the
 /// definition like their plain spellings, committing identical Failed keys
 /// (`rows=1 unaccounted=0`) under `verify_written_refs: true`, while a
-/// dependent splice head (`[: R :]::`) keeps its dependent path.
+/// dependent splice head (`[: R :]::`) keeps its dependent path (its failed
+/// key charges the miss its signature extent takes, WP-5102).
 #[test]
 fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -35288,18 +35292,6 @@ fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
                 !dump.contains("spec-miss "),
                 "compat={clang_compat}: unexpected spec-miss\n{dump}"
             );
-            assert!(
-                !dump.contains("unaccounted-"),
-                "compat={clang_compat}: unexpected unaccounted note\n{dump}"
-            );
-            for (id, k) in refs.subst_keys() {
-                assert_eq!(
-                    k.unaccounted(),
-                    Some(0),
-                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
-                    k.unaccounted()
-                );
-            }
             let decl_name = |d| {
                 ast.decls
                     .get(d)
@@ -35308,6 +35300,23 @@ fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
                     .map(|s| ast.symbols().as_str(s).to_owned())
                     .unwrap_or_default()
             };
+            // The dependent control substitutes its splice in the callee's
+            // signature extent, which charges (as its keyed callers do), and
+            // its failed key accounts that (WP-5102).
+            assert_eq!(
+                dump.lines().filter(|l| l.contains("unaccounted-")).count(),
+                1,
+                "compat={clang_compat}: unexpected unaccounted note\n{dump}"
+            );
+            for (id, k) in refs.subst_keys() {
+                let want = u16::from(decl_name(k.template) == "dep_splice");
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(want),
+                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
+                    k.unaccounted()
+                );
+            }
             let keys_for = |name: &str| -> Vec<(usize, SubstOutcome, usize, bool)> {
                 refs.subst_keys()
                     .filter(|(_, k)| {
@@ -41912,6 +41921,170 @@ namespace n2 {
                 "compat={compat}: duplicate headers in:\n{dump}"
             );
         });
+    }
+}
+
+/// WP-5102 (landing merge with WP-5068): a base-choice read queued during a
+/// failed deduction's substitution (`SN<long>::mv`, found through a base
+/// chosen by the unkeyed `noexcept(W<long>())`) reaches the recording
+/// `Deduction` scope the holder walk passes, as an immediate charge does.
+/// In `deduction-base-choice-reads.cpp`, over `sizeof(int)` the deductions
+/// fail and their keys charge; over `sizeof(long)` they succeed and commit
+/// no key, while the keyed caller charges in both. The control `fc` (a
+/// fully keyed base choice) stays complete in both, under the verifier.
+#[test]
+fn wp5102_deduction_base_choice_reads_flip_twins() {
+    use std::fmt::Write as _;
+    let src =
+        include_str!("../../../tests/conformance/written_refs/deduction-base-choice-reads.cpp");
+    for compat in [19, 22] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = writeln!(
+                twin,
+                "static_assert(__is_same(Q1, int) == {yes} && __is_same(Q2, int) == {yes} \
+                 && __is_same(Q3, int) == {yes});"
+            );
+            let (accounts, dump) = key_accounts("deduction_base_choice_reads.cpp", &twin, compat);
+            let ctx = format!("sizeof({size}) compat {compat}: {accounts:?}\n{dump}");
+            for label in ["deduce:fq<long>", "deduce:gq<long>"] {
+                let want = (size == "int").then_some(Some(1));
+                assert_eq!(accounts.get(label).copied(), want, "{label} {ctx}");
+            }
+            assert_eq!(accounts.get("deduce:fc<long>"), Some(&Some(0)), "fc {ctx}");
+            assert_eq!(accounts.get("alias:RQ<long>"), Some(&Some(1)), "RQ {ctx}");
+        }
+    }
+}
+
+/// WP-5102: a failed or rejected `Deduction` key accounts the values its
+/// substitution reads by constant evaluation. In
+/// `deduction-value-reads.cpp`, `SV<long>::value` rests on the unkeyed
+/// `noexcept(W<long>())`; with `W`'s noexcept over `sizeof(int)` every
+/// deduction over it fails and its key charges, over `sizeof(long)` they
+/// succeed and commit no key, while the keyed callers charge in both twins.
+/// Controls (`fc`, `fx`, `fd`) stay complete in both. `fbp` and `fbdp`
+/// charge in both: the partial specialization of `vbp` they delegate to has
+/// a `noexcept` operator in its initializer, which its namespace-scope
+/// declaration extent charges (conservative, WP-5062).
+#[test]
+fn wp5102_deduction_value_reads_flip_twins() {
+    const FAILED: [&str; 8] = [
+        "deduce:f<long>",
+        "deduce:h<long>",
+        "deduce:g<long>",
+        "deduce:fo<long>",
+        "deduce:outer<long>",
+        "deduce:d<long, Value",
+        "deduce:fb<long>",
+        "deduce:fbd<long>",
+    ];
+    const CONTROLS: [&str; 5] = [
+        "deduce:fc<int>",
+        "deduce:fx<int>",
+        "deduce:fd<NoDef>",
+        "deduce:fs<NoDef>",
+        "deduce:b3<long>",
+    ];
+    const CONSERVATIVE: [&str; 3] =
+        ["deduce:fbp<long>", "deduce:fbdp<long>", "partial:vbp<long, void>"];
+    let src = include_str!("../../../tests/conformance/written_refs/deduction-value-reads.cpp");
+    for compat in [19, 22] {
+        for size in ["int", "long"] {
+            let twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let (accounts, dump) = key_accounts("deduction_value_reads.cpp", &twin, compat);
+            let ctx = format!("sizeof({size}) compat {compat}: {accounts:?}\n{dump}");
+            for label in FAILED {
+                let want = (size == "int").then_some(Some(1));
+                let got = accounts
+                    .iter()
+                    .find(|(k, _)| {
+                        *k == label || (label.ends_with("Value") && k.starts_with(label))
+                    })
+                    .map(|(_, v)| *v);
+                assert_eq!(got, want, "{label} {ctx}");
+            }
+            for label in CONTROLS {
+                assert_eq!(accounts.get(label), Some(&Some(0)), "{label} {ctx}");
+            }
+            for label in CONSERVATIVE {
+                assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
+            }
+            // A read in the signature delegates to the read value's complete
+            // key, as one in a default template argument does.
+            for (key, deleg) in [
+                ("key=deduce:fd(", "delegation=var-init:SVd::value@"),
+                ("key=deduce:fs(", "delegation=var-init:SVd::value@"),
+                ("key=deduce:b3(", "delegation=constexpr-body:cfn@"),
+            ] {
+                assert!(
+                    dump.lines().any(|l| l.contains(key) && l.contains(deleg)),
+                    "{key} {deleg} {ctx}"
+                );
+            }
+            for label in ["alias:R<long>", "alias:Both<long>"] {
+                assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
+            }
+            if size == "int" {
+                // `BR` and `P` delegate to the failed `g` key, which charges.
+                for caller in ["key=alias:BR@", "key=partial:P@"] {
+                    assert!(
+                        dump.lines()
+                            .any(|l| l.contains(caller) && l.contains("delegation=deduce:g(")),
+                        "{caller} {ctx}"
+                    );
+                }
+            } else {
+                for label in ["alias:BR<long>", "partial:P<long, int>"] {
+                    assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
+                }
+            }
+        }
+    }
+}
+
+/// WP-5102: a deduction inside a class completion (its entity extent holds
+/// the reads, and cannot take a delegation) and its repeat outside one
+/// (the `Deduction` scope is the holder) record the same edges, so the
+/// repeat does not mark the rejected key diverged. The shape is
+/// libstdc++'s `_Optional_base` in-place constructor, reached by the
+/// default and then the copy construction of `Opt<int>`.
+#[test]
+fn wp5102_deduction_delegation_agrees_inside_and_outside_extent() {
+    let src = "\
+template <class T, class... A> constexpr bool ic_v = __is_constructible(T, A...);
+template <bool B, class R = void> struct EI {};
+template <class R> struct EI<true, R> { using type = R; };
+template <bool B, class R = void> using EI_t = typename EI<B, R>::type;
+struct in_place_t {};
+template <class T> struct Base {
+  constexpr Base() = default;
+  template <class... A, EI_t<ic_v<T, A...>, bool> = false>
+  constexpr explicit Base(in_place_t, A &&...) {}
+  Base(const Base &) = default;
+};
+template <class T> struct Opt : Base<T> {
+  constexpr Opt() {}
+};
+Opt<int> c;
+Opt<int> d = c;
+";
+    for compat in [19, 22] {
+        let (_, _, dump) =
+            parse_written_refs_checked("deduce_extent_repeat.cpp", src, compat, true);
+        let keys: Vec<&str> =
+            dump.lines().filter(|l| l.starts_with("keys  key=deduce:Base<int>::Base(")).collect();
+        assert!(
+            keys.iter().any(|l| l.contains(" rows=0 unaccounted=0 rejected")),
+            "compat {compat}:\n{dump}"
+        );
+        assert!(keys.iter().all(|l| !l.contains("diverged")), "compat {compat}:\n{dump}");
+        assert!(
+            keys.iter().any(|l| l.contains("delegation=var-init:ic_v@")),
+            "compat {compat}:\n{dump}"
+        );
     }
 }
 

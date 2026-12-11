@@ -5,9 +5,9 @@ withheld-run=8346
 inert-key-commits=134
 dependent-no-account-commits=0
 failed-run-no-remark=0
-place-incomplete:  unrecorded-selection 577  unswept:hook 2  unswept:spec-replay 17
+place-incomplete:  unrecorded-selection 578  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=67
-extent-charges: a=23 b=350 c=469 d=132 e=48 f=1 g=2374 h=56 i=438 j=39
+extent-charges: a=23 b=350 c=469 d=132 e=48 f=1 g=2405 h=56 i=440 j=39
 nested-place: construct=2755 reason=1122 cycle=0 dead=0
 operand-rows: made=3135 unkeyed=36 unattributed=0
 kind=alias keys=1988 complete=1800 certified=1738 no-account=0 rows=1677 unkeyed=36 failed=138 rejected=0 diverged=0
@@ -25,9 +25,9 @@ kind=constexpr-body keys=7 complete=7 certified=7 no-account=0 rows=3 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=318 complete=318 certified=294 no-account=0 rows=225 unkeyed=0 failed=246 rejected=72 diverged=0
+kind=deduce keys=319 complete=291 certified=269 no-account=0 rows=225 unkeyed=0 failed=246 rejected=73 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 28  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=638 complete=595 certified=593 no-account=0 rows=438 unkeyed=40
@@ -71,6 +71,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=19 no-account=0 tus=1 template=std::__detail::__iter_concept
   kind=sat unaccounted=18 no-account=0 tus=1 template=std::assignable_from
   kind=alias unaccounted=17 no-account=0 tus=1 template=std::__detail::__range_iter_t
+  kind=deduce unaccounted=17 no-account=0 tus=1 template=std::__detail::__and_fn
   kind=alias unaccounted=16 no-account=0 tus=1 template=std::_Require
   kind=sat unaccounted=16 no-account=0 tus=1 template=std::incrementable_traits
   kind=alias unaccounted=15 no-account=0 tus=1 template=std::chrono::duration::__divide
@@ -101,6 +102,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::__common_ref
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::__is_constructible_impl
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::__is_nothrow_constructible_impl
+  kind=deduce unaccounted=6 no-account=0 tus=1 template=std::tuple::tuple<type-parameter-0-0...>
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::__detail::__iter_with_nested_types
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::contiguous_iterator
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::integral
@@ -133,6 +135,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=4 no-account=0 tus=1 template=std::three_way_comparable
   kind=alias unaccounted=3 no-account=0 tus=1 template=std::__is_assignable_impl
   kind=base-clause unaccounted=3 no-account=0 tus=1 template=std::__is_nt_destructible_safe
+  kind=deduce unaccounted=3 no-account=0 tus=1 template=std::pair::pair<_T1, _T2>
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::_Hashtable_enable_default_ctor
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::__detail::__iter_traits
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::__detail::__synth3way_t
@@ -173,5 +176,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=std::ranges::__detail::__make_unsigned_like_t
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=__gnu_cxx::__aligned_buffer
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::is_base_of
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=std::chrono::duration::duration<_Rep, _Period>
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=std::unique_ptr::unique_ptr<_Tp, _Dp>
   kind=default unaccounted=1 no-account=0 tus=1 template=std::chrono::time_point
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::signed_integral

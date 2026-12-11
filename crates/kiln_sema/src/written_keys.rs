@@ -635,6 +635,11 @@ struct Extent {
     missed: bool,
     /// The holder serial of this extent (WP-5033 M1).
     serial: u32,
+    /// For the signature extent of a function template specialization: the
+    /// recording `Deduction` scope that is substituting it (WP-5102). It
+    /// takes what the extent is charged and delegated as a tee, and not the
+    /// extent's summary at its end.
+    through: Option<KeyScopeId>,
     /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
     /// records what the body reads, not what its evaluations' walks deny.
     body: bool,
@@ -854,6 +859,10 @@ pub(crate) struct KeyScope {
     pub(crate) errors: u32,
     /// Tells the scope from a later one at the same index.
     pub(crate) serial: u32,
+    /// A `Deduction` scope that substituted its specialization's signature
+    /// itself, under a signature extent it is the `through` scope of
+    /// (WP-5102): it saw the signature's value reads.
+    sig_seen: bool,
     /// Key-scoped concrete resolution misses while this scope recorded (§2.4).
     pub(crate) misses: u16,
     /// Deduplicated concrete qualifying row writes absorbed by `rows` so Check 5
@@ -2258,6 +2267,7 @@ impl Sema<'_, '_> {
             poisoned: false,
             errors: self.diags.error_count(),
             serial,
+            sig_seen: false,
             misses: 0,
             concrete_dedup_hits: 0,
             rows,
@@ -2347,6 +2357,7 @@ impl Sema<'_, '_> {
             poisoned: false,
             errors: self.diags.error_count(),
             serial,
+            sig_seen: false,
             misses: 0,
             concrete_dedup_hits: 0,
             rows,
@@ -4780,8 +4791,13 @@ impl Sema<'_, '_> {
             Child(u32),
         }
         let shadow_replay = self.key_scopes.shadow_alias_replays != 0;
-        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
         let canonical = self.ast.types.canonical_args(args);
+        let memoized = memo_spec.is_some()
+            && DeductionExtra::try_new(step, explicit_count, index).is_some_and(|extra| {
+                self.find_memo_deduction_key(s.template, canonical, step, extra, outcome).is_some()
+            });
+        self.add_deduction_value_misses(s, step, canonical, memoized);
+        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
         let Some(extra) = DeductionExtra::try_new(step, explicit_count, index) else {
             if !shadow_replay && has_evidence {
                 self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
@@ -4973,6 +4989,40 @@ impl Sema<'_, '_> {
         self.add_default_arg_delegation_miss(s);
         let account = self.compute_deduction_account(s, reached, pending_left);
         self.commit_recorded_key(s, outcome, &account, failure)
+    }
+
+    /// Accounts the value reads of a failed or rejected deduction (WP-5102,
+    /// §18.14.11) as an `Alias` key accounts its own: each evaluation the
+    /// holder walk gave the scope links the committed `VarInit` /
+    /// `ConstexprBody` key or charges one miss
+    /// ([`Self::add_constexpr_lookup_misses`]). A deduction that ended at or
+    /// after its signature also charges when the specialization it formed or
+    /// found has its extent summary set (`extent_miss`): a memoized
+    /// signature is not substituted again, and the summary keeps what its
+    /// first substitution read. Not when the scope substituted the signature
+    /// itself (`sig_seen`: it took the reads), nor when `memoized` names the
+    /// committed key a memoized failure delegates to (that key has them).
+    fn add_deduction_value_misses(
+        &self,
+        s: &mut KeyScope,
+        step: DeductionStep,
+        canonical: ArgListId,
+        memoized: bool,
+    ) {
+        self.add_constexpr_lookup_misses(s);
+        if !s.has_miss()
+            && !s.sig_seen
+            && !memoized
+            && matches!(step, DeductionStep::Signature | DeductionStep::Post)
+            && !self.templ.extent_miss.is_empty()
+            && self
+                .ast
+                .templates
+                .find_spec(s.template, canonical)
+                .is_some_and(|spec| self.templ.extent_miss.contains(&self.ast.first(spec)))
+        {
+            s.misses = 1;
+        }
     }
 
     fn compute_deduction_account(
@@ -5371,8 +5421,48 @@ impl Sema<'_, '_> {
     /// §18.14.11, WP-5026): walks `inst.stack.frames` from the top, stopping
     /// at an active `lend_oven` boundary, an open entity extent, an on-demand
     /// frame without its own key scope, a charging/account-zero key scope
-    /// (recording or repeat), or a `Deduction` attempt frame.
+    /// (recording or repeat), or a `Deduction` attempt frame. A recording
+    /// `Deduction` scope the walk passes is transparent: it takes a copy of
+    /// the charge ([`Self::extent_holder_tees`]), and it is the holder only
+    /// when the walk finds no recording one (`None`, `Blocked`, `Repeat`),
+    /// where nothing else would record the event.
     fn extent_holder(&self) -> ExtentHolder {
+        let mut first = None;
+        let holder = self.walk_extent_holder(|id| {
+            let _ = first.get_or_insert(id);
+        });
+        match (holder, first) {
+            (ExtentHolder::None | ExtentHolder::Blocked | ExtentHolder::Repeat, Some(d)) => {
+                ExtentHolder::Key(d)
+            }
+            _ => holder,
+        }
+    }
+
+    /// [`Self::extent_holder`] and the recording `Deduction` scopes the walk
+    /// passed that are not the holder, innermost first, then the `through`
+    /// scope of a signature extent the walk stopped at (WP-5102): a charge
+    /// or delegation the holder takes, each of them takes too. A failed or
+    /// rejected `Deduction` key commits the value reads of its substitution
+    /// (§18.14.11); a succeeding one commits nothing, and the holder keeps
+    /// the evidence as before.
+    fn extent_holder_tees(&self) -> (ExtentHolder, Vec<KeyScopeId>) {
+        let mut tees = Vec::new();
+        let holder = self.walk_extent_holder(|id| tees.push(id));
+        match holder {
+            ExtentHolder::None | ExtentHolder::Blocked | ExtentHolder::Repeat
+                if !tees.is_empty() =>
+            {
+                let d = tees.remove(0);
+                (ExtentHolder::Key(d), tees)
+            }
+            _ => (holder, tees),
+        }
+    }
+
+    /// The H1 walk of [`Self::extent_holder`], calling `on_deduction` for
+    /// each recording `Deduction` scope it passes before it stops.
+    fn walk_extent_holder(&self, mut on_deduction: impl FnMut(KeyScopeId)) -> ExtentHolder {
         let frames = &self.inst.stack.frames;
         let cur_ce = self.key_scopes.const_eval_stamps.len() as u32;
         let lend_depth = self.key_scopes.const_eval_stamps.last().map(|&(fi, _)| fi);
@@ -5382,8 +5472,16 @@ impl Sema<'_, '_> {
             .last()
             .filter(|e| e.const_eval_depth == cur_ce)
             .map(|e| e.depth as usize);
+        let through = |on_deduction: &mut dyn FnMut(KeyScopeId)| {
+            if let Some(id) = self.key_scopes.extents.last().and_then(|e| e.through)
+                && self.key_scope_records(id)
+            {
+                on_deduction(id);
+            }
+        };
         for i in (0..frames.len()).rev() {
             if active_ext_depth.is_some_and(|ed| i < ed) {
+                through(&mut on_deduction);
                 return ExtentHolder::Extent;
             }
             if lend_depth.is_some_and(|ld| i < ld) {
@@ -5400,8 +5498,13 @@ impl Sema<'_, '_> {
                             ExtentHolder::Repeat
                         };
                     }
-                    if scope.kind == SubstKind::Deduction && self.has_active_deduced_attempt_at(i) {
-                        return ExtentHolder::Attempt;
+                    if scope.kind == SubstKind::Deduction {
+                        if self.key_scope_records(id) {
+                            on_deduction(id);
+                        }
+                        if self.has_active_deduced_attempt_at(i) {
+                            return ExtentHolder::Attempt;
+                        }
                     }
                 }
             } else if self.has_active_deduced_attempt_at(i) {
@@ -5412,6 +5515,7 @@ impl Sema<'_, '_> {
             }
         }
         if active_ext_depth.is_some() {
+            through(&mut on_deduction);
             ExtentHolder::Extent
         } else if cur_ce != 0 {
             ExtentHolder::Blocked
@@ -5460,10 +5564,33 @@ impl Sema<'_, '_> {
     /// §18.14.11, WP-5026). Suppressed for the class extent owning an active
     /// `static_assert`.
     pub(crate) fn note_extent_miss(&mut self, expr: Option<ExprId>, event: ExtentChargeEvent) {
+        self.note_extent_miss_with(expr, event, true, None);
+    }
+
+    /// [`Self::note_extent_miss`]. `tee` false leaves the `Deduction` scopes
+    /// the walk passed (not the holder) uncharged; `skip` is one that the
+    /// charge passes over, holder or not (WP-5102).
+    fn note_extent_miss_with(
+        &mut self,
+        expr: Option<ExprId>,
+        event: ExtentChargeEvent,
+        tee: bool,
+        skip: Option<KeyScopeId>,
+    ) {
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
-        let target = self.charge_target();
+        let (mut holder, mut tees) = self.extent_holder_tees();
+        if let Some(id) = skip {
+            tees.retain(|&t| t != id);
+            if holder == ExtentHolder::Key(id) {
+                holder = ExtentHolder::None;
+            }
+        }
+        if tee {
+            self.tee_deduction_charge(&tees, expr);
+        }
+        let target = self.charge_target_for(holder);
         let counted =
             self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
         self.apply_extent_charge(target, counted, expr, event);
@@ -5472,7 +5599,12 @@ impl Sema<'_, '_> {
     /// The innermost holder [`Self::note_extent_miss`] charges now, with
     /// what its charge depends on (H1, §18.14.11).
     fn charge_target(&self) -> ChargeTarget {
-        let holder = self.extent_holder();
+        self.charge_target_for(self.extent_holder())
+    }
+
+    /// [`Self::charge_target`] for `holder`, the innermost holder or the
+    /// one [`Self::note_extent_miss_with`] chose (WP-5102).
+    fn charge_target_for(&self, holder: ExtentHolder) -> ChargeTarget {
         let ks = &self.key_scopes;
         let (index, serial) = match holder {
             ExtentHolder::Key(id) => {
@@ -5570,6 +5702,26 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Copies a charge to the recording `Deduction` scopes `tees` the holder
+    /// walk passed (WP-5102): the expression, which a tee accounts at its
+    /// close as a key holder does, or else one miss. A root walk charging an
+    /// extent or attempt holder goes on past its first charge while there
+    /// are tees ([`Self::note_key_constexpr_eval`]), so a tee sees every
+    /// expression it would as the holder.
+    fn tee_deduction_charge(&mut self, tees: &[KeyScopeId], expr: Option<ExprId>) {
+        for &id in tees {
+            let s = &mut self.key_scopes.scopes[id.0 as usize];
+            match expr {
+                Some(e) => s.events.push(ScopeEvent::ConstexprLookup(e)),
+                None => {
+                    if !s.has_miss() {
+                        s.misses = 1;
+                    }
+                }
+            }
+        }
+    }
+
     /// Opens the accounting of a memoized result about to be computed
     /// (rule O, spec/ast.md §18.14.11): the memo carries whether computing
     /// it charged, so every later consumer reads the same answer as the
@@ -5616,12 +5768,45 @@ impl Sema<'_, '_> {
             entity: self.ast.first(entity),
             missed: false,
             serial,
+            through: None,
             body: false,
             pending: Vec::new(),
         });
         #[cfg(debug_assertions)]
         self.sync_read_audit();
         true
+    }
+
+    /// [`Self::begin_extent`] for the signature (or explicit-specifier) of
+    /// function template specialization `spec` (WP-5102). When the innermost
+    /// recording `Deduction` scope the holder walk passes deduces `spec`'s
+    /// template, the substitution is that deduction's own: the scope takes
+    /// the extent's charges and delegations as a tee (its `through` scope),
+    /// as it takes those of a default template argument, which no extent
+    /// holds, and the extent's summary at its end passes it over.
+    pub(crate) fn begin_signature_extent(&mut self, spec: DeclId) -> bool {
+        let through = self.ast.spec_info(spec).and_then(|(_, info)| {
+            let template = self.ast.first(info.template);
+            let (holder, tees) = self.extent_holder_tees();
+            let id = match holder {
+                ExtentHolder::Key(id)
+                    if self.key_scopes.scopes[id.0 as usize].kind == SubstKind::Deduction =>
+                {
+                    id
+                }
+                _ => *tees.first()?,
+            };
+            (self.key_scopes.scopes[id.0 as usize].template == template).then_some(id)
+        });
+        let active = self.begin_extent(spec);
+        if active
+            && let Some(id) = through
+            && let Some(ext) = self.key_scopes.extents.last_mut()
+        {
+            ext.through = Some(id);
+            self.key_scopes.scopes[id.0 as usize].sig_seen = true;
+        }
+        active
     }
 
     /// Tells the read-set audit whether an extent opened inside the
@@ -5693,7 +5878,9 @@ impl Sema<'_, '_> {
         {
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
             let _ = self.insert_extent_miss(target);
-            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            // A signature extent's `through` scope already took what the
+            // extent was charged (WP-5102).
+            self.note_extent_miss_with(None, ExtentChargeEvent::ExtentSummary, true, e.through);
         }
         if active {
             self.maybe_clear_trait_holders();
@@ -6468,24 +6655,61 @@ impl Sema<'_, '_> {
                 self.log_head_read(class, false);
             }
         }
-        let target = self.charge_target();
+        let (holder, tees) = self.extent_holder_tees();
+        let target = self.charge_target_for(holder);
         let ks = &self.key_scopes;
-        if !matches!(
+        let held = matches!(
             target.holder,
             ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt
-        ) {
+        );
+        if !held && tees.is_empty() {
             return;
         }
         let counted = ks.shadow_alias_replays == 0 && ks.image_builds == 0;
         let owner = self
             .written_key_scope()
             .and_then(|id| ks.scopes.get(id.0 as usize).map(|s| (id, s.serial)));
+        let tee_targets = self.base_choice_tee_targets(&tees);
         let mut q = ks.base_choice_reads.borrow_mut();
         for &class in through {
             if self.base_choice_candidate(class) {
-                q.push(BaseChoiceRead { class, member: false, target, counted, owner });
+                if held {
+                    q.push(BaseChoiceRead { class, member: false, target, counted, owner });
+                }
+                for &(t, o) in &tee_targets {
+                    q.push(BaseChoiceRead {
+                        class,
+                        member: false,
+                        target: t,
+                        counted: false,
+                        owner: o,
+                    });
+                }
             }
         }
+    }
+
+    /// The charge targets of the recording `Deduction` scopes `tees` the
+    /// holder walk passed, a signature extent's `through` scope included
+    /// ([`Self::extent_holder_tees`]), each with itself as the row owner:
+    /// a queued base-choice or member-bit read reaches them as an immediate
+    /// charge does ([`Self::tee_deduction_charge`], WP-5102), and is
+    /// accounted through a `BaseClause` edge only when the tee records it.
+    /// Like that copy, it is neither suppressed nor counted in the unit's
+    /// statistics.
+    fn base_choice_tee_targets(
+        &self,
+        tees: &[KeyScopeId],
+    ) -> Vec<(ChargeTarget, Option<(KeyScopeId, u32)>)> {
+        tees.iter()
+            .map(|&id| {
+                let t = ChargeTarget {
+                    suppressed: false,
+                    ..self.charge_target_for(ExtentHolder::Key(id))
+                };
+                (t, Some((id, t.serial)))
+            })
+            .collect()
     }
 
     /// Logs a rule L or M read made in a template head
@@ -6542,13 +6766,16 @@ impl Sema<'_, '_> {
             return;
         }
         let mut reads = std::mem::take(self.key_scopes.base_choice_reads.get_mut());
-        let mut last: Option<(DeclId, u32)> = None;
+        let mut last: Option<(DeclId, ExtentHolder, u32)> = None;
         for r in reads.drain(..) {
-            // One class read again under the same holder charges once.
-            if last == Some((r.class, r.target.serial)) {
+            // One class read again under the same holder charges once (a
+            // key scope's serial and an extent's come from different
+            // counters, so the holder is part of the identity).
+            let id = (r.class, r.target.holder, r.target.serial);
+            if last == Some(id) {
                 continue;
             }
-            last = Some((r.class, r.target.serial));
+            last = Some(id);
             if r.member || self.base_choice_missed(r.class) {
                 self.apply_base_choice_read(r);
             }
@@ -6623,21 +6850,27 @@ impl Sema<'_, '_> {
         };
         let hit = self.ast.first(hit);
         self.log_head_read(hit, true);
-        let target = self.charge_target();
-        if !matches!(
+        let (holder, tees) = self.extent_holder_tees();
+        let target = self.charge_target_for(holder);
+        let held = matches!(
             target.holder,
             ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt
-        ) {
-            return;
-        }
+        );
         let counted = ks.shadow_alias_replays == 0 && ks.image_builds == 0;
-        ks.base_choice_reads.borrow_mut().push(BaseChoiceRead {
-            class: hit,
-            member: true,
-            target,
-            counted,
-            owner: None,
-        });
+        let tee_targets = self.base_choice_tee_targets(&tees);
+        let mut q = ks.base_choice_reads.borrow_mut();
+        if held {
+            q.push(BaseChoiceRead { class: hit, member: true, target, counted, owner: None });
+        }
+        for (t, _) in tee_targets {
+            q.push(BaseChoiceRead {
+                class: hit,
+                member: true,
+                target: t,
+                counted: false,
+                owner: None,
+            });
+        }
     }
 
     /// Whether `d` is a member whose own bit a lookup that finds it reads
@@ -7328,7 +7561,8 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        if self.part_proved_for_holder(kind, entity, holder) {
+        let mut teed = false;
+        if self.part_proved_for_holder(kind, entity, holder, &mut teed) {
             return;
         }
         let ev = match kind {
@@ -7342,10 +7576,47 @@ impl Sema<'_, '_> {
             | OnDemandPart::ExceptionSpec => ExtentChargeEvent::MemberPart,
             OnDemandPart::Annotation => ExtentChargeEvent::NodeKind,
         };
-        self.note_extent_miss(None, ev);
+        // The recording `Deduction` scopes the walk passed took the
+        // delegation that accounts the part itself (WP-5102): the holder
+        // (an entity extent, which records none) charges, and they do not,
+        // as they would not with no extent open, where the innermost of
+        // them is the holder.
+        self.note_extent_miss_with(None, ev, !teed, None);
     }
 
     fn record_delegation_on_holder(&mut self, holder: ExtentHolder, d: SubstDelegation) -> bool {
+        let mut teed = false;
+        self.record_read_delegation(holder, d, &mut teed)
+    }
+
+    /// Records delegation `d` on `holder`, and on the recording `Deduction`
+    /// scopes the holder walk passes (WP-5102), whether or not the holder
+    /// can take it: the same read gives a deduction the same delegation
+    /// inside an entity extent as outside one, where the scope is the
+    /// holder, so a repeat agrees with the first run. Sets `teed` when
+    /// those scopes took it. A caller whose `d` accounts the read it is
+    /// charging for passes that on, so the read's charge is not copied to
+    /// them; a delegation raised along the way for another read (a partial
+    /// selection, a nested evaluation) does not.
+    fn record_read_delegation(
+        &mut self,
+        holder: ExtentHolder,
+        d: SubstDelegation,
+        teed: &mut bool,
+    ) -> bool {
+        let (_, scopes) = self.extent_holder_tees();
+        for &id in &scopes {
+            self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
+        }
+        *teed |= !scopes.is_empty();
+        self.record_delegation_on_holder_only(holder, d)
+    }
+
+    fn record_delegation_on_holder_only(
+        &mut self,
+        holder: ExtentHolder,
+        d: SubstDelegation,
+    ) -> bool {
         match holder {
             ExtentHolder::Key(id) => {
                 self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
@@ -7365,11 +7636,29 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The arguments a holder's own-expression proofs read: a key's, or an
+    /// entity extent's. `None` for a `Deduction` scope, whose arguments are
+    /// known only at its close (WP-5102), and for the other holders.
+    fn holder_own_args(&self, holder: ExtentHolder) -> Option<ArgListId> {
+        match holder {
+            ExtentHolder::Key(id) => {
+                let s = &self.key_scopes.scopes[id.0 as usize];
+                (s.kind != SubstKind::Deduction).then_some(s.args)
+            }
+            ExtentHolder::Extent => self.extent_own_canonical_args(),
+            _ => None,
+        }
+    }
+
+    /// Whether `holder` has the part proved or delegated; `teed` is set when
+    /// the delegation that accounts the part reached the walk's tees
+    /// ([`Self::record_read_delegation`]).
     fn part_proved_for_holder(
         &mut self,
         kind: OnDemandPart,
         entity: DeclId,
         holder: ExtentHolder,
+        teed: &mut bool,
     ) -> bool {
         match kind {
             OnDemandPart::Body | OnDemandPart::ReturnTypeDeduction => {
@@ -7377,7 +7666,7 @@ impl Sema<'_, '_> {
                     return true;
                 }
                 if let Some(d) = self.collect_constexpr_body_delegation(entity)
-                    && self.record_delegation_on_holder(holder, d)
+                    && self.record_read_delegation(holder, d, teed)
                 {
                     return true;
                 }
@@ -7397,11 +7686,7 @@ impl Sema<'_, '_> {
                     && info.from_args.is_none()
                     && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
                 {
-                    let key_args = match holder {
-                        ExtentHolder::Key(id) => Some(self.key_scopes.scopes[id.0 as usize].args),
-                        ExtentHolder::Extent => self.extent_own_canonical_args(),
-                        _ => None,
-                    };
+                    let key_args = self.holder_own_args(holder);
                     let pattern = self.var_pattern_def(entity).unwrap_or(info.from);
                     if let Some(key_args) = key_args
                         && let Some((source, concrete)) = self
@@ -7426,12 +7711,12 @@ impl Sema<'_, '_> {
                     }
                 }
                 if let Some(d) = self.collect_var_init_delegation(entity)
-                    && self.record_delegation_on_holder(holder, d)
+                    && self.record_read_delegation(holder, d, teed)
                 {
                     return true;
                 }
                 if let Some(d) = self.var_concept_delegation(entity)
-                    && self.record_delegation_on_holder(holder, d)
+                    && self.record_read_delegation(holder, d, teed)
                 {
                     return true;
                 }
@@ -7839,7 +8124,8 @@ impl Sema<'_, '_> {
                 if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
                     return;
                 }
-                let holder = self.extent_holder();
+                let (holder, tees) = self.extent_holder_tees();
+                self.tee_deduction_charge(&tees, None);
                 if self.is_no_value_suppressed(holder) {
                     return;
                 }
@@ -8381,11 +8667,10 @@ impl Sema<'_, '_> {
             _ => None,
         };
         let owner_kind = owner_scope.map(|id| self.key_scopes.scopes[id.0 as usize].kind);
-        let key_args = match holder {
-            ExtentHolder::Key(id) => Some(self.key_scopes.scopes[id.0 as usize].args),
-            ExtentHolder::Extent => self.extent_own_canonical_args(),
-            _ => None,
-        };
+        let key_args = self.holder_own_args(holder);
+        // Recording `Deduction` scopes the walk passes (WP-5102) take every
+        // charge as an expression: the walk does not stop at the first one.
+        let has_tees = !self.extent_holder_tees().1.is_empty();
         let mut pending = self.take_walk_stack(root);
         // The functions with a definition that is not dependent the root
         // names: their bodies are walked after the root (`body_closure`).
@@ -8397,6 +8682,9 @@ impl Sema<'_, '_> {
         while let Some(e) = pending.pop() {
             let mut descend = true;
             let mut charge: Option<ExtentChargeEvent> = None;
+            // Set by the delegation that accounts `e` itself, when the tees
+            // took it ([`Self::record_read_delegation`]).
+            let mut delegated = false;
             // A charge no committed key of the callee can take (a body
             // extent's miss): counted, never linked at the key's close.
             let mut hard = false;
@@ -8436,7 +8724,7 @@ impl Sema<'_, '_> {
                             hard = true;
                         } else if self.has_dependent_constexpr_definition(decl) {
                             if let Some(d) = self.collect_constexpr_body_delegation(decl)
-                                && self.record_delegation_on_holder(holder, d)
+                                && self.record_read_delegation(holder, d, &mut delegated)
                             {
                                 // Delegated.
                             } else {
@@ -8451,7 +8739,7 @@ impl Sema<'_, '_> {
                         match self.var_template_init_account(e, key_args) {
                             VarInitAccount::Complete => {}
                             VarInitAccount::Delegate(deleg) => {
-                                if !self.record_delegation_on_holder(holder, deleg)
+                                if !self.record_read_delegation(holder, deleg, &mut delegated)
                                     && !self.reevaluate_trait_initializer(decl)
                                 {
                                     charge = Some(ExtentChargeEvent::VarInit);
@@ -8476,7 +8764,7 @@ impl Sema<'_, '_> {
                             hard = true;
                         } else if self.has_dependent_constexpr_definition(f) {
                             if let Some(d) = self.collect_constexpr_body_delegation(f)
-                                && self.record_delegation_on_holder(holder, d)
+                                && self.record_read_delegation(holder, d, &mut delegated)
                             {
                                 // Delegated.
                             } else {
@@ -8511,7 +8799,7 @@ impl Sema<'_, '_> {
                     {
                         if !self.is_polymorphic_template_spec_type(ty)
                             && let Some(d) = self.collect_constexpr_body_delegation(dtor)
-                            && self.record_delegation_on_holder(holder, d)
+                            && self.record_read_delegation(holder, d, &mut delegated)
                         {
                             // Delegated.
                         } else {
@@ -8546,9 +8834,10 @@ impl Sema<'_, '_> {
                     charge = Some(ExtentChargeEvent::NodeKind);
                 }
             }
+            // The delegation the tees took for `e` accounts it for them.
             if let Some(ev) = charge {
-                self.note_extent_miss((!hard).then_some(e), ev);
-                if matches!(holder, ExtentHolder::Extent | ExtentHolder::Attempt) {
+                self.note_extent_miss_with((!hard).then_some(e), ev, !delegated, None);
+                if !has_tees && matches!(holder, ExtentHolder::Extent | ExtentHolder::Attempt) {
                     broke = true;
                     break;
                 }

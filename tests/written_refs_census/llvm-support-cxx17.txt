@@ -7,7 +7,7 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 30480  unswept:spec-replay 1011
 written-rows-under-declared-performer=1544
-extent-charges: a=1010 b=9018 c=11767 d=1343 e=29 f=0 g=62927 h=2619 i=3920 j=1230
+extent-charges: a=1010 b=14351 c=15336 d=1351 e=29 f=0 g=64605 h=2617 i=4725 j=1230
 nested-place: construct=22082 reason=48573 cycle=0 dead=0
 operand-rows: made=56693 unkeyed=1674 unattributed=0
 kind=alias keys=75722 complete=66677 certified=66674 no-account=0 rows=48060 unkeyed=914 failed=9837 rejected=0 diverged=0
@@ -25,9 +25,9 @@ kind=constexpr-body keys=586 complete=586 certified=586 no-account=0 rows=387 un
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=41497 complete=41496 certified=35827 no-account=0 rows=43754 unkeyed=0 failed=33427 rejected=8070 diverged=1
+kind=deduce keys=41497 complete=36844 certified=31740 no-account=0 rows=43754 unkeyed=0 failed=33427 rejected=8070 diverged=1
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 4652  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=34666 complete=33310 certified=33148 no-account=0 rows=18750 unkeyed=914 failed=188 rejected=0 diverged=0
@@ -58,14 +58,20 @@ kind=var-init keys=6092 complete=6092 certified=6092 no-account=0 rows=168 unkey
 unaccounted leaves by template family:
   kind=alias unaccounted=2612 no-account=0 tus=96 template=std::optional::_Requires
   kind=base-clause unaccounted=1619 no-account=0 tus=80 template=std::__and_
+  kind=deduce unaccounted=1304 no-account=0 tus=126 template=std::pair::pair<_T1, _T2>
   kind=alias unaccounted=1137 no-account=0 tus=96 template=std::tuple::_ImplicitCtor
   kind=alias unaccounted=1009 no-account=0 tus=96 template=std::tuple::_ExplicitCtor
+  kind=deduce unaccounted=778 no-account=0 tus=80 template=std::optional::operator=
   kind=default unaccounted=492 no-account=0 tus=108 template=std::_Optional_payload
   kind=base-clause unaccounted=468 no-account=0 tus=108 template=std::optional
   kind=default unaccounted=468 no-account=0 tus=108 template=std::_Optional_payload_base::_Storage
   kind=alias unaccounted=447 no-account=0 tus=61 template=std::__is_constructible_impl
+  kind=deduce unaccounted=445 no-account=0 tus=6 template=llvm::json::Value::Value
+  kind=deduce unaccounted=433 no-account=0 tus=70 template=std::__detail::__and_fn
+  kind=deduce unaccounted=429 no-account=0 tus=91 template=std::tuple::operator=
   kind=alias unaccounted=422 no-account=0 tus=96 template=std::tuple::_ExplicitDefaultCtor
   kind=alias unaccounted=422 no-account=0 tus=96 template=std::tuple::_ImplicitDefaultCtor
+  kind=deduce unaccounted=405 no-account=0 tus=25 template=std::tuple::tuple<type-parameter-0-0...>
   kind=alias unaccounted=347 no-account=0 tus=91 template=std::unique_ptr::_DeleterConstraint
   kind=base-clause unaccounted=341 no-account=0 tus=65 template=std::is_convertible
   kind=alias unaccounted=340 no-account=0 tus=61 template=std::__is_nothrow_constructible_impl
@@ -75,6 +81,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=275 no-account=0 tus=70 template=std::__is_nothrow_new_constructible_impl
   kind=alias unaccounted=253 no-account=0 tus=57 template=std::aligned_union_t
   kind=base-clause unaccounted=239 no-account=0 tus=68 template=std::__is_nt_destructible_safe
+  kind=deduce unaccounted=186 no-account=0 tus=68 template=std::tuple::tuple
   kind=alias unaccounted=173 no-account=0 tus=42 template=std::__is_assignable_impl
   kind=partial unaccounted=157 no-account=0 tus=36 template=llvm::format_provider
   kind=alias unaccounted=156 no-account=0 tus=86 template=llvm::enableif_int
@@ -86,18 +93,28 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=105 no-account=0 tus=57 template=std::__call_is_nothrow
   kind=alias unaccounted=101 no-account=0 tus=38 template=std::ratio_divide
   kind=base-clause unaccounted=101 no-account=0 tus=54 template=std::is_trivial
+  kind=deduce unaccounted=101 no-account=0 tus=54 template=std::__relocate_a_1
+  kind=deduce unaccounted=91 no-account=0 tus=55 template=std::unique_ptr::unique_ptr<_Tp, _Dp>
   kind=base-clause unaccounted=88 no-account=0 tus=36 template=llvm::support::detail::use_pointer_formatter
   kind=alias unaccounted=76 no-account=0 tus=31 template=std::shared_ptr::_Assignable
   kind=alias unaccounted=75 no-account=0 tus=42 template=llvm::SmallVectorSizeType
   kind=base-clause unaccounted=75 no-account=0 tus=35 template=__gnu_cxx::__aligned_buffer
+  kind=deduce unaccounted=75 no-account=0 tus=55 template=std::unique_ptr::operator=
   kind=base-clause unaccounted=64 no-account=0 tus=45 template=llvm::hashing::detail::is_hashable_data
+  kind=deduce unaccounted=64 no-account=0 tus=18 template=llvm::operator<<
   kind=alias unaccounted=63 no-account=0 tus=52 template=std::__is_nt_invocable_impl
   kind=partial unaccounted=62 no-account=0 tus=11 template=llvm::CastInfo
+  kind=deduce unaccounted=56 no-account=0 tus=42 template=llvm::hash_value
   kind=base-clause unaccounted=54 no-account=0 tus=38 template=std::common_type
   kind=base-clause unaccounted=52 no-account=0 tus=36 template=llvm::support::detail::use_char_formatter
+  kind=deduce unaccounted=52 no-account=0 tus=28 template=std::__fill_a1
+  kind=deduce unaccounted=51 no-account=0 tus=1 template=llvm::yaml::yamlize
   kind=default unaccounted=44 no-account=0 tus=31 template=llvm::SmallVector
   kind=alias unaccounted=38 no-account=0 tus=38 template=std::common_type_t
+  kind=deduce unaccounted=38 no-account=0 tus=30 template=llvm::hashing::detail::get_hashable_data
   kind=partial unaccounted=38 no-account=0 tus=19 template=llvm::add_const_past_pointer
+  kind=deduce unaccounted=37 no-account=0 tus=10 template=llvm::ErrorOr::ErrorOr<T>
+  kind=deduce unaccounted=37 no-account=0 tus=9 template=llvm::support::detail::build_format_adapter
   kind=base-clause unaccounted=31 no-account=0 tus=25 template=std::is_base_of
   kind=alias unaccounted=26 no-account=0 tus=22 template=llvm::DenseMapBase::const_arg_type_t
   kind=partial unaccounted=26 no-account=0 tus=22 template=llvm::const_pointer_or_const_ref
@@ -112,9 +129,11 @@ unaccounted leaves by template family:
   kind=alias unaccounted=17 no-account=0 tus=9 template=llvm::is_detected
   kind=alias unaccounted=16 no-account=0 tus=5 template=std::__is_trivially_constructible_impl
   kind=base-clause unaccounted=16 no-account=0 tus=7 template=llvm::support::detail::use_double_formatter
+  kind=deduce unaccounted=16 no-account=0 tus=9 template=llvm::Expected::Expected<T>
   kind=alias unaccounted=14 no-account=0 tus=2 template=std::shared_ptr::_Constructible
   kind=partial unaccounted=14 no-account=0 tus=11 template=llvm::add_lvalue_reference_if_not_pointer
   kind=alias unaccounted=13 no-account=0 tus=7 template=llvm::detail::check_has_free_function_rbegin
+  kind=deduce unaccounted=13 no-account=0 tus=12 template=std::pair::operator=
   kind=alias unaccounted=12 no-account=0 tus=7 template=std::__is_nothrow_assignable_impl
   kind=default unaccounted=12 no-account=0 tus=6 template=std::unique_ptr::__safe_conversion_up
   kind=alias unaccounted=11 no-account=0 tus=11 template=llvm::detail::DenseSetImpl::const_arg_type_t
@@ -122,28 +141,36 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=11 no-account=0 tus=4 template=std::function::_Callable
   kind=base-clause unaccounted=10 no-account=0 tus=4 template=std::__is_invocable
   kind=base-clause unaccounted=10 no-account=0 tus=4 template=std::is_invocable_r
+  kind=deduce unaccounted=10 no-account=0 tus=9 template=std::_Optional_base::_Optional_base<_Tp, type-parameter-0-1, type-parameter-0-2>
   kind=partial unaccounted=10 no-account=0 tus=3 template=llvm::CastIsPossible
   kind=alias unaccounted=9 no-account=0 tus=2 template=std::__shared_ptr::_Compatible
   kind=base-clause unaccounted=9 no-account=0 tus=4 template=std::__is_swappable
   kind=default unaccounted=8 no-account=0 tus=5 template=llvm::SmallVectorTemplateBase
   kind=alias unaccounted=7 no-account=0 tus=2 template=std::__shared_ptr::__esft_base_t
+  kind=deduce unaccounted=7 no-account=0 tus=2 template=std::__shared_ptr::_M_enable_shared_from_this_with
   kind=base-clause unaccounted=6 no-account=0 tus=6 template=std::__is_implicitly_default_constructible_safe
   kind=base-clause unaccounted=6 no-account=0 tus=2 template=std::__is_nothrow_swappable
+  kind=deduce unaccounted=6 no-account=0 tus=1 template=llvm::yaml::yamlizeMappingEnumInput
   kind=partial unaccounted=6 no-account=0 tus=3 template=llvm::isa_impl
   kind=alias unaccounted=4 no-account=0 tus=4 template=std::__empty_not_final
   kind=base-clause unaccounted=4 no-account=0 tus=2 template=llvm::ErrorHandlerTraits
   kind=base-clause unaccounted=4 no-account=0 tus=1 template=llvm::yaml::has_SequenceTraits
   kind=base-clause unaccounted=4 no-account=0 tus=4 template=std::is_empty
   kind=base-clause unaccounted=4 no-account=0 tus=3 template=std::is_trivially_copyable
+  kind=deduce unaccounted=4 no-account=0 tus=3 template=llvm::cl::opt::setDefaultImpl
   kind=alias unaccounted=3 no-account=0 tus=3 template=std::__future_base::_Ptr
   kind=alias unaccounted=3 no-account=0 tus=2 template=std::unique_ptr::__safe_conversion_raw
   kind=alias unaccounted=3 no-account=0 tus=3 template=std::weak_ptr::_Assignable
   kind=base-clause unaccounted=3 no-account=0 tus=2 template=std::alignment_of
+  kind=deduce unaccounted=3 no-account=0 tus=2 template=std::swap
   kind=alias unaccounted=2 no-account=0 tus=2 template=llvm::detail::check_has_member_contains_t
   kind=alias unaccounted=2 no-account=0 tus=2 template=llvm::detail::check_has_member_find_t
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::__optional_lt_t
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__parse_int::_Number
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__parse_int::_Power
+  kind=deduce unaccounted=2 no-account=0 tus=1 template=llvm::callable_detail::Callable::Callable
+  kind=deduce unaccounted=2 no-account=0 tus=1 template=llvm::yaml::IO::mapOptionalWithContext
+  kind=deduce unaccounted=2 no-account=0 tus=2 template=std::_Optional_base::_Optional_base
   kind=default unaccounted=2 no-account=0 tus=1 template=std::chrono::time_point
   kind=partial unaccounted=2 no-account=0 tus=1 template=llvm::ValueIsPresent
   kind=alias unaccounted=1 no-account=0 tus=1 template=std::__iter_category_t
@@ -154,7 +181,12 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=llvm::support::detail::uses_missing_provider
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=llvm::yaml::SequenceTraits
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::_Select1st
-  kind=deduce unaccounted=1 no-account=0 tus=1 template=llvm::json::Value::Value
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=llvm::support::detail::has_FormatProvider::test
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=llvm::support::detail::has_StreamOperator::test
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=llvm::yaml::has_FlowTraits::f
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=llvm::yaml::operator<<
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=llvm::yaml::operator>>
+  kind=deduce unaccounted=1 no-account=0 tus=1 template=std::unique_ptr::unique_ptr
   kind=default unaccounted=1 no-account=0 tus=1 template=llvm::callable_detail::Callable
   kind=default unaccounted=1 no-account=0 tus=1 template=std::__future_base::_Async_state_impl
   kind=default unaccounted=1 no-account=0 tus=1 template=std::__future_base::_Deferred_state
