@@ -41054,3 +41054,87 @@ static_assert(AL2<int>::value == {a} && AM<int>::value == {a} && AM2<int>::value
         }
     }
 }
+
+/// The keys of `extent-constexpr-bodies.cpp` whose evaluation calls a
+/// `constexpr` function whose body reads a missed specialization.
+const CONSTEXPR_BODIES_CHARGED: [&str; 13] = [
+    "alias:FX<N2>",
+    "alias:FX<D2<int>>",
+    "alias:FY<N4>",
+    "alias:FF<int>",
+    "alias:FX<N6>",
+    "alias:FX<N7>",
+    "alias:FX<N8>",
+    "alias:FX<NV>",
+    "alias:FT<int>",
+    "alias:FW<SI>",
+    "alias:FX<SA>",
+    "alias:FX<D4<int>>",
+    "alias:FX<Kd>",
+];
+
+/// The keys of `extent-constexpr-bodies.cpp` that stay complete: the clean
+/// twins, a sibling whose body missed, readers of the class's declarations,
+/// a body that is not `constexpr`, and bodies whose lambda, `new`,
+/// `__func__` or function template call only the key's own walk proves
+/// (header-free forms of `std::max`, `std::move`, `std::array`,
+/// `std::bit_cast` and `std::char_traits<char>::length`).
+const CONSTEXPR_BODIES_COMPLETE: [&str; 21] = [
+    "alias:FX<NC>",
+    "alias:FX<DC<int>>",
+    "alias:FY<NC4>",
+    "alias:FCF<int>",
+    "alias:FX<NC7>",
+    "alias:FX<NCV>",
+    "alias:FW<SIC>",
+    "alias:FX<N9>",
+    "alias:Tag<N9>",
+    "alias:FX<LB>",
+    "alias:Tag<LB>",
+    "alias:FZ<N2>",
+    "alias:FX<Kmy>",
+    "alias:FX<Lb>",
+    "alias:FX<Lc>",
+    "alias:FX<Knew>",
+    "alias:FX<Kfunc>",
+    "alias:FX<Kmove>",
+    "alias:FX<Karr>",
+    "alias:FX<Kbc>",
+    "alias:Len<char>",
+];
+
+/// A constant evaluation reads the bodies of the `constexpr` functions it
+/// calls (spec/ast.md §18.14.11): with `W`'s `noexcept` over `sizeof(int)`
+/// and over `sizeof(long)`, every charged shape flips its value (clang 19's
+/// and 22's, checked by the file's static assertions) and charges both
+/// ways; the clean twins, a sibling whose body missed, the readers of a
+/// class's declarations and the bodies with forms only the key's own walk
+/// proves (a lambda, `new`, `__func__`, a function template call) keep
+/// their values and stay complete. At both
+/// compat levels, under the verifier.
+#[test]
+fn constexpr_bodies_value_flip_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-constexpr-bodies.cpp");
+    for compat in [19, 22] {
+        for (size, exp) in [("int", 2), ("long", 1)] {
+            let twin = src
+                .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"))
+                .replace("constexpr int EXP = 2;", &format!("constexpr int EXP = {exp};"));
+            let (accounts, dump) = key_accounts("constexpr_bodies_flip.cpp", &twin, compat);
+            for label in CONSTEXPR_BODIES_CHARGED {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in CONSTEXPR_BODIES_COMPLETE {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}

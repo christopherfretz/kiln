@@ -14911,6 +14911,104 @@ fn wp5068_head_reads_carry_through_pch_and_bmi() {
     }
 }
 
+/// spec/ast.md §18.14.11: the parsed body of a `constexpr` function has a
+/// body extent, and the functions whose body read a missed part live in
+/// `body_miss`, which a PCH and a module interface carry. A consumer whose
+/// key evaluates a call of such a function (directly, through a chain, a
+/// class template's member, a function template and a virtual call) gives
+/// the accounts of one file and of `-include`: charged; the clean twins
+/// stay complete. The header evaluates `N2::f()` before the consumer.
+#[test]
+fn constexpr_body_misses_carry_through_pch_and_bmi() {
+    let dir = scratch("constexpr-body-carry");
+    let shared = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct N2 { static constexpr int f() { return __is_same(TrB<long>::type, Meta) ? 1 : 2; } };
+template <class U> struct D2 { static constexpr int f() { return __is_same(TrB<long>::type, Meta) ? 1 : 2; } };
+constexpr int ff() { return __is_same(TrB<long>::type, Meta) ? 1 : 2; }
+struct N7 { static constexpr int f() { return a(); } static constexpr int a() { return ff(); } };
+template <class T> constexpr int tg() { return sizeof(T) * 0 + ff(); }
+struct VB { constexpr virtual int g() const { return 0; } };
+struct VD : VB { constexpr int g() const override { return ff(); } };
+constexpr int vcall(const VB &b) { return b.g(); }
+struct NV { static constexpr int f() { VD d; return vcall(d); } };
+constexpr int cf() { return __is_same(Pick<true, Meta, Other>::type, Meta) ? 1 : 2; }
+struct NC { static constexpr int f() { return cf(); } };
+template <class U> struct DC { static constexpr int f() { return cf(); } };
+constexpr int pre = N2::f();
+";
+    let consumer = "\
+template <class T> using FX = IC<int, T::f()>;
+template <class T> using FT = IC<int, tg<T>()>;
+using n2 = FX<N2>;
+using d2 = FX<D2<int>>;
+using n7 = FX<N7>;
+using nt = FT<int>;
+using nv = FX<NV>;
+using nc = FX<NC>;
+using dc = FX<DC<int>>;
+static_assert(n2::value == 2 && d2::value == 2 && n7::value == 2 && nt::value == 2);
+static_assert(nv::value == 2 && nc::value == 1 && dc::value == 1);
+";
+    std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+    std::fs::write(dir.join("h.h"), shared).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{shared}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let run = |args: &[&str]| {
+        let o = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let (code, stderr) = (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+        assert_eq!(code, 0, "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let one = trait_key_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+    let want = [
+        ("FX<N2>", "1 unaccounted=1"),
+        ("FX<D2<int>>", "1 unaccounted=1"),
+        ("FX<N7>", "1 unaccounted=1"),
+        ("FT<int>", "1 unaccounted=1"),
+        ("FX<NV>", "1 unaccounted=1"),
+        ("FX<NC>", "1 unaccounted=0"),
+        ("FX<DC<int>>", "1 unaccounted=0"),
+    ];
+    for (k, a) in want {
+        assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
+    }
+    let include = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+    assert_eq!(include, one, "-include");
+    let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    let pch =
+        trait_key_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+    assert_eq!(pch, one, "PCH consumer");
+    let image = "-fkiln-bmi-image";
+    let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let via_image =
+        trait_key_accounts(&run(
+            &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+        ));
+    assert_eq!(via_image, one, "module consumer (image)");
+    let via_replay =
+        trait_key_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+    assert_eq!(via_replay, one, "module consumer (replay)");
+}
+
 /// WP-4999 (`spec/ast.md` §18.9.3, §18.10.1, §18.10.2): a keyless first
 /// instantiation (`static_assert`) in a PCH header or module interface
 /// captures and carries its caller events, so deductions in the main TU

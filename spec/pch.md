@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 312)
+u32 FORMAT_VERSION                      little-endian (now 313)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -475,6 +475,11 @@ Version 312 (WP-5068) carries `sat_memo_miss` in the template state: the
 cached satisfaction checks whose computation charged a holder, so a cache
 hit after the prefix charges as the first check did (spec/ast.md §18.14.11,
 rule O).
+
+Version 313 (WP-5075) adds `TemplState::body_miss`, the `constexpr` and `consteval`
+functions whose parsed or instantiated body read a part no written proof or
+key covers (a body extent, spec/ast.md §18.14.11): a key whose evaluation
+calls one after the prefix charges as one in the prefix's own evaluation did.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
