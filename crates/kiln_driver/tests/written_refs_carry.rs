@@ -1926,6 +1926,89 @@ fn nested_attempt_links_survive_rename_and_relocate() {
     assert_eq!(relocate, pre, "relocate");
 }
 
+/// The uses of each [`made_by_sets_do_not_depend_on_use_order`] case: a
+/// shared head, then two uses compiled in both orders.
+const USE_ORDER_CASES: [(&str, &str, [&str; 2]); 3] = [
+    (
+        "constrained alias through deduction and by name",
+        "namespace n { struct Other { struct X { char m; }; }; }
+template <class T> struct G3 { G3(T) {} };
+template <class T> requires requires { typename T::X; }
+using GA3 = G3<T>;
+",
+        ["GA3 deduced{n::Other{}};", "GA3<n::Other> named{n::Other{}};"],
+    ),
+    (
+        "alias type-id through deduction and by name",
+        "namespace n { struct Other { struct X { char m; }; }; }
+template <class...> using void_t = void;
+template <class U, class T> struct G4 { G4(T) {} };
+template <class T> using GA4 = G4<void_t<typename T::X>, T>;
+",
+        ["GA4 deduced{n::Other{}};", "GA4<n::Other> named{n::Other{}};"],
+    ),
+    (
+        "constraint reached directly and through another alias",
+        "struct HasTag { using tag = int; };
+template <class T> requires requires { typename T::tag; } using Tagged = typename T::tag;
+template <class T> using WrapTagged = Tagged<T>;
+template <class T> concept HasTagged = requires { typename Tagged<T>; };
+template <class T> concept HasWrapTagged = requires { typename WrapTagged<T>; };
+",
+        ["static_assert(HasTagged<HasTag>);", "static_assert(HasWrapTagged<HasTag>);"],
+    ),
+];
+
+/// spec/ast.md §18.14.12 (WP-5087): a made-by set does not depend on which
+/// use substitutes first. A later use is served from a cache (an alias
+/// type-id, a satisfaction or an atom memo); the rows it replays are
+/// template-keyed and made by the hit's key, as a recording run would make
+/// them. In both orders the `made=` lines and the operand-row census are the
+/// same, with at least one made row and none unattributed, and the verifier
+/// finds nothing.
+#[test]
+fn made_by_sets_do_not_depend_on_use_order() {
+    let dir = scratch("made-by-use-order");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (name, head, uses) in USE_ORDER_CASES {
+            let mut got = Vec::new();
+            for (a, b) in [(0, 1), (1, 0)] {
+                std::fs::write(dir.join("t.cpp"), format!("{head}{}\n{}\n", uses[a], uses[b]))
+                    .unwrap();
+                let o = Command::new(kilnpp())
+                    .args(["-std=c++20", compat, "-fkiln-written-ref-keys", "-fsyntax-only"])
+                    .args(["-fkiln-dump-written-refs", "-fkiln-dump-written-ref-census", "t.cpp"])
+                    .current_dir(&dir)
+                    .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&o.stderr);
+                assert!(o.status.success(), "{name} {compat} order {a}{b}:\n{stderr}");
+                let stdout = String::from_utf8_lossy(&o.stdout);
+                let mut lines: Vec<String> = stdout
+                    .lines()
+                    .filter(|l| {
+                        (l.starts_with("keys  ") && l.contains(" made="))
+                            || l.starts_with("census-operand-rows ")
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                lines.sort();
+                got.push(lines);
+            }
+            assert_eq!(got[0], got[1], "{name} {compat}");
+            assert!(got[0].iter().any(|l| l.contains(" made=spec:")), "{name} {compat}: {got:#?}");
+            assert!(
+                got[0].iter().any(|l| l.starts_with("census-operand-rows ")
+                    && l.ends_with(" unattributed=0")
+                    && !l.contains(" made=0 ")),
+                "{name} {compat}: {got:#?}"
+            );
+        }
+    }
+}
+
 /// WP-4670 PR4: `Failed` and `Rejected` `Deduction` attempt keys, their
 /// failure points, and caller delegations round-trip through both PCH
 /// snapshots and BMI declaration images.

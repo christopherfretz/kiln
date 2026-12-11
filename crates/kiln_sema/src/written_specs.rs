@@ -118,6 +118,13 @@ enum MissingSpecRow {
     Exempt(SpecExemption),
 }
 
+/// The specialization key override and its made-by kind, as
+/// [`Sema::set_prior_arg_spec_key`] found them.
+pub(crate) struct SpecKeySave {
+    key: Option<(u32, DeclId)>,
+    kind: Option<((u32, DeclId), SpecUnkeyedKind)>,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AliasGuideScope {
     depth: usize,
@@ -335,7 +342,7 @@ impl Sema<'_, '_> {
             if let Some((depth, s)) = over
                 && i < depth as usize
             {
-                return Some(Rows(s, None));
+                return Some(Rows(s, self.spec_key_row_kind(depth, s)));
             }
             match f.kind {
                 // Parts of the instantiation around them; a
@@ -386,14 +393,14 @@ impl Sema<'_, '_> {
         }
         guide
             .map(|scope| Rows(scope.owner, self.alias_guide_row_kind(scope.owner)))
-            .or_else(|| over.map(|(_, s)| Rows(s, None)))
+            .or_else(|| over.map(|(depth, s)| Rows(s, self.spec_key_row_kind(depth, s))))
     }
 
     /// The made-by kind of a row an alias template's deduction guides
     /// record under `owner`: `Alias` when `owner` is the alias template
     /// itself (a template-keyed row no key scope makes, §18.14.12), none
     /// for a specialization.
-    fn alias_guide_row_kind(&self, owner: DeclId) -> Option<SpecUnkeyedKind> {
+    pub(crate) fn alias_guide_row_kind(&self, owner: DeclId) -> Option<SpecUnkeyedKind> {
         kiln_ast::templates::is_template_kind(self.kind_of(owner)).then_some(SpecUnkeyedKind::Alias)
     }
 
@@ -402,6 +409,15 @@ impl Sema<'_, '_> {
     pub(crate) fn natural_written_spec_owner(&self) -> Option<DeclId> {
         match self.written_spec_context_with(None)? {
             WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec) => Some(spec),
+        }
+    }
+
+    /// [`Self::natural_written_spec_owner`] with the made-by kind a row has
+    /// under that owner (§18.14.12); none for a guide miss.
+    pub(crate) fn natural_written_spec_row(&self) -> Option<(DeclId, Option<SpecUnkeyedKind>)> {
+        match self.written_spec_context_with(None)? {
+            WrittenSpecContext::Rows(spec, kind) => Some((spec, kind)),
+            WrittenSpecContext::GuideMiss(spec) => Some((spec, None)),
         }
     }
 
@@ -486,16 +502,40 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The key of a name resolved while substituting prior template
-    /// arguments into non-type parameter `parm`'s type for `template`
+    /// Keys the names resolved while substituting prior template
+    /// arguments into non-type parameter `parm`'s type for `template` (no
+    /// template: no key) as a `PriorArgSubstitution` frame would
     /// (§18.9.2): a constrained placeholder parameter's type-constraint is
-    /// an associated constraint of `template`, so it uses the constraint
-    /// key (matching `ConstraintsCheck`); any other non-type parameter's
-    /// type uses `template` (re-keyed to the formed specialization by
+    /// an associated constraint of `template`, so it uses the constraint key
+    /// (matching `ConstraintsCheck`); any other non-type parameter's type
+    /// uses `template` (re-keyed to the formed specialization by
     /// `deduce_spec` for a function template, as for a default template
-    /// argument).
-    pub(crate) fn prior_arg_spec_key(&self, parm: DeclId, template: DeclId) -> DeclId {
-        self.prior_arg_spec_row(parm, template).0
+    /// argument). The rows are made-by rows of that kind (§18.14.12).
+    /// Returns what
+    /// [`Self::restore_spec_key`] puts back.
+    pub(crate) fn set_prior_arg_spec_key(
+        &mut self,
+        parm: DeclId,
+        template: Option<DeclId>,
+    ) -> SpecKeySave {
+        let depth = self.inst.stack.len() as u32;
+        let row = template.map(|t| self.prior_arg_spec_row(parm, t));
+        let kind =
+            std::mem::replace(&mut self.spec_key_kind, row.map(|(k, kind)| ((depth, k), kind)));
+        SpecKeySave { key: self.ast.written_refs.set_spec_key(row.map(|(k, _)| (depth, k))), kind }
+    }
+
+    /// Undoes [`Self::set_prior_arg_spec_key`].
+    pub(crate) fn restore_spec_key(&mut self, save: SpecKeySave) {
+        self.ast.written_refs.set_spec_key(save.key);
+        self.spec_key_kind = save.kind;
+    }
+
+    /// The made-by kind of a row under the specialization key override
+    /// `(depth, s)`: the kind it was set with, none for an override set
+    /// without one (§18.14.12).
+    fn spec_key_row_kind(&self, depth: u32, s: DeclId) -> Option<SpecUnkeyedKind> {
+        self.spec_key_kind.and_then(|(key, kind)| (key == (depth, s)).then_some(kind))
     }
 
     fn prior_arg_spec_row(&self, parm: DeclId, template: DeclId) -> (DeclId, SpecUnkeyedKind) {

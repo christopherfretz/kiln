@@ -47,7 +47,6 @@ keys  key=alias:WrapTagged@16:25<Empty> place=subst:partial:WrapBox@28:26<Empty,
 keys  key=alias:WrapTagged@16:25<Empty> place=subst:sat:HasWrapTagged@33:27<Empty>
 keys  key=alias:WrapTagged@16:25<HasTag> rows=0 unaccounted=0
 keys  key=alias:WrapTagged@16:25<HasTag> place=subst:sat:HasWrapTagged@33:27<HasTag>
-keys  key=alias:WrapTagged@16:25<HasTag> made=spec:14:51-14:54 type 'tag' -> HasTag::tag@11:9 spec=Tagged@14:64
 keys  key=alias:WrapTagged@16:25<HasTag> root[0]=Tagged<HasTag>
 keys  key=partial:Box@21:26<Empty, void> rows=0 unaccounted=0 failed
 keys  key=partial:Box@21:26<Empty, void> fail=sema_template_constraints_not_satisfied

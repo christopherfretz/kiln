@@ -2165,6 +2165,16 @@ impl Sema<'_, '_> {
                 );
             }
         }
+        // A row a template owns that no path noted as template-keyed is
+        // none of made, unkeyed or unattributed (§18.14.12).
+        let template_owner = |d: DeclId| kiln_ast::templates::is_template_kind(self.kind_of(d));
+        for row in wr.unnoted_template_rows(&template_owner) {
+            let r = wr.spec(row);
+            emit_err(
+                sm.spelling_loc(wr.get(r.entry).range.lo),
+                format!("row {} of a template was never noted as template-keyed", row.index()),
+            );
+        }
         for (id, _, unkeyed, keys) in wr.token_less_made_by_rows() {
             let r = wr.token_less(id);
             if keys.is_empty()

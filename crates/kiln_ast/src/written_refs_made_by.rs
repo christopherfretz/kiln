@@ -12,6 +12,8 @@
 
 use kiln_source::fx::FxHashMap;
 
+use crate::ids::DeclId;
+
 use super::{
     RefLookup, SPEC_BUILTIN, SPEC_DEAD, SelectionPlace, SpecRefId, SpecUnkeyedKind, SubstKeyId,
     TOKEN_LESS_DEAD, TokenLessId, WrittenRefs,
@@ -356,7 +358,19 @@ impl WrittenRefs {
     /// The `census-operand-rows` counts over the live template-keyed rows
     /// that bind a declaration or a builtin (§18.14.12).
     pub fn operand_row_census(&self) -> OperandRowCensus {
+        self.operand_row_census_with(&|_| false)
+    }
+
+    /// [`Self::operand_row_census`], where a live row that binds and whose
+    /// owner satisfies `template_owner` (a template declaration) but was
+    /// never noted as template-keyed also counts as unattributed: a path
+    /// that recorded it skipped the note (§18.14.12).
+    pub fn operand_row_census_with(
+        &self,
+        template_owner: &dyn Fn(DeclId) -> bool,
+    ) -> OperandRowCensus {
         let mut c = OperandRowCensus::default();
+        c.unattributed += self.unnoted_template_rows(template_owner).count() as u64;
         let mut count = |made: bool, unkeyed: bool| {
             if made {
                 c.made += 1;
@@ -379,6 +393,21 @@ impl WrittenRefs {
             }
         }
         c
+    }
+
+    /// The live rows that bind, whose owner satisfies `template_owner`,
+    /// and that were never noted as template-keyed: each is a recording
+    /// path that skipped the note (a defect, §18.14.12).
+    pub fn unnoted_template_rows<'a>(
+        &'a self,
+        template_owner: &'a dyn Fn(DeclId) -> bool,
+    ) -> impl Iterator<Item = SpecRefId> + 'a {
+        self.specs().filter_map(move |(id, r)| {
+            ((r.entity.is_some() || r.flags & SPEC_BUILTIN != 0)
+                && !self.subst.spec_made_by.contains_key(&id)
+                && template_owner(r.spec))
+            .then_some(id)
+        })
     }
 
     /// The made-by section of a snapshot: the live template-keyed rows,
@@ -530,7 +559,7 @@ mod tests {
         SubstRef, WrittenRef, WrittenRefId,
     };
     use super::*;
-    use crate::ids::{ArgListId, DeclId};
+    use crate::ids::ArgListId;
     use kiln_source::{Loc, Span};
 
     fn table() -> WrittenRefs {
@@ -635,6 +664,31 @@ mod tests {
             OperandRowCensus { made: 0, unkeyed: 1, unattributed: 0 }
         );
         assert_eq!(t.spec_template_keyed(row), Some(SpecUnkeyedKind::DefaultArg.bit()));
+    }
+
+    /// A row a template owns that no path noted as template-keyed counts as
+    /// unattributed once the census knows the template owners; a noted
+    /// row, a row of another owner and a row that binds nothing do not.
+    #[test]
+    fn census_counts_an_unnoted_template_row_as_unattributed() {
+        let mut t = table();
+        let e = dep_entry(&mut t);
+        let noted = t.push_spec(spec_row(e, 7));
+        t.note_template_keyed_spec(noted, SpecUnkeyedKind::Alias);
+        t.link_spec_made_by(noted, key(&mut t, 1));
+        let unnoted = t.push_spec(spec_row(e, 8));
+        let _ = t.push_spec(SpecRef { spec: DeclId::new(4), ..spec_row(e, 9) });
+        let _ = t.push_spec(SpecRef { entity: None, ..spec_row(e, 10) });
+        let template = |d: DeclId| d == DeclId::new(3);
+        assert_eq!(t.unnoted_template_rows(&template).collect::<Vec<_>>(), [unnoted]);
+        assert_eq!(
+            t.operand_row_census_with(&template),
+            OperandRowCensus { made: 1, unkeyed: 0, unattributed: 1 }
+        );
+        assert_eq!(
+            t.operand_row_census(),
+            OperandRowCensus { made: 1, unkeyed: 0, unattributed: 0 }
+        );
     }
 
     /// A row merged into an equal one (`update_spec`) gives it its makers.

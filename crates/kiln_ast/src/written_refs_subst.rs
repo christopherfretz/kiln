@@ -2894,7 +2894,7 @@ impl WrittenRefs {
         );
         let _ = writeln!(out, "census-failed-run-no-remark {}", self.subst_failed_run_no_remark());
         self.dump_place_incomplete_census(&mut out);
-        self.dump_nested_place_census(&mut out);
+        self.dump_nested_place_census(ast, &mut out);
         let _ = writeln!(
             out,
             "census-written-rows-under-declared-performer {}",
@@ -2914,7 +2914,7 @@ impl WrittenRefs {
     /// `census-operand-rows made= unkeyed= unattributed=` over the
     /// template-keyed rows (§18.14.12, WP-5087). `cycle`, `dead` and
     /// `unattributed` are defects.
-    fn dump_nested_place_census(&self, out: &mut String) {
+    fn dump_nested_place_census(&self, ast: &crate::Ast, out: &mut String) {
         let mut counts = [0u64; 4];
         for end in self.nested_place_ends().into_iter().flatten() {
             counts[end as usize] += 1;
@@ -2924,7 +2924,9 @@ impl WrittenRefs {
             "census-nested-place construct={} reason={} cycle={} dead={}",
             counts[0], counts[1], counts[2], counts[3]
         );
-        let c = self.operand_row_census();
+        let template_owner =
+            |d: DeclId| crate::templates::is_template_kind(ast.decls.get(d).kind());
+        let c = self.operand_row_census_with(&template_owner);
         let _ = writeln!(
             out,
             "census-operand-rows made={} unkeyed={} unattributed={}",
