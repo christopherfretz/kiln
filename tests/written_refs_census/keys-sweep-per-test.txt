@@ -632,6 +632,7 @@ tests/conformance/written_refs/extent-class-declarations.cpp unrecorded-selectio
 tests/conformance/written_refs/extent-class-template-members.cpp unrecorded-selection=4
 tests/conformance/written_refs/extent-default-arg.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-dependent-object.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-holder-totality.cpp unrecorded-selection=11
 tests/conformance/written_refs/extent-signature-member.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-trait-reads.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-var-partial.cpp unrecorded-selection=2
