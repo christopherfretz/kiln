@@ -1,0 +1,50 @@
+attempt_pass_region_pch.h:3:36-3:37  nns  'T' -> T@attempt_pass_region_pch.h:3:17 in=(anonymous)@attempt_pass_region_pch.h:3:45
+attempt_pass_region_pch.h:3:39-3:43  type  'type' -> (dependent) q=attempt_pass_region_pch.h:3:36 in=(anonymous)@attempt_pass_region_pch.h:3:45 dep-lookup=type-member
+attempt_pass_region_pch.h:3:39-3:43  type  'type' -> c3::K::type@13:33 spec=f3<c3::K>@attempt_pass_region_pch.h:3:24
+attempt_pass_region_pch.h:3:39-3:43  type  'type' -> (unresolved) key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 naming=c3::K@attempt_pass_region_pch.h:2:23 failed
+attempt_pass_region_pch.h:5:13-5:18  expr  'takel' -> takel@attempt_pass_region_pch.h:1:6 in=q3@attempt_pass_region_pch.h:5:6 adl-ns= routes=ord(::->takel@attempt_pass_region_pch.h:1:6)
+attempt_pass_region_pch.h:5:22-5:24  nns  'c3' -> c3@attempt_pass_region_pch.h:2:11 in=q3@attempt_pass_region_pch.h:5:6 routes=ord(::->c3@attempt_pass_region_pch.h:2:11)
+attempt_pass_region_pch.h:5:26-5:27  type  'K' -> c3::K@attempt_pass_region_pch.h:2:23 q=attempt_pass_region_pch.h:5:22 in=q3@attempt_pass_region_pch.h:5:6 routes=qual(c3@attempt_pass_region_pch.h:2:11->c3::K@attempt_pass_region_pch.h:2:23)
+attempt_pass_region_pch.h:5:19-5:21  expr  'f3' -> f3<c3::K>@attempt_pass_region_pch.h:4:24 found=f3@attempt_pass_region_pch.h:4:24 in=q3@attempt_pass_region_pch.h:5:6 routes=ord(::->f3@attempt_pass_region_pch.h:4:24)
+attempt_pass_region_pch.h:7:45-7:46  nns  'T' -> T@attempt_pass_region_pch.h:7:17 in=ft@attempt_pass_region_pch.h:7:25
+attempt_pass_region_pch.h:7:48-7:52  type  'type' -> (dependent) q=attempt_pass_region_pch.h:7:45 in=ft@attempt_pass_region_pch.h:7:25 dep-lookup=type-member
+attempt_pass_region_pch.h:7:48-7:52  type  'type' -> t1::K::type@15:33 spec=ft<t1::K>@attempt_pass_region_pch.h:7:25
+attempt_pass_region_pch.h:7:48-7:52  type  'type' -> (unresolved) key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 naming=t1::K@attempt_pass_region_pch.h:6:23 failed
+attempt_pass_region_pch.h:9:13-9:18  expr  'takel' -> takel@attempt_pass_region_pch.h:1:6 in=qt@attempt_pass_region_pch.h:9:6 adl-ns= routes=ord(::->takel@attempt_pass_region_pch.h:1:6)
+attempt_pass_region_pch.h:9:22-9:24  nns  't1' -> t1@attempt_pass_region_pch.h:6:11 in=qt@attempt_pass_region_pch.h:9:6 routes=ord(::->t1@attempt_pass_region_pch.h:6:11)
+attempt_pass_region_pch.h:9:26-9:27  type  'K' -> t1::K@attempt_pass_region_pch.h:6:23 q=attempt_pass_region_pch.h:9:22 in=qt@attempt_pass_region_pch.h:9:6 routes=qual(t1@attempt_pass_region_pch.h:6:11->t1::K@attempt_pass_region_pch.h:6:23)
+attempt_pass_region_pch.h:9:19-9:21  expr  'ft' -> ft<t1::K>@attempt_pass_region_pch.h:8:24 found=ft@attempt_pass_region_pch.h:8:24 in=qt@attempt_pass_region_pch.h:9:6 routes=ord(::->ft@attempt_pass_region_pch.h:8:24)
+attempt_pass_region_pch.h:10:35-10:36  type  'K' -> r1::K@attempt_pass_region_pch.h:10:23 in=(anonymous)@attempt_pass_region_pch.h:10:36
+attempt_pass_region_pch.h:11:36-11:37  expr  'g' -> (dependent) in=(anonymous)@attempt_pass_region_pch.h:11:48 def=0+adl
+attempt_pass_region_pch.h:11:36-11:37  expr  'g' -> r1::g@attempt_pass_region_pch.h:10:33 spec=fr<r1::K>@attempt_pass_region_pch.h:11:24 how=adl adl-ns=r1@attempt_pass_region_pch.h:10:11 adl-cls=r1::K@attempt_pass_region_pch.h:10:23 adl-bring=r1@attempt_pass_region_pch.h:10:11<-r1::K@attempt_pass_region_pch.h:10:23 routes=adl-ns(r1@attempt_pass_region_pch.h:10:11->r1::g@attempt_pass_region_pch.h:10:33)
+attempt_pass_region_pch.h:11:36-11:37  expr  'g' -> (unresolved) key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 how=adl adl-ns=r1@attempt_pass_region_pch.h:10:11 adl-cls=r1::K@attempt_pass_region_pch.h:10:23 adl-bring=r1@attempt_pass_region_pch.h:10:11<-r1::K@attempt_pass_region_pch.h:10:23 routes=adl-ns(r1@attempt_pass_region_pch.h:10:11->r1::g@attempt_pass_region_pch.h:10:33),adl-ns(r1@attempt_pass_region_pch.h:10:11->r1::g@17:20) failed
+attempt_pass_region_pch.h:11:38-11:39  type  'T' -> T@attempt_pass_region_pch.h:11:17 in=(anonymous)@attempt_pass_region_pch.h:11:48
+attempt_pass_region_pch.h:13:21-13:23  nns  'r1' -> r1@attempt_pass_region_pch.h:10:11 in=xr1@attempt_pass_region_pch.h:13:12 routes=ord(::->r1@attempt_pass_region_pch.h:10:11)
+attempt_pass_region_pch.h:13:25-13:26  type  'K' -> r1::K@attempt_pass_region_pch.h:10:23 q=attempt_pass_region_pch.h:13:21 in=xr1@attempt_pass_region_pch.h:13:12 routes=qual(r1@attempt_pass_region_pch.h:10:11->r1::K@attempt_pass_region_pch.h:10:23)
+attempt_pass_region_pch.h:13:18-13:20  expr  'fr' -> fr<r1::K>@attempt_pass_region_pch.h:11:24 found=fr@attempt_pass_region_pch.h:11:24 in=xr1@attempt_pass_region_pch.h:13:12 adl-ns= routes=ord(::->fr@attempt_pass_region_pch.h:11:24)
+13:23-13:24  redecl  'K' -> c3::K@attempt_pass_region_pch.h:2:23 in=c3::K@13:23
+14:13-14:15  nns  'c3' -> c3@attempt_pass_region_pch.h:2:11 in=x3@14:5 routes=ord(::->c3@13:11)
+14:17-14:18  type  'K' -> c3::K@attempt_pass_region_pch.h:2:23 q=14:13 in=x3@14:5 routes=qual(c3@attempt_pass_region_pch.h:2:11->c3::K@13:23)
+14:10-14:12  expr  'f3' -> f3<c3::K>@attempt_pass_region_pch.h:3:24 found=f3@attempt_pass_region_pch.h:3:24 in=x3@14:5 adl-ns= routes=ord(::->f3@attempt_pass_region_pch.h:3:24)
+15:23-15:24  redecl  'K' -> t1::K@attempt_pass_region_pch.h:6:23 in=t1::K@15:23
+16:13-16:15  nns  't1' -> t1@attempt_pass_region_pch.h:6:11 in=xt@16:5 routes=ord(::->t1@15:11)
+16:17-16:18  type  'K' -> t1::K@attempt_pass_region_pch.h:6:23 q=16:13 in=xt@16:5 routes=qual(t1@attempt_pass_region_pch.h:6:11->t1::K@15:23)
+16:10-16:12  expr  'ft' -> ft<t1::K>@attempt_pass_region_pch.h:8:24 found=ft@attempt_pass_region_pch.h:8:24 in=xt@16:5 adl-ns= routes=ord(::->ft@attempt_pass_region_pch.h:8:24)
+17:22-17:23  type  'K' -> r1::K@attempt_pass_region_pch.h:10:23 in=(anonymous)@17:23
+18:14-18:16  nns  'r1' -> r1@attempt_pass_region_pch.h:10:11 in=xr2@18:5 routes=ord(::->r1@17:11)
+18:18-18:19  type  'K' -> r1::K@attempt_pass_region_pch.h:10:23 q=18:14 in=xr2@18:5 routes=qual(r1@attempt_pass_region_pch.h:10:11->r1::K@attempt_pass_region_pch.h:10:23)
+18:11-18:13  expr  'fr' -> fr<r1::K>@attempt_pass_region_pch.h:12:24 found=fr@attempt_pass_region_pch.h:12:24 in=xr2@18:5 adl-ns= routes=ord(::->fr@attempt_pass_region_pch.h:12:24)
+keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=attempt_pass_region_pch.h:3:39
+keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:5:13
+keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-parameter-0-0><c3::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:5:19
+keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed
+keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 fail=sema_ovl_ambiguous_call at=attempt_pass_region_pch.h:11:36
+keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 place=written:expr@18:11
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=attempt_pass_region_pch.h:7:48
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:9:13
+keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:9:19
+token-less  14:20  builtin-conversion -> (builtin) in=x3@14:5 how=builtin
+token-less  attempt_pass_region_pch.h:11:43  builtin-conversion -> (builtin) in=fr@attempt_pass_region_pch.h:11:24 spec=fr<r1::K>@attempt_pass_region_pch.h:11:24 how=builtin
+token-less  attempt_pass_region_pch.h:13:28  builtin-conversion -> (builtin) in=xr1@attempt_pass_region_pch.h:13:12 how=builtin

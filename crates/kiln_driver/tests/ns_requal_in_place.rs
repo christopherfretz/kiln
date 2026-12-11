@@ -303,3 +303,5 @@ mod wp4780;
 mod wp4781;
 #[path = "ns_requal_in_place/wp4800.rs"]
 mod wp4800;
+#[path = "ns_requal_in_place/wp4984.rs"]
+mod wp4984;

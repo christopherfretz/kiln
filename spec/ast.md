@@ -1299,13 +1299,22 @@ pub enum MacroState { Undefined, Defined(u32) }
     - **Kept text.** A found type must have a surviving visible
       declaration and route. A use that declared a tag can lose that
       declaration if an edit brings a type with the same name onto its
-      search chain before the use. An unaffected use before the edit
-      front keeps its original decision. An unverified change to a base
-      lookup can affect a kept use even when the edit touches a different
-      name. The route check includes enclosing directives whose written
-      names may bind differently after a namespace or namespace alias
-      edit. The view refuses to read a carrier separately from a tag
-      declaration it introduces.
+      search chain before the use; per `[namespace.udir]/2`, only
+      using-directives preceding the use (`before`) participate in that
+      search chain, so a directive written later in the opening does not
+      make its nominated namespace visible to an earlier use (WP-4984).
+      Similarly, when `ΔNames` checks whether a moved declaration's
+      elaborated-type-specifier can declare a tag anew at its destination,
+      using-directive visibility is bounded by the declaration's paste
+      position when known (and by the destination's first opening when
+      unplaced), so a later directive inside the destination opening never
+      hides a potential new tag declaration (WP-4984). An unaffected use
+      before the edit front keeps its original decision. An unverified
+      change to a base lookup can affect a kept use even when the edit
+      touches a different name. The route check includes enclosing
+      directives whose written names may bind differently after a
+      namespace or namespace alias edit. The view refuses to read a
+      carrier separately from a tag declaration it introduces.
   - Stage 0 uses position-independent L1 and treats a created
     destination's earliest opening as unknown. L1 can refuse a separate
     same-name namespace in a sibling inline namespace, and a created
@@ -1571,7 +1580,14 @@ pub enum MacroState { Undefined, Defined(u32) }
     place, the only entity of its name on the chain of its new
     namespace and each namespace enclosing it in the view (their own
     sets, the namespaces their using-directives nominate included), or
-    is a direct member of a class around it (rule K).
+    is a direct member of a class around it (rule K). When an exact paste
+    location is known (`NamespaceLookupAt::with_placements`), this
+    enclosing-chain check is position-aware (`[namespace.udir]/2`,
+    WP-4984): declarations and using-directives written after the paste
+    location are excluded (so a later directive in the destination
+    opening does not affect an earlier paste, while an earlier directive
+    does), and the target entity must itself be visible at the paste
+    site.
 
     | role | how | rule |
     |---|---|---|
@@ -3427,9 +3443,13 @@ split ADL / overloaded-operator lookups across the translation unit
   `using`-declaration,
   `using enum`, or `using`-directive inside a moved opening can be observed by
   a later retained opening, a later retained out-of-line declaration, a
-  non-moved `using namespace` directive, or a dependent/uncertain/incomplete
-  old-path qualified use targeting that namespace (or any enclosing namespace
-  reached through `inline namespace` parents). Declarations whose entire target
+  non-moved `using namespace` directive, a later (or unpositioned / unconsumed)
+  dependent/uncertain/incomplete old-path qualified use targeting that
+  namespace (or any enclosing namespace reached through `inline namespace`
+  parents), or when a retained opening has a `using`-directive written at or
+  before a dependent use in a selected opening (`[namespace.udir]/2`, WP-4984;
+  a `using`-directive written strictly after a use does not apply to that
+  earlier use). Declarations whose entire target
   set stays in retained openings (including a `using`-declaration placed before
   a later moved overload, `[namespace.udecl]/11`), unrelated namespaces,
   class/block-local declarations carried intact into the new namespace without
@@ -3437,8 +3457,8 @@ split ADL / overloaded-operator lookups across the translation unit
   declarations whose only observers are same-side selected scopes (including
   out-of-line bodies of moved-only entities) with no later retained
   opening/out-of-line declaration, no non-moved `using namespace`, and no
-  dependent/uncertain/incomplete old-path qualified use of their namespace
-  continue to certify.
+  later or unpositioned dependent/uncertain/incomplete old-path qualified use
+  of their namespace continue to certify.
 - The use-site verdict depends only on `(old_root, selected)` within a
   `RequalSession` and is memoized per `(old_root, selected)` on the session.
 When moved types and their ADL callees move together, retained scopes reference
@@ -12503,7 +12523,7 @@ Where each kind's scope opens and closes:
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings. Checks with dependent levels, translation-unit and requires-expression body entities, or unexpanded packs in the displayed arguments open no key | the check produced an answer, satisfied or not |
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
-| `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`); discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
+| `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`), recording the steps it passed; discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
 | `NttpType` | in `nttp_arg_param_type` (`templ/args.rs`), at `PriorArgSubstitution` for a depth-0 non-trivial dependent NTTP type of a class, variable, alias, concept, or function template outside its own `Deduction` scope (including calls with explicitly specified template arguments) | substituted and checked (`Substituted`), or SFINAE-failed (`Failed`, §18.14.12) |
 
 #### 18.14.4 Row order
@@ -13934,9 +13954,9 @@ above, marks the key diverged, except for a route to a candidate the call
 discards by arity (below). A redeclaration that turns a failed
 attempt into a successful substitution (an `auto` or `constexpr` function
 defined, or a default argument that makes the only candidate viable,
-between the runs) is not covered: the committed key stays `failed` and is
-not marked diverged. That gap predates this rule and is left to a
-follow-up.
+between the runs), or a successful one into a failed one, leaves no
+failing repeat to compare: the passed steps below mark the key diverged
+instead (WP-5001).
 
 Tests: `tests/conformance/written_refs/attempt-redecl-repeat*.cpp`. The
 `Deduction` repeat, also across a PCH and a module image, is covered by the
@@ -14001,6 +14021,86 @@ When a replayed written-lookup memo carries a miss covered by the committed
 `Failed` `Alias` key matching the exact `(template, canonical args)`
 identity, the replay records a delegation to that failed key in place of
 the miss; absent or non-matching identities retain the ordinary miss.
+
+A same-identity `Deduction` attempt that gets past the failing step is a
+repeat too, although it commits nothing (WP-5001). Every step a deduction
+substitutes without failure is recorded as a passed identity: the
+`(template, canonical args, extra)` a failure there would have closed the
+key with. These are the deduction of the explicit arguments into the
+function parameters (`Deduce`, index 0, the explicit arguments), each
+non-deduced parameter's default template argument and its checks
+(`Default`, index `j`, the arguments before `j` or through `j` as the
+failure would show them), the associated constraints checked before the
+non-deduced conversions (`Deduce`, index 0), the signature substitution
+(`Signature`) and the final checks (`Post`). At the `Deduce` step two
+runs with one identity need not substitute the same parts of the function
+type: the explicit arguments go into the parameter types and a dependent
+leading return type for a call or a conversion
+([temp.deduct.call]), into the whole function type for a target type or
+a template-id without a call ([temp.deduct.funcaddr]), and into the
+whole type but its exception specification for a declaration
+([temp.deduct.decl]). So the step is compared by region
+(`DeduceRegion`: `Params`, `LeadingReturn`, `TrailingReturn`,
+`ExceptionSpec`, `Neutral`). A `Failed` key at the `Deduce` step records
+the region of its failing point, found from the failure itself and never
+from what the attempt substituted
+(`WrittenRefs::note_deduction_failed_region`,
+`Sema::note_deduce_fail_regions`): the part of the function type the
+substitution failed in (a parameter type and the parameters' checks, the
+return type, leading or trailing as the template declares it, or the
+exception specification), and the function-type region span (§18.14,
+WP-4742: `ParamType`, `ReturnType`, `Noexcept`) holding the key's failing
+entry. When the two differ both are recorded, so a failure with several
+failing points is contradicted by a pass that substituted any of them.
+A failure of the associated constraints, or one whose region neither
+tells (no failing entry in a function-type span and no known part), is
+`Neutral`. A `Deduce`-step pass carries the set of regions its run
+substituted (`DeduceRegions`): a call or a conversion `{Params,
+LeadingReturn}`, plus `TrailingReturn` when the call checks the trailing
+return type (one holding a lambda or a type-only pack expansion), a
+declaration `{Params, LeadingReturn, TrailingReturn}`, a target type or a
+template-id without a call all four. The tags sit in `extra`'s top four
+bits. A pass contradicts a `Failed` key at the `Deduce` step with its
+identity exactly when its set contains a region the key failed in, and a
+`Neutral` failure is contradicted by every pass of the step. So an
+address whose whole type fails at a trailing return type is not
+contradicted by a call that passes (the call never substituted the
+trailing return type), but a failure in a parameter type is contradicted
+by any later pass, and one in the exception specification only by a
+whole-type pass. Every other step substitutes the same in every run, and
+its pass carries no region. A committed `Failed` key so contradicted, or
+a `Rejected` key at a `Default` step with a passed identity, is marked
+`diverged`, in either order: a pass after the key marks it at once
+(`WrittenRefs::note_deduction_passed`), and a key committed after a pass
+is marked when it commits or, at the `Deduce` step, when its region is
+recorded. A `Deduce`-step key with no region recorded is not
+contradicted. Any other `Rejected` key is not contradicted, because a
+call's arity and conversions, or a target type, decide it and the
+identity names neither. A `Deduce`-step failure is not compared with a
+later run's `Signature` pass, whose identity differs. An `Explicit` step
+is never recorded as passed, because the identity does not name the
+written argument it checked. A pass at the identity its own attempt
+ended at is left to that attempt's repeat comparison. With every
+argument explicit under `-fclang-compat` 22 and later, the
+explicit-argument pass shares its identity with the associated
+constraint check that follows, so only that check records it. A
+resolution trial commits no key but records its passes, which are real
+substitutions. Shadow replays, image builds and dependent arguments
+record no pass. So a failed attempt whose cause a later declaration
+removes (a function made `constexpr`, an `auto` function defined, a
+default argument or an overload that makes a call viable) diverges
+whether the later deduction fails differently or succeeds, and so does a
+successful one followed by a failure (a new overload that makes the call
+ambiguous). Passed identities with their region sets and failed regions
+are carried in PCH snapshots (`subst_deduction_passed`,
+`subst_deduction_failed_regions`, `FORMAT_VERSION` 309) and native
+declaration images (`key_passes`, `key_fail_regions`, `IMAGE_VERSION`
+196), so a split at any point marks the same keys as the whole unit. An
+image record the importer cannot build counts as a key left out. Neither
+is ever dumped. Tests:
+`tests/conformance/written_refs/attempt-pass-*.cpp`; `-mode` and
+`-region` (with `-region-pch`, `-region-pch-include`,
+`-region-module-image` and `-region-module-replay`) cover the regions.
 
 A `Deduction` key uses the function template's first declaration and the
 canonical arguments known at the step that ended the attempt. Its scope

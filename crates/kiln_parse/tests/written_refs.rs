@@ -33988,6 +33988,89 @@ CleanProbe<NoFoo> p2;
     assert_eq!(errors.len(), 2, "clean uses must add no errors: {errors:?}");
 }
 
+#[test]
+fn wp4875_dependent_qualified_member_root_dump_does_not_duplicate_concrete_prefix() {
+    // [temp.res.general], [temp.names]: when the prefix of a dependent
+    // qualified member becomes concrete during outer-argument substitution
+    // while an inner member template specialization stays dependent, printing
+    // the resulting nested-name-specifier in a written-ref key root must not
+    // duplicate the concrete prefix or the `template` keyword.
+    let src = "\
+template <class X> struct Outer {
+  template <class Q> struct In {
+    static constexpr int v = sizeof(Q);
+    using type = Q;
+  };
+  struct Mid {
+    template <class Q> struct Deep {
+      static constexpr int v = sizeof(Q);
+    };
+  };
+};
+template <class X> struct Top {
+  template <class Y> struct Level {
+    template <class Z> struct Leaf {
+      static constexpr int v = sizeof(X) + sizeof(Y) + sizeof(Z);
+    };
+  };
+};
+struct Base {};
+template <class B> struct User {
+  template <class U, int N = Outer<U>::template In<B>::v> struct Y {
+    static constexpr int v = N;
+  };
+  template <class U, class T = typename Outer<U>::template In<B>::type> struct YT {
+    using type = T;
+  };
+  template <class U, int N = Outer<U>::Mid::template Deep<B>::v> struct YM {
+    static constexpr int v = N;
+  };
+  template <class U, class W, int N = Top<U>::template Level<W>::template Leaf<B>::v> struct Y3 {
+    static constexpr int v = N;
+  };
+  static constexpr int b = Y<char>::v;
+  using t = typename YT<char>::type;
+  static constexpr int m = YM<char>::v;
+  static constexpr int c = Y3<char, short>::v;
+};
+int r = User<Base>::b + sizeof(User<Base>::t) + User<Base>::m + User<Base>::c;
+";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx26,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let dump = ast.written_refs.dump(ast, sm, None);
+            for expected in [
+                "root[0]=Outer<char>::template In<B>::v",
+                "root[0]=typename Outer<char>::template In<B>::type",
+                "root[0]=Outer<char>::Mid::template Deep<B>::v",
+                "root[0]=Top<char>::template Level<short>::template Leaf<B>::v",
+            ] {
+                assert!(
+                    dump.contains(expected),
+                    "compat={clang_compat}: expected `{expected}` in dump:\n{dump}"
+                );
+            }
+            for bad in [
+                "Outer<char>::template Outer<char>",
+                "Mid::template Outer<char>",
+                "Level<short>::template Top<char>",
+            ] {
+                assert!(
+                    !dump.contains(bad),
+                    "compat={clang_compat}: unexpected duplicated prefix `{bad}` in dump:\n{dump}"
+                );
+            }
+        });
+    }
+}
+
 /// WP-4843 (`[temp.param]`, `[temp.res.dep]`, `[temp.names]`, `spec/ast.md`
 /// §18.9.4, §18.14.2): pattern-level member template `DefaultArg` substitution
 /// `B::template MemRebind<U>::v` must record `SUBST_DEPENDENT` rows for both
