@@ -1,7 +1,7 @@
-files=481
+files=482
 spec-misses=28
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
-withheld-run=641
+withheld-run=642
 inert-key-commits=18
 dependent-no-account-commits=0
 failed-run-no-remark=2
@@ -9,7 +9,7 @@ place-incomplete:  unrecorded-selection 362  unswept:spec-replay 2
 written-rows-under-declared-performer=38
 extent-charges: a=222 b=127 c=162 d=238 e=32 f=0 g=466 h=126
 nested-place: construct=277 reason=40 cycle=0 dead=0
-operand-rows: made=1401 unkeyed=32 unattributed=0
+operand-rows: made=1402 unkeyed=36 unattributed=0
 kind=alias keys=505 complete=316 no-account=0 rows=322 unkeyed=11 failed=37 rejected=0 diverged=3
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 188  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
@@ -35,7 +35,7 @@ kind=default keys=417 complete=265 no-account=0 rows=460 unkeyed=18 failed=17 re
   unaccounted by reason: silent 1  miss 147  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
-kind=nttp-type keys=83 complete=58 no-account=0 rows=100 unkeyed=1 failed=4 rejected=0 diverged=1
+kind=nttp-type keys=83 complete=58 no-account=0 rows=100 unkeyed=5 failed=4 rejected=0 diverged=1
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 24  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
