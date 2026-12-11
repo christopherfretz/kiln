@@ -13606,11 +13606,11 @@ static_assert(ca5::value && ca6::value == 1);
 ";
 
 /// WP-5078 (spec/ast.md §18.14.11): a template definition part whose
-/// non-dependent read missed a class marks its owner in `extent_miss` (a
-/// function template's body, a default argument, a default member
-/// initializer, an enumerator) or `exc_spec_miss` (an exception
+/// non-dependent read missed a class marks its owner in `body_miss` (a
+/// function template's body), `extent_miss` (a default argument, a default
+/// member initializer, an enumerator) or `exc_spec_miss` (an exception
 /// specification) where it is written, and a PCH and a module interface
-/// carry both, so a consumer whose keys reuse the part gives the same
+/// carry all three, so a consumer whose keys reuse the part gives the same
 /// accounts as one file: each shape over the missed `D6` charges, its twin
 /// over the clean `D6C` stays complete.
 #[test]

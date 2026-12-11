@@ -38091,7 +38091,7 @@ const WP5078_PART_CLEAN: [&str; 20] = [
     "alias:CP20<int>",
     "alias:CP18<int>",
 ];
-const WP5078_PART_UNREAD: [&str; 8] = [
+const WP5078_PART_UNREAD: [&str; 9] = [
     "alias:O1<int>",
     "alias:O2<int>",
     "alias:O3<int>",
@@ -38100,6 +38100,7 @@ const WP5078_PART_UNREAD: [&str; 8] = [
     "alias:O6<int>",
     "alias:O7<int>",
     "alias:O8<int>",
+    "alias:O9<Th9 &&>",
 ];
 
 /// WP-5078 (spec/ast.md §18.14.11): a function template's body, a default
@@ -38138,6 +38139,7 @@ static_assert(cp15::value == 1 && cp16::value == 4 && cp17::value == 8);
 static_assert(cp18::value && cp19::value == 1 && cp20::value);
 static_assert(o1::value == 4 && o2::value == 5 && o3::value == 5 && o4::value == 5);
 static_assert(o5::value == 5 && o6::value && o7::value == 7 && o8::value == sizeof(void *));
+static_assert(o9::value);
 "
             );
             let (accounts, dump) = key_accounts("part_reads_flip.cpp", &twin, compat);

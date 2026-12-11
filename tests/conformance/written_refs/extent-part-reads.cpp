@@ -21,7 +21,8 @@
 // complete, and so do reads that do not reach the missed part: a body's
 // return type, a default argument or member initializer that is replaced,
 // a sibling enumeration or enumerator, another member's exception
-// specification or body, a pointer's size. An address-probe target whose
+// specification or body, a pointer's size, a constructor choice that only
+// considers a constructor template whose body missed. An address-probe target whose
 // `noexcept` read a missed class charged already and still does.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
@@ -244,3 +245,13 @@ template <class T> using O7 = IC<int, M25<T>::h()>;
 using o7 = O7<int>;
 template <class T> using O8 = IC<int, sizeof(K15 *) + 0 * sizeof(T)>;
 using o8 = O8<int>;
+// A constructor template whose body missed is still only a candidate:
+// the bit is the body's, not the declaration's.
+class Th9 {
+public:
+  Th9(Th9 &&) noexcept;
+  template <class F> Th9(F, int);
+};
+template <class F> Th9::Th9(F, int) { (void)X(S{}).v; }
+template <class T> using O9 = IC<bool, __is_constructible(Th9, T)>;
+using o9 = O9<Th9 &&>;

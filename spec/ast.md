@@ -13486,9 +13486,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   once where they are written run under the same read scope (WP-5078): a templated function's body
   (its ctor-initializers included), a default argument, a default member initializer, an
   enumerator's value and an exception specification (a function's, inline or replayed after its
-  class). When the scope misses it marks the part's owner: the function (body), the parameter, the
-  field or the enumerator enters `extent_miss`, and the function's first declaration enters
-  `exc_spec_miss` (an exception specification). Every static proof that reuses the part consults the
+  class). When the scope misses it marks the part's owner: the parameter, the field or the
+  enumerator enters `extent_miss`; the function's first declaration enters `body_miss` (its body;
+  its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
+  constructor template whose body missed does not charge a constructor choice that only considers
+  it) or `exc_spec_miss` (an exception specification). PCH snapshots and module images carry
+  `body_miss` as they carry the other two. Every static proof that reuses the part consults the
   bit along the instantiated-from chain: `function_body_is_proved`, the constexpr definition and
   delegation checks (`has_dependent_constexpr_definition`, the constexpr-body delegation, the
   constructor pattern's member initializers), `default_arg_is_proved`, `field_nsdmi_is_proved` and
