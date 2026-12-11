@@ -489,6 +489,31 @@
 286:58-286:59  type  'T' -> T@286:17 in=G3V@286:26
 286:32-286:34  template  'IC' -> IC@26:32 in=G3V@286:26
 287:13-287:16  template  'G3V' -> G3V@286:26 in=g47@287:7
+292:62-292:63  template  'W' -> W@27:27 in=mk()::(lambda)::operator()@292:27
+293:49-293:51  expr  'mk' -> mk@292:13 in=P1@293:26 adl-ns= routes=ord(::->mk@292:13)
+293:56-293:57  operator  '(' -> mk()::(lambda)::operator()<int>@292:27 found=mk()::(lambda)::operator()@292:27 close=293:58 in=P1@293:26 how=member routes=none search=operator():member+conversions
+293:70-293:71  type  'T' -> T@293:17 in=P1@293:26
+293:31-293:33  template  'IC' -> IC@26:32 in=P1@293:26
+294:13-294:15  template  'P1' -> P1@293:26 in=g48@294:7
+295:59-295:60  template  'W' -> W@27:27 in=mk5()::(lambda)::operator()@295:28
+296:49-296:52  expr  'mk5' -> mk5@295:13 in=P5@296:26 adl-ns= routes=ord(::->mk5@295:13)
+296:57-296:58  operator  '(' -> mk5()::(lambda)::operator()@295:28 close=296:58 in=P5@296:26 how=member routes=none search=operator():member+conversions
+296:70-296:71  type  'T' -> T@296:17 in=P5@296:26
+296:31-296:33  template  'IC' -> IC@26:32 in=P5@296:26
+297:13-297:15  template  'P5' -> P5@296:26 in=k49@297:7
+298:75-298:76  template  'W' -> W@27:27 in=SG::(lambda)::operator()@298:40
+299:40-299:42  nns  'SG' -> SG@298:8 in=PS@299:26
+299:44-299:46  expr  'sg' -> SG::sg@298:35 q=299:40 in=PS@299:26
+299:46-299:47  operator  '(' -> SG::(lambda)::operator()<int>@298:40 found=SG::(lambda)::operator()@298:40 close=299:48 in=PS@299:26 how=member routes=none search=operator():member+conversions
+299:60-299:61  type  'T' -> T@299:17 in=PS@299:26
+299:31-299:33  template  'IC' -> IC@26:32 in=PS@299:26
+300:13-300:15  template  'PS' -> PS@299:26 in=k50@300:7
+301:75-301:76  template  'W' -> W@27:27 in=(lambda)::operator()@301:40
+302:40-302:42  expr  'vg' -> vg@301:35 found=vg@301:35 in=PV@302:26
+302:47-302:48  operator  '(' -> (lambda)::operator()<int>@301:40 found=(lambda)::operator()@301:40 close=302:49 in=PV@302:26 how=member routes=none search=operator():member+conversions
+302:61-302:62  type  'T' -> T@302:17 in=PV@302:26
+302:31-302:33  template  'IC' -> IC@26:32 in=PV@302:26
+303:13-303:15  template  'PV' -> PV@302:26 in=k51@303:7
 keys  key=alias:AD@223:26<int> rows=1 unaccounted=1
 keys  key=alias:AD@223:26<int> place=written:template@224:12
 keys  key=alias:AD@223:26<int> root[0]=decltype((int{} , &vb))
@@ -632,6 +657,21 @@ keys  key=alias:NG@123:26<int> unaccounted-misses=1
 keys  key=alias:NGC@125:26<int> rows=0 unaccounted=0
 keys  key=alias:NGC@125:26<int> place=written:template@126:13
 keys  key=alias:NGC@125:26<int> root[0]=TrBC<long>::type
+keys  key=alias:P1@293:26<int> rows=0 unaccounted=0
+keys  key=alias:P1@293:26<int> place=written:template@294:13
+keys  key=alias:P1@293:26<int> root[0]=IC<bool, decltype(mk()){}(0) && sizeof(int)>
+keys  key=alias:P5@296:26<int> rows=0 unaccounted=1
+keys  key=alias:P5@296:26<int> place=written:template@297:13
+keys  key=alias:P5@296:26<int> root[0]=IC<bool, decltype(mk5()){}() && sizeof(int)>
+keys  key=alias:P5@296:26<int> unaccounted-misses=1
+keys  key=alias:PS@299:26<int> rows=0 unaccounted=1
+keys  key=alias:PS@299:26<int> place=written:template@300:13
+keys  key=alias:PS@299:26<int> root[0]=IC<bool, SG::sg(0) && sizeof(int)>
+keys  key=alias:PS@299:26<int> unaccounted-misses=1
+keys  key=alias:PV@302:26<int> rows=0 unaccounted=1
+keys  key=alias:PV@302:26<int> place=written:template@303:13
+keys  key=alias:PV@302:26<int> root[0]=IC<bool, vg<int>(0) && sizeof(int)>
+keys  key=alias:PV@302:26<int> unaccounted-misses=1
 keys  key=alias:Ret@35:26<DS> rows=1 unaccounted=1
 keys  key=alias:Ret@35:26<DS> place=written:template@73:12
 keys  key=alias:Ret@35:26<DS> root[0]=decltype(((DS *)0)->f())
@@ -797,3 +837,7 @@ token-less  272:54  builtin-conversion -> (builtin) in=Inv@272:26 spec=Inv@272:2
 token-less  281:62  builtin-conversion -> (builtin) in=G1@281:26 how=builtin
 token-less  283:51  builtin-conversion -> (builtin) in=G1V@283:26 how=builtin
 token-less  286:51  builtin-conversion -> (builtin) in=G3V@286:26 how=builtin
+token-less  293:63  builtin-conversion -> (builtin) in=P1@293:26 how=builtin
+token-less  296:63  builtin-conversion -> (builtin) in=P5@296:26 how=builtin
+token-less  299:53  builtin-conversion -> (builtin) in=PS@299:26 how=builtin
+token-less  302:54  builtin-conversion -> (builtin) in=PV@302:26 how=builtin

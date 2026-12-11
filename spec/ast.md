@@ -13591,7 +13591,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   static invoker and conversion function instead, so a use naming one of them (a call, wherever the
   closure object came from: the variable, a copy, a prvalue of its type) charges, while the closure
   type alone (`decltype(f)`) does not. A lambda in a function body is the same, so a trait over
-  its closure charges too. The bits are carried by `extent_miss`, so the accounts do not depend on
+  its closure charges too, except for a generic lambda's non-dependent body reads (a known gap,
+  below). The bits are carried by `extent_miss`, so the accounts do not depend on
   order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
   charges every call that considers it (its signature is read for viability); another enumerator of a
   missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
@@ -13608,11 +13609,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   non-template `constexpr` function (at namespace scope or a member) read by a constant
   evaluation: the body is outside the declaration, since a use naming the function without evaluating a call (an
   overload candidate) does not read it, and the evaluation walk does not consult it. Nor is the body
-  of a generic lambda (an `auto` or explicit object parameter) at namespace scope, whatever its return
-  type: its call operator is a template, and its body's non-dependent reads are charged only when they
-  are the translation unit's first read of that part, so after an earlier read a call is complete
-  while its value depends on the body (order-dependent; a planned fix records those reads with the
-  call operator). A
+  of a generic lambda (an `auto` or explicit object parameter) at namespace scope or in a function
+  body (e.g. a generic lambda returned from an inline function), whatever its return type: its call
+  operator is a template, and its body's non-dependent reads are charged only when they are the
+  translation unit's first read of that part, so after an earlier read a call is complete while its
+  value depends on the body (order-dependent; a planned fix records those reads with the call
+  operator). A generic lambda that is a class's static data member's initializer or a variable
+  template's initializer is not in the gap: a call charges after an earlier read too. A
   specialization's own completion is linked as for any other read, so a reader
   of `KeyedBase<int>` whose `BaseClause` key is charged is still complete (D2: the class's own key holds
   that charge). The account never depends on which implicit members unrelated code declared before: a

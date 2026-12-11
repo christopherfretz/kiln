@@ -285,3 +285,19 @@ using g46 = G1V<int>;
 inline auto lg3 = [](auto) { return noexcept(W<long>()); };
 template <class T> using G3V = IC<bool, lg3(0) && sizeof(T)>;
 using g47 = G3V<int>;
+// The same gap in a function body (`g48`): a generic lambda returned from
+// an inline function; the non-generic twin (`k49`) charges, and so do a
+// generic lambda initializing a static data member (`k50`) or a variable
+// template (`k51`).
+inline auto mk() { return [](auto) -> bool { return noexcept(W<long>()); }; }
+template <class T> using P1 = IC<bool, decltype(mk()){}(0) && sizeof(T)>;
+using g48 = P1<int>;
+inline auto mk5() { return []() -> bool { return noexcept(W<long>()); }; }
+template <class T> using P5 = IC<bool, decltype(mk5()){}() && sizeof(T)>;
+using k49 = P5<int>;
+struct SG { static constexpr auto sg = [](auto) -> bool { return noexcept(W<long>()); }; };
+template <class T> using PS = IC<bool, SG::sg(0) && sizeof(T)>;
+using k50 = PS<int>;
+template <class U> constexpr auto vg = [](auto) -> bool { return noexcept(W<long>()); };
+template <class T> using PV = IC<bool, vg<int>(0) && sizeof(T)>;
+using k51 = PV<int>;

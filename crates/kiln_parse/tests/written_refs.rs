@@ -38042,11 +38042,13 @@ using u6 = Ctor<T6, Src2>;
 /// and a `constexpr` variable's lambda, called by a constant evaluation; a
 /// lambda's body under a written return type, called through the variable,
 /// a copy, a prvalue, the conversion to a function pointer, a generic
-/// lambda whose body reads a dependent part); and the conservative charges `Ret<UD>` and
+/// lambda whose body reads a dependent part; a non-generic lambda returned
+/// from an inline function, a generic lambda initializing a static data
+/// member or a variable template); and the conservative charges `Ret<UD>` and
 /// `AD<int>` (a `constexpr` variable whose initializer missed, read only for
 /// its type or address) and `Inv<..>` (the invocability of a closure whose
 /// body missed), charged while their values do not flip.
-const WP5062_NS_CHARGED: [&str; 37] = [
+const WP5062_NS_CHARGED: [&str; 40] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -38084,6 +38086,9 @@ const WP5062_NS_CHARGED: [&str; 37] = [
     "alias:CLG<int>",
     "alias:CLQ<int>",
     "alias:Inv<(lambda)>",
+    "alias:P5<int>",
+    "alias:PS<int>",
+    "alias:PV<int>",
 ];
 /// Their clean twins, the bodies a written return type keeps out, the clean
 /// declarator of a declaration whose other declarator reads, and a variable
@@ -38094,9 +38099,11 @@ const WP5062_NS_CHARGED: [&str; 37] = [
 /// (`CLZC<int>`, `CLPC<int>`); and the known gaps, a constexpr function's
 /// body read by a constant evaluation (`CF<int>`) and a generic lambda's
 /// body whose non-dependent read is not the translation unit's first
-/// (`G1<int>`, `G1V<int>`, `G3V<int>`), complete while their values flip.
-const WP5062_NS_COMPLETE: [&str; 23] = [
+/// (`G1<int>`, `G1V<int>`, `G3V<int>`, and `P1<int>`, one returned from an
+/// inline function), complete while their values flip.
+const WP5062_NS_COMPLETE: [&str; 24] = [
     "alias:CF<int>",
+    "alias:P1<int>",
     "alias:G1<int>",
     "alias:G1V<int>",
     "alias:G3V<int>",
@@ -38216,6 +38223,8 @@ static_assert(k38::value == {yes} && k39::value == {yes} && k40::value == {yes})
 static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(o44, bool));
 static_assert(__is_same(c42, decltype(lamv)) && __is_same(c43, decltype(lamk)));
 static_assert(g45::value == {yes} && g46::value == {yes} && g47::value == {yes});
+static_assert(g48::value == {yes} && k49::value == {yes} && k50::value == {yes});
+static_assert(k51::value == {yes});
 "
             );
             let (accounts, dump) = key_accounts("ns_decl_flip.cpp", &twin, compat);
