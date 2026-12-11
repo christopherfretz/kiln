@@ -2381,6 +2381,9 @@ impl Sema<'_, '_> {
         }
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
+        if !s.shadow_failed {
+            self.delegate_charged_placed_children(id, &mut s);
+        }
         let (key, omit_parent_edge) = if s.shadow_failed {
             // A shadow repeat stands in for a production `Skip` repeat, whose
             // binding and canonical-root probes (WP-4665) only run in `Skip`
@@ -2489,6 +2492,73 @@ impl Sema<'_, '_> {
             self.note_extent_miss(None, ExtentChargeEvent::UncommittedScope);
         }
         (key, omit_parent_edge)
+    }
+
+    /// Gives a recording scope `s` (closing as `id`) a delegation edge to every
+    /// child key its close will place at `Subst(s)` (§18.14.12: the attempts
+    /// homed in `s`) whose account is not zero, unless a delegation `s`
+    /// already records reaches it. A child's charge thus reaches its parent
+    /// through the delegation records a consumer follows (§18.14.11), on the
+    /// parent's success and on its failure alike: an accepted partial
+    /// specialization selected while an alias template is substituted
+    /// records no other edge (the other kinds read the selection's value
+    /// through their rows, and a failed attempt already has its edge).
+    fn delegate_charged_placed_children(&self, id: KeyScopeId, s: &mut KeyScope) {
+        if s.mode != KeyMode::Record
+            || (s.attempt_keys.is_empty() && s.sfinae_attempt_keys.is_empty())
+        {
+            return;
+        }
+        let home = NotedHome::Key { scope: id, serial: s.serial };
+        let refs = &self.ast.written_refs;
+        let placed = s.attempt_keys.iter().filter(|a| a.home == home).chain(
+            s.sfinae_attempt_keys
+                .iter()
+                .filter(|a| a.home == home && refs.subst_attempt_places(a.key).is_empty()),
+        );
+        let mut charged: Vec<SubstKeyId> = Vec::new();
+        for a in placed {
+            if refs.subst_key(a.key).unaccounted() != Some(0) && !charged.contains(&a.key) {
+                charged.push(a.key);
+            }
+        }
+        if charged.is_empty() {
+            return;
+        }
+        // The keys `s`'s own delegations reach (bounded: an edge to a key
+        // already reached is redundant, an extra one is harmless).
+        let mut reached: FxHashSet<SubstKeyId> = FxHashSet::default();
+        let mut stack: Vec<SubstKeyId> =
+            s.delegations.iter().filter_map(|&d| refs.subst_delegation_key(d)).collect();
+        while let Some(k) = stack.pop() {
+            if reached.len() >= 256 {
+                break;
+            }
+            if reached.insert(k) {
+                stack.extend(
+                    refs.subst_delegations(k).iter().filter_map(|&d| refs.subst_delegation_key(d)),
+                );
+            }
+        }
+        for k in charged {
+            if reached.contains(&k) {
+                continue;
+            }
+            let key = *refs.subst_key(k);
+            s.push_delegation(SubstDelegation {
+                kind: key.kind,
+                template: key.template,
+                args: key.args,
+                extra: if matches!(
+                    key.kind,
+                    SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
+                ) {
+                    key.extra
+                } else {
+                    0
+                },
+            });
+        }
     }
 
     fn recycle_key_scope(&mut self, mut s: KeyScope) {
@@ -4019,6 +4089,11 @@ impl Sema<'_, '_> {
         }
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
+        if !s.shadow_failed
+            && matches!(close, DeductionClose::Failed { .. } | DeductionClose::Rejected { .. })
+        {
+            self.delegate_charged_placed_children(id, &mut s);
+        }
         let key = match close {
             DeductionClose::Succeeded => None,
             DeductionClose::Aborted => {
