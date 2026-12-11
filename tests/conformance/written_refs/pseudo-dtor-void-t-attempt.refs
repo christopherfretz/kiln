@@ -47,7 +47,7 @@ spec-miss  81:58 spec=PN@81:27 frame=discarded-no-key
 36:44-36:46  expr  'dv' -> (dependent) in=f@36:25 def=1+adl
 36:44-36:46  expr  'dv' def=dv@14:24
 36:44-36:46  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 spec=f<int>@36:25 adl-ns= routes=ord(::->dv@14:24)
-36:44-36:46  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 adl-ns= routes=ord(::->dv@14:24) failed
+36:44-36:46  expr  'dv' -> dv<int &>@14:24 found=dv@14:24 key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 adl-ns= routes=ord(::->dv@14:24) failed
 36:55-36:56  type  'T' -> T@36:17 tilde=36:54 in=f@36:25
 36:58-36:59  operator  ',' -> (dependent) in=f@36:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 36:58-36:59  operator  ',' -> (builtin) spec=f<int>@36:25 how=builtin routes=none
@@ -174,9 +174,9 @@ spec-miss  81:58 spec=PN@81:27 frame=discarded-no-key
 94:19-94:20  type  'Z' -> Z@16:8 in=static_assert@94:1
 94:16-94:18  nns  'QT' -> QT@90:41 in=static_assert@94:1
 94:23-94:24  expr  'v' -> QT<Z>::v@90:68 q=94:16 in=static_assert@94:1
-keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 rows=1 unaccounted=0 failed
-keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 fail=sema_pseudo_dtor_type_mismatch
-keys  key=deduce:f(int) -> decltype(dv<(enclosing function)::type-parameter-0-0 &>().~(enclosing function)::type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 place=written:expr@38:31
+keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 rows=1 unaccounted=0 failed
+keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 fail=sema_pseudo_dtor_type_mismatch
+keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 place=written:expr@38:31
 keys  key=partial:P@21:27<X, void> rows=1 unaccounted=0
 keys  key=partial:P@21:27<X, void> place=written:nns@22:15
 keys  key=partial:P@21:27<X, void> place=unplaced reason=unrecorded-selection

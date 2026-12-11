@@ -2770,7 +2770,11 @@ impl<'a> AstNames<'a> {
         let plain = self.unrecorded();
         self.span(None, crate::fn_names::DEPENDENT, out, |o| plain.write_decl_name_value(name, o));
         if let Some(&l) = self.ast.templates.expr_targs.get(e) {
-            write_arg_list(&self.ast.types, self, l, out);
+            if self.key || self.subst_key_args {
+                write_arg_list_canonical(&self.ast.types, self, l, out);
+            } else {
+                write_arg_list(&self.ast.types, self, l, out);
+            }
         }
     }
 
@@ -2882,10 +2886,14 @@ impl AstNames<'_> {
         out: &mut String,
     ) {
         if self.key {
-            self.write_key_name(decl, out);
+            if scoped && self.ast.template_parm(decl).is_none() {
+                self.write_key_name(decl, out);
+            } else {
+                self.write_key_component(decl, out);
+            }
             return;
         }
-        if self.subst_key_args && self.write_subst_scoped_decl(decl, out) {
+        if self.subst_key_args && scoped && self.write_subst_scoped_decl(decl, out) {
             return;
         }
         let n = self.ast.decls.get(decl);
@@ -3001,6 +3009,10 @@ impl TypeNames for AstNames<'_> {
 
     fn key_arguments(&self) -> bool {
         self.subst_key_args
+    }
+
+    fn key_nns(&self) -> bool {
+        self.key || self.subst_key_args
     }
 
     fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
