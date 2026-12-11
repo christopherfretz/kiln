@@ -13695,18 +13695,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   or, under the class's own open extent, when that extent has already missed. A member alias template
   that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
   helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
-  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. A partial
-  specialization's template-argument list is read at its head, before its class extent opens: those
-  reads are replayed into that extent. Not covered: a template declared at namespace scope has no bit
-  yet (reads made by a declaration at namespace scope, an out-of-line definition of a placeholder member
-  and a namespace-scope alias template's definition included). A
+  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. What a
+  template's head reads (its default template arguments, a partial specialization's template-argument
+  list) is its pattern's, wherever the template is declared: a class template's or partial
+  specialization's head reads are replayed into its class extent when that opens; a function or alias
+  template's head and declaration reads, and a variable template's head, declaration and initializer
+  reads, are replayed into an extent of the pattern when the template declaration is formed (a variable
+  template's when its head ends), whose miss puts the pattern and its template in `extent_miss`, read by
+  its keys (rule P), by the lookups that find it (rule M) and by the instantiation of a variable
+  template's specialization. Not covered: reads made by a non-template declaration at namespace scope
+  and by an out-of-line definition of a placeholder member have no bit yet. A
   specialization's own completion is linked as for any other read, so a reader of `KeyedBase<int>` whose
   `BaseClause` key is charged is still complete (D2: the class's own key holds that charge). Known
   limits: a reader of the class's completion that reads the base choice with no lookup (a conversion to
   a base, `__is_base_of`/`__is_convertible`, argument-dependent lookup through an associated base's
   friend, an inherited conversion function) is not charged by it (rule B, later work); a child key's
   account that grows after an extent resolved it as certified is not seen again; a base reader with no
-  completion request is found only by the read audit; a child key relied on while it is still open (a
+  completion request is not charged (the read audit that would find it is later work); a child key relied on while it is still open (a
   cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it

@@ -1032,6 +1032,14 @@ impl Sema<'_, '_> {
 
     /// Leaves the template parameter scope of the innermost head.
     pub fn act_on_finish_template_decl(&mut self) {
+        if let Some(&(depth, pattern, t)) = self.key_scopes.head_vars.last()
+            && depth >= self.templ.heads.len()
+        {
+            let _ = self.key_scopes.head_vars.pop();
+            if depth == self.templ.heads.len() {
+                self.note_template_head_reads(pattern, t);
+            }
+        }
         if let Some(i) = self.scopes.iter().rposition(|s| s.kind == ScopeKind::TemplateParams) {
             self.scopes.truncate(i);
         }
@@ -2427,6 +2435,17 @@ impl Sema<'_, '_> {
         }
         if let (Some(old), true) = (old, heads_match) {
             self.record_inherited_defaults(list, old);
+        }
+        // The head's reads are the pattern's (spec/ast.md §18.14.11): a
+        // class template's extent takes them over when it opens, a variable
+        // template's with its initializer when its head ends.
+        match kind {
+            DeclKind::ClassTemplate => {}
+            DeclKind::VarTemplate => {
+                let depth = self.templ.heads.len();
+                self.key_scopes.head_vars.push((depth, pattern, t));
+            }
+            _ => self.note_template_head_reads(pattern, t),
         }
         Some(t)
     }

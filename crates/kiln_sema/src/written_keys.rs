@@ -1502,6 +1502,11 @@ pub(crate) struct KeyScopes {
     /// ([`Sema::begin_class_extent`]). Cleared when no head is open.
     /// Transient.
     head_reads: std::cell::RefCell<Vec<(u32, DeclId, bool)>>,
+    /// The variable templates whose head is open, with the number of heads
+    /// open when each took its head: its head's, declaration's and
+    /// initializer's reads are taken over when that head ends
+    /// ([`Sema::note_template_head_reads`]). Transient.
+    pub(crate) head_vars: Vec<(usize, DeclId, DeclId)>,
     /// Memoized [`Sema::base_choice_missed`] answers of complete classes,
     /// valid for `base_choice_partials` partial specializations (purity
     /// depends on them). Transient.
@@ -5887,31 +5892,60 @@ impl Sema<'_, '_> {
             return None;
         }
         let me = self.begin_member_extent(r, true);
-        // A partial specialization's template-argument list was read
-        // before this extent opened, at its head (rules L and M): those
-        // reads are the pattern's too (rule P reads its bit).
+        // A class template's head (its default template arguments) and a
+        // partial specialization's template-argument list were read before
+        // this extent opened (rules L and M): those reads are the
+        // pattern's too, read by every instantiation (F12).
         if me.active
             && (self.kind_of(r) == DeclKind::ClassTemplatePartialSpecialization
-                || self.ast.partial_spec_info(r).is_some())
-            && let Some(start) = self.head_refs_start()
+                || self.ast.partial_spec_info(r).is_some()
+                || self.ast.described_template(r).is_some())
         {
-            let target = self.charge_target();
-            let counted =
-                self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
-            let replay: Vec<(DeclId, bool)> = self
-                .key_scopes
-                .head_reads
-                .get_mut()
-                .iter()
-                .filter(|&&(pos, ..)| pos >= start)
-                .map(|&(_, c, m)| (c, m))
-                .collect();
-            let q = self.key_scopes.base_choice_reads.get_mut();
-            for (class, member) in replay {
-                q.push(BaseChoiceRead { class, member, target, counted, owner: None });
-            }
+            self.replay_head_reads();
         }
         Some(me)
+    }
+
+    /// Queues the reads (rules L and M) made since the innermost template
+    /// head began ([`KeyScopes::head_reads`]) on the innermost holder,
+    /// the extent of the entity that head declares.
+    fn replay_head_reads(&mut self) {
+        let Some(start) = self.head_refs_start() else { return };
+        let target = self.charge_target();
+        let counted =
+            self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
+        // Logged in written-refs order: the head's reads are the tail.
+        let reads = self.key_scopes.head_reads.get_mut();
+        let from = reads.iter().rposition(|&(pos, ..)| pos < start).map_or(0, |i| i + 1);
+        let replay: Vec<(DeclId, bool)> = reads[from..].iter().map(|&(_, c, m)| (c, m)).collect();
+        let q = self.key_scopes.base_choice_reads.get_mut();
+        for (class, member) in replay {
+            q.push(BaseChoiceRead { class, member, target, counted, owner: None });
+        }
+    }
+
+    /// The reads (rules L and M) a function, variable or alias template's
+    /// head made, and, for a variable template, its declaration and
+    /// initializer, are its pattern's (spec/ast.md §18.14.11, F12): read
+    /// under an extent of `pattern`, a miss puts `pattern` and its
+    /// template declaration `template` in `extent_miss`, the bit its keys
+    /// (rule P) and the lookups that find it (rule M) read. Not observed:
+    /// the holder the reads were made under was charged by them.
+    pub(crate) fn note_template_head_reads(&mut self, pattern: DeclId, template: DeclId) {
+        if !self.extent_events_possible()
+            || !self.inst.stack.is_empty()
+            || self.key_scopes.head_reads.get_mut().is_empty()
+        {
+            return;
+        }
+        let me = self.begin_member_extent(pattern, false);
+        if !me.active {
+            return;
+        }
+        self.replay_head_reads();
+        if self.end_member_extent_as(me, Some((Some(pattern), MemberFact::Declaration))) {
+            let _ = self.insert_extent_miss(template);
+        }
     }
 
     /// Ends an extent begun by [`Self::begin_class_extent`]. The extent is
@@ -6010,6 +6044,17 @@ impl Sema<'_, '_> {
         if self.extent_events_recorded()
             && (self.pattern_bit_set(template) || self.pattern_bit_set(region_decl))
         {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// A variable template's specialization reads the definition-time bit
+    /// of its template (rule P; its head's, declaration's and initializer's
+    /// reads, [`Self::note_template_head_reads`]): called under the
+    /// specialization's extent, as a class instantiation reads its
+    /// pattern's ([`Self::note_pattern_extent_miss`]).
+    pub(crate) fn note_var_template_bit(&mut self, tmpl: DeclId) {
+        if self.extent_events_recorded() && self.pattern_bit_set(tmpl) {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
@@ -6168,6 +6213,13 @@ impl Sema<'_, '_> {
         {
             return;
         }
+        // A read in a template head is its template's whatever holds it
+        // now (F12): logged for the pattern's extent to take over.
+        for &class in through {
+            if self.base_choice_candidate(class) {
+                self.log_head_read(class, false);
+            }
+        }
         let target = self.charge_target();
         let ks = &self.key_scopes;
         if !matches!(
@@ -6184,7 +6236,6 @@ impl Sema<'_, '_> {
         for &class in through {
             if self.base_choice_candidate(class) {
                 q.push(BaseChoiceRead { class, member: false, target, counted, owner });
-                self.log_head_read(class, false);
             }
         }
     }
@@ -6322,6 +6373,8 @@ impl Sema<'_, '_> {
         else {
             return;
         };
+        let hit = self.ast.first(hit);
+        self.log_head_read(hit, true);
         let target = self.charge_target();
         if !matches!(
             target.holder,
@@ -6330,7 +6383,6 @@ impl Sema<'_, '_> {
             return;
         }
         let counted = ks.shadow_alias_replays == 0 && ks.image_builds == 0;
-        let hit = self.ast.first(hit);
         ks.base_choice_reads.borrow_mut().push(BaseChoiceRead {
             class: hit,
             member: true,
@@ -6338,7 +6390,6 @@ impl Sema<'_, '_> {
             counted,
             owner: None,
         });
-        self.log_head_read(hit, true);
     }
 
     /// Whether `d` is a member whose own bit a lookup that finds it reads

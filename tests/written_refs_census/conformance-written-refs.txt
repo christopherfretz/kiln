@@ -1,16 +1,16 @@
 files=483
 spec-misses=28
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
-withheld-run=694
+withheld-run=699
 inert-key-commits=22
 dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 377  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=229 b=118 c=162 d=241 e=32 f=0 g=953 h=66 i=383 j=165
-kind=alias keys=717 complete=408 certified=403 no-account=0 rows=468 unkeyed=8 failed=35 rejected=0 diverged=3
+extent-charges: a=229 b=118 c=162 d=241 e=32 f=0 g=999 h=66 i=383 j=180
+kind=alias keys=741 complete=419 certified=412 no-account=0 rows=485 unkeyed=8 failed=35 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 308  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 321  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=407 complete=149 certified=145 no-account=0 rows=394 unkeyed=0
@@ -78,9 +78,9 @@ spec-misses by template:
   misses=1 tus=1 frame=committed-repeat template=q7
 unaccounted leaves by template family:
   kind=alias unaccounted=27 no-account=0 tus=5 template=Conv
+  kind=alias unaccounted=16 no-account=0 tus=1 template=GetMine
   kind=alias unaccounted=15 no-account=0 tus=8 template=A
   kind=nttp-type unaccounted=14 no-account=0 tus=7 template=N
-  kind=alias unaccounted=13 no-account=0 tus=1 template=GetMine
   kind=alias unaccounted=13 no-account=0 tus=2 template=Ret
   kind=partial unaccounted=12 no-account=0 tus=7 template=P
   kind=sat unaccounted=12 no-account=0 tus=6 template=C
@@ -157,6 +157,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=2 no-account=0 tus=2 template=Empty2
   kind=alias unaccounted=2 no-account=0 tus=2 template=EqTriv
   kind=alias unaccounted=2 no-account=0 tus=1 template=GetBad
+  kind=alias unaccounted=2 no-account=0 tus=1 template=HV
   kind=alias unaccounted=2 no-account=0 tus=2 template=InT
   kind=alias unaccounted=2 no-account=0 tus=1 template=N
   kind=alias unaccounted=2 no-account=0 tus=2 template=NtConv
@@ -439,6 +440,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=Ctor0b
   kind=alias unaccounted=1 no-account=0 tus=1 template=EmptyIn
   kind=alias unaccounted=1 no-account=0 tus=1 template=FT
+  kind=alias unaccounted=1 no-account=0 tus=1 template=G3
   kind=alias unaccounted=1 no-account=0 tus=1 template=GB5::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=GC5::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=GF5::rd
@@ -448,6 +450,12 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=GetQ
   kind=alias unaccounted=1 no-account=0 tus=1 template=GetTT
   kind=alias unaccounted=1 no-account=0 tus=1 template=GetV
+  kind=alias unaccounted=1 no-account=0 tus=1 template=H3
+  kind=alias unaccounted=1 no-account=0 tus=1 template=H4
+  kind=alias unaccounted=1 no-account=0 tus=1 template=H5
+  kind=alias unaccounted=1 no-account=0 tus=1 template=H6
+  kind=alias unaccounted=1 no-account=0 tus=1 template=HA
+  kind=alias unaccounted=1 no-account=0 tus=1 template=HF
   kind=alias unaccounted=1 no-account=0 tus=1 template=Inv
   kind=alias unaccounted=1 no-account=0 tus=1 template=LA
   kind=alias unaccounted=1 no-account=0 tus=1 template=LB
@@ -458,6 +466,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=MemTy
   kind=alias unaccounted=1 no-account=0 tus=1 template=N1::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=NC::rd
+  kind=alias unaccounted=1 no-account=0 tus=1 template=NG
   kind=alias unaccounted=1 no-account=0 tus=1 template=NIn
   kind=alias unaccounted=1 no-account=0 tus=1 template=NM::In::rd
   kind=alias unaccounted=1 no-account=0 tus=1 template=NdA

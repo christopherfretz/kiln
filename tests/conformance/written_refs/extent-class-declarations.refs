@@ -959,9 +959,10 @@ keys  key=alias:MemT@46:26<Out::In> unaccounted-misses=1
 keys  key=alias:MemT@46:26<OutC::InC> rows=1 unaccounted=0 cert=1
 keys  key=alias:MemT@46:26<OutC::InC> place=written:template@120:13
 keys  key=alias:MemT@46:26<OutC::InC> root[0]=typename OutC::InC::type
-keys  key=alias:NG@250:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:NG@250:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:NG@250:26<int> place=written:template@251:13
 keys  key=alias:NG@250:26<int> root[0]=TrB<long>::type
+keys  key=alias:NG@250:26<int> unaccounted-misses=1
 keys  key=alias:NtDef@43:26<LE> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtDef@43:26<LE> place=written:template@92:12
 keys  key=alias:NtDef@43:26<LE> root[0]=IC<bool, __is_nothrow_constructible(LE)>
