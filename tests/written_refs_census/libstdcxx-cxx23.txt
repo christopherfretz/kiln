@@ -5,9 +5,9 @@ withheld-run=10387
 inert-key-commits=146
 dependent-no-account-commits=0
 failed-run-no-remark=0
-place-incomplete:  unrecorded-selection 611  unswept:hook 2  unswept:spec-replay 17
+place-incomplete:  unrecorded-selection 613  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=69
-extent-charges: a=31 b=264 c=456 d=170 e=42 f=0 g=948 h=65
+extent-charges: a=31 b=264 c=456 d=170 e=42 f=0 g=982 h=65
 kind=alias keys=2246 complete=2134 no-account=0 rows=1875 unkeyed=36 failed=146 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 112  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
@@ -23,9 +23,9 @@ kind=constexpr-body keys=7 complete=7 no-account=0 rows=3 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=367 complete=367 no-account=0 rows=269 unkeyed=0 failed=289 rejected=78 diverged=0
+kind=deduce keys=369 complete=351 no-account=0 rows=269 unkeyed=0 failed=289 rejected=80 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 18  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=678 complete=635 no-account=0 rows=456 unkeyed=40
@@ -73,6 +73,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=14 no-account=0 tus=1 template=std::ranges::__imove::__adl_imove
   kind=base-clause unaccounted=13 no-account=0 tus=1 template=std::is_convertible
   kind=sat unaccounted=13 no-account=0 tus=1 template=std::span::span<_Type, _Extent>
+  kind=deduce unaccounted=12 no-account=0 tus=1 template=std::tuple::tuple<type-parameter-0-0...>
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::range
   kind=alias unaccounted=11 no-account=0 tus=1 template=std::__is_constructible_impl
   kind=base-clause unaccounted=11 no-account=0 tus=1 template=std::__is_implicitly_default_constructible
@@ -91,6 +92,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::__eligible_pair_like
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::contiguous_iterator
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::__is_nothrow_constructible_impl
+  kind=deduce unaccounted=6 no-account=0 tus=1 template=std::pair::pair<_T1, _T2>
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::__detail::__iter_with_nested_types
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::basic_string_view::basic_string_view<_CharT, _Traits>
   kind=sat unaccounted=6 no-account=0 tus=1 template=std::convertible_to
