@@ -17,7 +17,9 @@
 // charged) still passes the charge up: a partial match selected by an alias
 // cold, already selected (warm) and read inside an expression. Section 6:
 // the attempts of a successful deduction, placed at the call's row in an
-// alias; a memoized deduction is a known gap (WP-5107).
+// alias; a memoized deduction is a known gap (WP-5107). Section 7: further
+// known gaps (WP-5107): a deduction nested in another, a class template
+// specialization's member, a second alias making a memoized call.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: subst-child-charges.refs
@@ -171,3 +173,59 @@ static_assert(decltype(fh(0))::value > 0);
 template <class T> using AH = IC<int, decltype(fh(T()))::value + 0>;
 static_assert(AF<int>::value + AFC<int>::value + AG<int>::value + AGC<int>::value > 0);
 static_assert(AH<int>::value > 0);
+
+// 7. Known gaps (WP-5107): a charge one level down that no delegation
+// reaches. `AJ` and `AK` call a function whose successful deduction calls
+// `fj` (in its return type) or `fk` (in a default template argument): the
+// nested deduction commits no key and places its attempts at a row of the
+// outer one, which commits no key either. `CN`, `DO` and `HP` make that
+// call in a concept, a default argument and a partial specialization's
+// pattern. `AL` and `AL2` read a class template specialization's member,
+// whose declaration's attempts are placed in the specialization (an entity
+// home); with the `int` value `AL` is charged. `AM2` makes the call `AM`
+// made, whose deduction is memoized.
+template <class T, class = void> struct PJ { static constexpr int value = 2; };
+template <class T> struct PJ<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PJ<T>::value> fj(T);
+template <class T> auto gj(T t) -> decltype(fj(t));
+template <class T> using AJ = IC<int, decltype(gj(T()))::value + 0>;
+template <class T, class = void> struct PK { static constexpr int value = 2; };
+template <class T> struct PK<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PK<T>::value> fk(T);
+template <class T, class R = decltype(fk(T()))> R gk(T);
+template <class T> using AK = IC<int, decltype(gk(T()))::value + 0>;
+template <class T, class = void> struct PN { static constexpr int value = 2; };
+template <class T> struct PN<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PN<T>::value> fn(T);
+template <class T> auto gn(T t) -> decltype(fn(t));
+template <class T> concept CN = decltype(gn(T()))::value == 1;
+template <class T, class = void> struct PO { static constexpr int value = 2; };
+template <class T> struct PO<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PO<T>::value> fo(T);
+template <class T> auto go(T t) -> decltype(fo(t));
+template <class T, int V = decltype(go(T()))::value> struct DO { static constexpr int value = V; };
+template <class T, class = void> struct PQ { static constexpr int value = 2; };
+template <class T> struct PQ<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PQ<T>::value> fq(T);
+template <class T> auto gq(T t) -> decltype(fq(t));
+template <class T, class = void> struct HP { static constexpr int value = 2; };
+template <class T> struct HP<T, typename EI<decltype(gq(T()))::value == 1, void>::type> {
+  static constexpr int value = 1;
+};
+template <class T, class = void> struct PL { static constexpr int value = 2; };
+template <class T> struct PL<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> struct Box { static auto get() -> IC<int, PL<T>::value>; };
+template <class T> using AL = IC<int, decltype(Box<T>::get())::value + 0>;
+template <class T, class = void> struct PB { static constexpr int value = 2; };
+template <class T> struct PB<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PB<T>::value> fb(T);
+template <class T> struct Box2 { static auto get() -> decltype(fb(T())); };
+template <class T> using AL2 = IC<int, decltype(Box2<T>::get())::value + 0>;
+template <class T, class = void> struct PM { static constexpr int value = 2; };
+template <class T> struct PM<T, typename EI<Cw<Wrap<T>>, void>::type> { static constexpr int value = 1; };
+template <class T> IC<int, PM<T>::value> fm(T);
+template <class T> using AM = IC<int, decltype(fm(T()))::value + 0>;
+template <class T> using AM2 = IC<int, decltype(fm(T()))::value + 0>;
+static_assert(AJ<int>::value + AK<int>::value + (CN<int> ? 1 : 2) + DO<int>::value > 0);
+static_assert(HP<int>::value + AL<int>::value + AL2<int>::value > 0);
+static_assert(AM<int>::value + AM2<int>::value > 0);

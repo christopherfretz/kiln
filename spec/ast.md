@@ -13499,7 +13499,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   partial match whose miss is in the concept-id it delegates to) is thus delegated to. The close
   walks the keys its unreached children reach once, together; past 1024 keys every such child is
   delegated to. A consumer following the parent's delegations thus reaches every charge placed under
-  it, on the parent's success and failure alike: before this rule an Alias key whose substitution selected an accepted partial
+  it (at its `Subst` place or at a row it recorded), on the parent's success and failure alike,
+  except for the known limits below (WP-5107): before this rule an Alias key whose substitution selected an accepted partial
   specialization with a miss (`template <class T> using A = IC<int, H<T>::value>;`) committed with
   account zero and no edge to the `PartialMatch` key, since an Alias key has no row-based value
   accounting and only a failed attempt records an attempt edge. A child that is not read for the
@@ -13508,7 +13509,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   call's row instead, and when that row is one an enclosing recording key recorded they are that
   key's children like those at its `Subst` place (in `template <class T> using A = IC<int,
   decltype(f(T()))::value + 0>;`, `A` delegates to a charged partial match `f`'s signature selects).
-  A call whose deduction is memoized places no attempt (§18.14.12): a known limit, WP-5107. In a
+  Known limits (WP-5107), where a parent whose value depends on a charged selection records no
+  edge to it: an attempt placed at a row of a successful deduction nested in another keyless
+  successful deduction (a call in a function template's signature or default template argument,
+  itself called from the parent), since neither deduction commits a key; an attempt placed in an
+  entity home (a class template specialization's member declaration, such as the return type of a
+  static member function the parent calls); and a call whose deduction is memoized, which places
+  no attempt (§18.14.12), including a second alias making the same call as a first. In a
   constant evaluation
   every node kind is listed as transparent or charges, and every entry to the evaluator notes its root. A
   static assertion computes no value and raises no charge.
@@ -14752,8 +14759,8 @@ special-member, type-trait, and partial-specialization match attempts:
   selection change at the repeat call appears directly as a written-ref
   difference at the call row itself. Nor does the hit re-link the attempt
   keys its signature placed, so a recording key whose call hits the memo
-  records no delegation to a charged one (§18.14.11): a known limit,
-  WP-5107.
+  (a second alias making the same call as a first, among others) records
+  no delegation to a charged one (§18.14.11): a known limit, WP-5107.
 - **Rollback and rekeying:** `truncate`, `drop_specs_since`, `update_spec`,
   `pin_token_less_since`, `replace_token_less_cause_since`,
   `drop_token_less_matching`, `rekey_token_less_since`, and `claim_range`

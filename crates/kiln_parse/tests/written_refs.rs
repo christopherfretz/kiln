@@ -39890,7 +39890,7 @@ fn key_closures(
 /// placed at `subst:` under them, with their own account: charged through
 /// their delegations, complete on their own account except `FL`, which a
 /// charged default argument it delegates to charges as well.
-const SUBST_CHILD_CHARGED: [(&str, u16); 18] = [
+const SUBST_CHILD_CHARGED: [(&str, u16); 19] = [
     ("alias:K2<int>", 0),
     ("default:DS<int>", 0),
     ("partial:PS<int, void>", 0),
@@ -39909,6 +39909,25 @@ const SUBST_CHILD_CHARGED: [(&str, u16); 18] = [
     ("alias:AZ2<int>", 0),
     ("alias:AF<int>", 0),
     ("alias:AG<int>", 0),
+    ("alias:AM<int>", 0),
+];
+
+/// Known gaps (WP-5107), pinned as they are today in both value twins: a
+/// parent that reaches no charge although its value flips. `AH` and `AM2`
+/// call a function whose deduction is memoized; `AJ`, `AK`, `CN`, `DO` and
+/// `HP` call one whose successful deduction calls another; `AL2` reads a
+/// class template specialization's member that makes that call (`AL`, whose
+/// member selects the partial match itself, is charged with the `int` value
+/// only).
+const SUBST_CHILD_GAPS: [&str; 8] = [
+    "alias:AH<int>",
+    "alias:AM2<int>",
+    "alias:AJ<int>",
+    "alias:AK<int>",
+    "sat:CN<int>",
+    "default:DO<int>",
+    "partial:HP<int, void>",
+    "alias:AL2<int>",
 ];
 
 /// Their clean twins, and the reads that cannot reach the selection.
@@ -39943,7 +39962,7 @@ const SUBST_CHILD_COMPLETE: [&str; 16] = [
 /// twins stay complete. With `W`'s `noexcept` over `sizeof(int)` and over
 /// `sizeof(long)`, every charged parent's value flips (clang 19's and 22's,
 /// checked by the static assertions) while it stays charged, at compat 19
-/// and 22. A memoized deduction (`AH`) is a known gap (WP-5107).
+/// and 22. The rows of [`SUBST_CHILD_GAPS`] are known gaps (WP-5107).
 #[test]
 fn subst_child_charges_reach_their_parent() {
     use std::fmt::Write as _;
@@ -39966,6 +39985,9 @@ static_assert(AP2<int>::value == {a} && AW2<int>::value == {a} && AZ2<int>::valu
 static_assert(AP2C<int>::value == 1 && AW2C<int>::value == 1 && AZ2C<int>::value == 1);
 static_assert(AF<int>::value == {a} && AG<int>::value == {a} && AH<int>::value == {a});
 static_assert(AFC<int>::value == 1 && AGC<int>::value == 1);
+static_assert(AJ<int>::value == {a} && AK<int>::value == {a} && CN<int> == ({a} == 1));
+static_assert(DO<int>::value == {a} && HP<int>::value == {a} && AL<int>::value == {a});
+static_assert(AL2<int>::value == {a} && AM<int>::value == {a} && AM2<int>::value == {a});
 "
             );
             let (keys, dump) = key_closures("subst_child_charges.cpp", &twin, compat);
@@ -39978,11 +40000,12 @@ static_assert(AFC<int>::value == 1 && AGC<int>::value == 1);
             for label in SUBST_CHILD_COMPLETE {
                 assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
             }
-            // Known gap (WP-5107): `AH` calls `fh` after its deduction for
-            // the same arguments was memoized, which places no attempt at
-            // `AH`'s call row, so `AH` stays complete while its value flips.
-            let gap = "alias:AH<int>";
-            assert_eq!(keys.get(gap), Some(&(Some(0), false)), "{}", at(gap));
+            // Known gaps (WP-5107): complete while their values flip.
+            for gap in SUBST_CHILD_GAPS {
+                assert_eq!(keys.get(gap), Some(&(Some(0), false)), "{}", at(gap));
+            }
+            let entity = "alias:AL<int>";
+            assert_eq!(keys.get(entity), Some(&(Some(0), size == "int")), "{}", at(entity));
         }
     }
 }
