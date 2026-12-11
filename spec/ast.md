@@ -13482,10 +13482,26 @@ Over-reporting is acceptable; under-reporting is a defect.
   consults the bit), and its initializer is not proved, whatever its type, for the variable and for
   every specialization instantiated from it: a constructor chosen by a base query of a missed class
   (`X(Meta *)` over `X(Other *)` for a `D6 *` argument) charges every reader although the built
-  expression names neither class. Not covered (known gaps): non-dependent reads in the other parts of
-  a template's definition (a function template's body, a default argument, a default member
-  initializer, an enumerator) and the body of a non-template constexpr function or constructor, which
-  their static proofs accept. A scope that closes without a key after it recorded a charge
+  expression names neither class. The other declaration parts whose non-dependent parts are resolved
+  once where they are written run under the same read scope (WP-5078): a templated function's body
+  (its ctor-initializers included), a default argument, a default member initializer, an
+  enumerator's value and an exception specification (a function's, inline or replayed after its
+  class). When the scope misses it marks the part's owner: the function (body), the parameter, the
+  field or the enumerator enters `extent_miss`, and the function's first declaration enters
+  `exc_spec_miss` (an exception specification). Every static proof that reuses the part consults the
+  bit along the instantiated-from chain: `function_body_is_proved`, the constexpr definition and
+  delegation checks (`has_dependent_constexpr_definition`, the constexpr-body delegation, the
+  constructor pattern's member initializers), `default_arg_is_proved`, `field_nsdmi_is_proved` and
+  the default member initializer check, `enum_part_is_proved` and the enumerator initializer check
+  (an enumerator reads every enumerator before it, so one counting up from a missed value is not
+  proved, a sibling before it or in another enumeration is), `exception_spec_is_proved` and
+  `exc_spec_is_fixed`; `type_has_fixed_layout` fails for an enumeration whose values read a missed
+  class (its underlying type follows them) as it does for a class whose array bound or bit-field
+  width did (link completion already enters such a class). A missed part charges every key that
+  reaches it, whichever reached it first; a read that does not reach it (the body's declared return
+  type, a default argument or member initializer that is replaced, another member) stays complete.
+  Not covered (known gap): the body of a non-template constexpr function or constructor, which its
+  static proof accepts. A scope that closes without a key after it recorded a charge
   charges its parent. A key thus relies on other work only through a delegation it records, an entity whose
   every evaluation was held by a key of that entity, or a proved part; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
