@@ -47,11 +47,11 @@
 72:32-72:33  nns  'U' -> U@71:19 in=(anonymous)@72:54
 72:35-72:40  expr  'value' -> (dependent) q=72:32 in=(anonymous)@72:54 dep-lookup=type-member
 72:35-72:40  expr  'value' -> ValProv<int>::value@67:25 spec=HasValRead<int>::test<ValProv<int>>@72:15
-72:35-72:40  expr  'value' -> ValProv<long>::value@67:25 key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 failed
+72:35-72:40  expr  'value' -> ValProv<long>::value@67:25 key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 failed
 72:29-72:31  nns  'EI' -> EI@26:8 in=(anonymous)@72:54
 72:48-72:52  type  'type' -> (dependent) q=72:29 in=(anonymous)@72:54 dep-lookup=type-member
 72:48-72:52  type  'type' -> EI<true, int>::type@29:9 spec=HasValRead<int>::test<ValProv<int>>@72:15
-72:48-72:52  type  'type' -> (unresolved) key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
+72:48-72:52  type  'type' -> (unresolved) key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
 75:49-75:50  type  'T' -> T@69:17 in=HasValRead::value@75:21
 75:41-75:48  template  'ValProv' -> ValProv@66:8 in=HasValRead::value@75:21
 75:36-75:40  expr  'test' -> (dependent) in=HasValRead::value@75:21 def=2
@@ -76,11 +76,11 @@
 90:32-90:33  nns  'U' -> U@89:19 in=(anonymous)@90:54
 90:35-90:40  expr  'value' -> (dependent) q=90:32 in=(anonymous)@90:54 dep-lookup=type-member
 90:35-90:40  expr  'value' -> CtorValProv<int>::value@85:25 spec=HasCtorValRead<int>::test<CtorValProv<int>>@90:15
-90:35-90:40  expr  'value' -> CtorValProv<long>::value@85:25 key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 failed
+90:35-90:40  expr  'value' -> CtorValProv<long>::value@85:25 key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 failed
 90:29-90:31  nns  'EI' -> EI@26:8 in=(anonymous)@90:54
 90:48-90:52  type  'type' -> (dependent) q=90:29 in=(anonymous)@90:54 dep-lookup=type-member
 90:48-90:52  type  'type' -> EI<true, int>::type@29:9 spec=HasCtorValRead<int>::test<CtorValProv<int>>@90:15
-90:48-90:52  type  'type' -> (unresolved) key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
+90:48-90:52  type  'type' -> (unresolved) key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
 93:53-93:54  type  'T' -> T@87:17 in=HasCtorValRead::value@93:21
 93:41-93:52  template  'CtorValProv' -> CtorValProv@84:8 in=HasCtorValRead::value@93:21
 93:36-93:40  expr  'test' -> (dependent) in=HasCtorValRead::value@93:21 def=2
@@ -103,14 +103,14 @@
 104:35-104:36  nns  'U' -> U@103:19 in=(anonymous)@104:57
 104:38-104:43  expr  'value' -> (dependent) q=104:35 in=(anonymous)@104:57 dep-lookup=type-member
 104:38-104:43  expr  'value' -> ValProv<long>::value@67:25 spec=HasValReadFailed<long>::test<ValProv<long>>@104:17
-104:38-104:43  expr  'value' -> ValProv<int>::value@67:25 key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 failed
+104:38-104:43  expr  'value' -> ValProv<int>::value@67:25 key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 failed
 104:34-104:35  operator  '!' -> (dependent) in=(anonymous)@104:57 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
 104:34-104:35  operator  '!' -> (builtin) spec=HasValReadFailed<long>::test<ValProv<long>>@104:17 how=builtin routes=none
-104:34-104:35  operator  '!' -> (builtin) key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 how=builtin routes=none failed
+104:34-104:35  operator  '!' -> (builtin) key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 how=builtin routes=none failed
 104:31-104:33  nns  'EI' -> EI@26:8 in=(anonymous)@104:57
 104:51-104:55  type  'type' -> (dependent) q=104:31 in=(anonymous)@104:57 dep-lookup=type-member
 104:51-104:55  type  'type' -> EI<true, int>::type@29:9 spec=HasValReadFailed<long>::test<ValProv<long>>@104:17
-104:51-104:55  type  'type' -> (unresolved) key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 naming=EI<false, int>@26:8 failed
+104:51-104:55  type  'type' -> (unresolved) key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 naming=EI<false, int>@26:8 failed
 107:49-107:50  type  'T' -> T@101:17 in=HasValReadFailed::value@107:21
 107:41-107:48  template  'ValProv' -> ValProv@66:8 in=HasValReadFailed::value@107:21
 107:36-107:40  expr  'test' -> (dependent) in=HasValReadFailed::value@107:21 def=2
@@ -143,11 +143,11 @@
 122:32-122:33  nns  'U' -> U@121:19 in=(anonymous)@122:53
 122:35-122:39  expr  'flag' -> (dependent) q=122:32 in=(anonymous)@122:53 dep-lookup=type-member
 122:35-122:39  expr  'flag' -> EnumProv<int>::flag@117:17 spec=HasEnumRead<int>::test<EnumProv<int>>@122:15 naming=EnumProv<int>@116:8
-122:35-122:39  expr  'flag' -> EnumProv<long>::flag@117:17 key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 naming=EnumProv<long>@116:8 failed
+122:35-122:39  expr  'flag' -> EnumProv<long>::flag@117:17 key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 naming=EnumProv<long>@116:8 failed
 122:29-122:31  nns  'EI' -> EI@26:8 in=(anonymous)@122:53
 122:47-122:51  type  'type' -> (dependent) q=122:29 in=(anonymous)@122:53 dep-lookup=type-member
 122:47-122:51  type  'type' -> EI<true, int>::type@29:9 spec=HasEnumRead<int>::test<EnumProv<int>>@122:15
-122:47-122:51  type  'type' -> (unresolved) key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
+122:47-122:51  type  'type' -> (unresolved) key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 naming=EI<false, int>@26:8 failed
 125:50-125:51  type  'T' -> T@119:17 in=HasEnumRead::value@125:21
 125:41-125:49  template  'EnumProv' -> EnumProv@116:8 in=HasEnumRead::value@125:21
 125:36-125:40  expr  'test' -> (dependent) in=HasEnumRead::value@125:21 def=2
@@ -646,7 +646,7 @@ keys  key=base-clause:UseCtorValRead@96:8<int> place=unplaced reason=class-defin
 keys  key=base-clause:UseCtorValRead@96:8<int> root[0]=IC<bool, HasCtorValRead<int>::value>
 keys  key=base-clause:UseCtorValRead@96:8<int> unaccounted-misses=1
 keys  key=base-clause:UseCtorValRead@96:8<long> rows=1 unaccounted=1
-keys  key=base-clause:UseCtorValRead@96:8<long> delegation=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1
+keys  key=base-clause:UseCtorValRead@96:8<long> delegation=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1
 keys  key=base-clause:UseCtorValRead@96:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseCtorValRead@96:8<long> root[0]=IC<bool, HasCtorValRead<long>::value>
 keys  key=base-clause:UseCtorValRead@96:8<long> unaccounted-misses=1
@@ -672,7 +672,7 @@ keys  key=base-clause:UseEnumRead@128:8<int> place=unplaced reason=class-definit
 keys  key=base-clause:UseEnumRead@128:8<int> root[0]=IC<bool, HasEnumRead<int>::value>
 keys  key=base-clause:UseEnumRead@128:8<int> unaccounted-misses=1
 keys  key=base-clause:UseEnumRead@128:8<long> rows=1 unaccounted=1
-keys  key=base-clause:UseEnumRead@128:8<long> delegation=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1
+keys  key=base-clause:UseEnumRead@128:8<long> delegation=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1
 keys  key=base-clause:UseEnumRead@128:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseEnumRead@128:8<long> root[0]=IC<bool, HasEnumRead<long>::value>
 keys  key=base-clause:UseEnumRead@128:8<long> unaccounted-misses=1
@@ -720,12 +720,12 @@ keys  key=base-clause:UseValRead@78:8<int> place=unplaced reason=class-definitio
 keys  key=base-clause:UseValRead@78:8<int> root[0]=IC<bool, HasValRead<int>::value>
 keys  key=base-clause:UseValRead@78:8<int> unaccounted-misses=1
 keys  key=base-clause:UseValRead@78:8<long> rows=1 unaccounted=1
-keys  key=base-clause:UseValRead@78:8<long> delegation=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1
+keys  key=base-clause:UseValRead@78:8<long> delegation=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1
 keys  key=base-clause:UseValRead@78:8<long> place=unplaced reason=class-definition
 keys  key=base-clause:UseValRead@78:8<long> root[0]=IC<bool, HasValRead<long>::value>
 keys  key=base-clause:UseValRead@78:8<long> unaccounted-misses=1
 keys  key=base-clause:UseValReadFailed@110:8<int> rows=1 unaccounted=1
-keys  key=base-clause:UseValReadFailed@110:8<int> delegation=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1
+keys  key=base-clause:UseValReadFailed@110:8<int> delegation=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1
 keys  key=base-clause:UseValReadFailed@110:8<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseValReadFailed@110:8<int> root[0]=IC<bool, HasValReadFailed<int>::value>
 keys  key=base-clause:UseValReadFailed@110:8<int> unaccounted-misses=1
@@ -736,16 +736,16 @@ keys  key=base-clause:UseValReadFailed@110:8<long> unaccounted-misses=1
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 rows=1 unaccounted=0 failed
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 fail=sema_typename_nested_not_found at=258:68
 keys  key=deduce:HasCandDefTarg<long>::test(int) -> char template<type-parameter-0-0, type-parameter-0-1><long>#default1/e1 place=spec:expr@262:36 in=HasCandDefTarg<long>@257:8
-keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
-keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=90:48
-keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 place=spec:expr@93:36 in=HasCtorValRead<long>@88:8
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=90:48
+keys  key=deduce:HasCtorValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><CtorValProv<long>>#deduce/e1 place=spec:expr@93:36 in=HasCtorValRead<long>@88:8
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 rows=0 unaccounted=0 failed
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 fail=child child=default:BoxDefault@239:8<TagProv<long>>#1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 delegation=default:BoxDefault@239:8<TagProv<long>>#1
 keys  key=deduce:HasDepDefaultArg<long>::test(BoxDefault<type-parameter-0-0, typename type-parameter-0-0::tag> *) -> char template<type-parameter-0-0><TagProv<long>>#deduce/e1 place=spec:expr@246:36 in=HasDepDefaultArg<long>@241:8
-keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
-keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=122:47
-keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)HasEnumRead<int>::test(typename EI<(<dependent type>)HasEnumRead<int>::(enclosing function)::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 place=spec:expr@125:36 in=HasEnumRead<long>@120:8
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=122:47
+keys  key=deduce:HasEnumRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::flag, int>::type *) -> char template<type-parameter-0-0><EnumProv<long>>#deduce/e1 place=spec:expr@125:36 in=HasEnumRead<long>@120:8
 keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
 keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=189:41
 keys  key=deduce:HasOwnQualMember<long>::test(typename type-parameter-0-0::enabler::type *) -> char template<type-parameter-0-0><EnablerProv<long>>#deduce/e1 place=spec:expr@192:36 in=HasOwnQualMember<long>@187:8
@@ -755,12 +755,12 @@ keys  key=deduce:HasOwnQualTmpl<long>::test(typename Extract<type-parameter-0-0>
 keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 rows=1 unaccounted=0 failed
 keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=140:54
 keys  key=deduce:HasSizeofRead<long>::test(typename EI<(bool)sizeof(type-parameter-0-0) == 1, int>::type *) -> char template<type-parameter-0-0><SizedProv<long>>#deduce/e1 place=spec:expr@143:36 in=HasSizeofRead<long>@138:8
-keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
-keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=72:48
-keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)HasValRead<int>::test(typename EI<(<dependent type>)HasValRead<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0>::type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 place=spec:expr@75:36 in=HasValRead<long>@70:8
-keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 rows=3 unaccounted=0 failed
-keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 fail=sema_typename_nested_not_found at=104:51
-keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!HasValReadFailed<int>::(enclosing function)::type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 place=spec:expr@107:36 in=HasValReadFailed<int>@102:8
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 rows=2 unaccounted=0 failed
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 fail=sema_typename_nested_not_found at=72:48
+keys  key=deduce:HasValRead<long>::test(typename EI<(<dependent type>)type-parameter-0-0::value, int>::type *) -> char template<type-parameter-0-0><ValProv<long>>#deduce/e1 place=spec:expr@75:36 in=HasValRead<long>@70:8
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 rows=3 unaccounted=0 failed
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 fail=sema_typename_nested_not_found at=104:51
+keys  key=deduce:HasValReadFailed<int>::test(typename EI<(<dependent type>)!type-parameter-0-0::value, int>::type *) -> double template<type-parameter-0-0><ValProv<int>>#deduce/e1 place=spec:expr@107:36 in=HasValReadFailed<int>@102:8
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 rows=1 unaccounted=0
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 place=spec:expr@246:36 in=HasDepDefaultArg<int>@241:8
 keys  key=default:BoxDefault@239:8<TagProv<int>>#1 root[0]=typename TagProv<int>::tag
