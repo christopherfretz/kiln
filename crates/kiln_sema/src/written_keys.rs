@@ -259,6 +259,41 @@ pub(crate) fn trait_reads_extents(t: TypeTrait) -> bool {
     matches!(trait_family(t), TraitFamily::ClassProperty | TraitFamily::Operation)
 }
 
+/// How a builtin trait evaluated inside a variable's initialization read
+/// scope is accounted (spec/ast.md §18.14.11, WP-5058).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum VarInitTraitRead {
+    /// A structural or qualifier trait ([`is_pure_type_trait`]): reads no
+    /// class definition; the gates are suspended while it is evaluated.
+    Pure,
+    /// Reads its operands' definitions (completion bits, bases, fields,
+    /// layout, selected members) and what it forms on them: every operand
+    /// is noted, so its subobject walk decides, and the gates note the
+    /// rest.
+    Operands,
+    /// Reads what no read set stands for (`__is_complete_type`: where the
+    /// unit completes a class): the variable is charged.
+    Charge,
+}
+
+/// The [`VarInitTraitRead`] of trait `t`. The pure list and the operand
+/// readers are explicit; any other trait, including one added later and
+/// not yet classified, charges, so none can read complete by default.
+pub(crate) fn var_init_trait_read(t: TypeTrait) -> VarInitTraitRead {
+    use TypeTrait as T;
+    match trait_family(t) {
+        TraitFamily::Pure => VarInitTraitRead::Pure,
+        TraitFamily::ClassProperty | TraitFamily::Operation => VarInitTraitRead::Operands,
+        TraitFamily::Charged => match t {
+            T::IsPointerInterconvertibleBaseOf
+            | T::IsLayoutCompatible
+            | T::IsStructural
+            | T::StructuredBindingSize => VarInitTraitRead::Operands,
+            _ => VarInitTraitRead::Charge,
+        },
+    }
+}
+
 /// The holder a non-dependent T1 / T2 trait was evaluated under (WP-5033
 /// M1): a recording key scope (index, serial), an entity extent (serial) or
 /// a deduction attempt (serial, default-argument part).
@@ -315,6 +350,14 @@ pub(crate) struct TraitReads {
     holder: HolderStamp,
     #[cfg(debug_assertions)]
     audited: bool,
+}
+
+/// An open read scope of a variable's initialization (spec/ast.md
+/// §18.14.11, WP-5058): where its reads start in `KeyScopes::class_reads`.
+/// Its drain is the variable's bit in `extent_miss`.
+#[derive(Debug)]
+pub struct VarInitReads {
+    mark: usize,
 }
 
 /// Which set a lazily computed member fact records its miss in (WP-5033
@@ -1401,6 +1444,12 @@ pub(crate) struct KeyScopes {
     /// proved only under that same holder, which received every event its
     /// evaluation raised. Transient: cleared when no holder is open.
     trait_holders: FxHashMap<ExprId, HolderStamp>,
+    /// The trait nodes of [`Self::trait_holders`] that are not T1 / T2 but
+    /// were evaluated inside a variable initialization read scope as
+    /// operand readers ([`VarInitTraitRead::Operands`], WP-5058): the scope
+    /// accounted them through the variable's bit, so they are proved for
+    /// the entity extent they were evaluated under. Transient, as above.
+    var_scope_traits: FxHashSet<ExprId>,
     /// The memoized M2 operand walks (spec/ast.md §18.14.11, WP-5033 r3):
     /// a pure cache of a function of the class structure and
     /// `TemplState::extent_miss`, kept sound by [`Sema::insert_extent_miss`]
@@ -1412,8 +1461,13 @@ pub(crate) struct KeyScopes {
     /// drains its own suffix. A `RefCell` because several gates only have
     /// `&Sema`. Transient: never carried in a PCH or BMI.
     class_reads: std::cell::RefCell<Vec<DeclId>>,
-    /// The number of open trait read scopes: the gates' one test.
+    /// The number of open read scopes (trait evaluations and variable
+    /// initializations): the gates' one test.
     class_read_depth: std::cell::Cell<u32>,
+    /// The open variable initialization read scopes (WP-5058), innermost
+    /// last: whether each was charged outright ([`VarInitTraitRead::Charge`]).
+    /// A trait scope closing inside one hands its reads on to it.
+    var_read_scopes: Vec<std::cell::Cell<bool>>,
     /// The open trait-form initializer re-evaluations (WP-5059), outermost
     /// first. Transient.
     trait_init_frames: Vec<TraitInitFrame>,
@@ -5907,6 +5961,19 @@ impl Sema<'_, '_> {
         new
     }
 
+    /// Records variable `var` (a first declaration) in
+    /// `TemplState::extent_miss` as its initialization's read scope ends
+    /// (WP-5058). Unlike [`Self::insert_extent_miss`] it leaves the
+    /// miss-set generation alone: the bit is set before anything reads the
+    /// variable's value (its readers instantiate it first), so no answer
+    /// memoized earlier (a trait-form re-evaluation, WP-5059) relied on its
+    /// absence, and advancing the generation would discard every
+    /// re-evaluation in flight whenever one instantiates a charged
+    /// variable. No operand walk is kept for a variable.
+    pub(crate) fn insert_var_init_miss(&mut self, var: DeclId) -> bool {
+        self.templ.extent_miss.insert(var)
+    }
+
     /// Records `target` (a first declaration) in `TemplState::exc_spec_miss`,
     /// the one way in (lazy exception-specification extents, module
     /// images): advances the miss-set generation the trait-form memo is
@@ -5959,6 +6026,7 @@ impl Sema<'_, '_> {
             && self.no_extent_holder_open()
         {
             self.key_scopes.trait_holders.clear();
+            self.key_scopes.var_scope_traits.clear();
             self.key_scopes.trait_init_memo.clear();
         }
     }
@@ -5990,23 +6058,37 @@ impl Sema<'_, '_> {
             || !self.ast.written_refs.subst_keys_on()
             || self.no_extent_holder_open()
             || self.ast.exprs.get(e).kind() != ExprKind::TypeTraitExpr
-            || !trait_reads_extents(self.ast.exprs.type_trait(e))
         {
             return;
         }
+        let t = self.ast.exprs.type_trait(e);
+        // A trait a variable initialization read scope accounted by its
+        // operands (WP-5058) is proved for the entity extent it ran under,
+        // as a T1 / T2 trait is: the scope puts the variable in
+        // `extent_miss` when an operand misses.
+        let var_scope = !trait_reads_extents(t)
+            && !self.key_scopes.var_read_scopes.is_empty()
+            && var_init_trait_read(t) == VarInitTraitRead::Operands;
+        if !trait_reads_extents(t) && !var_scope {
+            return;
+        }
         let holder = self.extent_holder();
-        if self.is_no_value_suppressed(holder) {
+        if self.is_no_value_suppressed(holder) || (var_scope && holder != ExtentHolder::Extent) {
             return;
         }
         if let Some(stamp) = self.holder_stamp(holder) {
             let _ = self.key_scopes.trait_holders.insert(e, stamp);
+            if var_scope {
+                let _ = self.key_scopes.var_scope_traits.insert(e);
+            }
         }
     }
 
     /// Whether T1 / T2 trait node `e` was evaluated under `holder` (WP-5033
     /// M1): its reads were then accounted to that holder.
     fn trait_evaluated_under(&self, e: ExprId, holder: ExtentHolder) -> bool {
-        trait_reads_extents(self.ast.exprs.type_trait(e))
+        (trait_reads_extents(self.ast.exprs.type_trait(e))
+            || (holder == ExtentHolder::Extent && self.key_scopes.var_scope_traits.contains(&e)))
             && self
                 .holder_stamp(holder)
                 .is_some_and(|h| self.key_scopes.trait_holders.get(&e) == Some(&h))
@@ -6088,35 +6170,18 @@ impl Sema<'_, '_> {
             Some(r.holder),
             "a trait read scope drains under the holder it began under"
         );
-        for d in &mut reads {
-            *d = self.ast.first(*d);
-        }
-        reads.sort_unstable();
-        reads.dedup();
         // A class being defined answers from its open extent's state: the
         // reads queued so far (rules L and M) are applied first, or a miss
         // read earlier in the same class would be seen only at its end.
         self.drain_base_choice_reads();
-        let mut missed = false;
-        for &c in &reads {
-            let Some(def) = self.ast.definition(c) else { continue };
-            if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
-                // A pattern: its specializations are what complete.
-                continue;
-            }
-            self.link_completion(c, None);
-            if !missed {
-                let walk = self.operand_walk(c, 0);
-                missed = walk.missed;
-                if !walk.cacheable {
-                    // It read an open extent or a class not yet complete
-                    // (WP-5059 r3).
-                    self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
-                }
-            }
-        }
+        let missed = self.drain_class_reads(&mut reads, true);
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+        if !self.key_scopes.var_read_scopes.is_empty() {
+            // A variable initialization this evaluation is part of read
+            // the same classes (WP-5058).
+            self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
         }
         #[cfg(debug_assertions)]
         if !audit_log.is_empty() {
@@ -6124,6 +6189,338 @@ impl Sema<'_, '_> {
         }
         #[cfg(not(debug_assertions))]
         let _ = loc;
+    }
+
+    /// The drain of a read scope (WP-5055 §3.3): maps `reads` to first
+    /// declarations, once each, and walks every class with a definition
+    /// (a pattern's specializations are what complete); `link` also links
+    /// each as a completion of the holder. Whether a walk missed.
+    fn drain_class_reads(&mut self, reads: &mut Vec<DeclId>, link: bool) -> bool {
+        for d in reads.iter_mut() {
+            *d = self.ast.first(*d);
+        }
+        reads.sort_unstable();
+        reads.dedup();
+        let mut missed = false;
+        for &c in reads.iter() {
+            let Some(def) = self.ast.definition(c) else { continue };
+            if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
+                continue;
+            }
+            if link {
+                self.link_completion(c, None);
+            } else if missed {
+                break;
+            }
+            if !missed {
+                let walk = self.operand_walk(c, 0);
+                if link && !walk.cacheable {
+                    // A trait read an open extent or a class not yet
+                    // complete (WP-5059 r3). A variable scope's drain
+                    // re-reads its traits' classes and is not one.
+                    self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
+                }
+                missed = walk.missed || (!link && self.base_clause_charged_in_closure(c));
+            }
+        }
+        missed
+    }
+
+    /// Whether a class of the subobject closure of class `c` (its bases and
+    /// class-typed fields, transitively) has a `BaseClause` key that is not
+    /// complete (WP-5058): its bases were selected by a substitution the
+    /// key did not prove, so a read of the class's layout or bases can
+    /// change with it. A variable initialization's drain consults it beside
+    /// the subobject walk; a key reading the class delegates instead.
+    fn base_clause_charged_in_closure(&self, c: DeclId) -> bool {
+        let ast = &self.ast;
+        let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+        let mut work = vec![ast.first(c)];
+        while let Some(cur) = work.pop() {
+            if !seen.insert(cur) {
+                continue;
+            }
+            if seen.len() > 256 {
+                return true;
+            }
+            if let Some((template, args)) = self.base_clause_key_identity(cur)
+                && let Some(k) =
+                    ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)
+                && ast.written_refs.subst_key(k).unaccounted() != Some(0)
+            {
+                return true;
+            }
+            let Some(def) = ast.definition(cur) else { continue };
+            for b in ast.decls.bases(def, &ast.lists) {
+                if let Some(r) = self.subobject_class(b.ty) {
+                    work.push(r);
+                }
+            }
+            for m in ast.members(def) {
+                if self.kind_of(m) == DeclKind::Field
+                    && let Some(r) = ast.decls.get(m).ty().and_then(|t| self.subobject_class(t))
+                {
+                    work.push(r);
+                }
+            }
+        }
+        false
+    }
+
+    /// Opens a variable initialization read scope (WP-5058): from here to
+    /// [`Self::end_var_init_reads`] the gates note every class the
+    /// initialization reads, through overload resolution and conversions
+    /// as well as through its operands. Under any holder or none: the
+    /// drain is the variable's own bit.
+    fn begin_var_init_reads(&mut self) -> Option<VarInitReads> {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let mark = self.key_scopes.class_reads.borrow().len();
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth + 1);
+        self.key_scopes.var_read_scopes.push(std::cell::Cell::new(false));
+        Some(VarInitReads { mark })
+    }
+
+    /// Opens the read scope of the initialization of variable `v`, as
+    /// written (the parser) or instantiated (a variable template
+    /// specialization, a static data member of a class specialization),
+    /// unless `v` is local to a function (WP-5058). A written initializer's
+    /// non-dependent parts are resolved once, at the pattern, for every
+    /// specialization: the pattern's bit stands for them
+    /// ([`Self::var_init_read_missed`]).
+    pub fn begin_written_var_init_reads(&mut self, v: Option<DeclId>) -> Option<VarInitReads> {
+        let v = v?;
+        if self.kind_of(v) != DeclKind::Var
+            || self.ast.decls.get(v).ctx().is_some_and(|c| self.kind_of(c).is_function())
+        {
+            return None;
+        }
+        self.begin_var_init_reads()
+    }
+
+    /// Closes a variable initialization read scope (WP-5058): when the
+    /// subobject walk of a class it read misses, `var` enters
+    /// `extent_miss` (its value is not proved by the expression alone,
+    /// [`Self::dependent_object_init_unproved`]) and a key holding the
+    /// initialization (its `VarInit` key) is charged; an extent is not:
+    /// every read of the value consults the bit. The reads stay noted
+    /// for an enclosing scope.
+    pub fn end_var_init_reads(&mut self, r: Option<VarInitReads>, var: DeclId) {
+        let Some(r) = r else { return };
+        let depth = self.key_scopes.class_read_depth.get();
+        self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
+        let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
+        if charged {
+            // The enclosing initialization reads this variable's value.
+            self.charge_var_init_reads();
+        }
+        let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
+        let init = self.ast.redecls_of(var).find_map(|d| self.ast.decls.var(d)?.init);
+        let dependent = self.var_pattern_type_dependent(var);
+        if self.drain_class_reads(&mut reads, false)
+            || charged
+            || ((dependent || !self.templ.extent_miss.is_empty())
+                && init.is_some_and(|init| self.var_init_expr_charges(var, init, dependent)))
+        {
+            let _ = self.insert_var_init_miss(self.ast.first(var));
+            if matches!(self.extent_holder(), ExtentHolder::Key(_)) {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            } else if let Some(id) = self.innermost_var_init_key() {
+                // A member declaration extent (WP-5068) opened inside the
+                // variable's `VarInit` key holds the events; the key that
+                // holds the initialization is charged as well.
+                let s = &mut self.key_scopes.scopes[id.0 as usize];
+                s.misses = s.misses.saturating_add(1);
+            }
+        }
+        if depth > 1 {
+            self.key_scopes.class_reads.borrow_mut().extend_from_slice(&reads);
+        }
+    }
+
+    /// The recording `VarInit` key scope of the innermost instantiation
+    /// frame that opened a key scope, if it is one.
+    fn innermost_var_init_key(&self) -> Option<KeyScopeId> {
+        let f = self.inst.stack.frames.iter().rev().find(|f| f.key_scope != 0)?;
+        let id = KeyScopeId(f.key_scope - 1);
+        (self.key_scopes.scopes.get(id.0 as usize)?.kind == SubstKind::VarInit
+            && self.key_scope_records(id))
+        .then_some(id)
+    }
+
+    /// Whether the concrete initializer `init` of variable `var` reads a
+    /// value whose own read scope was charged (WP-5058 r4, spec/ast.md
+    /// §18.14.11), by a walk of the expression: a variable that carries a
+    /// bit ([`Self::var_init_read_missed`]: its own, its pattern's or that
+    /// of what it was instantiated from), or an enumerator whose
+    /// enumeration does. The default arguments and default member
+    /// initializers it uses are walked as part of it; unevaluated
+    /// operands read no value. A function-local variable is part of a
+    /// body, not of this rule (its declaration has no extent).
+    ///
+    /// For a variable instantiated from a pattern of dependent type
+    /// (`dependent`, [`Self::var_pattern_type_dependent`]), whose value
+    /// the static proof stands for, it also charges, failing closed (WP-5058
+    /// r5): a `noexcept` operator that is not value-dependent (it reads an
+    /// exception specification, which the read scope does not note), and a
+    /// call of or reference to a function instantiated from a template
+    /// whose constexpr body no complete `ConstexprBody` key accounts for
+    /// ([`Self::var_init_body_charges`]: the body was instantiated once,
+    /// here or earlier, so its reads are not this initialization's to
+    /// note). The namespace-scope declaration extent (WP-5062) holds both
+    /// in a variable of non-dependent type.
+    fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
+        let mut pending = vec![init];
+        while let Some(e) = pending.pop() {
+            match ex.get(e).kind() {
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    let d = ex.decl(e);
+                    let k = self.kind_of(d);
+                    if dependent && k.is_function() && self.var_init_body_charges(d) {
+                        return true;
+                    }
+                    if k == DeclKind::EnumConstant {
+                        if ast.decls.get(d).ctx().is_some_and(missed) {
+                            return true;
+                        }
+                    } else if d != var
+                        && ast.decls.var(d).is_some()
+                        && !ast.decls.get(d).ctx().is_some_and(|c| self.kind_of(c).is_function())
+                        && self.var_init_read_missed(d)
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::CXXNoexceptExpr if dependent && !self.expr_is_value_dependent(e) => {
+                    return true;
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral
+                    if dependent
+                        && self.callee_decl(e).is_some_and(|f| self.var_init_body_charges(f)) =>
+                {
+                    return true;
+                }
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr
+                    if dependent && self.var_init_body_charges(ex.constructor(e)) =>
+                {
+                    return true;
+                }
+                ExprKind::CXXDefaultArgExpr => {
+                    pending.extend(
+                        ast.decls.param(ex.default_arg_param(e)).and_then(|p| p.default_arg),
+                    );
+                    continue;
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    pending.extend(ast.decls.field(ex.default_init_field(e)).and_then(|f| f.init));
+                    continue;
+                }
+                ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::TypeTraitExpr
+                | ExprKind::ArrayTypeTraitExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::OffsetOfExpr
+                | ExprKind::ConceptSpecializationExpr => continue,
+                _ => {}
+            }
+            ex.children_into(e, &ast.lists, &mut pending);
+        }
+        false
+    }
+
+    /// Whether a variable initializer's call of, or reference to, function
+    /// `f` charges a variable of dependent type (WP-5058 r5, r6): `f` is
+    /// constexpr and instantiated from a pattern (a function template
+    /// specialization, a member of a class template specialization), even
+    /// when its body needs no dependent lookup, and no complete
+    /// `ConstexprBody` key accounts for it. This fails closed: a clean body
+    /// charges too.
+    fn var_init_body_charges(&self, f: DeclId) -> bool {
+        self.is_instantiated_constexpr(f)
+            && self.collect_constexpr_body_delegation(f).is_none_or(|d| {
+                let refs = &self.ast.written_refs;
+                refs.subst_delegation_key(d)
+                    .is_none_or(|k| refs.subst_key(k).unaccounted() != Some(0))
+            })
+    }
+
+    /// Whether `f` is constexpr and instantiated from a pattern (a function
+    /// template specialization, a member of a class template
+    /// specialization), whether or not its body needs a dependent lookup
+    /// (WP-5058 r6): the fail-closed gate of [`var_init_body_charges`].
+    fn is_instantiated_constexpr(&self, f: DeclId) -> bool {
+        if self.ast.decls.function(f).is_none_or(|d| d.spec.constexpr_kind() == ConstexprKind::None)
+        {
+            return false;
+        }
+        let mut pattern = self.ast.function_pattern(f);
+        while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
+            pattern = outer;
+        }
+        self.ast.first(pattern) != self.ast.first(f)
+    }
+
+    /// Accounts the evaluation of builtin trait `t` on `operands` inside a
+    /// variable's initialization read scope (WP-5058), by
+    /// [`var_init_trait_read`]: a pure trait suspends the gates (a key
+    /// over it is proved outright, so the variable records nothing
+    /// either); an operand reader notes every operand, so each operand's
+    /// subobject walk decides, and keeps the gates for what the
+    /// evaluation forms; anything else charges the variable. Returns the
+    /// depth to hand back to [`Self::resume_class_reads`].
+    pub(crate) fn var_init_trait_reads(&self, t: TypeTrait, operands: &[QualType]) -> Option<u32> {
+        if self.key_scopes.var_read_scopes.is_empty() {
+            return None;
+        }
+        match var_init_trait_read(t) {
+            VarInitTraitRead::Pure => Some(self.key_scopes.class_read_depth.replace(0)),
+            VarInitTraitRead::Operands => {
+                for &q in operands {
+                    self.note_type_read(q);
+                }
+                None
+            }
+            VarInitTraitRead::Charge => {
+                self.charge_var_init_reads();
+                None
+            }
+        }
+    }
+
+    /// Notes type `q`, the operand of a builtin that reads its layout
+    /// (`sizeof`, `alignof`, `__datasizeof`, `__builtin_offsetof`,
+    /// `typeid`, `__builtin_bit_cast`), for an open variable
+    /// initialization read scope (WP-5058): the class's subobject walk
+    /// decides, as for a trait operand.
+    pub(crate) fn note_var_init_type_read(&self, q: QualType) {
+        if !self.key_scopes.var_read_scopes.is_empty() {
+            self.note_type_read(q);
+        }
+    }
+
+    /// Charges the innermost open variable initialization read scope
+    /// outright (WP-5058): its variable enters `extent_miss` when it ends.
+    fn charge_var_init_reads(&self) {
+        if let Some(innermost) = self.key_scopes.var_read_scopes.last() {
+            innermost.set(true);
+        }
+    }
+
+    /// Ends a [`Self::suspend_class_reads_for_trait`] suspension.
+    pub(crate) fn resume_class_reads(&self, saved: Option<u32>) {
+        if let Some(depth) = saved {
+            self.key_scopes.class_read_depth.set(depth);
+        }
     }
 
     /// Notes that the open trait evaluations read class `d` (WP-5055 §3.4):
@@ -13241,11 +13638,42 @@ impl Sema<'_, '_> {
     /// [`Self::concrete_init_is_proved`] and the concrete class (if any)
     /// passes [`Self::class_value_init_proved`]; there is no key kind for
     /// those parts, so anything else is unproved and charges its reader.
+    /// Whatever its type, a variable whose initialization read a missed
+    /// class ([`Self::end_var_init_reads`], WP-5058) is unproved: the
+    /// expression a static proof walks records the overload resolution's
+    /// choice, not the class definitions that made it.
     fn dependent_object_init_unproved(&self, entity: DeclId, depth: u32) -> bool {
         let ast = &self.ast;
         if ast.decls.var(entity).is_none() {
             return false;
         }
+        if self.var_init_read_missed(entity) {
+            return true;
+        }
+        if !self.var_pattern_type_dependent(entity) {
+            return false;
+        }
+        if depth > 8 {
+            return true;
+        }
+        let Some(ty) = ast.decls.get(entity).ty() else { return true };
+        if let Some(record) = ast.types.as_record(self.base_element(ty))
+            && !self.class_value_init_proved(record, &mut FxHashSet::default())
+        {
+            return true;
+        }
+        ast.redecls_of(entity)
+            .find_map(|d| ast.decls.var(d)?.init)
+            .is_some_and(|init| !self.concrete_init_is_proved(init, depth))
+    }
+
+    /// Whether variable `entity` is instantiated from a pattern whose
+    /// declared type is instantiation-dependent (a variable template of
+    /// type `T`, a class template's static data member of type `T`): its
+    /// value is then proved by [`Self::concrete_init_is_proved`] rather
+    /// than by its keys.
+    fn var_pattern_type_dependent(&self, entity: DeclId) -> bool {
+        let ast = &self.ast;
         let spec_pattern = ast.spec_info(entity).map(|(_, info)| {
             if info.kind == SpecKind::ExplicitSpecialization {
                 entity
@@ -13263,21 +13691,36 @@ impl Sema<'_, '_> {
             dependent = dependent_type(pattern);
             cur = pattern;
         }
-        if !dependent {
+        dependent
+    }
+
+    /// Whether the initialization of variable `entity`, or the written
+    /// initializer of a pattern it is instantiated from, read a missed
+    /// class (its bit in `extent_miss`, WP-5058).
+    fn var_init_read_missed(&self, entity: DeclId) -> bool {
+        let ast = &self.ast;
+        if self.templ.extent_miss.is_empty() {
             return false;
         }
-        if depth > 8 {
+        let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
+        if missed(entity) {
             return true;
         }
-        let Some(ty) = ast.decls.get(entity).ty() else { return true };
-        if let Some(record) = ast.types.as_record(self.base_element(ty))
-            && !self.class_value_init_proved(record, &mut FxHashSet::default())
+        if let Some((_, info)) = ast.spec_info(entity)
+            && info.kind != SpecKind::ExplicitSpecialization
+            && (missed(info.from) || self.var_pattern_def(entity).is_some_and(missed))
         {
             return true;
         }
-        ast.redecls_of(entity)
-            .find_map(|d| ast.decls.var(d)?.init)
-            .is_some_and(|init| !self.concrete_init_is_proved(init, depth))
+        let mut cur = entity;
+        for _ in 0..16 {
+            let Some(pattern) = ast.instantiated_from(cur).filter(|&p| p != cur) else { break };
+            if missed(pattern) {
+                return true;
+            }
+            cur = pattern;
+        }
+        false
     }
 
     /// Whether every default member initializer an initialization of class
@@ -17400,6 +17843,37 @@ mod tests {
         sema.ast.written_refs.set_on(true);
         sema.ast.written_refs.set_keys_on(true);
         f(&mut sema, &sink);
+    }
+
+    /// WP-5058 r3: in a variable's initialization only the pure list reads
+    /// complete; the operand readers are explicit and every other trait
+    /// (`__is_complete_type`, one added later) charges.
+    #[test]
+    fn var_init_trait_read_defaults_to_charge() {
+        use super::{
+            VarInitTraitRead, is_pure_type_trait, trait_reads_extents, var_init_trait_read,
+        };
+        use kiln_ast::expr::TypeTrait as T;
+        for &t in T::all() {
+            let want = if is_pure_type_trait(t) {
+                VarInitTraitRead::Pure
+            } else if trait_reads_extents(t)
+                || matches!(
+                    t,
+                    T::IsPointerInterconvertibleBaseOf
+                        | T::IsLayoutCompatible
+                        | T::IsStructural
+                        | T::StructuredBindingSize
+                )
+            {
+                VarInitTraitRead::Operands
+            } else {
+                VarInitTraitRead::Charge
+            };
+            assert_eq!(var_init_trait_read(t), want, "{t:?}");
+        }
+        assert_eq!(var_init_trait_read(T::IsClass), VarInitTraitRead::Pure);
+        assert_eq!(var_init_trait_read(T::IsCompleteType), VarInitTraitRead::Charge);
     }
 
     /// WP-4509: semantic completion without a key, or with an invalid root,

@@ -1,0 +1,88 @@
+13:51-13:52  type  'T' -> T@13:17 in=W::W<T>@13:31
+14:65-14:66  type  'A' -> A@14:25 in=Pick::type@14:58
+15:49-15:50  type  'A' -> A@15:17 in=Pick@15:37
+15:52-15:54  type  'B2' -> B2@15:26 in=Pick@15:37
+15:37-15:41  spec-target  'Pick' -> Pick@14:45 in=Pick@15:37
+15:71-15:73  type  'B2' -> B2@15:26 in=Pick::type@15:64
+16:20-16:21  type  'T' -> T@16:17 in=IC@16:32
+16:54-16:55  type  'T' -> T@16:17 in=IC::value@16:56
+16:64-16:65  expr  'V' -> V@16:22 in=IC::value@16:56
+19:48-19:49  type  'T' -> T@19:17 in=HB@19:27
+19:46-19:47  template  'W' -> W@13:27 in=HB@19:27
+19:55-19:59  type  'Meta' -> Meta@17:8 in=HB@19:27
+19:61-19:63  type  'OB' -> OB@18:8 in=HB@19:27
+19:32-19:36  nns  'Pick' -> Pick@14:45 in=HB@19:27
+19:66-19:70  base  'type' -> (dependent) q=19:32 in=HB@19:27 dep-lookup=type-member
+19:66-19:70  base  'type' -> Pick<false, Meta, OB>::type@15:64 spec=HB<long>@19:27
+19:66-19:70  base  'type' -> Pick<false, Meta, OB>::type@15:64 key=base-clause:HB@19:27<long>
+20:48-20:49  type  'T' -> T@20:17 in=HBC@20:27
+20:58-20:62  type  'Meta' -> Meta@17:8 in=HBC@20:27
+20:64-20:66  type  'OB' -> OB@18:8 in=HBC@20:27
+20:33-20:37  nns  'Pick' -> Pick@14:45 in=HBC@20:27
+20:69-20:73  base  'type' -> (dependent) q=20:33 in=HBC@20:27 dep-lookup=type-member
+20:69-20:73  base  'type' -> Pick<true, Meta, OB>::type@14:58 spec=HBC<long>@20:27
+20:69-20:73  base  'type' -> Pick<true, Meta, OB>::type@14:58 key=base-clause:HBC@20:27<long>
+21:13-21:15  base  'HB' -> HB@19:27 in=LB@21:8
+22:14-22:17  base  'HBC' -> HBC@20:27 in=LBC@22:8
+25:30-25:31  type  'T' -> T@25:17 in=v1@25:32
+25:71-25:73  type  'LB' -> LB@21:8 in=v1@25:32
+26:34-26:35  type  'T' -> T@26:17 in=S1@26:26
+26:40-26:41  type  'T' -> T@26:17 in=S1@26:26
+26:37-26:39  expr  'v1' -> v1@25:32 in=S1@26:26
+26:31-26:33  template  'IC' -> IC@16:32 in=S1@26:26
+27:12-27:14  template  'S1' -> S1@26:26 in=s1@27:7
+28:54-28:56  type  'LB' -> LB@21:8 in=n2@28:15
+29:39-29:41  expr  'n2' -> n2@28:15 in=S2@29:26
+29:55-29:56  type  'T' -> T@29:17 in=S2@29:26
+29:31-29:33  template  'IC' -> IC@16:32 in=S2@29:26
+30:12-30:14  template  'S2' -> S2@29:26 in=s2@30:7
+33:30-33:31  type  'T' -> T@33:17 in=cv1@33:32
+33:72-33:75  type  'LBC' -> LBC@22:8 in=cv1@33:32
+34:35-34:36  type  'T' -> T@34:17 in=CS1@34:26
+34:42-34:43  type  'T' -> T@34:17 in=CS1@34:26
+34:38-34:41  expr  'cv1' -> cv1@33:32 in=CS1@34:26
+34:32-34:34  template  'IC' -> IC@16:32 in=CS1@34:26
+35:13-35:16  template  'CS1' -> CS1@34:26 in=cs1@35:7
+36:55-36:58  type  'LBC' -> LBC@22:8 in=cn2@36:15
+37:40-37:43  expr  'cn2' -> cn2@36:15 in=CS2@37:26
+37:57-37:58  type  'T' -> T@37:17 in=CS2@37:26
+37:32-37:34  template  'IC' -> IC@16:32 in=CS2@37:26
+38:13-38:16  template  'CS2' -> CS2@37:26 in=cs2@38:7
+keys  key=alias:CS1@34:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CS1@34:26<int> place=written:template@35:13
+keys  key=alias:CS1@34:26<int> root[0]=IC<int, cv1>
+keys  key=alias:CS2@37:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CS2@37:26<int> place=written:template@38:13
+keys  key=alias:CS2@37:26<int> made=tokenless:37:44  builtin-conversion -> (builtin) in=CS2@37:26 spec=CS2@37:26 how=builtin
+keys  key=alias:CS2@37:26<int> root[0]=IC<int, cn2 + 0 * sizeof(int)>
+keys  key=alias:S1@26:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:S1@26:26<int> place=written:template@27:12
+keys  key=alias:S1@26:26<int> root[0]=IC<int, v1>
+keys  key=alias:S1@26:26<int> unaccounted-misses=1
+keys  key=alias:S2@29:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:S2@29:26<int> place=written:template@30:12
+keys  key=alias:S2@29:26<int> made=tokenless:29:42  builtin-conversion -> (builtin) in=S2@29:26 spec=S2@29:26 how=builtin
+keys  key=alias:S2@29:26<int> root[0]=IC<int, n2 + 0 * sizeof(int)>
+keys  key=alias:S2@29:26<int> unaccounted-misses=1
+keys  key=base-clause:HB@19:27<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:HB@19:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:HB@19:27<long> root[0]=Pick<noexcept(W<long>()), Meta, OB>::type
+keys  key=base-clause:HB@19:27<long> unaccounted-misses=1
+keys  key=base-clause:HBC@20:27<long> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:HBC@20:27<long> place=unplaced reason=class-definition
+keys  key=base-clause:HBC@20:27<long> root[0]=Pick<__is_same(long, long), Meta, OB>::type
+keys  key=partial:Pick@15:37<false, Meta, OB> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@15:37<false, Meta, OB> place=subst:base-clause:HB@19:27<long>
+keys  key=partial:Pick@15:37<false, Meta, OB> root[0]=false
+keys  key=partial:Pick@15:37<false, Meta, OB> root[1]=Meta
+keys  key=partial:Pick@15:37<false, Meta, OB> root[2]=OB
+token-less  25:78  builtin-conversion -> (builtin) in=v1@25:32 how=builtin
+token-less  28:61  builtin-conversion -> (builtin) in=n2@28:15 how=builtin
+token-less  29:39  builtin-conversion -> (builtin) in=S2@29:26 how=builtin
+token-less  29:42  builtin-conversion -> (builtin) in=S2@29:26 spec=S2@29:26 how=builtin
+token-less  29:44  builtin-conversion -> (builtin) in=S2@29:26 how=builtin
+token-less  33:80  builtin-conversion -> (builtin) in=cv1@33:32 how=builtin
+token-less  36:63  builtin-conversion -> (builtin) in=cn2@36:15 how=builtin
+token-less  37:40  builtin-conversion -> (builtin) in=CS2@37:26 how=builtin
+token-less  37:44  builtin-conversion -> (builtin) in=CS2@37:26 spec=CS2@37:26 how=builtin
+token-less  37:46  builtin-conversion -> (builtin) in=CS2@37:26 how=builtin

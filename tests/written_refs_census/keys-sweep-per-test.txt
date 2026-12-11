@@ -642,6 +642,8 @@ tests/conformance/written_refs/extent-namespace-declarations.cpp unrecorded-sele
 tests/conformance/written_refs/extent-namespace-read-coverage.cpp unrecorded-selection=3
 tests/conformance/written_refs/extent-signature-member.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-trait-reads.cpp unrecorded-selection=2
+tests/conformance/written_refs/extent-var-init-chains.cpp unrecorded-selection=1
+tests/conformance/written_refs/extent-var-init-reads.cpp unrecorded-selection=2
 tests/conformance/written_refs/extent-var-partial.cpp unrecorded-selection=2
 tests/conformance/written_refs/failed-alias-adl-empty-routes.cpp unrecorded-selection=1
 tests/conformance/written_refs/failed-alias-adl-ord-routes.cpp unrecorded-selection=2

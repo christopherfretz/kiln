@@ -13547,14 +13547,67 @@ Over-reporting is acceptable; under-reporting is a defect.
   declared type in its pattern is not dependent either: the value of an object of a dependent type also
   comes from its class's default member initializers, selected constructor and (for a polymorphic class
   template specialization) overriders, and from a conversion function, which are proved only by the same
-  rules, part by part. A scope that closes without a key after it recorded a charge charges its parent.
-  A scope that commits or reuses a key under an extent charges that extent unless the key is certified:
-  its account is zero and every delegation and attempt edge it records is certified in turn (rule K). A
-  keyed substitution relied on with no recording key owner is a pending edge of the innermost extent,
-  resolved when the extent ends; a succeeded deduction, which commits nothing, hands its delegations and
-  misses to the holder that ran it. The one exemption is the `BaseClause` key of the extent's own class.
-  A key thus relies on other work only through an edge it records, an entity whose bit it reads, or a
-  proved part; an extent only through its bit; and on a specialization's partial
+  rules, part by part. A variable's initialization has a read set, as a trait's evaluation does
+  (WP-5058): the initializer of a variable that is not local to a function runs under a read scope
+  where it is written (a variable template's or a class template's static data member's pattern
+  included, whose non-dependent parts are resolved there once for every specialization) and where it
+  is instantiated, and the trait gates below note the classes it reads, through overload resolution
+  and conversions as well as through its operands. A builtin trait evaluated inside it is accounted by
+  construction: a structural or qualifier trait on the pure list (`is_pure_type_trait`, such as
+  `__is_class`) reads no class definition and suspends the gates; every other trait on an explicit
+  operand list (T1, T2, `__is_pointer_interconvertible_base_of`, `__is_layout_compatible`,
+  `__builtin_is_structural`, `__builtin_structured_binding_size`) notes all its operands and keeps the
+  gates for what it forms, and its result is proved for the declaration extent that holds the
+  variable (the read scope accounts it, so the extent's default-deny walk does not charge it again); any other trait (`__is_complete_type`, and a trait added later until it is
+  classified) charges the variable outright. `sizeof`, `alignof`, `__datasizeof`,
+  `__builtin_offsetof`, `typeid` and `__builtin_bit_cast` note their type operands the same way. A
+  noted class misses when its subobject walk misses or when a class of its subobject closure has a
+  `BaseClause` key that is not complete (a base picked by an unproved substitution, `struct L :
+  H<long>` for `H : Pick<noexcept(W<T>()), Meta, Other>::type`). When a read class misses, or the
+  scope was charged, the variable enters `extent_miss` (a key holding the initialization, its
+  `VarInit` key, is charged too, also when a member declaration extent opened inside it holds the
+  events; an extent is not, since every read of the value consults the bit),
+  and its initializer is not proved, whatever its type, for the variable and for every specialization
+  instantiated from it: a constructor chosen by a base query of a missed class (`X(Meta *)` over
+  `X(Other *)` for a `D6 *` argument) charges every reader although the built expression names neither
+  class. The scope also accounts the variables the initialization reads (WP-5058 r4). When it closes,
+  a closed walk of the concrete initializer (the default arguments and default member initializers it
+  uses included; trait and `sizeof`-like operands and concept-ids excepted, which the gates account)
+  charges the variable for a read of a variable that carries a bit in `extent_miss` (its own, its
+  pattern's or that of what it was instantiated from), whatever the reader's dependence; the
+  dependent-initializer proof checks the same bit before it answers for a non-dependent initializer.
+  For a variable instantiated from a pattern of dependent type (a variable template or a class
+  template's static data member of type `T`), whose value that proof stands for, the walk also
+  charges a `noexcept` operator that is not value-dependent and a call of, or reference to, a
+  constexpr function instantiated from a template (a function template specialization, or a member
+  function or constructor of a class template specialization), whether or not its body needs a
+  dependent lookup, unless a complete `ConstexprBody` key accounts for its body; with no such key it
+  charges. It fails closed: it proves neither an exception specification nor a body, so the same
+  shapes over clean parts charge too.
+  So a chain of variables of any kind (`constexpr int n = m;`, a static data member, a reference, an
+  aggregate, a variable template or a class template's static data member instantiated here or
+  earlier) charges each reader. The walk also charges for a read of an enumerator whose enumeration
+  carries a bit. This rule covers variable initializers only: the other constant-evaluated positions
+  of non-template code (an enumerator, an alias, an array bound, a default argument or default member
+  initializer of a non-template, a member lookup through a missed base, an `auto` variable's type) are
+  held by the namespace-scope declaration extent (WP-5062). Not covered (known gaps, `unaccounted=0`
+  while the value flips): a satisfaction answered from the cache charges no reader, on any holder, so
+  the account is order-dependent (a concept-id first checked for another reader; where a declaration
+  extent holds the first check, the reader charges through its bit); a class template's non-type
+  default template argument (`template <class T, int N = X(S{}).v>`); and the body of a non-template
+  constexpr function or constructor called by a variable template's initializer
+  (`template <class T> constexpr T v = fx();`). The member declaration extents (WP-5068) and the
+  namespace-scope declaration extents (WP-5062) hold the non-dependent reads in the other parts of a
+  template's definition (a function template's body, a default argument, a default member
+  initializer, an enumerator) and a non-template constexpr function's body read by a key directly. A
+  scope that closes without a key after it recorded a charge charges its parent. A scope that commits
+  or reuses a key under an extent charges that extent unless the key is certified: its account is zero
+  and every delegation and attempt edge it records is certified in turn (rule K). A keyed substitution
+  relied on with no recording key owner is a pending edge of the innermost extent, resolved when the
+  extent ends; a succeeded deduction, which commits nothing, hands its delegations and misses to the
+  holder that ran it. The one exemption is the `BaseClause` key of the extent's own class. A key thus
+  relies on other work only through an edge it records, an entity whose bit it reads, or a proved
+  part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
   template specialization as for a class specialization (an Alias key records an attempt edge to each
   attempt key instead, WP-4649). **A charged child placed under its parent.** A recording key that

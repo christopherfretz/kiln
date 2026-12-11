@@ -79,7 +79,10 @@ struct Any {
 template <class T> constexpr T cv = Any{};
 template <class T> using AC = IC<bool, cv<T> == T(1)>;
 
-// 6. Controls: dependent object types whose parts are proved.
+// 6. Controls: dependent object types whose parts are proved. `AHP` and
+// `DHP` charge (conservative, WP-5058 r6): `HP<T>::m` is of dependent type
+// and its initializer calls `PC<T>`'s constexpr constructor, a member of a
+// class template specialization whose body no complete key accounts for.
 template <class T> struct Pure { bool b = true; T t{}; };
 template <class T> constexpr Pure<T> pu{};
 template <class T> using APure = IC<bool, pu<T>.b>;

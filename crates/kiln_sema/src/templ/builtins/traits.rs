@@ -174,7 +174,9 @@ impl Sema<'_, '_> {
         let value = if sbs {
             let canon = self.trait_eval_args(args);
             let (q, at) = canon.as_deref().unwrap_or(args)[0];
+            let suspended = self.var_init_trait_reads(t, &[q]);
             let v = self.with_sub_engine_frame(|s| s.structured_binding_size(q, at, loc));
+            self.resume_class_reads(suspended);
             self.record_trait_answer(t as u16, v.map(u64::from), &[q]);
             v
         } else {
@@ -187,9 +189,7 @@ impl Sema<'_, '_> {
         // §18.14.11, WP-5055; lazily formed members, M3); M1 stamps the node
         // with the holder that received every event.
         let e = self.builder().type_trait_expr(t, &tys, rhs_loc, value, ty, loc, rparen);
-        if crate::written_keys::trait_reads_extents(t) {
-            self.stamp_trait_holder(e);
-        }
+        self.stamp_trait_holder(e);
         e
     }
 
@@ -259,7 +259,10 @@ impl Sema<'_, '_> {
                 self.note_type_read(q);
             }
         }
+        let tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
+        let suspended = self.var_init_trait_reads(t, &tys);
         let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+        self.resume_class_reads(suspended);
         if let Some(r) = reads {
             self.end_trait_reads(r, loc);
         }

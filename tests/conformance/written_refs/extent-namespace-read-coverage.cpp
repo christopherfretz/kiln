@@ -71,10 +71,11 @@ struct UC1 { GTC::type f() const; };
 using cA1 = Ret<UC1>;
 
 // Open paths outside the rule's two clauses (follow-ups): an enumeration
-// passed as a template argument, a name bound before its declaration's
-// bit exists, an explicit or partial specialization declared by a missed
-// argument (the variable template's and the class template's forms charge
-// once the missed argument selects them, under `long`).
+// passed as a template argument, an explicit or partial specialization
+// declared by a missed argument (the variable template's and the class
+// template's forms charge once the missed argument selects them, under
+// `long`). A variable named before its definition charges through the
+// bit its initialization's read scope sets (WP-5058).
 enum E9 : Pick<noexcept(W<long>()), char, int>::type {};
 template <class U> using XA10 = IC<unsigned long, sizeof(U)>;
 using gA10 = XA10<E9>;
@@ -107,7 +108,9 @@ using gA13 = XA13<int>;
 // are held by their member extents (WP-5068) and charge; so do a
 // `constexpr` function template's default argument (`gB8`) and a lambda in
 // a template-head default argument (`gB11`), through the body closure of
-// the evaluation that calls them (WP-4641).
+// the evaluation that calls them (WP-4641). A template-head default
+// argument naming a variable whose initializer missed (`gB4`) charges
+// through the variable's bit (WP-5058).
 template <class T> struct K1 { static constexpr bool k = vb; };
 template <class T> using XB1 = IC<bool, K1<T>::k>;
 using gB1 = XB1<int>;
