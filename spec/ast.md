@@ -13495,7 +13495,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   `alignas(sizeof(..))`, `aligned(alignof(..))`) charges the scope; the extent's miss also charges
   the holder below, an enclosing class's extent. The extent belongs to no entity, so the members of
   a class whose head missed (a static data member, a nested class, an enumerator) stay complete.
-  When the scope misses it marks the part's owner: the
+  Only the tag head and the enum-base have that extent. The other part read scopes (a default
+  argument, an enumerator's value, a function template's body, a default member initializer, a
+  class template's member enumeration) and a variable's initialization read scope see the classes
+  they read, but not a partial selection they do not record nor an unproved `noexcept` they
+  evaluate: `int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)`, `int m = noexcept(W<long>())
+  ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
+  complete although the value follows the `noexcept`. This is a known limit (WP-5105), pinned
+  open by `extent-part-gaps.cpp`. When the scope misses it marks the part's owner: the
   parameter, the field, the enumerator, or the class or enumeration whose head it is enters
   `extent_miss`; the function's first declaration enters `body_miss` (its body;
   its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
