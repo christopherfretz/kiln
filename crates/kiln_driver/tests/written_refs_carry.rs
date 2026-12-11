@@ -15899,79 +15899,65 @@ inline int h() { return S1<long>::g(); }
             "dump",
         ),
     ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for case in cases {
+            check_image_spec_rows(&dir, compat, case);
+        }
+    }
+}
+
+/// One case of `bmi_image_carried_specialization_keeps_rows_naming_uncarried_members`
+/// at `compat`: (name, module body, user source, a line the image dump must
+/// have, what must equal the replay's: `dump`, `rows`, or `miss` for the
+/// rows with one row replaced by its miss).
+fn check_image_spec_rows(dir: &Path, compat: &str, case: (&str, &str, &str, &str, &str)) {
+    let (name, module, user, want, same) = case;
     let spec_rows = |dump: &str| -> Vec<String> {
         let mut rows: Vec<String> =
             dump.lines().filter(|l| l.contains(" spec=")).map(str::to_owned).collect();
         rows.sort();
         rows
     };
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        for (name, module, user, want, same) in cases {
-            let (cppm, pcm, cpp) =
-                (format!("m_{name}.cppm"), format!("m_{name}.pcm"), format!("use_{name}.cpp"));
-            let at = format!("{name} {compat}");
-            std::fs::write(dir.join(&cppm), format!("export module m;\nexport {{\n{module}}}\n"))
-                .unwrap();
-            std::fs::write(dir.join(&cpp), format!("import m;\n{user}")).unwrap();
-            let keys = "-fkiln-written-ref-keys";
-            let built = kiln_verified(
-                &dir,
-                &[
-                    "-std=c++20",
-                    compat,
-                    keys,
-                    "-v",
-                    "-fkiln-bmi-image",
-                    "--precompile",
-                    &cppm,
-                    "-o",
-                    &pcm,
-                ],
-            );
-            assert_eq!(built.code, 0, "{at}: precompile:\n{}", built.stderr);
-            assert!(
-                built.stderr.contains("with a declaration image of"),
-                "{at}:\n{}",
-                built.stderr
-            );
-            let module_file = format!("-fmodule-file=m={pcm}");
-            let dump = ["-std=c++20", compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
-            let via_image = kiln_verified(
-                &dir,
-                &[&dump[..], &["-v", "-fkiln-bmi-image", &module_file, &cpp]].concat(),
-            );
-            assert_eq!(via_image.code, 0, "{at}: image:\n{}", via_image.stderr);
-            assert!(
-                via_image.stderr.contains("imported 'm' from its declaration image"),
-                "{at}:\n{}",
-                via_image.stderr
-            );
-            assert!(
-                via_image.stdout.contains(want),
-                "{at}: want {want:?} in:\n{}",
-                via_image.stdout
-            );
-            let via_replay = kiln_verified(&dir, &[&dump[..], &[&module_file, &cpp]].concat());
-            assert_eq!(via_replay.code, 0, "{at}: replay:\n{}", via_replay.stderr);
-            let (image_rows, replay_rows) =
-                (spec_rows(&via_image.stdout), spec_rows(&via_replay.stdout));
-            match same {
-                // Rows, misses and key accounts alike.
-                "dump" => assert_eq!(via_image.stdout, via_replay.stdout, "{at}: image vs replay"),
-                "rows" => assert_eq!(image_rows, replay_rows, "{at}: rows, image vs replay"),
-                _ => {
-                    // The miss stands for the one row the image cannot carry.
-                    let row =
-                        "'type' -> P<long>::type@m_miss.cppm:3:37 spec=Q<long>@m_miss.cppm:4:27";
-                    assert!(via_replay.stdout.contains(row), "{at}:\n{}", via_replay.stdout);
-                    assert!(!via_image.stdout.contains(row), "{at}:\n{}", via_image.stdout);
-                    let without: Vec<String> =
-                        replay_rows.into_iter().filter(|l| !l.contains(row)).collect();
-                    let image_rows: Vec<String> =
-                        image_rows.into_iter().filter(|l| !l.starts_with("spec-miss")).collect();
-                    assert_eq!(image_rows, without, "{at}: rows, image vs replay");
-                }
-            }
+    let (cppm, pcm, cpp) =
+        (format!("m_{name}.cppm"), format!("m_{name}.pcm"), format!("use_{name}.cpp"));
+    let at = format!("{name} {compat}");
+    std::fs::write(dir.join(&cppm), format!("export module m;\nexport {{\n{module}}}\n")).unwrap();
+    std::fs::write(dir.join(&cpp), format!("import m;\n{user}")).unwrap();
+    let keys = "-fkiln-written-ref-keys";
+    let built = kiln_verified(
+        dir,
+        &["-std=c++20", compat, keys, "-v", "-fkiln-bmi-image", "--precompile", &cppm, "-o", &pcm],
+    );
+    assert_eq!(built.code, 0, "{at}: precompile:\n{}", built.stderr);
+    assert!(built.stderr.contains("with a declaration image of"), "{at}:\n{}", built.stderr);
+    let module_file = format!("-fmodule-file=m={pcm}");
+    let dump = ["-std=c++20", compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+    let via_image =
+        kiln_verified(dir, &[&dump[..], &["-v", "-fkiln-bmi-image", &module_file, &cpp]].concat());
+    assert_eq!(via_image.code, 0, "{at}: image:\n{}", via_image.stderr);
+    assert!(
+        via_image.stderr.contains("imported 'm' from its declaration image"),
+        "{at}:\n{}",
+        via_image.stderr
+    );
+    assert!(via_image.stdout.contains(want), "{at}: want {want:?} in:\n{}", via_image.stdout);
+    let via_replay = kiln_verified(dir, &[&dump[..], &[&module_file, &cpp]].concat());
+    assert_eq!(via_replay.code, 0, "{at}: replay:\n{}", via_replay.stderr);
+    let (image_rows, replay_rows) = (spec_rows(&via_image.stdout), spec_rows(&via_replay.stdout));
+    match same {
+        // Rows, misses and key accounts alike.
+        "dump" => assert_eq!(via_image.stdout, via_replay.stdout, "{at}: image vs replay"),
+        "rows" => assert_eq!(image_rows, replay_rows, "{at}: rows, image vs replay"),
+        _ => {
+            // The miss stands for the one row the image cannot carry.
+            let row = "'type' -> P<long>::type@m_miss.cppm:3:37 spec=Q<long>@m_miss.cppm:4:27";
+            assert!(via_replay.stdout.contains(row), "{at}:\n{}", via_replay.stdout);
+            assert!(!via_image.stdout.contains(row), "{at}:\n{}", via_image.stdout);
+            let without: Vec<String> =
+                replay_rows.into_iter().filter(|l| !l.contains(row)).collect();
+            let image_rows: Vec<String> =
+                image_rows.into_iter().filter(|l| !l.starts_with("spec-miss")).collect();
+            assert_eq!(image_rows, without, "{at}: rows, image vs replay");
         }
     }
 }
