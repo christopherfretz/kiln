@@ -13,9 +13,10 @@
 // specialization, an `int` variable template, a trait in the initializer
 // (one that reads bases or layout, `__is_pointer_interconvertible_base_of`
 // and `__is_layout_compatible`, in a variable template and in a
-// namespace-scope variable, included), a namespace-scope variable, a
-// static data member of a non-template class and a variable template
-// reading one of those charge. Every trait but a structural or qualifier
+// namespace-scope variable, included), a namespace-scope variable and a
+// static data member of a non-template class charge, and so does any
+// variable whose initializer reads one of those (a chain of variables of
+// any kind: extent-var-init-chains.cpp). Every trait but a structural or qualifier
 // one notes its operands, as `sizeof` does, so a base picked by a charged
 // `BaseClause` key (`LB`) charges too. The same shapes over a clean class,
 // a sibling variable, a pointer's size and a structural trait that reads

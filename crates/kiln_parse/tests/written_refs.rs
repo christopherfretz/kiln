@@ -38006,6 +38006,67 @@ static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
     }
 }
 
+/// WP-5058 r4 (spec/ast.md §18.14.11): a variable's initialization charges
+/// a read of a charged variable (a namespace-scope chain, a static data
+/// member, a variable template over the chain, a variable template
+/// specialization, a class template's static data member instantiated here
+/// or earlier, a reference, a default argument), a `noexcept`, a lambda and
+/// a function template body no key accounts for; a satisfaction, atomic
+/// constraint or alias template answered from its cache replays what its
+/// computation read, so a concept-id checked first charges as a cold one
+/// does, in both orders. Every row flips its value with `W`'s `noexcept`
+/// (the static assertions); the clean twins over `D6C` keep theirs and stay
+/// complete. At both compat levels.
+#[test]
+fn wp5058_var_init_chains_and_caches_charge() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-chains.cpp");
+    let charged = [
+        "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V13", "S1",
+        "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10",
+    ];
+    let complete = [
+        "CV1", "CV2", "CV3", "CV4", "CV5", "CV6", "CV7", "CV8", "CV9", "CV13", "CS1", "CS2", "CS7",
+        "CS9", "CS10",
+    ];
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(v1::value == {v} && v2::value == {v} && v3::value == {v} && v4::value == {v});
+static_assert(v5::value == {v} && v6::value == {v} && v7::value == {v} && v8::value == {v});
+static_assert(v9::value == {v} && v10::value == ({v} == 1) && v11::value == {v});
+static_assert(v12::value == {v} && v13::value == {v} && w13::value == {v});
+static_assert(q1::value == {v} && q2::value == {v} && q3::value == {v} && q4::value == {v});
+static_assert(q5::value == {v} && q6::value == {v} && q7::value == {v} && q8::value == {v});
+static_assert(q9::value == {v} && q10::value == {v});
+static_assert(cv1::value == 1 && cv2::value == 1 && cv3::value == 1 && cv4::value == 1);
+static_assert(cv5::value == 1 && cv6::value == 1 && cv7::value == 1 && cv8::value == 1);
+static_assert(cv9::value == 1 && cv13::value == 1 && cw13::value == 1);
+static_assert(cq1::value == 1 && cq2::value == 1 && cq7::value == 1 && cq9::value == 1);
+static_assert(cq10::value == 1);
+"
+            );
+            let (accounts, dump) = key_accounts("var_init_chains.cpp", &twin, compat);
+            let at = |name: &str| format!("alias:{name}<int>");
+            let rows =
+                charged.iter().map(|n| (at(n), 1)).chain(complete.iter().map(|n| (at(n), 0)));
+            for (label, want) in
+                rows.chain([("alias:SelA<D6>".into(), 1), ("alias:SelA<D6C>".into(), 0)])
+            {
+                assert_eq!(
+                    accounts.get(&label),
+                    Some(&Some(want)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
 /// WP-5058 r3: `__builtin_structured_binding_size` in a variable's
 /// initialization notes its operand like every trait but a structural or
 /// qualifier one, so a base picked by a charged `BaseClause` key charges a
