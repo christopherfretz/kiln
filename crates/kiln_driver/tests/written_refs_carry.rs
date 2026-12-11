@@ -714,6 +714,15 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
             .lines()
             .any(|l| l.starts_with(&summary) && l.contains(" rows=") && l.ends_with(" failed"));
     }
+    // A completed default-argument key owns its occurrence as well when the
+    // miss's owner reaches it through committed delegations (WP-5085,
+    // spec/ast.md §18.14.11): keys off attribute the default's lookups to
+    // the discarded attempt that filled it, keys on record them under the
+    // default's key, which that attempt delegates to and takes the charge
+    // of.
+    if kind == "default" && !failed && !rejected && owner_delegates_to(dump, owner, key) {
+        return true;
+    }
     // The key's kind precedes the owner and its arguments follow it.
     if rest.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
         return true;
@@ -739,6 +748,38 @@ fn keyed_row_covers_miss(off: &str, dump: &str, line: &str, at: &str, owner: &st
                 .collect();
             pattern == name
         })
+}
+
+/// Whether a committed key of `owner` (`Name@loc` of a class or alias
+/// template, or a function template's deduction) reaches key `target`
+/// (`kind:Name@loc<args>...`) through `delegation=` lines of committed keys.
+fn owner_delegates_to(dump: &str, owner: &str, target: &str) -> bool {
+    let Some((name, _)) = owner.rsplit_once('@') else { return false };
+    let deduce = format!("deduce:{name}(");
+    let mut frontier: Vec<&str> = dump
+        .lines()
+        .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" rows=").map(|(k, _)| k))
+        .filter(|k| {
+            k.starts_with(&deduce)
+                || k.split_once(':').is_some_and(|(_, body)| {
+                    body.strip_prefix(owner).is_some_and(|args| args.starts_with('<'))
+                })
+        })
+        .collect();
+    let mut seen = HashSet::new();
+    while let Some(k) = frontier.pop() {
+        if !seen.insert(k) {
+            continue;
+        }
+        let prefix = format!("keys  key={k} delegation=");
+        for d in dump.lines().filter_map(|l| l.strip_prefix(prefix.as_str())) {
+            if d == target {
+                return true;
+            }
+            frontier.push(d);
+        }
+    }
+    false
 }
 
 /// The qualifier position of the keys-off still-dependent carry row at `at`
@@ -14768,8 +14809,9 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
 /// that key comes from a PCH prefix or a module interface (its image and its
 /// replay): `SN<long>`'s default key is committed by the prefix's own use and
 /// reused by the consumer's alias, `ST<long>`'s is committed in the consumer.
-/// Both aliases charge as in one file; an explicit argument and a clean
-/// default stay complete.
+/// Both aliases charge as in one file, and so does an alias that fails after
+/// filling `SN<long>`'s default; an explicit argument and a clean default
+/// stay complete, failing or not.
 #[test]
 fn wp5085_default_template_arg_charge_carries_through_pch_and_bmi() {
     let dir = scratch("wp5085-default-arg-carry");
@@ -14791,6 +14833,8 @@ template <class T, class U = typename TrB<T>::type> struct ST {
 template <class T, class U = typename Id<T>::type> struct CT {
   static constexpr int value = __is_same(U, long) ? 1 : 2;
 };
+template <bool B, class T = void> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
 using warm = SN<long>;
 ";
     let consumer = "\
@@ -14803,6 +14847,13 @@ using a2 = ATy<long>;
 using e1 = AE<long>;
 using c1 = ACT<long>;
 static_assert(a1::value == 2 && a2::value == 2 && e1::value == 1 && c1::value == 1);
+template <class T> using FL = typename EI<SN<T>::value == 1>::type;
+template <class T> using FLC = typename EI<CT<T>::value == 2>::type;
+template <class T, class = void> struct HF { static constexpr int value = 0; };
+template <class T> struct HF<T, FL<T>> { static constexpr int value = 1; };
+template <class T, class = void> struct HFC { static constexpr int value = 0; };
+template <class T> struct HFC<T, FLC<T>> { static constexpr int value = 1; };
+static_assert(HF<long>::value == 0 && HFC<long>::value == 0);
 ";
     std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
     std::fs::write(dir.join("h.h"), shared).unwrap();
@@ -14832,6 +14883,8 @@ static_assert(a1::value == 2 && a2::value == 2 && e1::value == 1 && c1::value ==
         ("ATy<long>", "1 unaccounted=1"),
         ("AE<long>", "1 unaccounted=0"),
         ("ACT<long>", "1 unaccounted=0"),
+        ("FL<long>", "3 unaccounted=1 failed"),
+        ("FLC<long>", "3 unaccounted=0 failed"),
     ];
     for (k, a) in want {
         assert_eq!(one.get(k).map(String::as_str), Some(a), "{k}: {one:?}");
