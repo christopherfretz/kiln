@@ -7,15 +7,15 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 245  unswept:spec-replay 5
 written-rows-under-declared-performer=6
-extent-charges: a=5 b=143 c=82 d=44 e=13 f=0 g=370 h=83
-kind=alias keys=595 complete=569 no-account=0 rows=433 unkeyed=0 failed=22 rejected=0 diverged=0
+extent-charges: a=5 b=136 c=82 d=41 e=13 f=0 g=713 h=60
+kind=alias keys=595 complete=560 no-account=0 rows=433 unkeyed=0 failed=22 rejected=0 diverged=0
   unaccounted by role:   operator 1
-  unaccounted by reason: silent 1  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 1  miss 34  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 4
   foreign: 0  expanded: 0
-kind=base-clause keys=443 complete=403 no-account=0 rows=181 unkeyed=0
+kind=base-clause keys=443 complete=402 no-account=0 rows=181 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 40  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 41  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=deduce keys=166 complete=166 no-account=0 rows=230 unkeyed=0 failed=124 rejected=42 diverged=0
@@ -38,9 +38,9 @@ kind=partial keys=480 complete=480 no-account=0 rows=212 unkeyed=0 failed=82 rej
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 22
   foreign: 0  expanded: 0
-kind=sat keys=796 complete=674 no-account=0 rows=517 unkeyed=0
+kind=sat keys=796 complete=669 no-account=0 rows=517 unkeyed=0
   unaccounted by role:   expr 46  member 6  operator 55  type 4
-  unaccounted by reason: silent 111  miss 76  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 111  miss 82  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 82
   foreign: 0  expanded: 0
 kind=var-init keys=115 complete=115 no-account=0 rows=0 unkeyed=0
@@ -59,6 +59,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::ranges::__swap::__unqualified_swappable_with
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::swappable
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::__nothrow_invokable
+  kind=alias unaccounted=6 no-account=0 tus=1 template=std::invoke_result_t
   kind=alias unaccounted=6 no-account=0 tus=1 template=std::iter_rvalue_reference_t
   kind=base-clause unaccounted=6 no-account=0 tus=1 template=std::__invoke_of
   kind=base-clause unaccounted=6 no-account=0 tus=1 template=std::is_nothrow_invocable
@@ -84,8 +85,17 @@ unaccounted leaves by template family:
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::indirectly_readable_traits
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::sized_sentinel_for
   kind=alias unaccounted=1 no-account=0 tus=1 template=std::__integer_sequence::__to_tuple_indices
+  kind=alias unaccounted=1 no-account=0 tus=1 template=std::__swap_result_t
   kind=alias unaccounted=1 no-account=0 tus=1 template=std::common_comparison_category_t
+  kind=alias unaccounted=1 no-account=0 tus=1 template=std::iter_reference_t
+  kind=alias unaccounted=1 no-account=0 tus=1 template=std::iter_value_t
+  kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::indirectly_readable_traits
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::is_move_constructible
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::is_nothrow_default_constructible
   kind=base-clause unaccounted=1 no-account=0 tus=1 template=std::is_nothrow_move_constructible
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__dereferenceable
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__has_member_element_type
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__has_member_reference
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__has_member_value_type
   kind=sat unaccounted=1 no-account=0 tus=1 template=std::__iterator_traits_detail::__cpp17_iterator
+  kind=sat unaccounted=1 no-account=0 tus=1 template=std::__specifies_members

@@ -7,15 +7,15 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 611  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=69
-extent-charges: a=31 b=270 c=456 d=166 e=42 f=0 g=946 h=65
-kind=alias keys=2246 complete=2134 no-account=0 rows=1875 unkeyed=36 failed=146 rejected=0 diverged=0
+extent-charges: a=31 b=257 c=476 d=166 e=42 f=1 g=1524 h=56
+kind=alias keys=2246 complete=2130 no-account=0 rows=1875 unkeyed=36 failed=146 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 112  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 116  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=base-clause keys=1654 complete=1590 no-account=0 rows=791 unkeyed=0
+kind=base-clause keys=1654 complete=1589 no-account=0 rows=791 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 64  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 65  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 2  short-circuit 0
   foreign: 0  expanded: 0
 kind=constexpr-body keys=7 complete=7 no-account=0 rows=3 unkeyed=0
@@ -123,7 +123,9 @@ unaccounted leaves by template family:
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::__access::__pointer_to_object
   kind=sat unaccounted=3 no-account=0 tus=1 template=std::ranges::sized_range
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::_Hashtable_enable_default_ctor
+  kind=alias unaccounted=2 no-account=0 tus=1 template=std::__common_ref
   kind=alias unaccounted=2 no-account=0 tus=1 template=std::__is_nt_invocable_impl
+  kind=alias unaccounted=2 no-account=0 tus=1 template=std::function::_Requires
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__common_ref_impl
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__is_nothrow_new_constructible_impl
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__is_swappable
