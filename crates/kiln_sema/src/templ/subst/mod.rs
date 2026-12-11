@@ -3098,7 +3098,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             let place = self.nns_qual_entry.map(|_| {
                 crate::performer::Performer::unswept(crate::performer::SiteKind::SpecReplay)
             });
-            let _ = self.sema.with_selection_place(place, |s| s.require_complete_reported(ty, loc));
+            // Finding the class's own member never enters its bases: a
+            // lookup-only completion (rule B, spec/ast.md §18.14.11).
+            let _ =
+                self.sema.with_selection_place(place, |s| s.require_complete_own_member(ty, loc));
         } else {
             self.sema.require_member_enum(inst_parent, loc);
         }

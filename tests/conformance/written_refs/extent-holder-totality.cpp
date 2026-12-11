@@ -15,8 +15,8 @@
 //   typedef's miss is the member's, not the class's (section 4).
 // - Rule P: a key reads the definition-time bit of the pattern it
 //   substitutes when it opens (section 5).
-// - Section 6 pins shapes owned elsewhere (base readers without a member
-//   lookup); section 7 a namespace-scope template's head read.
+// - Rule B: a reader of a class's completion reads its base-specifier
+//   choice (section 6). Section 7: a namespace-scope template's head read.
 // - Head reads: rule L/M reads in a defining head are the pattern's (section 9).
 // The tests read the consumer verdict (`cert=` in the dump): a flip shape is
 // not certified in either world, its clean twin is.
@@ -580,8 +580,8 @@ struct N2C : SNC<long> {
 };
 constexpr int f9cac = N2C::Pa<char>::value;
 
-// 6. Base readers without a member lookup (closed at the completion link, a
-//    later rule; listed here so the flip is pinned): a derived-to-base
+// 6. Rule B, base readers without a member lookup (charged at the
+//    completion link, or by argument-dependent lookup): a derived-to-base
 //    pointer conversion in overload resolution inside a member and at a
 //    namespace-scope key, `__is_base_of`, `__is_convertible` through an
 //    inherited conversion function, argument-dependent lookup through an

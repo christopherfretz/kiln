@@ -213,6 +213,14 @@ impl AssocSet {
         AssocSet { track_bringers: true, ..AssocSet::default() }
     }
 
+    /// The classes whose direct and indirect bases the walk entered (first
+    /// declarations): the classes whose base-specifier choices decide the
+    /// associated classes and namespaces.
+    #[inline]
+    pub fn bases_expanded(&self) -> &[DeclId] {
+        &self.bases_expanded
+    }
+
     /// True when per-namespace bringers are tracked on this set.
     #[inline]
     pub fn tracks_bringers(&self) -> bool {
