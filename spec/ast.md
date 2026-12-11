@@ -13275,8 +13275,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   whose charges are suppressed never takes an entry of an unsuppressed one, nor the reverse. An
   evaluation cut by an exhaustion is memoized for any holder only as a lower bound of its graph, which
   may prove a later outermost evaluation exhausted and is otherwise evaluated again. A reader's work is
-  thus bounded by the budget per outermost evaluation, and the many holders of one deduction that read
-  the same charged graph evaluate it about once. An outermost evaluation runs for a constant evaluation,
+  thus bounded by the budget per outermost evaluation, and within it the many holders of one deduction
+  that read the same charged graph evaluate it about once: one reader of a deep chain or DAG costs about
+  two to three times what the trait costs without these evaluations. The work is linear in the number
+  of top-level readers, not shared between them: the memo is dropped when no holder is open, so each
+  top-level reader evaluates its read graph again, up to the budget (a hundred readers of one DAG 12
+  deep cost about thirty times as much as without these evaluations). An outermost evaluation runs for a constant evaluation,
   in the reader's selection home; its selection attempts go to a site there that sweeps them, and where
   none does (a member `static_assert` of a class) they carry the `const-eval` exemption. Every part of
   the memo key is a function of the program and the miss sets, so the outcome is the same in a debug
