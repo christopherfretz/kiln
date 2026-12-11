@@ -74,13 +74,16 @@ keys  key=sat:Plain@27:28<No> place=written:concept@32:30
 keys  key=sat:Plain@27:28<No> root[0]=requires (No t) { }
 keys  key=sat:Plain@27:28<Yes> rows=1 unaccounted=0 cert=1
 keys  key=sat:Plain@27:28<Yes> place=written:concept@32:15
+keys  key=sat:Plain@27:28<Yes> made=spec:27:54-27:55 member 'v' -> Yes::v@14:25 spec=Plain@27:28
 keys  key=sat:Plain@27:28<Yes> root[0]=requires (Yes t) { }
 keys  key=sat:Rq@26:28<No> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Rq@26:28<No> place=written:concept@31:27
+keys  key=sat:Rq@26:28<No> made=spec:26:51-26:56 expr 'probe' -> probe@17:6 spec=Rq@26:28 how=both adl-ns=:: adl-cls=No@15:8 adl-bring=::<-No@15:8 routes=ord(::->probe@17:6),adl-ns(::->probe@17:6)
 keys  key=sat:Rq@26:28<No> root[0]=requires (No t) { }
 keys  key=sat:Rq@26:28<No> unaccounted-misses=1
 keys  key=sat:Rq@26:28<Yes> rows=1 unaccounted=1 cert=0
 keys  key=sat:Rq@26:28<Yes> place=written:concept@31:15
+keys  key=sat:Rq@26:28<Yes> made=spec:26:51-26:56 expr 'probe' -> probe@16:6 spec=Rq@26:28 how=both adl-ns=:: adl-cls=Yes@14:8,Base@13:8 adl-bring=::<-Yes@14:8,Base@13:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
 keys  key=sat:Rq@26:28<Yes> root[0]=requires (Yes t) { }
 keys  key=sat:Rq@26:28<Yes> unaccounted-misses=1
 keys  key=sat:S@24:28<No> rows=0 unaccounted=1 unsatisfied cert=0

@@ -268,27 +268,34 @@
 keys  key=alias:ar_t@19:25<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:ar_t@19:25<int> place=subst:base-clause:DArAlias@22:26<int>
 keys  key=alias:ar_t@19:25<int> place=subst:base-clause:KPlusP@64:30<pack<int>...>
+keys  key=alias:ar_t@19:25<int> made=spec:19:48-19:52 type 'type' -> AR<int>::type@18:54 spec=ar_t@19:25
 keys  key=alias:ar_t@19:25<int> root[0]=typename AR<int>::type
 keys  key=alias:ar_t@19:25<void> rows=1 unaccounted=0 cert=1
 keys  key=alias:ar_t@19:25<void> place=subst:base-clause:DArAlias@22:26<void>
 keys  key=alias:ar_t@19:25<void> place=subst:base-clause:KPlusP@64:30<pack<void>...>
+keys  key=alias:ar_t@19:25<void> made=spec:19:48-19:52 type 'type' -> AR<void>::type@17:51 spec=ar_t@19:25
 keys  key=alias:ar_t@19:25<void> root[0]=typename AR<void>::type
 keys  key=alias:bad_p_t@96:25<adl_ns::S> rows=1 unaccounted=1 cert=0
 keys  key=alias:bad_p_t@96:25<adl_ns::S> place=subst:base-clause:DBadAlias@100:26<adl_ns::S>
 keys  key=alias:bad_p_t@96:25<adl_ns::S> place=written:template@108:24
+keys  key=alias:bad_p_t@96:25<adl_ns::S> made=spec:96:53-96:57 type 'type' -> BadP<adl_ns::S>::type@95:48 spec=bad_p_t@96:25
 keys  key=alias:bad_p_t@96:25<adl_ns::S> root[0]=typename BadP<adl_ns::S>::type
 keys  key=alias:bad_p_t@96:25<adl_ns::S> unaccounted-misses=1
 keys  key=alias:en_if_t@90:24<true> rows=1 unaccounted=0 cert=1
 keys  key=alias:en_if_t@90:24<true> place=subst:partial:BadP@95:8<adl_ns::S, void>
+keys  key=alias:en_if_t@90:24<true> made=spec:90:53-90:57 type 'type' -> en_if<true>::type@89:39 spec=en_if_t@90:24
 keys  key=alias:en_if_t@90:24<true> root[0]=typename en_if<true>::type
 keys  key=alias:has_m_t@36:25<NoM> rows=1 unaccounted=0 cert=1
 keys  key=alias:has_m_t@36:25<NoM> delegation=partial:HasM@35:8<NoM, void>
 keys  key=alias:has_m_t@36:25<NoM> place=subst:base-clause:DHasMAlias@40:26<NoM>
+keys  key=alias:has_m_t@36:25<NoM> made=spec:36:53-36:57 type 'type' -> HasM<NoM>::type@33:21 spec=has_m_t@36:25
 keys  key=alias:has_m_t@36:25<NoM> root[0]=typename HasM<NoM>::type
 keys  key=alias:has_m_t@36:25<WithM> rows=1 unaccounted=0 cert=1
 keys  key=alias:has_m_t@36:25<WithM> place=subst:base-clause:DHasMAlias@40:26<WithM>
+keys  key=alias:has_m_t@36:25<WithM> made=spec:36:53-36:57 type 'type' -> HasM<WithM>::type@35:47 spec=has_m_t@36:25
 keys  key=alias:has_m_t@36:25<WithM> root[0]=typename HasM<WithM>::type
 keys  key=alias:sp_t@28:25<int *> rows=1 unaccounted=0 cert=1
+keys  key=alias:sp_t@28:25<int *> made=spec:28:56-28:60 type 'type' -> StructPart<int *>::type@27:56 spec=sp_t@28:25
 keys  key=alias:sp_t@28:25<int *> place=unplaced reason=class-definition
 keys  key=alias:sp_t@28:25<int *> root[0]=typename StructPart<int *>::type
 keys  key=alias:ypack_t@46:29<pack<double, int>...> rows=0 unaccounted=0 cert=1
@@ -384,97 +391,120 @@ keys  key=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...> 
 keys  key=default:HAliasPack@74:60<double>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HAliasPack@74:60<double>#1 delegation=base-clause:DAliasPack@48:30<pack<double, int>...>
 keys  key=default:HAliasPack@74:60<double>#1 place=written:template@122:1
+keys  key=default:HAliasPack@74:60<double>#1 made=spec:74:46-74:51 expr 'value' -> YPack<double, int>::value@45:56 spec=HAliasPack@74:60 naming=DAliasPack<double, int>@48:30
 keys  key=default:HAliasPack@74:60<double>#1 root[0]=true
 keys  key=default:HArAlias@67:53<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HArAlias@67:53<int>#1 delegation=base-clause:DArAlias@22:26<int>
 keys  key=default:HArAlias@67:53<int>#1 place=written:template@110:1
+keys  key=default:HArAlias@67:53<int>#1 made=spec:67:39-67:44 expr 'value' -> Y<int, int &&>::value@20:57 spec=HArAlias@67:53 naming=DArAlias<int>@22:26
 keys  key=default:HArAlias@67:53<int>#1 root[0]=true
 keys  key=default:HArAlias@67:53<void>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HArAlias@67:53<void>#1 delegation=base-clause:DArAlias@22:26<void>
 keys  key=default:HArAlias@67:53<void>#1 place=written:template@111:1
+keys  key=default:HArAlias@67:53<void>#1 made=spec:67:39-67:44 expr 'value' -> Y<void, void>::value@20:57 spec=HArAlias@67:53 naming=DArAlias<void>@22:26
 keys  key=default:HArAlias@67:53<void>#1 root[0]=true
 keys  key=default:HArDirect@68:54<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HArDirect@68:54<int>#1 delegation=base-clause:DArDirect@23:26<int>
 keys  key=default:HArDirect@68:54<int>#1 place=written:template@112:1
+keys  key=default:HArDirect@68:54<int>#1 made=spec:68:40-68:45 expr 'value' -> Y<int, int &&>::value@20:57 spec=HArDirect@68:54 naming=DArDirect<int>@23:26
 keys  key=default:HArDirect@68:54<int>#1 root[0]=true
 keys  key=default:HArDirect@68:54<void>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HArDirect@68:54<void>#1 delegation=base-clause:DArDirect@23:26<void>
 keys  key=default:HArDirect@68:54<void>#1 place=written:template@113:1
+keys  key=default:HArDirect@68:54<void>#1 made=spec:68:40-68:45 expr 'value' -> Y<void, void>::value@20:57 spec=HArDirect@68:54 naming=DArDirect<void>@23:26
 keys  key=default:HArDirect@68:54<void>#1 root[0]=true
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 rows=1 unaccounted=0 cert=0
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 delegation=base-clause:DBadAlias@100:26<adl_ns::S>
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 place=written:template@132:1
+keys  key=default:HBadAlias@103:54<adl_ns::S>#1 made=spec:103:40-103:45 expr 'value' -> Y<adl_ns::S, double>::value@20:57 spec=HBadAlias@103:54 naming=DBadAlias<adl_ns::S>@100:26
 keys  key=default:HBadAlias@103:54<adl_ns::S>#1 root[0]=true
 keys  key=default:HBadArg@102:52<adl_ns::S>#1 rows=1 unaccounted=0 cert=0
 keys  key=default:HBadArg@102:52<adl_ns::S>#1 delegation=base-clause:DBadArg@99:26<adl_ns::S>
 keys  key=default:HBadArg@102:52<adl_ns::S>#1 place=written:template@131:1
+keys  key=default:HBadArg@102:52<adl_ns::S>#1 made=spec:102:38-102:43 expr 'value' -> Y<adl_ns::S, double>::value@20:57 spec=HBadArg@102:52 naming=DBadArg<adl_ns::S>@99:26
 keys  key=default:HBadArg@102:52<adl_ns::S>#1 root[0]=true
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 place=written:template@130:1
+keys  key=default:HBadDirect@101:55<adl_ns::S>#1 made=spec:101:41-101:46 expr 'value' -> BadP<adl_ns::S>::value@95:81 spec=HBadDirect@101:55 naming=DBadDirect<adl_ns::S>@98:26
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 root[0]=true
 keys  key=default:HBadDirect@101:55<adl_ns::S>#1 unaccounted-misses=1
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 delegation=base-clause:DPackWrap@49:30<pack<>...>
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 delegation=base-clause:DPack@47:30<pack<>...>
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 place=written:template@123:1
+keys  key=default:HEmptyPack@75:64<DPackWrap>#1 made=spec:75:50-75:55 expr 'value' -> YPack<>::value@45:56 spec=HEmptyPack@75:64 naming=DPackWrap<>@49:30
 keys  key=default:HEmptyPack@75:64<DPackWrap>#1 root[0]=true
 keys  key=default:HHasMAlias@70:55<NoM>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HHasMAlias@70:55<NoM>#1 delegation=base-clause:DHasMAlias@40:26<NoM>
 keys  key=default:HHasMAlias@70:55<NoM>#1 place=written:template@116:1
+keys  key=default:HHasMAlias@70:55<NoM>#1 made=spec:70:41-70:46 expr 'value' -> Y<NoM, int>::value@20:57 spec=HHasMAlias@70:55 naming=DHasMAlias<NoM>@40:26
 keys  key=default:HHasMAlias@70:55<NoM>#1 root[0]=true
 keys  key=default:HHasMAlias@70:55<WithM>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HHasMAlias@70:55<WithM>#1 delegation=base-clause:DHasMAlias@40:26<WithM>
 keys  key=default:HHasMAlias@70:55<WithM>#1 place=written:template@115:1
+keys  key=default:HHasMAlias@70:55<WithM>#1 made=spec:70:41-70:46 expr 'value' -> Y<WithM, double>::value@20:57 spec=HHasMAlias@70:55 naming=DHasMAlias<WithM>@40:26
 keys  key=default:HHasMAlias@70:55<WithM>#1 root[0]=true
 keys  key=default:HHasMBase@72:54<NoM>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HHasMBase@72:54<NoM>#1 delegation=partial:HasM@35:8<NoM, void>
 keys  key=default:HHasMBase@72:54<NoM>#1 delegation=base-clause:DHasMBase@42:26<NoM>
 keys  key=default:HHasMBase@72:54<NoM>#1 place=written:template@120:1
+keys  key=default:HHasMBase@72:54<NoM>#1 made=spec:72:40-72:45 expr 'value' -> HasM<NoM>::value@33:51 spec=HHasMBase@72:54 naming=DHasMBase<NoM>@42:26
 keys  key=default:HHasMBase@72:54<NoM>#1 root[0]=false
 keys  key=default:HHasMBase@72:54<WithM>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HHasMBase@72:54<WithM>#1 delegation=partial:HasM@35:8<WithM, void>
 keys  key=default:HHasMBase@72:54<WithM>#1 delegation=base-clause:DHasMBase@42:26<WithM>
 keys  key=default:HHasMBase@72:54<WithM>#1 place=written:template@119:1
+keys  key=default:HHasMBase@72:54<WithM>#1 made=spec:72:40-72:45 expr 'value' -> HasM<WithM>::value@35:87 spec=HHasMBase@72:54 naming=DHasMBase<WithM>@42:26
 keys  key=default:HHasMBase@72:54<WithM>#1 root[0]=true
 keys  key=default:HHasMDirect@71:56<NoM>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HHasMDirect@71:56<NoM>#1 delegation=partial:HasM@35:8<NoM, void>
 keys  key=default:HHasMDirect@71:56<NoM>#1 delegation=base-clause:DHasMDirect@41:26<NoM>
 keys  key=default:HHasMDirect@71:56<NoM>#1 place=written:template@118:1
+keys  key=default:HHasMDirect@71:56<NoM>#1 made=spec:71:42-71:47 expr 'value' -> Y<NoM, int>::value@20:57 spec=HHasMDirect@71:56 naming=DHasMDirect<NoM>@41:26
 keys  key=default:HHasMDirect@71:56<NoM>#1 root[0]=true
 keys  key=default:HHasMDirect@71:56<WithM>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HHasMDirect@71:56<WithM>#1 delegation=base-clause:DHasMDirect@41:26<WithM>
 keys  key=default:HHasMDirect@71:56<WithM>#1 place=written:template@117:1
+keys  key=default:HHasMDirect@71:56<WithM>#1 made=spec:71:42-71:47 expr 'value' -> Y<WithM, double>::value@20:57 spec=HHasMDirect@71:56 naming=DHasMDirect<WithM>@41:26
 keys  key=default:HHasMDirect@71:56<WithM>#1 root[0]=true
 keys  key=default:HKPlusP@80:51<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HKPlusP@80:51<int>#1 delegation=base-clause:KPlusP@64:30<pack<int>...>
 keys  key=default:HKPlusP@80:51<int>#1 place=written:template@128:1
+keys  key=default:HKPlusP@80:51<int>#1 made=spec:80:37-80:42 expr 'value' -> Y<int, int &&>::value@20:57 spec=HKPlusP@80:51 naming=KPlusP<int>@64:30
 keys  key=default:HKPlusP@80:51<int>#1 root[0]=true
 keys  key=default:HKPlusP@80:51<void>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HKPlusP@80:51<void>#1 delegation=base-clause:KPlusP@64:30<pack<void>...>
 keys  key=default:HKPlusP@80:51<void>#1 place=written:template@129:1
+keys  key=default:HKPlusP@80:51<void>#1 made=spec:80:37-80:42 expr 'value' -> Y<void, void>::value@20:57 spec=HKPlusP@80:51 naming=KPlusP<void>@64:30
 keys  key=default:HKPlusP@80:51<void>#1 root[0]=true
 keys  key=default:HMulti@79:73<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HMulti@79:73<int>#1 delegation=base-clause:Multi@62:30<pack<TagA, DAliasPack<pack<int, int>...>>...>
 keys  key=default:HMulti@79:73<int>#1 delegation=base-clause:DAliasPack@48:30<pack<int, int>...>
 keys  key=default:HMulti@79:73<int>#1 place=written:template@127:1
+keys  key=default:HMulti@79:73<int>#1 made=spec:79:59-79:64 expr 'value' -> YPack<int, int>::value@45:56 spec=HMulti@79:73 naming=Multi<TagA, DAliasPack<int, int>>@62:30
 keys  key=default:HMulti@79:73<int>#1 root[0]=true
 keys  key=default:HNonPack@76:53<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HNonPack@76:53<int>#1 place=written:template@124:1
+keys  key=default:HNonPack@76:53<int>#1 made=spec:76:39-76:44 expr 'value' -> YPack<int, int>::value@45:56 spec=HNonPack@76:53 naming=DNonPack<int>@52:26
 keys  key=default:HNonPack@76:53<int>#1 root[0]=true
 keys  key=default:HNttp@77:51<4>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HNttp@77:51<4>#1 delegation=base-clause:DNttp@56:28<pack<4, 1>...>
 keys  key=default:HNttp@77:51<4>#1 place=written:template@125:1
+keys  key=default:HNttp@77:51<4>#1 made=spec:77:37-77:42 expr 'value' -> YNttp<4, 1>::value@55:54 spec=HNttp@77:51 naming=DNttp<4, 1>@56:28
 keys  key=default:HNttp@77:51<4>#1 root[0]=true
 keys  key=default:HPack@73:55<int>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HPack@73:55<int>#1 delegation=base-clause:DPack@47:30<pack<int, int>...>
 keys  key=default:HPack@73:55<int>#1 place=written:template@121:1
+keys  key=default:HPack@73:55<int>#1 made=spec:73:41-73:46 expr 'value' -> YPack<int, int>::value@45:56 spec=HPack@73:55 naming=DPack<int, int>@47:30
 keys  key=default:HPack@73:55<int>#1 root[0]=true
 keys  key=default:HStructPart@69:56<int *>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HStructPart@69:56<int *>#1 place=written:template@114:1
+keys  key=default:HStructPart@69:56<int *>#1 made=spec:69:42-69:47 expr 'value' -> Y<int *, int>::value@20:57 spec=HStructPart@69:56 naming=DStructPart<int *>@29:26
 keys  key=default:HStructPart@69:56<int *>#1 root[0]=true
 keys  key=default:HTtp@78:70<Box>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HTtp@78:70<Box>#1 delegation=base-clause:DTtp@59:46<pack<Box, Box>...>
 keys  key=default:HTtp@78:70<Box>#1 place=written:template@126:1
+keys  key=default:HTtp@78:70<Box>#1 made=spec:78:56-78:61 expr 'value' -> YTtp<Box, Box>::value@58:71 spec=HTtp@78:70 naming=DTtp<Box, Box>@59:46
 keys  key=default:HTtp@78:70<Box>#1 root[0]=true
 keys  key=partial:AR@18:26<int, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:AR@18:26<int, void> place=subst:alias:ar_t@19:25<int>

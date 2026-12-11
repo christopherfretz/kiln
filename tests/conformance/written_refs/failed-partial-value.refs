@@ -46,6 +46,7 @@ keys  key=sat:C@19:8@19:8<n::X> root[0]=requires (n::X t) { }
 keys  key=sat:FromConstraint@23:27<n::X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:FromConstraint@23:27<n::X> delegation=partial:C@19:8<n::X, void>
 keys  key=sat:FromConstraint@23:27<n::X> place=written:concept@27:61
+keys  key=sat:FromConstraint@23:27<n::X> made=spec:23:50-23:58 expr 'selected' -> C<n::X>::selected@17:66 spec=FromConstraint@23:27
 keys  key=sat:FromConstraint@23:27<n::X> root[0]=C<n::X>::selected
 keys  key=sat:FromValue@21:27<n::X> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:FromValue@21:27<n::X> delegation=partial:result@15:34<n::X, void>

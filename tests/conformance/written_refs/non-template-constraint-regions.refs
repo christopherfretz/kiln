@@ -77,6 +77,7 @@
 keys  key=sat:Begins@15:27<S<Has>> rows=1 unaccounted=0 cert=1
 keys  key=sat:Begins@15:27<S<Has>> delegation=sat:S<Has>::begin@8:7<Has>
 keys  key=sat:Begins@15:27<S<Has>> place=written:concept@17:36
+keys  key=sat:Begins@15:27<S<Has>> made=spec:15:54-15:59 member 'begin' -> S<Has>::begin@8:7 spec=Begins@15:27
 keys  key=sat:Begins@15:27<S<Has>> root[0]=requires (S<Has> a) { }
 keys  key=sat:Begins@15:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Begins@15:27<S<Lacks>> delegation=sat:S<Lacks>::begin@8:7<Lacks>
@@ -90,6 +91,7 @@ keys  key=sat:Begins@15:27<S<Missing>> unaccounted-misses=1
 keys  key=sat:Compares@16:27<S<Has>> rows=1 unaccounted=0 cert=1
 keys  key=sat:Compares@16:27<S<Has>> delegation=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has>
 keys  key=sat:Compares@16:27<S<Has>> place=written:concept@17:54
+keys  key=sat:Compares@16:27<S<Has>> made=spec:16:56-16:58 operator '==' -> operator==@9:15 spec=Compares@16:27 how=adl adl-ns=:: adl-cls=S@6:26,Has@11:8 adl-bring=::<-S@6:26,Has@11:8 routes=adl-friend(S@6:26->operator==@9:15) search=operator==:member+member-rev+unqualified+adl(operator==@9:15) ne-search=:::()
 keys  key=sat:Compares@16:27<S<Has>> root[0]=requires (S<Has> a) { }
 keys  key=sat:Compares@16:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Compares@16:27<S<Lacks>> delegation=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks>
@@ -104,6 +106,7 @@ keys  key=sat:HasValue@5:27<Has> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasValue@5:27<Has> place=subst:sat:S<Has>::S@7:3<Has>
 keys  key=sat:HasValue@5:27<Has> place=subst:sat:S<Has>::begin@8:7<Has>
 keys  key=sat:HasValue@5:27<Has> place=subst:sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has>
+keys  key=sat:HasValue@5:27<Has> made=spec:5:52-5:57 expr 'value' -> Has::value@11:51 spec=HasValue@5:27
 keys  key=sat:HasValue@5:27<Has> root[0]=requires { }
 keys  key=sat:HasValue@5:27<Lacks> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasValue@5:27<Lacks> place=subst:sat:S<Lacks>::S@7:3<Lacks>
@@ -113,28 +116,34 @@ keys  key=sat:HasValue@5:27<Lacks> root[0]=requires { }
 keys  key=sat:S<Has>::S@7:3<Has> rows=1 unaccounted=0 cert=1
 keys  key=sat:S<Has>::S@7:3<Has> delegation=sat:HasValue@5:27<Has>
 keys  key=sat:S<Has>::S@7:3<Has> place=written:concept@17:15
+keys  key=sat:S<Has>::S@7:3<Has> made=spec:7:37-7:38 type 'Q' -> Has::Q@11:20 spec=S<Has>::S@7:3
 keys  key=sat:S<Has>::S@7:3<Has> place=unplaced reason=unswept:spec-replay
 keys  key=sat:S<Has>::S@7:3<Has> root[0]=HasValue<typename Has::Q>
 keys  key=sat:S<Has>::begin@8:7<Has> rows=1 unaccounted=0 cert=1
 keys  key=sat:S<Has>::begin@8:7<Has> delegation=sat:HasValue@5:27<Has>
 keys  key=sat:S<Has>::begin@8:7<Has> place=subst:sat:Begins@15:27<S<Has>>
+keys  key=sat:S<Has>::begin@8:7<Has> made=spec:8:51-8:52 type 'Q' -> Has::Q@11:20 spec=S<Has>::begin@8:7
 keys  key=sat:S<Has>::begin@8:7<Has> root[0]=HasValue<typename Has::Q>
 keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> rows=1 unaccounted=0 cert=1
 keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> delegation=sat:HasValue@5:27<Has>
 keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> place=spec:operator@16:56 in=Compares@16:27
+keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> made=spec:9:62-9:63 type 'Q' -> Has::Q@11:20 spec=operator==@9:15
 keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> root[0]=HasValue<typename Has::Q>
 keys  key=sat:S<Lacks>::S@7:3<Lacks> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:S<Lacks>::S@7:3<Lacks> delegation=sat:HasValue@5:27<Lacks>
 keys  key=sat:S<Lacks>::S@7:3<Lacks> place=written:concept@18:16
+keys  key=sat:S<Lacks>::S@7:3<Lacks> made=spec:7:37-7:38 type 'Q' -> Lacks::Q@12:22 spec=S<Lacks>::S@7:3
 keys  key=sat:S<Lacks>::S@7:3<Lacks> place=unplaced reason=unswept:spec-replay
 keys  key=sat:S<Lacks>::S@7:3<Lacks> root[0]=HasValue<typename Lacks::Q>
 keys  key=sat:S<Lacks>::begin@8:7<Lacks> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:S<Lacks>::begin@8:7<Lacks> delegation=sat:HasValue@5:27<Lacks>
 keys  key=sat:S<Lacks>::begin@8:7<Lacks> place=subst:sat:Begins@15:27<S<Lacks>>
+keys  key=sat:S<Lacks>::begin@8:7<Lacks> made=spec:8:51-8:52 type 'Q' -> Lacks::Q@12:22 spec=S<Lacks>::begin@8:7
 keys  key=sat:S<Lacks>::begin@8:7<Lacks> root[0]=HasValue<typename Lacks::Q>
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> delegation=sat:HasValue@5:27<Lacks>
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> place=subst:sat:Compares@16:27<S<Lacks>>
+keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> made=spec:9:62-9:63 type 'Q' -> Lacks::Q@12:22 spec=operator==@9:15
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> root[0]=HasValue<typename Lacks::Q>
 keys  key=sat:S<Missing>::S@7:3<Missing> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:S<Missing>::S@7:3<Missing> place=written:concept@19:16

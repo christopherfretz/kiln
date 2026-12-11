@@ -173,30 +173,44 @@ keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> root[2]
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> delegation=sat:b@constraint-dependent-trait.h:21:54<N::X>
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> place=written:concept@constraint-dependent-trait.h:42:48
+keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> made=spec:constraint-dependent-trait.h:32:47-constraint-dependent-trait.h:32:48 expr 'b' -> b<N::X>@constraint-dependent-trait.h:21:54 found=b@constraint-dependent-trait.h:21:54 spec=B@constraint-dependent-trait.h:32:27 adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->b@constraint-dependent-trait.h:21:54)
 keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> rows=1 unaccounted=0 cert=0
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> delegation=sat:e@constraint-dependent-trait.h:18:73<N::X>
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> place=written:concept@constraint-dependent-trait.h:42:15
+keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> made=spec:constraint-dependent-trait.h:29:47-constraint-dependent-trait.h:29:48 expr 'e' -> e<N::X>@constraint-dependent-trait.h:18:73 found=e@constraint-dependent-trait.h:18:73 spec=E@constraint-dependent-trait.h:29:27 adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->e@constraint-dependent-trait.h:18:73)
 keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> rows=1 unaccounted=0 cert=0
 keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> delegation=sat:f@constraint-dependent-trait.h:20:56<N::X>
 keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> place=written:concept@constraint-dependent-trait.h:42:37
+keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> made=spec:constraint-dependent-trait.h:31:47-constraint-dependent-trait.h:31:48 expr 'f' -> f<N::X>@constraint-dependent-trait.h:20:56 found=f@constraint-dependent-trait.h:20:56 spec=F@constraint-dependent-trait.h:31:27 adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->f@constraint-dependent-trait.h:20:56)
 keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> place=subst:base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X>
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> place=subst:base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X>
+keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> made=spec:constraint-dependent-trait.h:2:52-constraint-dependent-trait.h:2:55 expr 'bar' -> N::bar@constraint-dependent-trait.h:23:20 spec=HasBar@constraint-dependent-trait.h:2:27 how=adl adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=adl-ns(N@constraint-dependent-trait.h:1:11->N::bar@constraint-dependent-trait.h:23:20)
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> place=unplaced reason=unswept:spec-replay
 keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> rows=1 unaccounted=0 cert=0
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> delegation=sat:i@constraint-dependent-trait.h:19:63<N::X>
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> place=written:concept@constraint-dependent-trait.h:42:26
+keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> made=spec:constraint-dependent-trait.h:30:47-constraint-dependent-trait.h:30:48 expr 'i' -> i<N::X>@constraint-dependent-trait.h:19:63 found=i@constraint-dependent-trait.h:19:63 spec=I@constraint-dependent-trait.h:30:27 adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->i@constraint-dependent-trait.h:19:63)
 keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> root[0]=requires (N::X t) { }
 keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> place=written:concept@constraint-dependent-trait.h:43:15
+keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> made=spec:constraint-dependent-trait.h:33:74-constraint-dependent-trait.h:33:75 expr 'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=Nested@constraint-dependent-trait.h:33:27
 keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> root[0]=requires { }
 keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> unaccounted-misses=1
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> rows=6 unaccounted=0 cert=1
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> place=written:concept@constraint-dependent-trait.h:62:15
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> made=spec:constraint-dependent-trait.h:60:39-constraint-dependent-trait.h:60:44 expr 'fixed' -> StableTrait<N::X>::fixed@constraint-dependent-trait.h:50:10 spec=Stable@constraint-dependent-trait.h:59:27 naming=StableTrait<N::X>@constraint-dependent-trait.h:49:26
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> made=spec:constraint-dependent-trait.h:60:65-constraint-dependent-trait.h:60:66 expr 'f' -> StableTrait<N::X>::f@constraint-dependent-trait.h:51:25 spec=Stable@constraint-dependent-trait.h:59:27
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> made=spec:constraint-dependent-trait.h:61:21-constraint-dependent-trait.h:61:26 expr 'value' -> Yes::value@constraint-dependent-trait.h:14:36 spec=Stable@constraint-dependent-trait.h:59:27 naming=StableTrait<N::X>@constraint-dependent-trait.h:49:26
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> made=spec:constraint-dependent-trait.h:61:49-constraint-dependent-trait.h:61:52 expr 'own' -> OwnMemberTrait<N::X>::own@constraint-dependent-trait.h:57:25 spec=Stable@constraint-dependent-trait.h:59:27
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> made=spec:constraint-dependent-trait.h:61:75-constraint-dependent-trait.h:61:80 expr 'fixed' -> ImplicitTrait<N::X>::fixed@constraint-dependent-trait.h:7:36 spec=Stable@constraint-dependent-trait.h:59:27 naming=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> made=spec:constraint-dependent-trait.h:61:81-constraint-dependent-trait.h:61:83 operator '==' -> (builtin) spec=Stable@constraint-dependent-trait.h:59:27 how=builtin adl-ns=:: adl-cls=ImplicitTrait@constraint-dependent-trait.h:6:26 adl-enum=(anonymous)@constraint-dependent-trait.h:7:3 adl-bring=::<-ImplicitTrait@constraint-dependent-trait.h:6:26,(anonymous)@constraint-dependent-trait.h:7:3 routes=none search=operator==:unqualified+adl()
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> made=tokenless:constraint-dependent-trait.h:60:39  builtin-conversion -> (builtin) in=Stable@constraint-dependent-trait.h:59:27 spec=Stable@constraint-dependent-trait.h:59:27 how=builtin
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> made=tokenless:constraint-dependent-trait.h:61:75  builtin-conversion -> (builtin) in=Stable@constraint-dependent-trait.h:59:27 spec=Stable@constraint-dependent-trait.h:59:27 how=builtin
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[0]=static_cast<bool>(StableTrait<X>::fixed)
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[1]=StableTrait<X>::f()
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[2]=StableTrait<N::X>::value
@@ -204,25 +218,35 @@ keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[3]=OwnMemberT
 keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[4]=ImplicitTrait<X>::fixed == 1
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> rows=2 unaccounted=1 cert=0
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> place=written:concept@constraint-dependent-trait.h:43:31
+keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> made=spec:constraint-dependent-trait.h:37:39-constraint-dependent-trait.h:37:40 expr 'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=TypeArg@constraint-dependent-trait.h:36:27
+keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> made=spec:constraint-dependent-trait.h:37:45-constraint-dependent-trait.h:37:49 type 'type' -> OnlyTrue<true>::type@constraint-dependent-trait.h:35:42 spec=TypeArg@constraint-dependent-trait.h:36:27
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> root[0]=requires { }
 keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> unaccounted-misses=1
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> place=written:concept@constraint-dependent-trait.h:40:15
+keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> made=spec:constraint-dependent-trait.h:39:70-constraint-dependent-trait.h:39:71 expr 'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=Unevaluated@constraint-dependent-trait.h:39:27
 keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> root[0]=requires { }
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> rows=1 unaccounted=0 cert=1
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> delegation=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X>
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> place=spec:expr@constraint-dependent-trait.h:32:47 in=B@constraint-dependent-trait.h:32:27
+keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> made=spec:constraint-dependent-trait.h:21:43-constraint-dependent-trait.h:21:48 expr 'value' -> Yes::value@constraint-dependent-trait.h:14:36 spec=b@constraint-dependent-trait.h:21:54 naming=BaseTrait<N::X>@constraint-dependent-trait.h:16:26
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> root[0]=BaseTrait<N::X>::value
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> place=spec:expr@constraint-dependent-trait.h:29:47 in=E@constraint-dependent-trait.h:29:27
+keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> made=spec:constraint-dependent-trait.h:18:61-constraint-dependent-trait.h:18:66 expr 'value' -> EnumTrait<N::X>::value@constraint-dependent-trait.h:4:10 spec=e@constraint-dependent-trait.h:18:73 naming=EnumTrait<N::X>@constraint-dependent-trait.h:3:26
+keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> made=tokenless:constraint-dependent-trait.h:18:61  builtin-conversion -> (builtin) in=e@constraint-dependent-trait.h:18:73 spec=e@constraint-dependent-trait.h:18:73 how=builtin
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> root[0]=static_cast<bool>(EnumTrait<X>::value)
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> unaccounted-misses=1
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> rows=1 unaccounted=1 cert=0
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> place=spec:expr@constraint-dependent-trait.h:31:47 in=F@constraint-dependent-trait.h:31:27
+keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> made=spec:constraint-dependent-trait.h:20:47-constraint-dependent-trait.h:20:48 expr 'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=f@constraint-dependent-trait.h:20:56
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> root[0]=FunctionTrait<X>::f()
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> unaccounted-misses=1
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> rows=2 unaccounted=1 cert=0
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> place=spec:expr@constraint-dependent-trait.h:30:47 in=I@constraint-dependent-trait.h:30:27
+keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> made=spec:constraint-dependent-trait.h:19:47-constraint-dependent-trait.h:19:52 expr 'value' -> ImplicitTrait<N::X>::value@constraint-dependent-trait.h:7:29 spec=i@constraint-dependent-trait.h:19:63 naming=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26
+keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> made=spec:constraint-dependent-trait.h:19:53-constraint-dependent-trait.h:19:55 operator '==' -> (builtin) spec=i@constraint-dependent-trait.h:19:63 how=builtin adl-ns=:: adl-cls=ImplicitTrait@constraint-dependent-trait.h:6:26 adl-enum=(anonymous)@constraint-dependent-trait.h:7:3 adl-bring=::<-ImplicitTrait@constraint-dependent-trait.h:6:26,(anonymous)@constraint-dependent-trait.h:7:3 routes=none search=operator==:unqualified+adl()
+keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> made=tokenless:constraint-dependent-trait.h:19:47  builtin-conversion -> (builtin) in=i@constraint-dependent-trait.h:19:63 spec=i@constraint-dependent-trait.h:19:63 how=builtin
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> root[0]=ImplicitTrait<X>::value == 2
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> unaccounted-misses=1
 token-less  constraint-dependent-trait.h:4:18  builtin-conversion -> (builtin) in=EnumTrait@constraint-dependent-trait.h:3:26 spec=EnumTrait<N::X>@constraint-dependent-trait.h:3:26 how=builtin

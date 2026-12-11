@@ -71,17 +71,21 @@ impl Sema<'_, '_> {
             && !self.cached_answer_needs_satisfaction_key(key, id)
         {
             self.inst.concepts.counters.cache_hits += 1;
-            self.note_subst_key_use(SubstDelegation {
+            let hit = SubstDelegation {
                 kind: SubstKind::Satisfaction,
                 template: self.ast.first(key.0),
                 args: key.1,
                 extra: 0,
-            });
+            };
+            self.note_subst_key_use(hit);
             if self.records_written_refs()
                 && self.kind_of(hint_decl) == kiln_ast::decl::DeclKind::TypeAliasTemplate
                 && let Some(facts) = self.written_memos.satisfaction.get(&key).cloned()
             {
-                self.replay_alias_written_memo(&facts, hint_decl);
+                // The replayed rows are made by the hit's key, as a
+                // recording run of it would link them (§18.14.12).
+                let maker = self.ast.written_refs.subst_delegation_key(hit);
+                self.replay_alias_written_memo_for(&facts, hint_decl, None, maker);
             }
             if self.eval_replay.is_some() {
                 self.sess_reach_at(&crate::session::Key::Sat(key.0, key.1), loc);

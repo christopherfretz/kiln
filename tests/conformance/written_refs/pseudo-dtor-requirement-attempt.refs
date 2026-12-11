@@ -21,15 +21,19 @@
 16:16-16:18  concept  'KT' -> KT@14:28 in=static_assert@16:1
 keys  key=sat:K@11:28<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:K@11:28<X> place=written:concept@12:15
+keys  key=sat:K@11:28<X> made=spec:11:43-11:45 expr 'dv' -> dv<X &>@9:24 found=dv@9:24 spec=K@11:28 adl-ns= routes=ord(::->dv@9:24)
 keys  key=sat:K@11:28<X> root[0]=requires { }
 keys  key=sat:K@11:28<int> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:K@11:28<int> place=written:concept@13:16
+keys  key=sat:K@11:28<int> made=spec:11:43-11:45 expr 'dv' -> dv<int &>@9:24 found=dv@9:24 spec=K@11:28 adl-ns= routes=ord(::->dv@9:24)
 keys  key=sat:K@11:28<int> root[0]=requires { }
 keys  key=sat:K@11:28<int> unaccounted-misses=1
 keys  key=sat:KT@14:28<int &> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:KT@14:28<int &> place=written:concept@16:16
+keys  key=sat:KT@14:28<int &> made=spec:14:44-14:46 expr 'dv' -> dv<int &>@9:24 found=dv@9:24 spec=KT@14:28 adl-ns= routes=ord(::->dv@9:24)
 keys  key=sat:KT@14:28<int &> root[0]=requires { }
 keys  key=sat:KT@14:28<int &> unaccounted-misses=1
 keys  key=sat:KT@14:28<int> rows=1 unaccounted=0 cert=1
 keys  key=sat:KT@14:28<int> place=written:concept@15:15
+keys  key=sat:KT@14:28<int> made=spec:14:44-14:46 expr 'dv' -> dv<int &>@9:24 found=dv@9:24 spec=KT@14:28 adl-ns= routes=ord(::->dv@9:24)
 keys  key=sat:KT@14:28<int> root[0]=requires { }

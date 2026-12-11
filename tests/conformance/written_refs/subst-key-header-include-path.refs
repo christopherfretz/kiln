@@ -10,7 +10,9 @@ key-r6.h:8:37-8:49  expr  'lambda_owner' -> lambda_owner@key-r6.h:7:13 in=Closur
 key-r6.h:8:20-8:27  template  'TypeKey' -> TypeKey@key-r6.h:2:71 in=ClosureKey@key-r6.h:8:7
 keys  key=default:TypeKey@key-r6.h:2:71<(unnamed enum named by enumerator), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@key-r6.h:2:71<(unnamed enum named by enumerator), Fixed>#2 place=written:template@key-r6.h:5:17
+keys  key=default:TypeKey@key-r6.h:2:71<(unnamed enum named by enumerator), Fixed>#2 made=spec:key-r6.h:2:58-key-r6.h:2:62 type 'type' -> Fixed::type@key-r6.h:1:22 spec=TypeKey@key-r6.h:2:71
 keys  key=default:TypeKey@key-r6.h:2:71<(unnamed enum named by enumerator), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@key-r6.h:2:71<lambda_owner::(lambda #1), Fixed>#2 rows=1 unaccounted=0 cert=1
 keys  key=default:TypeKey@key-r6.h:2:71<lambda_owner::(lambda #1), Fixed>#2 place=written:template@key-r6.h:8:20
+keys  key=default:TypeKey@key-r6.h:2:71<lambda_owner::(lambda #1), Fixed>#2 made=spec:key-r6.h:2:58-key-r6.h:2:62 type 'type' -> Fixed::type@key-r6.h:1:22 spec=TypeKey@key-r6.h:2:71
 keys  key=default:TypeKey@key-r6.h:2:71<lambda_owner::(lambda #1), Fixed>#2 root[0]=typename Fixed::type

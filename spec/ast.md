@@ -9713,7 +9713,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `at` is the written occurrence (or the substitution's anchor if no occurrence
   is available). A translation-unit miss with neither takes the nearest frame's
   valid point of instantiation, if any. An overload set awaits concrete
-  selection before its pending miss is recorded.
+  selection before its pending miss is recorded. A module declaration image
+  writes a miss (frame `instantiation`) for a row of a complete class
+  specialization it carries whose declarations it cannot carry, at the
+  pattern entry's location, since the importer takes that specialization's
+  rows from the image (spec/modules.md §11.11).
   `frame: SpecMissFrame` (`#[repr(u8)]`, WP-4788) classifies why the miss
   happened so downstream consumers can distinguish real specialization gaps
   from discarded/repeat/keyless misses, ordered from strongest to weakest
@@ -13863,6 +13867,29 @@ Over-reporting is acceptable; under-reporting is a defect.
     An active parent key records its delegation to that default.
     Inherited defaults and instantiated member-template defaults account
     for the original parameter that wrote the default.
+    A default's value is part of the identity of the specialization it
+    forms (`S<T>` with `template <class T, int V = ...> struct S` names
+    `S<T, V'>`), and nothing re-reads it there: a static member
+    initialized from `V`, a partial specialization selected by it, or a
+    member typedef reading a type default are pure in the specialization
+    itself. So the default's charge is not left to a recursive reader: a
+    key committing with a `DefaultArg` delegation whose committed target
+    has a nonzero account takes one miss of its own (`unaccounted-misses`),
+    whether it closes completed or failed (a failing partial match or
+    alias whose own failure reads the default's value), and so does a
+    function template `Deduction` key, passed or failed, that formed such
+    a specialization in its signature; for every default kind an owning class, variable or alias template
+    writes (type, non-type, and template template parameters, defaults
+    inherited from an earlier declaration, and instantiated member-template
+    defaults) and for every key kind that fills it (`Alias`, `BaseClause`,
+    `PartialMatch`, `Satisfaction`, `NttpType`, an enclosing `DefaultArg`,
+    and the others). A target with no account is already unlinked. Only
+    the key that filled the default delegates to it: a template-id with an
+    explicit argument in that position (`S<T, 1>`) does not, and stays
+    complete even when the same specialization was formed elsewhere from
+    the default. A function template's defaults commit no `DefaultArg`
+    key; their rows stay with the calling key (§18.9.2, §18.9.3), which
+    is charged directly (WP-5085).
   - **Explicit outer-bound records for member partials.** When an enclosing
     class specialization creates member partial `M`, live qualifying `specs()`
     rows for entries in the written partial's region are captured as explicit
@@ -14769,6 +14796,13 @@ special-member, type-trait, and partial-specialization match attempts:
      declaration, the innermost instantiation frame being
      `ClassInstantiation` or `MemberClass` — where no row owns it. Never set
      on a `Deduction` or `PartialMatch` key.
+  10. `ParentOmitted` (tag `9`, dump `place=unplaced reason=parent-omitted`,
+     WP-5087): a key of any kind placed at `Subst(outer)` whose enclosing key
+     `outer` was left out of a module declaration image, or did not import
+     from it. Only an image sets it: the exporter gives it to the child when
+     it drops the `Subst(outer)` link, and the importer when a `place_attempts`
+     tag-`3` link names a parent key that did not import. The child's chain
+     is cut, so it proves nothing (see "Nested attempts and made-by links").
 
   Every `Deduction` or `PartialMatch` key where `subst_place_incomplete(key)`
   is `Some(_)` (carrying `PLACE_INCOMPLETE` for any reason — including
@@ -14819,16 +14853,20 @@ special-member, type-trait, and partial-specialization match attempts:
   `place=unplaced` (for `Unplaced`) or `place=unplaced reason=<reason>` (for
   `unswept:type-head`, `unswept:spec-replay`, `unswept:hook`,
   `unswept:ambient`, `unrecorded-selection`, `const-eval`,
-  `deduction-guide`, or `class-definition`) when `subst_place_incomplete(key)` is
-  `Some(_)`.
+  `deduction-guide`, `class-definition`, or `parent-omitted`) when
+  `subst_place_incomplete(key)` is `Some(_)`. Since WP-5087 a key block also
+  prints one `keys  key=<header> made=<row>` line per template-keyed row the
+  key made (see "Nested attempts and made-by links"), after its places.
   Non-keys dumps (`-fkiln-dump-written-refs` without `-fkiln-written-ref-keys`)
   are unchanged. Under `-fkiln-dump-written-ref-census`, `dump_subst_census`
   also prints per-reason `census-place-incomplete <reason> <count>` counts
   (over `Deduction` and `PartialMatch` keys only), per kind and reason
   `census-subst-place-incomplete <kind> <reason> <count>` counts over the
   other kinds (WP-4981; reported by the keys sweep, not ratcheted, any
-  `unplaced` failing it), and
-  `census-written-rows-under-declared-performer <count>`.
+  `unplaced` failing it),
+  `census-written-rows-under-declared-performer <count>`, and (WP-5087)
+  `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>` and
+  `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`.
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links
@@ -14901,7 +14939,8 @@ special-member, type-trait, and partial-specialization match attempts:
     home); `unswept:type-head` (a `TypeHead` performer
     with no row or a misheaded one); `const-eval` and `deduction-guide` (the
     exempt homes); and `unplaced`, a defect (below). It never carries
-    `unrecorded-selection`, which only attempts derive.
+    `unrecorded-selection`, which only attempts derive. A key of any kind
+    read from a module image can also carry `parent-omitted` (WP-5087).
   - *Per kind* (where a key of each kind is placed; any kind can carry any of
     the reasons above instead):
     - `Alias`: placed where the alias template-id is written (`written`,
@@ -14923,6 +14962,98 @@ special-member, type-trait, and partial-specialization match attempts:
     place, reason, delegation and row they had; only these keys derive
     `UnrecordedSelection`, and only they are counted by
     `census-place-incomplete` and its ratchet.
+- **Nested attempts and made-by links (WP-5087):** a refactoring client
+  that accepts a lost outer attempt (its place, the call, compares equal)
+  must be able to account for the records that attempt made inside its own
+  substitution: its nested keys, and the template-keyed rows its run
+  recorded. Both are linked to the outer attempt; nothing else is.
+  - *Nested keys:* a key substituted, cached or repeated inside another
+    keyed substitution is placed at `Subst(outer)` of the innermost enclosing
+    key (the rules above). A key whose places are all `Subst(_)` is
+    *nested*; its *chain* is the graph of those places read transitively. A
+    chain ends at a construct (some key on it has a place that is not
+    `Subst`), at a reason (no construct is reached and some key on it has a
+    `PLACE_INCOMPLETE` reason), at a cycle, or dead (a key on it has no
+    place at all). The last two are defects. For example, a failed deduction
+    `h<int>` that substitutes the alias `is_detected<has_f_t, int>`, whose
+    partial-specialization match of `detector` substitutes `has_f_t<int>`,
+    gives the chain `alias has_f_t<int> -> partial detector<...> -> alias
+    is_detected<...> -> deduce h<int> -> written:expr` (the call), one
+    `place=subst:<header>` line per link
+    (tests/conformance/written_refs/nested-attempt-made-by.cpp). A key's
+    identity is unchanged: a nested attempt shared by two outer attempts, or
+    reused by a cache hit or a `Skip` repeat, is one record with one
+    `Subst(outer)` place per outer attempt, and the keys nested below a
+    reused key reach the new outer attempt through it. Places are a set,
+    printed sorted by the header printer, so they never depend on which
+    outer attempt ran first, and they name no internal id. A chain is no
+    deeper than the nesting of key scopes, which the instantiation depth
+    limit bounds. A key's end is the best end its chain reaches (construct,
+    then reason, then cycle, then dead), computed per strongly connected
+    component of the places, O(keys + links), so it does not depend on key
+    order; readers treat a cycle as failing closed.
+  - *Made-by links:* an ordinary row keyed by a template rather than a
+    specialization (§18.9.2: an alias template's, a default argument's
+    template's, a constraint's template's or an NTTP type's template's row,
+    one per distinct resolution, with no arguments) and a token-less row held
+    by such a template (§18.15, `spec=<template>`) that bind a declaration or
+    a builtin keep the set of committed keys whose run recorded them:
+    `WrittenRefs::subst_spec_made_by(row)` and
+    `WrittenRefs::subst_token_less_made_by(id) -> &[SubstKeyId]`, sorted,
+    each key once (`spec_template_keyed(row)` and
+    `token_less_template_keyed(id)` give the kind bits, `None` for a row that
+    is not template-keyed). The links are made when a key scope closes, from
+    the rows the scope recorded: a scope that commits or repeats its key
+    (`KeyMode::Skip`) links them to that key. A cache hit that replays an
+    alias or constraint memo re-records each row under its natural owner:
+    the row is noted as template-keyed with the kind it had when the memo
+    captured it (under an alias guide, the guide's kind), whatever path
+    first recorded it, and linked to the key of the hit (the alias type-id
+    or satisfaction key it is for), else to the replaying scope's key, else
+    marked. An NTTP type substituted while matching a template template
+    argument records its rows as a `PriorArgSubstitution` frame would, as
+    made-by rows of its kind. So the set does not depend on which use came
+    first: a template used through CTAD and then by name gets the same
+    makers as the reverse order. A row recorded
+    with no key to link to gets its `unkeyed` mark
+    (`SpecRef::unkeyed`, or the token-less row's own mark) instead: a
+    scope that closed without a key (whatever its outcome), a row recorded
+    with no key scope open (alias-template CTAD guide building), or a row
+    whose every maker a rollback or an image dropped. A row a `Skip` repeat
+    adds that its first run did not record (one a redeclaration since then
+    makes visible) keeps its `unkeyed` mark, since no recording run
+    accounted for it, and is also linked to the key it repeats, so the set
+    does not depend on whether the verifier re-ran the attempt. A row is therefore
+    *made* (some maker), *unkeyed* (no maker, a mark), or *unattributed*
+    (neither), a defect. A merge of two equal rows (`update_spec`) keeps the
+    union; a rekey to a specialization drops the links; `truncate` remaps
+    them through the compacted keys.
+  - *Dump:* in the key block of each maker, one line per row it made,
+    sorted and deduplicated: `keys  key=<header> made=spec:<lo>-<hi> <role>
+    '<text>' -> <row>`, where `<row>` is the row's full `specs()` line tail
+    (entity, `found=`, `spec=`, routes and the other fields that make rows
+    distinct), or `made=tokenless:<row>` with the token-less row's dump line.
+  - *Census:* `census-nested-place` counts the nested keys by chain end;
+    `census-operand-rows` counts the template-keyed rows that bind a
+    declaration or a builtin as `made`, `unkeyed` or `unattributed`; a row
+    of a template declaration that binds but no path noted as template-keyed
+    also counts as `unattributed` (except in a table that restored a PCH
+    prefix or imported a module image made without keys, whose rows could
+    not be noted and whose `Unrecorded` key gap already fails them closed). The keys sweep and `cargo xtask
+    written-refs census` fail on any `cycle`, `dead` or `unattributed`, and
+    `census --check` ratchets `unkeyed` and `reason` like the unaccounted
+    cells: a rise needs `--update` and a reason.
+  - *Verifier:* `KILN_VERIFY_WRITTEN_REFS=1` reports a nested key whose
+    chain is a cycle or dead, an unattributed row, and a row of a template
+    declaration that was never noted as template-keyed.
+  - *Consumer contract:* a record present on one side only is accounted
+    with its outer attempts when every key it is linked to (its `Subst`
+    places, or a row's makers) is an attempt accepted as lost or is itself
+    accounted, recursively, and the row has no `unkeyed` mark. Everything
+    else fails closed: any `PLACE_INCOMPLETE` reason on the chain
+    (`parent-omitted` included), a cycle, a dead chain, `diverged`, an
+    `unkeyed` mark, and a producer without the links (keys off, or a PCH or
+    image older than the versions below).
 - **Carriage:** PCH snapshots (`FORMAT_VERSION = 293`, `subst_place_attempts`,
   `subst_place_incomplete`, `pattern_heads`, `nns_component_locs`, and
   `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}`) and native
@@ -14933,7 +15064,16 @@ special-member, type-trait, and partial-specialization match attempts:
   (PCH identity `written-reference attempt evidence` policy `4`,
   `IMAGE_VERSION = 190`) the links and flags of
   every key kind are carried and validated (a key in range, of any kind) and
-  `place_incomplete` adds tag `8` (`ClassDefinition`).
+  `place_incomplete` adds tag `8` (`ClassDefinition`). Since WP-5087 (PCH
+  `FORMAT_VERSION = 311`, attempt-evidence policy `5`, `IMAGE_VERSION =
+  198`) PCH snapshots carry `subst_spec_made_by` and
+  `subst_token_less_made_by` (each row's kind bits, marks and sorted makers,
+  strictly sorted by row, token-less ids renumbered with the live rows) and
+  module images carry `made_by` (`(tag, row, kind, unkeyed, keys)`, tag `1`
+  a `specs()` row and `2` a token-less row, strictly sorted, keys strictly
+  sorted image key indices). A maker left out of the image, or one that
+  does not import, gives the row its `unkeyed` mark. `place_incomplete` adds
+  tag `9` (`ParentOmitted`).
 
 ### 18.15 Token-less selections (WP-3706)
 

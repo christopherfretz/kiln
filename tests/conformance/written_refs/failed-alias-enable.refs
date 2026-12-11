@@ -34,6 +34,7 @@ keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type
 keys  key=sat:HasPick@21:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasPick@21:27<X> delegation=alias:enable_if_t@8:40<false, int>
 keys  key=sat:HasPick@21:27<X> place=written:concept@28:16
+keys  key=sat:HasPick@21:27<X> made=spec:21:72-21:74 expr 'ok' -> X::ok@14:25 spec=HasPick@21:27
 keys  key=sat:HasPick@21:27<X> root[0]=requires { }
 token-less  19:25  builtin-conversion -> (builtin) in=pick@19:6 how=builtin
 token-less  23:24  builtin-conversion -> (builtin) in=use@23:5 how=builtin

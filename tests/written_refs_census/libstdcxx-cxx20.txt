@@ -8,14 +8,16 @@ failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 577  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=67
 extent-charges: a=23 b=323 c=396 d=126 e=35 f=1 g=1585 h=56 i=296 j=146
+nested-place: construct=2755 reason=1122 cycle=0 dead=0
+operand-rows: made=3135 unkeyed=36 unattributed=0
 kind=alias keys=1988 complete=1800 certified=1738 no-account=0 rows=1677 unkeyed=36 failed=138 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 188  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=base-clause keys=1471 complete=1352 certified=1293 no-account=0 rows=707 unkeyed=0
+kind=base-clause keys=1471 complete=1348 certified=1293 no-account=0 rows=707 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 119  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 123  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 2  short-circuit 0
   foreign: 0  expanded: 0
 kind=constexpr-body keys=7 complete=7 certified=7 no-account=0 rows=3 unkeyed=0
@@ -143,9 +145,11 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__is_invocable
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__is_nothrow_new_constructible_impl
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__is_swappable
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__ratio_less_impl
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::__ratio_less_impl_1
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::function::_Callable
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::is_invocable_r
+  kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::ratio_less
   kind=partial unaccounted=2 no-account=0 tus=1 template=std::filesystem::__detail::__is_path_iter_src
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::_Sp_counted_ptr_inplace
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::__detail::__primary_traits_iter

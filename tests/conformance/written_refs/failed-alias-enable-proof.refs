@@ -26,6 +26,7 @@ failed-alias-enable.cpp:26:39-26:40  type  'X' -> X@failed-alias-enable.cpp:10:8
 keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> rows=1 unaccounted=0 cert=1
 keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> place=subst:sat:HasPick@failed-alias-enable.cpp:21:27<X>
 keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> place=written:expr@failed-alias-enable.cpp:23:20
+keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> made=spec:failed-alias-enable.cpp:8:80-failed-alias-enable.cpp:8:84 type 'type' -> enable_if<true, int>::type@failed-alias-enable.cpp:7:53 spec=enable_if_t@failed-alias-enable.cpp:8:40
 keys  key=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int> root[0]=typename enable_if<true, int>::type
 keys  key=partial:enable_if@failed-alias-enable.cpp:7:26<true, int> rows=0 unaccounted=0 cert=1
 keys  key=partial:enable_if@failed-alias-enable.cpp:7:26<true, int> place=subst:alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int>
@@ -34,5 +35,6 @@ keys  key=partial:enable_if@failed-alias-enable.cpp:7:26<true, int> root[1]=int
 keys  key=sat:HasPick@failed-alias-enable.cpp:21:27<X> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasPick@failed-alias-enable.cpp:21:27<X> delegation=alias:enable_if_t@failed-alias-enable.cpp:8:40<true, int>
 keys  key=sat:HasPick@failed-alias-enable.cpp:21:27<X> place=written:concept@failed-alias-enable.cpp:25:15
+keys  key=sat:HasPick@failed-alias-enable.cpp:21:27<X> made=spec:failed-alias-enable.cpp:21:72-failed-alias-enable.cpp:21:74 expr 'ok' -> X::ok@failed-alias-enable.cpp:12:25 spec=HasPick@failed-alias-enable.cpp:21:27
 keys  key=sat:HasPick@failed-alias-enable.cpp:21:27<X> root[0]=requires { }
 token-less  failed-alias-enable.cpp:19:25  builtin-conversion -> (builtin) in=pick@failed-alias-enable.cpp:19:6 how=builtin

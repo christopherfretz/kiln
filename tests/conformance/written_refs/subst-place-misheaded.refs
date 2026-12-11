@@ -21,6 +21,7 @@
 24:15-24:21  spec-target  'nested' -> nested@15:25 in=nested<A>@15:25
 24:25-24:26  type  'A' -> A@13:8 in=(anonymous)@24:26
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> rows=1 unaccounted=? cert=0
+keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> made=spec:17:61-17:62 member 'm' -> A::m@13:16 spec=nested(A)::(lambda)::operator()(A)::(lambda)::operator()@17:18
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> place=unplaced reason=unswept:hook
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> root[0]=C<A>
 keys  key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A> root[1]=requires { }

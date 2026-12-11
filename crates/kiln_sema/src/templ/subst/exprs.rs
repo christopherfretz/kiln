@@ -5807,6 +5807,23 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// The pattern full-expression `e` of a `return` operand or a default
+    /// argument without its `ExprWithCleanups`, as clang's
+    /// `TransformInitializer` strips it there too (`TransformReturnStmt`,
+    /// `SubstDefaultArgument`). The instantiation converts the operand to
+    /// a type the pattern could not (a dependent or deduced return type,
+    /// a dependent parameter type), and the rebuilt action finishes the
+    /// full-expression around that conversion, so its temporaries live
+    /// until the operand is read ([class.temporary]/4). Shared whole, the
+    /// operand kept its own cleanups inside the conversion: `return
+    /// X(0).v;` in a generic lambda read `v` after `X(0)` was destroyed,
+    /// which the Oven rejected. A shared operand's temporaries are noted
+    /// for the new full-expression ([`Sema::note_shared_temporaries`]).
+    pub(crate) fn without_cleanups(&self, e: ExprId) -> ExprId {
+        let ex = &self.sema.ast.exprs;
+        if ex.get(e).kind() == ExprKind::ExprWithCleanups { ex.operand(e) } else { e }
+    }
+
     /// The initializer `init` without the implicit nodes clang's
     /// `TransformInitializer` strips: the full-expression, a
     /// materialization, temporary bindings and an implicit conversion.

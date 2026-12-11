@@ -17,6 +17,7 @@ failed-default-arg.cpp:22:36-22:37  type  'X' -> X@failed-default-arg.cpp:7:8 in
 keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 place=subst:sat:HasW@failed-default-arg.cpp:17:27<X>
 keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 place=written:expr@failed-default-arg.cpp:19:20
+keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 made=spec:failed-default-arg.cpp:13:41-failed-default-arg.cpp:13:45 type 'type' -> X::type@failed-default-arg.cpp:9:9 spec=W@failed-default-arg.cpp:13:54
 keys  key=default:W@failed-default-arg.cpp:13:54<X>#1 root[0]=typename X::type
 keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> rows=0 unaccounted=0 cert=1
 keys  key=sat:HasW@failed-default-arg.cpp:17:27<X> delegation=default:W@failed-default-arg.cpp:13:54<X>#1

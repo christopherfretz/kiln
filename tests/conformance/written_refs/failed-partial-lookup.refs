@@ -35,8 +35,10 @@ keys  key=partial:S@18:8<X, void, void> root[2]=-
 keys  key=sat:Selects@21:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Selects@21:27<X> delegation=partial:S@18:8<X, void, void>
 keys  key=sat:Selects@21:27<X> place=written:concept@26:16
+keys  key=sat:Selects@21:27<X> made=spec:21:43-21:51 expr 'selected' -> S<X>::selected@16:34 spec=Selects@21:27
 keys  key=sat:Selects@21:27<X> root[0]=S<X>::selected
 keys  key=sat:SelectsAgain@22:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:SelectsAgain@22:27<X> delegation=partial:S@18:8<X, void, void>
 keys  key=sat:SelectsAgain@22:27<X> place=written:concept@26:31
+keys  key=sat:SelectsAgain@22:27<X> made=spec:22:48-22:56 expr 'selected' -> S<X>::selected@16:34 spec=SelectsAgain@22:27
 keys  key=sat:SelectsAgain@22:27<X> root[0]=S<X>::selected

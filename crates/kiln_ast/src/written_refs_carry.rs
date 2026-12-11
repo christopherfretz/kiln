@@ -42,6 +42,7 @@ use kiln_snap::{Reader, SnapError, Writer};
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::made_by::MadeBy;
 use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion, DeduceRegions,
@@ -143,6 +144,14 @@ pub struct WrittenRefsSection {
     /// reason tags fail closed to [`PlaceIncomplete::Unplaced`] (§18.14.12,
     /// WP-4790).
     subst_place_incomplete: Vec<(SubstKeyId, u8)>,
+    /// The made-by links of template-keyed `specs()` rows (kind bits and
+    /// sorted makers), live rows only, strictly sorted by row (§18.14.12,
+    /// WP-5087).
+    subst_spec_made_by: Vec<(SpecRefId, MadeBy)>,
+    /// The made-by links of template-held token-less rows (kind bits,
+    /// `unkeyed` marks and sorted makers), by live token-less index,
+    /// strictly sorted (§18.14.12, WP-5087).
+    subst_token_less_made_by: Vec<(TokenLessId, MadeBy)>,
     /// Carried AST/token head locations for pattern-place nodes, strictly
     /// sorted by `PatternNode` (§18.14.12, WP-4790).
     subst_pattern_heads: Vec<(PatternNode, Loc)>,
@@ -232,7 +241,9 @@ impl WrittenRefs {
     fn section(&self) -> WrittenRefsSection {
         let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         let mut token_less = Vec::with_capacity(self.token_less_len());
-        let mut tl_remap = if self.subst.attempts_by_place.is_empty() {
+        let mut tl_remap = if self.subst.attempts_by_place.is_empty()
+            && self.subst.token_less_made_by.is_empty()
+        {
             Vec::new()
         } else {
             vec![None; self.token_less.len()]
@@ -263,6 +274,8 @@ impl WrittenRefs {
             subst_place_attempts.sort_unstable();
             subst_place_attempts.dedup();
         }
+        let (subst_spec_made_by, subst_token_less_made_by) =
+            self.made_by_section(&|id| tl_remap.get(id.index()).copied().flatten());
         WrittenRefsSection {
             entries: self.entries.clone(),
             declared: sorted(&self.declared),
@@ -327,6 +340,8 @@ impl WrittenRefs {
                 .into_iter()
                 .map(|(k, r)| (k, r as u8))
                 .collect(),
+            subst_spec_made_by,
+            subst_token_less_made_by,
             subst_pattern_heads: self.sorted_pattern_heads(),
             subst_inst_caller_events: self.sorted_inst_caller_events(),
             expanded_nodes: {
@@ -667,6 +682,8 @@ impl WrittenRefs {
             expr_row_nodes: FxHashMap::default(),
             attempts_by_place,
             places_by_attempt,
+            spec_made_by: FxHashMap::default(),
+            token_less_made_by: FxHashMap::default(),
             key_place_incomplete,
             pattern_heads,
             inst_caller_events,
@@ -760,7 +777,10 @@ impl WrittenRefs {
             std::mem::take(&mut s.spec_marks),
             std::mem::take(&mut s.inst_decls),
         );
+        let spec_made_by = std::mem::take(&mut s.subst_spec_made_by);
+        let token_less_made_by = std::mem::take(&mut s.subst_token_less_made_by);
         let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
+        t.restore_made_by(&spec_made_by, &token_less_made_by)?;
         t.spec_nodes = spec_nodes;
         t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
         Ok(t)
