@@ -13527,10 +13527,63 @@ Over-reporting is acceptable; under-reporting is a defect.
   definition it looked up outside the subobject closure of its read set, outside the classes being
   defined and outside the extents it opened is reported (`trait read outside its read set`) and
   charges; lookups that read no class contents (naming a specialization, attribution hints, route and
-  digest bookkeeping) are not audited. Every class is walked, an
-  implicit instantiation included: its own entity extent does not summarize every class it is built on
-  (a class whose extent opens at its `}`, or one whose late declaration parts miss after the extent read
-  it). The walk is memoized per class for the unit, and its answer is a function of the class's
+  digest bookkeeping) are not audited. A variable template specialization whose initializer is exactly
+  one T1 or T2 trait over the template's own type parameters (each written as a parameter or a pack
+  expansion of a parameter pack), an implicit instantiation of a template without partial
+  specializations whose declared type is not dependent, has the trait's answer on its arguments as its
+  whole value. A reader that records no delegation to its committed `VarInit` key (an entity extent
+  records none) evaluates the trait again under its own holder and is charged exactly what that
+  evaluation reads, as if the trait were written in the reader (WP-5059); the read charges as before
+  when the evaluation fails, gives another answer, or its outermost evaluation is exhausted. The trait
+  such an evaluation runs can read the next such variable several times (each candidate, conversion and
+  walked operand), so the reads one outermost evaluation makes, directly or through nested ones, form
+  its read graph (WP-5059 r3): a read is the variable under the reader (its holder instance; the
+  holder's kind, a deduction attempt's part; whether its charges are suppressed by a non-value
+  `static_assert` or an unobservable exception specification; its selection home's class: exempt,
+  unit, key or the entity), and its edges are the reads its own evaluation makes. The outermost
+  evaluation is exhausted when the graph has a cycle (a variable read inside its own evaluation), a read
+  16 deep, or more than 64 reads besides its own (the work budget): it stops evaluating (each later
+  nested read charges without running) and its own read charges. The three are properties of the graph,
+  which is a function of the program and `extent_miss` / `exc_spec_miss`, not of the order the reads are
+  made in or of what is memoized: each read is evaluated, adding its own edges, or reused from the memo,
+  adding the depth and the reads its memoized evaluation recorded; so the same outermost read is
+  exhausted in every build, order, PCH or module consumer. Evaluations are memoized while a holder is
+  open (one holder nest: the memo is dropped when none is, so a PCH or module boundary never splits it
+  and it is never carried in a PCH or BMI), for one generation of the two miss sets: an evaluation
+  during which they changed is not memoized, and the memo is dropped when they change. Every mutation
+  of the two miss sets advances that generation: an extent's or member extent's miss, a retired
+  function specialization leaving `extent_miss`, a module image restoring them and a PCH snapshot
+  restore replacing them; so does an open extent's first miss, which a class read under its own open
+  extent reads. A complete evaluation is memoized for its holder instance and reused for it: the same
+  evaluation (the same trait and operands over the same miss sets and open extents) gives the same
+  answer, and the holder instance already has its charges (a flag), completion links and delegations,
+  as have the trait read scopes open around it (those opened under that holder drain to it, the ones
+  below it are the same scopes); only the selection attempts it routed are replayed, stamped in the
+  current home when they were stamped in the home of the first evaluation. An evaluation that read
+  through its context (an open extent, a class being defined or completed, its holder's own arguments,
+  another holder instance) is reused only within its own outermost evaluation. One that read through
+  none and charged its reader is also memoized for any holder with the same read (the charged memo):
+  under such a holder the evaluation decides every read the same way and charges that holder too, so a
+  reuse charges it (as the event that first charged the first reader), records the delegations and
+  replays the selection attempts the first evaluation gave; what else it would add to that holder
+  cannot complete it, since a charged holder stays unaccounted. The read is part of the key, so a reader
+  whose charges are suppressed never takes an entry of an unsuppressed one, nor the reverse. An
+  evaluation cut by an exhaustion is memoized for any holder only as a lower bound of its graph, which
+  may prove a later outermost evaluation exhausted and is otherwise evaluated again. A reader's work is
+  thus bounded by the budget per outermost evaluation, and within it the many holders of one deduction
+  that read the same charged graph evaluate it about once: one reader of a deep chain or DAG costs about
+  two to three times what the trait costs without these evaluations. The work is linear in the number
+  of top-level readers, not shared between them: the memo is dropped when no holder is open, so each
+  top-level reader evaluates its read graph again, up to the budget (a hundred readers of one DAG 12
+  deep cost about thirty times as much as without these evaluations). An outermost evaluation runs for a constant evaluation,
+  in the reader's selection home; its selection attempts go to a site there that sweeps them, and where
+  none does (a member `static_assert` of a class) they carry the `const-eval` exemption. Every part of
+  the memo key is a function of the program and the miss sets, so the outcome is the same in a debug
+  or release build, in every evaluation order, and through a PCH or
+  a module. Every class is walked, an implicit instantiation included: its own entity extent does not
+  summarize every class it is built on (a class whose extent opens at its `}`, or one whose late
+  declaration parts miss after the extent read it). The walk is memoized per class for the unit, and
+  its answer is a function of the class's
   subobjects and `extent_miss` alone, so it never depends on what was walked before, and a PCH or module
   consumer (which starts with no memo) gives the same answer: a class reached under its own open extent
   (whose misses that extent takes) reads as missed iff that extent has already recorded a miss (a read

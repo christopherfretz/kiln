@@ -15433,3 +15433,375 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
         assert!(used.stdout.contains(row), "{row}\n{}", used.stdout);
     }
 }
+
+/// WP-5059 (spec/ast.md §18.14.11): real libstdc++ `<optional>`. In `pre`,
+/// ADL for `n::M == n::M` finds `operator==(MA, nullopt_t)`, so compat 19
+/// forms the conversion `const M &` -> `MA` and declares `optional<int>`'s
+/// copy and move constructors, whose selection reads `_Optional_base`'s
+/// `in_place_t` constructors guarded by the variable template form
+/// `is_constructible_v<_Tp, _Args...>` under an entity extent. Evaluated
+/// again under its reader, it charges what the trait reads: nothing for
+/// `int`, so `std::__optional_eq_t<n::M, n::M>` and its siblings are
+/// complete; `post` moves `M` out of `n`, so the `n::M` keys are absent.
+/// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
+/// constructible, `DT<long>` not, through `H<T>`'s unkeyed noexcept) still
+/// charges at both compats (at compat 22 the special member selection
+/// defers the `in_place_t` templates, so the `n::M` keys were complete
+/// before WP-5059 too). The mechanism's own controls are pinned by the
+/// conformance case `extent-var-trait-reads.cpp` at both compats, checked
+/// here as well (with a variable whose trait operand is not its own
+/// parameter, which still charges).
+#[test]
+fn wp5059_var_template_trait_initializer_reads() {
+    let dir = scratch("wp5059-var-trait-reads");
+    let pre = "\
+#include <optional>
+namespace n {
+struct MA : std::optional<int> {};
+bool operator==(MA, std::nullopt_t);
+inline MA copy(const MA &x) { return x; }
+struct M { int v; friend bool operator==(const M &l, const M &r) { return l.v == r.v; } };
+}
+bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) { return a == b; }
+";
+    let post = pre.replace(
+        "inline MA copy(const MA &x) { return x; }\n",
+        "inline MA copy(const MA &x) { return x; }\n}\nnamespace b {\n",
+    );
+    let post = post.replace("std::optional<n::M>", "std::optional<b::M>");
+    let ctl = |t: &str| {
+        format!(
+            "\
+#include <optional>
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
+template <bool B> struct Dt {{}};
+template <> struct Dt<false> {{ Dt() = delete; }};
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{
+  Dt<noexcept(W<T>())> d;
+}};
+template <class T> struct DT {{ H<T> h; }};
+namespace n {{
+struct MA : std::optional<DT<{t}>> {{}};
+bool operator==(MA, std::nullopt_t);
+struct M {{ int v; friend bool operator==(const M &l, const M &r) {{ return l.v == r.v; }} }};
+}}
+bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a == b; }}
+"
+        )
+    };
+    std::fs::write(dir.join("pre.cpp"), pre).unwrap();
+    std::fs::write(dir.join("post.cpp"), post).unwrap();
+    std::fs::write(dir.join("ctl_int.cpp"), ctl("int")).unwrap();
+    std::fs::write(dir.join("ctl_long.cpp"), ctl("long")).unwrap();
+    let keys = [
+        "std::__optional_eq_t<n::M, n::M>",
+        "std::__optional_eq_t<n::M, std::optional<n::M>>",
+        "std::__optional_eq_t<std::optional<n::M>, n::M>",
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |file: &str, std: &str| {
+            let flags = ["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
+            let out = kiln_verified(&dir, &[&[std, compat][..], &flags[..], &[file]].concat());
+            assert_eq!(out.code, 0, "{compat} {file} failed:\n{}", out.stderr);
+            trait_key_accounts(&out.stdout)
+        };
+        let pre = run("pre.cpp", "-std=c++17");
+        if !pre.keys().any(|k| k.starts_with("std::__optional_eq_t<")) {
+            // Not libstdc++'s `<optional>`: nothing to pin.
+            eprintln!("{compat}: no std::__optional_eq_t key, skipped");
+            continue;
+        }
+        for k in keys {
+            assert_eq!(pre.get(k).map(String::as_str), Some("3 unaccounted=0"), "{compat} pre {k}");
+        }
+        let post = run("post.cpp", "-std=c++17");
+        assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post: {post:?}");
+        assert!(post.contains_key("std::__optional_eq_t<b::M, b::M>"), "{compat} post: {post:?}");
+        for f in ["ctl_int.cpp", "ctl_long.cpp"] {
+            let ctl = run(f, "-std=c++17");
+            for k in keys {
+                let want = Some("3 unaccounted=1");
+                assert_eq!(ctl.get(k).map(String::as_str), want, "{compat} {f} {k}");
+            }
+        }
+        let corpus =
+            run(corpus().join("extent-var-trait-reads.cpp").to_str().unwrap(), "-std=c++20");
+        let want = [
+            ("Conv<Sel<int>, Meta>", "0 unaccounted=0"),
+            ("Conv<Sel<HC<long>>, Meta>", "0 unaccounted=0"),
+            ("Conv<Sel<DT<int>>, Meta>", "0 unaccounted=1"),
+            ("Conv<Sel<DT<long>>, Meta>", "0 unaccounted=1"),
+            ("Copy<MA<int>>", "0 unaccounted=0"),
+            ("Copy<MA<HC<long>>>", "0 unaccounted=0"),
+            ("Copy<MA<DT<int>>>", "0 unaccounted=1"),
+            ("Copy<MA<DT<long>>>", "0 unaccounted=1"),
+            ("Conv<SelT<int>, Meta>", "0 unaccounted=1"),
+            ("Conv<SelT<long>, Meta>", "0 unaccounted=1"),
+        ];
+        for (k, a) in want {
+            assert_eq!(corpus.get(k).map(String::as_str), Some(a), "{compat} {k}: {corpus:?}");
+        }
+        // The reader's own operand through `HT<T>`: as the raw trait.
+        for t in ["int", "long"] {
+            let var = corpus.get(&format!("Conv<SelR<{t}>, Meta>"));
+            assert_eq!(var, corpus.get(&format!("Conv<SelRaw<{t}>, Meta>")), "{compat} {t}");
+        }
+    }
+}
+
+/// WP-5059 r3 (spec/ast.md §18.14.11, §18.14.12): a member `static_assert`
+/// of a non-template class reads trait-form variables under the class's
+/// extent, whose evaluation runs again for a constant evaluation where no
+/// site sweeps its selection attempts: they carry the `const-eval`
+/// exemption (they were unplaced, failing verification), and the exemption
+/// only places them: the charges the evaluation reads still reach the
+/// extent. `Flip` reads `cv<Bot, A<3>>`, which `Bot`'s member flips (`true`
+/// with `H<int>`, `false` with `H<long>`, both through `H`'s unkeyed
+/// `noexcept`); `Deep` reads `cv<R, A<1>>`, whose evaluation reads it in
+/// turn. Both readers of the extents charge with either `H` and are
+/// complete with the clean `HC<long>`, at compat 19 and 22.
+#[test]
+fn wp5059_member_static_assert_reads() {
+    let dir = scratch("wp5059-member-static-assert");
+    let src = |member: &str| {
+        format!(
+            "\
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+template <bool B, class T = void> struct EnableIf {{}};
+template <class T> struct EnableIf<true, T> {{ using type = T; }};
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(int)); }};
+template <bool B> struct Dt {{}};
+template <> struct Dt<false> {{ ~Dt() = delete; }};
+template <class T>
+struct H : Pick<noexcept(W<T>()), Meta, Other>::type {{ Dt<noexcept(W<T>())> d; }};
+template <class T> struct HC : Meta {{ T t; }};
+template <int N> struct A {{}};
+template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
+struct Bot {{ Bot(A<3>); {member} h; }};
+struct R;
+template <int N> struct Tgt {{ using type = typename Pick<(N < 2), R, Bot>::type; }};
+struct R {{
+  template <int N, typename EnableIf<cv<typename Tgt<N>::type, A<N + 1>>, bool>::type = false>
+  R(A<N>);
+  R(A<2>);
+}};
+struct Flip : Meta {{ static_assert(cv<Bot, A<3>> || sizeof(int) != 0); }};
+struct Deep : Meta {{ static_assert(cv<R, A<1>>); }};
+using kf = Conv<Flip, Meta>;
+using kd = Conv<Deep, Meta>;
+static_assert(kf::value && kd::value);
+"
+        )
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (member, want) in [
+            ("H<int>", "0 unaccounted=1"),
+            ("H<long>", "0 unaccounted=1"),
+            ("HC<long>", "0 unaccounted=0"),
+        ] {
+            std::fs::write(dir.join("t.cpp"), src(member)).unwrap();
+            let flags = ["-std=c++20", "-fsyntax-only", "-fkiln-written-ref-keys"];
+            let out = kiln_verified(
+                &dir,
+                &[&[compat][..], &flags[..], &["-fkiln-dump-written-refs", "t.cpp"]].concat(),
+            );
+            assert_eq!(out.code, 0, "{compat} {member}:\n{}", out.stderr);
+            assert!(
+                !out.stderr.contains("internal check failed"),
+                "{compat} {member}:\n{}",
+                out.stderr
+            );
+            assert!(
+                out.stdout.contains("place=unplaced reason=const-eval"),
+                "{compat} {member}: no exempted attempt"
+            );
+            let accounts = trait_key_accounts(&out.stdout);
+            for k in ["Conv<Flip, Meta>", "Conv<Deep, Meta>"] {
+                assert_eq!(
+                    accounts.get(k).map(String::as_str),
+                    Some(want),
+                    "{compat} {member} {k}"
+                );
+            }
+        }
+    }
+}
+
+/// The chain of [`wp5059_trait_initializer_chain_is_bounded`] at `depth`:
+/// `bot` is `None` for the clean chain (`Tgt<D>` is `Meta`), else whether
+/// the chain over the bottom `Bot` holding `H<long>` is a DAG (each level
+/// with a `B` twin).
+fn wp5059_chain_source(depth: u32, bot: Option<bool>) -> String {
+    let mut out = String::from(
+        "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <bool B, class T = void> struct EnableIf {};
+template <class T> struct EnableIf<true, T> { using type = T; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+struct Meta {};
+struct Other {};
+template <int N> struct A {};
+template <int N> struct B {};
+template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
+",
+    );
+    let below = match bot {
+        None => "Meta",
+        Some(dag) => {
+            out.push_str(
+                "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B> struct Dt {};
+template <> struct Dt<false> { ~Dt() = delete; };
+template <class T>
+struct H : Pick<noexcept(W<T>()), Meta, Other>::type { Dt<noexcept(W<T>())> d; };
+",
+            );
+            let twin = if dag { format!(" Bot(B<{depth} + 1>);") } else { String::new() };
+            let _ = writeln!(out, "struct Bot {{ Bot(A<{depth} + 1>);{twin} H<long> h; }};");
+            "Bot"
+        }
+    };
+    let guard = if bot == Some(true) {
+        "cv<typename Tgt<N>::type, A<N + 1>> && cv<typename Tgt<N>::type, B<N + 1>>"
+    } else {
+        "cv<typename Tgt<N>::type, A<N + 1>>"
+    };
+    let _ = write!(
+        out,
+        "\
+struct R;
+template <int N> struct Tgt {{ using type = typename Pick<(N < {depth}), R, {below}>::type; }};
+struct R {{
+  template <int N, typename EnableIf<{guard}, bool>::type = false>
+  R(A<N>);
+  R(A<{depth}>);
+"
+    );
+    if bot == Some(true) {
+        let _ = write!(
+            out,
+            "\
+  template <int N, typename EnableIf<{guard}, bool>::type = false>
+  R(B<N>);
+  R(B<{depth}>);
+"
+        );
+    }
+    out.push_str("};\n");
+    out
+}
+
+/// WP-5059 r2, r3 (spec/ast.md §18.14.11): a chain of trait-form variables,
+/// each read several times by the trait of the one before it (constructor
+/// templates of `R` guarded by `cv<Tgt<N>::type, A<N + 1>>`, `Tgt<N>` naming
+/// `R` below the depth `D`), is evaluated again for its reader a bounded
+/// number of times, not a number exponential in its length: depth 2 is
+/// complete, depth 24 charges (its read graph is 16 deep). So do a chain of
+/// 60 and a DAG of 30 (two guards per constructor, `A` and `B`) whose bottom
+/// `Bot` holds the missed `H<long>`: every holder that reads it is charged,
+/// and the holder-free memo of charged reads and the work budget keep the
+/// many holders of the reader's deduction from evaluating the graph again
+/// each. The accounts are the same through a PCH, a module (image and
+/// replay) and when the middle of the chain was evaluated first. The bound
+/// on the work is pinned by counting trait-form evaluations, in
+/// `wp5059_trait_initializer_work_is_bounded` (`kiln_parse`'s
+/// `tests/written_refs.rs`); the time limit here only stops a hang.
+#[test]
+fn wp5059_trait_initializer_chain_is_bounded() {
+    let dir = scratch("wp5059-trait-init-chain");
+    let shared = wp5059_chain_source;
+    let consumer = "\
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T> struct Sel {
+  operator typename Pick<cv<typename Pick<sizeof(T) != 0, R, Meta>::type, A<0>>, Meta,
+                         Other>::type() const;
+};
+using s = Conv<Sel<int>, Meta>;
+static_assert(s::value);
+";
+    // Runs kiln++ under written-reference verification, failing when it
+    // hangs.
+    let run = |args: &[&str]| {
+        let out_path = dir.join("out.txt");
+        let mut child = Command::new(kilnpp())
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(&out_path).unwrap())
+            .stderr(std::fs::File::create(dir.join("err.txt")).unwrap())
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() > std::time::Duration::from_mins(2) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{args:?} did not finish within 2 min");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let stderr = std::fs::read_to_string(dir.join("err.txt")).unwrap();
+        assert_eq!(status.code(), Some(0), "{args:?}:\n{stderr}");
+        assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+        std::fs::read_to_string(&out_path).unwrap()
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let image = "-fkiln-bmi-image";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (depth, bot, want) in [
+            (2, None, "0 unaccounted=0"),
+            (24, None, "0 unaccounted=1"),
+            (60, Some(false), "0 unaccounted=1"),
+            (30, Some(true), "0 unaccounted=1"),
+        ] {
+            let shared = shared(depth, bot);
+            std::fs::write(dir.join("one.cpp"), format!("{shared}{consumer}")).unwrap();
+            std::fs::write(
+                dir.join("first.cpp"),
+                format!("{shared}static_assert(cv<R, A<1>>);\n{consumer}"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("h.h"), &shared).unwrap();
+            std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport {{\n{shared}}}\n"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+            let dump = [std, compat, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+            let accounts = |file: &[&str]| trait_key_accounts(&run(&[&dump[..], file].concat()));
+            let one = accounts(&["one.cpp"]);
+            let at = format!("{compat} depth {depth} {bot:?}");
+            assert_eq!(
+                one.get("Conv<Sel<int>, Meta>").map(String::as_str),
+                Some(want),
+                "{at}: {one:?}"
+            );
+            assert_eq!(accounts(&["first.cpp"]), one, "{at}: middle of the chain first");
+            let _ = run(&[std, compat, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            assert_eq!(accounts(&["-include-pch", "h.pch", "use.cpp"]), one, "{at}: PCH");
+            let _ = run(&[std, compat, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            let via_image = accounts(&[image, "-fmodule-file=m=m.pcm", "import.cpp"]);
+            assert_eq!(via_image, one, "{at}: module consumer (image)");
+            let via_replay = accounts(&["-fmodule-file=m=m.pcm", "import.cpp"]);
+            assert_eq!(via_replay, one, "{at}: module consumer (replay)");
+        }
+    }
+}
