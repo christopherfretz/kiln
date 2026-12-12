@@ -44594,7 +44594,7 @@ template <class T> struct Opt : Sel<and_v<T>> {};
 /// charge: the deciding atom (`Flip`, `SatFlip`, the folds) or an earlier
 /// one (`Earlier`, `SatEarlier`) reads an unproved trait, a fold's pattern
 /// is substituted whole (`FoldInner`), the deciding read's value rests on
-/// an operand class's definition (`Defn`, `DefnNot`), selects a partial
+/// an operand class's definition (`Layout`, `Defn`, `DefnNot`), selects a partial
 /// specialization (`Partial`) or is spelled in a function body (`Far`).
 #[test]
 fn wp5146_skipped_atoms_and_own_region_reads() {
@@ -44621,6 +44621,7 @@ fn wp5146_skipped_atoms_and_own_region_reads() {
         ("FoldFlip", "<pack<int>...>", 1),
         ("SatFoldFlip", "<pack<int>...>", 1),
         ("FoldInner", "<pack<int>...>", 3),
+        ("Layout", "<int>", 1),
         ("Defn", "<int>", 1),
         ("DefnNot", "<int>", 1),
         ("Partial", "<int>", 1),

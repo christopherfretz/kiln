@@ -14855,10 +14855,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__is_unsigned` are false for every enumeration). Every fact the value
   rests on is therefore accounted by the key's region or immutable for
   the type, whether or not the operand is formed from the key's own
-  arguments. A trait that reads a definition (T1, T2, T3, for example
-  `__is_constructible(T)` over a concrete class whose default constructor
-  flips with its definition) is outside the rule and stays charged by the
-  existing rules. A read reached any other way (spelled in an
+  arguments. A trait that reads a definition (T1, T2, T3) is outside the
+  rule and stays charged by the existing rules: `__is_layout_compatible`
+  over a concrete class outside the key's arguments (T3) charges as an
+  unproved form, and `__is_constructible(T)` over one whose default
+  constructor flips with its definition (T2) is evaluated again and
+  charges the class's missed extent. A read reached any other way (spelled in an
   initializer, a default argument or a function body the evaluation
   walks, spelled by a macro, or under another holder) charges as before.
   Known limit, as for the exemption above: an explicit specialization of

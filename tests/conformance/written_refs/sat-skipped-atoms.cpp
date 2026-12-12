@@ -57,10 +57,12 @@ template <class... T> concept SatFoldFlip = (loose_v<T> || ...) || (T::value || 
 template <class... T> concept FoldInner = ((same_v<T, long> && T::value) && ...);
 
 // Own-region trait reads: only a structural trait qualifies. `Concrete`
-// reads `same_v` over a class outside the key's arguments (identity only);
-// `Defn` and `DefnNot` read `dflt_v`, whose value flips with the operand
-// class's definition (`DT<long>` vs `DT<int>`): they charge.
+// reads `same_v` over a class outside the key's arguments (identity only).
+// The others read a trait whose value rests on that class's definition:
+// `Layout` its layout (unproved, T3), `Defn` and `DefnNot` its default
+// constructibility (`DT<long>` vs `DT<int>`, re-evaluated). They charge.
 template <class T> concept Concrete = same_v<DT<long>, T> && T::value;
+template <class T> concept Layout = loose_v<DT<long>> && T::value;
 template <class T> concept Defn = dflt_v<DT<long>> && T::value;
 template <class T> concept DefnNot = !dflt_v<DT<int>> && T::value;
 // The deciding read selects among partial specializations.
@@ -90,6 +92,7 @@ static_assert(SatFold<int>);
 static_assert(SatFoldFlip<int>);
 static_assert(!FoldInner<int>);
 static_assert(!Concrete<int>);
+static_assert(!Layout<int>);
 static_assert(!Defn<int>);
 static_assert(!DefnNot<int>);
 static_assert(!Partial<int>);

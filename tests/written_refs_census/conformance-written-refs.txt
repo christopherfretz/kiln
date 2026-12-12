@@ -1,13 +1,13 @@
 files=546
 spec-misses=28
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
-withheld-run=917
+withheld-run=918
 inert-key-commits=23
 dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 506  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=336 b=189 c=251 d=379 e=64 f=14 g=3270 h=43 i=1226 j=67
+extent-charges: a=336 b=190 c=251 d=379 e=64 f=14 g=3272 h=43 i=1227 j=67
 nested-place: construct=456 reason=65 cycle=0 dead=0
 operand-rows: made=2794 unkeyed=41 unattributed=0
 discarded-only: keys=462 roots=691 more=3 unplaced=3
@@ -46,10 +46,10 @@ kind=partial keys=872 complete=724 certified=581 no-account=0 rows=824 unkeyed=0
   unaccounted by reason: silent 48  miss 147  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
   foreign: 0  expanded: 0
-kind=sat keys=706 complete=443 certified=388 no-account=18 rows=646 unkeyed=1
+kind=sat keys=707 complete=443 certified=388 no-account=18 rows=646 unkeyed=1
   unaccounted by role:   expr 9  operator 2  type 1
-  unaccounted by reason: silent 12  miss 233  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 41  short-circuit 41
+  unaccounted by reason: silent 12  miss 234  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 42  short-circuit 42
   foreign: 0  expanded: 0
 kind=var-init keys=28 complete=28 certified=28 no-account=0 rows=12 unkeyed=0
   unaccounted by role:   none
@@ -1358,6 +1358,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=1 no-account=0 tus=1 template=KSDf
   kind=sat unaccounted=1 no-account=0 tus=1 template=KT
   kind=sat unaccounted=1 no-account=0 tus=1 template=KVD
+  kind=sat unaccounted=1 no-account=0 tus=1 template=Layout
   kind=sat unaccounted=1 no-account=0 tus=1 template=MappedN
   kind=sat unaccounted=1 no-account=0 tus=1 template=RSDf
   kind=sat unaccounted=1 no-account=0 tus=1 template=S::S<T>

@@ -124,172 +124,182 @@
 57:67-57:72  expr  'value' -> (dependent) q=57:64 in=FoldInner@57:31 dep-lookup=type-member
 57:61-57:63  operator  '&&' -> (dependent) in=FoldInner@57:31 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
 57:74-57:76  operator  '&&' -> (dependent) in=FoldInner@57:31 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
-63:46-63:48  template  'DT' -> DT@26:27 in=Concrete@63:28
-63:56-63:57  type  'T' -> T@63:17 in=Concrete@63:28
-63:39-63:45  expr  'same_v' -> same_v@11:44 in=Concrete@63:28
-63:62-63:63  nns  'T' -> T@63:17 in=Concrete@63:28
-63:65-63:70  expr  'value' -> (dependent) q=63:62 in=Concrete@63:28 dep-lookup=type-member
-64:42-64:44  template  'DT' -> DT@26:27 in=Defn@64:28
-64:35-64:41  expr  'dflt_v' -> dflt_v@13:35 found=dflt_v@13:35 in=Defn@64:28
-64:55-64:56  nns  'T' -> T@64:17 in=Defn@64:28
-64:58-64:63  expr  'value' -> (dependent) q=64:55 in=Defn@64:28 dep-lookup=type-member
-65:46-65:48  template  'DT' -> DT@26:27 in=DefnNot@65:28
-65:39-65:45  expr  'dflt_v' -> dflt_v@13:35 found=dflt_v@13:35 in=DefnNot@65:28
-65:58-65:59  nns  'T' -> T@65:17 in=DefnNot@65:28
-65:61-65:66  expr  'value' -> (dependent) q=65:58 in=DefnNot@65:28 dep-lookup=type-member
-67:45-67:46  type  'T' -> T@67:17 in=Partial@67:28
-67:38-67:44  expr  'part_v' -> part_v@14:44 in=Partial@67:28
-67:57-67:58  nns  'T' -> T@67:17 in=Partial@67:28
-67:60-67:65  expr  'value' -> (dependent) q=67:57 in=Partial@67:28 dep-lookup=type-member
-69:34-69:37  expr  'far' -> far@18:16 in=Far@69:28 adl-ns= routes=ord(::->far@18:16)
-69:43-69:44  nns  'T' -> T@69:17 in=Far@69:28
-69:46-69:51  expr  'value' -> (dependent) q=69:43 in=Far@69:28 dep-lookup=type-member
-72:42-72:43  type  'T' -> T@72:17 in=Long@72:28
-72:35-72:41  expr  'same_v' -> same_v@11:44 in=Long@72:28
-73:11-73:15  concept  'Long' -> Long@72:28 in=pick@73:43
-73:29-73:30  nns  'T' -> T@73:16 in=pick@73:43
-73:32-73:37  expr  'value' -> (dependent) q=73:29 in=pick@73:43 dep-lookup=type-member
-73:48-73:49  type  'T' -> T@73:16 in=(anonymous)@73:49
-76:16-76:21  concept  'Clean' -> Clean@30:28 in=static_assert@76:1
-77:16-77:18  concept  'Or' -> Or@32:28 in=static_assert@77:1
-78:16-78:22  concept  'Nested' -> Nested@34:28 in=static_assert@78:1
-79:16-79:20  concept  'Flip' -> Flip@36:28 in=static_assert@79:1
-80:16-80:26  concept  'FlipNested' -> FlipNested@37:28 in=static_assert@80:1
-81:16-81:23  concept  'Earlier' -> Earlier@39:28 in=static_assert@81:1
-82:15-82:18  concept  'Sat' -> Sat@42:28 in=static_assert@82:1
-83:15-83:24  concept  'SatNested' -> SatNested@43:28 in=static_assert@83:1
-84:15-84:22  concept  'SatFlip' -> SatFlip@44:28 in=static_assert@84:1
-85:15-85:28  concept  'SatFlipNested' -> SatFlipNested@45:28 in=static_assert@85:1
-86:15-86:25  concept  'SatEarlier' -> SatEarlier@47:28 in=static_assert@86:1
-87:16-87:20  concept  'Fold' -> Fold@51:31 in=static_assert@87:1
-88:16-88:24  concept  'FoldFlip' -> FoldFlip@52:31 in=static_assert@88:1
-89:15-89:22  concept  'SatFold' -> SatFold@53:31 in=static_assert@89:1
-90:15-90:26  concept  'SatFoldFlip' -> SatFoldFlip@54:31 in=static_assert@90:1
-91:16-91:25  concept  'FoldInner' -> FoldInner@57:31 in=static_assert@91:1
-92:16-92:24  concept  'Concrete' -> Concrete@63:28 in=static_assert@92:1
-93:16-93:20  concept  'Defn' -> Defn@64:28 in=static_assert@93:1
-94:16-94:23  concept  'DefnNot' -> DefnNot@65:28 in=static_assert@94:1
-95:16-95:23  concept  'Partial' -> Partial@67:28 in=static_assert@95:1
-96:16-96:19  concept  'Far' -> Far@69:28 in=static_assert@96:1
-97:34-97:38  expr  'pick' -> pick@74:6 in=static_assert@97:1 adl-ns= routes=ord(::->pick@74:6)
+64:46-64:48  template  'DT' -> DT@26:27 in=Concrete@64:28
+64:56-64:57  type  'T' -> T@64:17 in=Concrete@64:28
+64:39-64:45  expr  'same_v' -> same_v@11:44 in=Concrete@64:28
+64:62-64:63  nns  'T' -> T@64:17 in=Concrete@64:28
+64:65-64:70  expr  'value' -> (dependent) q=64:62 in=Concrete@64:28 dep-lookup=type-member
+65:45-65:47  template  'DT' -> DT@26:27 in=Layout@65:28
+65:37-65:44  expr  'loose_v' -> loose_v@12:35 found=loose_v@12:35 in=Layout@65:28
+65:58-65:59  nns  'T' -> T@65:17 in=Layout@65:28
+65:61-65:66  expr  'value' -> (dependent) q=65:58 in=Layout@65:28 dep-lookup=type-member
+66:42-66:44  template  'DT' -> DT@26:27 in=Defn@66:28
+66:35-66:41  expr  'dflt_v' -> dflt_v@13:35 found=dflt_v@13:35 in=Defn@66:28
+66:55-66:56  nns  'T' -> T@66:17 in=Defn@66:28
+66:58-66:63  expr  'value' -> (dependent) q=66:55 in=Defn@66:28 dep-lookup=type-member
+67:46-67:48  template  'DT' -> DT@26:27 in=DefnNot@67:28
+67:39-67:45  expr  'dflt_v' -> dflt_v@13:35 found=dflt_v@13:35 in=DefnNot@67:28
+67:58-67:59  nns  'T' -> T@67:17 in=DefnNot@67:28
+67:61-67:66  expr  'value' -> (dependent) q=67:58 in=DefnNot@67:28 dep-lookup=type-member
+69:45-69:46  type  'T' -> T@69:17 in=Partial@69:28
+69:38-69:44  expr  'part_v' -> part_v@14:44 in=Partial@69:28
+69:57-69:58  nns  'T' -> T@69:17 in=Partial@69:28
+69:60-69:65  expr  'value' -> (dependent) q=69:57 in=Partial@69:28 dep-lookup=type-member
+71:34-71:37  expr  'far' -> far@18:16 in=Far@71:28 adl-ns= routes=ord(::->far@18:16)
+71:43-71:44  nns  'T' -> T@71:17 in=Far@71:28
+71:46-71:51  expr  'value' -> (dependent) q=71:43 in=Far@71:28 dep-lookup=type-member
+74:42-74:43  type  'T' -> T@74:17 in=Long@74:28
+74:35-74:41  expr  'same_v' -> same_v@11:44 in=Long@74:28
+75:11-75:15  concept  'Long' -> Long@74:28 in=pick@75:43
+75:29-75:30  nns  'T' -> T@75:16 in=pick@75:43
+75:32-75:37  expr  'value' -> (dependent) q=75:29 in=pick@75:43 dep-lookup=type-member
+75:48-75:49  type  'T' -> T@75:16 in=(anonymous)@75:49
+78:16-78:21  concept  'Clean' -> Clean@30:28 in=static_assert@78:1
+79:16-79:18  concept  'Or' -> Or@32:28 in=static_assert@79:1
+80:16-80:22  concept  'Nested' -> Nested@34:28 in=static_assert@80:1
+81:16-81:20  concept  'Flip' -> Flip@36:28 in=static_assert@81:1
+82:16-82:26  concept  'FlipNested' -> FlipNested@37:28 in=static_assert@82:1
+83:16-83:23  concept  'Earlier' -> Earlier@39:28 in=static_assert@83:1
+84:15-84:18  concept  'Sat' -> Sat@42:28 in=static_assert@84:1
+85:15-85:24  concept  'SatNested' -> SatNested@43:28 in=static_assert@85:1
+86:15-86:22  concept  'SatFlip' -> SatFlip@44:28 in=static_assert@86:1
+87:15-87:28  concept  'SatFlipNested' -> SatFlipNested@45:28 in=static_assert@87:1
+88:15-88:25  concept  'SatEarlier' -> SatEarlier@47:28 in=static_assert@88:1
+89:16-89:20  concept  'Fold' -> Fold@51:31 in=static_assert@89:1
+90:16-90:24  concept  'FoldFlip' -> FoldFlip@52:31 in=static_assert@90:1
+91:15-91:22  concept  'SatFold' -> SatFold@53:31 in=static_assert@91:1
+92:15-92:26  concept  'SatFoldFlip' -> SatFoldFlip@54:31 in=static_assert@92:1
+93:16-93:25  concept  'FoldInner' -> FoldInner@57:31 in=static_assert@93:1
+94:16-94:24  concept  'Concrete' -> Concrete@64:28 in=static_assert@94:1
+95:16-95:22  concept  'Layout' -> Layout@65:28 in=static_assert@95:1
+96:16-96:20  concept  'Defn' -> Defn@66:28 in=static_assert@96:1
+97:16-97:23  concept  'DefnNot' -> DefnNot@67:28 in=static_assert@97:1
+98:16-98:23  concept  'Partial' -> Partial@69:28 in=static_assert@98:1
+99:16-99:19  concept  'Far' -> Far@71:28 in=static_assert@99:1
+100:34-100:38  expr  'pick' -> pick@76:6 in=static_assert@100:1 adl-ns= routes=ord(::->pick@76:6)
 keys  key=sat:Clean@30:28<int> rows=0 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Clean@30:28<int> place=written:concept@76:16
+keys  key=sat:Clean@30:28<int> place=written:concept@78:16
 keys  key=sat:Clean@30:28<int> root[0]=same_v
 keys  key=sat:Clean@30:28<int> root[1]=-
 keys  key=sat:Clean@30:28<int> root[2]=-
-keys  key=sat:Concrete@63:28<int> rows=0 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Concrete@63:28<int> place=written:concept@92:16
-keys  key=sat:Concrete@63:28<int> root[0]=same_v
-keys  key=sat:Concrete@63:28<int> root[1]=-
-keys  key=sat:Defn@64:28<int> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:Defn@64:28<int> place=written:concept@93:16
-keys  key=sat:Defn@64:28<int> root[0]=dflt_v
-keys  key=sat:Defn@64:28<int> root[1]=-
-keys  key=sat:Defn@64:28<int> unaccounted-misses=1
-keys  key=sat:DefnNot@65:28<int> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:DefnNot@65:28<int> place=written:concept@94:16
-keys  key=sat:DefnNot@65:28<int> root[0]=!dflt_v<DT<int>>
-keys  key=sat:DefnNot@65:28<int> root[1]=-
-keys  key=sat:DefnNot@65:28<int> unaccounted-misses=1
+keys  key=sat:Concrete@64:28<int> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Concrete@64:28<int> place=written:concept@94:16
+keys  key=sat:Concrete@64:28<int> root[0]=same_v
+keys  key=sat:Concrete@64:28<int> root[1]=-
+keys  key=sat:Defn@66:28<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Defn@66:28<int> place=written:concept@96:16
+keys  key=sat:Defn@66:28<int> root[0]=dflt_v
+keys  key=sat:Defn@66:28<int> root[1]=-
+keys  key=sat:Defn@66:28<int> unaccounted-misses=1
+keys  key=sat:DefnNot@67:28<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:DefnNot@67:28<int> place=written:concept@97:16
+keys  key=sat:DefnNot@67:28<int> root[0]=!dflt_v<DT<int>>
+keys  key=sat:DefnNot@67:28<int> root[1]=-
+keys  key=sat:DefnNot@67:28<int> unaccounted-misses=1
 keys  key=sat:Earlier@39:28<int> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:Earlier@39:28<int> place=written:concept@81:16
+keys  key=sat:Earlier@39:28<int> place=written:concept@83:16
 keys  key=sat:Earlier@39:28<int> root[0]=loose_v
 keys  key=sat:Earlier@39:28<int> root[1]=same_v
 keys  key=sat:Earlier@39:28<int> root[2]=-
 keys  key=sat:Earlier@39:28<int> unaccounted-misses=1
-keys  key=sat:Far@69:28<int> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:Far@69:28<int> place=written:concept@96:16
-keys  key=sat:Far@69:28<int> root[0]=far()
-keys  key=sat:Far@69:28<int> root[1]=-
-keys  key=sat:Far@69:28<int> unaccounted-misses=1
+keys  key=sat:Far@71:28<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Far@71:28<int> place=written:concept@99:16
+keys  key=sat:Far@71:28<int> root[0]=far()
+keys  key=sat:Far@71:28<int> root[1]=-
+keys  key=sat:Far@71:28<int> unaccounted-misses=1
 keys  key=sat:Flip@36:28<int> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:Flip@36:28<int> place=written:concept@79:16
+keys  key=sat:Flip@36:28<int> place=written:concept@81:16
 keys  key=sat:Flip@36:28<int> root[0]=loose_v
 keys  key=sat:Flip@36:28<int> root[1]=-
 keys  key=sat:Flip@36:28<int> unaccounted-misses=1
 keys  key=sat:FlipNested@37:28<int> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:FlipNested@37:28<int> place=written:concept@80:16
+keys  key=sat:FlipNested@37:28<int> place=written:concept@82:16
 keys  key=sat:FlipNested@37:28<int> root[0]=loose_v
 keys  key=sat:FlipNested@37:28<int> root[1]=-
 keys  key=sat:FlipNested@37:28<int> root[2]=-
 keys  key=sat:FlipNested@37:28<int> unaccounted-misses=1
 keys  key=sat:Fold@51:31<pack<int>...> rows=1 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Fold@51:31<pack<int>...> place=written:concept@87:16
+keys  key=sat:Fold@51:31<pack<int>...> place=written:concept@89:16
 keys  key=sat:Fold@51:31<pack<int>...> made=spec:51:55-51:57 operator '&&' -> (builtin) spec=Fold@51:31 how=builtin
 keys  key=sat:Fold@51:31<pack<int>...> root[0]=(same_v)
 keys  key=sat:Fold@51:31<pack<int>...> root[1]=-
 keys  key=sat:FoldFlip@52:31<pack<int>...> rows=1 unaccounted=1 unsatisfied cert=0
-keys  key=sat:FoldFlip@52:31<pack<int>...> place=written:concept@88:16
+keys  key=sat:FoldFlip@52:31<pack<int>...> place=written:concept@90:16
 keys  key=sat:FoldFlip@52:31<pack<int>...> made=spec:52:56-52:58 operator '&&' -> (builtin) spec=FoldFlip@52:31 how=builtin
 keys  key=sat:FoldFlip@52:31<pack<int>...> root[0]=(loose_v)
 keys  key=sat:FoldFlip@52:31<pack<int>...> root[1]=-
 keys  key=sat:FoldFlip@52:31<pack<int>...> unaccounted-misses=1
 keys  key=sat:FoldInner@57:31<pack<int>...> rows=0 unaccounted=3 unsatisfied cert=0
-keys  key=sat:FoldInner@57:31<pack<int>...> place=written:concept@91:16
+keys  key=sat:FoldInner@57:31<pack<int>...> place=written:concept@93:16
 keys  key=sat:FoldInner@57:31<pack<int>...> root[0]=failed
 keys  key=sat:FoldInner@57:31<pack<int>...> unaccounted-silent=57:67 expr 'value'
 keys  key=sat:FoldInner@57:31<pack<int>...> unaccounted-silent=57:61 operator '&&'
 keys  key=sat:FoldInner@57:31<pack<int>...> unaccounted-silent=57:74 operator '&&'
-keys  key=sat:Long@72:28<int> rows=0 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Long@72:28<int> place=subst:sat:pick@73:43<int>
-keys  key=sat:Long@72:28<int> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0 requires(Long<type-parameter-0-0>)> head requires((type-parameter-0-0::value))@73:43 for=written:expr@97:34@97:34
-keys  key=sat:Long@72:28<int> root[0]=same_v
+keys  key=sat:Layout@65:28<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Layout@65:28<int> place=written:concept@95:16
+keys  key=sat:Layout@65:28<int> root[0]=loose_v
+keys  key=sat:Layout@65:28<int> root[1]=-
+keys  key=sat:Layout@65:28<int> unaccounted-misses=1
+keys  key=sat:Long@74:28<int> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Long@74:28<int> place=subst:sat:pick@75:43<int>
+keys  key=sat:Long@74:28<int> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0 requires(Long<type-parameter-0-0>)> head requires((type-parameter-0-0::value))@75:43 for=written:expr@100:34@100:34
+keys  key=sat:Long@74:28<int> root[0]=same_v
 keys  key=sat:Nested@34:28<int> rows=0 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Nested@34:28<int> place=written:concept@78:16
+keys  key=sat:Nested@34:28<int> place=written:concept@80:16
 keys  key=sat:Nested@34:28<int> root[0]=same_v
 keys  key=sat:Nested@34:28<int> root[1]=-
 keys  key=sat:Nested@34:28<int> root[2]=-
 keys  key=sat:Or@32:28<int> rows=0 unaccounted=0 unsatisfied cert=1
-keys  key=sat:Or@32:28<int> place=written:concept@77:16
+keys  key=sat:Or@32:28<int> place=written:concept@79:16
 keys  key=sat:Or@32:28<int> root[0]=same_v
 keys  key=sat:Or@32:28<int> root[1]=-
 keys  key=sat:Or@32:28<int> root[2]=same_v
-keys  key=sat:Partial@67:28<int> rows=0 unaccounted=1 unsatisfied cert=0
-keys  key=sat:Partial@67:28<int> place=written:concept@95:16
-keys  key=sat:Partial@67:28<int> root[0]=part_v
-keys  key=sat:Partial@67:28<int> root[1]=-
-keys  key=sat:Partial@67:28<int> unaccounted-misses=1
+keys  key=sat:Partial@69:28<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Partial@69:28<int> place=written:concept@98:16
+keys  key=sat:Partial@69:28<int> root[0]=part_v
+keys  key=sat:Partial@69:28<int> root[1]=-
+keys  key=sat:Partial@69:28<int> unaccounted-misses=1
 keys  key=sat:Sat@42:28<int> rows=0 unaccounted=0 cert=1
-keys  key=sat:Sat@42:28<int> place=written:concept@82:15
+keys  key=sat:Sat@42:28<int> place=written:concept@84:15
 keys  key=sat:Sat@42:28<int> root[0]=same_v
 keys  key=sat:Sat@42:28<int> root[1]=-
 keys  key=sat:SatEarlier@47:28<int> rows=0 unaccounted=1 cert=0
-keys  key=sat:SatEarlier@47:28<int> place=written:concept@86:15
+keys  key=sat:SatEarlier@47:28<int> place=written:concept@88:15
 keys  key=sat:SatEarlier@47:28<int> root[0]=loose_v
 keys  key=sat:SatEarlier@47:28<int> root[1]=same_v
 keys  key=sat:SatEarlier@47:28<int> root[2]=-
 keys  key=sat:SatEarlier@47:28<int> unaccounted-misses=1
 keys  key=sat:SatFlip@44:28<int> rows=0 unaccounted=1 cert=0
-keys  key=sat:SatFlip@44:28<int> place=written:concept@84:15
+keys  key=sat:SatFlip@44:28<int> place=written:concept@86:15
 keys  key=sat:SatFlip@44:28<int> root[0]=loose_v
 keys  key=sat:SatFlip@44:28<int> root[1]=-
 keys  key=sat:SatFlip@44:28<int> unaccounted-misses=1
 keys  key=sat:SatFlipNested@45:28<int> rows=0 unaccounted=1 cert=0
-keys  key=sat:SatFlipNested@45:28<int> place=written:concept@85:15
+keys  key=sat:SatFlipNested@45:28<int> place=written:concept@87:15
 keys  key=sat:SatFlipNested@45:28<int> root[0]=loose_v
 keys  key=sat:SatFlipNested@45:28<int> root[1]=-
 keys  key=sat:SatFlipNested@45:28<int> root[2]=-
 keys  key=sat:SatFlipNested@45:28<int> unaccounted-misses=1
 keys  key=sat:SatFold@53:31<pack<int>...> rows=1 unaccounted=0 cert=1
-keys  key=sat:SatFold@53:31<pack<int>...> place=written:concept@89:15
+keys  key=sat:SatFold@53:31<pack<int>...> place=written:concept@91:15
 keys  key=sat:SatFold@53:31<pack<int>...> made=spec:53:57-53:59 operator '||' -> (builtin) spec=SatFold@53:31 how=builtin
 keys  key=sat:SatFold@53:31<pack<int>...> root[0]=(same_v)
 keys  key=sat:SatFold@53:31<pack<int>...> root[1]=-
 keys  key=sat:SatFoldFlip@54:31<pack<int>...> rows=1 unaccounted=1 cert=0
-keys  key=sat:SatFoldFlip@54:31<pack<int>...> place=written:concept@90:15
+keys  key=sat:SatFoldFlip@54:31<pack<int>...> place=written:concept@92:15
 keys  key=sat:SatFoldFlip@54:31<pack<int>...> made=spec:54:57-54:59 operator '||' -> (builtin) spec=SatFoldFlip@54:31 how=builtin
 keys  key=sat:SatFoldFlip@54:31<pack<int>...> root[0]=(loose_v)
 keys  key=sat:SatFoldFlip@54:31<pack<int>...> root[1]=-
 keys  key=sat:SatFoldFlip@54:31<pack<int>...> unaccounted-misses=1
 keys  key=sat:SatNested@43:28<int> rows=0 unaccounted=0 cert=1
-keys  key=sat:SatNested@43:28<int> place=written:concept@83:15
+keys  key=sat:SatNested@43:28<int> place=written:concept@85:15
 keys  key=sat:SatNested@43:28<int> root[0]=same_v
 keys  key=sat:SatNested@43:28<int> root[1]=-
 keys  key=sat:SatNested@43:28<int> root[2]=-
-keys  key=sat:pick@73:43<int> rows=0 unaccounted=0 unsatisfied cert=1
-keys  key=sat:pick@73:43<int> delegation=sat:Long@72:28<int>
-keys  key=sat:pick@73:43<int> place=written:expr@97:34
-keys  key=sat:pick@73:43<int> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0 requires(Long<type-parameter-0-0>)> head requires((type-parameter-0-0::value))@73:43 for=written:expr@97:34@97:34
-keys  key=sat:pick@73:43<int> root[0]=Long<int>
-keys  key=sat:pick@73:43<int> root[1]=-
-token-less  74:25  builtin-conversion -> (builtin) in=pick@74:6 how=builtin
+keys  key=sat:pick@75:43<int> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:pick@75:43<int> delegation=sat:Long@74:28<int>
+keys  key=sat:pick@75:43<int> place=written:expr@100:34
+keys  key=sat:pick@75:43<int> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0 requires(Long<type-parameter-0-0>)> head requires((type-parameter-0-0::value))@75:43 for=written:expr@100:34@100:34
+keys  key=sat:pick@75:43<int> root[0]=Long<int>
+keys  key=sat:pick@75:43<int> root[1]=-
+token-less  76:25  builtin-conversion -> (builtin) in=pick@76:6 how=builtin
