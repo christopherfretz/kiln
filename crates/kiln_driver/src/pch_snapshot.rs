@@ -427,7 +427,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// functions whose parsed body read an unproved part.
 /// Version 314 (WP-5062) adds `Sema::nns_shadowed_typedef`, the typedef or
 /// alias a nested-name-specifier component found through a using-declaration.
-pub(crate) const FORMAT_VERSION: u32 = 314;
+/// Version 315 (WP-5114) adds the transient `Sema::mangled_types` and
+/// `Sema::unmangled_region`, and the dependent-call record of written
+/// references (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
+pub(crate) const FORMAT_VERSION: u32 = 316;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

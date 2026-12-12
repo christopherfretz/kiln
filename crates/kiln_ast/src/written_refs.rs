@@ -345,9 +345,23 @@ pub const REF_WOULD_BE_DEPENDENT: u8 = 1;
 pub const REF_PACK_INDEX_QUALIFIER: u8 = 2;
 /// [`WrittenRef::extra_flags`]: member lookup through a dependent type qualifier.
 pub const REF_DEPENDENT_TYPE_MEMBER: u8 = 4;
+/// [`WrittenRef::extra_flags`]: the callee name of a dependent call (an
+/// unresolved name, with or without argument-dependent lookup, or a
+/// dependent member or qualified name) whose position was recorded:
+/// [`WrittenRef::held_by_mangled_type`] answers (spec/ast.md §18.12.8,
+/// WP-5114).
+pub const REF_DEPENDENT_CALL: u8 = 8;
+/// [`WrittenRef::extra_flags`]: with [`REF_DEPENDENT_CALL`], a type that can
+/// be mangled may hold the call (a `decltype`, template argument,
+/// noexcept-specifier or declarator type), or its position is not known to
+/// be unmangled (fail closed; spec/ast.md §18.12.8). Dumped `held`.
+pub const REF_CALL_HELD: u8 = 16;
 /// All valid bits of [`WrittenRef::extra_flags`].
-pub const REF_EXTRA_MASK: u8 =
-    REF_WOULD_BE_DEPENDENT | REF_PACK_INDEX_QUALIFIER | REF_DEPENDENT_TYPE_MEMBER;
+pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT
+    | REF_PACK_INDEX_QUALIFIER
+    | REF_DEPENDENT_TYPE_MEMBER
+    | REF_DEPENDENT_CALL
+    | REF_CALL_HELD;
 
 /// A lookup deferred until instantiation of a written template pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1040,7 +1054,8 @@ pub struct WrittenRef {
     /// [`REF_INEXACT`].
     pub flags: u8,
     /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`],
-    /// [`REF_DEPENDENT_TYPE_MEMBER`]; spec/ast.md §§18.4, 18.9.1).
+    /// [`REF_DEPENDENT_TYPE_MEMBER`], [`REF_DEPENDENT_CALL`],
+    /// [`REF_CALL_HELD`]; spec/ast.md §§18.4, 18.9.1, 18.12.8).
     /// Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
     pub extra_flags: u8,
     /// How lookup found the name (§18.7.2).
@@ -1130,6 +1145,23 @@ impl WrittenRef {
             Some(DependentLookupKind::TypeMember)
         } else {
             None
+        }
+    }
+
+    /// Whether a type that can be mangled holds this dependent call
+    /// (spec/ast.md §18.12.8, WP-5114): `None` when the entry is not the
+    /// callee name of a dependent call; `Some(false)` when the call is in a
+    /// position no mangled type holds (a function body, a default member
+    /// initializer); `Some(true)` when it is inside a `decltype`, a template
+    /// argument, a noexcept-specifier, a declarator or template head, or a
+    /// position not known to be unmangled. A client respells the operands
+    /// of the call only on `Some(false)`.
+    #[inline]
+    pub const fn held_by_mangled_type(&self) -> Option<bool> {
+        if self.extra_flags & REF_DEPENDENT_CALL == 0 {
+            None
+        } else {
+            Some(self.extra_flags & REF_CALL_HELD != 0)
         }
     }
 
@@ -4348,7 +4380,7 @@ impl WrittenRefs {
         r.found = found;
         r.flags = flags;
         if flags & REF_DEPENDENT == 0 || entity.is_some() {
-            r.extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
+            r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD);
         }
         if flags & REF_DEPENDENT == 0 {
             self.drop_found(id);
@@ -4369,7 +4401,7 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         r.flags &= !(REF_DEPENDENT | REF_UNRESOLVED);
-        r.extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
+        r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD);
         // A callee recorded before its arguments, resolved at the
         // definition: no longer dependent, so no found set (§18.12).
         self.drop_found(id);
@@ -4414,6 +4446,25 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         Some(id)
+    }
+
+    /// Records that entry `id`, a `DEPENDENT` name without an entity, is the
+    /// callee name of a dependent call, and whether a type that can be
+    /// mangled holds the call (`held`, fail closed; spec/ast.md §18.12.8,
+    /// WP-5114). The first record stands: a node rebuilt later is the same
+    /// call.
+    pub fn note_dependent_call(&mut self, id: WrittenRefId, held: bool) {
+        let Some(r) = self.entries.get_mut(id.index()) else { return };
+        if r.flags & REF_DEPENDENT == 0
+            || r.entity.is_some()
+            || r.extra_flags & REF_DEPENDENT_CALL != 0
+        {
+            return;
+        }
+        r.extra_flags |= REF_DEPENDENT_CALL;
+        if held {
+            r.extra_flags |= REF_CALL_HELD;
+        }
     }
 
     /// Marks an existing entry as `REF_DEPENDENT` (clearing `REF_WOULD_BE_DEPENDENT`),
@@ -7021,6 +7072,10 @@ impl WrittenRefs {
             }
             if r.dependent_lookup_kind() == Some(DependentLookupKind::TypeMember) {
                 out.push_str(" dep-lookup=type-member");
+            }
+            // A dependent call a mangled type may hold (§18.12.8).
+            if r.held_by_mangled_type() == Some(true) {
+                out.push_str(" held");
             }
             dump_rewrite_flags(r.flags, &mut out);
             if r.flags & REF_INEXACT != 0 {

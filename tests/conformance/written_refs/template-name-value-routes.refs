@@ -185,7 +185,7 @@
 80:6-80:12  expr  'Delete' -> lib::Delete<lib::D>@17:35 found=lib::Delete@17:35 spec=lib::Holder<lib::D>@77:27 routes=ord(lib@14:11->lib::Delete@17:35)
 80:3-80:4  template  'X' -> lib::Holder::X@78:35 in=lib::Holder::y@80:14
 82:34-82:35  type  'T' -> T@82:17 in=t@82:37
-82:52-82:57  expr  'Apply' -> (dependent) in=lib::trailing@82:25 def=1+adl
+82:52-82:57  expr  'Apply' -> (dependent) in=lib::trailing@82:25 held def=1+adl
 82:52-82:57  expr  'Apply' def=lib::Apply@16:25
 82:52-82:57  expr  'Apply' -> lib::Apply<lib::A>@16:25 found=lib::Apply@16:25 spec=lib::trailing<lib::A>@82:25 how=both adl-ns=lib@14:11 adl-cls=lib::A@18:8 adl-bring=lib@14:11<-lib::A@18:8 routes=ord(lib@14:11->lib::Apply@16:25),adl-ns(lib@14:11->lib::Apply@16:25)
 82:58-82:59  expr  't' -> t@82:37 in=lib::trailing@82:25

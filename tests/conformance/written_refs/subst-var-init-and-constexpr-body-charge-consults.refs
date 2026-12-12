@@ -2,13 +2,13 @@
 22:20-22:21  type  'T' -> T@20:17 in=IC::value@22:22
 22:30-22:31  expr  'v' -> v@20:22 in=IC::value@22:22
 26:1-26:2  type  'T' -> T@25:17 in=declval@26:5
-34:30-34:35  expr  'probe' -> (dependent) in=NewObj::NewObj<T>@34:3 def=2+adl
+34:30-34:35  expr  'probe' -> (dependent) in=NewObj::NewObj<T>@34:3 held def=2+adl
 34:30-34:35  expr  'probe' def=probe@28:6
 34:30-34:35  expr  'probe' def=probe@29:6
 34:30-34:35  expr  'probe' -> probe@28:6 spec=NewObj<int>::NewObj@34:3 adl-ns= routes=ord(::->probe@28:6)
 34:30-34:35  expr  'probe' -> probe@29:6 spec=NewObj<long>::NewObj@34:3 adl-ns= routes=ord(::->probe@29:6)
 34:44-34:45  type  'T' -> T@32:17 in=NewObj::NewObj<T>@34:3
-34:36-34:43  expr  'declval' -> (dependent) in=NewObj::NewObj<T>@34:3 def=1+adl
+34:36-34:43  expr  'declval' -> (dependent) in=NewObj::NewObj<T>@34:3 held def=1+adl
 34:36-34:43  expr  'declval' def=declval@26:5
 34:36-34:43  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=NewObj<int>::NewObj@34:3 adl-ns= routes=ord(::->declval@26:5)
 34:36-34:43  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=NewObj<long>::NewObj@34:3 adl-ns= routes=ord(::->declval@26:5)
@@ -17,7 +17,7 @@
 38:19-38:22  operator  'new' -> (dependent) in=ce_new@37:16
 38:19-38:22  operator  'new' -> operator new@? spec=ce_new<int>@37:16 how=qualified
 41:34-41:35  type  'T' -> T@40:17 in=use_new@41:8
-41:27-41:33  expr  'ce_new' -> (dependent) in=use_new@41:8 def=1+adl
+41:27-41:33  expr  'ce_new' -> (dependent) in=use_new@41:8 held def=1+adl
 41:27-41:33  expr  'ce_new' def=ce_new@37:16
 41:27-41:33  expr  'ce_new' -> ce_new<int>@37:16 found=ce_new@37:16 spec=use_new<int>@41:8 adl-ns= routes=ord(::->ce_new@37:16)
 41:27-41:33  expr  'ce_new' -> ce_new<int>@37:16 found=ce_new@37:16 key=base-clause:use_new@41:8<int> adl-ns= routes=ord(::->ce_new@37:16)
@@ -31,7 +31,7 @@
 47:19-47:22  operator  'new' -> operator new@18:7 spec=ce_pnew<int>@46:16 how=qualified
 47:19-47:22  operator  'new' -> operator new@18:7 spec=ce_pnew<long>@46:16 how=qualified
 50:36-50:37  type  'T' -> T@49:17 in=use_pnew@50:8
-50:28-50:35  expr  'ce_pnew' -> (dependent) in=use_pnew@50:8 def=1+adl
+50:28-50:35  expr  'ce_pnew' -> (dependent) in=use_pnew@50:8 held def=1+adl
 50:28-50:35  expr  'ce_pnew' def=ce_pnew@46:16
 50:28-50:35  expr  'ce_pnew' -> ce_pnew<int>@46:16 found=ce_pnew@46:16 spec=use_pnew<int>@50:8 adl-ns= routes=ord(::->ce_pnew@46:16)
 50:28-50:35  expr  'ce_pnew' -> ce_pnew<long>@46:16 found=ce_pnew@46:16 spec=use_pnew<long>@50:8 adl-ns= routes=ord(::->ce_pnew@46:16)
@@ -42,13 +42,13 @@
 51:30-51:35  expr  'value' -> IC<bool, true>::value@22:22 q=51:15 in=static_assert@51:1
 52:16-52:24  nns  'use_pnew' -> use_pnew@50:8 in=static_assert@52:1
 52:32-52:37  expr  'value' -> IC<bool, false>::value@22:22 q=52:16 in=static_assert@52:1
-57:42-57:47  expr  'probe' -> (dependent) in=ConvObj::operator int@57:3 def=2+adl
+57:42-57:47  expr  'probe' -> (dependent) in=ConvObj::operator int@57:3 held def=2+adl
 57:42-57:47  expr  'probe' def=probe@28:6
 57:42-57:47  expr  'probe' def=probe@29:6
 57:42-57:47  expr  'probe' -> probe@28:6 spec=ConvObj<int>::operator int@57:3 adl-ns= routes=ord(::->probe@28:6)
 57:42-57:47  expr  'probe' -> probe@29:6 spec=ConvObj<long>::operator int@57:3 adl-ns= routes=ord(::->probe@29:6)
 57:56-57:57  type  'T' -> T@55:17 in=ConvObj::operator int@57:3
-57:48-57:55  expr  'declval' -> (dependent) in=ConvObj::operator int@57:3 def=1+adl
+57:48-57:55  expr  'declval' -> (dependent) in=ConvObj::operator int@57:3 held def=1+adl
 57:48-57:55  expr  'declval' def=declval@26:5
 57:48-57:55  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=ConvObj<int>::operator int@57:3 adl-ns= routes=ord(::->declval@26:5)
 57:48-57:55  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=ConvObj<long>::operator int@57:3 adl-ns= routes=ord(::->declval@26:5)
@@ -59,7 +59,7 @@
 61:36-61:43  expr  'declval' -> declval<ConvObj<int>>@26:5 found=declval@26:5 spec=ce_conv<int>@60:16 adl-ns= routes=ord(::->declval@26:5)
 61:36-61:43  expr  'declval' -> declval<ConvObj<long>>@26:5 found=declval@26:5 spec=ce_conv<long>@60:16 adl-ns= routes=ord(::->declval@26:5)
 64:36-64:37  type  'T' -> T@63:17 in=use_conv@64:8
-64:28-64:35  expr  'ce_conv' -> (dependent) in=use_conv@64:8 def=1+adl
+64:28-64:35  expr  'ce_conv' -> (dependent) in=use_conv@64:8 held def=1+adl
 64:28-64:35  expr  'ce_conv' def=ce_conv@60:16
 64:28-64:35  expr  'ce_conv' -> ce_conv<int>@60:16 found=ce_conv@60:16 spec=use_conv<int>@64:8 adl-ns= routes=ord(::->ce_conv@60:16)
 64:28-64:35  expr  'ce_conv' -> ce_conv<long>@60:16 found=ce_conv@60:16 spec=use_conv<long>@64:8 adl-ns= routes=ord(::->ce_conv@60:16)
@@ -71,13 +71,13 @@
 66:16-66:24  nns  'use_conv' -> use_conv@64:8 in=static_assert@66:1
 66:32-66:37  expr  'value' -> IC<bool, false>::value@22:22 q=66:16 in=static_assert@66:1
 71:23-71:29  type  'BinObj' -> BinObj@70:8 in=(anonymous)@71:31 how=injected
-71:57-71:62  expr  'probe' -> (dependent) in=BinObj::operator+@71:7 def=2+adl
+71:57-71:62  expr  'probe' -> (dependent) in=BinObj::operator+@71:7 held def=2+adl
 71:57-71:62  expr  'probe' def=probe@28:6
 71:57-71:62  expr  'probe' def=probe@29:6
 71:57-71:62  expr  'probe' -> probe@28:6 spec=BinObj<int>::operator+@71:7 adl-ns= routes=ord(::->probe@28:6)
 71:57-71:62  expr  'probe' -> probe@29:6 spec=BinObj<long>::operator+@71:7 adl-ns= routes=ord(::->probe@29:6)
 71:71-71:72  type  'T' -> T@69:17 in=BinObj::operator+@71:7
-71:63-71:70  expr  'declval' -> (dependent) in=BinObj::operator+@71:7 def=1+adl
+71:63-71:70  expr  'declval' -> (dependent) in=BinObj::operator+@71:7 held def=1+adl
 71:63-71:70  expr  'declval' def=declval@26:5
 71:63-71:70  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=BinObj<int>::operator+@71:7 adl-ns= routes=ord(::->declval@26:5)
 71:63-71:70  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=BinObj<long>::operator+@71:7 adl-ns= routes=ord(::->declval@26:5)
@@ -97,7 +97,7 @@
 75:40-75:41  operator  '+' -> BinObj<int>::operator+@71:7 spec=ce_binop<int>@74:16 how=member adl-ns=:: adl-cls=BinObj@70:8 adl-bring=::<-BinObj@70:8 routes=none search=operator+:member+unqualified+adl()
 75:40-75:41  operator  '+' -> BinObj<long>::operator+@71:7 spec=ce_binop<long>@74:16 how=member adl-ns=:: adl-cls=BinObj@70:8 adl-bring=::<-BinObj@70:8 routes=none search=operator+:member+unqualified+adl()
 78:38-78:39  type  'T' -> T@77:17 in=use_binop@78:8
-78:29-78:37  expr  'ce_binop' -> (dependent) in=use_binop@78:8 def=1+adl
+78:29-78:37  expr  'ce_binop' -> (dependent) in=use_binop@78:8 held def=1+adl
 78:29-78:37  expr  'ce_binop' def=ce_binop@74:16
 78:29-78:37  expr  'ce_binop' -> ce_binop<int>@74:16 found=ce_binop@74:16 spec=use_binop<int>@78:8 adl-ns= routes=ord(::->ce_binop@74:16)
 78:29-78:37  expr  'ce_binop' -> ce_binop<long>@74:16 found=ce_binop@74:16 spec=use_binop<long>@78:8 adl-ns= routes=ord(::->ce_binop@74:16)
@@ -115,7 +115,7 @@
 88:26-88:27  operator  '*' -> (dependent) in=ce_typeid@87:16 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
 88:26-88:27  operator  '*' -> (builtin) spec=ce_typeid<Poly>@87:16 how=builtin routes=none
 91:40-91:41  type  'T' -> T@90:17 in=use_typeid@91:8
-91:30-91:39  expr  'ce_typeid' -> (dependent) in=use_typeid@91:8 def=1+adl
+91:30-91:39  expr  'ce_typeid' -> (dependent) in=use_typeid@91:8 held def=1+adl
 91:30-91:39  expr  'ce_typeid' def=ce_typeid@87:16
 91:30-91:39  expr  'ce_typeid' -> ce_typeid<Poly>@87:16 found=ce_typeid@87:16 spec=use_typeid<Poly>@91:8 adl-ns= routes=ord(::->ce_typeid@87:16)
 91:30-91:39  expr  'ce_typeid' -> ce_typeid<Poly>@87:16 found=ce_typeid@87:16 key=base-clause:use_typeid@91:8<Poly> adl-ns= routes=ord(::->ce_typeid@87:16)
@@ -125,7 +125,7 @@
 92:45-92:50  expr  'value' -> IC<bool, true>::value@22:22 q=92:27 in=v_typeid@92:16
 97:26-97:27  type  'T' -> T@95:17 in=ce_throw@96:16
 100:38-100:39  type  'T' -> T@99:17 in=use_throw@100:8
-100:29-100:37  expr  'ce_throw' -> (dependent) in=use_throw@100:8 def=1+adl
+100:29-100:37  expr  'ce_throw' -> (dependent) in=use_throw@100:8 held def=1+adl
 100:29-100:37  expr  'ce_throw' def=ce_throw@96:16
 100:29-100:37  expr  'ce_throw' -> ce_throw<int>@96:16 found=ce_throw@96:16 spec=use_throw<int>@100:8 adl-ns= routes=ord(::->ce_throw@96:16)
 100:29-100:37  expr  'ce_throw' -> ce_throw<int>@96:16 found=ce_throw@96:16 key=base-clause:use_throw@100:8<int> adl-ns= routes=ord(::->ce_throw@96:16)
@@ -141,7 +141,7 @@
 106:32-106:33  operator  '(' -> (builtin) spec=ce_fnptr<void (*)() noexcept>@105:16 how=builtin routes=none
 106:32-106:33  operator  '(' -> (builtin) spec=ce_fnptr<void (*)()>@105:16 how=builtin routes=none
 109:38-109:40  type  'Fn' -> Fn@108:17 in=use_fnptr@109:8
-109:29-109:37  expr  'ce_fnptr' -> (dependent) in=use_fnptr@109:8 def=1+adl
+109:29-109:37  expr  'ce_fnptr' -> (dependent) in=use_fnptr@109:8 held def=1+adl
 109:29-109:37  expr  'ce_fnptr' def=ce_fnptr@105:16
 109:29-109:37  expr  'ce_fnptr' -> ce_fnptr<void (*)() noexcept>@105:16 found=ce_fnptr@105:16 spec=use_fnptr<void (*)() noexcept>@109:8 adl-ns= routes=ord(::->ce_fnptr@105:16)
 109:29-109:37  expr  'ce_fnptr' -> ce_fnptr<void (*)()>@105:16 found=ce_fnptr@105:16 spec=use_fnptr<void (*)()>@109:8 adl-ns= routes=ord(::->ce_fnptr@105:16)
@@ -166,7 +166,7 @@
 120:55-120:56  operator  '(' -> (builtin) spec=ce_pm<void (PmHost::*)() noexcept>@119:16 how=builtin
 120:55-120:56  operator  '(' -> (builtin) spec=ce_pm<void (PmHost::*)()>@119:16 how=builtin
 123:32-123:34  type  'PM' -> PM@122:17 in=use_pm@123:8
-123:26-123:31  expr  'ce_pm' -> (dependent) in=use_pm@123:8 def=1+adl
+123:26-123:31  expr  'ce_pm' -> (dependent) in=use_pm@123:8 held def=1+adl
 123:26-123:31  expr  'ce_pm' def=ce_pm@119:16
 123:26-123:31  expr  'ce_pm' -> ce_pm<void (PmHost::*)() noexcept>@119:16 found=ce_pm@119:16 spec=use_pm<void (PmHost::*)() noexcept>@123:8 adl-ns= routes=ord(::->ce_pm@119:16)
 123:26-123:31  expr  'ce_pm' -> ce_pm<void (PmHost::*)()>@119:16 found=ce_pm@119:16 spec=use_pm<void (PmHost::*)()>@123:8 adl-ns= routes=ord(::->ce_pm@119:16)
@@ -179,18 +179,18 @@
 125:29-125:35  nns  'PmHost' -> PmHost@114:8 in=static_assert@125:1
 125:16-125:22  nns  'use_pm' -> use_pm@123:8 in=static_assert@125:1
 125:44-125:49  expr  'value' -> IC<bool, false>::value@22:22 q=125:16 in=static_assert@125:1
-129:34-129:39  expr  'probe' -> (dependent) in=make_def@129:5 def=2+adl
+129:34-129:39  expr  'probe' -> (dependent) in=make_def@129:5 held def=2+adl
 129:34-129:39  expr  'probe' def=probe@28:6
 129:34-129:39  expr  'probe' def=probe@29:6
 129:34-129:39  expr  'probe' -> probe@28:6 spec=make_def<int>@129:5 adl-ns= routes=ord(::->probe@28:6)
 129:34-129:39  expr  'probe' -> probe@29:6 spec=make_def<long>@129:5 adl-ns= routes=ord(::->probe@29:6)
 129:48-129:49  type  'T' -> T@128:17 in=make_def@129:5
-129:40-129:47  expr  'declval' -> (dependent) in=make_def@129:5 def=1+adl
+129:40-129:47  expr  'declval' -> (dependent) in=make_def@129:5 held def=1+adl
 129:40-129:47  expr  'declval' def=declval@26:5
 129:40-129:47  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=make_def<int>@129:5 adl-ns= routes=ord(::->declval@26:5)
 129:40-129:47  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=make_def<long>@129:5 adl-ns= routes=ord(::->declval@26:5)
 131:31-131:32  type  'T' -> T@130:17 in=(anonymous)@131:20
-131:22-131:30  expr  'make_def' -> (dependent) in=(anonymous)@131:20 def=1+adl
+131:22-131:30  expr  'make_def' -> (dependent) in=(anonymous)@131:20 held def=1+adl
 131:22-131:30  expr  'make_def' def=make_def@129:5
 131:22-131:30  expr  'make_def' -> make_def<int>@129:5 found=make_def@129:5 spec=takes_def<int>@131:6 adl-ns= routes=ord(::->make_def@129:5)
 131:22-131:30  expr  'make_def' -> make_def<long>@129:5 found=make_def@129:5 spec=takes_def<long>@131:6 adl-ns= routes=ord(::->make_def@129:5)
@@ -200,7 +200,7 @@
 134:19-134:28  expr  'takes_def' -> takes_def<int>@131:6 found=takes_def@131:6 spec=ce_defarg<int>@133:16 adl-ns= routes=ord(::->takes_def@131:6)
 134:19-134:28  expr  'takes_def' -> takes_def<long>@131:6 found=takes_def@131:6 spec=ce_defarg<long>@133:16 adl-ns= routes=ord(::->takes_def@131:6)
 137:40-137:41  type  'T' -> T@136:17 in=use_defarg@137:8
-137:30-137:39  expr  'ce_defarg' -> (dependent) in=use_defarg@137:8 def=1+adl
+137:30-137:39  expr  'ce_defarg' -> (dependent) in=use_defarg@137:8 held def=1+adl
 137:30-137:39  expr  'ce_defarg' def=ce_defarg@133:16
 137:30-137:39  expr  'ce_defarg' -> ce_defarg<int>@133:16 found=ce_defarg@133:16 spec=use_defarg<int>@137:8 adl-ns= routes=ord(::->ce_defarg@133:16)
 137:30-137:39  expr  'ce_defarg' -> ce_defarg<long>@133:16 found=ce_defarg@133:16 spec=use_defarg<long>@137:8 adl-ns= routes=ord(::->ce_defarg@133:16)
@@ -219,7 +219,7 @@
 148:26-148:27  type  'T' -> T@146:17 in=ce_agg@147:16
 148:19-148:25  template  'AggDmi' -> AggDmi@143:8 in=ce_agg@147:16
 151:34-151:35  type  'T' -> T@150:17 in=use_agg@151:8
-151:27-151:33  expr  'ce_agg' -> (dependent) in=use_agg@151:8 def=1+adl
+151:27-151:33  expr  'ce_agg' -> (dependent) in=use_agg@151:8 held def=1+adl
 151:27-151:33  expr  'ce_agg' def=ce_agg@147:16
 151:27-151:33  expr  'ce_agg' -> ce_agg<int>@147:16 found=ce_agg@147:16 spec=use_agg<int>@151:8 adl-ns= routes=ord(::->ce_agg@147:16)
 151:27-151:33  expr  'ce_agg' -> ce_agg<long>@147:16 found=ce_agg@147:16 spec=use_agg<long>@151:8 adl-ns= routes=ord(::->ce_agg@147:16)
@@ -256,7 +256,7 @@
 172:32-172:33  operator  '(' -> TmplDepFn<long>::operator()@194:8 spec=ce_call<TmplDepFn<long> &>@171:16 how=member routes=none search=operator():member+conversions
 172:32-172:33  operator  '(' -> TmplPlainFn<int>::operator()@198:8 spec=ce_call<TmplPlainFn<int> &>@171:16 how=member routes=none search=operator():member+conversions
 175:36-175:38  type  'Fn' -> Fn@174:17 in=use_call@175:8
-175:28-175:35  expr  'ce_call' -> (dependent) in=use_call@175:8 def=1+adl
+175:28-175:35  expr  'ce_call' -> (dependent) in=use_call@175:8 held def=1+adl
 175:28-175:35  expr  'ce_call' def=ce_call@171:16
 175:28-175:35  expr  'ce_call' -> ce_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@171:16 found=ce_call@171:16 spec=use_call<(lambda at subst-var-init-and-constexpr-body-charge-consults.cpp:169:12) &>@175:8 adl-ns= routes=ord(::->ce_call@171:16)
 175:28-175:35  expr  'ce_call' -> ce_call<TmplDepFn<int> &>@171:16 found=ce_call@171:16 spec=use_call<TmplDepFn<int> &>@175:8 adl-ns= routes=ord(::->ce_call@171:16)
@@ -275,7 +275,7 @@
 185:47-185:54  type  'DynBase' -> DynBase@179:8 in=ce_dyncast@184:16
 185:39-185:46  expr  'declval' -> declval<DynBase &>@26:5 found=declval@26:5 in=ce_dyncast@184:16 adl-ns= routes=ord(::->declval@26:5)
 188:42-188:45  type  'Dst' -> Dst@187:17 in=use_dyncast@188:8
-188:31-188:41  expr  'ce_dyncast' -> (dependent) in=use_dyncast@188:8 def=1+adl
+188:31-188:41  expr  'ce_dyncast' -> (dependent) in=use_dyncast@188:8 held def=1+adl
 188:31-188:41  expr  'ce_dyncast' def=ce_dyncast@184:16
 188:31-188:41  expr  'ce_dyncast' -> ce_dyncast<DynDerived>@184:16 found=ce_dyncast@184:16 spec=use_dyncast<DynDerived>@188:8 adl-ns= routes=ord(::->ce_dyncast@184:16)
 188:31-188:41  expr  'ce_dyncast' -> ce_dyncast<DynDerived>@184:16 found=ce_dyncast@184:16 key=base-clause:use_dyncast@188:8<DynDerived> adl-ns= routes=ord(::->ce_dyncast@184:16)
@@ -283,13 +283,13 @@
 189:28-189:38  type  'DynDerived' -> DynDerived@182:8 in=static_assert@189:1
 189:16-189:27  nns  'use_dyncast' -> use_dyncast@188:8 in=static_assert@189:1
 189:41-189:46  expr  'value' -> IC<bool, false>::value@22:22 q=189:16 in=static_assert@189:1
-194:48-194:53  expr  'probe' -> (dependent) in=TmplDepFn::operator()@194:8 def=2+adl
+194:48-194:53  expr  'probe' -> (dependent) in=TmplDepFn::operator()@194:8 held def=2+adl
 194:48-194:53  expr  'probe' def=probe@28:6
 194:48-194:53  expr  'probe' def=probe@29:6
 194:48-194:53  expr  'probe' -> probe@28:6 spec=TmplDepFn<int>::operator()@194:8 adl-ns= routes=ord(::->probe@28:6)
 194:48-194:53  expr  'probe' -> probe@29:6 spec=TmplDepFn<long>::operator()@194:8 adl-ns= routes=ord(::->probe@29:6)
 194:62-194:63  type  'T' -> T@192:17 in=TmplDepFn::operator()@194:8
-194:54-194:61  expr  'declval' -> (dependent) in=TmplDepFn::operator()@194:8 def=1+adl
+194:54-194:61  expr  'declval' -> (dependent) in=TmplDepFn::operator()@194:8 held def=1+adl
 194:54-194:61  expr  'declval' def=declval@26:5
 194:54-194:61  expr  'declval' -> declval<int>@26:5 found=declval@26:5 spec=TmplDepFn<int>::operator()@194:8 adl-ns= routes=ord(::->declval@26:5)
 194:54-194:61  expr  'declval' -> declval<long>@26:5 found=declval@26:5 spec=TmplDepFn<long>::operator()@194:8 adl-ns= routes=ord(::->declval@26:5)

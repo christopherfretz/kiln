@@ -1,7 +1,7 @@
 10:12-10:19  type  'Blocked' -> Blocked@7:8 in=(anonymous)@10:19
 11:12-11:19  type  'Allowed' -> Allowed@8:8 in=(anonymous)@11:19
 13:31-13:32  type  'T' -> T@13:16 in=t@13:33
-13:48-13:54  expr  'helper' -> (dependent) in=invoke@13:24 def=2+adl
+13:48-13:54  expr  'helper' -> (dependent) in=invoke@13:24 held def=2+adl
 13:48-13:54  expr  'helper' def=helper@10:5
 13:48-13:54  expr  'helper' def=helper@11:5
 13:48-13:54  expr  'helper' -> helper@11:5 spec=invoke<Allowed>@13:24 how=both adl-ns=:: adl-cls=Allowed@8:8 adl-bring=::<-Allowed@8:8 routes=ord(::->helper@11:5),adl-ns(::->helper@11:5)

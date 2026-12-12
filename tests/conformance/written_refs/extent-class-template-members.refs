@@ -54,15 +54,15 @@
 40:43-40:44  expr  'v' -> B4<int>::v@105:55 spec=SV@40:26
 40:43-40:44  expr  'v' -> B4<int>::v@105:55 key=alias:SV@40:26<B4<int>>
 41:44-41:45  type  'T' -> T@41:17 in=Ret@41:26
-41:41-41:43  expr  'dv' -> (dependent) in=Ret@41:26 def=1+adl
+41:41-41:43  expr  'dv' -> (dependent) in=Ret@41:26 held def=1+adl
 41:41-41:43  expr  'dv' def=dv@38:24
 41:41-41:43  expr  'dv' -> dv<B5<int> &>@38:24 found=dv@38:24 spec=Ret@41:26 adl-ns= routes=ord(::->dv@38:24)
 41:41-41:43  expr  'dv' -> dv<B5<int> &>@38:24 found=dv@38:24 key=alias:Ret@41:26<B5<int>> adl-ns= routes=ord(::->dv@38:24)
-41:51-41:52  member  'f' -> (dependent) in=Ret@41:26
+41:51-41:52  member  'f' -> (dependent) in=Ret@41:26 held
 41:51-41:52  member  'f' -> B5<int>::f@107:48 spec=Ret@41:26
 41:51-41:52  member  'f' -> B5<int>::f@107:48 key=alias:Ret@41:26<B5<int>>
 42:43-42:44  type  'T' -> T@42:17 in=FT@42:26
-42:40-42:42  expr  'dv' -> (dependent) in=FT@42:26 def=1+adl
+42:40-42:42  expr  'dv' -> (dependent) in=FT@42:26 held def=1+adl
 42:40-42:42  expr  'dv' def=dv@38:24
 42:40-42:42  expr  'dv' -> dv<B6<int> &>@38:24 found=dv@38:24 spec=FT@42:26 adl-ns= routes=ord(::->dv@38:24)
 42:40-42:42  expr  'dv' -> dv<B6<int> &>@38:24 found=dv@38:24 key=alias:FT@42:26<B6<int>> adl-ns= routes=ord(::->dv@38:24)
@@ -682,7 +682,7 @@
 295:88-295:92  type  'type' -> (dependent) q=295:56 in=GC5::rd@295:9 dep-lookup=type-member
 295:88-295:92  type  'type' -> Pick<true, GC5<long>, int>::type@31:58 spec=GC5<long>::rd@295:9
 295:88-295:92  type  'type' -> Pick<true, GC5<long>, int>::type@31:58 key=alias:GC5<long>::rd@295:9<char>
-295:44-295:46  expr  'dv' -> (dependent) in=GC5::rd@295:9 def=1+adl
+295:44-295:46  expr  'dv' -> (dependent) in=GC5::rd@295:9 held def=1+adl
 295:44-295:46  expr  'dv' def=dv@38:24
 295:44-295:46  expr  'dv' -> dv<GC5<long> &>@38:24 found=dv@38:24 spec=GC5<long>::rd@295:9 adl-ns= routes=ord(::->dv@38:24)
 295:44-295:46  expr  'dv' -> dv<GC5<long> &>@38:24 found=dv@38:24 key=alias:GC5<long>::rd@295:9<char> adl-ns= routes=ord(::->dv@38:24)
@@ -711,11 +711,11 @@
 300:88-300:92  type  'type' -> (dependent) q=300:56 in=GF5::rd@300:9 dep-lookup=type-member
 300:88-300:92  type  'type' -> Pick<true, GF5<long>, int>::type@31:58 spec=GF5<long>::rd@300:9
 300:88-300:92  type  'type' -> Pick<true, GF5<long>, int>::type@31:58 key=alias:GF5<long>::rd@300:9<char>
-300:44-300:46  expr  'dv' -> (dependent) in=GF5::rd@300:9 def=1+adl
+300:44-300:46  expr  'dv' -> (dependent) in=GF5::rd@300:9 held def=1+adl
 300:44-300:46  expr  'dv' def=dv@38:24
 300:44-300:46  expr  'dv' -> dv<GF5<long> &>@38:24 found=dv@38:24 spec=GF5<long>::rd@300:9 adl-ns= routes=ord(::->dv@38:24)
 300:44-300:46  expr  'dv' -> dv<GF5<long> &>@38:24 found=dv@38:24 key=alias:GF5<long>::rd@300:9<char> adl-ns= routes=ord(::->dv@38:24)
-300:98-300:99  member  'f' -> (dependent) in=GF5::rd@300:9
+300:98-300:99  member  'f' -> (dependent) in=GF5::rd@300:9 held
 300:98-300:99  member  'f' -> OB5::f@279:75 spec=GF5<long>::rd@300:9 naming=GF5<long>@298:27
 300:98-300:99  member  'f' -> OB5::f@279:75 key=alias:GF5<long>::rd@300:9<char> naming=GF5<long>@298:27
 300:14-300:18  template  'Pick' -> Pick@31:45 in=GF5::rd@300:9
@@ -813,7 +813,7 @@
 323:89-323:93  type  'type' -> (dependent) q=323:56 in=GCC5::rd@323:9 dep-lookup=type-member
 323:89-323:93  type  'type' -> Pick<true, GCC5<long>, int>::type@31:58 spec=GCC5<long>::rd@323:9
 323:89-323:93  type  'type' -> Pick<true, GCC5<long>, int>::type@31:58 key=alias:GCC5<long>::rd@323:9<char>
-323:44-323:46  expr  'dv' -> (dependent) in=GCC5::rd@323:9 def=1+adl
+323:44-323:46  expr  'dv' -> (dependent) in=GCC5::rd@323:9 held def=1+adl
 323:44-323:46  expr  'dv' def=dv@38:24
 323:44-323:46  expr  'dv' -> dv<GCC5<long> &>@38:24 found=dv@38:24 spec=GCC5<long>::rd@323:9 adl-ns= routes=ord(::->dv@38:24)
 323:44-323:46  expr  'dv' -> dv<GCC5<long> &>@38:24 found=dv@38:24 key=alias:GCC5<long>::rd@323:9<char> adl-ns= routes=ord(::->dv@38:24)
@@ -842,11 +842,11 @@
 328:89-328:93  type  'type' -> (dependent) q=328:56 in=GFC5::rd@328:9 dep-lookup=type-member
 328:89-328:93  type  'type' -> Pick<true, GFC5<long>, int>::type@31:58 spec=GFC5<long>::rd@328:9
 328:89-328:93  type  'type' -> Pick<true, GFC5<long>, int>::type@31:58 key=alias:GFC5<long>::rd@328:9<char>
-328:44-328:46  expr  'dv' -> (dependent) in=GFC5::rd@328:9 def=1+adl
+328:44-328:46  expr  'dv' -> (dependent) in=GFC5::rd@328:9 held def=1+adl
 328:44-328:46  expr  'dv' def=dv@38:24
 328:44-328:46  expr  'dv' -> dv<GFC5<long> &>@38:24 found=dv@38:24 spec=GFC5<long>::rd@328:9 adl-ns= routes=ord(::->dv@38:24)
 328:44-328:46  expr  'dv' -> dv<GFC5<long> &>@38:24 found=dv@38:24 key=alias:GFC5<long>::rd@328:9<char> adl-ns= routes=ord(::->dv@38:24)
-328:99-328:100  member  'f' -> (dependent) in=GFC5::rd@328:9
+328:99-328:100  member  'f' -> (dependent) in=GFC5::rd@328:9 held
 328:99-328:100  member  'f' -> MB5::f@278:73 spec=GFC5<long>::rd@328:9 naming=GFC5<long>@326:27
 328:99-328:100  member  'f' -> MB5::f@278:73 key=alias:GFC5<long>::rd@328:9<char> naming=GFC5<long>@326:27
 328:14-328:18  template  'Pick' -> Pick@31:45 in=GFC5::rd@328:9

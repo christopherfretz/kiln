@@ -2,7 +2,7 @@ spec-miss  10:78 spec=miss_fn@10:50 frame=discarded-no-key
 10:75-10:76  nns  'T' -> T@10:16 in=miss_fn@10:50
 10:78-10:85  type  'missing' -> (dependent) q=10:75 in=miss_fn@10:50 dep-lookup=type-member
 17:31-17:32  type  'T' -> T@16:16 in=R::mt@17:9
-17:23-17:30  expr  'miss_fn' -> (dependent) in=R::mt@17:9 def=2+adl
+17:23-17:30  expr  'miss_fn' -> (dependent) in=R::mt@17:9 held def=2+adl
 17:23-17:30  expr  'miss_fn' def=miss_fn@10:50
 17:23-17:30  expr  'miss_fn' def=miss_fn@11:24
 17:23-17:30  expr  'miss_fn' -> miss_fn<Tag>@11:24 found=miss_fn@11:24 spec=R<Tag>@16:26 adl-ns= routes=ord(::->miss_fn@11:24)
@@ -21,7 +21,7 @@ spec-miss  10:78 spec=miss_fn@10:50 frame=discarded-no-key
 21:3-21:6  type  'Tag' -> Tag@13:8 in=d@21:8
 21:1-21:2  template  'D' -> D@20:26 in=d@21:8
 26:31-26:32  type  'T' -> T@25:16 in=Q::mt@26:9
-26:23-26:30  expr  'miss_fn' -> (dependent) in=Q::mt@26:9 def=2+adl
+26:23-26:30  expr  'miss_fn' -> (dependent) in=Q::mt@26:9 held def=2+adl
 26:23-26:30  expr  'miss_fn' def=miss_fn@10:50
 26:23-26:30  expr  'miss_fn' def=miss_fn@11:24
 26:23-26:30  expr  'miss_fn' -> miss_fn<Tag *>@11:24 found=miss_fn@11:24 spec=Q<Tag>@25:26 adl-ns= routes=ord(::->miss_fn@11:24)

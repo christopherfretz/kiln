@@ -1,12 +1,12 @@
 failed-partial-value.cpp:9:10-9:11  type  'X' -> n::X@failed-partial-value.cpp:7:8 in=(anonymous)@failed-partial-value.cpp:9:11
 failed-partial-value.cpp:15:41-15:42  type  'T' -> T@failed-partial-value.cpp:15:16 in=result@failed-partial-value.cpp:15:34
-failed-partial-value.cpp:15:60-15:64  expr  'pick' -> (dependent) in=result@failed-partial-value.cpp:15:34 def=0+adl
+failed-partial-value.cpp:15:60-15:64  expr  'pick' -> (dependent) in=result@failed-partial-value.cpp:15:34 held def=0+adl
 failed-partial-value.cpp:15:60-15:64  expr  'pick' -> n::pick@failed-partial-value.cpp:9:5 key=partial:result@failed-partial-value.cpp:15:34<n::X, void> how=adl adl-ns=n@failed-partial-value.cpp:6:11 adl-cls=n::X@failed-partial-value.cpp:7:8 adl-bring=n@failed-partial-value.cpp:6:11<-n::X@failed-partial-value.cpp:7:8 routes=adl-ns(n@failed-partial-value.cpp:6:11->n::pick@failed-partial-value.cpp:9:5)
 failed-partial-value.cpp:15:65-15:66  type  'T' -> T@failed-partial-value.cpp:15:16 in=result@failed-partial-value.cpp:15:34
 failed-partial-value.cpp:15:44-15:50  template  'void_t' -> void_t@failed-partial-value.cpp:13:26 in=result@failed-partial-value.cpp:15:34
 failed-partial-value.cpp:15:34-15:40  spec-target  'result' -> result@failed-partial-value.cpp:14:48 in=result@failed-partial-value.cpp:15:34
 failed-partial-value.cpp:18:37-18:38  type  'T' -> T@failed-partial-value.cpp:18:16 in=C@failed-partial-value.cpp:19:8
-failed-partial-value.cpp:18:44-18:48  expr  'pick' -> (dependent) in=C@failed-partial-value.cpp:19:8 def=0+adl
+failed-partial-value.cpp:18:44-18:48  expr  'pick' -> (dependent) in=C@failed-partial-value.cpp:19:8 held def=0+adl
 failed-partial-value.cpp:18:44-18:48  expr  'pick' -> n::pick@failed-partial-value.cpp:9:5 spec=C@failed-partial-value.cpp:19:8 how=adl adl-ns=n@failed-partial-value.cpp:6:11 adl-cls=n::X@failed-partial-value.cpp:7:8 adl-bring=n@failed-partial-value.cpp:6:11<-n::X@failed-partial-value.cpp:7:8 routes=adl-ns(n@failed-partial-value.cpp:6:11->n::pick@failed-partial-value.cpp:9:5)
 failed-partial-value.cpp:18:44-18:48  expr  'pick' -> n::pick@failed-partial-value.cpp:9:5 key=sat:C@failed-partial-value.cpp:19:8@failed-partial-value.cpp:19:8<n::X> how=adl adl-ns=n@failed-partial-value.cpp:6:11 adl-cls=n::X@failed-partial-value.cpp:7:8 adl-bring=n@failed-partial-value.cpp:6:11<-n::X@failed-partial-value.cpp:7:8 routes=adl-ns(n@failed-partial-value.cpp:6:11->n::pick@failed-partial-value.cpp:9:5)
 failed-partial-value.cpp:18:49-18:50  expr  't' -> t@failed-partial-value.cpp:18:39 in=C@failed-partial-value.cpp:19:8
