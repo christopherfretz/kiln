@@ -1,4 +1,5 @@
-//! Replacement-list qualifier edits next to a pasted terminal (WP-5163).
+//! Replacement-list qualifier edits next to a pasted terminal (WP-5163,
+//! [cpp.concat] and [cpp.subst]).
 
 use kiln_driver::{
     LandingReason, OpeningWrapSegment, SplitSide, placement_certificate,
@@ -88,20 +89,36 @@ fn pasted_terminal_preserves_the_plain_prefix_at_each_landing() {
 #[test]
 fn pasted_qualifier_head_refuses() {
     let scratch = Scratch::new();
-    for name in ["X##86::get_A", "X##86::get_##N"] {
-        let source = SOURCE.replace("X86::get_##N", name);
+    for (definition, head_arg) in [
+        ("#define GET(N) X##86::get_A()", ""),
+        ("#define GET(N) X##86::get_##N()", ""),
+        ("#define GET(H, N) H::get_##N()", "X86, "),
+        ("#define GET(X86, N) X86::get_##N()", "X86, "),
+        ("#define GET(P, N) X86 P::get_##N()", ", "),
+    ] {
+        let moving_call = format!("GET({head_arg}A)");
+        let staying_call = format!("GET({head_arg}B)");
+        let source = SOURCE
+            .replace("#define GET(N) X86::get_##N()", definition)
+            .replace("GET(A)", &moving_call)
+            .replace("GET(B)", &staying_call);
         let path = scratch.write("test.cpp", &source);
         for compat in [19, 22] {
             parse_at_compat(&path, &source, compat, |fe, _, _| {
                 let session = split(fe, &source);
-                let terminal = row(fe, source.find("GET(A)").unwrap(), RefRole::Expr);
+                let terminal = row(fe, source.find(&moving_call).unwrap(), RefRole::Expr);
                 let target = session.projected_ref_owner(terminal).unwrap();
                 let refusal = RequalReason::Landing(LandingReason::Pasted);
                 assert_eq!(
                     placement_certificate(&session, terminal, 1, target, true),
                     Err(refusal),
+                    "{definition}, compatibility {compat}",
                 );
-                assert_eq!(respell_admissible_projected(&session, terminal, 1, true), Err(refusal));
+                assert_eq!(
+                    respell_admissible_projected(&session, terminal, 1, true),
+                    Err(refusal),
+                    "{definition}, compatibility {compat}",
+                );
             });
         }
     }
