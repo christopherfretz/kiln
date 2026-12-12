@@ -20793,8 +20793,8 @@ variable `d` is odr-used by this translation unit ([basic.def.odr]/4-11).
 It is for a tooling client that unions the answer per entity across the
 units it compiles. `Used` and `Unknown` both count as used. The contract
 is that `NotUsed` is sound: no answer is `NotUsed` for an entity that the
-unit odr-uses. `Used` may over-approximate, and §29.6.7 lists every case
-where it does. The query reads records that sema makes at its one
+unit odr-uses, but for the one known under-approximation §29.6.7 names.
+`Used` may over-approximate, and §29.6.7 lists every case where it does. The query reads records that sema makes at its one
 mark-used site (spec/sema.md §5.2 "Odr-use records (WP-5133)"). Recording
 is off by default. `ParseOptions::odr_uses`, `-fkiln-odr-uses`,
 `-fkiln-dump-odr-uses`, `KILN_VERIFY_ODR_USES=1` and
@@ -20981,7 +20981,8 @@ odr kinds: any of them makes the entity used.
   `cleanup(P::sf<int>)`, `cleanup(P<T>::template sf<int>)`), the copied
   attribute keeps that specialization and the instantiation declares no
   specialization of its own member template: the use rolls up to the
-  instantiation's member template, with kind `ViaSpecialization`. In the
+  instantiation's member template, with kind `ViaSpecialization` (when
+  that specialization already exists, it answers `NotUsed`: §29.6.7). In the
   other kept positions (an array bound, a template argument) the
   instantiation resolves such a name again and records the specialization
   of its own member template.
@@ -21109,13 +21110,26 @@ odr-use. Every one is safe for the consumer.
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
 
-No under-approximation is known. The verifier (§29.6.10) bounds where one
-could hide: V1 checks every position a definition of this unit keeps,
+There is one known under-approximation: `NotUsed` where the standard has
+an odr-use. A `cleanup` attribute in a member of a class template can
+name a specialization of a member template of the current instantiation
+(`cleanup(sf<int>)`, §29.6.5). When the instantiation's specialization
+already exists (an explicit specialization `template<> template<> void
+P<int>::sf<int>(int *)`, or one an unevaluated `&P<int>::sf<int>`
+declared), that specialization answers `NotUsed`; only the
+instantiation's member template is recorded (`ViaSpecialization`). The
+copied attribute is not resolved again to the instantiation's
+specialization; re-resolving it removes this case.
+
+No other under-approximation is known. The verifier (§29.6.10) bounds
+where one could hide: V1 checks every position a definition of this unit keeps,
 the array bounds and template arguments of its block-scope declarations'
 types and their `cleanup` functions included, and that every block-scope
 declaration an instantiation made is linked to the declaration it was
 declared from; V2 checks the module. A position V1 does not walk (listed
-in §29.6.10) is not checked.
+in §29.6.10) is not checked. V1 does not
+report the case above: the copied attribute names the template's
+specialization, which is used.
 
 #### 29.6.8 Recording and the dump
 

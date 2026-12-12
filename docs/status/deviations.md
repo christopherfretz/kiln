@@ -160,10 +160,17 @@ triaged when the GCC differential found it (docs/plans/m6-reflection.md
 ## Odr-use query: where the answer is not the standard's
 
 `Ast::odr_use` (spec/ast.md §29.6, WP-5133, WP-5141) answers whether the
-unit odr-uses a function or variable. `NotUsed` is sound; `Used` may
-over-approximate, and every case is listed here and in spec/ast.md
-§29.6.7. Each is safe for a client that unions the answers. No
-under-approximation is known: `KILN_VERIFY_ODR_USES` (spec/ast.md
+unit odr-uses a function or variable. `NotUsed` is sound but for one
+known case; `Used` may over-approximate, and every case is listed here
+and in spec/ast.md §29.6.7. Each over-approximation is safe for a client
+that unions the answers. The one known under-approximation: a `cleanup`
+attribute in a member of a class template naming a specialization of a
+member template of the current instantiation (`cleanup(sf<int>)`), when
+the instantiation's specialization already exists (an explicit
+specialization, or one an unevaluated `&P<int>::sf<int>` declared),
+leaves that specialization `NotUsed`; only the instantiation's member
+template is recorded. No other under-approximation is known:
+`KILN_VERIFY_ODR_USES` (spec/ast.md
 §29.6.10) checks the answers against the positions every definition of
 the unit keeps (the types and `cleanup` functions of its block-scope
 declarations included), the declared-from links of what an instantiation

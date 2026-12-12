@@ -38,6 +38,43 @@ odr-use used via-specialization,pattern-instantiated,pattern "e7()::r" witness 2
 odr-use used via-specialization,pattern-instantiated,pattern "e7()::v" witness 29:85 pattern 29:85
 odr-use not-used - "u7"
 odr-use used named "e7<int>()" witness 30:10 in "u7"
+odr-use used implicit "q::It::operator*() const" witness 46:53 in "a1()"
+odr-use not-used - "q::It::operator++()"
+odr-use used implicit "q::operator+(q::It, long)" witness 46:53 in "a1()"
+odr-use not-used - "q::operator-(q::It, q::It)"
+odr-use used implicit "q::operator!=(q::It, q::It)" witness 46:53 in "a1()"
+odr-use used implicit "q::begin(const q::R &)" witness 46:53 in "a1()"
+odr-use used implicit "q::end(const q::R &)" witness 46:53 in "a1()"
+odr-use used named,pattern-instantiated,pattern "qr" witness 46:55 in "a1()" pattern 47:74
+odr-use unknown(trivial-destructor) - "q::R::~R()"
+odr-use not-used - "a1()"
+odr-use used named,pattern-instantiated,pattern "a1()::r" witness 46:61 in "a1()" pattern 46:61
+odr-use used via-specialization,pattern-instantiated,pattern "a1()::v" witness 46:66 pattern 46:66
+odr-use unknown(trivial-destructor) - "q::It::~It()"
+odr-use not-used - "q::It::It()"
+odr-use used implicit "q::It::It(const q::It &)" witness 46:53 in "a1()"
+odr-use not-used - "q::It::It(q::It &&)"
+odr-use used pattern-instantiated "a1()::v" witness 46:66
+odr-use used pattern-instantiated "a1()::v" witness 46:66
+odr-use used via-specialization "a2()" witness 48:11 in "ua2"
+odr-use used via-specialization,pattern-instantiated,pattern "a2()::r" witness 47:80 in "a2<int>()" pattern 47:80
+odr-use used via-specialization,pattern-instantiated,pattern "a2()::v" witness 47:85 pattern 47:85
+odr-use not-used - "ua2"
+odr-use used named "a2<int>()" witness 48:11 in "ua2"
+odr-use used implicit "w::begin(const w::D &)" witness 56:53 in "f2()"
+odr-use used named,pattern-instantiated,pattern "dd" witness 56:55 in "f2()" pattern 57:74
+odr-use unknown(trivial-destructor) - "w::D::~D()"
+odr-use not-used - "f2()"
+odr-use used named,pattern-instantiated,pattern "f2()::r" witness 56:61 in "f2()" pattern 56:61
+odr-use used via-specialization,pattern-instantiated,pattern "f2()::v" witness 56:66 pattern 56:66
+odr-use not-used - "f2()::"
+odr-use used pattern-instantiated "f2()::v" witness 56:66
+odr-use used pattern-instantiated "f2()::v" witness 56:66
+odr-use used via-specialization "f3()" witness 58:11 in "uf3"
+odr-use used via-specialization,pattern-instantiated,pattern "f3()::r" witness 57:80 in "f3<int>()" pattern 57:80
+odr-use used via-specialization,pattern-instantiated,pattern "f3()::v" witness 57:85 pattern 57:85
+odr-use not-used - "uf3"
+odr-use used named "f3<int>()" witness 58:11 in "uf3"
 odr-use used named,pattern-instantiated "e2<int>()::r" witness 18:82 in "e2<int>()"
 odr-use not-used - "e2<int>()::"
 odr-use used pattern-instantiated "e2<int>()::v" witness 18:87
@@ -57,3 +94,10 @@ odr-use used named "e4<int>()::" witness 26:62 in "e4<int>()"
 odr-use used named,pattern-instantiated "e7<int>()::r" witness 29:80 in "e7<int>()"
 odr-use used pattern-instantiated "e7<int>()::v" witness 29:85
 odr-use used pattern-instantiated "e7<int>()::v" witness 29:85
+odr-use used named,pattern-instantiated "a2<int>()::r" witness 47:80 in "a2<int>()"
+odr-use used pattern-instantiated "a2<int>()::v" witness 47:85
+odr-use used pattern-instantiated "a2<int>()::v" witness 47:85
+odr-use used named,pattern-instantiated "f3<int>()::r" witness 57:80 in "f3<int>()"
+odr-use not-used - "f3<int>()::"
+odr-use used pattern-instantiated "f3<int>()::v" witness 57:85
+odr-use used pattern-instantiated "f3<int>()::v" witness 57:85
