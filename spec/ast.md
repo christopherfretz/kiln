@@ -693,6 +693,15 @@ struct VarData {                    // 28 bytes
 }
 ```
 
+**`inline` in the bits and in the standard (WP-5175).** `inline` and
+`inline_implied` follow clang: an implicitly instantiated static data
+member or variable template specialization gets them when its initializer
+is instantiated ([temp.inst]/4), not when its declaration is, so before
+then a C++17 `constexpr` or `inline` member of a class template
+specialization has neither. `Ast::is_inline_variable` (§29.6) answers as
+the standard does ([dcl.inline]/1, [dcl.constexpr]/1) for such a
+declaration too, reading its pattern; elsewhere it equals the bit.
+
 **Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
 - **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
 - **Assignment rule.** A `DeclKind::Var` receives a fresh index from `FnState::next_local_index` (`Sema::assign_local_index`) iff:
@@ -20982,3 +20991,58 @@ tests). The constant evaluator's "declared here" note used a narrower copy
 of §29.1 that took an in-class static data member with an initializer for
 a definition:
 `tests/conformance/expr.const/declared-here-static-member-definition.cpp`.
+
+### 29.6 Is a variable an inline variable ([dcl.inline], [dcl.constexpr]/1; WP-5175)
+
+`Ast::is_inline_variable(v) -> bool` (`crates/kiln_ast/src/var_def.rs`)
+answers as the standard does, for any variable declaration: one declared
+`inline` ([dcl.inline]/1), or, from C++17, a static data member declared
+`constexpr` ([dcl.constexpr]/1). It is false for a declaration that is not
+a variable.
+
+The specifier bits (`VarSpec::is_inline`, `is_inline_implied`, §4) follow
+clang instead: an implicitly instantiated static data member (of a class
+template, of a member class of one, of a partial specialization) or
+variable template specialization whose initializer is not instantiated yet
+is declared without `inline`, which comes with the initializer (clang
+`InstantiateVariableInitializer` propagates `inline` with it, so the
+in-class declaration is not a definition before then; [temp.inst]/4 keeps
+the initializer lazy). clang 19 and 22 dump such a member as `static
+constexpr`, kiln's dump does the same
+(`tests/conformance/templates/class/temp.inst-static-member-deferred.cpp`),
+and code generation reads the bits. The query covers the gap without
+touching them: such a declaration answers from the declaration it was
+instantiated from (`Ast::instantiated_from`; a variable template
+specialization whose definition is not instantiated, from its template's
+pattern; the pattern of a member variable template of a class template
+specialization, which never gets its initializer, from the pattern of the
+member template it was instantiated from), level by level. An explicit
+specialization written by the user answers from its own declaration (the
+in-class declaration it replaced keeps its own bits); one instantiated from
+a class-scope explicit specialization of the pattern class
+([temp.expl.spec]/2, CWG 727) answers from that one. The answer is per
+declaration, as the bits are: for an entity, ask its defining declaration.
+
+Nothing is instantiated and no `Sema` is needed: the query reads the
+finished unit. The language mode needs no state of its own, since it is in
+the patterns' bits (a `constexpr` static data member is implicitly inline
+only when its in-class declaration was parsed as C++17 or later; in C++14
+the member's initializer is instantiated with the class, its bits are
+final, and the query says what they say). PCH snapshots and module
+declaration images carry every input (the bits, the template links and
+tables), so the query needs no format change. Wherever the initializer was
+instantiated, or the declaration was written rather than instantiated, the
+query equals `VarSpec::is_inline`.
+
+Tests: `crates/kiln_parse/tests/unit_queries.rs`
+`inline_variable_query_forms` (every form at C++14 and C++17,
+`-fclang-compat=19` and `22`, with the initializers instantiated and
+without), `inline_variable_repro_lazy_initializer` (a base's `constexpr`
+member named only by a derived class's using-declaration, reduced from
+real code, and an initializer ill-formed if instantiated: inline, the
+initializer not instantiated; the control that reads the value; C++14),
+`inline_variable_query_matches_bits` (the sweep of every variable
+declaration of those units against the bits);
+`crates/kiln_driver/tests/inline_variable_carry.rs` (the member read in a
+module importer, module file kinds 1 and 2, the latter replayed and from a
+declaration image).

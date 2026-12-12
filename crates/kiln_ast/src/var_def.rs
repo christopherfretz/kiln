@@ -64,6 +64,85 @@ impl Ast {
         self.decls.var(v).is_some_and(|x| !ext(x) || x.init.is_some())
     }
 
+    /// Whether variable declaration `v` declares an inline variable, as
+    /// the standard has it ([dcl.inline]/1; [dcl.constexpr]/1 from C++17:
+    /// a `constexpr` static data member is implicitly inline). False for a
+    /// declaration that is not a variable.
+    ///
+    /// `VarSpec::is_inline` follows clang instead: an implicitly
+    /// instantiated static data member or variable template specialization
+    /// whose initializer is not instantiated yet is declared without
+    /// `inline`, which comes with the initializer (clang
+    /// `InstantiateVariableInitializer`). Such a declaration answers from
+    /// the declaration it was instantiated from, through
+    /// [`Self::instantiated_from`] (a member variable template's
+    /// specialization through each level). An explicit specialization
+    /// written by the user answers from its own bits, as every declaration
+    /// that was not instantiated does. Nothing is instantiated: the
+    /// answer reads only the finished unit, and the language mode is in
+    /// the patterns' own bits (a C++14 `constexpr` member is not inline).
+    /// Wherever the initializer was instantiated, or the declaration is
+    /// not an instantiation, it equals `VarSpec::is_inline` (spec/ast.md
+    /// §29.6, WP-5175).
+    pub fn is_inline_variable(&self, v: DeclId) -> bool {
+        let mut d = v;
+        // A chain of instantiations is as deep as the nesting of
+        // templates; the bound only guards a malformed link cycle.
+        for _ in 0..64 {
+            let Some(x) = self.decls.var(d) else { return false };
+            if x.spec.is_inline() {
+                return true;
+            }
+            match self.inline_pattern(d) {
+                Some(p) if p != d => d = p,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// The declaration implicit instantiation `v` takes `inline` from when
+    /// its initializer is instantiated ([`Self::is_inline_variable`]):
+    /// `None` for an explicit specialization or a declaration that is not
+    /// instantiated. A variable template specialization whose definition is
+    /// not instantiated yet links to the template, whose pattern it is
+    /// instantiated from.
+    fn inline_pattern(&self, v: DeclId) -> Option<DeclId> {
+        use crate::templates::SpecKind;
+        let first = self.first(v);
+        if self
+            .member_spec_info(first)
+            .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitSpecialization)
+        {
+            return None;
+        }
+        if let Some((_, s)) = self.spec_info(first) {
+            let from_template = crate::templates::is_template_kind(self.decls.get(s.from).kind());
+            // Written by the user, an explicit specialization answers
+            // from its own bits; one instantiated from a
+            // class-scope explicit specialization of the pattern class
+            // ([temp.expl.spec]/2, CWG 727) answers from that one.
+            if s.kind == SpecKind::ExplicitSpecialization && (s.from == first || from_template) {
+                return None;
+            }
+            if from_template {
+                return self.template_info(s.from).and_then(|i| i.pattern);
+            }
+        }
+        // The pattern of a member variable template of a class template
+        // specialization is declared without its initializer, so without
+        // `inline`, for good: it answers from the pattern of the member
+        // template it was instantiated from.
+        if let Some(t) = self.described_template(first) {
+            return self
+                .instantiated_from(t)
+                .filter(|&from| from != t)
+                .and_then(|from| self.template_info(from))
+                .and_then(|i| i.pattern);
+        }
+        self.instantiated_from(v)
+    }
+
     /// Whether local variable `d` has static or thread storage duration
     /// (a function-local `static` or `thread_local`; [basic.stc.thread]/1:
     /// block-scope `thread_local` without `extern` implies `static`).
