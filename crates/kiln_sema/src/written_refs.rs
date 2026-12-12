@@ -1836,6 +1836,7 @@ impl Sema<'_, '_> {
         self.report_route_presence_faults();
         self.report_unrowed_instantiated_dependent_type_faults();
         if self.ast.written_refs.subst_keys_on() {
+            self.report_selection_partition_faults();
             self.verify_written_subst_accounts();
             for msg in self.ast.written_refs.subst_spelling_faults(&self.ast.types) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
@@ -1854,6 +1855,28 @@ impl Sema<'_, '_> {
             for msg in self.ast.written_refs.discard_mark_faults(self.ast.decls.len()) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
             }
+        }
+    }
+
+    fn report_selection_partition_faults(&self) {
+        let refs = &self.ast.written_refs;
+        if refs.unit_errors() || self.is_c() {
+            return;
+        }
+        let sm = self.diags.sm();
+        let index = refs.selection_coverage_index(&self.ast, sm);
+        for (at, message) in refs.selection_partition_faults(&self.ast, &index) {
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg(message)
+                .emit(self.diags);
+        }
+        let suspended = refs.suspended_instantiations();
+        if suspended != 0 {
+            self.diag(DiagId::drv_verify_written_refs, Loc::INVALID)
+                .arg(format!(
+                    "{suspended} instantiation(s) or cache fill(s) with recording suspended"
+                ))
+                .emit(self.diags);
         }
     }
 

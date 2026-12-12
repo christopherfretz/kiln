@@ -207,7 +207,11 @@ pub const fn unique_part(part: RegionPart) -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct SelectionCoverageIndex {
     /// Every non-empty span with its written declaration.
-    spans: Vec<(DeclId, RegionSpan)>,
+    spans: Vec<PatternPart>,
+    /// All non-empty parts of each written declaration, in identity order.
+    parts: FxHashMap<DeclId, Vec<PatternPart>>,
+    /// The out-of-line member declarations that repeat a partial's args.
+    member_args: FxHashMap<DeclId, Vec<DeclId>>,
     /// Per span: another declaration has a span of the same extent (a
     /// decl-specifier-seq shared by several declarators).
     shared: Vec<bool>,
@@ -235,12 +239,22 @@ pub struct SelectionCoverageIndex {
 impl SelectionCoverageIndex {
     /// The bytes the index holds, for a client's budget.
     pub fn heap_bytes(&self) -> usize {
-        self.spans.capacity() * size_of::<(DeclId, RegionSpan)>()
+        self.spans.capacity() * size_of::<PatternPart>()
+            + self.parts.capacity() * size_of::<(DeclId, Vec<PatternPart>)>()
+            + self.parts.values().map(|p| p.capacity() * size_of::<PatternPart>()).sum::<usize>()
+            + self.member_args.capacity() * size_of::<(DeclId, Vec<DeclId>)>()
+            + self.member_args.values().map(|d| d.capacity() * size_of::<DeclId>()).sum::<usize>()
             + self.shared.capacity()
             + self.innermost.capacity() * 4
             + self.nodes.capacity()
             + self.unrecorded.capacity()
             + self.constraint_roots.capacity() * size_of::<((DeclId, u32), ExprId)>()
+            + self.open_keys.capacity() * size_of::<(DeclId, Vec<(SubstKind, SubstKeyId)>)>()
+            + self
+                .open_keys
+                .values()
+                .map(|k| k.capacity() * size_of::<(SubstKind, SubstKeyId)>())
+                .sum::<usize>()
             + self.misses_at.capacity() * size_of::<(Loc, u32)>()
             + self.misses_of.capacity() * size_of::<(DeclId, u32)>()
     }
@@ -251,6 +265,10 @@ impl SelectionCoverageIndex {
             let by_site = sites.filter_map(|at| self.misses_at.get(&at));
             by_owner.chain(by_site).copied().min()
         })
+    }
+
+    fn parts_of(&self, decl: DeclId) -> &[PatternPart] {
+        self.parts.get(&decl).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -304,6 +322,16 @@ fn head_of(ast: &Ast, d: DeclId) -> Option<TemplateParamListId> {
         return Some(p.params);
     }
     ast.described_template(d).and_then(|t| ast.template_info(t)).map(|i| i.params)
+}
+
+/// The class or variable partial whose arguments the part writes.
+fn written_partial(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if ast.partial_spec_info(d).is_some() {
+        return Some(d);
+    }
+    let member = ast.template_info(d).and_then(|info| info.pattern).unwrap_or(d);
+    let owner = ast.decls.get(member).ctx()?;
+    ast.partial_spec_info(owner).map(|_| owner)
 }
 
 /// Both absent, or both present and equivalent.
@@ -462,14 +490,29 @@ impl WrittenRefs {
         ast: &Ast,
         sm: &SourceManager,
     ) -> SelectionCoverageIndex {
-        let mut spans: Vec<(DeclId, RegionSpan)> = Vec::new();
+        let mut spans: Vec<PatternPart> = Vec::new();
+        let mut parts = FxHashMap::default();
+        let mut member_args: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
         for (decl, list) in self.subst_regions() {
-            spans.extend(list.iter().filter(|s| s.lo < s.hi).map(|&s| (decl, s)));
+            let decl_parts = Self::parts_of_decl(decl, list);
+            spans.extend_from_slice(&decl_parts);
+            if !decl_parts.is_empty() {
+                if decl_parts.iter().any(|p| p.span.part == RegionPart::Args)
+                    && let Some(partial) = written_partial(ast, decl)
+                    && partial != decl
+                {
+                    member_args.entry(ast.first(partial)).or_default().push(decl);
+                }
+                parts.insert(decl, decl_parts);
+            }
+        }
+        for decls in member_args.values_mut() {
+            decls.sort_unstable();
         }
         // Widest first, so that painting leaves each entry with its
         // innermost span; at one extent a parameter's copy first, then a
         // `Body` (a `ConstexprBody` of the same body is the inner one).
-        spans.sort_by_key(|&(d, s)| {
+        spans.sort_by_key(|&PatternPart { decl: d, span: s, .. }| {
             (
                 std::cmp::Reverse(s.hi - s.lo),
                 s.lo,
@@ -481,29 +524,32 @@ impl WrittenRefs {
             )
         });
         let mut shared = vec![false; spans.len()];
-        for (n, w) in spans.windows(2).enumerate() {
-            let ((da, a), (db, b)) = (w[0], w[1]);
-            if a.lo == b.lo
-                && a.hi == b.hi
-                && da != db
-                && !is_template_parm(ast, da)
-                && !is_template_parm(ast, db)
-                && entity_of(ast, da) != entity_of(ast, db)
-            {
-                shared[n] = true;
-                shared[n + 1] = true;
+        let mut start = 0;
+        for same_extent in spans.chunk_by(|a, b| a.span.lo == b.span.lo && a.span.hi == b.span.hi) {
+            let end = start + same_extent.len();
+            if same_extent.len() > 1 {
+                let mut entities = same_extent
+                    .iter()
+                    .filter(|p| !is_template_parm(ast, p.decl))
+                    .map(|p| entity_of(ast, p.decl));
+                if let Some(first) = entities.next()
+                    && entities.any(|d| d != first)
+                {
+                    shared[start..end].fill(true);
+                }
             }
+            start = end;
         }
         let mut innermost = vec![0u32; self.len()];
-        for (n, &(_, s)) in spans.iter().enumerate() {
+        for (n, &PatternPart { span: s, .. }) in spans.iter().enumerate() {
             let hi = (s.hi as usize).min(innermost.len());
             let lo = (s.lo as usize).min(hi);
             innermost[lo..hi].fill(n as u32 + 1);
         }
         let constraint_roots = spans
             .iter()
-            .filter(|(_, span)| span.part == RegionPart::Constraint)
-            .filter_map(|&(decl, span)| {
+            .filter(|p| p.span.part == RegionPart::Constraint)
+            .filter_map(|&PatternPart { decl, span, .. }| {
                 Some(((decl, span.lo), constraint_root(self, ast, sm, decl, span)?))
             })
             .collect();
@@ -536,6 +582,8 @@ impl WrittenRefs {
         }
         SelectionCoverageIndex {
             spans,
+            parts,
+            member_args,
             shared,
             constraint_roots,
             innermost,
@@ -583,9 +631,8 @@ impl WrittenRefs {
     }
 
     /// The non-empty spans of `decl` with each one's ordinal.
-    fn parts_of_decl(&self, decl: DeclId) -> Vec<PatternPart> {
-        let mut spans: Vec<RegionSpan> =
-            self.subst_region_spans(decl).iter().copied().filter(|s| s.lo < s.hi).collect();
+    fn parts_of_decl(decl: DeclId, list: &[RegionSpan]) -> Vec<PatternPart> {
+        let mut spans: Vec<RegionSpan> = list.iter().copied().filter(|s| s.lo < s.hi).collect();
         spans.sort_unstable_by_key(|s| (s.part, s.index, s.lo, s.hi));
         spans.dedup();
         let mut out: Vec<PatternPart> = Vec::with_capacity(spans.len());
@@ -610,8 +657,7 @@ impl WrittenRefs {
         if ix.shared[n] {
             return None;
         }
-        let (decl, span) = *ix.spans.get(n)?;
-        self.parts_of_decl(decl).into_iter().find(|p| p.span == span)
+        ix.spans.get(n).copied()
     }
 
     /// The AST root of a twin part. An unestablished root leaves its group
@@ -655,7 +701,7 @@ impl WrittenRefs {
                 PatternRoot::Contract(ast.lists.iter::<StmtId>(list).nth(index)?)
             }
             RegionPart::Args => {
-                let (_, partial) = ast.partial_spec_info(decl)?;
+                let (_, partial) = ast.partial_spec_info(written_partial(ast, decl)?)?;
                 PatternRoot::Arguments(partial.template, partial.canonical)
             }
             _ => return None,
@@ -761,14 +807,18 @@ impl WrittenRefs {
         if unique_part(part.span.part) {
             return Ok(out);
         }
-        for other in Self::writing_decls(ast, part.decl) {
+        let partial =
+            (part.span.part == RegionPart::Args).then(|| written_partial(ast, part.decl)).flatten();
+        let owner = partial.unwrap_or(part.decl);
+        let members = partial.and_then(|d| ix.member_args.get(&ast.first(d)));
+        for other in Self::writing_decls(ast, owner).chain(members.into_iter().flatten().copied()) {
             if other == part.decl {
                 continue;
             }
             if !self.has_subst_region(other) {
                 return Err((other, OpenWhy::NoRegion));
             }
-            let twin = self.parts_of_decl(other).into_iter().find(|p| {
+            let twin = ix.parts_of(other).iter().copied().find(|p| {
                 p.span.part == part.span.part
                     && p.span.index == part.span.index
                     && p.ordinal == part.ordinal
@@ -857,29 +907,10 @@ impl WrittenRefs {
         if !ix.nodes.get(id.index()).copied().unwrap_or(false) {
             return Some(Uncovered::NoPatternNode);
         }
-        let owners = self.site_owner(ast, id).into_iter().chain(part.map(|p| p.decl));
-        for o in owners {
-            let t = ast.described_template(o).unwrap_or(o);
-            let pattern = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
-            let pd = ast.decls.get(pattern);
-            match ast.decls.get(t).kind() {
-                DeclKind::FunctionTemplate
-                    if pd.misc().friend() != FriendKind::None
-                        && pd.has(DeclFlags::DEPENDENT_CTX)
-                        && ast.decls.function(pattern).is_some_and(|f| f.body.is_none()) =>
-                {
-                    return Some(Uncovered::FriendTemplateDecl);
-                }
-                DeclKind::VarTemplate
-                    if pd.ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
-                        && Self::redeclared(ast, t) =>
-                {
-                    return Some(Uncovered::MemberVarTemplate);
-                }
-                _ => {}
-            }
-        }
-        None
+        self.site_owner(ast, id)
+            .into_iter()
+            .chain(part.map(|p| p.decl))
+            .find_map(|owner| Self::uncovered_decl(ast, owner))
     }
 
     /// Whether every resolution made at pattern site `id` by a substitution
@@ -995,19 +1026,16 @@ impl WrittenRefs {
                 }
             }
             for &r in &holders {
-                for part in self.parts_of_decl(r) {
-                    if let Err((decl, why)) = self.twin_parts(ast, ix, &part) {
+                for part in ix.parts_of(r) {
+                    if let Err((decl, why)) = self.twin_parts(ast, ix, part) {
                         return incomplete(CoverageGap::OpenGroup { decl, why });
                     }
                 }
             }
         }
         for &r in &holders {
-            for part in self.parts_of_decl(r) {
-                let probe = PatternPart { decl: r, ..part };
-                if let Some(kind) = self.uncovered_holder(ast, &probe) {
-                    return incomplete(CoverageGap::Uncovered { kind });
-                }
+            if let Some(kind) = Self::uncovered_decl(ast, r) {
+                return incomplete(CoverageGap::Uncovered { kind });
             }
         }
         let owners = [ast.first(entity), ast.first(written), ast.first(d)];
@@ -1022,9 +1050,9 @@ impl WrittenRefs {
         SelectionCoverage::Complete
     }
 
-    /// The not-covered kind of the entity of `part`'s declaration.
-    fn uncovered_holder(&self, ast: &Ast, part: &PatternPart) -> Option<Uncovered> {
-        let t = ast.described_template(part.decl).unwrap_or(part.decl);
+    /// Whether a written declaration belongs to an uncovered entity kind.
+    fn uncovered_decl(ast: &Ast, decl: DeclId) -> Option<Uncovered> {
+        let t = ast.described_template(decl).unwrap_or(decl);
         let pattern = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
         let pd = ast.decls.get(pattern);
         match ast.decls.get(t).kind() {
@@ -1043,6 +1071,50 @@ impl WrittenRefs {
             }
             _ => None,
         }
+    }
+
+    /// Checks that covered sites of redeclared entities are classified and
+    /// that one declaration's regions do not overlap without nesting.
+    pub fn selection_partition_faults(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+    ) -> Vec<(Loc, &'static str)> {
+        let mut faults = Vec::new();
+        if self.unit_errors() || ix.unrecorded_all {
+            return faults;
+        }
+        for parts in ix.parts.values() {
+            let mut spans: Vec<_> = parts.iter().map(|p| p.span).collect();
+            spans.sort_unstable_by_key(|s| (s.lo, std::cmp::Reverse(s.hi)));
+            let mut ends = Vec::new();
+            for span in spans {
+                while ends.last().is_some_and(|&end| end <= span.lo) {
+                    ends.pop();
+                }
+                if ends.last().is_some_and(|&end| end < span.hi) {
+                    let at = self.entries[span.lo as usize].range.lo;
+                    faults.push((at, "selection coverage parts overlap without nesting"));
+                }
+                ends.push(span.hi);
+            }
+        }
+        for (id, entry) in self.iter() {
+            if entry.flags & REF_DEPENDENT == 0
+                || ix.unrecorded.get(id.index()).copied().unwrap_or(false)
+            {
+                continue;
+            }
+            let Some(owner) = self.site_owner(ast, id) else { continue };
+            if !Self::redeclared(ast, owner) || self.uncovered_kind(ast, ix, id, None).is_some() {
+                continue;
+            }
+            let part = self.pattern_part_of(ix, id);
+            if part.is_none_or(|p| entity_of(ast, p.decl) != entity_of(ast, owner)) {
+                faults.push((entry.range.lo, "dependent site of a redeclared entity lacks a part"));
+            }
+        }
+        faults
     }
 
     /// The answers for every dependent entry, counted by class

@@ -4687,8 +4687,12 @@ impl Parser<'_, '_> {
             // The declaration-extent name range (spec/ast.md §19).
             let (q_lo, q_pos) = (self.loc(), self.pos());
             let saved = self.s.set_entering_context(true);
-            let qual = self.parse_nested_name_nns();
+            let mut partial_args = None;
+            let track_args = self.s.ast.written_refs.subst_keys_on();
+            let qual = self
+                .parse_nested_name_with_partial_args(None, track_args.then_some(&mut partial_args));
             self.s.set_entering_context(saved);
+            d.partial_args_refs = partial_args;
             d.id_qual = if self.pos() == q_pos { Loc::INVALID } else { q_lo };
             d.qual_last = self.nns_last_loc;
             if matches!(qual, Ok(Some(_))) {

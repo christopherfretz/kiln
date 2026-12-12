@@ -5489,7 +5489,7 @@ impl Sema<'_, '_> {
                 ty
             };
             let v = self.act_on_var(ds, ty, d, name);
-            self.note_templated_var_region(v, ds);
+            self.note_templated_var_region(v, ds, d);
             if let Some(tl) = ds.type_loc
                 && (self.is_ctad_placeholder(ty) || self.template_param_placeholder(ty).is_some())
             {

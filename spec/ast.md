@@ -18030,7 +18030,10 @@ keys read, keys on records (on the declaration itself, never read by a key:
   a templated function, on the function template it describes;
 - `Body`, the body of a templated function definition, mem-initializers
   included (the `ConstexprBody` of the same body is the inner part);
-- `Members`, the member-specification of a templated class definition.
+- `Members`, the member-specification of a templated class definition;
+- `Args` on an out-of-line member declarator that repeats its class
+  partial's template argument list. This span belongs to the member and
+  does not participate in the partial's key account.
 
 A declaration of a templated function with no such span gets an empty
 `ReturnType` span, which marks its region as recorded. The index paints
@@ -18040,7 +18043,8 @@ of its entries.
 
 **Twins.** Two parts of a twin kind in two declarations of one entity
 (`Ast::redecls_of`, explicit-instantiation directives left out) pair when
-their `(part, index, ordinal)` agree and both legs hold:
+their `(part, index, ordinal)` agree and both legs hold. A partial's `Args`
+parts also pair with the copies in its out-of-line member declarations.
 
 1. *Equivalence.* `pattern_part_root(ast, ix, part)` gives the written
    AST root of a twin part. A constraint's span must identify one

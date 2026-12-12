@@ -3445,10 +3445,20 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// [`Parser::parse_nested_name_nns`], stopping before the `::` at
     /// token index `limit` (left unconsumed) when there is one.
-    #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
     pub(crate) fn parse_nested_name_upto(
         &mut self,
         limit: Option<usize>,
+    ) -> Result<Option<Qualifier>, ()> {
+        self.parse_nested_name_with_partial_args(limit, None)
+    }
+
+    /// Also captures the argument entries of a partial specialization
+    /// named in a qualified member declarator-id (§18.18).
+    #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
+    pub(crate) fn parse_nested_name_with_partial_args(
+        &mut self,
+        limit: Option<usize>,
+        mut partial_args: Option<&mut Option<(u32, u32)>>,
     ) -> Result<Option<Qualifier>, ()> {
         let mut start = self.loc();
         let mut qual: Option<(DeclId, NnsId)> = None;
@@ -3610,7 +3620,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let name_span = self.bump().span;
             let loc = name_span.lo;
             self.nns_last_loc = loc;
+            let args_lo = partial_args.as_ref().map(|_| self.s.written_ref_len());
             let Some((args, _, _)) = self.parse_template_arg_list() else { return Err(()) };
+            let args_span = args_lo.map(|lo| (lo, self.s.written_ref_len()));
             let stop = limit == Some(self.pos);
             if !stop {
                 self.expect(Punct::ColonColon);
@@ -3653,6 +3665,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 }
                 return Err(());
             };
+            if let Some(out) = partial_args.as_deref_mut()
+                && self.s.ast.partial_spec_info(q.0).is_some()
+            {
+                *out = args_span;
+            }
             let prev_link = link;
             if self.s.records_written_refs() {
                 let tmpl = match class {

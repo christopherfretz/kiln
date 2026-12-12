@@ -3186,6 +3186,9 @@ impl Sema<'_, '_> {
         if let Some((lo, hi)) = d.trailing_return_refs {
             push(lo, hi, RegionPart::ReturnType, 0);
         }
+        if let Some(all) = self.member_partial_args_span(d) {
+            spans.push(all);
+        }
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         spans.dedup();
         if !spans.iter().any(|s| s.part != RegionPart::Constraint) {
@@ -3329,6 +3332,9 @@ impl Sema<'_, '_> {
         if let Some((lo, hi)) = d.trailing_return_refs {
             push(lo, hi, RegionPart::ReturnType, 0);
         }
+        if let Some(all) = self.member_partial_args_span(d) {
+            spans.push(all);
+        }
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         self.append_coverage_spans(f, &spans);
     }
@@ -3337,7 +3343,12 @@ impl Sema<'_, '_> {
     /// member of a class template, a variable template or a variable in a
     /// templated namespace-scope context) as a `DeclType` span: the
     /// decl-specifier-seq's type entries (spec/ast.md §18.18; keys on only).
-    pub(crate) fn note_templated_var_region(&mut self, var: DeclId, ds: &crate::DeclSpec) {
+    pub(crate) fn note_templated_var_region(
+        &mut self,
+        var: DeclId,
+        ds: &crate::DeclSpec,
+        declarator: &crate::Declarator,
+    ) {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
 
         if !self.ast.written_refs.subst_keys_on()
@@ -3358,10 +3369,19 @@ impl Sema<'_, '_> {
             return;
         }
         let (lo, hi) = (ds.type_specifier_refs.start as u32, ds.type_specifier_refs.end as u32);
-        self.append_coverage_spans(
-            var,
-            &[RegionSpan { lo, hi, part: RegionPart::DeclType, index: 0 }],
-        );
+        let mut spans = vec![RegionSpan { lo, hi, part: RegionPart::DeclType, index: 0 }];
+        spans.extend(self.member_partial_args_span(declarator));
+        self.append_coverage_spans(var, &spans);
+    }
+
+    /// The out-of-line member's written copy of a class partial's argument
+    /// list. Stored on the member, outside the partial match's key region.
+    fn member_partial_args_span(&self, d: &crate::Declarator) -> Option<RegionSpan> {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        self.ast.partial_spec_info(d.qualifier?)?;
+        let (lo, hi) = d.partial_args_refs?;
+        (lo < hi).then_some(RegionSpan { lo, hi, part: RegionPart::Args, index: 0 })
     }
 
     /// Records the written enum-base `[lo, hi)` of templated enumeration
