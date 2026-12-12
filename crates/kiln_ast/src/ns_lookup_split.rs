@@ -753,7 +753,7 @@ impl OpeningSplit {
         Ok(if self.original(lexical) == semantic { lexical } else { NsRef::Real(semantic) })
     }
 
-    pub(super) fn is_inline_scope(&self, ast: &Ast, ns: NsRef) -> bool {
+    pub(super) fn is_inline(&self, ast: &Ast, ns: NsRef) -> bool {
         self.inline.get(&ns).copied().unwrap_or_else(|| ast.is_inline_namespace(self.original(ns)))
     }
 

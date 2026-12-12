@@ -860,6 +860,18 @@ impl Sema<'_, '_> {
         self.act_on_full_expr_in(e, cc, false)
     }
 
+    /// The checks of full-expression `e` once its cleanups are attached:
+    /// misaligned member references, and the pattern variables whose
+    /// odr-use the full-expression decides (spec/sema.md §5.2).
+    fn check_finished_full_expr(&mut self, e: ExprId) {
+        if !self.misaligned.is_empty() {
+            self.diagnose_misaligned_members(e);
+        }
+        if !self.odr_pattern_vars.is_empty() {
+            self.decide_odr_pattern_vars(e);
+        }
+    }
+
     /// [`Sema::act_on_full_expr_at`]; when `deferred_ret_l2r` is true, `e`
     /// is the operand of a `return` whose dependent non-reference return
     /// type deferred return-value conversion, so potential results of `e`
@@ -906,9 +918,7 @@ impl Sema<'_, '_> {
         // [intro.execution]/5: the temporaries of the full-expression are
         // destroyed at its end (spec/sema-class.md §5.3).
         let e = self.finish_cleanups(e);
-        if !self.misaligned.is_empty() {
-            self.diagnose_misaligned_members(e);
-        }
+        self.check_finished_full_expr(e);
         if self.pending_odr.is_empty() && self.potential_caps.is_empty() {
             return e;
         }
@@ -3441,11 +3451,14 @@ impl Sema<'_, '_> {
     /// (spec/sema.md §5.2). Outside a template definition the use is
     /// queued for the end of its full-expression
     /// ([`Sema::queue_var_odr_use`], whose only caller this is: lint
-    /// `odr_use_lint`); in one, a variable gets its pattern witness, on
-    /// the entity it declares whatever its scope. An instantiation that
-    /// keeps the node (a template argument in a local's type, an array
-    /// bound) uses the entity its own declaration declares, which the
-    /// declared-from edges give (`Sema::note_odr_local_link`).
+    /// `odr_use_lint`); in one, a variable's pattern witness is queued
+    /// for the end of its full-expression too, where a constant that is
+    /// only read leaves none ([`Sema::queue_odr_pattern_var`]). The
+    /// witness is on the entity the variable declares whatever its scope.
+    /// An instantiation that keeps the node (a template argument in a
+    /// local's type, an array bound) uses the entity its own declaration
+    /// declares, which the declared-from edges give
+    /// (`Sema::note_odr_local_link`).
     pub(crate) fn mark_var_named(&mut self, e: ExprId, d: DeclId, at: Loc, ref_init_missing: bool) {
         if !self.in_template() {
             self.queue_var_odr_use(e, d, ref_init_missing);
@@ -3454,7 +3467,7 @@ impl Sema<'_, '_> {
             && !self.in_discarded_statement()
         {
             let kind = self.odr_name_kind();
-            self.note_odr_pattern(d, at, kind);
+            self.queue_odr_pattern_var(e, d, at, kind);
         }
     }
 
@@ -9071,14 +9084,19 @@ impl Sema<'_, '_> {
         self.note_vla_type_use(ty);
         // A named cast ends at its `)` (clang `CXXNamedCastExpr::
         // getEndLoc`; coverage regions measure it, WP-1003).
+        // For a C-style cast the `)` marks the end of the type-id,
+        // before the operand. Substitution can supply the opening
+        // location as a fallback when the source has no closing token.
         if matches!(
             self.ast.exprs.get(r).kind(),
-            ExprKind::CXXStaticCastExpr
+            ExprKind::CStyleCastExpr
+                | ExprKind::CXXStaticCastExpr
                 | ExprKind::CXXConstCastExpr
                 | ExprKind::CXXReinterpretCastExpr
         ) && self.ast.exprs.get(r).loc() == loc
             && rparen != Loc::INVALID
-            && self.ast.exprs.end_loc(r).is_none()
+            && (style != CastStyle::CStyle || rparen != loc)
+            && !self.ast.exprs.cold.end_loc.contains(r)
         {
             let _ = self.ast.exprs.cold.end_loc.insert(r, rparen);
         }
