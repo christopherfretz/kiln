@@ -4097,26 +4097,55 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
   - A friend of a templated class's pattern that is the **first
     declaration** of its entity (an unqualified friend function whose type
     does not depend on the class's parameters, or friend class template
-    whose template head does not name them, not a definition, found by no
-    lookup) keys that entity
-    ([temp.friend]/1, [namespace.memdef]/3): the first namespace-scope
-    declaration that redeclares it (one the friend, declared there, would
-    redeclare: same name and type, or the same class-key kind) joins the
-    friend's group *ahead of the chain* (`Ast::link_after_pattern_friend`). Its `Ast::prev` stays
-    `None`, `Ast::first` of it and of every later redeclaration is the
-    friend, and it becomes the group's latest declaration (and definition,
-    when it is one), so `Ast::redecls_of` still never visits the friend and
-    lookup, overload resolution, instantiation and codegen see the
-    namespace-scope declarations as before; the friend stays invisible to
-    ordinary lookup until that declaration. A specialization of the class
-    instantiated before it declares the entity first in the namespace (its
-    instantiated friend): that friend joins the pattern friend's group the
-    same way, and the namespace declaration then redeclares it. When two
-    friends of different templated classes are first declarations of one
-    entity, the later one is linked to the first off the chain, which keys
-    it. `Ast::pattern_friend_first(d)` names the friend a declaration was
-    linked after (a template for a template); `Ast::is_pattern_friend_link`
-    holds for such a friend too. A friend function template that is the
+    whose template head does not name them, found by no lookup) keys that
+    entity ([temp.friend]/1, [namespace.memdef]/3), unless it is a
+    definition: a friend function followed by a body, `= delete` or
+    `= default` keeps a first declaration of its own from its declaration
+    on, and nothing below joins it.
+    The entity is identified by the friend's innermost enclosing namespace
+    and its name (and, for a function, its type). The namespace is the one
+    lookup keys (`Ast::primary_context(Ast::redecl_context(ctx))`): all
+    blocks of a reopened namespace are one namespace, `export` and
+    linkage-specification blocks are transparent, and it is the same
+    namespace in an importing translation unit and after a precompiled
+    prefix; an inline namespace, an unnamed namespace and a nested namespace
+    are namespaces of their own.
+    Every later declaration that introduces that name into that namespace,
+    that the friend, declared there, would redeclare (same name and type, or
+    the same class-key kind), and that is attached to the same module as the
+    friend ([module.unit]/7, [basic.link]/11) declares the friend's entity:
+    - The first declaration outside any templated class — at namespace
+      scope, or an unqualified friend of a non-templated class, which
+      declares the name in the namespace too — joins the friend's group
+      *ahead of the chain* (`Ast::link_after_pattern_friend`). Its
+      `Ast::prev` stays `None`, `Ast::first` of it and of every later
+      redeclaration is the friend, and it becomes the group's latest
+      declaration (and definition, when it is one), so `Ast::redecls_of`
+      still never visits the friend and lookup, overload resolution,
+      instantiation and codegen see the declarations outside the pattern as
+      before; the friend stays invisible to ordinary lookup until that
+      declaration.
+    - A specialization of the class instantiated before such a declaration
+      declares the entity first in the namespace (its instantiated friend):
+      that friend joins the group the same way, and the later declaration
+      then redeclares it.
+    - Another friend of a templated class's pattern (of another class, or of
+      the same class again) that would be a first declaration of the same
+      entity is linked to the first one off the chain
+      (`Ast::link_pattern_friend`) when it is declared, whether or not a
+      declaration outside the patterns ever follows; `Ast::friend_entity`
+      answers `Redeclares` of the first friend for it, and its instantiated
+      friend joins the first friend's group.
+
+    A declaration attached to another module declares another entity and
+    keeps its own key (the program is ill-formed only once a
+    specialization's friend would redeclare it). A declaration in another
+    namespace (the enclosing namespace of an inline one, a namespace
+    nominated by a using-directive, the unnamed namespace) and one of
+    another kind or class-key are not linked. `Ast::pattern_friend_first(d)`
+    names the friend a declaration was linked after (a template for a
+    template); `Ast::is_pattern_friend_link` holds for such a friend too.
+    A friend function template that is the
     first declaration keeps two keys with the later namespace template: a
     function template's specializations are made from its first
     declaration's pattern, which, a friend's, is a level deeper than the
@@ -4149,13 +4178,18 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     unlinked first-declaration friend class templates, which namespace
     lookup does not hold); a module's declaration image (`IMAGE_VERSION`
     202, spec/modules.md) writes a linked friend's record without `prev` and
-    lists it in `pattern_friend_links`, lists a written namespace-scope
-    declaration linked after a friend, with that friend, in
+    lists it in `pattern_friend_links`, lists a written declaration
+    linked after a friend (a namespace-scope declaration or a friend of a
+    non-templated class), with that friend, in
     `pattern_friend_firsts`, and the importer links both again; it lists the
     friend class templates still unlinked in `pattern_friend_class_firsts`,
     which the importer lists again in sema's table, so a later class template
-    in an importing unit (a module implementation unit) joins them too. Tested in `crates/kiln_parse/tests/pattern_friend_identity.rs`
-    and `crates/kiln_driver/tests/pattern_friend_carry.rs`.
+    in an importing unit (a module implementation unit) joins them too. Tested in `crates/kiln_parse/tests/pattern_friend_identity.rs`,
+    `crates/kiln_driver/tests/pattern_friend_carry.rs` (modules, header
+    units, the private module fragment, PCH snapshot and replay) and
+    `tests/conformance` (`written_refs/pattern-friend-joins.cpp`,
+    `temp.friend/deleted-friend-then-namespace-declaration*.cpp`,
+    `module.unit/pattern-friend-impl-later-declaration.cpp`).
   - For a non-template friend class naming an already-declared class
     (`friend struct FC;`, `friend struct ns::FC;`), sema makes no new class
     redeclaration: it reuses the existing `CXXRecord`, emits only a

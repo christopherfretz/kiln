@@ -374,3 +374,603 @@ fn importing_units_join_first_declaration_friends() {
         }
     }
 }
+
+/// `FR` declares both forms in a class, `LT` both forms outside one.
+fn shape(src: &str) -> String {
+    src.replace("FR", "template <class U> friend class Fresh; friend void fresh(int);")
+        .replace("LT", "template <class U> class Fresh {}; void fresh(int);")
+}
+
+/// The number of keys (distinct first declarations) of the class template
+/// `Fresh` and of the function `fresh` among the written declarations the
+/// unit `cl` compiles sees, imported ones included.
+fn fresh_keys(cl: &[String]) -> (usize, usize) {
+    let r = run_front_end("kiln++", cl, FrontEndOptions::default(), |fe| {
+        let (ast, sm) = (fe.ast, fe.sm);
+        let at = |d: DeclId| {
+            let lc = sm.line_col(sm.spelling_loc(ast.decls.get(d).loc())).expect("a location");
+            format!("{}:{}:{}", sm.file_name(lc.file), lc.line, lc.col)
+        };
+        let (mut classes, mut fns) = (Vec::new(), Vec::new());
+        for d in ast.decls.ids().filter(|&d| written(ast, d)) {
+            let n = ast.decls.get(d);
+            let into = match n.kind() {
+                DeclKind::ClassTemplate => &mut classes,
+                DeclKind::Function if ast.described_template(d).is_none() => &mut fns,
+                _ => continue,
+            };
+            let mut name = String::new();
+            AstNames::new(ast).write_decl_name(d, false, &mut name);
+            if name.rsplit("::").next()
+                == Some(if n.kind() == DeclKind::Function { "fresh" } else { "Fresh" })
+            {
+                into.push(at(ast.first(d)));
+            }
+        }
+        for v in [&mut classes, &mut fns] {
+            v.sort();
+            v.dedup();
+        }
+        (classes.len(), fns.len())
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{cl:?}: {:?}", r.first_error);
+    r.value.unwrap()
+}
+
+/// A module shape: its name, the units (written in order; `impl.cpp` is
+/// the unit checked, the others are module units precompiled in order),
+/// the keys of `Fresh` and `fresh` in `impl.cpp`, and whether `impl.cpp`
+/// imports declaration images under `-fkiln-bmi-image`.
+type ModuleShape = (&'static str, &'static [(&'static str, &'static str)], usize, usize, bool);
+
+const IFACE_C: &str =
+    "export module pf; export namespace n { template <class T> class C { FR }; }\n";
+const IMPL_LT: &str = "module pf;\nnamespace n { LT }\nn::Fresh<int>* p;\n";
+
+/// spec/ast.md §4.4: a declaration that the importing unit attaches to the
+/// friend's module joins the friend's group, whatever namespace block,
+/// partition or other friend it is in; one attached to the global module
+/// or another module (a non-module importer, `extern "C++"` in a module
+/// unit, another module) is another entity.
+const MODULE_SHAPES: &[ModuleShape] = &[
+    ("M1", &[("pf.cppm", IFACE_C), ("impl.cpp", IMPL_LT)], 1, 1, true),
+    (
+        "M2",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { int a; }\nexport namespace n { template <class T> class C { FR }; }\n",
+            ),
+            ("impl.cpp", IMPL_LT),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M3",
+        &[
+            ("pf.cppm", "export module pf; export { template <class T> class C { FR }; }\n"),
+            ("impl.cpp", "module pf;\nLT\nFresh<int>* p;\n"),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M4",
+        &[
+            ("pf.cppm", IFACE_C),
+            (
+                "impl.cpp",
+                "module;\nnamespace n { int gmf; }\nmodule pf;\nnamespace n { LT }\nn::Fresh<int>* p;\n",
+            ),
+        ],
+        1,
+        1,
+        false,
+    ),
+    (
+        "M5",
+        &[
+            (
+                "part.cppm",
+                "export module pf:part; export namespace n { template <class T> class C { FR }; }\n",
+            ),
+            ("pf.cppm", "export module pf;\nexport import :part;\nnamespace n { LT }\n"),
+            ("impl.cpp", "import pf;\nn::C<int> c;\n"),
+        ],
+        1,
+        1,
+        false,
+    ),
+    (
+        "M6",
+        &[
+            ("pf.cppm", IFACE_C),
+            ("impl.cpp", "import pf;\nnamespace n { LT }\nn::Fresh<int>* p;\n"),
+        ],
+        2,
+        2,
+        true,
+    ),
+    (
+        "M7",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C1 { FR }; }\nexport namespace n { template <class T> class C2 { FR }; }\n",
+            ),
+            ("impl.cpp", IMPL_LT),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M8",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C { FR }; }\nnamespace n { LT }\n",
+            ),
+            ("impl.cpp", "import pf;\nn::C<int> c;\n"),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M9",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C1 { FR }; }\nexport namespace n { template <class T> class C2 { FR }; }\n",
+            ),
+            ("impl.cpp", "import pf;\nn::C1<int> c;\n"),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M10",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C1 { FR }; }\n",
+            ),
+            (
+                "impl.cpp",
+                "module pf;\nnamespace n { template <class T> class C2 { FR }; }\nnamespace n { LT }\nn::Fresh<int>* p;\n",
+            ),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M11",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C1 { FR }; }\n",
+            ),
+            (
+                "impl.cpp",
+                "module pf;\nnamespace n { struct D { FR }; }\nnamespace n { LT }\nn::Fresh<int>* p;\n",
+            ),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M12",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { inline namespace v1 { template <class T> class C { FR }; } }\n",
+            ),
+            (
+                "impl.cpp",
+                "module pf;\nnamespace n { inline namespace v1 { LT } }\nn::Fresh<int>* p;\n",
+            ),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M13",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C { FR };\ninline C<int> ci; }\n",
+            ),
+            ("impl.cpp", IMPL_LT),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M14",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; extern \"C++\" { export namespace n { template <class T> class C { FR }; } }\n",
+            ),
+            ("impl.cpp", "import pf;\nnamespace n { LT }\nn::Fresh<int>* p;\n"),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M15",
+        &[
+            ("pf.cppm", IFACE_C),
+            ("impl.cpp", "module pf;\nextern \"C++\" { namespace n { LT } }\nn::Fresh<int>* p;\n"),
+        ],
+        2,
+        2,
+        true,
+    ),
+    (
+        "M16",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C { FR }; }\nexport namespace n { LT }\n",
+            ),
+            ("impl.cpp", "import pf;\nn::Fresh<int>* p;\n"),
+        ],
+        1,
+        1,
+        true,
+    ),
+    (
+        "M17",
+        &[
+            ("pf.cppm", IFACE_C),
+            ("impl.cpp", "export module q;\nimport pf;\nnamespace n { LT }\nn::Fresh<int>* p;\n"),
+        ],
+        2,
+        2,
+        true,
+    ),
+    (
+        "M18",
+        &[
+            ("pf.cppm", "export module pf; export { template <class T> class C { FR }; }\n"),
+            ("impl.cpp", "import pf;\nLT\nFresh<int>* p;\n"),
+        ],
+        2,
+        2,
+        true,
+    ),
+    (
+        "M19",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C1 { FR }; }\n",
+            ),
+            ("impl.cpp", "import pf;\nnamespace n { template <class T> class C2 { FR }; }\n"),
+        ],
+        2,
+        2,
+        true,
+    ),
+    (
+        "M20",
+        &[
+            (
+                "pf.cppm",
+                "export module pf; export namespace n { template <class T> class C1 { FR }; }\nexport namespace n { struct D { FR }; }\n",
+            ),
+            ("impl.cpp", IMPL_LT),
+        ],
+        1,
+        1,
+        true,
+    ),
+    // The namespace first declared by another module the interface imports.
+    (
+        "namespace from another module",
+        &[
+            ("other.cppm", "export module other;\nexport namespace n { int o; }\n"),
+            (
+                "pf.cppm",
+                "export module pf;\nimport other;\nexport namespace n { template <class T> class C { FR }; }\n",
+            ),
+            ("impl.cpp", "module pf;\nimport other;\nnamespace n { LT }\nn::Fresh<int>* p;\n"),
+        ],
+        1,
+        1,
+        true,
+    ),
+];
+
+/// The module name of a module unit `file` (`pf:part` for a partition).
+fn module_name(src: &str) -> &str {
+    let decl = src.lines().find_map(|l| l.strip_prefix("export module ")).unwrap();
+    decl.split(';').next().unwrap()
+}
+
+/// Precompiles the module units of `units` in `dir` with `flags`, in order:
+/// the `-fmodule-file=` arguments that import them.
+fn precompile(dir: &Path, units: &[(&str, &str)], flags: &[&str], case: &str) -> Vec<String> {
+    let mut mods: Vec<String> = Vec::new();
+    for &(file, src) in units.iter().filter(|(f, _)| f.ends_with(".cppm")) {
+        let pcm = file.replace(".cppm", ".pcm");
+        let mods_ref: Vec<&str> = mods.iter().map(String::as_str).collect();
+        let (code, err) =
+            kiln(dir, &[flags, &mods_ref, &["--precompile", file, "-o", &pcm]].concat());
+        assert_eq!(code, 0, "{case}: {file}: {err}");
+        let pcm = dir.join(pcm);
+        mods.push(format!("-fmodule-file={}={}", module_name(src), pcm.to_str().unwrap()));
+    }
+    mods
+}
+
+/// Each module shape, the interface replayed (kind 1) or imported from its
+/// declaration image (kind 2), at both compatibility levels.
+#[test]
+fn module_units_join_first_declaration_friends_of_their_module() {
+    for &(case, units, classes, fns, image_used) in MODULE_SHAPES {
+        let dir = scratch(&format!("pattern-friend-module-{}", case.replace(' ', "-")));
+        for &(file, src) in units {
+            std::fs::write(dir.join(file), shape(src)).unwrap();
+        }
+        let user = dir.join("impl.cpp");
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for (kind, image) in [("-fkiln-bmi-kind=1", false), ("-fkiln-bmi-kind=2", true)] {
+                let ctx = format!("{case} {compat} {kind}");
+                let mut flags = vec!["-std=c++20", compat, kind];
+                if image {
+                    flags.push("-fkiln-bmi-image");
+                }
+                let mods = precompile(&dir, units, &flags, &ctx);
+                let mods: Vec<&str> = mods.iter().map(String::as_str).collect();
+                let (code, err) = kiln(
+                    &dir,
+                    &[&flags[..], &["-v", "-fsyntax-only"], &mods, &["impl.cpp"]].concat(),
+                );
+                assert_eq!(code, 0, "{ctx}: {err}");
+                assert_eq!(
+                    err.contains("from its declaration image"),
+                    image && image_used,
+                    "{ctx}: {err}"
+                );
+                let cl =
+                    [&flags[..], &["-fsyntax-only"], &mods, &[user.to_str().unwrap()]].concat();
+                assert_eq!(fresh_keys(&args(&cl)), (classes, fns), "{ctx}");
+            }
+        }
+    }
+}
+
+/// M1 and M15 with `n::C<int>` instantiated in the implementation unit:
+/// M1's friends redeclare the entity the unit declared; M15's would
+/// redeclare one the unit attached to the global module, which is
+/// ill-formed ([module.unit]/7, [basic.link]/11).
+#[test]
+fn instantiating_after_a_module_unit_declaration() {
+    let dir = scratch("pattern-friend-module-inst");
+    std::fs::write(dir.join("pf.cppm"), shape(IFACE_C)).unwrap();
+    let m1 = "module pf;\nnamespace n { LT }\nn::Fresh<int>* p; void g() { n::fresh(1); }\nn::C<int> ci;\n";
+    let m15 =
+        "module pf;\nextern \"C++\" { namespace n { LT } }\nn::Fresh<int>* p;\nn::C<int> ci;\n";
+    std::fs::write(dir.join("m1.cpp"), shape(m1)).unwrap();
+    std::fs::write(dir.join("m15.cpp"), shape(m15)).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (kind, image) in [("-fkiln-bmi-kind=1", false), ("-fkiln-bmi-kind=2", true)] {
+            let mut flags = vec!["-std=c++20", compat, kind];
+            if image {
+                flags.push("-fkiln-bmi-image");
+            }
+            let mods = precompile(&dir, &[("pf.cppm", IFACE_C)], &flags, "inst");
+            let unit =
+                |f: &str| kiln(&dir, &[&flags[..], &["-fsyntax-only", &mods[0], f]].concat());
+            let (code, err) = unit("m1.cpp");
+            assert_eq!(code, 0, "{compat} {kind}: {err}");
+            let (code, err) = unit("m15.cpp");
+            assert_ne!(code, 0, "{compat} {kind}");
+            assert!(
+                err.contains("error: declaration of 'Fresh' in module pf follows declaration in the global module"),
+                "{compat} {kind}: {err}"
+            );
+        }
+    }
+}
+
+/// The PCH shapes: the header's friends, the unit's later declarations;
+/// one key, and a restored snapshot and a replayed PCH give the dumps
+/// (AST ids, friend bindings, written references) of `-include`.
+#[test]
+fn pch_prefixes_join_first_declaration_friends() {
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "P1",
+            "namespace n { template <class T> class C { FR }; }\n",
+            "namespace n { LT }\nn::Fresh<int>* p; void g() { n::fresh(1); }\n",
+        ),
+        (
+            "P2",
+            "namespace n { int a; }\nnamespace n { template <class T> class C { FR }; }\n",
+            "namespace n { int b; }\nnamespace n { LT }\nn::Fresh<int>* p;\n",
+        ),
+        (
+            "P3",
+            "namespace n { template <class T> class C1 { FR }; }\n",
+            "namespace n { template <class T> class C2 { FR }; }\nnamespace n { LT }\nn::Fresh<int>* p;\n",
+        ),
+        (
+            "P4",
+            "namespace n { template <class T> class C { FR };\ninline C<int> ci; }\n",
+            "namespace n { LT }\nn::Fresh<int>* p;\n",
+        ),
+        (
+            "P5",
+            "namespace n { template <class T> class C1 { FR }; }\nnamespace n { template <class T> class C2 { FR }; }\n",
+            "n::C1<int> c;\n",
+        ),
+        (
+            "P6",
+            "namespace n { template <class T> class C1 { FR }; }\n",
+            "namespace n { struct D { FR }; }\nnamespace n { LT }\nn::Fresh<int>* p;\n",
+        ),
+    ];
+    for &(case, header, user) in cases {
+        let dir = scratch(&format!("pattern-friend-pch-{case}"));
+        std::fs::write(dir.join("p.h"), format!("#pragma once\n{}", shape(header))).unwrap();
+        std::fs::write(dir.join("use.cpp"), shape(user)).unwrap();
+        let (h, u) = (dir.join("p.h"), dir.join("use.cpp"));
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let ctx = format!("{case} {compat}");
+            let std = ["-std=c++20", compat, "-fkiln-written-refs"];
+            let cl = [
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-include",
+                h.to_str().unwrap(),
+                u.to_str().unwrap(),
+            ];
+            assert_eq!(fresh_keys(&args(&cl)), (1, 1), "{ctx}");
+            let (code, err) =
+                kiln(&dir, &[&std[..], &["-x", "c++-header", "p.h", "-o", "p.pch"]].concat());
+            assert_eq!(code, 0, "{ctx}: {err}");
+            let (code, err) = kiln(
+                &dir,
+                &[&std[..], &["-fno-kiln-pch-snapshot", "-x", "c++-header", "p.h", "-o", "pr.pch"]]
+                    .concat(),
+            );
+            assert_eq!(code, 0, "{ctx}: {err}");
+            for dump in [
+                &["-fkiln-dump-friend-bindings", "-fdump-ast=ids,all-files"][..],
+                &["-fkiln-dump-written-refs"],
+            ] {
+                let run = |prefix: &[&str]| {
+                    let (code, out, err) = kiln_out(
+                        &dir,
+                        &[&std[..], &["-fsyntax-only"], dump, prefix, &["use.cpp"]].concat(),
+                    );
+                    assert_eq!(code, 0, "{ctx}: {err}");
+                    (out, err)
+                };
+                let (included, _) = run(&["-include", "p.h"]);
+                let (restored, err) = run(&["-include-pch", "p.pch"]);
+                assert!(err.contains("snapshot-timing: restore"), "{ctx}: {err}");
+                let (replayed, err) = run(&["-include-pch", "pr.pch"]);
+                assert!(!err.contains("snapshot-timing: restore"), "{ctx}: {err}");
+                assert_eq!(restored, included, "{ctx}: snapshot {dump:?}");
+                assert_eq!(replayed, included, "{ctx}: replay {dump:?}");
+            }
+        }
+    }
+}
+
+/// Header units: their declarations are attached to the global module, so
+/// a later declaration in the importing unit (a non-module unit or a
+/// module unit) joins a header unit's friend, imported in-process
+/// (`import "p.h"`) or from a module file of kind 1 or 2.
+#[test]
+fn header_unit_friends_join_like_global_module_declarations() {
+    let cases: &[(&str, &str, &str, usize)] = &[
+        (
+            "HU1",
+            "namespace n { template <class T> class C { FR }; }\n",
+            "import \"p.h\";\nnamespace n { LT }\nn::Fresh<int>* p; void g() { n::fresh(1); }\n",
+            1,
+        ),
+        (
+            "HU2",
+            "namespace n { template <class T> class C { FR }; }\n",
+            "export module q;\nimport \"p.h\";\nnamespace n { LT }\nn::Fresh<int>* p;\n",
+            2,
+        ),
+        (
+            "HU3",
+            "namespace n { template <class T> class C1 { FR }; }\nnamespace n { template <class T> class C2 { FR }; }\n",
+            "import \"p.h\";\nn::C2<int> c2;\n",
+            1,
+        ),
+        (
+            "HU4",
+            "namespace n { template <class T> class C { FR }; }\nnamespace n { LT }\n",
+            "import \"p.h\";\nn::C<int> c; n::Fresh<int>* p;\n",
+            1,
+        ),
+        (
+            "HU5",
+            "namespace n { template <class T> class C { FR }; }\n",
+            "import \"p.h\";\nnamespace n { struct D { FR }; }\nnamespace n { LT }\nn::Fresh<int>* p;\n",
+            1,
+        ),
+    ];
+    for &(case, header, user, n) in cases {
+        let dir = scratch(&format!("pattern-friend-hu-{case}"));
+        std::fs::write(dir.join("p.h"), format!("#pragma once\n{}", shape(header))).unwrap();
+        std::fs::write(dir.join("use.cpp"), shape(user)).unwrap();
+        let u = dir.join("use.cpp");
+        let u = u.to_str().unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let ctx = format!("{case} {compat}");
+            let cl = ["-std=c++20", compat, "-fsyntax-only", u];
+            assert_eq!(fresh_keys(&args(&cl)), (n, n), "{ctx} in-process");
+            for (kind, image) in [("-fkiln-bmi-kind=1", false), ("-fkiln-bmi-kind=2", true)] {
+                let mut flags = vec!["-std=c++20", compat, kind];
+                if image {
+                    flags.push("-fkiln-bmi-image");
+                }
+                let hu = ["-fmodule-header=user", "-x", "c++-user-header", "p.h", "-o", "hu.pcm"];
+                let (code, err) = kiln(&dir, &[&flags[..], &hu].concat());
+                assert_eq!(code, 0, "{ctx} {kind}: {err}");
+                let m = dir.join("hu.pcm");
+                let m = format!("-fmodule-file={}", m.to_str().unwrap());
+                let cl = [&flags[..], &["-fsyntax-only", &m, u]].concat();
+                assert_eq!(fresh_keys(&args(&cl)), (n, n), "{ctx} {kind}");
+            }
+        }
+    }
+}
+
+/// The private module fragment is part of the module's interface unit
+/// ([module.private.frag]): its later declarations and friends join the
+/// interface's friends, and an importer sees one entity.
+#[test]
+fn private_module_fragment_declarations_join_first_declaration_friends() {
+    let iface = "export module pf;\nexport namespace n { template <class T> class C1 { FR }; }\nmodule :private;\n";
+    let dir = scratch("pattern-friend-pmf");
+    for (file, tail) in [
+        ("later.cppm", "namespace n { LT }\nn::Fresh<int>* p; void g() { n::fresh(1); }\n"),
+        ("friend.cppm", "namespace n { template <class T> class C2 { FR }; }\nn::C2<int> c2;\n"),
+    ] {
+        std::fs::write(dir.join(file), shape(&format!("{iface}{tail}"))).unwrap();
+    }
+    std::fs::write(dir.join("use.cpp"), "import pf;\nn::C1<int> c;\n").unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for file in ["later.cppm", "friend.cppm"] {
+            let f = dir.join(file);
+            let cl = ["-std=c++20", compat, "-fsyntax-only", f.to_str().unwrap()];
+            assert_eq!(fresh_keys(&args(&cl)), (1, 1), "{compat} {file}");
+        }
+        for (kind, image) in [("-fkiln-bmi-kind=1", false), ("-fkiln-bmi-kind=2", true)] {
+            let mut flags = vec!["-std=c++20", compat, kind];
+            if image {
+                flags.push("-fkiln-bmi-image");
+            }
+            let (code, err) =
+                kiln(&dir, &[&flags[..], &["--precompile", "later.cppm", "-o", "pf.pcm"]].concat());
+            assert_eq!(code, 0, "{compat} {kind}: {err}");
+            let (m, u) = (dir.join("pf.pcm"), dir.join("use.cpp"));
+            let m = format!("-fmodule-file=pf={}", m.to_str().unwrap());
+            let cl = [&flags[..], &["-fsyntax-only", &m, u.to_str().unwrap()]].concat();
+            assert_eq!(fresh_keys(&args(&cl)), (1, 1), "{compat} {kind}");
+        }
+    }
+}

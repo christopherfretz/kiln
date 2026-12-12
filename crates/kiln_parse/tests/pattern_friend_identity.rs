@@ -644,3 +644,673 @@ C<int> c;
         assert!(!u.ast.redecls_of(def).any(|x| x == f), "compat {compat}");
     }
 }
+
+/// One shape of spec/ast.md §4.4's joining rule: a name, the number of keys
+/// of the class template `Fresh` and of the function `fresh(int)`, and the
+/// source, where `FR` stands for the friends and `LT` for the later
+/// declarations (`shape_src`).
+type Shape = (&'static str, usize, usize, &'static str);
+
+/// `FR` declares both forms in a class, `LT` both forms outside one.
+fn shape_src(src: &str) -> String {
+    src.replace("FR", "template <class U> friend class Fresh; friend void fresh(int);")
+        .replace("LT", "template <class U> class Fresh {}; void fresh(int);")
+}
+
+/// Whether `d` (a template through its pattern) is an unqualified friend
+/// declared in a templated class: a class template's pattern, a partial
+/// specialization, or a class nested in one. (A qualified friend is an
+/// ordinary redeclaration of the entity it names.)
+fn in_pattern(u: &Unit, d: DeclId) -> bool {
+    let p = pattern(u, d);
+    if u.ast.decls.get(p).misc().friend() == FriendKind::None
+        || u.ast.decl_qualifier(p).is_some()
+    {
+        return false;
+    }
+    let mut c = u.ast.decls.lexical_ctx(p);
+    while let Some(x) = c {
+        let n = u.ast.decls.get(x);
+        if n.kind() == DeclKind::ClassTemplatePartialSpecialization
+            || (n.kind() == DeclKind::CXXRecord && u.ast.described_template(x).is_some())
+        {
+            return true;
+        }
+        c = u.ast.decls.lexical_ctx(x);
+    }
+    false
+}
+
+/// Checks `src` at both compatibility levels: each name of `names` has its
+/// number of keys; every written friend of such a name answers
+/// `NewFriendOnly` of itself when it keys its entity and `Redeclares` of
+/// the entity's first declaration when it joined one; and the chain of a
+/// group a declaration outside the patterns joined visits no friend of a
+/// templated class.
+fn check_keys(case: &str, src: &str, names: &[(&str, usize)]) {
+    for compat in [19, 22] {
+        let u = unit(src, compat);
+        let ctx = format!("{case} compat {compat}");
+        for &(name, n) in names {
+            let decls = decls_named(&u, name);
+            assert_eq!(keys(&u, name).len(), n, "{ctx}: {name}: {decls:?}");
+        }
+        for f in u.ast.decls.ids() {
+            if u.ast.decls.get(f).kind() != DeclKind::Friend || !written(&u.ast, f) {
+                continue;
+            }
+            let FriendTarget::Decl(t) = u.ast.decls.friend_target(f) else { continue };
+            let name = name_of(&u.ast, t);
+            if !names.iter().any(|&(n, _)| name.rsplit("::").next() == Some(n)) {
+                continue;
+            }
+            let first = u.ast.first(t);
+            let first = u.ast.described_template(first).unwrap_or(first);
+            let want = match u.ast.friend_entity(f) {
+                FriendEntity::NamedPerSpecialization(_) => continue,
+                _ if first == t => FriendEntity::NewFriendOnly(t),
+                _ => FriendEntity::Redeclares(first),
+            };
+            assert_eq!(u.ast.friend_entity(f), want, "{ctx}: friend {}", pos(&u, f));
+        }
+        // A group with a declaration outside the patterns has it as its
+        // latest declaration.
+        for d in u.ast.decls.ids() {
+            let name = name_of(&u.ast, d);
+            if names.iter().any(|&(n, _)| name.rsplit("::").next() == Some(n))
+                && !in_pattern(&u, u.ast.latest(d))
+            {
+                let chain: Vec<DeclId> = u.ast.redecls_of(d).collect();
+                assert!(
+                    !chain.iter().any(|&x| in_pattern(&u, x)),
+                    "{ctx}: chain of {}",
+                    pos(&u, d)
+                );
+            }
+        }
+    }
+}
+
+fn check_shapes(shapes: &[Shape]) {
+    for (case, classes, fns, src) in shapes {
+        check_keys(case, &shape_src(src), &[("Fresh", *classes), ("fresh", *fns)]);
+    }
+}
+
+const CONTEXTS: &[Shape] = &[
+    (
+        "c02_reopened_F6",
+        1,
+        1,
+        "namespace n { template <class T> class C { FR }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p; void g() { n::fresh(1); }\n",
+    ),
+    (
+        "c03_block2_to_block4",
+        1,
+        1,
+        "namespace n { int a; }\n\
+         namespace n { template <class T> class C { FR }; }\n\
+         namespace n { int b; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c06_inline_reopened",
+        1,
+        1,
+        "namespace n { inline namespace v1 { template <class T> class C { FR }; } }\n\
+         namespace n { inline namespace v1 { LT } }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c07_inline_reopened_plain",
+        1,
+        1,
+        "namespace n { inline namespace v1 { template <class T> class C { FR }; } }\n\
+         namespace n { namespace v1 { LT } }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c10_unnamed_reopened",
+        1,
+        1,
+        "namespace { template <class T> class C { FR }; }\n\
+         namespace { LT }\n\
+         Fresh<int>* p;\n",
+    ),
+    (
+        "c12_nested_ab_then_a_b",
+        1,
+        1,
+        "namespace a::b { template <class T> class C { FR }; }\n\
+         namespace a { namespace b { LT } }\n\
+         a::b::Fresh<int>* p;\n",
+    ),
+    (
+        "c13_a_b_then_nested_ab",
+        1,
+        1,
+        "namespace a { namespace b { template <class T> class C { FR }; } }\n\
+         namespace a::b { LT }\n\
+         a::b::Fresh<int>* p;\n",
+    ),
+    (
+        "c14_externcpp_friend_outer",
+        1,
+        1,
+        "extern \"C++\" { namespace n { template <class T> class C { FR }; } }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c15_externcpp_later_outer",
+        1,
+        1,
+        "namespace n { template <class T> class C { FR }; }\n\
+         extern \"C++\" { namespace n { LT } }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c16_externcpp_inner_both",
+        1,
+        1,
+        "namespace n { extern \"C++\" { template <class T> class C { FR }; } }\n\
+         namespace n { extern \"C++\" { LT } }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c17_partial_spec",
+        1,
+        1,
+        "namespace n { template <class T> class C; template <class T> class C<T*> { FR }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c18_member_template",
+        1,
+        1,
+        "namespace n { struct M { template <class T> struct In { FR }; }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c19_nested_class",
+        1,
+        1,
+        "namespace n { template <class T> struct O { struct I { FR }; }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c23_redeclare_only_then_define",
+        1,
+        1,
+        "namespace n { template <class T> class C { FR }; }\n\
+         namespace n { template <class U> class Fresh; void fresh(int); }\n\
+         namespace n { template <class U> class Fresh {}; void fresh(int) {} }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c25_out_of_line_nested_class",
+        1,
+        1,
+        "namespace n { int a; }\n\
+         namespace n { template <class T> struct O { struct I; }; }\n\
+         template <class T> struct n::O<T>::I { FR };\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c26_out_of_line_partial_spec",
+        1,
+        1,
+        "namespace n { int a; }\n\
+         namespace n { template <class T> class C; }\n\
+         template <class T> class n::C<T*> { FR };\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c27_struct_vs_class",
+        1,
+        1,
+        "namespace n { template <class T> class C { FR }; }\n\
+         namespace n { template <class U> struct Fresh {}; void fresh(int); }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c29_qualified_after_redecl",
+        1,
+        1,
+        "namespace n { template <class T> class C { FR }; }\n\
+         namespace n { template <class U> class Fresh; void fresh(int); }\n\
+         template <class U> class n::Fresh {};\n\
+         void n::fresh(int) {}\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c31_nested_unnamed_reopened",
+        1,
+        1,
+        "namespace n { namespace { template <class T> class C { FR }; } }\n\
+         namespace n { namespace { LT } }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c42_member_of_class_template_out_of_line_ns",
+        1,
+        1,
+        "namespace n { template <class T> struct O { template <class V> struct I; }; }\n\
+         namespace n { int z; }\n\
+         template <class T> template <class V> struct n::O<T>::I { FR };\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+];
+
+const APART: &[Shape] = &[
+    (
+        "c08_friend_in_inline_later_outer",
+        2,
+        2,
+        "namespace n { inline namespace v1 { template <class T> class C { FR }; } }\n\
+         namespace n { LT }\n\
+         \n",
+    ),
+    (
+        "c09_friend_outer_later_inline",
+        2,
+        2,
+        "namespace n { template <class T> class C { FR }; }\n\
+         namespace n { inline namespace v1 { LT } }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c11_tu_friend_later_unnamed",
+        2,
+        2,
+        "template <class T> class C { FR };\n\
+         namespace { LT }\n\
+         \n",
+    ),
+    (
+        "c22_different_namespace",
+        3,
+        3,
+        "namespace n { template <class T> class C { FR }; }\n\
+         namespace m { LT }\n\
+         LT\n\
+         \n",
+    ),
+    (
+        "c30_using_directive_tu_later",
+        2,
+        2,
+        "namespace n { template <class T> class C { FR }; }\n\
+         using namespace n;\n\
+         LT\n\
+         \n",
+    ),
+    (
+        "c37_later_other_kind",
+        2,
+        1,
+        "namespace n { template <class T> class C { FR }; }\n\
+         namespace n { class Fresh {}; }\n\
+         \n",
+    ),
+    (
+        "c38_union_vs_class",
+        2,
+        1,
+        "namespace n { template <class T> class C { FR }; }\n\
+         namespace n { template <class U> union Fresh {}; void fresh(int); }\n\
+         \n",
+    ),
+    (
+        "c40_head_names_enclosing",
+        2,
+        1,
+        "namespace n { template <class T> class C { template <T v> friend struct Fresh; friend void fresh(int); }; }\n\
+         namespace n { template <int v> struct Fresh {}; void fresh(int); }\n\
+         \n",
+    ),
+    (
+        "c43_friend_in_nested_ns_class_later_parent",
+        2,
+        2,
+        "namespace n { namespace in { template <class T> class C { FR }; } }\n\
+         namespace n { LT }\n\
+         \n",
+    ),
+];
+
+const FRIEND_TO_FRIEND: &[Shape] = &[
+    (
+        "c20_two_templates_three_blocks",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { template <class T> class C2 { FR }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c21_two_templates_no_later",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { template <class T> class C2 { FR }; }\n\
+         \n",
+    ),
+    (
+        "c21b_two_templates_no_later_same_block",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR };\n\
+         template <class T> class C2 { FR }; }\n\
+         \n",
+    ),
+    (
+        "c32_same_class_twice",
+        1,
+        1,
+        "namespace n { template <class T> class C { FR FR }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c33_friend_after_later_decl",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { LT }\n\
+         namespace n { template <class T> class C2 { FR }; }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c49_qualified_friend_after_two_friends",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { template <class T> class C2 { FR }; }\n\
+         namespace n { LT }\n\
+         template <class T> class Q { template <class U> friend class n::Fresh; friend void n::fresh(int); };\n\
+         void n::fresh(int) {}\n\
+         Q<int> q; n::C1<int> c1; n::C2<int> c2;\n",
+    ),
+    (
+        "c51_overloads_two_friends",
+        1,
+        2,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { template <class T> class C2 { template <class U> friend class Fresh; friend void fresh(long); }; }\n\
+         \n",
+    ),
+    (
+        "c52_three_friends_no_later",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { template <class T> class C2 { FR }; template <class T> class C3 { FR }; }\n\
+         n::C3<int> c3; n::C1<int> c1;\n",
+    ),
+];
+
+const NON_TEMPLATED: &[Shape] = &[
+    (
+        "c34_nontemplate_class_friend_between",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { struct D { FR }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c34b_nontemplate_class_friend_between_same_block",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR };\n\
+         struct D { FR };\n\
+         LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c35_nontemplate_first_then_template",
+        1,
+        1,
+        "namespace n { struct D { FR }; }\n\
+         namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c36_control_nontemplate_class",
+        1,
+        1,
+        "namespace n { struct D { FR }; }\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+];
+
+const INSTANTIATION_ORDER: &[Shape] = &[
+    (
+        "c24_instantiated_between",
+        1,
+        1,
+        "namespace n { template <class T> class C { FR }; }\n\
+         n::C<int> c;\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c24b_instantiated_between_same_block",
+        1,
+        1,
+        "namespace n { template <class T> class C { FR };\n\
+         inline C<int> c;\n\
+         LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c44_two_friends_inst_between",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         n::C1<int> c1;\n\
+         namespace n { template <class T> class C2 { FR }; }\n\
+         n::C2<int> c2;\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c45_two_friends_inst_no_later",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         n::C1<int> c1;\n\
+         namespace n { template <class T> class C2 { FR }; }\n\
+         n::C2<int> c2;\n\
+         \n",
+    ),
+    (
+        "c47_two_friends_second_instantiated",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { template <class T> class C2 { FR }; }\n\
+         n::C2<int> c2;\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p;\n",
+    ),
+    (
+        "c48_two_friends_second_then_first_instantiated",
+        1,
+        1,
+        "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { template <class T> class C2 { FR }; }\n\
+         n::C2<int> c2; n::C1<int> c1;\n\
+         namespace n { LT }\n\
+         n::Fresh<int>* p; n::C1<long> d1;\n",
+    ),
+];
+
+const DEFINITIONS: &[Shape] = &[(
+    "c50_friend_def_between",
+    1,
+    2,
+    "namespace n { template <class T> class C1 { FR }; }\n\
+         namespace n { template <class T> class C2 { template <class U> friend class Fresh; friend void fresh(int) {} }; }\n\
+         namespace n { LT }\n\
+         \n",
+)];
+
+/// WP-5134 review F6 and every context shape: the friend and the later
+/// declarations in different blocks of one namespace (reopened, inline,
+/// unnamed, nested `a::b`, through `extern "C++"`), in a partial
+/// specialization, a member template, a nested class or an out-of-line
+/// member class, after a declaration-only block, a qualified definition
+/// after a redeclaration, or `struct` for `class`: one key each, as lookup
+/// keys the namespace (`Ast::primary_context(Ast::redecl_context(ctx))`).
+#[test]
+fn every_block_of_a_namespace_has_one_key() {
+    check_shapes(CONTEXTS);
+}
+
+/// Another namespace (an inline namespace and its enclosing one, the
+/// unnamed namespace and the translation unit, a nested namespace, one a
+/// using-directive nominates), another kind, union for class, or a friend
+/// whose head names the class's parameters: another entity each.
+#[test]
+fn other_namespaces_kinds_and_heads_stay_apart() {
+    check_shapes(APART);
+}
+
+/// A second first-declaration friend (of another templated class, or of
+/// the same class again) redeclares the first when it is declared, whether
+/// or not a declaration outside the patterns follows; a qualified friend
+/// after the namespace declaration redeclares that.
+#[test]
+fn a_later_pattern_friend_joins_the_first_when_declared() {
+    check_shapes(FRIEND_TO_FRIEND);
+    let (_, _, _, src) = FRIEND_TO_FRIEND[1];
+    assert_eq!(FRIEND_TO_FRIEND[1].0, "c21_two_templates_no_later");
+    for compat in [19, 22] {
+        let u = unit(&shape_src(src), compat);
+        for (name, at, later) in [("Fresh", "1:77", "2:77"), ("fresh", "1:96", "2:96")] {
+            let ctx = format!("compat {compat}: {name}");
+            let (f, g) = (decl_at(&u, name, at), decl_at(&u, name, later));
+            assert_eq!(u.ast.friend_entity(friend_of(&u, f)), FriendEntity::NewFriendOnly(f));
+            assert_eq!(u.ast.friend_entity(friend_of(&u, g)), FriendEntity::Redeclares(f));
+            assert_eq!((u.ast.first(g), u.ast.prev(g)), (f, Some(f)), "{ctx}");
+            assert!(u.ast.is_pattern_friend_link(g), "{ctx}");
+            assert_eq!(u.ast.redecls_of(f).collect::<Vec<_>>(), [f], "{ctx}");
+            assert_eq!(friend_kind(&u, g), FriendKind::Undeclared, "{ctx}");
+        }
+    }
+}
+
+/// [namespace.memdef]/3: a first-declaration friend of a non-templated class
+/// declares the entity in its namespace, as a namespace-scope declaration
+/// does, so it joins an earlier friend of a templated class; the
+/// namespace-scope declaration after it redeclares it.
+#[test]
+fn a_friend_of_a_non_templated_class_joins_like_a_namespace_declaration() {
+    check_shapes(NON_TEMPLATED);
+    // The definition of a non-templated class's friend joins too, and the
+    // second templated class's friend then redeclares it.
+    check_keys(
+        "struct friend definition",
+        "namespace n { template <class T> struct C1 { friend void fresh(int); };\n\
+         struct E { friend void fresh(int) {} };\n\
+         template <class T> struct C2 { friend void fresh(int); }; }\n\
+         n::C1<int> c1;\n",
+        &[("fresh", 1)],
+    );
+}
+
+/// A specialization instantiated between the friends and the namespace
+/// declaration declares the entity first in the namespace: its friend joins
+/// the group of the friend that keys the entity, also when it is
+/// instantiated from a friend that joined another.
+#[test]
+fn instantiation_order_does_not_split_an_entity() {
+    check_shapes(INSTANTIATION_ORDER);
+}
+
+/// A friend definition in a templated class (a body, `= delete` or
+/// `= default`) keeps a first declaration of its own from its declaration
+/// on, and nothing joins it: not a later friend, not a namespace
+/// declaration.
+#[test]
+fn pattern_friend_definitions_never_key() {
+    check_shapes(DEFINITIONS);
+    let del = "namespace n { template <class T> struct Del { friend void del_f(int) = delete; T x{}; }; }\n";
+    for (case, src, n) in [
+        (
+            "body then friend",
+            "namespace n { template <class T> struct C { friend void fresh(int) {} friend void fresh(int); }; }\n",
+            2,
+        ),
+        (
+            "body, then a friend of another class",
+            "namespace n { template <class T> struct C1 { friend void fresh(int) {} };\n\
+          template <class T> struct C2 { friend void fresh(int); }; }\n",
+            2,
+        ),
+        (
+            "deleted then friend",
+            "namespace n { template <class T> struct C { friend void fresh(int) = delete; friend void fresh(int); }; }\n",
+            2,
+        ),
+    ] {
+        check_keys(case, src, &[("fresh", n)]);
+    }
+    for (case, later, n) in [
+        ("deleted later", "namespace n { void del_f(int) = delete; }\n", 2),
+        ("declared later", "namespace n { void del_f(int); }\nvoid g() { n::del_f(1); }\n", 2),
+        ("defined later", "namespace n { void del_f(int) {} }\n", 2),
+        ("instantiated", "n::Del<int> d;\n", 1),
+        (
+            "non-templated class",
+            "namespace n { struct E { friend void del_f(int) = delete; }; }\n",
+            2,
+        ),
+        (
+            "another templated class",
+            "namespace n { template <class T> struct Del2 { friend void del_f(int) = delete; T x{}; }; }\nn::Del<int> d;\n",
+            2,
+        ),
+    ] {
+        check_keys(case, &format!("{del}{later}"), &[("del_f", n)]);
+    }
+}
+
+/// WP-5134 review N5: a deleted friend function of a templated class is a
+/// definition, so a later namespace declaration declares another function
+/// (callable, and deletable again) until a specialization's friend
+/// redeclares it, which is "deleted definition must be first declaration".
+#[test]
+fn a_deleted_pattern_friend_does_not_delete_the_namespace_function() {
+    let del = "namespace n { template <class T> struct Del { friend void del_f(int) = delete; T x{}; }; }\n";
+    for compat in [19, 22] {
+        for later in [
+            "namespace n { void del_f(int) = delete; }\n",
+            "namespace n { void del_f(int); }\nvoid g() { n::del_f(1); }\n",
+        ] {
+            let errs = errors(&format!("{del}{later}"), compat);
+            assert!(errs.is_empty(), "compat {compat}: {later}: {errs:?}");
+        }
+        let errs =
+            errors(&format!("{del}namespace n {{ void del_f(int); }}\nn::Del<int> d;\n"), compat);
+        assert!(
+            errs.iter().any(|e| e.contains("deleted definition must be first declaration")),
+            "compat {compat}: {errs:?}"
+        );
+    }
+}
