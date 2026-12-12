@@ -847,6 +847,56 @@ fn whole_rule_resolves_an_implicit_inline_component() {
 }
 
 #[test]
+fn earlier_component_plan_joins_adjacent_openings_below_inline_parent() {
+    let src = "namespace top { inline namespace v { namespace a {\n\
+               int stay() { return 1; }\n\
+               namespace legacy { int f() { return 2; } }\n\
+               namespace legacy { int g() { return f() + 2; } }\n\
+               int kept() { return 5; }\n\
+               } } }\n\
+               int main() {\n\
+               return !(top::a::stay() == 1 && top::a::legacy::g() == 4 && top::a::kept() == 5);\n\
+               }\n";
+    check(
+        src,
+        |fe| {
+            let plan = |from, to| {
+                rename_rule_plan(fe.ast, fe.sm, &syms(fe, from).0, &syms(fe, to).0).unwrap()
+            };
+            let chosen = plan("top::a::legacy", "top::b::legacy");
+            assert_eq!(chosen, plan("top::v::a::legacy", "top::v::b::legacy"));
+            assert_eq!(chosen.root, namespace(fe, &["top", "v", "a"]));
+            assert_eq!(chosen.edited_openings.len(), 1);
+            assert_eq!(
+                chosen.segments.iter().map(|s| s.side).collect::<Vec<_>>(),
+                [SplitSide::Retained, SplitSide::Moved, SplitSide::Retained],
+            );
+            RequalSession::with_nested_split_segments(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                chosen.root,
+                &chosen.edited_openings,
+                &chosen.segments,
+                chosen.new_name,
+                &[],
+            )
+        },
+        &[
+            ("top::a::stay", Expr, 0, "=", "ok "),
+            ("top::a::legacy::g", Expr, 3, "top::b::legacy", "ok top::b::legacy"),
+            ("top::a::legacy::g", Expr, 0, "=", "QualifierUnstable"),
+            ("top::a::kept", Expr, 0, "=", "ok "),
+        ],
+    );
+    let split = src
+        .replace("namespace legacy { int f", "} namespace b { namespace legacy { int f")
+        .replace("int kept()", "} namespace a { int kept()");
+    oracle(&split.replace("top::a::legacy", "top::b::legacy"), None);
+    oracle(&split, Some("no member named 'legacy'"));
+}
+
+#[test]
 fn a_rule_rejects_non_namespace_paths_and_non_rename_shapes() {
     use RenameRuleRefusal as R;
     let src = "namespace top { namespace a {} namespace b {} namespace A = a;\n\
