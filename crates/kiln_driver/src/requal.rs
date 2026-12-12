@@ -793,7 +793,6 @@ fn closed_qualified_call(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool 
     loop {
         match refs.get(current).qualifier.link() {
             QualLink::None | QualLink::Global => return true,
-            QualLink::Specifier => return false,
             QualLink::Entry(q) if q.index() < current.index() => {
                 let qualifier = refs.get(q);
                 if qualifier.role != RefRole::Nns
@@ -811,7 +810,7 @@ fn closed_qualified_call(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool 
                 }
                 current = q;
             }
-            QualLink::Entry(_) => return false,
+            QualLink::Specifier | QualLink::Entry(_) => return false,
         }
     }
 }
