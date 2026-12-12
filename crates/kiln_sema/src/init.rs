@@ -2283,20 +2283,7 @@ impl Sema<'_, '_> {
         // (A designated list was rejected above.)
         match l.items.first() {
             Some(InitItem { value: InitValue::Expr(e), designator }) if designator.is_empty() => {
-                self.check_narrowing(*e, ty, ty);
-                // clang's verifying pass checks the element first
-                // (`InitListChecker` `CheckScalarType`, VerifyOnly):
-                // a function template-id is resolved for it too.
-                self.rerun_template_id_resolution(*e, ty);
-                let x = self.convert_for_init(*e, ty, ConvCtx::Initialization);
-                // A scalar's element that fails to convert in a SFINAE
-                // context (a scoped enumeration to an integer or another
-                // enumeration) fails the list, as an aggregate's element
-                // does (`init_element`, WP-5119).
-                if self.failed_in_sfinae(x) {
-                    self.agg_excess.set(true);
-                }
-                inits.push(x);
+                inits.push(self.scalar_list_element(*e, ty));
             }
             Some(InitItem { value: InitValue::List(inner), designator })
                 if designator.is_empty() =>
@@ -2321,6 +2308,24 @@ impl Sema<'_, '_> {
             }
         }
         self.builder().init_list(ty, &inits, None, None, l.lbrace, l.rbrace)
+    }
+
+    /// The element `e` of a scalar's braced list, converted to `ty`
+    /// ([dcl.init.list]/3.9).
+    fn scalar_list_element(&mut self, e: ExprId, ty: QualType) -> ExprId {
+        self.check_narrowing(e, ty, ty);
+        // clang's verifying pass checks the element first
+        // (`InitListChecker` `CheckScalarType`, VerifyOnly): a function
+        // template-id is resolved for it too.
+        self.rerun_template_id_resolution(e, ty);
+        let x = self.convert_for_init(e, ty, ConvCtx::Initialization);
+        // An element that fails to convert in a SFINAE context (a scoped
+        // enumeration to an integer or another enumeration) fails the
+        // list, as an aggregate's element does (`init_element`, WP-5119).
+        if self.failed_in_sfinae(x) {
+            self.agg_excess.set(true);
+        }
+        x
     }
 
     /// List-initialization of an aggregate from `l`'s elements

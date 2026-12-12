@@ -4540,13 +4540,14 @@ fn partial_match_scoped_enum_converting_ctor_fails_cleanly() {
 /// that argument and the rest not reached; no root of any match holds a
 /// recovery node; the matches clang takes still substitute. The same when
 /// `B1` is first matched while another braced list is checked (`N1`-`N12`:
-/// an array element or aggregate member, two deep, an initializer_list
+/// an array element or aggregate member, two deep, an `initializer_list`
 /// element, an NSDMI, a default argument or default template argument, a
 /// lambda in a list, warm, at the end of the translation unit): that list
 /// has its own error state. `B1<N13, Q>` matches over the failed inner
 /// list. A scalar element (`int` from a scoped enumeration) fails too. At
 /// clang 19 and 22.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn partial_match_braced_element_converting_ctor_fails_cleanly() {
     use kiln_ast::expr::ExprKind;
     use kiln_ast::types::{ArgView, PrintOptions, print_type};
@@ -4559,7 +4560,9 @@ fn partial_match_braced_element_converting_ctor_fails_cleanly() {
     let src =
         include_str!("../../../tests/conformance/written_refs/failed-partial-braced-element.cpp");
     // The failed matches with their reason; every other match substitutes.
-    let failed = [
+    // `N1`-`N13` (the nested shapes) fail as `B1<X, SV, void>` does.
+    let nested = (1..=13).map(|n| (format!("B1<N{n}, SV, void>"), DiagId::sema_ovl_no_viable_ctor));
+    let failed: Vec<(String, DiagId)> = [
         ("B1<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
         ("B1<U, SV, void>", DiagId::sema_ovl_no_viable_ctor),
         ("B1<int, SE, void>", DiagId::sema_ctor_explicit_copy_list),
@@ -4572,22 +4575,13 @@ fn partial_match_braced_element_converting_ctor_fails_cleanly() {
         ("B3<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
         ("B3<int, SD, void>", DiagId::sema_call_deleted_ctor),
         ("B3<X, Agg, void>", DiagId::sema_no_viable_conversion),
-        ("B1<N1, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N2, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N3, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N4, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N5, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N6, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N7, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N8, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N9, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N10, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N11, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N12, SV, void>", DiagId::sema_ovl_no_viable_ctor),
-        ("B1<N13, SV, void>", DiagId::sema_ovl_no_viable_ctor),
         ("B1<X, int, void>", DiagId::sema_init_conversion_failed),
         ("B3<X, int, void>", DiagId::sema_init_conversion_failed),
-    ];
+    ]
+    .map(|(l, d)| (l.to_owned(), d))
+    .into_iter()
+    .chain(nested)
+    .collect();
     let substituted = [
         "B1<U, SI, void>",
         "B1<const char *, Agg, void>",
@@ -4657,7 +4651,7 @@ fn partial_match_braced_element_converting_ctor_fails_cleanly() {
             seen.sort();
             let mut want: Vec<_> = failed
                 .iter()
-                .map(|(l, _)| (*l).to_owned())
+                .map(|(l, _)| l.clone())
                 .chain(substituted.map(str::to_owned))
                 .collect();
             want.sort();
