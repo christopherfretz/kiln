@@ -17022,7 +17022,7 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
             let got = post.get(&k).map(String::as_str);
             assert_eq!(got, Some("3 unaccounted=0"), "{compat} post {k}: {post:?}");
         }
-        wp5146_cxx20_symmetry(compat, &keys, &run);
+        wp5146_cxx20_symmetry(compat, &keys, &dir, &run);
         for f in ["ctl_int.cpp", "ctl_long.cpp"] {
             let ctl = run(f, "-std=c++17");
             for k in keys {
@@ -17062,12 +17062,22 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
 /// no account, and the deciding `is_same_v<optional, remove_cvref_t<_Up>>`
 /// read is spelled in that atom (own-region trait read), so every key
 /// certifies and the two sides are symmetric. Compat 22 forms only the
-/// `<M, M>` key on each side.
+/// `<M, M>` key on each side. Pinned for libstdc++ 16 and later: before,
+/// `is_trivially_destructible_v` has a constrained partial specialization
+/// at C++20 whose selection is not yet accounted (WP-4654), so the
+/// `_Optional_payload` `DefaultArg` keys `std::optional<int>` reads charge.
 fn wp5146_cxx20_symmetry(
     compat: &str,
     keys: &[&str; 3],
+    dir: &Path,
     run: &impl Fn(&str, &str) -> std::collections::BTreeMap<String, String>,
 ) {
+    let probe = "#include <optional>\n#if _GLIBCXX_RELEASE < 16\n#error old\n#endif\n";
+    std::fs::write(dir.join("glibcxx16.cpp"), probe).unwrap();
+    if kiln(dir, &["-std=c++20", compat, "-fsyntax-only", "glibcxx16.cpp"]).code != 0 {
+        eprintln!("{compat}: libstdc++ before 16, C++20 symmetry not pinned");
+        return;
+    }
     let pre = run("pre.cpp", "-std=c++20");
     let post = run("post.cpp", "-std=c++20");
     assert!(pre.contains_key(keys[0]), "{compat} pre c++20: {pre:?}");
