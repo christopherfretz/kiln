@@ -443,9 +443,17 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (rule S).
 /// Version 321 (WP-5133) adds the odr-use options (`Args::odr_uses`,
 /// `Args::dump_odr_uses`), excluded from the identity.
-/// Version 322 (WP-5146) carries the count of not-reached entries excused
+/// Version 322 (WP-5134) adds `Sema::pattern_friend_class_firsts`, the
+/// friend class templates of templated classes that are the first
+/// declaration of their entity, which key a later class template,
+/// `TemplState::pattern_friend_fn_defs`, the friend functions of templated
+/// classes declared as definitions, which never key their entity, and the
+/// arena's cold maps `ColdDeclData::pattern_friend_key` and
+/// `pattern_friend_keyed`, the side relation between a friend that declared
+/// an entity first and the declaration it keys.
+/// Version 324 (WP-5146) carries the count of not-reached entries excused
 /// by skipped constraint atoms in written references.
-pub(crate) const FORMAT_VERSION: u32 = 322;
+pub(crate) const FORMAT_VERSION: u32 = 324;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
