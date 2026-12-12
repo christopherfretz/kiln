@@ -819,11 +819,16 @@ impl Sema<'_, '_> {
             }
         }
         let tl = self.token_less_rollback_mark();
+        // The marks of the probe stay (a speculative over-approximation,
+        // spec/ast.md §29.6.7), as uses the source does not write
+        // (spec/sema.md §5.2).
         let ((b, e), _) = self.discarding_pending_uses(|s| {
             s.capturing(|s| {
-                let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
-                let e = s.begin_end_call(Bef::End, false, range, colon).0;
-                (b, e)
+                s.odr_implicit(|s| {
+                    let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
+                    let e = s.begin_end_call(Bef::End, false, range, colon).0;
+                    (b, e)
+                })
             })
         });
         self.rollback_token_less(tl);
