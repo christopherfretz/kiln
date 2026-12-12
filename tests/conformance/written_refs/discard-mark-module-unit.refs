@@ -1,0 +1,15 @@
+13:29-13:30  type  'T' -> T@13:17 in=sm::W@13:27
+13:48-13:49  nns  'T' -> T@13:17 in=sm::W@13:27
+13:51-13:55  type  'type' -> (dependent) q=13:48 in=sm::W@13:27 dep-lookup=type-member
+13:51-13:55  type  'type' -> sm::S::type@11:18 key=partial:sm::W@13:27<sm::S, int *, int>
+13:27-13:28  spec-target  'W' -> sm::W@12:50 in=sm::W@13:27
+14:22-14:23  type  'S' -> sm::S@11:8 in=(anonymous)@14:38
+14:20-14:21  template  'W' -> sm::W@12:50 in=(anonymous)@14:38
+16:31-16:32  expr  'k' -> sm::k@15:12 in=sm::in_unit@16:12 how=both adl-ns=sm@10:18 adl-cls=sm::S@11:8 adl-bring=sm@10:18<-sm::S@11:8 routes=ord(sm@10:18->sm::k@15:12),adl-ns(sm@10:18->sm::k@15:12)
+16:33-16:34  type  'S' -> sm::S@11:8 in=sm::in_unit@16:12
+keys  key=partial:sm::W@13:27<sm::S, int *, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:sm::W@13:27<sm::S, int *, int> place=written:expr@16:31
+keys  key=partial:sm::W@13:27<sm::S, int *, int> discarded-only=candidate:sm::k(const sm::W<sm::S, int *, int> &)@14:12 for=written:expr@16:31@16:31
+keys  key=partial:sm::W@13:27<sm::S, int *, int> root[0]=sm::S
+keys  key=partial:sm::W@13:27<sm::S, int *, int> root[1]=int *
+keys  key=partial:sm::W@13:27<sm::S, int *, int> root[2]=typename sm::S::type

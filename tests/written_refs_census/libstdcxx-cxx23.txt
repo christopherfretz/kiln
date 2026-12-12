@@ -1,15 +1,16 @@
 files=1
 spec-misses=0
 spec-misses by frame:  none
-withheld-run=10466
+withheld-run=10472
 inert-key-commits=146
 dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 613  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=69
-extent-charges: a=25 b=369 c=540 d=139 e=48 f=1 g=3041 h=56 i=549 j=40
+extent-charges: a=25 b=368 c=540 d=139 e=48 f=1 g=3029 h=56 i=551 j=42
 nested-place: construct=3124 reason=1407 cycle=0 dead=0
 operand-rows: made=3636 unkeyed=36 unattributed=0
+discarded-only: keys=1434 roots=6413 more=150 unplaced=70
 kind=alias keys=2246 complete=2021 certified=1936 no-account=0 rows=1875 unkeyed=36 failed=146 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 225  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
@@ -40,9 +41,9 @@ kind=nttp-type keys=0 complete=0 certified=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=partial keys=1724 complete=1713 certified=1442 no-account=0 rows=53 unkeyed=0 failed=334 rejected=0 diverged=0
+kind=partial keys=1724 complete=1711 certified=1440 no-account=0 rows=53 unkeyed=0 failed=334 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 11  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 13  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
 kind=sat keys=2916 complete=2089 certified=1279 no-account=6 rows=2089 unkeyed=0
@@ -50,7 +51,7 @@ kind=sat keys=2916 complete=2089 certified=1279 no-account=6 rows=2089 unkeyed=0
   unaccounted by reason: silent 579  miss 607  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 529
   foreign: 0  expanded: 0
-kind=var-init keys=429 complete=429 certified=427 no-account=0 rows=0 unkeyed=0
+kind=var-init keys=423 complete=423 certified=421 no-account=0 rows=0 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -168,6 +169,7 @@ unaccounted leaves by template family:
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::function::_Callable
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::is_invocable_r
   kind=base-clause unaccounted=2 no-account=0 tus=1 template=std::ratio_less
+  kind=partial unaccounted=2 no-account=0 tus=1 template=std::__is_location_invariant
   kind=partial unaccounted=2 no-account=0 tus=1 template=std::filesystem::__detail::__is_path_iter_src
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::_Sp_counted_ptr_inplace
   kind=sat unaccounted=2 no-account=0 tus=1 template=std::__derived_from_ios_base

@@ -86,6 +86,9 @@ keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-paramete
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=spec-entry:mem-init@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=tokenless:type-query@17:38 in=mini::is_constructible_impl@17:7
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 discarded-only=candidate:lib::P::P(lib::R &&)@38:12 for=spec-entry:mem-init@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12@28:30
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 discarded-only=candidate:lib::P::P(lib::R &&)@38:12 for=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>@17:60
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 discarded-only=candidate:lib::P::P(lib::R &&)@38:12 for=tokenless:type-query@17:38 in=mini::is_constructible_impl@17:7@17:60
 keys  key=default:mini::base@23:61<lib::P>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:mini::base@23:61<lib::P>#1 delegation=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...>
 keys  key=default:mini::base@23:61<lib::P>#1 place=unplaced reason=class-definition

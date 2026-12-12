@@ -47,8 +47,8 @@ use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion, DeduceRegions,
     DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    InstReach, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
+    InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry,
+    PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
     REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
     REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
     RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
@@ -115,6 +115,9 @@ pub struct WrittenRefsSection {
     subst_outer_bound_entries: Vec<OuterBoundEntry>,
     /// Sparse per-key region declaration overrides (sorted by `SubstKeyId`).
     subst_key_region_decl: Vec<(SubstKeyId, DeclId)>,
+    /// Sparse per-key spelling records (sorted by `SubstKeyId`; §18.14.13,
+    /// WP-5118).
+    subst_key_spelling: Vec<(SubstKeyId, KeySpelling)>,
     /// Sparse per-key foreign row counts (sorted by `SubstKeyId`).
     subst_key_foreign: Vec<(SubstKeyId, u16)>,
     /// Sparse per-key miss counts (sorted by `SubstKeyId`).
@@ -320,6 +323,7 @@ impl WrittenRefs {
             subst_outer_bound: sorted(&self.subst.outer_bound),
             subst_outer_bound_entries: self.subst.outer_bound_entries.clone(),
             subst_key_region_decl: sorted(&self.subst.key_region_decl),
+            subst_key_spelling: sorted(&self.subst.key_spelling),
             subst_key_foreign: sorted(&self.subst.key_foreign),
             subst_key_misses: sorted(&self.subst.key_misses),
             subst_key_failures: sorted(&self.subst.key_failures),
@@ -504,6 +508,14 @@ impl WrittenRefs {
         {
             return Err("a substitution key region_decl out of order or out of range");
         }
+        if !s.subst_key_spelling.windows(2).all(|w| w[0].0 < w[1].0)
+            || !s
+                .subst_key_spelling
+                .iter()
+                .all(|&(id, x)| key_ok(id) && x.run_start as usize <= id.index())
+        {
+            return Err("a substitution key spelling out of order or out of range");
+        }
         if !s.subst_key_foreign.windows(2).all(|w| w[0].0 < w[1].0)
             || !s.subst_key_foreign.iter().all(|&(id, f)| key_ok(id) && f != 0)
         {
@@ -639,6 +651,13 @@ impl WrittenRefs {
         )
         .unwrap_or(u32::MAX);
         Ok(SubstTable {
+            // Discarded-only marks are not carried yet (§18.14.14): a
+            // carried key has no use-graph node, which reads as live.
+            discard_trials: Vec::new(),
+            discard_marks: Vec::new(),
+            discard_more: Vec::new(),
+            discard_unplaced: 0,
+            discard_rollback: None,
             on: s.keys_on,
             account_epoch: 0,
             keys: std::mem::take(&mut s.subst_keys),
@@ -652,6 +671,7 @@ impl WrittenRefs {
             outer_bound: s.subst_outer_bound.drain(..).collect(),
             outer_bound_entries: std::mem::take(&mut s.subst_outer_bound_entries),
             key_region_decl: s.subst_key_region_decl.drain(..).collect(),
+            key_spelling: s.subst_key_spelling.drain(..).collect(),
             key_foreign: s.subst_key_foreign.drain(..).collect(),
             key_misses: s.subst_key_misses.drain(..).collect(),
             key_not_reached_spans: s.subst_key_not_reached_spans.drain(..).collect(),
@@ -692,6 +712,7 @@ impl WrittenRefs {
             pattern_heads,
             inst_caller_events,
             inst_caller_seen,
+            spelling_dump: false,
             rejected_attempt_links: Vec::new(),
             misheaded_attempt_links: Vec::new(),
             dangling_handovers: Vec::new(),
@@ -1568,7 +1589,14 @@ impl Ast {
                     RootTag::Type => in_space(space::TYPE, x.raw() >> 3),
                 }
         });
-        if slots_ok { Ok(()) } else { Err("a root slot's handle out of range") }
+        if !slots_ok {
+            return Err("a root slot's handle out of range");
+        }
+        let spelling_ok = s.subst_key_spelling.iter().all(|(_, x)| {
+            in_space(space::ARG_LIST, crate::ids::RawId::raw(x.args))
+                && x.root.is_none_or(|q| in_space(space::TYPE, q.to_raw() >> 3))
+        });
+        if spelling_ok { Ok(()) } else { Err("a key spelling's handle out of range") }
     }
 }
 
@@ -2616,6 +2644,100 @@ mod tests {
         let k = t.commit_subst(K::Alias, O::Substituted, tu, l, 0, &[], &[RootSlot::expr(e)]);
         let back = WrittenRefs::from_section(t.section(), true).expect("expression slot");
         assert_eq!(back.subst_root(k.unwrap()), &[RootSlot::expr(e)]);
+    }
+
+    /// WP-5118: a key's spelling record (spec/ast.md §18.14.13) round-trips
+    /// through the PCH section, is classified per item, is dropped by a
+    /// keyless consumer, and a record out of order, of no key or with a
+    /// handle out of range fails the restore.
+    #[test]
+    #[allow(clippy::many_single_char_names, reason = "test locals")]
+    fn subst_spellings_round_trip_and_validation() {
+        use crate::written_refs::{
+            CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
+            SubstKind as K, SubstOutcome as O,
+        };
+        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+        let tu = DeclId::new(ast_tu_index());
+        let (mut ast, _) = with_args();
+        let int = crate::types::TemplateArg::ty(crate::types::BuiltinType::Int.qual_type());
+        let chr = crate::types::TemplateArg::ty(crate::types::BuiltinType::Long.qual_type());
+        let l = ast.types.arg_list(&[int, chr]);
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let n = ast.types.args(l).len();
+        let t = &mut ast.written_refs;
+        let k = t.commit_subst(K::Alias, O::Substituted, tu, l, 0, &[], &[]).unwrap();
+        let k2 = t.commit_subst(K::Satisfaction, O::Substituted, tu, l, 0, &[], &[]).unwrap();
+        let sp = KeySpelling {
+            args: l,
+            written: u16::try_from(n - 1).unwrap(),
+            rest: SpellingRest::Default,
+            formed: false,
+            root: None,
+            run_start: 0,
+            order_dependent: false,
+        };
+        t.set_subst_spelling(k, sp);
+        // Another run that spells the key as the record does (however it
+        // obtained the arguments) leaves it; one whose arguments or root
+        // print differently marks it order-dependent.
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k, &sp));
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k2, &sp));
+        let formed = KeySpelling { written: 0, formed: true, ..sp };
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k, &formed));
+        let swapped = KeySpelling { args: ast.types.arg_list(&[chr, int]), ..sp };
+        assert!(ast.written_refs.subst_spelling_differs(&ast, k, &swapped));
+        let rooted = KeySpelling { root: Some(crate::types::BuiltinType::Int.qual_type()), ..sp };
+        assert!(ast.written_refs.subst_spelling_differs(&ast, k, &rooted));
+        let t = &mut ast.written_refs;
+        t.mark_subst_spelling_order_dependent(k);
+        let sp = KeySpelling { order_dependent: true, ..sp };
+        assert_eq!(t.subst_spelling(k), Some(&sp));
+        assert!(t.subst_spelling(k2).is_none());
+        let items = ast.written_refs.subst_spellings(&ast, k);
+        let args: Vec<_> =
+            items.iter().filter(|(s, _)| matches!(s, SpellingSite::Arg { .. })).collect();
+        assert_eq!(args.len(), n);
+        assert!(matches!(args[0].1, Spelling::Written(SpellingForm::Arg(_))));
+        assert_eq!(args[n - 1].1, Spelling::CanonicalOnly(CanonicalOnly::Default));
+        let unrecorded = ast.written_refs.subst_spellings(&ast, k2);
+        assert!(
+            unrecorded
+                .iter()
+                .all(|(_, s)| *s == Spelling::CanonicalOnly(CanonicalOnly::NotRecorded))
+        );
+        assert!(ast.written_refs.subst_spelling_faults(&ast.types).is_empty());
+        let section = ast.written_refs.section();
+        let back = WrittenRefs::from_section(section.clone(), true).expect("spelling");
+        assert_eq!(back.subst_spelling(k), Some(&sp));
+        let bytes = put(&ast);
+        let (mut plain, _) = with_args();
+        assert_eq!(plain.types.arg_list(&[int, chr]), l);
+        let mut rd = Reader::new(&bytes);
+        plain.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert_eq!(plain.written_refs.subst_key_len(), 0);
+        assert!(plain.written_refs.subst_spelling_faults(&plain.types).is_empty());
+        let corrupt: [Corrupt; 4] = [
+            ("of no key", |s| s.subst_key_spelling[0].0 = SubstKeyId::from_index(7)),
+            ("out of order", |s| {
+                let x = s.subst_key_spelling[0];
+                s.subst_key_spelling.push(x);
+            }),
+            ("a root type out of range", |s| {
+                s.subst_key_spelling[0].1.root =
+                    Some(crate::ids::QualType::unqual(crate::ids::TypeId::new(u32::MAX >> 4)));
+            }),
+            ("a run that starts after its key", |s| s.subst_key_spelling[0].1.run_start = 1),
+        ];
+        let (mut ast2, _) = with_args();
+        assert_eq!(ast2.types.arg_list(&[int, chr]), l);
+        for (what, f) in corrupt {
+            let mut s = section.clone();
+            f(&mut s);
+            let bad = ast2.check_subst_extras(&s).is_err();
+            assert!(bad || WrittenRefs::from_section(s, true).is_err(), "{what}");
+        }
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of instantiations round-trip

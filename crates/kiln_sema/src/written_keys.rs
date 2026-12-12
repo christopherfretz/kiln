@@ -316,6 +316,21 @@ const OPERAND_WALK_CAP: u32 = 16;
 /// the bodies it reaches, each body once. Past it the evaluation charges.
 const BODY_CLOSURE_BUDGET: usize = 4096;
 
+/// The state of one variable initialization's walk through the
+/// constructor runs it reaches (WP-5115, `Sema::var_init_expr_charges`).
+#[derive(Default)]
+struct VarInitRun {
+    /// The first declarations of the functions whose run was queued.
+    seen: FxHashSet<DeclId>,
+    /// The local destructors [`Sema::body_stmt_parts`] already queued.
+    dtors: FxHashSet<DeclId>,
+    /// The statements and expressions walked in constructor runs, bounded
+    /// by [`BODY_CLOSURE_BUDGET`]: past it the variable charges.
+    nodes: usize,
+    /// Scratch for an expression's children.
+    children: Vec<ExprId>,
+}
+
 /// A memoized M2 operand walk of a class (spec/ast.md §18.14.11, WP-5033
 /// r3 F5), keyed by first declaration in `KeyScopes::operand_walks`. Both
 /// are pure functions of the class's (fixed) subobject structure and of
@@ -447,6 +462,21 @@ struct NsDecl {
     /// declaration's other entities wait on them, as they are missed by a
     /// declarator's miss.
     declarator_late: Vec<LateEdge>,
+    /// The classes in `extent_miss` whose completion a nested-name-specifier
+    /// requested while this extent was the innermost one, not yet charged:
+    /// a qualifier naming a class the declared entity is a member of is
+    /// not a read of it (an out-of-line definition, as inside the class;
+    /// spec/ast.md §18.14.11, WP-5106). Settled where the entity is known
+    /// ([`Sema::settle_ns_decl_quals`]), before any part's state is taken.
+    quals: Vec<DeclId>,
+    /// The deferred qualifier reads of a simple-declaration's
+    /// decl-specifiers: every declarator reads them, so each declarator
+    /// settles them against its own entity.
+    spec_quals: Vec<DeclId>,
+    /// Whether a class body began in the declaration: its class head was
+    /// accounted where the class's extent began
+    /// ([`Sema::note_class_head_extent`], WP-5106).
+    class_body: bool,
 }
 
 /// A lambda body's watch on the extent that holds its reads
@@ -999,6 +1029,9 @@ pub(crate) struct KeyScope {
     pub(crate) rows: Vec<SubstRef>,
     /// The key's root (§18.14.10), set once by the opening site.
     pub(crate) root: Vec<RootSlot>,
+    /// The spelling of the template-id the opening site converted
+    /// (§18.14.13, WP-5118), when it converted one.
+    pub(crate) spelling: Option<kiln_ast::written_refs::KeySpelling>,
     /// Append-only accounting events (reaches, credits, not-reached, reach-short).
     pub(crate) events: Vec<ScopeEvent>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
@@ -1037,6 +1070,13 @@ pub(crate) struct KeyScope {
     open_collector: Option<usize>,
     /// For `Skip` scopes of an already-committed key, that committed key id.
     existing_key: Option<SubstKeyId>,
+    /// Prototype (WP-5127): the scope's use-graph node + 1 (0: live).
+    pub(crate) dm_node: u32,
+    /// Prototype (WP-5127): the scope repeats an existing key.
+    pub(crate) dm_skip: bool,
+    /// `WrittenRefs::subst_key_len()` when this scope opened: the keys
+    /// committed from here on were committed by its run (§18.14.13).
+    key_mark: u32,
     /// The instantiated entities whose caller events
     /// ([`WrittenRefs::inst_caller_events`]) this scope already visited or
     /// queued for lazy materialization (§18.9.3, WP-4987, WP-4999, WP-5039).
@@ -1130,13 +1170,108 @@ impl NotedAttempt {
     }
 }
 
-/// Buffer of stamped selection attempts (WP-4790 D6).
-pub type AttemptBuf = Vec<NotedAttempt>;
+/// A discarded overload trial (spec/ast.md §18.14.14) carrying the home in
+/// which it ended: it travels with the attempts of that home to their
+/// selection place, which becomes the trial's place. Created only by
+/// `stamp_trial` or a keyless key-scope close (`rehome_trial`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotedTrial {
+    trial: u32,
+    home: NotedHome,
+}
+
+/// Buffer of stamped selection attempts (WP-4790 D6). It dereferences to
+/// the attempts alone; the discarded trials of §18.14.14 ride beside them
+/// and never change what a site decides from the attempts. A trial a
+/// buffer drops on the way has no place, which leaves its keys unmarked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttemptBuf {
+    attempts: Vec<NotedAttempt>,
+    trials: Vec<NotedTrial>,
+}
+
+impl AttemptBuf {
+    /// An empty buffer.
+    #[inline]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { attempts: Vec::new(), trials: Vec::new() }
+    }
+
+    /// Empties the attempts and the trials (shadows `Vec::clear`, so a
+    /// recycled buffer never carries a trial into another home).
+    #[inline]
+    pub fn clear(&mut self) {
+        self.attempts.clear();
+        self.trials.clear();
+    }
+
+    /// Whether the buffer holds neither attempts nor trials.
+    #[inline]
+    #[must_use]
+    pub fn is_unused(&self) -> bool {
+        self.attempts.is_empty() && self.trials.is_empty()
+    }
+
+    /// Moves `src`'s trials into `self`.
+    #[inline]
+    fn take_trials_from(&mut self, src: &mut Self) {
+        for t in src.trials.drain(..) {
+            push_trial(self, t);
+        }
+    }
+}
+
+impl std::ops::Deref for AttemptBuf {
+    type Target = Vec<NotedAttempt>;
+    #[inline]
+    fn deref(&self) -> &Vec<NotedAttempt> {
+        &self.attempts
+    }
+}
+
+impl std::ops::DerefMut for AttemptBuf {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Vec<NotedAttempt> {
+        &mut self.attempts
+    }
+}
+
+impl<'a> IntoIterator for &'a AttemptBuf {
+    type Item = &'a NotedAttempt;
+    type IntoIter = std::slice::Iter<'a, NotedAttempt>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.attempts.iter()
+    }
+}
+
+impl IntoIterator for AttemptBuf {
+    type Item = NotedAttempt;
+    type IntoIter = std::vec::IntoIter<NotedAttempt>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.attempts.into_iter()
+    }
+}
+
+impl FromIterator<NotedAttempt> for AttemptBuf {
+    fn from_iter<I: IntoIterator<Item = NotedAttempt>>(iter: I) -> Self {
+        Self { attempts: iter.into_iter().collect(), trials: Vec::new() }
+    }
+}
 
 #[inline]
 fn push_attempt(dst: &mut AttemptBuf, a: NotedAttempt) {
     if !dst.contains(&a) {
         dst.push(a);
+    }
+}
+
+#[inline]
+fn push_trial(dst: &mut AttemptBuf, t: NotedTrial) {
+    if !dst.trials.contains(&t) {
+        dst.trials.push(t);
     }
 }
 
@@ -1221,6 +1356,14 @@ struct PatternMemberExtent {
     last: Option<DeclId>,
     /// The written-name table's length then.
     names: usize,
+    /// Whether the class is in a dependent context: otherwise the extent
+    /// only takes the declaration's head (WP-5106) and observes the rest.
+    dependent: bool,
+    /// `extents.len()` with this extent open.
+    depth: u32,
+    /// Whether the extent had missed where a class the declaration defines
+    /// began its own extent: the class head's part (WP-5106).
+    head: Option<bool>,
 }
 
 /// A variable template specialization's initializer that is one builtin
@@ -1443,6 +1586,8 @@ fn bump_inst_event_work() {
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
+    /// Prototype (WP-5127): the discarded-candidate use graph.
+    pub(crate) dm: crate::discard_marks::UseGraph,
     /// Whether a completed instantiation's caller events reach a `Miss`,
     /// directly or through its `Inst` links (WP-5039): memoized, since a
     /// completed instantiation's caller events no longer change.
@@ -1625,6 +1770,10 @@ pub(crate) struct KeyScopes {
     /// trait's location (WP-5055 §3.5; reported at the end of the unit).
     #[cfg(debug_assertions)]
     stray_trait_reads: Vec<(Loc, DeclId)>,
+    /// Templated entities declared by a missed namespace-scope declaration
+    /// whose miss bound no bit and charged no observer (WP-5106; recorded
+    /// with `KILN_VERIFY_WRITTEN_REFS=1`, reported at the end of the unit).
+    unbound_holders: Option<Vec<DeclId>>,
     /// Cleared buffers for the next scopes.
     pool: Vec<Vec<SubstRef>>,
     /// Cleared root buffers for the next scopes.
@@ -1646,7 +1795,7 @@ pub(crate) struct KeyScopes {
     declared_places: Vec<DeclaredPlace>,
     /// `(frames.len(), synth.len())` stamps pushed by `lend_oven` for D3
     /// constant-evaluation-outside-frame exemption.
-    const_eval_stamps: Vec<(usize, usize)>,
+    pub(crate) const_eval_stamps: Vec<(usize, usize)>,
     /// Transient non-template expression-row places (`!self.in_template()`),
     /// cleared once the enclosing non-template function or instantiation finishes
     /// so concrete expressions never bloat carried `WrittenRefs::spec_nodes`.
@@ -1705,18 +1854,6 @@ pub(crate) struct KeyScopes {
     /// (the template-parameter shadow check): its base-choice and member
     /// bit reads are not reads of the unit (rules L and M). Transient.
     reads_muted: std::cell::Cell<u32>,
-    /// The base-choice and member-bit reads (rules L and M) made while a
-    /// template head is open outside instantiation, with the written-refs
-    /// position of each: a partial specialization's template-argument list
-    /// is read before its class extent opens, which takes them over
-    /// ([`Sema::begin_class_extent`]). Cleared when no head is open.
-    /// Transient.
-    head_reads: std::cell::RefCell<Vec<(u32, DeclId, bool)>>,
-    /// The variable templates whose head is open, with the number of heads
-    /// open when each took its head: its head's, declaration's and
-    /// initializer's reads are taken over when that head ends
-    /// ([`Sema::note_template_head_reads`]). Transient.
-    pub(crate) head_vars: Vec<(usize, DeclId, DeclId)>,
     /// Memoized [`Sema::base_choice_missed`] answers of complete classes,
     /// valid for `base_choice_partials` partial specializations (purity
     /// depends on them). Transient.
@@ -2244,6 +2381,7 @@ impl Sema<'_, '_> {
     /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
     pub fn set_verify_written_refs(&mut self, verify: bool) {
         self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
+        self.key_scopes.unbound_holders = verify.then(Vec::new);
     }
 
     /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
@@ -2390,6 +2528,7 @@ impl Sema<'_, '_> {
             KeyMode::Record
         };
         let open_collector = self.innermost_collector_index();
+        let key_mark = u32::try_from(self.ast.written_refs.subst_key_len()).unwrap_or(u32::MAX);
         let spec_mark = self.ast.written_refs.spec_len_raw();
         let tl_mark = self.ast.written_refs.token_less_len_raw();
         let index = self.key_scopes.scopes.len();
@@ -2411,7 +2550,12 @@ impl Sema<'_, '_> {
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        let (dm_node, dm_skip) =
+            if self.dm_on() { self.dm_scope_open(kind, existing_key) } else { (0, false) };
         self.key_scopes.scopes.push(KeyScope {
+            dm_node,
+            dm_skip,
+            spelling: None,
             kind,
             template,
             region_decl,
@@ -2447,6 +2591,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key,
+            key_mark,
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
@@ -2481,6 +2626,7 @@ impl Sema<'_, '_> {
         let template = self.ast.first(template);
         let region_decl = self.inst_template(template);
         let open_collector = self.innermost_collector_index();
+        let key_mark = u32::try_from(self.ast.written_refs.subst_key_len()).unwrap_or(u32::MAX);
         let spec_mark = self.ast.written_refs.spec_len_raw();
         let tl_mark = self.ast.written_refs.token_less_len_raw();
         let index = self.key_scopes.scopes.len();
@@ -2502,7 +2648,12 @@ impl Sema<'_, '_> {
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        let (dm_node, dm_skip) =
+            if self.dm_on() { self.dm_scope_open(SubstKind::Deduction, None) } else { (0, false) };
         self.key_scopes.scopes.push(KeyScope {
+            dm_node,
+            dm_skip,
+            spelling: None,
             kind: SubstKind::Deduction,
             template,
             region_decl,
@@ -2538,6 +2689,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key: None,
+            key_mark,
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
@@ -2646,6 +2798,101 @@ impl Sema<'_, '_> {
         root.extend_from_slice(slots);
     }
 
+    /// Sets the spelling of scope `id` (§18.14.13, WP-5118): the converted
+    /// arguments of the template-id its site converted, sugared, how many
+    /// came from the template-id's arguments, where the others came from,
+    /// and whether the template-id was formed by the compiler. Nothing for
+    /// arguments that do not line up with the scope's. A later run of a
+    /// committed key (not a silenced trial, not an image build) compares
+    /// its spelling with the key's record, which it marks order-dependent
+    /// when the sugar differs; a scope that does not record keeps nothing.
+    pub(crate) fn key_scope_set_spelling(
+        &mut self,
+        id: KeyScopeId,
+        args: ArgListId,
+        written: usize,
+        formed: bool,
+        rest: kiln_ast::written_refs::SpellingRest,
+    ) {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return };
+        if self.ast.types.canonical_args(args) != s.args {
+            return;
+        }
+        let sp = kiln_ast::written_refs::KeySpelling {
+            args,
+            written: u16::try_from(written.min(self.ast.types.args(args).len()))
+                .unwrap_or(u16::MAX),
+            rest,
+            formed,
+            root: None,
+            run_start: s.key_mark,
+            order_dependent: false,
+        };
+        if let Some(existing) = s.existing_key
+            && id.0 >= self.key_scopes.silenced()
+            && self.key_scopes.image_builds == 0
+            && let Some(rec) = self.ast.written_refs.subst_spelling(existing)
+        {
+            // The root as built comes later
+            // (`key_scope_check_spelling_root`).
+            let sp = kiln_ast::written_refs::KeySpelling { root: rec.root, ..sp };
+            if self.ast.written_refs.subst_spelling_differs(&self.ast, existing, &sp) {
+                self.ast.written_refs.mark_subst_spelling_order_dependent(existing);
+            }
+        }
+        if self.key_scope_records(id) {
+            self.key_scopes.scopes[id.0 as usize].spelling = Some(sp);
+        }
+    }
+
+    /// Sets the root type of scope `id`'s spelling (§18.14.13): the type
+    /// its run built before the root was canonicalized, when that changed
+    /// it.
+    pub(crate) fn key_scope_set_spelling_root(&mut self, id: KeyScopeId, built: QualType) {
+        if !self.key_scope_records(id) {
+            return;
+        }
+        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        let changed = match s.root.as_slice() {
+            [slot] => slot.as_type().is_some_and(|r| r != built),
+            _ => false,
+        };
+        if let Some(sp) = s.spelling.as_mut().filter(|_| changed) {
+            sp.root = Some(built);
+        }
+    }
+
+    /// For a later run of a committed key (scope `id` of an existing key,
+    /// not a silenced trial, not an image build), compares the root type
+    /// it built (`dependent`: its arguments are dependent, so the record
+    /// keeps a root that canonicalizing changed, as
+    /// [`Self::key_scope_set_spelling_root`] does) with the key's record,
+    /// which it marks order-dependent when they print differently
+    /// (§18.14.13).
+    pub(crate) fn key_scope_check_spelling_root(
+        &mut self,
+        id: KeyScopeId,
+        built: QualType,
+        dependent: bool,
+    ) {
+        if self.key_scopes.image_builds != 0 || id.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let Some(existing) = self.key_scopes.scopes.get(id.0 as usize).and_then(|s| s.existing_key)
+        else {
+            return;
+        };
+        let Some(&rec) = self.ast.written_refs.subst_spelling(existing) else { return };
+        let root = match self.ast.written_refs.subst_root(existing) {
+            [slot] if dependent => slot.as_type().filter(|&r| r != built).map(|_| built),
+            _ => None,
+        };
+        let run = kiln_ast::written_refs::KeySpelling { root, ..rec };
+        if self.ast.written_refs.subst_spelling_differs(&self.ast, existing, &run) {
+            self.ast.written_refs.mark_subst_spelling_order_dependent(existing);
+        }
+    }
+
     /// Adds the non-type parameter type slots after a partial match's arguments.
     pub(crate) fn key_scope_append_root(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
         if self.key_scope_records(id) {
@@ -2715,6 +2962,21 @@ impl Sema<'_, '_> {
         reason = "closes attempt-capable key scopes, forwards withheld VarInit/ConstexprBody attempt edges, and finishes attempt links"
     )]
     pub(crate) fn close_attempt_key_with_omission(
+        &mut self,
+        id: KeyScopeId,
+        close: CloseKind<'_>,
+    ) -> (Option<SubstKeyId>, bool) {
+        let dm = self.key_scopes.scopes.get(id.0 as usize).map(|s| (s.dm_node, s.dm_skip));
+        let before = self.ast.written_refs.subst_key_len();
+        let r = self.close_attempt_key_inner(id, close);
+        if let Some((n, skip)) = dm {
+            self.dm_scope_closed(n, skip, r.0, before, false);
+        }
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the close body, split from its use-graph hook")]
+    fn close_attempt_key_inner(
         &mut self,
         id: KeyScopeId,
         close: CloseKind<'_>,
@@ -3411,6 +3673,7 @@ impl Sema<'_, '_> {
     /// current `selection_home()`, or flags `PLACE_INCOMPLETE(reason)` and
     /// returns `None` in an exempt home.
     fn stamp_attempt(&mut self, key: SubstKeyId) -> Option<NotedAttempt> {
+        self.dm_use_key(key);
         match self.selection_home() {
             SelectionHome::Exempt(reason) => {
                 self.ast.written_refs.note_place_incomplete(key, reason);
@@ -3548,6 +3811,169 @@ impl Sema<'_, '_> {
         self.sink_link(place, a.key, owner);
     }
 
+    /// The use graph's sink for a discarded trial (spec/ast.md §18.14.14):
+    /// stamps it with the current home and routes it like an attempt, so
+    /// its place is the selection place its set's attempts reach.
+    pub(crate) fn note_discarded_trial(&mut self, trial: u32) {
+        if let Some(t) = self.stamp_trial(trial) {
+            self.route_trial(t);
+        }
+    }
+
+    /// The only constructor of a [`NotedTrial`] from the current home; an
+    /// exempt home leaves the trial without a place.
+    fn stamp_trial(&self, trial: u32) -> Option<NotedTrial> {
+        self.current_noted_home().map(|home| NotedTrial { trial, home })
+    }
+
+    /// [`Self::rehome`] for a trial: a keyless close restamps a trial noted
+    /// in the closing scope; any other trial is left without a place.
+    fn rehome_trial(
+        &self,
+        t: NotedTrial,
+        closing_scope: KeyScopeId,
+        closing_serial: u32,
+    ) -> Option<NotedTrial> {
+        if t.home != (NotedHome::Key { scope: closing_scope, serial: closing_serial }) {
+            return None;
+        }
+        self.stamp_trial(t.trial)
+    }
+
+    /// [`Self::route_attempt`] for a trial, routed as an attempt key would
+    /// be. Where an attempt would be refused or left unplaced, the trial is
+    /// dropped: it has no place, so its keys stay unmarked.
+    fn route_trial(&mut self, t: NotedTrial) {
+        let open_collector = self
+            .key_scopes
+            .attempt_collectors
+            .last()
+            .is_some_and(|c| !self.has_boundary_since(c.stamp));
+        match self.selection_home() {
+            SelectionHome::Exempt(_) => {}
+            SelectionHome::Key(scope_id) => {
+                if open_collector {
+                    push_trial(&mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf, t);
+                } else {
+                    push_trial(&mut self.key_scopes.scopes[scope_id.0 as usize].attempt_keys, t);
+                }
+            }
+            SelectionHome::Unit | SelectionHome::Entity { .. } => {
+                if open_collector {
+                    push_trial(&mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf, t);
+                } else if let Some(performer) = self.current_declared_performer()
+                    && !self.refuses_held_home(self.held_conversion_place(performer), t.home)
+                {
+                    self.sink_trial(performer, t);
+                }
+            }
+        }
+    }
+
+    /// [`Self::sink_attempt`] for a trial: routes by `t.home` alone, and
+    /// gives the trial `performer`'s place when the place is live, headed
+    /// at the performer and accepted by the home's owner check. The first
+    /// place a trial gets is kept.
+    fn sink_trial(&mut self, performer: Performer, t: NotedTrial) {
+        let place = performer.place();
+        let owner = match t.home {
+            NotedHome::Unit => AttemptOwner::Unit,
+            NotedHome::Entity { entity, synth_class } => {
+                AttemptOwner::Entity { entity, synth_class }
+            }
+            NotedHome::Key { scope, serial } => {
+                let Some(s) = self.key_scopes.scopes.get(scope.0 as usize) else { return };
+                if s.serial != serial {
+                    return;
+                }
+                let (spec_mark, tl_mark) = (s.spec_mark, s.tl_mark);
+                let is_fresh_row = match place {
+                    Some(p @ SelectionPlace::Spec(sid)) => {
+                        sid.index() >= spec_mark && self.ast.written_refs.is_selection_place_live(p)
+                    }
+                    Some(p @ SelectionPlace::TokenLess(tl)) => {
+                        tl.index() >= tl_mark && self.ast.written_refs.is_selection_place_live(p)
+                    }
+                    _ => false,
+                };
+                if is_fresh_row {
+                    push_trial(
+                        &mut self.key_scopes.scopes[scope.0 as usize].sfinae_attempt_keys,
+                        t,
+                    );
+                    AttemptOwner::Key { key: None, spec_mark, tl_mark }
+                } else {
+                    push_trial(&mut self.key_scopes.scopes[scope.0 as usize].attempt_keys, t);
+                    return;
+                }
+            }
+        };
+        let Some(place) = place else { return };
+        if !self.ast.written_refs.is_selection_place_live(place)
+            || self
+                .ast
+                .written_refs
+                .selection_place_head_mismatch(place, performer.head())
+                .is_some()
+            || !self.ast.attempt_place_matches_owner(place, owner)
+        {
+            return;
+        }
+        self.dm_place_trial(t.trial, place);
+    }
+
+    /// [`Self::finish_scope_attempt_keys`] for the trials of a closing key
+    /// scope: a commit places them at `Subst(owner)` (a trial already
+    /// placed at a row the scope recorded keeps that place); a keyless
+    /// close restamps them to the enclosing home.
+    #[allow(clippy::too_many_arguments, reason = "finish_scope_attempt_keys's")]
+    fn finish_scope_trials(
+        &mut self,
+        closing_scope: KeyScopeId,
+        closing_serial: u32,
+        owner_key: Option<SubstKeyId>,
+        open_collector: Option<usize>,
+        (spec_mark, tl_mark): (usize, usize),
+        trials: &[NotedTrial],
+        sfinae_trials: &[NotedTrial],
+    ) {
+        if trials.is_empty() && sfinae_trials.is_empty() {
+            return;
+        }
+        let expected_home = NotedHome::Key { scope: closing_scope, serial: closing_serial };
+        if let Some(owner) = owner_key {
+            let place = SelectionPlace::Subst(owner);
+            let owner_info = AttemptOwner::Key { key: Some(owner), spec_mark, tl_mark };
+            if !self.ast.attempt_place_matches_owner(place, owner_info) {
+                return;
+            }
+            for t in trials.iter().chain(sfinae_trials) {
+                if t.home == expected_home && !self.dm_trial_placed(t.trial) {
+                    self.dm_place_trial(t.trial, place);
+                }
+            }
+            return;
+        }
+        let target_collector = open_collector.filter(|&idx| {
+            self.key_scopes
+                .attempt_collectors
+                .get(idx)
+                .is_some_and(|c| !self.has_boundary_since(c.stamp))
+        });
+        for &t in trials.iter().chain(sfinae_trials) {
+            if self.dm_trial_placed(t.trial) {
+                continue;
+            }
+            if let Some(restamped) = self.rehome_trial(t, closing_scope, closing_serial) {
+                if let Some(idx) = target_collector {
+                    push_trial(&mut self.key_scopes.attempt_collectors[idx].buf, restamped);
+                } else {
+                    self.route_trial(restamped);
+                }
+            }
+        }
+    }
+
     /// Index of the innermost open collector in the current home (if any).
     fn innermost_collector_index(&self) -> Option<usize> {
         let last_idx = self.key_scopes.attempt_collectors.len().checked_sub(1)?;
@@ -3581,7 +4007,7 @@ impl Sema<'_, '_> {
     /// Pops the innermost selection-place attempt collector frame (R2).
     #[inline]
     pub fn pop_attempt_collector(&mut self) -> AttemptBuf {
-        self.key_scopes.attempt_collectors.pop().map_or_else(Vec::new, |c| c.buf)
+        self.key_scopes.attempt_collectors.pop().map_or_else(AttemptBuf::new, |c| c.buf)
     }
 
     /// Returns a cleared attempt buffer to the pool (bounded so an outlier
@@ -3597,10 +4023,11 @@ impl Sema<'_, '_> {
     /// Merges stamped attempts from `src` into `dst` (preserving note-time
     /// stamps) and recycles `src` (WP-4790 D6).
     #[inline]
-    pub(crate) fn merge_attempts(&mut self, dst: &mut AttemptBuf, src: AttemptBuf) {
+    pub(crate) fn merge_attempts(&mut self, dst: &mut AttemptBuf, mut src: AttemptBuf) {
         for &a in &src {
             push_attempt(dst, a);
         }
+        dst.take_trials_from(&mut src);
         self.recycle_attempt_vec(src);
     }
 
@@ -3802,6 +4229,9 @@ impl Sema<'_, '_> {
         for &a in &attempts {
             self.sink_attempt(performer, a);
         }
+        for &t in &attempts.trials {
+            self.sink_trial(performer, t);
+        }
         self.recycle_attempt_vec(attempts);
     }
 
@@ -3830,6 +4260,11 @@ impl Sema<'_, '_> {
             };
             self.sink_attempt(to, a);
         }
+        for &t in &attempts.trials {
+            if !self.refuses_held_home(held, t.home) {
+                self.sink_trial(performer, t);
+            }
+        }
         self.recycle_attempt_vec(attempts);
     }
 
@@ -3856,10 +4291,15 @@ impl Sema<'_, '_> {
     /// because `a`'s `Unit`/`Entity` home cannot own it (the sink's own owner
     /// check). Key-homed attempts are never refused here.
     fn refuses_held(&self, held: Option<SelectionPlace>, a: NotedAttempt) -> bool {
+        self.refuses_held_home(held, a.home)
+    }
+
+    /// [`Self::refuses_held`] for anything noted in `home`.
+    fn refuses_held_home(&self, held: Option<SelectionPlace>, home: NotedHome) -> bool {
         let Some(p) = held else {
             return false;
         };
-        let owner = match a.home {
+        let owner = match home {
             NotedHome::Unit => AttemptOwner::Unit,
             NotedHome::Entity { entity, synth_class } => {
                 AttemptOwner::Entity { entity, synth_class }
@@ -3882,7 +4322,7 @@ impl Sema<'_, '_> {
         let r = f(self);
         if collecting {
             let attempts = self.pop_attempt_collector();
-            if !attempts.is_empty() {
+            if !attempts.is_unused() {
                 self.attach_selection_attempts(performer.unwrap(), attempts);
             }
         }
@@ -3896,7 +4336,7 @@ impl Sema<'_, '_> {
         performers: &[Performer],
         attempts: AttemptBuf,
     ) {
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -3908,6 +4348,9 @@ impl Sema<'_, '_> {
             for &a in &attempts {
                 self.sink_attempt(performer, a);
             }
+            for &t in &attempts.trials {
+                self.sink_trial(performer, t);
+            }
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -3918,6 +4361,9 @@ impl Sema<'_, '_> {
     pub fn propagate_selection_attempts(&mut self, attempts: AttemptBuf) {
         for &a in &attempts {
             self.route_attempt(a);
+        }
+        for &t in &attempts.trials {
+            self.route_trial(t);
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -3933,8 +4379,8 @@ impl Sema<'_, '_> {
 
     /// Stashes collected stamped attempts for expression `expr` as a hand-over
     /// within the same full-expression (R4; verified empty when its home ends).
-    pub fn stash_expr_attempts(&mut self, expr: ExprId, attempts: AttemptBuf) {
-        if attempts.is_empty() {
+    pub fn stash_expr_attempts(&mut self, expr: ExprId, mut attempts: AttemptBuf) {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -3949,6 +4395,7 @@ impl Sema<'_, '_> {
                 for &a in &attempts {
                     push_attempt(dst, a);
                 }
+                dst.take_trials_from(&mut attempts);
                 self.recycle_attempt_vec(attempts);
             }
         }
@@ -3958,9 +4405,9 @@ impl Sema<'_, '_> {
     #[inline]
     pub(crate) fn take_expr_attempts(&mut self, expr: ExprId) -> AttemptBuf {
         if self.key_scopes.expr_attempts.is_empty() {
-            return Vec::new();
+            return AttemptBuf::new();
         }
-        self.key_scopes.expr_attempts.remove(&expr).map_or_else(Vec::new, |(_, _, v)| v)
+        self.key_scopes.expr_attempts.remove(&expr).map_or_else(AttemptBuf::new, |(_, _, v)| v)
     }
 
     /// Drains any stashed expression attempts for synthetic expressions built
@@ -4087,6 +4534,15 @@ impl Sema<'_, '_> {
         sfinae_attempt_keys: AttemptBuf,
     ) {
         let expected_home = NotedHome::Key { scope: closing_scope, serial: closing_serial };
+        self.finish_scope_trials(
+            closing_scope,
+            closing_serial,
+            owner_key,
+            open_collector,
+            (spec_mark, tl_mark),
+            &attempt_keys.trials,
+            &sfinae_attempt_keys.trials,
+        );
         if let Some(owner) = owner_key {
             let place = SelectionPlace::Subst(owner);
             let owner_info = AttemptOwner::Key { key: Some(owner), spec_mark, tl_mark };
@@ -4506,6 +4962,7 @@ impl Sema<'_, '_> {
         // G4 (spec/ast.md §18.14.11, WP-5055): a requested completion is
         // read.
         self.note_class_read(spec);
+        self.dm_use_class(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
         // An open extent of a variable `spec` takes its misses (A4). A
@@ -4525,7 +4982,20 @@ impl Sema<'_, '_> {
             .chain(&self.suspended_defining)
             .any(|&x| self.ast.first(x) == spec);
         if self.templ.extent_miss.contains(&spec) {
-            if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
+            let deferred = !reads_bases
+                && !being_defined
+                && self.inst.stack.is_empty()
+                && self.ns_decl_innermost().is_some();
+            if deferred {
+                // A qualifier at namespace scope: charged when the declared
+                // entity is known, unless it is a member of `spec`
+                // ([`Self::settle_ns_decl_quals`], WP-5106).
+                if let Some(n) = self.key_scopes.ns_decls.last_mut()
+                    && !n.quals.contains(&spec)
+                {
+                    n.quals.push(spec);
+                }
+            } else if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             } else {
                 // Excused by the reader's context (WP-5059 r3).
@@ -4665,6 +5135,40 @@ impl Sema<'_, '_> {
 
     /// Closes a function template `Deduction` key scope (§18.14.12).
     pub(crate) fn close_deduction_key(
+        &mut self,
+        id: KeyScopeId,
+        close: DeductionClose<'_>,
+    ) -> Option<SubstKeyId> {
+        let conduit = !matches!(close, DeductionClose::Aborted);
+        self.close_deduction_key_as(id, close, conduit)
+    }
+
+    /// [`Self::close_deduction_key`] with `Aborted` for an attempt whose
+    /// associated constraints failed while its scope held no evidence: the
+    /// table closes it as aborted (nothing committed), while the use graph
+    /// keeps the scope a conduit, as for any failure that ran to its end
+    /// (spec/ast.md §18.14.14).
+    pub(crate) fn close_deduction_key_unrecorded(&mut self, id: KeyScopeId) {
+        let _ = self.close_deduction_key_as(id, DeductionClose::Aborted, true);
+    }
+
+    fn close_deduction_key_as(
+        &mut self,
+        id: KeyScopeId,
+        close: DeductionClose<'_>,
+        conduit: bool,
+    ) -> Option<SubstKeyId> {
+        let dm = self.key_scopes.scopes.get(id.0 as usize).map(|s| (s.dm_node, s.dm_skip));
+        let before = self.ast.written_refs.subst_key_len();
+        let r = self.close_deduction_key_inner(id, close);
+        if let Some((n, skip)) = dm {
+            self.dm_scope_closed(n, skip, r, before, conduit);
+        }
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the close body, split from its use-graph hook")]
+    fn close_deduction_key_inner(
         &mut self,
         id: KeyScopeId,
         close: DeductionClose<'_>,
@@ -6803,20 +7307,65 @@ impl Sema<'_, '_> {
     /// here or earlier, so its reads are not this initialization's to
     /// note). The namespace-scope declaration extent (WP-5062) holds both
     /// in a variable of non-dependent type.
+    ///
+    /// Whatever the variable's type, the walk also follows each construction
+    /// (and each temporary's destructor) into the run of its constexpr
+    /// constructor (WP-5115), as the key path's body closure
+    /// ([`Self::body_closure`]) does: the ctor-initializers, written ones
+    /// and the implicit base and member constructions alike, the body, the
+    /// default arguments of the constructors these run, the default member
+    /// initializers they use, and the constexpr functions they call or name
+    /// (a lambda's call operator, a function template specialization, a
+    /// non-template constexpr function, a static member function, a virtual
+    /// member of a constructed class), each once
+    /// ([`Self::push_var_init_run`]). In a run, and in a default member
+    /// initializer the initializer uses directly (an aggregate's), a
+    /// `noexcept` operator that is not value-dependent charges, as for a
+    /// variable of dependent type; so does a function the key path would
+    /// charge: one whose body extent missed, or whose definition is
+    /// dependent with no complete `ConstexprBody` key over its body. A
+    /// class template's default member initializer, default argument or
+    /// ctor-initializer is resolved once at its definition, where neither
+    /// the part's read scope nor its declaration extent sees an exception
+    /// specification computed earlier, so `template <class T> constexpr
+    /// int w = Dk<int>().v;` over `int v = noexcept(W<long>()) ? 1 : 2;`
+    /// would otherwise prove a value that follows `W<long>`'s exception
+    /// specification. The run is bounded by [`BODY_CLOSURE_BUDGET`] nodes,
+    /// past which the variable charges. It fails closed, as the rule above
+    /// does: a `noexcept` over a clean exception specification charges
+    /// too, and so does a polymorphic class template specialization's
+    /// object.
+    #[allow(clippy::too_many_lines, reason = "closed initializer walk over ExprKind")]
     fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let missed = |d: DeclId| self.extent_bit(ast.first(d));
-        let mut pending = vec![init];
-        while let Some(e) = pending.pop() {
+        // Each entry carries whether it is part of the run of a
+        // construction's constructor (WP-5115): its ctor-initializers,
+        // written or implicit, its body, the default member initializers
+        // and default arguments they use, and the bodies of the functions
+        // they call.
+        let mut pending = vec![(init, false)];
+        let mut run = VarInitRun::default();
+        while let Some((e, ctor_run)) = pending.pop() {
+            if ctor_run {
+                run.nodes += 1;
+                if run.nodes > BODY_CLOSURE_BUDGET {
+                    return true;
+                }
+            }
             match ex.get(e).kind() {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
                     let k = self.kind_of(d);
-                    if dependent && k.is_function() && self.var_init_body_charges(d) {
-                        return true;
-                    }
-                    if k == DeclKind::EnumConstant {
+                    if k.is_function() {
+                        if dependent && self.var_init_body_charges(d) {
+                            return true;
+                        }
+                        if ctor_run && !self.push_var_init_run(d, &mut run, &mut pending) {
+                            return true;
+                        }
+                    } else if k == DeclKind::EnumConstant {
                         if ast.decls.get(d).ctx().is_some_and(missed) {
                             return true;
                         }
@@ -6828,33 +7377,64 @@ impl Sema<'_, '_> {
                         return true;
                     }
                 }
-                ExprKind::CXXNoexceptExpr if dependent && !self.expr_is_value_dependent(e) => {
+                // In a constructor's run whatever the variable's type, as for
+                // a variable of dependent type.
+                ExprKind::CXXNoexceptExpr
+                    if (dependent || ctor_run) && !self.expr_is_value_dependent(e) =>
+                {
                     return true;
                 }
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
-                    if dependent
-                        && self.callee_decl(e).is_some_and(|f| self.var_init_body_charges(f)) =>
-                {
-                    return true;
+                | ExprKind::UserDefinedLiteral => {
+                    if let Some(f) = self.callee_decl(e) {
+                        if dependent && self.var_init_body_charges(f) {
+                            return true;
+                        }
+                        if ctor_run && !self.push_var_init_run(f, &mut run, &mut pending) {
+                            return true;
+                        }
+                    }
                 }
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXInheritedCtorInitExpr
-                    if dependent && self.var_init_body_charges(ex.constructor(e)) =>
-                {
-                    return true;
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    let ctor = ex.constructor(e);
+                    if dependent && self.var_init_body_charges(ctor) {
+                        return true;
+                    }
+                    // Every construction runs its constructor (WP-5115). As
+                    // in the key path's body closure, a polymorphic class
+                    // template specialization's object charges, and a virtual
+                    // call on the object can dispatch to any virtual member
+                    // of its class.
+                    let ty = ex.get(e).ty();
+                    if self.is_polymorphic_template_spec_type(ty) {
+                        return true;
+                    }
+                    let mut runs = vec![ctor];
+                    self.push_virtual_members(ty, &mut runs);
+                    if runs.into_iter().any(|f| !self.push_var_init_run(f, &mut run, &mut pending))
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::CXXBindTemporaryExpr => {
+                    let dtor = ex.bound_destructor(e);
+                    if dependent && self.var_init_body_charges(dtor) {
+                        return true;
+                    }
+                    if !self.push_var_init_run(dtor, &mut run, &mut pending) {
+                        return true;
+                    }
                 }
                 ExprKind::CXXDefaultArgExpr => {
-                    pending.extend(
-                        ast.decls.param(ex.default_arg_param(e)).and_then(|p| p.default_arg),
-                    );
+                    pending.extend(ast.default_arg_expr(e).map(|d| (d, ctor_run)));
                     continue;
                 }
                 ExprKind::CXXDefaultInitExpr => {
-                    pending.extend(ast.decls.field(ex.default_init_field(e)).and_then(|f| f.init));
+                    pending.extend(ast.default_init_expr(e).map(|d| (d, true)));
                     continue;
                 }
                 ExprKind::UnaryExprOrTypeTraitExpr
@@ -6865,9 +7445,71 @@ impl Sema<'_, '_> {
                 | ExprKind::ConceptSpecializationExpr => continue,
                 _ => {}
             }
-            ex.children_into(e, &ast.lists, &mut pending);
+            ex.children_into(e, &ast.lists, &mut run.children);
+            pending.extend(run.children.drain(..).map(|c| (c, ctor_run)));
         }
         false
+    }
+
+    /// Queues the run of constexpr function `f` that a variable's
+    /// initialization reaches through a construction (WP-5115,
+    /// [`Self::var_init_expr_charges`]), once per walk: its
+    /// ctor-initializers (written and implicit) and the expressions of its
+    /// body, each part of a constructor's run, and the destructors of its
+    /// local variables in turn. A function that is not constexpr runs in no
+    /// constant evaluation. `false` when the body has a statement form the
+    /// walk does not list ([`Self::body_stmt_parts`]): the variable charges.
+    fn push_var_init_run(
+        &self,
+        f: DeclId,
+        run: &mut VarInitRun,
+        pending: &mut Vec<(ExprId, bool)>,
+    ) -> bool {
+        let ast = &self.ast;
+        let constexpr = |g: DeclId| {
+            ast.decls.function(g).is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None)
+        };
+        let mut work = vec![f];
+        while let Some(g) = work.pop() {
+            if !self.kind_of(g).is_function() || !constexpr(g) {
+                continue;
+            }
+            if !run.seen.insert(ast.first(g)) {
+                continue;
+            }
+            // What the key path's body closure charges a function it names
+            // for: a body extent that missed, and a definition that is
+            // dependent with no complete `ConstexprBody` key over its body.
+            if self.body_missed(g)
+                || (self.has_dependent_constexpr_definition(g) && self.var_init_body_charges(g))
+            {
+                return false;
+            }
+            // A body not instantiated yet is its pattern's, as the key
+            // path's body closure takes it.
+            let def = Some(ast.definition(g).unwrap_or(g))
+                .filter(|&d| ast.decls.function(d).is_some_and(|x| x.body.is_some()))
+                .unwrap_or_else(|| {
+                    let p = ast.function_pattern(g);
+                    ast.definition(p).unwrap_or(p)
+                });
+            pending.extend(ast.ctor_inits(def).map(|i| (i.init, true)));
+            let mut stmts: Vec<kiln_ast::StmtId> =
+                ast.decls.function(def).and_then(|x| x.body).into_iter().collect();
+            let mut exprs = Vec::new();
+            let mut locals = Vec::new();
+            while let Some(s) = stmts.pop() {
+                run.nodes += 1;
+                if run.nodes > BODY_CLOSURE_BUDGET
+                    || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut locals, &mut run.dtors)
+                {
+                    return false;
+                }
+            }
+            pending.extend(exprs.into_iter().map(|e| (e, true)));
+            work.extend(locals);
+        }
+        true
     }
 
     /// Whether a variable initializer's call of, or reference to, function
@@ -7155,63 +7797,8 @@ impl Sema<'_, '_> {
         if self.key_scopes.extents.iter().any(|e| e.entity == first) {
             return None;
         }
-        let me = self.begin_member_extent(r, true);
-        // A class template's head (its default template arguments) and a
-        // partial specialization's template-argument list were read before
-        // this extent opened (rules L and M): those reads are the
-        // pattern's too, read by every instantiation (F12).
-        if me.active
-            && (self.kind_of(r) == DeclKind::ClassTemplatePartialSpecialization
-                || self.ast.partial_spec_info(r).is_some()
-                || self.ast.described_template(r).is_some())
-        {
-            self.replay_head_reads();
-        }
-        Some(me)
-    }
-
-    /// Queues the reads (rules L and M) made since the innermost template
-    /// head began ([`KeyScopes::head_reads`]) on the innermost holder,
-    /// the extent of the entity that head declares.
-    fn replay_head_reads(&mut self) {
-        let Some(start) = self.head_refs_start() else { return };
-        let target = self.charge_target();
-        let counted =
-            self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
-        // Logged in written-refs order: the head's reads are the tail.
-        let reads = self.key_scopes.head_reads.get_mut();
-        let from = reads.iter().rposition(|&(pos, ..)| pos < start).map_or(0, |i| i + 1);
-        let replay: Vec<(DeclId, bool)> = reads[from..].iter().map(|&(_, c, m)| (c, m)).collect();
-        let q = self.key_scopes.base_choice_reads.get_mut();
-        for (class, member) in replay {
-            q.push(BaseChoiceRead { class, member, target, counted, owner: None });
-        }
-    }
-
-    /// The reads (rules L and M) a function, variable or alias template's
-    /// head made, and, for a variable template, its declaration and
-    /// initializer, are its pattern's (spec/ast.md §18.14.11, F12): read
-    /// under an extent of `pattern`, a miss puts `pattern` and its
-    /// template declaration `template` in `extent_miss`, the bit its keys
-    /// (rule P) and the lookups that find it (rule M) read. Not observed:
-    /// the holder the reads were made under was charged by them.
-    pub(crate) fn note_template_head_reads(&mut self, pattern: DeclId, template: DeclId) {
-        if !self.extent_events_possible()
-            || !self.inst.stack.is_empty()
-            || self.key_scopes.head_reads.get_mut().is_empty()
-        {
-            return;
-        }
-        let me = self.begin_member_extent(pattern, false);
-        if !me.active {
-            return;
-        }
-        self.replay_head_reads();
-        if self.end_member_extent_as(me, Some((Some(pattern), MemberFact::Declaration))) {
-            let _ = self.insert_extent_miss(template);
-        } else if let Some(v) = self.key_scopes.last_late.take() {
-            self.late_publish_vertex(LateNode::Extent(template), v);
-        }
+        self.note_class_head_extent(r);
+        Some(self.begin_member_extent(r, true))
     }
 
     /// Ends an extent begun by [`Self::begin_class_extent`]. The extent is
@@ -7315,8 +7902,9 @@ impl Sema<'_, '_> {
     }
 
     /// A variable template's specialization reads the definition-time bit
-    /// of its template (rule P; its head's, declaration's and initializer's
-    /// reads, [`Self::note_template_head_reads`]): called under the
+    /// of its template (rule P; set by a missed namespace-scope
+    /// declaration of it or of its partial or explicit specialization,
+    /// [`Self::head_bit_target`]): called under the
     /// specialization's extent, as a class instantiation reads its
     /// pattern's ([`Self::note_pattern_extent_miss`]).
     pub(crate) fn note_var_template_bit(&mut self, tmpl: DeclId) {
@@ -7333,9 +7921,18 @@ impl Sema<'_, '_> {
     /// Whether a substitution delegated to with no key is provably
     /// trivial ([`WrittenRefs::is_delegation_trivial`]) and reads no
     /// pattern whose bit is set (rule P): a set bit makes the key open.
+    /// A class template's bit is its head bit, read where its default is
+    /// taken ([`Self::note_class_template_head_bit`]) and charged to that
+    /// reader: it opens no key of its default of its own, so every repeat
+    /// of a default that substitutes to a new type each time (a
+    /// lambda-expression's closure) is keyless alike.
     pub(crate) fn delegation_trivial(&self, d: SubstDelegation) -> bool {
+        let head_bit =
+            d.kind == SubstKind::DefaultArg && self.kind_of(d.template) == DeclKind::ClassTemplate;
         let template = self.ast.first(d.template);
-        (self.templ.extent_miss.is_empty() || !self.templ.extent_miss.contains(&template))
+        (head_bit
+            || self.templ.extent_miss.is_empty()
+            || !self.templ.extent_miss.contains(&template))
             && self.ast.written_refs.is_delegation_trivial(&self.ast, d)
     }
 
@@ -7487,13 +8084,6 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        // A read in a template head is its template's whatever holds it
-        // now (F12): logged for the pattern's extent to take over.
-        for &class in through {
-            if self.base_choice_candidate(class) {
-                self.log_head_read(class, false);
-            }
-        }
         let (holder, tees) = self.extent_holder_tees();
         let target = self.charge_target_for(holder);
         let ks = &self.key_scopes;
@@ -7549,23 +8139,6 @@ impl Sema<'_, '_> {
                 (t, Some((id, t.serial)))
             })
             .collect()
-    }
-
-    /// Logs a rule L or M read made in a template head
-    /// ([`KeyScopes::head_reads`]).
-    fn log_head_read(&self, class: DeclId, member: bool) {
-        if !self.templ.heads.is_empty() && self.inst.stack.is_empty() {
-            let pos = u32::try_from(self.ast.written_refs.len()).unwrap_or(u32::MAX);
-            self.key_scopes.head_reads.borrow_mut().push((pos, class, member));
-        }
-    }
-
-    /// Forgets the head reads ([`KeyScopes::head_reads`]) once no
-    /// template head is open.
-    pub(crate) fn clear_head_reads(&mut self) {
-        if self.templ.heads.is_empty() {
-            self.key_scopes.head_reads.get_mut().clear();
-        }
     }
 
     /// Whether the read `r` is accounted through an edge its row owner
@@ -7689,7 +8262,6 @@ impl Sema<'_, '_> {
             return;
         };
         let hit = self.ast.first(hit);
-        self.log_head_read(hit, true);
         let (holder, tees) = self.extent_holder_tees();
         let target = self.charge_target_for(holder);
         let held = matches!(
@@ -7892,27 +8464,43 @@ impl Sema<'_, '_> {
     pub fn act_on_start_member_declaration(&mut self) {
         let c = self.ctx;
         let open = matches!(self.kind_of(c), DeclKind::CXXRecord)
-            && self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
             && self.key_scopes.extents.last().is_some_and(|e| e.entity == self.ast.first(c))
+            && self.inst.stack.is_empty()
             && self.extent_events_possible();
         let entry = open.then(|| {
+            let dependent = self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX);
             let last = self.ast.decls.member_list(c).and_then(|m| m.last);
             let names = self.ast.written_refs.len();
             let me = self.begin_member_extent(c, true);
-            self.key_scopes.member_extent_marks.push(self.key_scopes.extents.len() as u32);
-            PatternMemberExtent { me, class: c, last, names }
+            let depth = self.key_scopes.extents.len() as u32;
+            if dependent {
+                self.key_scopes.member_extent_marks.push(depth);
+            }
+            PatternMemberExtent { me, class: c, last, names, dependent, depth, head: None }
         });
         self.key_scopes.pattern_member_extents.push(entry);
     }
 
     /// Ends [`Self::act_on_start_member_declaration`]'s extent.
     pub fn act_on_finish_member_declaration(&mut self) {
-        let Some(Some(PatternMemberExtent { me, class: c, last, names })) =
+        let Some(Some(PatternMemberExtent { me, class: c, last, names, dependent, head, .. })) =
             self.key_scopes.pattern_member_extents.pop()
         else {
             return;
         };
         self.drain_base_choice_reads();
+        if !dependent {
+            let missed = self.end_member_extent_as(me, None);
+            let late = self.key_scopes.last_late.take();
+            if head.unwrap_or(missed) {
+                self.note_member_head_bits(c, last);
+            } else if head.is_none()
+                && let Some(v) = late
+            {
+                self.publish_member_head_bits(c, last, v);
+            }
+            return;
+        }
         // A member of a dependent context the declaration names (a
         // sibling, or a member of an enclosing class template) whose own
         // declaration missed is read by it: its type or value is fixed by
@@ -7937,11 +8525,7 @@ impl Sema<'_, '_> {
         if missed || late.is_some() {
             // Rare (a miss, or a wait on a late charge, WP-5121): the
             // members it declared follow `last`.
-            let declared: Vec<DeclId> = match last {
-                Some(l) => self.ast.decls.members(c).skip_while(|&d| d != l).skip(1).collect(),
-                None => self.ast.decls.members(c).collect(),
-            };
-            for d in declared {
+            for d in self.members_declared_after(c, last) {
                 match late {
                     Some(v) if !missed => {
                         self.late_publish_vertex(LateNode::Extent(self.ast.first(d)), v);
@@ -7949,6 +8533,112 @@ impl Sema<'_, '_> {
                     _ => self.note_member_miss(d),
                 }
             }
+        }
+        if head.unwrap_or(missed) {
+            self.note_member_head_bits(c, last);
+        } else if head.is_none()
+            && let Some(v) = late
+        {
+            self.publish_member_head_bits(c, last, v);
+        }
+    }
+
+    /// The late twin of [`Self::note_member_head_bits`] (WP-5121): a
+    /// member-declaration that ended clear while it waited on vertex `v`
+    /// leaves the head bits of what it declared pending on `v`.
+    fn publish_member_head_bits(&mut self, c: DeclId, last: Option<DeclId>, v: u32) {
+        let waits = [LateEdge::Vertex(v)];
+        for d in self.members_declared_after(c, last) {
+            self.publish_head_bits(d, &waits);
+        }
+    }
+
+    /// The members of class `c` after `last` (all of them for `None`).
+    fn members_declared_after(&self, c: DeclId, last: Option<DeclId>) -> Vec<DeclId> {
+        match last {
+            Some(l) => self.ast.decls.members(c).skip_while(|&d| d != l).skip(1).collect(),
+            None => self.ast.decls.members(c).collect(),
+        }
+    }
+
+    /// A member-declaration whose head part missed sets the head bit of
+    /// each member template, partial or explicit specialization it
+    /// declared ([`Self::head_bit_target`], spec/ast.md §18.14.11,
+    /// WP-5106).
+    fn note_member_head_bits(&mut self, c: DeclId, last: Option<DeclId>) {
+        for d in self.members_declared_after(c, last) {
+            self.insert_head_bits(d);
+        }
+    }
+
+    /// Sets the bits a missed head of `d` binds: its head bit
+    /// ([`Self::head_bit_target`]) and, for a partial specialization, its
+    /// own (rule P reads it where a key opens over it). A class template
+    /// partial specialization binds its own bit only: its head decides
+    /// which pattern a specialization of the primary is instantiated from,
+    /// read where one is ([`Self::note_partial_head_bits`]), not what a
+    /// specialization name denotes. Returns whether `d` has a head bit.
+    fn insert_head_bits(&mut self, d: DeclId) -> bool {
+        let Some(t) = self.head_bit_target(d) else { return false };
+        if self.ast.partial_spec_info(d).is_some() {
+            let _ = self.insert_extent_miss(self.ast.first(d));
+            if self.ast.decls.var(d).is_none() {
+                return true;
+            }
+        }
+        let _ = self.insert_extent_miss(t);
+        true
+    }
+
+    /// The late twin of [`Self::insert_head_bits`] (WP-5121): a head part
+    /// of `d` that ended clear while it waited on late charges (`waits`)
+    /// leaves the bits its miss would set pending on one vertex for them,
+    /// so a reader of a head bit ([`Self::note_class_template_head_bit`],
+    /// [`Self::note_partial_head_bits`]) is charged if they are.
+    fn publish_head_bits(&mut self, d: DeclId, waits: &[LateEdge]) {
+        if waits.is_empty() || !self.late_recording() {
+            return;
+        }
+        let Some(t) = self.head_bit_target(d) else { return };
+        let Some(v) = self.late_vertex(waits) else { return };
+        if self.ast.partial_spec_info(d).is_some() {
+            self.late_publish_vertex(LateNode::Extent(self.ast.first(d)), v);
+            if self.ast.decls.var(d).is_none() {
+                return;
+            }
+        }
+        self.late_publish_vertex(LateNode::Extent(t), v);
+    }
+
+    /// The pattern of class template specialization `spec` is chosen
+    /// (spec/ast.md §18.14.11, WP-5106): choosing it matches `spec` against
+    /// every partial specialization of its template, so a partial
+    /// specialization whose head missed (its own bit, of the template or of
+    /// a member template it was instantiated from) charges the
+    /// instantiation. Read where the pattern is chosen, on every outcome:
+    /// accepted, rejected, ambiguous, or chosen with no definition (a
+    /// declared-only primary or partial specialization), not only where a
+    /// body is instantiated. Called under the instantiation's extent, as
+    /// [`Self::note_pattern_extent_miss`].
+    pub(crate) fn note_partial_head_bits(&mut self, spec: DeclId) {
+        if self.no_extent_bits() || !self.extent_events_recorded() {
+            return;
+        }
+        let Some((_, info)) = self.ast.spec_info(spec) else { return };
+        let mut t = Some(self.ast.first(info.template));
+        for _ in 0..16 {
+            let Some(d) = t else { return };
+            let missed = self.ast.templates.partials_of(d).iter().any(|&i| {
+                self.ast
+                    .templates
+                    .partial(i)
+                    .is_some_and(|p| self.extent_bit(self.ast.first(p.partial)))
+            });
+            if missed {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                return;
+            }
+            t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
         }
     }
 
@@ -8524,6 +9214,48 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// WP-5105 §4.4 for an extent holder (spec/ast.md §18.14.11): an extent
+    /// is one bit and carries no delegation edge, so a variable template
+    /// specialization's initializer it reaches, when nothing else proves the
+    /// read, is settled against the initializer's key as rule K settles a
+    /// child key
+    /// ([`Self::conserve_child_key`]). A certified key proves the read; a
+    /// verdict that is not final yet (or a key not committed yet) stays
+    /// pending until the extent ends ([`Self::resolve_extent_pending`]); a
+    /// final uncertified one is not taken, so the caller charges. A
+    /// trait-form initializer is never settled this way: its re-evaluation
+    /// (WP-5059) proves or charges it, its work budget included. False for
+    /// every other holder.
+    fn delegate_on_extent(
+        &mut self,
+        holder: ExtentHolder,
+        var: DeclId,
+        d: SubstDelegation,
+    ) -> bool {
+        if holder != ExtentHolder::Extent || self.trait_form_initializer(var).is_some() {
+            return false;
+        }
+        let Some(ext) = self.key_scopes.extents.last() else { return false };
+        if ext.missed || self.is_no_value_suppressed(ExtentHolder::Extent) {
+            return false;
+        }
+        let (certified, settled) = match self.ast.written_refs.subst_delegation_key(d) {
+            Some(k) => self.key_certified_settled(k),
+            None => (false, false),
+        };
+        if certified {
+            return true;
+        }
+        if settled {
+            return false;
+        }
+        let ext = self.key_scopes.extents.last_mut().expect("checked above");
+        if !ext.pending.contains(&d) {
+            ext.pending.push(d);
+        }
+        true
+    }
+
     /// The arguments a holder's own-expression proofs read: a key's, or an
     /// entity extent's. `None` for a `Deduction` scope, whose arguments are
     /// known only at its close (WP-5102), and for the other holders.
@@ -8598,7 +9330,8 @@ impl Sema<'_, '_> {
                             self.key_scopes.trait_init_ctx.wrapping_add(1);
                     }
                 }
-                if let Some(d) = self.collect_var_init_delegation(entity)
+                let var_init = self.collect_var_init_delegation(entity);
+                if let Some(d) = var_init
                     && self.record_read_delegation(holder, d, teed)
                 {
                     return true;
@@ -8608,7 +9341,8 @@ impl Sema<'_, '_> {
                 {
                     return true;
                 }
-                kind == OnDemandPart::Initializer && self.reevaluate_trait_initializer(entity)
+                (kind == OnDemandPart::Initializer && self.reevaluate_trait_initializer(entity))
+                    || var_init.is_some_and(|d| self.delegate_on_extent(holder, entity, d))
             }
             OnDemandPart::DefaultArg => self.default_arg_is_proved(entity),
             OnDemandPart::DefaultMemberInit => self.field_nsdmi_is_proved(entity),
@@ -9677,6 +10411,7 @@ impl Sema<'_, '_> {
                             VarInitAccount::Delegate(deleg) => {
                                 if !self.record_read_delegation(holder, deleg, &mut delegated)
                                     && !self.reevaluate_trait_initializer(decl)
+                                    && !self.delegate_on_extent(holder, decl, deleg)
                                 {
                                     charge = Some(ExtentChargeEvent::VarInit);
                                 }
@@ -9921,7 +10656,9 @@ impl Sema<'_, '_> {
                             match self.var_template_init_account(e, None) {
                                 VarInitAccount::Complete => {}
                                 VarInitAccount::Delegate(deleg) => {
-                                    if !self.record_delegation_on_holder(holder, deleg) {
+                                    if !self.record_delegation_on_holder(holder, deleg)
+                                        && !self.delegate_on_extent(holder, decl, deleg)
+                                    {
                                         return Some(ExtentChargeEvent::VarInit);
                                     }
                                 }
@@ -14778,6 +15515,9 @@ impl Sema<'_, '_> {
             },
         );
         if let Some(key_id) = id {
+            if let Some(sp) = s.spelling {
+                self.ast.written_refs.set_subst_spelling(key_id, sp);
+            }
             if account.unaccounted != SUBST_NO_ACCOUNT {
                 for &d in &s.delegations {
                     if !self.ast.written_refs.is_delegation_linked(&self.ast, d) {
@@ -18039,6 +18779,9 @@ impl Sema<'_, '_> {
             head_late: 0,
             init_late: None,
             declarator_late: Vec::new(),
+            quals: Vec::new(),
+            spec_quals: Vec::new(),
+            class_body: false,
         });
     }
 
@@ -18050,16 +18793,58 @@ impl Sema<'_, '_> {
         (n.suspended.is_none() && self.key_scopes.extents.len() == n.depth as usize).then_some(i)
     }
 
+    /// Settles the qualifier reads deferred on the innermost
+    /// namespace-scope declaration's extent ([`NsDecl::quals`], and the
+    /// decl-specifiers' [`NsDecl::spec_quals`], which stay for the next
+    /// declarator) against the entities `declared` by the part being
+    /// accounted: a class that encloses every one of them is excused, any
+    /// other charges the extent (spec/ast.md §18.14.11, WP-5106). Runs
+    /// before the part's state is taken, so the charge is in it.
+    fn settle_ns_decl_quals(&mut self, declared: &[DeclId]) {
+        let Some(n) = self.key_scopes.ns_decls.last_mut() else { return };
+        if n.quals.is_empty() && n.spec_quals.is_empty() {
+            return;
+        }
+        let quals = std::mem::take(&mut n.quals);
+        let n = self.key_scopes.ns_decls.last().expect("checked above");
+        let depth = n.depth as usize;
+        let encloses = |c: DeclId, d: DeclId| {
+            let mut p = self.ast.semantic_parent(d);
+            for _ in 0..32 {
+                let Some(x) = p else { return false };
+                if self.ast.first(x) == c {
+                    return true;
+                }
+                p = self.ast.semantic_parent(x);
+            }
+            false
+        };
+        let excused = |c: DeclId| !declared.is_empty() && declared.iter().all(|&d| encloses(c, d));
+        if quals.iter().chain(&n.spec_quals).any(|&c| !excused(c))
+            && let Some(e) = depth.checked_sub(1).and_then(|i| self.key_scopes.extents.get_mut(i))
+            && !e.missed
+        {
+            e.missed = true;
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        }
+    }
+
     /// The end of a namespace-scope simple-declaration's decl-specifiers:
     /// every declarator reads them, each its own part besides.
     pub fn act_on_namespace_decl_specifiers(&mut self) {
         if let Some(i) = self.ns_decl_innermost() {
             // The decl-specifiers' base-choice reads are every declarator's.
             self.drain_base_choice_reads();
+            // So are the keyed parts they reached (WP-5105 §4.4).
+            self.resolve_extent_pending();
             let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
             let late = self.key_scopes.extents.last().map_or(0, |e| e.late.len());
-            self.key_scopes.ns_decls[i].head_missed = Some(missed);
-            self.key_scopes.ns_decls[i].head_late = late;
+            let n = &mut self.key_scopes.ns_decls[i];
+            n.head_missed = Some(missed);
+            n.head_late = late;
+            // And their qualifiers, settled against each declarator.
+            let quals = std::mem::take(&mut n.quals);
+            n.spec_quals = quals;
         }
     }
 
@@ -18069,8 +18854,11 @@ impl Sema<'_, '_> {
     /// ([`Self::initializer_read_by_uses`]).
     pub fn act_on_namespace_declarator_init(&mut self, v: Option<DeclId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
-        // The declarator's base-choice reads are not the initializer's.
+        // The declarator's base-choice reads are not the initializer's, nor
+        // are its qualifiers and the decl-specifiers'.
+        self.settle_ns_decl_quals(v.as_slice());
         self.drain_base_choice_reads();
+        self.resolve_extent_pending();
         let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
         let late = self.key_scopes.extents.last().map_or(0, |e| e.late.len());
         let read = v.is_none_or(|v| self.initializer_read_by_uses(v));
@@ -18101,9 +18889,11 @@ impl Sema<'_, '_> {
     /// state.
     pub fn act_on_namespace_declarator(&mut self, v: Option<DeclId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
+        self.settle_ns_decl_quals(v.as_slice());
         // The base-choice reads the declarator made are applied before its
-        // part is accounted.
+        // part is accounted, and so are the keyed parts it reached.
         self.drain_base_choice_reads();
+        self.resolve_extent_pending();
         let Some(head) = self.key_scopes.ns_decls[i].head_missed else { return };
         let at_init = self.key_scopes.ns_decls[i].at_init.take();
         let head_late = self.key_scopes.ns_decls[i].head_late;
@@ -18127,6 +18917,27 @@ impl Sema<'_, '_> {
             } else if !missed && !waits.is_empty() && self.is_ns_decl_target(v) {
                 self.late_publish(LateNode::Extent(self.ast.first(v)), &waits);
             }
+            // A partial specialization's initializer is read only by the
+            // specializations instantiated from it (its own bit), not by
+            // the primary's other specializations.
+            let head_part_missed = match at_init {
+                Some((before, _)) if self.ast.partial_spec_info(v).is_some() => before,
+                _ => missed,
+            };
+            if !self.key_scopes.ns_decls[i].class_body {
+                if head_part_missed {
+                    let _ = self.insert_head_bits(v);
+                } else {
+                    // The head part's waits: a partial specialization's
+                    // stop at its initializer, as its miss does.
+                    let n = match (at_init, init_late) {
+                        (Some(_), Some(n)) if self.ast.partial_spec_info(v).is_some() => n,
+                        _ => waits.len(),
+                    };
+                    let head_waits = waits[..n.min(waits.len())].to_vec();
+                    self.publish_head_bits(v, &head_waits);
+                }
+            }
             self.key_scopes.ns_decls[i].declarators.push(v);
         }
         if !missed && waits.len() > head_late {
@@ -18142,10 +18953,18 @@ impl Sema<'_, '_> {
     /// puts every entity the declaration added to its context (other than
     /// the declarators already accounted) in `extent_miss`.
     pub fn act_on_finish_namespace_decl(&mut self) {
-        let Some(mut n) = self.key_scopes.ns_decls.pop() else { return };
-        if let Some(e) = n.suspended.take() {
+        let Some(last) = self.key_scopes.ns_decls.last_mut() else { return };
+        if let Some(e) = last.suspended.take() {
             self.key_scopes.extents.push(e);
         }
+        if !last.quals.is_empty() || !last.spec_quals.is_empty() {
+            let (ctx, after) = (last.ctx, last.last);
+            let mut declared: Vec<DeclId> = self.ast.decls.members_after(ctx, after).collect();
+            declared
+                .extend(self.key_scopes.ns_decls.last().map_or(&[][..], |n| &n.declarators[..]));
+            self.settle_ns_decl_quals(&declared);
+        }
+        let Some(n) = self.key_scopes.ns_decls.pop() else { return };
         let depth = n.depth as usize;
         debug_assert_eq!(
             self.key_scopes.extents.len(),
@@ -18155,6 +18974,7 @@ impl Sema<'_, '_> {
         self.key_scopes.unobservable_exc_depth = n.me.saved_unobservable;
         if depth > 0 && depth == self.key_scopes.extents.len() {
             self.drain_base_choice_reads();
+            self.resolve_extent_pending();
         }
         let (missed, late) = if depth > 0 && depth <= self.key_scopes.extents.len() {
             let e = self.key_scopes.extents.remove(depth - 1);
@@ -18181,6 +19001,9 @@ impl Sema<'_, '_> {
                 .members_after(n.ctx, n.last)
                 .filter(|d| !n.declarators.contains(d))
                 .collect();
+            if self.key_scopes.unbound_holders.is_some() {
+                self.check_ns_decl_bound(&n, &targets);
+            }
             for d in targets {
                 if self.is_ns_decl_target(d) {
                     match waits {
@@ -18188,6 +19011,13 @@ impl Sema<'_, '_> {
                             let _ = self.insert_extent_miss(self.ast.first(d));
                         }
                         Some(v) => self.late_publish_vertex(LateNode::Extent(self.ast.first(d)), v),
+                    }
+                }
+                if !n.class_body {
+                    if missed {
+                        let _ = self.insert_head_bits(d);
+                    } else {
+                        self.publish_head_bits(d, &late);
                     }
                 }
             }
@@ -18200,6 +19030,50 @@ impl Sema<'_, '_> {
         self.maybe_clear_trait_holders();
         #[cfg(debug_assertions)]
         self.sync_read_audit();
+    }
+
+    /// The binding table's verify check (spec/ast.md §18.14.11, WP-5106):
+    /// a missed namespace-scope declaration that declared a templated
+    /// entity binds its miss to a bit (an entity's, a head's, its class's
+    /// extent) or charges an observer. A form that binds nothing loses the
+    /// charge and is recorded ([`Self::report_unbound_holders`]).
+    fn check_ns_decl_bound(&mut self, n: &NsDecl, targets: &[DeclId]) {
+        if n.class_body || n.me.observed || n.depth != 1 {
+            return;
+        }
+        let declared = || n.declarators.iter().chain(targets).copied();
+        if declared().any(|d| self.is_ns_decl_target(d) || self.head_bit_target(d).is_some()) {
+            return;
+        }
+        let templated = declared().find(|&d| {
+            matches!(
+                self.kind_of(d),
+                DeclKind::ClassTemplate
+                    | DeclKind::FunctionTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::Concept
+                    | DeclKind::ClassTemplatePartialSpecialization
+            ) || self.ast.spec_info(d).is_some()
+                || self.ast.member_spec_info(self.ast.first(d)).is_some()
+        });
+        if let (Some(d), Some(v)) = (templated, self.key_scopes.unbound_holders.as_mut()) {
+            v.push(d);
+        }
+    }
+
+    /// Reports the missed namespace-scope declarations whose miss bound
+    /// nothing ([`Self::check_ns_decl_bound`]) as `drv_verify_written_refs`
+    /// errors.
+    pub(crate) fn report_unbound_holders(&self) {
+        let Some(v) = &self.key_scopes.unbound_holders else { return };
+        for &d in v {
+            let msg =
+                format!("missed declaration of '{}' binds no bit", self.qualified_decl_name(d));
+            self.diag(kiln_diag::DiagId::drv_verify_written_refs, self.ast.decls.get(d).loc())
+                .arg(msg)
+                .emit(self.diags);
+        }
     }
 
     /// The start of function `f`'s body: a body is not a declaration, so
@@ -18359,6 +19233,117 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The end of a concept definition's constraint-expression `e`, under
+    /// the concept's namespace-scope declaration extent (spec/ast.md
+    /// §18.14.11 "Concept bits", WP-5125): the definition is the holder of
+    /// the constraint's non-dependent reads. The walk reaches every operand
+    /// of the constraint through the closed visitor
+    /// [`Self::constraint_operands`]: the sub-expressions of each node, the
+    /// expressions written in its types, names, explicit template
+    /// arguments, nested-name-specifiers and requirements, a lambda's
+    /// declarator and body, a statement-expression's body. Each
+    /// non-dependent operand is accounted as a constant evaluation's root is
+    /// (the default-deny root walk and its body closure), so a read that
+    /// raises no charge where it is written (an unproved form over a part an
+    /// earlier read already formed, such as `noexcept` over an exception
+    /// specification already instantiated) still charges the extent; the
+    /// root walk does not enter types, so the expressions written in the
+    /// types and names under a non-dependent operand are roots in turn. A
+    /// dependent operand is walked into, down to its non-dependent
+    /// operands: what depends on the concept's parameters is substituted
+    /// and evaluated by the satisfaction key that checks it, and charges
+    /// nothing here; an overload set's name reads nothing by itself (the
+    /// call's resolution is the key's), but its explicit template arguments
+    /// and qualifier are walked. The extent's miss puts the concept in
+    /// `extent_miss`, its bit: every concept-id naming it and every key
+    /// substituting it (a satisfaction key of the concept, or of a template
+    /// whose constraint names it) reads that bit, so their accounts do not
+    /// depend on whether the read was the first of its part. The extent is
+    /// charged (fail closed) at a part the visitor cannot enumerate, at a
+    /// statement or local declaration form the walk does not list, and past
+    /// [`BODY_CLOSURE_BUDGET`] nodes.
+    pub(crate) fn hold_concept_constraint(&mut self, e: ExprId) {
+        if !self.extent_events_possible()
+            || self.ns_decl_innermost().is_none()
+            || self.extent_holder() != ExtentHolder::Extent
+        {
+            return;
+        }
+        let missed = |this: &Self| this.key_scopes.extents.last().is_none_or(|x| x.missed);
+        let mut exprs = vec![e];
+        let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        // The nodes under a non-dependent operand, whose types and names
+        // the root walk does not enter, and the expressions they hold.
+        let (mut sub, mut held) = (Vec::new(), Vec::new());
+        let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
+        let mut nodes = 0usize;
+        let charge = |this: &mut Self| this.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+        loop {
+            while let Some(x) = exprs.pop() {
+                nodes += 1;
+                if missed(self) {
+                    return;
+                }
+                if nodes > BODY_CLOSURE_BUDGET {
+                    charge(self);
+                    return;
+                }
+                let node = self.ast.exprs.get(x);
+                let overload_set = matches!(
+                    node.kind(),
+                    ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr
+                );
+                if overload_set
+                    || node.is_instantiation_dependent()
+                    || node.is_type_dependent()
+                    || node.is_value_dependent()
+                {
+                    if !self.constraint_operands(x, true, &mut exprs, &mut held, &mut stmts) {
+                        charge(self);
+                        return;
+                    }
+                    exprs.append(&mut held);
+                    continue;
+                }
+                self.note_key_constexpr_eval(x);
+                if missed(self) {
+                    return;
+                }
+                sub.push(x);
+                while let Some(y) = sub.pop() {
+                    nodes += 1;
+                    if nodes > BODY_CLOSURE_BUDGET
+                        || !self.constraint_operands(y, false, &mut sub, &mut held, &mut stmts)
+                    {
+                        charge(self);
+                        return;
+                    }
+                }
+                exprs.append(&mut held);
+            }
+            let Some(s) = stmts.pop() else { break };
+            nodes += 1;
+            if nodes > BODY_CLOSURE_BUDGET
+                || !self.stmt_decl_operands(s, &mut exprs)
+                || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen)
+            {
+                charge(self);
+                return;
+            }
+        }
+        // The destructors of the class objects the bodies declare run where
+        // the bodies are evaluated: their bodies are a closure of their own.
+        if !work.is_empty() {
+            let mut ev = None;
+            self.with_body_extents_hidden(|this| {
+                ev = this.body_closure(work, Vec::new(), ExtentHolder::Extent);
+            });
+            if let Some(ev) = ev {
+                self.note_extent_miss(None, ev);
+            }
+        }
+    }
+
     /// The lambda-expression that is variable `v`'s whole initializer,
     /// through parentheses, implicit conversions and the closure's own
     /// copy or move (not another class's constructor, which may call it).
@@ -18422,6 +19407,130 @@ impl Sema<'_, '_> {
                     | DeclKind::Concept
             ))
             && self.ast.spec_info(d).is_none_or(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+    }
+
+    /// The head bit a namespace-scope declaration of `d` sets when its
+    /// extent missed (spec/ast.md §18.14.11, WP-5106): a class template's
+    /// own (its default template arguments, read where a specialization
+    /// name is formed, [`Self::note_class_template_head_bit`]), and for a
+    /// partial specialization or an explicit specialization, its primary
+    /// template's (its argument list decides which specialization a name
+    /// selects; a variable template's bit is read where a specialization
+    /// of it is instantiated, a function template's by its deduction
+    /// keys), and for an explicitly specialized member of an implicit
+    /// instantiation, the enclosing class template's. Found by template
+    /// link: a class specialization is a `CXXRecord`. A class template
+    /// partial specialization's head sets its own bit instead
+    /// ([`Self::insert_head_bits`]).
+    fn head_bit_target(&self, d: DeclId) -> Option<DeclId> {
+        let n = self.ast.decls.get(d);
+        if n.has(DeclFlags::IMPLICIT) {
+            return None;
+        }
+        if n.kind() == DeclKind::ClassTemplate {
+            return Some(self.ast.first(d));
+        }
+        if let Some((_, i)) = self.ast.partial_spec_info(d) {
+            return Some(self.ast.first(i.template));
+        }
+        if self.ast.member_spec_info(self.ast.first(d)).is_some() {
+            // A member of an implicit instantiation declared at namespace
+            // scope (a redeclaration of the instantiated member) is an
+            // explicitly specialized one: which
+            // specialization's member is explicit is a property of the
+            // enclosing class template's set.
+            let mut c = self.ast.semantic_parent(d);
+            for _ in 0..16 {
+                let p = c?;
+                if let Some((_, i)) = self.ast.spec_info(p) {
+                    return Some(self.ast.first(i.template));
+                }
+                c = self.ast.semantic_parent(p);
+            }
+            return None;
+        }
+        let (_, i) = self.ast.spec_info(d)?;
+        (i.kind == SpecKind::ExplicitSpecialization).then(|| self.ast.first(i.template))
+    }
+
+    /// Class `r`'s extent is about to begin inside a namespace-scope
+    /// declaration (spec/ast.md §18.14.11, WP-5106): what the declaration
+    /// read before (a class template's head, a specialization's
+    /// template-argument list) is the head's; a miss by then sets the head
+    /// bit of `r`'s template, or of its primary template. The class body's
+    /// own reads are its extent's.
+    fn note_class_head_extent(&mut self, r: DeclId) {
+        if self.inst.stack.is_empty()
+            && self.ast.closure_owner(r).is_none()
+            && let Some(Some(p)) = self.key_scopes.pattern_member_extents.last()
+            && p.head.is_none()
+            && p.depth as usize == self.key_scopes.extents.len()
+            && self.ns_decl_innermost().is_none()
+        {
+            self.resolve_extent_pending();
+            self.drain_late_reads();
+            let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
+            if let Some(Some(p)) = self.key_scopes.pattern_member_extents.last_mut() {
+                p.head = Some(missed);
+            }
+            if !missed {
+                self.publish_class_head_bits(r);
+            }
+            return;
+        }
+        let Some(i) = self.ns_decl_innermost() else { return };
+        // Only where the class's extent first opens: a later re-opening
+        // (late-parsed member parts) comes after the body.
+        if !self.inst.stack.is_empty()
+            || self.ast.closure_owner(r).is_some()
+            || self.key_scopes.ns_decls[i].class_body
+        {
+            return;
+        }
+        self.key_scopes.ns_decls[i].class_body = true;
+        self.settle_ns_decl_quals(&[r]);
+        self.drain_base_choice_reads();
+        self.resolve_extent_pending();
+        if !self.key_scopes.extents.last().is_some_and(|e| e.missed) {
+            self.publish_class_head_bits(r);
+            return;
+        }
+        let head = self.ast.described_template(r).unwrap_or(r);
+        let _ = self.insert_head_bits(head);
+    }
+
+    /// Class `r`'s head part ended clear (WP-5121): what it waited on so
+    /// far leaves the head bits its miss would set pending.
+    fn publish_class_head_bits(&mut self, r: DeclId) {
+        let waits = self.key_scopes.extents.last().map(|e| e.late.clone()).unwrap_or_default();
+        if !waits.is_empty() {
+            let head = self.ast.described_template(r).unwrap_or(r);
+            self.publish_head_bits(head, &waits);
+        }
+    }
+
+    /// Forming a specialization name of class template `tmpl` (spec/ast.md
+    /// §18.14.11, WP-5106): its arguments are checked against its head,
+    /// defaults are taken from it, and the name selects among its
+    /// specializations, so a head bit set by a missed declaration
+    /// ([`Self::head_bit_target`]) of it, or of the member template it was
+    /// instantiated from, charges the reader.
+    pub(crate) fn note_class_template_head_bit(&mut self, tmpl: DeclId) {
+        if self.no_extent_bits() || !self.extent_events_recorded() {
+            return;
+        }
+        let mut t = Some(self.ast.first(tmpl));
+        for _ in 0..16 {
+            let Some(d) = t else { return };
+            if self.kind_of(d) != DeclKind::ClassTemplate {
+                return;
+            }
+            if self.extent_bit(d) {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                return;
+            }
+            t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
+        }
     }
 
     /// Whether the extent bit of `d` (a first declaration) is set, or `d`

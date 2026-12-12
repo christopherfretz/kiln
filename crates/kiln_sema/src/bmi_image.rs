@@ -231,10 +231,15 @@ use locs::{FileRec, LocTable, SlocRec};
 /// an unproved part.
 /// Version 201 (WP-5114) validates the dependent-call record of entries in
 /// `refs` (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
-/// Version 202 (WP-5121) carries `TemplState::late` in `refs`, after
+/// Version 202 (WP-5118) carries a key's spelling record (key flag 4,
+/// after its failure point): written positions, formed flag, rest, sugared
+/// converted arguments (encoded as the key's own: a pack as its count and
+/// elements, a `Satisfaction` or `NttpType` key's holes as the hole tag)
+/// and the root type as built.
+/// Version 203 (WP-5121) carries `TemplState::late` in `refs`, after
 /// `body_miss`, as a graph: the vertices the pending bits and the waiting
 /// keys reach, each bit's vertex, and each key's edges.
-pub(crate) const IMAGE_VERSION: u32 = 202;
+pub(crate) const IMAGE_VERSION: u32 = 203;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

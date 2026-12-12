@@ -1609,11 +1609,10 @@ keys  key=alias:GetMine@74:26<NCC> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetMine@74:26<NCC> place=written:template@275:14
 keys  key=alias:GetMine@74:26<NCC> made=spec:74:48-74:52 type 'mine' -> NCC::mine@271:9 spec=GetMine@74:26
 keys  key=alias:GetMine@74:26<NCC> root[0]=typename NCC::mine
-keys  key=alias:GetMine@74:26<NH2::In<char, Other>> rows=1 unaccounted=1 cert=0
+keys  key=alias:GetMine@74:26<NH2::In<char, Other>> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetMine@74:26<NH2::In<char, Other>> place=subst:alias:H2@675:26<char>
 keys  key=alias:GetMine@74:26<NH2::In<char, Other>> made=spec:74:48-74:52 type 'mine' -> NH2::In<char>::mine@669:78 spec=GetMine@74:26
 keys  key=alias:GetMine@74:26<NH2::In<char, Other>> root[0]=typename NH2::In<char>::mine
-keys  key=alias:GetMine@74:26<NH2::In<char, Other>> unaccounted-misses=1
 keys  key=alias:GetMine@74:26<NH2C::In<char, Meta>> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetMine@74:26<NH2C::In<char, Meta>> place=subst:alias:H2C@692:26<char>
 keys  key=alias:GetMine@74:26<NH2C::In<char, Meta>> made=spec:74:48-74:52 type 'mine' -> NH2C::In<char>::mine@687:80 spec=GetMine@74:26
@@ -1736,11 +1735,10 @@ keys  key=alias:GetMine@74:26<SU9C<long>> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetMine@74:26<SU9C<long>> place=written:template@250:15
 keys  key=alias:GetMine@74:26<SU9C<long>> made=spec:74:48-74:52 type 'mine' -> SU9C<long>::mine@245:9 spec=GetMine@74:26
 keys  key=alias:GetMine@74:26<SU9C<long>> root[0]=typename SU9C<long>::mine
-keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> rows=1 unaccounted=1 cert=0
+keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> place=subst:alias:H4@679:26<char>
 keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> made=spec:74:48-74:52 type 'mine' -> TH4<int>::In<char>::mine@673:97 spec=GetMine@74:26
 keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> root[0]=typename TH4<int>::In<char>::mine
-keys  key=alias:GetMine@74:26<TH4<int>::In<char, Other>> unaccounted-misses=1
 keys  key=alias:GetMine@74:26<TH4C<int>::In<char, Meta>> rows=1 unaccounted=0 cert=1
 keys  key=alias:GetMine@74:26<TH4C<int>::In<char, Meta>> place=subst:alias:H4C@695:26<char>
 keys  key=alias:GetMine@74:26<TH4C<int>::In<char, Meta>> made=spec:74:48-74:52 type 'mine' -> TH4C<int>::In<char>::mine@690:99 spec=GetMine@74:26
@@ -2325,6 +2323,7 @@ keys  key=base-clause:SQC@154:27<long> root[0]=Pick<__is_same(TAC<long>, Meta), 
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 fail=sema_no_member at=180:52
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 place=spec:expr@182:42 in=And<SN<long>>@182:27
+keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 discarded-only=candidate:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0>@180:25 for=spec:expr@182:42 in=And<SN<long>>@182:27@182:42
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 unaccounted-misses=1
 keys  key=default:DefA@289:44<long>#1 rows=0 unaccounted=0 cert=0
 keys  key=default:DefA@289:44<long>#1 delegation=alias:TA@72:26<long>

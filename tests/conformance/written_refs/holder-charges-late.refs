@@ -40,5 +40,6 @@ keys  key=alias:A@25:26<ns::Tag> unaccounted-misses=1
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 fail=sema_undeclared_var_use at=19:48
 keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 place=spec:expr@21:44 in=g<ns::Tag>@21:25
+keys  key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 discarded-only=candidate:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@19:25 for=spec:expr@21:44 in=g<ns::Tag>@21:25@21:44
 token-less  25:38  builtin-conversion -> (builtin) in=A@25:26 spec=A@25:26 how=builtin
 token-less  26:27  builtin-conversion -> (builtin) in=static_assert@26:1 how=builtin

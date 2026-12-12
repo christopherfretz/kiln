@@ -2244,6 +2244,9 @@ impl Sema<'_, '_> {
             let at = self.begin_loc(e);
             self.act_on_error_expr(&[e], at)
         } else if self.check_constraint_expression(e) {
+            // The definition holds its constraint's non-dependent reads
+            // (spec/ast.md §18.14.11, WP-5125).
+            self.hold_concept_constraint(e);
             e
         } else {
             let at = self.ast.exprs.get(e).loc();

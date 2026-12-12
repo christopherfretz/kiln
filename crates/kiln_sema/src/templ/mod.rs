@@ -272,6 +272,19 @@ impl HeadBuild {
     }
 }
 
+/// The template-id an argument conversion converts (spec/ast.md
+/// §18.14.13, WP-5118): its template, how many leading converted
+/// positions came from its arguments (`usize::MAX` until a default is
+/// taken), and whether the compiler formed it (no argument locations).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConvSpelling {
+    pub(crate) template: DeclId,
+    pub(crate) written: usize,
+    pub(crate) formed: bool,
+    /// The converted arguments, sugared, once the conversion succeeded.
+    pub(crate) args: ArgListId,
+}
+
 /// The template state of [`Sema`] (spec/sema-templates.md §11.2; the
 /// engine's `InstState` is WP-070's).
 #[derive(Clone, Debug, Default, kiln_snap::Snap)]
@@ -325,6 +338,27 @@ pub struct TemplState {
     /// transient, `None` at a snapshot point.
     #[snap(skip)]
     pub(crate) dependent_subst_frame: Option<usize>,
+    /// The template-id whose arguments the innermost argument conversion
+    /// converts, for the spelling of a `DefaultArg` or `NttpType` key it
+    /// opens (spec/ast.md §18.14.13, WP-5118). Not in a snapshot:
+    /// transient, `None` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) conv_spelling: Option<ConvSpelling>,
+    /// The spelling context of the last finished argument conversion,
+    /// read by the alias template-id that ran it (§18.14.13). Not in a
+    /// snapshot: transient.
+    #[snap(skip)]
+    pub(crate) conv_done: Option<ConvSpelling>,
+    /// The spelling of the arguments the next satisfaction check's key
+    /// is opened with, set by its caller (§18.14.13). Not in a snapshot:
+    /// transient.
+    #[snap(skip)]
+    pub(crate) sat_spelling: Option<kiln_ast::written_refs::KeySpelling>,
+    /// Where the prior arguments of the next default template argument
+    /// came from, when no conversion formed them (§18.14.13). Not in a
+    /// snapshot: transient.
+    #[snap(skip)]
+    pub(crate) default_rest: Option<kiln_ast::written_refs::SpellingRest>,
     /// The head consumed by the declaration being built: its pattern is
     /// wrapped in a template decl by [`Sema::finish_template_pattern`].
     pub(crate) cur: Option<TemplateParamListId>,
@@ -1048,14 +1082,6 @@ impl Sema<'_, '_> {
 
     /// Leaves the template parameter scope of the innermost head.
     pub fn act_on_finish_template_decl(&mut self) {
-        if let Some(&(depth, pattern, t)) = self.key_scopes.head_vars.last()
-            && depth >= self.templ.heads.len()
-        {
-            let _ = self.key_scopes.head_vars.pop();
-            if depth == self.templ.heads.len() {
-                self.note_template_head_reads(pattern, t);
-            }
-        }
         if let Some(i) = self.scopes.iter().rposition(|s| s.kind == ScopeKind::TemplateParams) {
             self.scopes.truncate(i);
         }
@@ -1069,13 +1095,6 @@ impl Sema<'_, '_> {
         }
         self.templ.heads.pop();
         self.ast.templates.dependent_depth = self.ast.templates.dependent_depth.saturating_sub(1);
-        self.clear_head_reads();
-    }
-
-    /// The written-refs position where the innermost template head began
-    /// (`act_on_template_params_start`).
-    pub(crate) fn head_refs_start(&self) -> Option<u32> {
-        self.templ.heads.last().map(|h| h.refs.0)
     }
 
     fn param_head(&self, name: Option<(Symbol, Loc)>, loc: Loc) -> DeclHead {
@@ -2451,17 +2470,6 @@ impl Sema<'_, '_> {
         }
         if let (Some(old), true) = (old, heads_match) {
             self.record_inherited_defaults(list, old);
-        }
-        // The head's reads are the pattern's (spec/ast.md §18.14.11): a
-        // class template's extent takes them over when it opens, a variable
-        // template's with its initializer when its head ends.
-        match kind {
-            DeclKind::ClassTemplate => {}
-            DeclKind::VarTemplate => {
-                let depth = self.templ.heads.len();
-                self.key_scopes.head_vars.push((depth, pattern, t));
-            }
-            _ => self.note_template_head_reads(pattern, t),
         }
         Some(t)
     }

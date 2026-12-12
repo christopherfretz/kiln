@@ -96,6 +96,11 @@ struct DeductionScope {
 
 enum DeductionScopeOutcome {
     Aborted,
+    /// The associated constraints failed and the scope holds no evidence:
+    /// closed like `Aborted` (nothing committed), but the attempt ran to
+    /// its end, so the use graph keeps the scope a conduit (spec/ast.md
+    /// §18.14.14).
+    Unrecorded,
     Failed {
         args: ArgListId,
         step: DeductionStep,
@@ -141,6 +146,10 @@ impl DeductionScope {
         self.outcome = Some(DeductionScopeOutcome::Aborted);
     }
 
+    fn end_unrecorded(&mut self) {
+        self.outcome = Some(DeductionScopeOutcome::Unrecorded);
+    }
+
     /// The step `(args, step, index)` substituted without failure
     /// (§18.14.12, WP-5001): a committed key it contradicts is `diverged`.
     fn pass(&mut self, args: ArgListId, step: DeductionStep, index: usize) {
@@ -156,7 +165,7 @@ impl DeductionScope {
                 DeductionScopeOutcome::Failed { args, step, index, .. }
                 | DeductionScopeOutcome::Rejected { args, step, index, .. },
             ) => Some((args, step, index)),
-            Some(DeductionScopeOutcome::Aborted) | None => None,
+            Some(DeductionScopeOutcome::Aborted | DeductionScopeOutcome::Unrecorded) | None => None,
         }
     }
 
@@ -709,7 +718,7 @@ impl Sema<'_, '_> {
                 DeductionScopeOutcome::Failed { args, .. }
                 | DeductionScopeOutcome::Rejected { args, .. },
             ) => Some(args),
-            Some(DeductionScopeOutcome::Aborted) | None => None,
+            Some(DeductionScopeOutcome::Aborted | DeductionScopeOutcome::Unrecorded) | None => None,
         };
         let droppable = args.is_some() && self.key_scope_droppable(id, stable, args);
         match dscope.outcome {
@@ -748,6 +757,10 @@ impl Sema<'_, '_> {
             ),
             Some(DeductionScopeOutcome::Aborted) | None => {
                 let _ = self.close_deduction_key(id, DeductionClose::Aborted);
+                (None, false, false)
+            }
+            Some(DeductionScopeOutcome::Unrecorded) => {
+                self.close_deduction_key_unrecorded(id);
                 (None, false, false)
             }
         }
@@ -1093,6 +1106,11 @@ impl Sema<'_, '_> {
             if pushed_cap {
                 self.nttp_resolve.capture.push(cap_frame);
             }
+            // The `NttpType` keys the explicit arguments open spell their
+            // prior arguments as these (spec/ast.md §18.14.13): written at
+            // the call, or formed when an enclosing substitution formed
+            // the call.
+            let formed = self.inst.stack.in_instantiation_record();
             let r = self.in_deduction_sfinae_frame(
                 FrameKind::ExplicitArgSubstitution,
                 ft,
@@ -1102,62 +1120,67 @@ impl Sema<'_, '_> {
                 true,
                 Some(dscope),
                 |s| {
-                    let mut wi = 0usize;
-                    for (i, &parm) in params.iter().enumerate() {
-                        let Some(&w) = written.get(wi) else { break };
-                        explicit_checked = i + 1;
-                        let prior: Vec<TemplateArg> = d.args[..i].to_vec();
-                        // An expanded parameter pack takes one argument per
-                        // element type ([temp.variadic]/5).
-                        if let Some(tys) = s.expanded_pack_types(parm) {
-                            let mut v = Vec::new();
-                            while let Some(&w) = written.get(wi).filter(|_| v.len() < tys.len()) {
-                                let ty = Some(tys[v.len()]);
-                                let Ok(a) =
-                                    s.check_expanded_pack_arg(ft, depth, parm, w, loc, &prior, ty)
-                                else {
-                                    bad = Some(i);
-                                    return;
-                                };
-                                v.push(a);
-                                wi += 1;
+                    s.with_conv_spelling(ft, formed, |s| {
+                        let mut wi = 0usize;
+                        for (i, &parm) in params.iter().enumerate() {
+                            let Some(&w) = written.get(wi) else { break };
+                            explicit_checked = i + 1;
+                            let prior: Vec<TemplateArg> = d.args[..i].to_vec();
+                            // An expanded parameter pack takes one argument per
+                            // element type ([temp.variadic]/5).
+                            if let Some(tys) = s.expanded_pack_types(parm) {
+                                let mut v = Vec::new();
+                                while let Some(&w) = written.get(wi).filter(|_| v.len() < tys.len())
+                                {
+                                    let ty = Some(tys[v.len()]);
+                                    let Ok(a) = s.check_expanded_pack_arg(
+                                        ft, depth, parm, w, loc, &prior, ty,
+                                    ) else {
+                                        bad = Some(i);
+                                        return;
+                                    };
+                                    v.push(a);
+                                    wi += 1;
+                                }
+                                let l = s.ast.types.arg_list(&v);
+                                d.args[i] = TemplateArg::pack(l);
+                                continue;
                             }
-                            let l = s.ast.types.arg_list(&v);
-                            d.args[i] = TemplateArg::pack(l);
-                            continue;
-                        }
-                        wi += 1;
-                        if is_pack(s, parm) {
-                            // [temp.arg.explicit]/9: the rest form a pack,
-                            // which deduction may extend.
-                            let mut v = Vec::new();
-                            for &w in &written[wi - 1..] {
-                                let Ok(a) = s.check_template_arg(ft, depth, parm, w, loc, &prior)
-                                else {
-                                    bad = Some(i);
-                                    return;
-                                };
-                                v.push(a);
+                            wi += 1;
+                            if is_pack(s, parm) {
+                                // [temp.arg.explicit]/9: the rest form a pack,
+                                // which deduction may extend.
+                                let mut v = Vec::new();
+                                for &w in &written[wi - 1..] {
+                                    let Ok(a) =
+                                        s.check_template_arg(ft, depth, parm, w, loc, &prior)
+                                    else {
+                                        bad = Some(i);
+                                        return;
+                                    };
+                                    v.push(a);
+                                }
+                                let l = s.ast.types.arg_list(&v);
+                                d.args[i] = TemplateArg::pack(l);
+                                wi = written.len();
+                                break;
                             }
-                            let l = s.ast.types.arg_list(&v);
-                            d.args[i] = TemplateArg::pack(l);
-                            wi = written.len();
-                            break;
+                            let Ok(a) = s.check_template_arg(ft, depth, parm, w, loc, &prior)
+                            else {
+                                bad = Some(i);
+                                return;
+                            };
+                            d.args[i] = match a.view() {
+                                ArgView::Type(q) => TemplateArg::ty(s.written_bare(q)),
+                                _ => a,
+                            };
                         }
-                        let Ok(a) = s.check_template_arg(ft, depth, parm, w, loc, &prior) else {
-                            bad = Some(i);
-                            return;
-                        };
-                        d.args[i] = match a.view() {
-                            ArgView::Type(q) => TemplateArg::ty(s.written_bare(q)),
-                            _ => a,
-                        };
-                    }
-                    // More arguments than an expanded pack and the parameters
-                    // after it take.
-                    if wi < written.len() {
-                        bad = Some(params.len().saturating_sub(1));
-                    }
+                        // More arguments than an expanded pack and the parameters
+                        // after it take.
+                        if wi < written.len() {
+                            bad = Some(params.len().saturating_sub(1));
+                        }
+                    });
                 },
             );
             if pushed_cap && let Some(cap) = self.nttp_resolve.capture.pop() {
@@ -1976,7 +1999,7 @@ impl Sema<'_, '_> {
                 dscope.fail(sugared, DeductionStep::Deduce, 0, FailReason::CONSTRAINT, None);
                 dscope.fail_region = Some(DeduceRegion::Neutral);
             } else {
-                dscope.abort();
+                dscope.end_unrecorded();
             }
             return Err(f);
         }
@@ -2059,7 +2082,7 @@ impl Sema<'_, '_> {
                             Some(spec),
                         );
                     } else {
-                        dscope.abort();
+                        dscope.end_unrecorded();
                     }
                     return Err(f);
                 }
@@ -2516,7 +2539,11 @@ impl Sema<'_, '_> {
             return Ok(());
         }
         let levels = self.prior_levels(ft, depth, &d.args);
-        let sat = self.check_constraints(ft, &constraints, &levels, sugared, loc);
+        let sp =
+            Self::sat_spelling_of(sugared, 0, false, kiln_ast::written_refs::SpellingRest::Deduced);
+        let sat = self.with_sat_spelling(sp, |s| {
+            s.check_constraints(ft, &constraints, &levels, sugared, loc)
+        });
         if self.sat_ok(sat) {
             return Ok(());
         }

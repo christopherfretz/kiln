@@ -54,9 +54,25 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
     Out {
         code: o.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
         stderr,
     }
+}
+
+/// A dump without its discarded-only marks and their census counts
+/// (spec/ast.md §18.14.14). A PCH or module image does not carry the use
+/// graph yet, so keys imported from one stay unmarked (fail closed) while
+/// a textual include marks them; every other line must still match, and
+/// the conformance goldens pin the marks.
+fn without_discard_marks(dump: &str) -> String {
+    let mut out = String::with_capacity(dump.len());
+    for l in dump.lines() {
+        if !l.contains(" discarded-only=") && !l.starts_with("census-discarded-only-") {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 #[test]
@@ -787,7 +803,6 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
         return false;
     }
     let Some((name, _)) = owner.rsplit_once('@') else { return false };
-    let deduce = format!("deduce:{name}(");
     let parents = |child: &str| -> Vec<&str> {
         dump.lines()
             .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=subst:"))
@@ -807,7 +822,7 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
         if !seen.insert(h) {
             continue;
         }
-        if h.starts_with(&deduce) {
+        if deduction_of(h, name) {
             let summary = format!("keys  key={h} rows=");
             if dump.lines().any(|l| {
                 l.starts_with(&summary)
@@ -817,6 +832,29 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
             }
         }
         todo.extend(parents(h));
+    }
+    false
+}
+
+/// Whether `header` is a deduction key of function template `name`
+/// (`ns::f`, `C::f`). A member template of a class template specialization
+/// is keyed with its class's arguments (`deduce:C<int>::f(`), which a
+/// keys-off miss's owner does not name (`C::f`).
+fn deduction_of(header: &str, name: &str) -> bool {
+    let Some(rest) = header.strip_prefix("deduce:") else { return false };
+    if rest.strip_prefix(name).is_some_and(|args| args.starts_with('(')) {
+        return true;
+    }
+    let mut depth = 0u32;
+    let mut pattern = String::new();
+    for ch in rest.chars() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            '(' if depth == 0 => return pattern == name,
+            _ if depth == 0 => pattern.push(ch),
+            _ => {}
+        }
     }
     false
 }
@@ -910,11 +948,13 @@ fn keys_leave_the_corpus_dump_unchanged() {
         let path = f.to_string_lossy().into_owned();
         let fl = flags(&src);
         let fl: Vec<&str> = fl.iter().map(String::as_str).collect();
-        // Off: a file whose `args:` turn keys on (subst-partial-*.cpp) is
-        // compiled with the table alone.
+        // Off: a file whose `args:` turn keys on (subst-partial-*.cpp, the
+        // spelling dump of subst-spelling-*.cpp) is compiled with the table
+        // alone.
+        let keyed = ["-fkiln-written-ref-keys", "-fkiln-dump-written-ref-spellings"];
         let plain: Vec<&str> = fl
             .iter()
-            .map(|&a| if a == "-fkiln-written-ref-keys" { "-fkiln-written-refs" } else { a })
+            .map(|&a| if keyed.contains(&a) { "-fkiln-written-refs" } else { a })
             .collect();
         let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
         let off = kiln(&dir, &[&plain[..], &dump, &[&path]].concat());
@@ -963,6 +1003,58 @@ fn keys_leave_the_corpus_dump_unchanged() {
         saw_keyed_deduction,
         "spec-miss-keyed-deduction.cpp must be exercised by keys_leave_the_corpus_dump_unchanged"
     );
+}
+
+/// spec/ast.md §18.14.13: every key the corpus commits has its spelling
+/// record. Each corpus file (but the module, PCH and compile-fail tests) is
+/// compiled with its flags and the spelling dump at -fclang-compat=19 and
+/// 22, and no item is `canonical-only:not-recorded` or `profile-only`.
+#[test]
+fn corpus_keys_have_spelling_records() {
+    let dir = scratch("spelling-corpus");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(corpus())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "cpp"))
+        .collect();
+    files.sort();
+    let mut failures = String::new();
+    let (mut checked, mut items) = (0, 0);
+    for f in &files {
+        let src = std::fs::read_to_string(f).unwrap();
+        if src.contains("//@ expect: compile-fail")
+            || src.contains("//@ module:")
+            || src.contains("//@ pch:")
+        {
+            continue;
+        }
+        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let path = f.to_string_lossy().into_owned();
+        let fl = flags(&src);
+        let fl: Vec<&str> = fl.iter().map(String::as_str).collect();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let spell = ["-fsyntax-only", "-fkiln-dump-written-ref-spellings", compat, &path];
+            let out = kiln(&dir, &[&fl[..], &spell].concat());
+            if out.code != 0 {
+                let _ = writeln!(failures, "{name} {compat}: exit {}:\n{}", out.code, out.stderr);
+                continue;
+            }
+            for l in
+                out.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains(" spelling "))
+            {
+                items += 1;
+                if l.contains("canonical-only:not-recorded")
+                    || l.contains("canonical-only:profile-only")
+                {
+                    let _ = writeln!(failures, "{name} {compat}: {l}");
+                }
+            }
+        }
+        checked += 1;
+    }
+    assert!(failures.is_empty(), "{failures}");
+    assert!(checked >= 400, "only {checked} corpus files were compiled");
+    assert!(items >= 5000, "only {items} spelling items were checked");
 }
 
 /// Pin the comparison's exceptions using the dump format.
@@ -7087,6 +7179,107 @@ fn libstdcxx_type_traits_default_arg_keys_have_zero_misses() {
     }
 }
 
+/// WP-5119 ([temp.deduct.general]/8, spec/ast.md §18.14.10): real
+/// libstdc++ `<variant>`'s `_Build_FUN` partial for a scoped enumeration
+/// and `std::string` copy-initializes the `_Arr<std::string>` array member
+/// from the enumeration in a braced list. No converting constructor of
+/// `std::string` accepts it, so the match fails in the immediate context:
+/// its root holds a `Failed` slot for the written `void_t<...>` and the
+/// rest not reached, not a list built over a recovered element. The same
+/// when the match is first instantiated while another braced list is
+/// checked (the variant is an array element, `F`, or an aggregate member,
+/// `G`): that list has its own error state. At clang 19 and 22, when
+/// libstdc++'s `<variant>` is available.
+#[test]
+fn wp5119_libstdcxx_variant_build_fun_braced_element_fails_cleanly() {
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    use kiln_ast::written_refs::{
+        RootTag::{Args, Failed, NotReached},
+        SubstKind, SubstOutcome,
+    };
+
+    let dir = scratch("wp5119-libstdcxx-variant-build-fun");
+    let src = dir.join("t.cpp");
+    std::fs::write(
+        &src,
+        "#if __has_include(<variant>) && __has_include(<string>)\n\
+         #include <string>\n#include <variant>\n\
+         #ifdef __GLIBCXX__\n\
+         int libstdcxx_variant_present = 1;\n\
+         enum class E { a };\n\
+         static_assert(!std::is_constructible_v<std::variant<std::string>, E>);\n\
+         enum class F { a };\n\
+         std::variant<std::string, F> vs[] = {F::a};\n\
+         enum class G { a };\n\
+         struct S { std::variant<std::string, G> m; };\n\
+         S s{G::a};\n\
+         #endif\n#endif\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let args = [
+            "-std=c++20",
+            "-stdlib=libstdc++",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            compat,
+            src.to_str().unwrap(),
+        ]
+        .map(str::to_owned);
+        let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let ast = fe.ast;
+            let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+            if !ast.decls.ids().any(|d| name(d) == Some("libstdcxx_variant_present")) {
+                return;
+            }
+            let refs = &ast.written_refs;
+            let mut found = std::collections::BTreeMap::new();
+            for (id, key) in refs.subst_keys() {
+                if key.kind != SubstKind::PartialMatch || name(key.template) != Some("_Build_FUN") {
+                    continue;
+                }
+                let printed: Vec<String> = ast
+                    .types
+                    .args(key.args)
+                    .iter()
+                    .filter_map(|a| match a.view() {
+                        ArgView::Type(q) => {
+                            Some(print_type(&ast.types, ast, q, PrintOptions::SUGARED))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                // An enumeration (`E &&`, or `F` / `F &&` for the
+                // converting constructor) against the `std::string`
+                // alternative.
+                let Some(e) = printed.first().map(|t| t.trim_end_matches(" &&")) else {
+                    continue;
+                };
+                if !["E", "F", "G"].contains(&e)
+                    || !printed.get(1).is_some_and(|t| t.contains("string"))
+                {
+                    continue;
+                }
+                *found.entry(e.to_owned()).or_insert(0) += 1;
+                assert_eq!(key.outcome, SubstOutcome::Failed, "{compat}: {printed:?}");
+                let tags: Vec<_> = refs.subst_root(id).iter().map(|s| s.tag).collect();
+                assert_eq!(tags[..4], [Args, Args, Args, Failed], "{compat}: {printed:?}");
+                assert!(tags[4..].iter().all(|&t| t == NotReached), "{compat}: {tags:?}");
+                let fail = refs.subst_fail(id).expect("a failure point");
+                assert_eq!(
+                    fail.reason.diag(),
+                    Some(kiln_diag::DiagId::sema_no_viable_conversion),
+                    "{compat}: {printed:?}"
+                );
+            }
+            let want = ["E", "F", "G"];
+            assert!(want.iter().all(|e| found.contains_key(*e)), "{compat}: {found:?}");
+        })
+        .unwrap();
+        assert_eq!((result.errors, result.value), (0, Some(())), "{:?}", result.first_error);
+    }
+}
+
 /// WP-4742: `WrittenRefs::subst_region(ast, id)` coordinates for `Deduction`
 /// WP-4742 ([temp.deduct]/7-8, [temp.deduct.call], [except.spec]/13,
 /// [cpp.include], [module.import]): pattern-relative coordinates for
@@ -9407,7 +9600,7 @@ fn kiln_verified(dir: &Path, args: &[&str]) -> Out {
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
     Out {
         code: o.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
         stderr,
     }
 }
@@ -9674,7 +9867,7 @@ struct M {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -10254,7 +10447,7 @@ static_assert(UsingAndOwnAfter<BaseM>{}.dmi == 8);
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -10505,7 +10698,7 @@ fn wp4843_member_template_default_dependent_nns_pch_and_bmi_round_trip() {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -12717,7 +12910,7 @@ fn bmi_delegation_account_reconciles_and_reverses_on_commit() {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13281,7 +13474,7 @@ HoldSize<double> hs_cold;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13485,7 +13678,7 @@ HPack<double> hk_cold;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13698,7 +13891,7 @@ extern template legacy::Val legacy::vt<legacy::Alt>;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13926,7 +14119,7 @@ static_assert(a && !b && !c && d && e && f && g && h);
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -14265,7 +14458,7 @@ static_assert(UseFn<int>::value && !UseFn<long>::value);
             .unwrap();
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
         }
     };
