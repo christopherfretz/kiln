@@ -12,7 +12,7 @@
 // is included as text; extent-concept-definitions-pch.cpp has the same
 // golden through a PCH.
 //@ std: c++20
-//@ args: -fkiln-written-ref-keys
+//@ args: -fclang-compat=22 -fkiln-written-ref-keys
 //@ written-refs: extent-concept-definitions-pch.refs
 
 #include "Inputs/extent_concept_definitions_pch.h"

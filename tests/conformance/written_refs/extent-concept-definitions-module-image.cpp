@@ -9,7 +9,7 @@
 //@ module: extent_concept_definitions_mod=Inputs/extent_concept_definitions_mod.cppm
 //@ two-step
 //@ written-refs: extent-concept-definitions-module.refs
-//@ args: -fkiln-written-ref-keys -fkiln-bmi-image
+//@ args: -fclang-compat=22 -fkiln-written-ref-keys -fkiln-bmi-image
 //@ std: c++20
 import extent_concept_definitions_mod;
 template <class T> using R1 = IC<bool, C1<T>>;
