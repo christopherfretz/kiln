@@ -1071,14 +1071,7 @@ impl OpeningSplit {
         let ast = view.ast;
         // This replay uses namespace lookup. A block's local lookup needs
         // evidence that the projected lexical namespace alone cannot supply.
-        if kept
-            && !ast.decls.lexical_ctx(decl).is_some_and(|parent| {
-                matches!(
-                    ast.decls.get(skip_cxx_linkage(ast, parent)).kind(),
-                    DeclKind::Namespace | DeclKind::TranslationUnit
-                )
-            })
-        {
+        if kept && !ast.is_lexical_namespace_scope(decl) {
             return Err(refuse);
         }
         let exact = view.exact.as_ref().ok_or(refuse)?;

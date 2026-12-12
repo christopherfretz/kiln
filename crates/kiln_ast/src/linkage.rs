@@ -319,7 +319,7 @@ impl Ast {
 
     /// True if `d`'s lexical context (through `LinkageSpec` and `Export`
     /// blocks) is a namespace or the translation unit.
-    fn is_lexical_namespace_scope(&self, d: DeclId) -> bool {
+    pub(crate) fn is_lexical_namespace_scope(&self, d: DeclId) -> bool {
         let mut c = self.decls.lexical_ctx(d);
         for _ in 0..MAX_CTX {
             let Some(ctx) = c else { return false };

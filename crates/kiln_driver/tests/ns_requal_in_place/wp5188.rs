@@ -122,7 +122,7 @@ fn kept_qualified_path_follows_nested_inline_namespace() {
 namespace legacy { inline namespace impl {
     namespace kept { inline int g() { return 11; } }
 } }
-using namespace legacy::kept;
+extern \"C\" { using namespace legacy::kept; }
 int main() { return h() + g() != 16; }
 ";
     let sources = Sources::new(header, src);
