@@ -3581,7 +3581,12 @@ written name, including its `::` tokens, a comment or a phase-two line
 splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
 could attach to the new spelling or merge with its first token. The
-boundary check uses preprocessing tokens, skipping comments.
+boundary check uses preprocessing tokens, skipping comments. After
+`)`, an added root is allowed at a file-spelled name when the parser
+recorded that token as the close of a C-style cast's type-id and the
+name begins its operand ([expr.cast]). Other closing parentheses,
+including those in `decltype` specifiers and named and functional
+casts, keep the `QualifierGlues` refusal.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -4058,6 +4063,14 @@ before an existing token at that position, in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
+Ordinary lookup applies tag hiding within each declaration's projected
+namespace, including its inline namespace, under [basic.lookup.general]/4.
+A class or enumeration in one nominated namespace and a non-type declaration
+of the same name in another are ambiguous, even if their declarations shared
+a namespace before the split ([namespace.udir]). Keeping such an unqualified
+spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
+uses tag lookup ([dcl.type.elab]).
+
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for a retained declaration. When `respell_admissible`
 is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
@@ -4278,6 +4291,21 @@ traversal order for split projections, or directly indexing
 `NsCounterfactual::new_ns`), and are scoped to the session that produced them;
 they can be passed directly to `requal_admissible` or `respell_admissible` on
 that session.
+
+`RequalSession::projected_namespace(&self, target)` reads the namespace's
+metadata through `NamespaceLookupAt::projected_namespace` in the same checked
+projection. It accepts `NsRef::Real` and `NsRef::New`, including IDs returned
+by projected ownership. The `ProjectedNamespace` record contains the canonical
+namespace ID, its immediate projected parent and name, and its own inline and
+anonymous flags. Query successive parents to walk the chain to the translation
+unit. The translation unit has no parent or name and both flags are false.
+An unnamed namespace has a parent and the anonymous flag and has no name
+(`[namespace.unnamed]`). The inline flag follows the first opening of the
+resulting namespace (`[namespace.def.general]`), including when the split
+separates an inline original from a plain reopening. Aliases and merged
+namespaces report the canonical target's metadata. Rehomes report the new
+parent. Invalid IDs and unprovable alias bindings or ancestry refuse. IDs
+belong to the session that assigned them.
 
 `RequalSession::projected_ref_owner(&self, row)` resolves written reference
 `row` to its target entity (and, when `RouteState::Complete`, every recorded
