@@ -4058,8 +4058,9 @@ before an existing token at that position, in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
-Ordinary lookup applies tag hiding within each declaration's projected
-namespace, including its inline namespace, under [basic.lookup.general]/4.
+For each declaration, ordinary lookup applies tag hiding within the projected
+namespace that declares it, an inline namespace being its own scope
+([basic.lookup.general]/4).
 A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
