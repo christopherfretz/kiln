@@ -587,3 +587,39 @@ fn defaults_remain_their_writing_declarations_parts() {
         assert_eq!(dump.matches("complete part=FunctionDefault[0]").count(), 2, "{dump}");
     }
 }
+
+// [temp.friend], [temp.alias]. Depth-adjusting the friend signature uses
+// a quiet alias expansion. A later use records its own concrete selection.
+#[test]
+fn quiet_friend_comparison_does_not_hide_later_alias_rows() {
+    let dir = scratch("selection-quiet-alias");
+    std::fs::write(
+        dir.join("friend.cpp"),
+        "template<class T> using Alias = typename T::type;
+         template<class T> auto f(T) -> Alias<T>;
+         template<class> struct Friend {
+             template<class T> friend auto f(T) -> Alias<T>;
+         };
+         struct Item { using type = int; };
+         template<class T> auto f(T) -> Alias<T> { return 7; }
+         static_assert(sizeof(Friend<int>) == 1);
+         int main() { return f(Item{}) == 7 ? 0 : 1; }
+",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let output = kiln(
+            &dir,
+            &[
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "friend.cpp",
+            ],
+        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let dump = String::from_utf8(output.stdout).unwrap();
+        assert!(dump.contains("key=alias:Alias@1:25<Item> rows=1 unaccounted=0"), "{dump}");
+    }
+}

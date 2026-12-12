@@ -132,10 +132,11 @@ impl FrameKind {
     }
 
     /// An instantiation whose result outlives it: it defines a
-    /// specialization or a member of one, forms a function template
-    /// specialization's signature, or substitutes a default template
-    /// argument into a template-id. Begun inside a quiet window of a
-    /// recording table it is counted (spec/ast.md §18.18).
+    /// specialization or a member of one, or forms part of its signature
+    /// or definition. Begun inside a quiet window of a recording table it
+    /// is counted (spec/ast.md §18.18). Argument substitution and deduction
+    /// frames compute inputs. The resulting specialization, if formed,
+    /// has its own frame.
     pub const fn keeps_a_specialization(self) -> bool {
         matches!(
             self,
@@ -148,12 +149,9 @@ impl FrameKind {
                 | FrameKind::StaticDataMember
                 | FrameKind::Enum
                 | FrameKind::Nsdmi
-                | FrameKind::DefaultTemplateArg
                 | FrameKind::DefaultFunctionArg
                 | FrameKind::VarTemplateInstantiation
                 | FrameKind::VarTemplateInit
-                | FrameKind::DeducedArgSubstitution
-                | FrameKind::ExplicitArgSubstitution
         )
     }
 

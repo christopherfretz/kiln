@@ -18284,12 +18284,15 @@ comparison, a probe or a replay (`WrittenRefs::enter_quiet` /
 `leave_quiet`): the comparison of a member template redeclaration's
 constraints, the friend constraint form check, the alias key root replay,
 the retyping of an instantiated body's parameters, and the operator-lookup
-probe of the known-divergence check. An instantiation begun inside one
-(the frame push of a kind that keeps a specialization:
-`FrameKind::keeps_a_specialization`), and a fill of the alias, satisfaction
-or atomic-constraint cache inside one (whose entry a later hit would copy
-without the written facts), adds one to `suspended_instantiations`.
-Snapshots and module images carry the count and the consumer adds it.
+probe of the known-divergence check. A frame that begins to define a
+specialization, member or part of its signature or definition inside a
+quiet window adds one to `suspended_instantiations`. Substituting default,
+explicit or deduced template arguments computes inputs. The frame that
+uses them to instantiate a specialization counts separately. A quiet
+alias expansion leaves no cache entry. A fill of the satisfaction or
+atomic-constraint cache in a quiet window adds one to the count, since
+a later hit could reuse its answer without written facts. Snapshots and
+module images carry the count and the consumer adds it.
 
 **Token-less selections.** `holder_coverage(ast, ix, d)` answers for the
 token-less rows (§18.15) whose holder is a declaration or specialization of

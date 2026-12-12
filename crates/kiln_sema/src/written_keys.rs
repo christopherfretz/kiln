@@ -20680,16 +20680,20 @@ mod tests {
                 assert!(s.ast.definition_unaudited(class).is_none());
 
                 let quiet = s.ast.written_refs.enter_quiet();
-                assert!(s.push_inst_frame(
+                for kind in [
                     FrameKind::ConstraintSubstitution,
-                    class,
-                    class,
-                    Loc::INVALID
-                ));
+                    FrameKind::DefaultTemplateArg,
+                    FrameKind::ExplicitArgSubstitution,
+                    FrameKind::DeducedArgSubstitution,
+                ] {
+                    assert!(s.push_inst_frame(kind, class, class, Loc::INVALID));
+                }
                 assert_eq!(s.ast.written_refs.suspended_instantiations(), 0);
                 assert!(s.instantiate_class(class, Loc::INVALID, true));
                 assert!(s.ast.definition_unaudited(class).is_some());
-                s.pop_inst_frame();
+                for _ in 0..4 {
+                    s.pop_inst_frame();
+                }
                 s.ast.written_refs.leave_quiet(quiet);
                 assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
 

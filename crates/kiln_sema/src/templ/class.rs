@@ -948,17 +948,15 @@ impl Sema<'_, '_> {
         // diagnoses or fails SFINAE ([temp.deduct.general]/8, [temp.alias]/2,
         // [dcl.init.list]/7). One that created a lambda produces a fresh closure
         // type at each use ([expr.prim.lambda.closure]/1).
+        // A quiet comparison also leaves no entry for a later recording
+        // use to hit without lookup facts (§18.18).
         if cacheable
             && !availability_checked
             && !self.key_scopes.replaying_alias_root
             && !shadow_cached_alias
+            && !self.ast.written_refs.in_quiet_window()
         {
             let inserted = self.inst.alias_cache.insert(key, u).is_none();
-            if inserted {
-                // A fill in a quiet window keeps no written facts for a
-                // later hit to copy (spec/ast.md §18.18).
-                self.ast.written_refs.note_quiet_fill();
-            }
             if inserted
                 && self.key_scopes.image_builds != 0
                 && let Some(d) = deleg
