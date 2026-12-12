@@ -64,6 +64,11 @@ impl Sema<'_, '_> {
             return false;
         }
         let pl = self.ast.template_parm(p).and_then(|x| x.params);
+        // A class template first declared by a friend of a templated class
+        // (spec/ast.md §4.4, WP-5134): its head is the namespace-scope
+        // declaration's, whose parameters are not a level deeper and which
+        // carries the defaults.
+        let a = if self.ast.is_pattern_friend_link(a) { self.ast.latest(a) } else { a };
         let al = match self.kind_of(a) {
             DeclKind::TemplateTemplateParm => self.ast.template_parm(a).and_then(|x| x.params),
             _ => self.ast.template_info(a).map(|x| x.params),

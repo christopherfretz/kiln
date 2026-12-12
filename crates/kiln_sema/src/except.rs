@@ -673,7 +673,12 @@ impl Sema<'_, '_> {
         if !self.unparsed_exc.remove(&f) {
             return false;
         }
-        let redecls: Vec<DeclId> = self.ast.redecls_of(f).collect();
+        // `f` itself too when it is a friend kept off its entity's chain
+        // (`Ast::is_pattern_friend_link`, WP-5134).
+        let mut redecls: Vec<DeclId> = self.ast.redecls_of(f).collect();
+        if !redecls.contains(&f) {
+            redecls.push(f);
+        }
         for d in redecls {
             let Some(ty) = self.ast.decls.get(d).ty() else { continue };
             if self.written_exc_spec(ty) != ExcSpec::Deferred(f) {
@@ -1029,7 +1034,12 @@ impl Sema<'_, '_> {
             // Known once the pattern's complete-class context was parsed.
             other => other,
         };
-        let redecls: Vec<DeclId> = self.ast.redecls_of(f).collect();
+        // `f` itself too when it is a friend kept off its entity's chain
+        // (`Ast::is_pattern_friend_link`, WP-5134).
+        let mut redecls: Vec<DeclId> = self.ast.redecls_of(f).collect();
+        if !redecls.contains(&f) {
+            redecls.push(f);
+        }
         for d in redecls {
             let Some(ty) = self.ast.decls.get(d).ty() else { continue };
             if !matches!(self.written_exc_spec(ty), ExcSpec::Deferred(_)) {
