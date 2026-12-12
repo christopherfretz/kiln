@@ -39555,3 +39555,100 @@ fn wp5059_trait_initializer_work_is_bounded() {
         .expect("spawn");
     handle.join().expect("join");
 }
+
+/// The source of the dependent-initializer work test (WP-5072): a chain of
+/// class templates `E0` .. `E{depth}` whose static member `v` names two
+/// specializations of the previous level, so the initializers form a DAG
+/// with `2^depth` paths. `S<T>` reads `E{depth}<T>::v` in an array bound
+/// and in a conversion function's type (`mix`: through a member
+/// enumerator, `cap = sizeof(T) + E{depth}<int>::v`), and the trait key
+/// `is_convertible<S<char>, Meta>` reads `S<char>`.
+fn wp5072_dep_init_source(depth: usize, mix: bool) -> String {
+    let mut out = String::from(
+        "\
+template <bool B> struct bool_constant { static constexpr bool value = B; };
+template <class F, class T> struct is_convertible : bool_constant<__is_convertible(F, T)> {};
+struct Meta { int d; };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T> struct E0 { static const unsigned long v = sizeof(T); };
+",
+    );
+    for k in 1..=depth {
+        let p = k - 1;
+        out.push_str(&format!(
+            "template <class T> struct E{k} {{ static const unsigned long v = sizeof(T) + \
+             E{p}<int>::v + E{p}<char>::v; }};\n"
+        ));
+    }
+    if mix {
+        out.push_str(&format!(
+            "template <class T> struct S {{ enum {{ cap = sizeof(T) + E{depth}<int>::v }}; \
+             char buf[cap % 7 + 1]; operator typename Pick<(sizeof(buf) > 0), Meta, int>::type() \
+             const; }};\n"
+        ));
+    } else {
+        out.push_str(&format!(
+            "template <class T> struct S {{ char buf[E{depth}<T>::v % 7 + 1]; \
+             operator typename Pick<(E{depth}<T>::v > 3), Meta, int>::type() const; }};\n"
+        ));
+    }
+    out.push_str("static_assert(is_convertible<S<char>, Meta>::value);\n");
+    out
+}
+
+/// WP-5072 (spec/ast.md §18.14.11): the purity proof of a named
+/// variable's or enumerator's initializer is decided once per query, so a
+/// DAG of named constants costs its size, not its paths. Counted in
+/// decisions (`kiln_sema::dep_init_work`), not in wall-clock time: doubling
+/// the chain's depth (8 to 16) must not much more than double the work, at
+/// compat 19 and 22. Without the memo each level doubled it (the chain 20
+/// deep took about 36 seconds, the `mix` shape about 23). The keys' results
+/// are what they were without the memo.
+#[test]
+fn wp5072_dependent_initializer_work_is_bounded() {
+    let handle = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let measure = |src: &str, compat: u32| -> (u64, String) {
+                let opts = ParseOptions {
+                    std: kiln_lex::Std::Cxx17,
+                    written_refs: true,
+                    written_ref_keys: true,
+                    verify_written_refs: true,
+                    clang_compat: compat,
+                    ..ParseOptions::default()
+                };
+                kiln_sema::reset_dep_init_work();
+                let mut account = String::new();
+                with_ast_options(src, &opts, 0, |ast, sm| {
+                    let dump = ast.written_refs.dump(ast, sm, None);
+                    account = dump
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("keys  key=base-clause:is_convertible@"))
+                        .filter(|l| l.contains("<S<char>, Meta>"))
+                        .find_map(|l| l.split_once(" rows=").map(|(_, a)| a.to_owned()))
+                        .unwrap_or_default();
+                });
+                (kiln_sema::dep_init_work(), account)
+            };
+            for compat in [19, 22] {
+                for mix in [false, true] {
+                    let at = format!("compat {compat} mix {mix}");
+                    let (shallow, shallow_account) =
+                        measure(&wp5072_dep_init_source(8, mix), compat);
+                    let (deep, deep_account) = measure(&wp5072_dep_init_source(16, mix), compat);
+                    eprintln!("{at}: depth 8 {shallow} decisions, depth 16 {deep}");
+                    assert!(shallow > 0, "{at}: no dependent-initializer decision");
+                    assert_eq!(shallow_account, "0 unaccounted=0", "{at}: depth 8");
+                    assert_eq!(deep_account, "0 unaccounted=0", "{at}: depth 16");
+                    assert!(
+                        deep <= 3 * shallow,
+                        "{at}: the chain 16 deep made {deep} decisions, 8 deep {shallow}"
+                    );
+                }
+            }
+        })
+        .expect("spawn");
+    handle.join().expect("join");
+}

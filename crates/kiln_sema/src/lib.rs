@@ -230,7 +230,8 @@ pub use written_keys::{AttemptBuf, ShadowFailedRepeat};
 #[cfg(feature = "inst-work-counter")]
 #[doc(hidden)]
 pub use written_keys::{
-    inst_event_work, reset_inst_event_work, reset_trait_init_work, trait_init_work,
+    dep_init_work, inst_event_work, reset_dep_init_work, reset_inst_event_work,
+    reset_trait_init_work, trait_init_work,
 };
 pub use written_refs::MeasuredName;
 
