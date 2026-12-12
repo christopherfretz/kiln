@@ -709,6 +709,11 @@ pub struct Sema<'a, 'sm> {
     /// name resolved at that depth is recorded `Implicit`, not `Named`
     /// (spec/ast.md §29.6.4).
     pub(crate) odr_implicit_at: Option<usize>,
+    /// The function whose definition holds the marks made after its body
+    /// was finished (the subobject destructors of a destructor
+    /// definition, `act_on_finish_function_body`): the holder of those
+    /// records (spec/ast.md §29.6.3).
+    pub(crate) odr_holder_fn: Option<DeclId>,
     /// The `DeclRefExpr`s of [`Sema::pending_odr`] built under
     /// [`Sema::odr_implicit_at`], recorded `Implicit` at the end of the
     /// full-expression (only while recording).
@@ -1855,6 +1860,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             std: kiln_lex::Std::Cxx26,
             pending_odr: Vec::new(),
             odr_implicit_at: None,
+            odr_holder_fn: None,
             odr_implicit_refs: kiln_source::fx::FxHashSet::default(),
             ref_odr_at_build: kiln_source::fx::FxHashSet::default(),
             potential_caps: Vec::new(),

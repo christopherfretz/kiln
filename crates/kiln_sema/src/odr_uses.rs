@@ -62,7 +62,10 @@ impl Sema<'_, '_> {
     /// member), else the variable or static data member whose
     /// initializer is.
     fn odr_holder(&self) -> Option<DeclId> {
-        self.func.as_ref().map(|s| s.decl).or(self.depr_init).or(self.member_depr_init)
+        self.odr_holder_fn
+            .or_else(|| self.func.as_ref().map(|s| s.decl))
+            .or(self.depr_init)
+            .or(self.member_depr_init)
     }
 
     /// Records a mark of `f`, a first declaration, without touching

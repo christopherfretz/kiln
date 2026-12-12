@@ -453,3 +453,19 @@ fn d2_witness_is_per_class() {
         }
     }
 }
+
+/// The destructor of a member, used at the end of a user-defined
+/// destructor, is held by that destructor (spec/ast.md §29.6.3).
+#[test]
+fn subobject_destructors_are_held_by_the_destructor() {
+    let src = "struct M { ~M(); };\nstruct A1 { M m; ~A1() {} };\n";
+    for version in [19, 22] {
+        let (by_key, _, errors) = parse_at(src, version, true);
+        assert_eq!(errors, 0);
+        let a = by_key["M::~M()"].expect("an entity");
+        assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {a:?}");
+        let (_, dump, _) = parse_at(src, version, true);
+        let row = dump.lines().find(|l| l.contains("\"M::~M()\"")).expect("a row");
+        assert!(row.ends_with("in \"A1::~A1()\""), "kiln {version}: {row}");
+    }
+}

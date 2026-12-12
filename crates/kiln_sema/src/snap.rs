@@ -97,7 +97,7 @@
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
 //! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `pending_friend_cmp`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
 //! | `mangled_types`, `unmangled_region`, `held_region` | transient | the constructs and region whose positions a mangled type may hold (spec/ast.md §18.12.8): zero and false at namespace scope |
-//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
+//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `odr_holder_fn`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
 //! | `agg_error_mark`, `agg_excess`, `agg_list_end`, `designator_pending`, `designated_depth`, `written_lists`, `init_entity`, `init_var`, `ctor_entity`, `ctor_diag_ty`, `direct_list_entity`, `list_param_note`, `list_ctor_active`, `ref_temp_note`, `mem_inits`, `initializing` | transient | the initialization being checked |
 //! | `cleanup`, `cleanup_saved`, `cleanup_marks` | transient | the cleanups of the full-expression being built |
 //! | `delayed_diag_seq` | scratch | monotonic sequence counter for interleaved delayed access and deprecation diagnostics |
@@ -282,7 +282,7 @@ macro_rules! sema_fields {
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
                 pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
-                decltype_calls, typeid_operands, pending_odr, odr_implicit_at, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
+                decltype_calls, typeid_operands, pending_odr, odr_implicit_at, odr_holder_fn, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
                 deferred_call_refs, deferring_call_ref, deferring_template_id_use, classified_call_ref, extend_collector, agg_error_mark,
                 agg_excess, agg_list_end, designator_pending, designated_depth, written_lists,
                 init_entity, init_var, ctor_entity,

@@ -12086,8 +12086,12 @@ impl Sema<'_, '_> {
             // [class.dtor]/13: the subobject destructors are odr-used by a
             // destructor definition (clang `ActOnFinishFunctionBody`).
             let loc = self.ast.decls.get(f).loc();
+            // The destructor's definition holds these uses (spec/ast.md
+            // §29.6.3).
+            let outer = self.odr_holder_fn.replace(f);
             self.mark_base_and_member_dtors_referenced(loc, class);
             self.check_destructor_delete(f, class);
+            self.odr_holder_fn = outer;
             // [basic.def.odr]/8: and uses the vtable.
             self.mark_vtable_used(class, loc);
         }
