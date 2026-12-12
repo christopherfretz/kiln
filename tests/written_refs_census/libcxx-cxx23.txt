@@ -1,13 +1,13 @@
 files=1
 spec-misses=0
 spec-misses by frame:  none
-withheld-run=5833
+withheld-run=5810
 inert-key-commits=76
 dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 151  unswept:spec-replay 5
 written-rows-under-declared-performer=3
-extent-charges: a=5 b=144 c=167 d=34 e=9 f=1 g=634 h=21 i=169 j=0
+extent-charges: a=5 b=135 c=167 d=34 e=9 f=1 g=634 h=21 i=169 j=0
 nested-place: construct=1089 reason=272 cycle=0 dead=0
 operand-rows: made=610 unkeyed=0 unattributed=0
 discarded-only: keys=379 roots=1033 more=7 unplaced=30
@@ -41,12 +41,12 @@ kind=partial keys=376 complete=374 certified=310 no-account=0 rows=180 unkeyed=0
   unaccounted by reason: silent 0  miss 2  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 19
   foreign: 0  expanded: 0
-kind=sat keys=782 complete=651 certified=283 no-account=0 rows=475 unkeyed=0
+kind=sat keys=782 complete=660 certified=359 no-account=0 rows=475 unkeyed=0
   unaccounted by role:   expr 46  member 6  operator 55  type 4
-  unaccounted by reason: silent 111  miss 86  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 111  miss 77  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 82
   foreign: 0  expanded: 0
-kind=var-init keys=114 complete=114 certified=114 no-account=0 rows=0 unkeyed=0
+kind=var-init keys=137 complete=137 certified=137 no-account=0 rows=23 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -58,7 +58,6 @@ unaccounted leaves by template family:
   kind=sat unaccounted=18 no-account=0 tus=1 template=std::__common_ref
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::__iter_move::__just_deref
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::__iter_move::__move_deref
-  kind=sat unaccounted=9 no-account=0 tus=1 template=std::destructible
   kind=sat unaccounted=8 no-account=0 tus=1 template=std::ranges::__iter_move::__unqualified_iter_move
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::ranges::__swap::__unqualified_swappable_with
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::swappable

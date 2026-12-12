@@ -220,6 +220,53 @@ impl Sema<'_, '_> {
         set
     }
 
+    /// Whether no body bit is set and none is pending: a reader of the
+    /// body bits has nothing to read.
+    #[inline]
+    pub(crate) fn no_body_bits(&self) -> bool {
+        self.templ.body_miss.is_empty() && !self.late_body_pending()
+    }
+
+    /// Whether some body bit is pending: scanned once, then kept by
+    /// [`Self::note_late_node`] at every new pending bit, so a unit with
+    /// pending bits of other kinds only reads the body bits it has.
+    fn late_body_pending(&self) -> bool {
+        let nodes = &self.templ.late.nodes;
+        if nodes.is_empty() {
+            return false;
+        }
+        match self.key_scopes.late_body.get() {
+            0 => {
+                let any = nodes.keys().any(|n| matches!(n, LateNode::Body(_)));
+                self.key_scopes.late_body.set(if any { 2 } else { 1 });
+                any
+            }
+            state => state == 2,
+        }
+    }
+
+    /// Bit `n` became pending (published, or carried in by a module image).
+    pub(crate) fn note_late_node(&self, n: LateNode) {
+        if matches!(n, LateNode::Body(_)) {
+            self.key_scopes.late_body.set(2);
+        }
+    }
+
+    /// Whether function `f`'s body bit (`f` a first declaration) is set;
+    /// a clear pending one is read ([`Self::late_read`]). Every reader of
+    /// a body bit that charges the innermost holder goes through here
+    /// (spec/ast.md §18.14.11, WP-5131); a `ConstexprBody` key scope,
+    /// charged directly, takes the edge itself
+    /// ([`Sema::close_constexpr_body_scope`]).
+    #[inline]
+    pub(crate) fn body_bit(&self, f: DeclId) -> bool {
+        let set = !self.templ.body_miss.is_empty() && self.templ.body_miss.contains(&f);
+        if !set {
+            self.late_read(LateNode::Body(f));
+        }
+        set
+    }
+
     /// [`Self::extent_bit`] for a key scope `s` charged directly (not
     /// through the holder walk): it takes the edge itself.
     pub(super) fn extent_bit_for(&self, s: &mut super::KeyScope, d: DeclId) -> bool {
@@ -378,6 +425,7 @@ impl Sema<'_, '_> {
         }
         let Some(&old) = self.templ.late.nodes.get(&n) else {
             let _ = self.templ.late.nodes.insert(n, v);
+            self.note_late_node(n);
             // Nothing read the bit before its extent ended; a class walked
             // `Clean` meanwhile (none should be) is walked again.
             if let LateNode::Extent(d) = n

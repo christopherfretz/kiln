@@ -4153,6 +4153,87 @@ earliest unnamed opening or segment start, and inline namespaces require each
 side's first opening to be written `inline` and cannot be reopened at a cut
 boundary.
 
+Wrap segments move no member text: the projection closes and reopens braces at
+the boundaries and keeps every declaration at its position. As for an in-place
+rename (`rename_ns`), PP1, PP2 and PP3 do not examine opening bodies, so a
+naming question (`respell_admissible`, `requal_admissible`) never reads the text
+form or macro state of a member it does not edit, such as a member under
+`#ifndef NDEBUG` in the renamed namespace beside the target (WP-5136). The macro
+state the question itself reads is still checked: a new component that is a
+macro at the site refuses with `QualifierIsMacro`. Re-homing a namespace
+(`rehome_ns`) and `add`/`remove` moves are cut-and-paste edits and keep PP1-PP3
+for every moved opening or member (`NotPlainText` or `MacroStateDiffers`, which
+requalification reports as `NoEvidence`).
+
+A written `using namespace` directive whose nominee the split renames, because
+every opening and segment of the nominated namespace is on the `Moved` side,
+keeps nominating the renamed namespace (WP-5136, `[namespace.udir]/2`). Its
+written text no longer finds that namespace. The client respells its
+nomination, and the projection answers every other query as if it had: a call
+that found its target through the directive keeps that answer.
+
+The contract keeps one invariant. A lookup through such a directive certifies
+only if some respelling of that directive certifies on its row. The session
+checks this when it is built: for each such directive, it asks
+`respell_admissible` for the whole nomination, both rooted and unrooted. A
+directive for which neither certifies dangles, as before WP-5136: its text
+alone decides its nomination, so a lookup through it refuses. For example, the
+directive dangles when the new root is a macro at the directive. Marking a
+directive dangling can remove another directive's only respelling, so the
+check repeats until no directive is newly marked. The check visits only the
+directives whose original nominee the split renames
+(`split_renamed_directive_candidates`: the table's `UsingDirective` rows,
+collected once per unit, filtered by nominee) and resolves no other
+directive's nomination, so a session in which no directive nominates a renamed
+namespace costs about what it did before. A directive also dangles when
+it is written in a macro expansion, or when its nominee keeps a part on the
+`Retained` side (that part is then what its text finds). Namespace aliases keep
+resolving by their text.
+
+`NamespaceLookupAt::split_directive_nominee` returns the namespace a written
+directive nominates in the projection. `split_directive_renamed` returns the
+renamed nominee only when the directive's text no longer finds it.
+`split_renamed_directive_candidates` lists the written directives, with their
+rows, whose original nominee the split renames: the only ones
+`split_directive_renamed` can answer for.
+`split_directive_respelling` returns the namespace a proposed nomination would
+find in its place. `with_dangling_directives` marks directives as dangling on
+a freshly built projection.
+
+`respell_admissible` on the `UsingDirective` row of a directive whose nominee
+the split moves checks a proposed spelling:
+
+- A `replaced` value up to the number of named qualifier components replaces
+  those components with `target`'s path and keeps the nominee's name.
+- One more than that number replaces the whole nomination, nominee name
+  included, with `target`'s path; `target` is then the renamed nominee itself.
+  `respell_admissible_projected` picks the nominee for this form.
+
+The whole-nomination form is how a nominee whose own name changes is
+respelled. If every opening of the old root `llvm` moves to `acme`,
+`using namespace llvm;` certifies `using namespace acme;` with `replaced` 1.
+The spelling is certified only when it nominates the renamed namespace at the
+directive's position. A spelling that nominates a different namespace refuses
+with `QualifierUnstable`, and so does one that nominates no namespace, or the
+spelling as written when it no longer finds the nominee. For example, after
+`llvm::detail` moves to `acme::detail`:
+
+- From `llvm`, `acme::detail` refuses when `llvm::acme::detail` exists, and
+  `::acme::detail` is certified.
+- A global `::detail` that the written `detail` now finds refuses the spelling
+  as written.
+
+New components are checked for macro state (`QualifierIsMacro`), and an added
+or removed `::` is checked at its token boundary. A directive that dangles, or
+whose nominee the split does not move, keeps its earlier check.
+
+Other queries see the renamed nominee as well. A qualifier that finds the
+moved namespace through the directive no longer names a namespace that stays,
+so a target that stayed refuses with `QualifierUnstable` instead of
+`NoEvidence`. The in-place declarator queries (`respell_out_of_line_in_place`
+and the other two) still refuse a retained directive that would dangle. The
+edit they certify does not respell that directive.
+
 `AddedUsingDirective` carries `at_boundary: Option<BoundarySide>`
 (`EndsSegment` or `StartsSegment`). When `at` coincides with a segment boundary
 inside a split opening, `at_boundary: None` refuses with `DirectiveSite` naming
@@ -13561,7 +13642,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   reference) is built strictly from pure dependent value forms
   (`is_pure_dependent_value_expr` with `closed = Some(ks)`, which includes
   the cast rule **R3** and reads enumerators under **E1**, both WP-5061,
-  above) plus the closed proof rules **R1** and **R2** below; every other form, including any future
+  above) plus the closed proof rules **R1**, **R2** and **R4** below; every other form, including any future
   expression or statement form, charges one miss. Every predicate below is a
   closed grammar over written declarations (returning `false` for every
   unlisted node kind at every recursion level and at the depth limit); no
@@ -13643,6 +13724,34 @@ Over-reporting is acceptable; under-reporting is a defect.
     `X`, the pattern's explicit template argument passes `inert_type`, the
     call's canonical type and value category equal `X&&` after reference
     collapsing, and `exc_spec_is_fixed(g)` holds.
+  - **R4 (`VarInit` of a variable template, `C<P...>::name`; WP-5139):** the
+    pattern node (anywhere the pure-form walk reaches, under the same
+    wrappers) is a `DependentScopeDeclRefExpr` without explicit template
+    arguments whose qualifier is a class (never alias) template-id of class
+    template `C`, with at most a namespace-only prefix, and (1) `C` has no
+    constraint and its template parameters are unconstrained type
+    parameters, a pack only last, matched one for one by written arguments
+    that are, for each non-pack parameter, a non-pack type parameter of the
+    variable template and, for the final pack, `Q...` of a type parameter
+    pack `Q` of the variable template (no default argument is used); (2) the
+    concrete node is a `DeclRefExpr` to a static data member `w` (not a
+    variable template specialization) of arithmetic type, whose qualifier
+    names a specialization `R` of `C`; (3) `w`'s class is `R` or a class in
+    `R`'s base closure; and (4) every class of that closure is a plain class
+    (no `instantiated_from` link) or an implicit instantiation of a template
+    without partial specializations. Which pattern each class instantiated
+    and how the arguments convert are what (1) and (4) fix; the rest of the
+    lookup's dependence is charged to the key by rules B and L (the
+    closure's base-specifier choices, so a missed `BaseClause` key of `R`
+    charges, a certified one is linked) and rule M (member bits), and the
+    value of `w` by rule H5. A conjunct read elsewhere (for libstdc++'s
+    `__and_v = __and_<_Bn...>::value`, the `_Bn::value` of each conjunct in
+    `__and_fn`'s signature) is accounted where it is read, under the
+    `BaseClause` key of `R`: a conjunct whose value rests on a missed extent,
+    or that is proved only by delegation while read under a template's
+    extent (an extent holds no delegation), still misses there. Thus
+    `optional<T>`'s base clause, which reads `__and_v<is_copy_constructible<T>,
+    is_copy_assignable<T>>` and its move counterpart, certifies.
   - **Shared closed-grammar predicates:**
     - `inert_type(t, own, q)` (depth `<= 32`, rejecting `Invalid` and
       error-flagged types): accepts `Builtin`/`BitInt`, non-dependent
@@ -14639,6 +14748,28 @@ Over-reporting is acceptable; under-reporting is a defect.
   work. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  **Body bits are late-read on every path** (WP-5131). A body that ends
+  clear while it waited on a late charge (it conserved a certified key, a
+  failed deduction in a call above all, or read a pending bit) leaves its
+  bit pending (WP-5121, below), and every reader of a body bit reads a
+  pending one through one accessor: the root walk and its body closure at
+  each function they name or reach (the function's own bit and its
+  patterns'), a variable initializer's constructor run, the static proof
+  of an on-demand body, and a `ConstexprBody` key's close (its pattern's
+  bit). A memoized computation that read one keeps the edge for its later
+  readers (a cached satisfaction, a trait-form re-evaluation). A body that
+  relied on a failed deduction that a later attempt marks diverged thus
+  charges every key that evaluates it, directly or through a nested call,
+  a lambda called in a body, a member function, a variable it initialized
+  or a cached satisfaction, whether the key reads it before or after the
+  late charge; a body whose own failed run commits a key already marked
+  diverged sets its bit at once. A body defined after the divergence makes
+  a deduction that succeeds there, relies on no failed key, and its
+  readers stay certified, as the readers of a variable initialized there
+  do. Before WP-5131 the root walk and the body closure read only a set
+  bit, so a body that relied on a late-charged key left every key that
+  evaluated it certified (`late-charge-constexpr-body.cpp`; the module
+  twins carry the pending bit through a declaration image).
   Not covered: a lambda's call operator defined outside every `constexpr`
   body (a namespace-scope lambda) has no body extent (its body's own miss
   is the pattern bit above, WP-5089), and a namespace-scope variable's

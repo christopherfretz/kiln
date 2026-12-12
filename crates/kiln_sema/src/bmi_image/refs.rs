@@ -4849,6 +4849,7 @@ impl Sema<'_, '_> {
                 _ => v,
             };
             let _ = self.templ.late.nodes.insert(node, v);
+            self.note_late_node(node);
         }
         for k in &t.late_keys {
             let Some(key) = map(self, &k.key) else { continue };
