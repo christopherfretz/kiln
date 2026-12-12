@@ -2160,7 +2160,15 @@ impl Sema<'_, '_> {
             }
             let Some(def) = self.template_default(p) else { return };
             self.push_sfinae_state();
-            let r = self.default_template_arg(t, depth, p, def, Loc::INVALID, ps);
+            let r = self.default_template_arg_from(
+                kiln_ast::written_refs::SpellingRest::Deduced,
+                t,
+                depth,
+                p,
+                def,
+                Loc::INVALID,
+                ps,
+            );
             let failed = self.pop_sfinae_state().errors > 0;
             match r {
                 Ok(a) if !failed => ps.push(a),

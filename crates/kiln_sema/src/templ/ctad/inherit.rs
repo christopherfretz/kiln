@@ -264,7 +264,15 @@ impl Sema<'_, '_> {
                     let at = d.loc;
                     let prior = args.clone();
                     let r = self.in_sfinae(FrameKind::DeducedArgSubstitution, c, None, at, |s| {
-                        s.default_template_arg(c, list.depth, p, def, at, &prior)
+                        s.default_template_arg_from(
+                            kiln_ast::written_refs::SpellingRest::Deduced,
+                            c,
+                            list.depth,
+                            p,
+                            def,
+                            at,
+                            &prior,
+                        )
                     });
                     match r {
                         Some((Ok(a), Ok(()))) => args.push(a),

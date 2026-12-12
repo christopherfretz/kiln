@@ -2161,15 +2161,28 @@ impl Sema<'_, '_> {
         l: &InitList,
         entity: Option<Loc>,
     ) -> ExprId {
+        // A list nested in the one being checked at the same instantiation
+        // depth (a sub-aggregate's or an element's braces) shares its
+        // state, as it shares clang's `InitListChecker`. A list checked at
+        // another depth, by an instantiation one of its elements needed
+        // (the partial match a constructor template's default template
+        // argument instantiates), is a separate initialization with its own
+        // `hadError`: it gets its own mark and excess flag, and the outer
+        // list's are restored afterwards, so a failure inside the inner
+        // list, trapped in a SFINAE context or not, fails the inner list
+        // (WP-5119). An error the inner list diagnoses still raises the
+        // count past the outer mark, as it did before.
         let outer = self.agg_error_mark;
-        if outer.is_some() {
+        let depth = self.inst.stack.len();
+        if outer.is_some_and(|(_, d)| d == depth) {
             return self.init_from_list_in(ty, l, entity);
         }
+        let outer_excess = self.agg_excess.replace(false);
         let mark = self.diags.unrecoverable_error_count();
-        self.agg_error_mark = Some(mark);
+        self.agg_error_mark = Some((mark, depth));
         let e = self.init_from_list_in(ty, l, entity);
-        self.agg_error_mark = None;
-        if self.agg_excess.replace(false) || self.diags.unrecoverable_error_count() > mark {
+        self.agg_error_mark = outer;
+        if self.agg_excess.replace(outer_excess) || self.diags.unrecoverable_error_count() > mark {
             // clang's failed `InitListChecker` (`hadError`): the
             // initialization is an `ExprError`, so no full-expression
             // warning looks into it and the variable is not usable in
@@ -2270,12 +2283,7 @@ impl Sema<'_, '_> {
         // (A designated list was rejected above.)
         match l.items.first() {
             Some(InitItem { value: InitValue::Expr(e), designator }) if designator.is_empty() => {
-                self.check_narrowing(*e, ty, ty);
-                // clang's verifying pass checks the element first
-                // (`InitListChecker` `CheckScalarType`, VerifyOnly):
-                // a function template-id is resolved for it too.
-                self.rerun_template_id_resolution(*e, ty);
-                inits.push(self.convert_for_init(*e, ty, ConvCtx::Initialization));
+                inits.push(self.scalar_list_element(*e, ty));
             }
             Some(InitItem { value: InitValue::List(inner), designator })
                 if designator.is_empty() =>
@@ -2300,6 +2308,24 @@ impl Sema<'_, '_> {
             }
         }
         self.builder().init_list(ty, &inits, None, None, l.lbrace, l.rbrace)
+    }
+
+    /// The element `e` of a scalar's braced list, converted to `ty`
+    /// ([dcl.init.list]/3.9).
+    fn scalar_list_element(&mut self, e: ExprId, ty: QualType) -> ExprId {
+        self.check_narrowing(e, ty, ty);
+        // clang's verifying pass checks the element first
+        // (`InitListChecker` `CheckScalarType`, VerifyOnly): a function
+        // template-id is resolved for it too.
+        self.rerun_template_id_resolution(e, ty);
+        let x = self.convert_for_init(e, ty, ConvCtx::Initialization);
+        // An element that fails to convert in a SFINAE context (a scoped
+        // enumeration to an integer or another enumeration) fails the
+        // list, as an aggregate's element does (`init_element`, WP-5119).
+        if self.failed_in_sfinae(x) {
+            self.agg_excess.set(true);
+        }
+        x
     }
 
     /// List-initialization of an aggregate from `l`'s elements
@@ -2653,7 +2679,7 @@ impl Sema<'_, '_> {
         if !self.is_c() {
             self.agg_excess.set(true);
         }
-        if self.agg_error_mark.is_some_and(|m| self.diags.unrecoverable_error_count() > m) {
+        if self.agg_error_mark.is_some_and(|(m, _)| self.diags.unrecoverable_error_count() > m) {
             return;
         }
         let which = if self.ast.types.is_array(ty) {
@@ -2721,15 +2747,31 @@ impl Sema<'_, '_> {
         pos: &mut usize,
         at: Loc,
     ) -> ExprId {
-        if self.inst.stack.is_empty() {
-            return self.init_element_at(ty, items, pos, at);
+        let r = if self.inst.stack.is_empty() {
+            self.init_element_at(ty, items, pos, at)
+        } else {
+            let saved = self.inst.stack.element_salt;
+            let mut h = kiln_source::fx::FxHasher::default();
+            std::hash::Hash::hash(&(saved, *pos), &mut h);
+            self.inst.stack.element_salt = std::hash::Hasher::finish(&h).max(1);
+            let r = self.init_element_at(ty, items, pos, at);
+            self.inst.stack.element_salt = saved;
+            r
+        };
+        // [temp.deduct.general]/8: an element whose initialization failed
+        // in a SFINAE context (a scoped enumeration no converting
+        // constructor of the element's class accepts) fails the whole
+        // list, as clang's `hadError` does, though its trapped error is
+        // not counted: the list is an error expression, so no expression
+        // is built over the recovered element for a partial match's root
+        // to hold (WP-5119, as a call argument's). The flag is the list
+        // being checked at this instantiation depth: a list an element's
+        // instantiation checks has its own (`init_from_list_at`).
+        if self.agg_error_mark.is_some_and(|(_, depth)| depth == self.inst.stack.len())
+            && self.failed_in_sfinae(r)
+        {
+            self.agg_excess.set(true);
         }
-        let saved = self.inst.stack.element_salt;
-        let mut h = kiln_source::fx::FxHasher::default();
-        std::hash::Hash::hash(&(saved, *pos), &mut h);
-        self.inst.stack.element_salt = std::hash::Hasher::finish(&h).max(1);
-        let r = self.init_element_at(ty, items, pos, at);
-        self.inst.stack.element_salt = saved;
         r
     }
 

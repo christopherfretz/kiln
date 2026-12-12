@@ -1,25 +1,25 @@
 10:19-10:20  type  'T' -> T@10:16 in=mk@10:21
 12:12-12:16  base  'Base' -> Base@8:8 in=n::A@12:8
 16:7-16:11  type  'Base' -> Base@8:8 in=(anonymous)@16:11
-21:37-21:38  expr  'g' -> (dependent) in=detail::CT@22:9 def=1+adl
+21:37-21:38  expr  'g' -> (dependent) in=detail::CT@22:9 held def=1+adl
 21:37-21:38  expr  'g' def=g@9:6
 21:37-21:38  expr  'g' -> n::g@16:5 spec=detail::CT@22:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 21:37-21:38  expr  'g' -> n::g@16:5 key=nttp-type:detail::CT@22:9<n::A, (no value)>#2 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 21:37-21:38  expr  'g' -> n::g@16:5 key=nttp-type:detail::CT@22:9<n::A, n::A>#2 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 21:42-21:43  type  'T' -> T@21:16 in=detail::CT@22:9
-21:39-21:41  expr  'mk' -> (dependent) in=detail::CT@22:9 def=1+adl
+21:39-21:41  expr  'mk' -> (dependent) in=detail::CT@22:9 held def=1+adl
 21:39-21:41  expr  'mk' def=mk@10:21
 21:39-21:41  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::CT@22:9 adl-ns= routes=ord(::->mk@10:21)
 21:39-21:41  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=nttp-type:detail::CT@22:9<n::A, (no value)>#2 adl-ns= routes=ord(::->mk@10:21)
 21:39-21:41  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=nttp-type:detail::CT@22:9<n::A, n::A>#2 adl-ns= routes=ord(::->mk@10:21)
 22:21-22:22  expr  'N' -> N@21:49 in=detail::CT@22:9
 22:49-22:50  type  'U' -> U@21:25 in=detail::CT@22:9
-23:28-23:29  expr  'g' -> (dependent) in=detail::Early@24:9 def=1+adl
+23:28-23:29  expr  'g' -> (dependent) in=detail::Early@24:9 held def=1+adl
 23:28-23:29  expr  'g' def=g@9:6
 23:28-23:29  expr  'g' -> n::g@16:5 spec=detail::Early@24:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 23:28-23:29  expr  'g' -> n::g@16:5 key=nttp-type:detail::Early@24:9<n::A>#1 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 23:33-23:34  type  'T' -> T@23:16 in=detail::Early@24:9
-23:30-23:32  expr  'mk' -> (dependent) in=detail::Early@24:9 def=1+adl
+23:30-23:32  expr  'mk' -> (dependent) in=detail::Early@24:9 held def=1+adl
 23:30-23:32  expr  'mk' def=mk@10:21
 23:30-23:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::Early@24:9 adl-ns= routes=ord(::->mk@10:21)
 23:30-23:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=nttp-type:detail::Early@24:9<n::A>#1 adl-ns= routes=ord(::->mk@10:21)
@@ -41,22 +41,22 @@
 28:72-28:79  type  'missing' -> (dependent) q=28:69 in=BeforeHole@28:27 dep-lookup=type-member
 28:72-28:79  type  'missing' -> (unresolved) key=sat:BeforeHole@28:27<n::A>
 28:48-28:53  concept  'Early' -> detail::Early@24:9 q=28:40 in=BeforeHole@28:27 routes=qual(detail@20:11->detail::Early@24:9)
-30:28-30:29  expr  'g' -> (dependent) in=Class@30:50 def=1+adl
+30:28-30:29  expr  'g' -> (dependent) in=Class@30:50 held def=1+adl
 30:28-30:29  expr  'g' def=g@9:6
 30:28-30:29  expr  'g' -> n::g@16:5 spec=Class@30:50 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 30:28-30:29  expr  'g' -> n::g@16:5 key=nttp-type:Class@30:50<n::A>#1 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 30:33-30:34  type  'T' -> T@30:16 in=Class@30:50
-30:30-30:32  expr  'mk' -> (dependent) in=Class@30:50 def=1+adl
+30:30-30:32  expr  'mk' -> (dependent) in=Class@30:50 held def=1+adl
 30:30-30:32  expr  'mk' def=mk@10:21
 30:30-30:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=Class@30:50 adl-ns= routes=ord(::->mk@10:21)
 30:30-30:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=nttp-type:Class@30:50<n::A>#1 adl-ns= routes=ord(::->mk@10:21)
 31:46-31:47  expr  'N' -> N@30:40 in=Class::width@31:31
-33:28-33:29  expr  'g' -> (dependent) in=Fn@33:48 def=1+adl
+33:28-33:29  expr  'g' -> (dependent) in=Fn@33:48 held def=1+adl
 33:28-33:29  expr  'g' def=g@9:6
 33:28-33:29  expr  'g' -> n::g@16:5 spec=Fn<n::A, 0>@33:48 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 33:28-33:29  expr  'g' -> n::g@16:5 key=nttp-type:Fn@33:48<n::A>#1 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 33:33-33:34  type  'T' -> T@33:16 in=Fn@33:48
-33:30-33:32  expr  'mk' -> (dependent) in=Fn@33:48 def=1+adl
+33:30-33:32  expr  'mk' -> (dependent) in=Fn@33:48 held def=1+adl
 33:30-33:32  expr  'mk' def=mk@10:21
 33:30-33:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=Fn<n::A, 0>@33:48 adl-ns= routes=ord(::->mk@10:21)
 33:30-33:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=nttp-type:Fn@33:48<n::A>#1 adl-ns= routes=ord(::->mk@10:21)
@@ -70,21 +70,21 @@
 34:59-34:61  operator  '==' -> (builtin) spec=ClassCheck@34:27 how=builtin routes=none
 34:59-34:61  operator  '==' -> (builtin) key=sat:ClassCheck@34:27<n::A> how=builtin routes=none
 35:47-35:48  type  'T' -> T@35:16 in=FnCheck@35:27
-35:44-35:46  expr  'Fn' -> (dependent) in=FnCheck@35:27 def=1+adl
+35:44-35:46  expr  'Fn' -> (dependent) in=FnCheck@35:27 held def=1+adl
 35:44-35:46  expr  'Fn' def=Fn@33:48
 35:44-35:46  expr  'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 spec=FnCheck@35:27 adl-ns= routes=ord(::->Fn@33:48)
 35:44-35:46  expr  'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 key=sat:FnCheck@35:27<n::A> adl-ns= routes=ord(::->Fn@33:48)
 36:47-36:48  type  'T' -> T@36:16 in=FnAgain@36:27
-36:44-36:46  expr  'Fn' -> (dependent) in=FnAgain@36:27 def=1+adl
+36:44-36:46  expr  'Fn' -> (dependent) in=FnAgain@36:27 held def=1+adl
 36:44-36:46  expr  'Fn' def=Fn@33:48
 36:44-36:46  expr  'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 spec=FnAgain@36:27 adl-ns= routes=ord(::->Fn@33:48)
 36:44-36:46  expr  'Fn' -> Fn<n::A, 0>@33:48 found=Fn@33:48 key=sat:FnAgain@36:27<n::A> adl-ns= routes=ord(::->Fn@33:48)
-39:28-39:29  expr  'g' -> (dependent) in=detail::DefaultBeforeHole@40:9 def=1+adl
+39:28-39:29  expr  'g' -> (dependent) in=detail::DefaultBeforeHole@40:9 held def=1+adl
 39:28-39:29  expr  'g' def=g@9:6
 39:28-39:29  expr  'g' -> n::g@16:5 spec=detail::DefaultBeforeHole@40:9 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 39:28-39:29  expr  'g' -> n::g@16:5 key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 how=adl adl-ns=n@11:11,:: adl-cls=n::A@12:8,Base@8:8 adl-bring=n@11:11<-n::A@12:8;::<-Base@8:8 routes=adl-ns(n@11:11->n::g@16:5)
 39:33-39:34  type  'T' -> T@39:16 in=detail::DefaultBeforeHole@40:9
-39:30-39:32  expr  'mk' -> (dependent) in=detail::DefaultBeforeHole@40:9 def=1+adl
+39:30-39:32  expr  'mk' -> (dependent) in=detail::DefaultBeforeHole@40:9 held def=1+adl
 39:30-39:32  expr  'mk' def=mk@10:21
 39:30-39:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::DefaultBeforeHole@40:9 adl-ns= routes=ord(::->mk@10:21)
 39:30-39:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=nttp-type:detail::DefaultBeforeHole@40:9<n::A>#1 adl-ns= routes=ord(::->mk@10:21)

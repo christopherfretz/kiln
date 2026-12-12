@@ -3682,3 +3682,98 @@ struct M {
         c_err.presence
     );
 }
+
+/// The spelling records of substitution keys (spec/ast.md §18.14.13,
+/// WP-5118) of a TU that includes the host's libstdc++ `<variant>` and
+/// instantiates `std::visit`, at clang compat 19 and 22: every key's items
+/// cover each of its converted arguments (a pack's elements each), no key
+/// whose site converts a template-id is left unrecorded, and
+/// `__visit_result_t`'s keys spell their arguments and their root's
+/// `decltype` types, at compat 19 too, where the definition-time key's
+/// root holds the `decltype` only canonically and the written form comes
+/// from the default argument key it delegates to (`__get_t`'s).
+#[test]
+fn variant_visit_keys_are_spelled() {
+    use kiln_ast::types::ArgView;
+    use kiln_ast::written_refs::{CanonicalOnly, Spelling, SpellingSite};
+
+    if Host::new().is_none() {
+        return;
+    }
+    let src = "#include <variant>\n\
+               struct V { int operator()(int) const; int operator()(double) const; };\n\
+               int f(std::variant<int, double> &v) { return std::visit(V{}, v); }\n";
+    for compat in [19, 22] {
+        let worker = std::thread::Builder::new().stack_size(1 << 30).spawn(move || {
+            let host = Host::new().expect("the host's headers");
+            let sm = SourceManager::new();
+            let main = sm.add_virtual("visit.cpp", src.to_owned()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let opts = ParseOptions {
+                written_ref_keys: true,
+                clang_compat: compat,
+                ..parse_options(Some(&host))
+            };
+            let pp = preprocessor_with_options(&sm, &engine, &interner, main, Some(&host), &opts);
+            let limits = ConstexprLimits::default();
+            let (tu, _) = parse_preprocessed(
+                pp,
+                Arc::clone(&interner),
+                &engine,
+                host.target(),
+                &opts,
+                limits,
+            );
+            assert_eq!(engine.error_count(), 0, "compat {compat}: the TU compiles");
+            let ast = &tu.ast;
+            let refs = &ast.written_refs;
+            let mut bad = Vec::new();
+            let (mut visit_keys, mut visit_root_written) = (0, 0);
+            for (id, k) in refs.subst_keys() {
+                let mut name = String::new();
+                kiln_ast::types::TypeNames::write_decl_name(ast, k.template, true, &mut name);
+                let items = refs.subst_spellings(ast, id);
+                let positions: usize = ast
+                    .types
+                    .args(k.args)
+                    .iter()
+                    .map(|a| match a.view() {
+                        ArgView::Pack(l) => ast.types.args(l).len(),
+                        _ => 1,
+                    })
+                    .sum();
+                let args = items.iter().filter(|(s, _)| matches!(s, SpellingSite::Arg { .. }));
+                if args.clone().count() != positions {
+                    bad.push(format!("{name}: {positions} positions, {} items", args.count()));
+                    continue;
+                }
+                for (site, s) in &items {
+                    if *s == Spelling::CanonicalOnly(CanonicalOnly::NotRecorded) {
+                        bad.push(format!("{name}: {site:?} not recorded"));
+                    }
+                }
+                if !name.ends_with("__visit_result_t") {
+                    continue;
+                }
+                visit_keys += 1;
+                for (site, s) in &items {
+                    match (site, s) {
+                        (SpellingSite::Arg { .. }, Spelling::Written(_) | Spelling::Formed(_)) => {}
+                        (SpellingSite::Decltype { .. }, Spelling::Written(_)) => {
+                            visit_root_written += 1;
+                        }
+                        _ => bad.push(format!("{name}: {site:?} {s:?}")),
+                    }
+                }
+            }
+            assert!(bad.is_empty(), "compat {compat}:\n{}", bad.join("\n"));
+            assert!(visit_keys >= 2, "compat {compat}: {visit_keys} __visit_result_t keys");
+            assert!(
+                visit_root_written > 0,
+                "compat {compat}: the definition-time root's decltype is written"
+            );
+        });
+        worker.expect("a thread").join().expect("no panic");
+    }
+}

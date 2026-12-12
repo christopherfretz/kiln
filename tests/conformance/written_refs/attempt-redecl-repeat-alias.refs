@@ -1,10 +1,10 @@
 13:60-13:61  type  'T' -> T@13:44 in=(anonymous)@13:63
-14:39-14:41  expr  'tj' -> (dependent) in=A@14:26 def=0+adl
+14:39-14:41  expr  'tj' -> (dependent) in=A@14:26 held def=0+adl
 14:39-14:41  expr  'tj' -> n::tj<n::K>@13:51 found=n::tj@13:51 spec=A@14:26 how=adl adl-ns=n@13:11 adl-cls=n::K@13:22 adl-bring=n@13:11<-n::K@13:22 routes=adl-ns(n@13:11->n::tj@13:51)
 14:39-14:41  expr  'tj' -> n::tj<n::K>@13:51 found=n::tj@18:38 spec=A@14:26 how=adl adl-ns=n@13:11 adl-cls=n::K@13:22 adl-bring=n@13:11<-n::K@13:22 routes=adl-ns(n@13:11->n::tj@18:38)
 14:39-14:41  expr  'tj' -> n::tj<n::K>@13:51 found=n::tj@13:51 key=alias:A@14:26<n::K> how=adl adl-ns=n@13:11 adl-cls=n::K@13:22 adl-bring=n@13:11<-n::K@13:22 routes=adl-ns(n@13:11->n::tj@13:51) failed
 14:50-14:51  type  'T' -> T@14:17 in=A@14:26
-14:64-14:68  expr  'fail' -> (dependent) in=A@14:26 def=0+adl
+14:64-14:68  expr  'fail' -> (dependent) in=A@14:26 held def=0+adl
 14:64-14:68  expr  'fail' -> (unresolved) key=alias:A@14:26<n::K> how=adl adl-ns=n@13:11 adl-cls=n::K@13:22 adl-bring=n@13:11<-n::K@13:22 routes=none failed
 14:77-14:78  type  'T' -> T@14:17 in=A@14:26
 14:62-14:63  operator  ',' -> (dependent) in=A@14:26 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
@@ -24,7 +24,7 @@
 22:17-22:18  type  'K' -> n::K@13:22 q=22:14 in=a3@22:6 routes=qual(n@13:11->n::K@13:22)
 22:11-22:13  expr  'p2' -> p2<n::K>@21:35 found=p2@21:35 in=a3@22:6 adl-ns= routes=ord(::->p2@21:35)
 24:40-24:41  type  'K' -> m::K@24:22 in=(anonymous)@24:43
-25:39-25:40  expr  'g' -> (dependent) in=B@25:26 def=0+adl
+25:39-25:40  expr  'g' -> (dependent) in=B@25:26 held def=0+adl
 25:39-25:40  expr  'g' -> m::g@29:19 spec=B@25:26 how=adl adl-ns=m@24:11 adl-cls=m::K@24:22 adl-bring=m@24:11<-m::K@24:22 routes=adl-ns(m@24:11->m::g@29:19)
 25:39-25:40  expr  'g' -> (unresolved) key=alias:B@25:26<m::K> how=adl adl-ns=m@24:11 adl-cls=m::K@24:22 adl-bring=m@24:11<-m::K@24:22 routes=adl-ns(m@24:11->m::g@24:32) failed
 25:49-25:50  type  'T' -> T@25:17 in=B@25:26
@@ -47,6 +47,9 @@ keys  key=alias:A@14:26<n::K> made=spec:14:39-14:41 expr 'tj' -> n::tj<n::K>@13:
 keys  key=alias:A@14:26<n::K> made=spec:14:39-14:41 expr 'tj' -> n::tj<n::K>@13:51 found=n::tj@18:38 spec=A@14:26 how=adl adl-ns=n@13:11 adl-cls=n::K@13:22 adl-bring=n@13:11<-n::K@13:22 routes=adl-ns(n@13:11->n::tj@18:38)
 keys  key=alias:A@14:26<n::K> made=tokenless:14:54  builtin-conversion -> (builtin) in=A@14:26 spec=A@14:26 how=builtin
 keys  key=alias:A@14:26<n::K> made=tokenless:14:81  builtin-conversion -> (builtin) in=A@14:26 spec=A@14:26 how=builtin
+keys  key=alias:A@14:26<n::K> discarded-only=candidate:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:49 for=written:expr@17:11@17:11
+keys  key=alias:A@14:26<n::K> discarded-only=candidate:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:49 for=written:expr@19:11@19:11
+keys  key=alias:A@14:26<n::K> discarded-only=candidate:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@20:49 for=written:expr@22:11@22:11
 keys  key=alias:B@25:26<m::K> rows=1 unaccounted=1 diverged failed cert=0
 keys  key=alias:B@25:26<m::K> fail=sema_ovl_no_viable_function_in_call at=25:39
 keys  key=alias:B@25:26<m::K> place=subst:deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1
@@ -58,14 +61,18 @@ keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 delegation=alias:A@14:26<n::K>
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@17:11
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@19:11
+keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:49 for=written:expr@17:11@17:11
+keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:49 for=written:expr@19:11@19:11
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 fail=child child=alias:A@14:26<n::K>
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 delegation=alias:A@14:26<n::K>
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@22:11
+keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@20:49 for=written:expr@22:11@22:11
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 rows=0 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 fail=child child=alias:B@25:26<m::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 delegation=alias:B@25:26<m::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 place=written:expr@28:11
+keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 discarded-only=candidate:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@26:49 for=written:expr@28:11@28:11
 token-less  14:54  builtin-conversion -> (builtin) in=A@14:26 spec=A@14:26 how=builtin
 token-less  14:81  builtin-conversion -> (builtin) in=A@14:26 spec=A@14:26 how=builtin
 token-less  25:53  builtin-conversion -> (builtin) in=B@25:26 spec=B@25:26 how=builtin

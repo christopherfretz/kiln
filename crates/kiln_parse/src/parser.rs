@@ -587,7 +587,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             expr_invalid: false,
             wname: None,
             wname_role: None,
-            wname_attempts: Vec::new(),
+            wname_attempts: kiln_sema::AttemptBuf::new(),
             nns_link: RefQualifier::NONE,
             nns_last_loc: Loc::INVALID,
             member_ref_mark: None,
@@ -3492,7 +3492,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 let collecting = self.s.push_attempt_collector();
                 let q = self.s.act_on_nested_name_component(qual, name, loc, require_complete);
                 self.s.nns_start = None;
-                let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+                let attempts = if collecting {
+                    self.s.pop_attempt_collector()
+                } else {
+                    kiln_sema::AttemptBuf::new()
+                };
                 let Some(q) = q else {
                     self.s.propagate_selection_attempts(attempts);
                     return Err(());
@@ -3618,7 +3622,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let q =
                 self.nested_name_template_id(class, qual, name, &args, kw, loc, require_complete);
             self.s.nns_start = None;
-            let attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.s.pop_attempt_collector()
+            } else {
+                kiln_sema::AttemptBuf::new()
+            };
             let Ok(q) = q else {
                 if !attempts.is_empty() {
                     let prev_link = link;

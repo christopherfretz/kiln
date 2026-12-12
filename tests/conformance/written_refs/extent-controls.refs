@@ -36,7 +36,7 @@
 29:33-29:34  expr  'V' -> V@28:25 in=DefBcReader::value@29:25
 33:69-33:70  expr  'x' -> x@33:53 in=nondep_default@33:34
 34:43-34:44  type  'T' -> T@34:17 in=DefNonDepDefault@34:56
-34:28-34:42  expr  'nondep_default' -> (dependent) in=DefNonDepDefault@34:56 def=1+adl
+34:28-34:42  expr  'nondep_default' -> (dependent) in=DefNonDepDefault@34:56 held def=1+adl
 34:28-34:42  expr  'nondep_default' def=nondep_default@33:34
 34:28-34:42  expr  'nondep_default' -> nondep_default<int>@33:34 found=nondep_default@33:34 spec=DefNonDepDefault@34:56 adl-ns= routes=ord(::->nondep_default@33:34)
 34:28-34:42  expr  'nondep_default' -> nondep_default<long>@33:34 found=nondep_default@33:34 spec=DefNonDepDefault@34:56 adl-ns= routes=ord(::->nondep_default@33:34)
@@ -49,7 +49,7 @@
 41:37-41:50  expr  'plain_deduced' -> plain_deduced@39:6 in=DefPlainDeduced@41:69 adl-ns= routes=ord(::->plain_deduced@39:6)
 41:55-41:60  expr  'value' -> IC<int, 3>::value@12:56 q=specifier:41:28 in=DefPlainDeduced@41:69 routes=member(IC<int, 3>@12:32->IC<int, 3>::value@12:56)
 42:32-42:33  expr  'V' -> V@41:24 in=DefPlainDeduced::value@42:24
-44:37-44:56  expr  'nondep_body_deduced' -> (dependent) in=DefNonDepBody@44:78 def=1+adl
+44:37-44:56  expr  'nondep_body_deduced' -> (dependent) in=DefNonDepBody@44:78 held def=1+adl
 44:37-44:56  expr  'nondep_body_deduced' def=nondep_body_deduced@40:25
 44:37-44:56  expr  'nondep_body_deduced' -> nondep_body_deduced<int>@40:25 found=nondep_body_deduced@40:25 spec=DefNonDepBody@44:78 adl-ns= routes=ord(::->nondep_body_deduced@40:25)
 44:37-44:56  expr  'nondep_body_deduced' -> nondep_body_deduced<long>@40:25 found=nondep_body_deduced@40:25 spec=DefNonDepBody@44:78 adl-ns= routes=ord(::->nondep_body_deduced@40:25)

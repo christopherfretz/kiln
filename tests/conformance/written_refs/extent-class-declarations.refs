@@ -57,7 +57,7 @@
 45:67-45:68  type  'T' -> T@45:26 in=Base@45:35
 45:42-45:44  template  'IC' -> IC@24:32 in=Base@45:35
 46:43-46:44  type  'T' -> T@46:17 in=Ret@46:26
-46:51-46:52  member  'f' -> (dependent) in=Ret@46:26
+46:51-46:52  member  'f' -> (dependent) in=Ret@46:26 held
 46:51-46:52  member  'f' -> DD2::f@186:29 spec=Ret@46:26
 46:51-46:52  member  'f' -> DD2C::f@213:30 spec=Ret@46:26
 46:51-46:52  member  'f' -> DLm::f@239:7 spec=Ret@46:26
@@ -156,7 +156,7 @@
 51:42-51:43  expr  'v' -> EN::v@70:20 key=alias:EV@51:26<EN> naming=EN@70:8
 51:42-51:43  expr  'v' -> ENC::v@114:21 key=alias:EV@51:26<ENC> naming=ENC@114:8
 51:31-51:33  template  'IC' -> IC@24:32 in=EV@51:26
-52:42-52:47  expr  'adl_f' -> (dependent) in=AdlR@52:26 def=0+adl
+52:42-52:47  expr  'adl_f' -> (dependent) in=AdlR@52:26 held def=0+adl
 52:42-52:47  expr  'adl_f' -> adl_f@118:38 spec=AdlR@52:26 how=adl adl-ns=:: adl-cls=AFC@118:8 adl-bring=::<-AFC@118:8 routes=adl-friend(AFC@118:8->adl_f@118:38)
 52:42-52:47  expr  'adl_f' -> adl_f@74:36 spec=AdlR@52:26 how=adl adl-ns=:: adl-cls=AF@74:8 adl-bring=::<-AF@74:8 routes=adl-friend(AF@74:8->adl_f@74:36)
 52:42-52:47  expr  'adl_f' -> adl_f@118:38 key=alias:AdlR@52:26<AFC> how=adl adl-ns=:: adl-cls=AFC@118:8 adl-bring=::<-AFC@118:8 routes=adl-friend(AFC@118:8->adl_f@118:38)
@@ -330,7 +330,7 @@
 147:1-147:4  nns  'TrB' -> TrB@35:27 in=adl_g@147:17
 147:12-147:16  type  'type' -> TrB<long>::type@35:39 q=147:1 in=adl_g@147:17
 147:23-147:25  type  'Tg' -> Tg@146:8 in=(anonymous)@147:25
-148:42-148:47  expr  'adl_g' -> (dependent) in=AdlG@148:26 def=1+adl
+148:42-148:47  expr  'adl_g' -> (dependent) in=AdlG@148:26 held def=1+adl
 148:42-148:47  expr  'adl_g' def=adl_g@147:17
 148:42-148:47  expr  'adl_g' -> adl_g@147:17 spec=AdlG@148:26 how=both adl-ns=:: adl-cls=Tg@146:8 adl-bring=::<-Tg@146:8 routes=ord(::->adl_g@147:17),adl-ns(::->adl_g@147:17)
 148:42-148:47  expr  'adl_g' -> adl_g@147:17 key=alias:AdlG@148:26<Tg> how=both adl-ns=:: adl-cls=Tg@146:8 adl-bring=::<-Tg@146:8 routes=ord(::->adl_g@147:17),adl-ns(::->adl_g@147:17)
@@ -383,12 +383,12 @@
 169:17-169:21  type  'Hold' -> Hold@163:8 in=g5@169:7
 169:12-169:16  template  'A58b' -> A58b@167:26 in=g5@169:7
 178:44-178:45  type  'T' -> T@178:17 in=RetG@178:26
-178:52-178:53  member  'g' -> (dependent) in=RetG@178:26
+178:52-178:53  member  'g' -> (dependent) in=RetG@178:26 held
 178:52-178:53  member  'g' -> DTm::g<int>@192:38 found=DTm::g@192:38 spec=RetG@178:26
 178:52-178:53  member  'g' -> DTmC::g<int>@219:39 found=DTmC::g@219:39 spec=RetG@178:26
 178:52-178:53  member  'g' -> DTm::g<int>@192:38 found=DTm::g@192:38 key=alias:RetG@178:26<DTm>
 178:52-178:53  member  'g' -> DTmC::g<int>@219:39 found=DTmC::g@219:39 key=alias:RetG@178:26<DTmC>
-179:42-179:47  expr  'adl_h' -> (dependent) in=AdlH@179:26 def=0+adl
+179:42-179:47  expr  'adl_h' -> (dependent) in=AdlH@179:26 held def=0+adl
 179:42-179:47  expr  'adl_h' -> adl_h@190:25 spec=AdlH@179:26 how=adl adl-ns=:: adl-cls=HF@190:8 adl-bring=::<-HF@190:8 routes=adl-friend(HF@190:8->adl_h@190:25)
 179:42-179:47  expr  'adl_h' -> adl_h@217:26 spec=AdlH@179:26 how=adl adl-ns=:: adl-cls=HFC@217:8 adl-bring=::<-HFC@217:8 routes=adl-friend(HFC@217:8->adl_h@217:26)
 179:42-179:47  expr  'adl_h' -> adl_h@190:25 key=alias:AdlH@179:26<HF> how=adl adl-ns=:: adl-cls=HF@190:8 adl-bring=::<-HF@190:8 routes=adl-friend(HF@190:8->adl_h@190:25)

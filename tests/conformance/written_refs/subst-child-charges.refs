@@ -387,7 +387,7 @@
 154:36-154:41  expr  'value' -> PFC<int>::value@151:24 spec=fdc<int>@154:43
 154:20-154:22  template  'IC' -> IC@30:32 in=fdc@154:43
 154:47-154:48  type  'T' -> T@154:17 in=(anonymous)@154:48
-155:48-155:50  expr  'fd' -> (dependent) in=AF@155:26 def=1+adl
+155:48-155:50  expr  'fd' -> (dependent) in=AF@155:26 held def=1+adl
 155:48-155:50  expr  'fd' def=fd@153:42
 155:48-155:50  expr  'fd' -> fd<int>@153:42 found=fd@153:42 spec=AF@155:26 adl-ns= routes=ord(::->fd@153:42)
 155:48-155:50  expr  'fd' -> fd<int>@153:42 found=fd@153:42 key=alias:AF@155:26<int> adl-ns= routes=ord(::->fd@153:42)
@@ -399,7 +399,7 @@
 155:64-155:65  operator  '+' -> (builtin) spec=AF@155:26 how=builtin routes=none
 155:64-155:65  operator  '+' -> (builtin) key=alias:AF@155:26<int> how=builtin routes=none
 155:31-155:33  template  'IC' -> IC@30:32 in=AF@155:26
-156:49-156:52  expr  'fdc' -> (dependent) in=AFC@156:26 def=1+adl
+156:49-156:52  expr  'fdc' -> (dependent) in=AFC@156:26 held def=1+adl
 156:49-156:52  expr  'fdc' def=fdc@154:43
 156:49-156:52  expr  'fdc' -> fdc<int>@154:43 found=fdc@154:43 spec=AFC@156:26 adl-ns= routes=ord(::->fdc@154:43)
 156:49-156:52  expr  'fdc' -> fdc<int>@154:43 found=fdc@154:43 key=alias:AFC@156:26<int> adl-ns= routes=ord(::->fdc@154:43)
@@ -451,7 +451,7 @@
 165:65-165:69  type  'type' -> EI<true, IC<int, 1>>::type@36:47 spec=fsc<int>@165:70
 165:74-165:75  type  'T' -> T@165:17 in=(anonymous)@165:75
 166:1-166:3  template  'IC' -> IC@30:32 in=fsc@166:12
-167:48-167:50  expr  'fs' -> (dependent) in=AG@167:26 def=2+adl
+167:48-167:50  expr  'fs' -> (dependent) in=AG@167:26 held def=2+adl
 167:48-167:50  expr  'fs' def=fs@163:69
 167:48-167:50  expr  'fs' def=fs@164:12
 167:48-167:50  expr  'fs' -> fs@164:12 spec=AG@167:26 adl-ns= routes=ord(::->fs@164:12)
@@ -464,7 +464,7 @@
 167:64-167:65  operator  '+' -> (builtin) spec=AG@167:26 how=builtin routes=none
 167:64-167:65  operator  '+' -> (builtin) key=alias:AG@167:26<int> how=builtin routes=none
 167:31-167:33  template  'IC' -> IC@30:32 in=AG@167:26
-168:49-168:52  expr  'fsc' -> (dependent) in=AGC@168:26 def=2+adl
+168:49-168:52  expr  'fsc' -> (dependent) in=AGC@168:26 held def=2+adl
 168:49-168:52  expr  'fsc' def=fsc@165:70
 168:49-168:52  expr  'fsc' def=fsc@166:12
 168:49-168:52  expr  'fsc' -> fsc<int>@165:70 found=fsc@165:70 spec=AGC@168:26 adl-ns= routes=ord(::->fsc@165:70)
@@ -493,7 +493,7 @@
 171:45-171:46  type  'T' -> T@171:17 in=(anonymous)@171:46
 172:24-172:26  expr  'fh' -> fh<int>@171:42 found=fh@171:42 in=static_assert@172:1 adl-ns= routes=ord(::->fh@171:42)
 172:32-172:37  expr  'value' -> IC<int, 2>::value@30:56 q=specifier:172:15 in=static_assert@172:1 routes=member(IC<int, 2>@30:32->IC<int, 2>::value@30:56)
-173:48-173:50  expr  'fh' -> (dependent) in=AH@173:26 def=1+adl
+173:48-173:50  expr  'fh' -> (dependent) in=AH@173:26 held def=1+adl
 173:48-173:50  expr  'fh' def=fh@171:42
 173:48-173:50  expr  'fh' -> fh<int>@171:42 found=fh@171:42 spec=AH@173:26 adl-ns= routes=ord(::->fh@171:42)
 173:48-173:50  expr  'fh' -> fh<int>@171:42 found=fh@171:42 key=alias:AH@173:26<int> adl-ns= routes=ord(::->fh@171:42)
@@ -530,11 +530,11 @@
 188:20-188:22  template  'IC' -> IC@30:32 in=fj@188:42
 188:45-188:46  type  'T' -> T@188:17 in=(anonymous)@188:46
 189:28-189:29  type  'T' -> T@189:17 in=t@189:30
-189:45-189:47  expr  'fj' -> (dependent) in=gj@189:25 def=1+adl
+189:45-189:47  expr  'fj' -> (dependent) in=gj@189:25 held def=1+adl
 189:45-189:47  expr  'fj' def=fj@188:42
 189:45-189:47  expr  'fj' -> fj<int>@188:42 found=fj@188:42 spec=gj<int>@189:25 adl-ns= routes=ord(::->fj@188:42)
 189:48-189:49  expr  't' -> t@189:30 in=gj@189:25
-190:48-190:50  expr  'gj' -> (dependent) in=AJ@190:26 def=1+adl
+190:48-190:50  expr  'gj' -> (dependent) in=AJ@190:26 held def=1+adl
 190:48-190:50  expr  'gj' def=gj@189:25
 190:48-190:50  expr  'gj' -> gj<int>@189:25 found=gj@189:25 spec=AJ@190:26 adl-ns= routes=ord(::->gj@189:25)
 190:48-190:50  expr  'gj' -> gj<int>@189:25 found=gj@189:25 key=alias:AJ@190:26<int> adl-ns= routes=ord(::->gj@189:25)
@@ -560,13 +560,13 @@
 193:35-193:40  expr  'value' -> PK<int>::value@191:67 spec=fk<int>@193:42
 193:20-193:22  template  'IC' -> IC@30:32 in=fk@193:42
 193:45-193:46  type  'T' -> T@193:17 in=(anonymous)@193:46
-194:39-194:41  expr  'fk' -> (dependent) in=gk@194:51 def=1+adl
+194:39-194:41  expr  'fk' -> (dependent) in=gk@194:51 held def=1+adl
 194:39-194:41  expr  'fk' def=fk@193:42
 194:39-194:41  expr  'fk' -> fk<int>@193:42 found=fk@193:42 spec=gk<int, IC<int, 2>>@194:51 adl-ns= routes=ord(::->fk@193:42)
 194:42-194:43  type  'T' -> T@194:17 in=gk@194:51
 194:49-194:50  type  'R' -> R@194:26 in=gk@194:51
 194:54-194:55  type  'T' -> T@194:17 in=(anonymous)@194:55
-195:48-195:50  expr  'gk' -> (dependent) in=AK@195:26 def=1+adl
+195:48-195:50  expr  'gk' -> (dependent) in=AK@195:26 held def=1+adl
 195:48-195:50  expr  'gk' def=gk@194:51
 195:48-195:50  expr  'gk' -> gk<int, IC<int, 2>>@194:51 found=gk@194:51 spec=AK@195:26 adl-ns= routes=ord(::->gk@194:51)
 195:48-195:50  expr  'gk' -> gk<int, IC<int, 2>>@194:51 found=gk@194:51 key=alias:AK@195:26<int> adl-ns= routes=ord(::->gk@194:51)
@@ -593,11 +593,11 @@
 198:20-198:22  template  'IC' -> IC@30:32 in=fn@198:42
 198:45-198:46  type  'T' -> T@198:17 in=(anonymous)@198:46
 199:28-199:29  type  'T' -> T@199:17 in=t@199:30
-199:45-199:47  expr  'fn' -> (dependent) in=gn@199:25 def=1+adl
+199:45-199:47  expr  'fn' -> (dependent) in=gn@199:25 held def=1+adl
 199:45-199:47  expr  'fn' def=fn@198:42
 199:45-199:47  expr  'fn' -> fn<int>@198:42 found=fn@198:42 spec=gn<int>@199:25 adl-ns= routes=ord(::->fn@198:42)
 199:48-199:49  expr  't' -> t@199:30 in=gn@199:25
-200:42-200:44  expr  'gn' -> (dependent) in=CN@200:28 def=1+adl
+200:42-200:44  expr  'gn' -> (dependent) in=CN@200:28 held def=1+adl
 200:42-200:44  expr  'gn' def=gn@199:25
 200:42-200:44  expr  'gn' -> gn<int>@199:25 found=gn@199:25 spec=CN@200:28 adl-ns= routes=ord(::->gn@199:25)
 200:42-200:44  expr  'gn' -> gn<int>@199:25 found=gn@199:25 key=sat:CN@200:28<int> adl-ns= routes=ord(::->gn@199:25) unsatisfied
@@ -623,11 +623,11 @@
 203:20-203:22  template  'IC' -> IC@30:32 in=fo@203:42
 203:45-203:46  type  'T' -> T@203:17 in=(anonymous)@203:46
 204:28-204:29  type  'T' -> T@204:17 in=t@204:30
-204:45-204:47  expr  'fo' -> (dependent) in=go@204:25 def=1+adl
+204:45-204:47  expr  'fo' -> (dependent) in=go@204:25 held def=1+adl
 204:45-204:47  expr  'fo' def=fo@203:42
 204:45-204:47  expr  'fo' -> fo<int>@203:42 found=fo@203:42 spec=go<int>@204:25 adl-ns= routes=ord(::->fo@203:42)
 204:48-204:49  expr  't' -> t@204:30 in=go@204:25
-205:37-205:39  expr  'go' -> (dependent) in=DO@205:61 def=1+adl
+205:37-205:39  expr  'go' -> (dependent) in=DO@205:61 held def=1+adl
 205:37-205:39  expr  'go' def=go@204:25
 205:37-205:39  expr  'go' -> go<int>@204:25 found=go@204:25 spec=DO@205:61 adl-ns= routes=ord(::->go@204:25)
 205:37-205:39  expr  'go' -> go<int>@204:25 found=go@204:25 key=default:DO@205:61<int>#1 adl-ns= routes=ord(::->go@204:25)
@@ -651,12 +651,12 @@
 208:20-208:22  template  'IC' -> IC@30:32 in=fq@208:42
 208:45-208:46  type  'T' -> T@208:17 in=(anonymous)@208:46
 209:28-209:29  type  'T' -> T@209:17 in=t@209:30
-209:45-209:47  expr  'fq' -> (dependent) in=gq@209:25 def=1+adl
+209:45-209:47  expr  'fq' -> (dependent) in=gq@209:25 held def=1+adl
 209:45-209:47  expr  'fq' def=fq@208:42
 209:45-209:47  expr  'fq' -> fq<int>@208:42 found=fq@208:42 spec=gq<int>@209:25 adl-ns= routes=ord(::->fq@208:42)
 209:48-209:49  expr  't' -> t@209:30 in=gq@209:25
 211:30-211:31  type  'T' -> T@211:17 in=HP@211:27
-211:54-211:56  expr  'gq' -> (dependent) in=HP@211:27 def=1+adl
+211:54-211:56  expr  'gq' -> (dependent) in=HP@211:27 held def=1+adl
 211:54-211:56  expr  'gq' def=gq@209:25
 211:54-211:56  expr  'gq' -> gq<int>@209:25 found=gq@209:25 key=partial:HP@211:27<int, void> adl-ns= routes=ord(::->gq@209:25) failed
 211:57-211:58  type  'T' -> T@211:17 in=HP@211:27
@@ -683,7 +683,7 @@
 216:54-216:56  template  'IC' -> IC@30:32 in=Box::get@216:45
 217:52-217:53  type  'T' -> T@217:17 in=AL@217:26
 217:48-217:51  nns  'Box' -> Box@216:27 in=AL@217:26
-217:56-217:59  expr  'get' -> (dependent) q=217:48 in=AL@217:26 dep-lookup=type-member
+217:56-217:59  expr  'get' -> (dependent) q=217:48 in=AL@217:26 dep-lookup=type-member held
 217:56-217:59  expr  'get' -> Box<int>::get@216:45 spec=AL@217:26
 217:56-217:59  expr  'get' -> Box<int>::get@216:45 key=alias:AL@217:26<int>
 217:64-217:69  expr  'value' -> (dependent) q=specifier:217:39 in=AL@217:26 dep-lookup=type-member
@@ -707,13 +707,13 @@
 220:35-220:40  expr  'value' -> PB<int>::value@218:67 spec=fb<int>@220:42
 220:20-220:22  template  'IC' -> IC@30:32 in=fb@220:42
 220:45-220:46  type  'T' -> T@220:17 in=(anonymous)@220:46
-221:64-221:66  expr  'fb' -> (dependent) in=Box2::get@221:46 def=1+adl
+221:64-221:66  expr  'fb' -> (dependent) in=Box2::get@221:46 held def=1+adl
 221:64-221:66  expr  'fb' def=fb@220:42
 221:64-221:66  expr  'fb' -> fb<int>@220:42 found=fb@220:42 spec=Box2<int>@221:27 adl-ns= routes=ord(::->fb@220:42)
 221:67-221:68  type  'T' -> T@221:17 in=Box2::get@221:46
 222:54-222:55  type  'T' -> T@222:17 in=AL2@222:26
 222:49-222:53  nns  'Box2' -> Box2@221:27 in=AL2@222:26
-222:58-222:61  expr  'get' -> (dependent) q=222:49 in=AL2@222:26 dep-lookup=type-member
+222:58-222:61  expr  'get' -> (dependent) q=222:49 in=AL2@222:26 dep-lookup=type-member held
 222:58-222:61  expr  'get' -> Box2<int>::get@221:46 spec=AL2@222:26
 222:58-222:61  expr  'get' -> Box2<int>::get@221:46 key=alias:AL2@222:26<int>
 222:66-222:71  expr  'value' -> (dependent) q=specifier:222:40 in=AL2@222:26 dep-lookup=type-member
@@ -737,7 +737,7 @@
 225:35-225:40  expr  'value' -> PM<int>::value@223:67 spec=fm<int>@225:42
 225:20-225:22  template  'IC' -> IC@30:32 in=fm@225:42
 225:45-225:46  type  'T' -> T@225:17 in=(anonymous)@225:46
-226:48-226:50  expr  'fm' -> (dependent) in=AM@226:26 def=1+adl
+226:48-226:50  expr  'fm' -> (dependent) in=AM@226:26 held def=1+adl
 226:48-226:50  expr  'fm' def=fm@225:42
 226:48-226:50  expr  'fm' -> fm<int>@225:42 found=fm@225:42 spec=AM@226:26 adl-ns= routes=ord(::->fm@225:42)
 226:48-226:50  expr  'fm' -> fm<int>@225:42 found=fm@225:42 key=alias:AM@226:26<int> adl-ns= routes=ord(::->fm@225:42)
@@ -749,7 +749,7 @@
 226:64-226:65  operator  '+' -> (builtin) spec=AM@226:26 how=builtin routes=none
 226:64-226:65  operator  '+' -> (builtin) key=alias:AM@226:26<int> how=builtin routes=none
 226:31-226:33  template  'IC' -> IC@30:32 in=AM@226:26
-227:49-227:51  expr  'fm' -> (dependent) in=AM2@227:26 def=1+adl
+227:49-227:51  expr  'fm' -> (dependent) in=AM2@227:26 held def=1+adl
 227:49-227:51  expr  'fm' def=fm@225:42
 227:49-227:51  expr  'fm' -> fm<int>@225:42 found=fm@225:42 spec=AM2@227:26 adl-ns= routes=ord(::->fm@225:42)
 227:49-227:51  expr  'fm' -> fm<int>@225:42 found=fm@225:42 key=alias:AM2@227:26<int> adl-ns= routes=ord(::->fm@225:42)
@@ -969,6 +969,7 @@ keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=163:64
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 delegation=partial:PG@158:27<int, void>
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 place=spec:expr@167:48 in=AG@167:26
+keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0>@163:69 for=spec:expr@167:48 in=AG@167:26@167:48
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
 keys  key=default:DO@205:61<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DO@205:61<int>#1 delegation=partial:PO@202:27<int, void>
@@ -1073,6 +1074,7 @@ keys  key=partial:PG@158:27<int, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PG@158:27<int, void> fail=sema_typename_nested_not_found at=158:65
 keys  key=partial:PG@158:27<int, void> delegation=sat:Cw@43:28<Wrap<int>>
 keys  key=partial:PG@158:27<int, void> place=subst:deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0
+keys  key=partial:PG@158:27<int, void> discarded-only=candidate:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0>@163:69 for=spec:expr@167:48 in=AG@167:26@167:48
 keys  key=partial:PG@158:27<int, void> root[0]=int
 keys  key=partial:PG@158:27<int, void> root[1]=failed
 keys  key=partial:PGC@160:27<int, void> rows=1 unaccounted=0 cert=1

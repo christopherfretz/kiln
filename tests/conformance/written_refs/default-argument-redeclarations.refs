@@ -63,7 +63,7 @@
 42:44-42:45  type  'U' -> U@42:25 in=function@42:46
 42:55-42:56  type  'T' -> T@42:16 in=(anonymous)@42:56
 43:53-43:54  type  'T' -> T@43:16 in=FunctionBefore@43:27
-43:60-43:68  expr  'function' -> (dependent) in=FunctionBefore@43:27 def=1+adl
+43:60-43:68  expr  'function' -> (dependent) in=FunctionBefore@43:27 held def=1+adl
 43:60-43:68  expr  'function' def=function@42:46
 43:60-43:68  expr  'function' -> function<Bound, int>@42:46 found=function@42:46 spec=FunctionBefore@43:27 how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@42:46),adl-ns(::->function@42:46)
 43:60-43:68  expr  'function' -> function<Bound, int>@42:46 found=function@42:46 key=sat:FunctionBefore@43:27<Bound> how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@42:46),adl-ns(::->function@42:46)
@@ -75,7 +75,7 @@
 45:51-45:52  type  'U' -> U@45:25 in=function@45:30
 45:30-45:38  redecl  'function' -> function@42:46 in=function@45:30
 46:52-46:53  type  'T' -> T@46:16 in=FunctionAfter@46:27
-46:59-46:67  expr  'function' -> (dependent) in=FunctionAfter@46:27 def=1+adl
+46:59-46:67  expr  'function' -> (dependent) in=FunctionAfter@46:27 held def=1+adl
 46:59-46:67  expr  'function' def=function@42:46 found=function@45:30
 46:59-46:67  expr  'function' -> function<Bound, int>@42:46 found=function@45:30 spec=FunctionAfter@46:27 how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@45:30),adl-ns(::->function@45:30)
 46:59-46:67  expr  'function' -> function<Bound, int>@42:46 found=function@45:30 key=sat:FunctionAfter@46:27<Bound> how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@45:30),adl-ns(::->function@45:30)

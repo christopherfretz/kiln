@@ -253,10 +253,11 @@ pub(crate) struct LambdaScope {
     /// through the lambda-declarator and, for a deduced return type, the
     /// body (spec/ast.md §18.14.11, WP-5062).
     head_extent: Option<crate::written_keys::MemberExtent>,
-    /// Under a written return type, the body is held out of the enclosing
-    /// namespace-scope declaration's extent: whether that extent had
-    /// missed at the body ([`Sema::ns_decl_hold_lambda_body`]).
-    ns_body_hold: Option<bool>,
+    /// The extent holding the body's reads, watched for the body's own
+    /// miss ([`Sema::hold_lambda_body`], WP-5089); under a written return
+    /// type, a namespace-scope declaration's extent holds the body out of
+    /// the declaration.
+    body_hold: Option<crate::written_keys::LambdaBodyHold>,
     /// The body names a parameter pack of an enclosing template that it
     /// does not expand: the lambda-expression contains an unexpanded
     /// pack ([temp.variadic]/5; clang's
@@ -520,7 +521,7 @@ impl Sema<'_, '_> {
             saved_mangle_site: (None, None, false),
             body_open: false,
             head_extent,
-            ns_body_hold: None,
+            body_hold: None,
             has_packs: false,
             packs: Vec::new(),
             explicit_constexpr: false,
@@ -1680,12 +1681,17 @@ impl Sema<'_, '_> {
             self.add_function_pointer_conversion(id, closure, f, top.explicit_constexpr);
         }
         self.finish_closure(closure);
+        // A body under a deduced return type is the closure's declaration:
+        // its watch ends before the closure's extent does.
+        if let Some(hold) = top.body_hold.filter(|h| !h.is_ns()) {
+            self.release_lambda_body(hold, top.call_op, true);
+        }
         self.end_closure_head_extent(&mut top);
         let ty = self.tag_type(closure);
         let lbracket = self.ast.exprs.lambdas.get(id).lbracket;
         let e = self.builder().lambda_expr(id, ty, top.has_packs, lbracket, rbrace);
-        if let Some(before) = top.ns_body_hold {
-            self.ns_decl_release_lambda_body(before, Some(e));
+        if let Some(hold) = top.body_hold.filter(|h| h.is_ns()) {
+            self.release_ns_lambda_body(hold, closure, top.call_op, Some(e));
         }
         if !top.packs.is_empty() {
             self.lambda_packs.insert(id, top.packs);
@@ -1833,9 +1839,12 @@ impl Sema<'_, '_> {
         self.pop_lambda_heads(top.heads, top.scope_base, top.saved_invented);
         self.invalidate(top.closure);
         self.finish_closure(top.closure);
+        if let Some(hold) = top.body_hold.filter(|h| !h.is_ns()) {
+            self.release_lambda_body(hold, top.call_op, false);
+        }
         self.end_closure_head_extent(&mut top);
-        if let Some(before) = top.ns_body_hold {
-            self.ns_decl_release_lambda_body(before, None);
+        if let Some(hold) = top.body_hold.filter(|h| h.is_ns()) {
+            self.release_ns_lambda_body(hold, top.closure, top.call_op, None);
         }
         if let Some(depth) = top.saved_dependent_depth {
             self.ast.templates.dependent_depth = depth;
@@ -1854,15 +1863,15 @@ impl Sema<'_, '_> {
     /// part of the closure's declarations unless it deduces the call
     /// operator's return type, and then it is held out of the enclosing
     /// namespace-scope declaration's extent too (spec/ast.md §18.14.11,
-    /// WP-5062).
+    /// WP-5062). Either way the extent holding the body's reads is watched
+    /// for the body's own miss, the call operator's pattern bit (WP-5089).
     fn end_closure_head_extent_at_body(&mut self, f: DeclId) {
-        if !self.declared_with_placeholder_return(f)
-            && let Some(mut top) = self.lambdas.pop()
-        {
+        let Some(mut top) = self.lambdas.pop() else { return };
+        if !self.declared_with_placeholder_return(f) {
             self.end_closure_head_extent(&mut top);
-            top.ns_body_hold = self.ns_decl_hold_lambda_body();
-            self.lambdas.push(top);
         }
+        top.body_hold = self.hold_lambda_body();
+        self.lambdas.push(top);
     }
 
     /// Completes the closure class's definition at the lambda's `}`.

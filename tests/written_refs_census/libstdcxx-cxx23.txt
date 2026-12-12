@@ -10,6 +10,7 @@ written-rows-under-declared-performer=69
 extent-charges: a=25 b=368 c=540 d=139 e=48 f=1 g=3029 h=56 i=551 j=42
 nested-place: construct=3124 reason=1407 cycle=0 dead=0
 operand-rows: made=3636 unkeyed=36 unattributed=0
+discarded-only: keys=1434 roots=6413 more=150 unplaced=70
 kind=alias keys=2246 complete=2021 certified=1936 no-account=0 rows=1875 unkeyed=36 failed=146 rejected=0 diverged=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 225  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0

@@ -72,12 +72,12 @@
 51:46-51:47  type  'V' -> V@51:26 in=fa3@51:48
 51:52-51:53  type  'U' -> U@51:17 in=(anonymous)@51:53
 51:48-51:51  redecl  'fa3' -> fa3@50:31 in=fa3@51:48
-52:41-52:44  expr  'fa3' -> (dependent) in=GA3@52:26 def=1+adl
+52:41-52:44  expr  'fa3' -> (dependent) in=GA3@52:26 held def=1+adl
 52:41-52:44  expr  'fa3' def=fa3@50:31 found=fa3@51:48
 52:41-52:44  expr  'fa3' -> fa3<char, Other>@50:31 found=fa3@51:48 spec=GA3@52:26 adl-ns= routes=ord(::->fa3@51:48)
 52:41-52:44  expr  'fa3' -> fa3<char, Other>@50:31 found=fa3@51:48 key=alias:GA3@52:26<char> adl-ns= routes=ord(::->fa3@51:48)
 52:50-52:51  type  'U' -> U@52:17 in=GA3@52:26
-52:45-52:49  expr  'decl' -> (dependent) in=GA3@52:26 def=1+adl
+52:45-52:49  expr  'decl' -> (dependent) in=GA3@52:26 held def=1+adl
 52:45-52:49  expr  'decl' def=decl@21:24
 52:45-52:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 spec=GA3@52:26 adl-ns= routes=ord(::->decl@21:24)
 52:45-52:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 key=alias:GA3@52:26<char> adl-ns= routes=ord(::->decl@21:24)
@@ -97,12 +97,12 @@
 63:13-63:16  template  'GB6' -> GB6@62:26 in=gb6@63:7
 64:20-64:22  template  'TA' -> TA@35:26 in=ff3@64:29
 64:33-64:34  type  'U' -> U@64:17 in=(anonymous)@64:34
-65:41-65:44  expr  'ff3' -> (dependent) in=GF3@65:26 def=1+adl
+65:41-65:44  expr  'ff3' -> (dependent) in=GF3@65:26 held def=1+adl
 65:41-65:44  expr  'ff3' def=ff3@64:29
 65:41-65:44  expr  'ff3' -> ff3<char>@64:29 found=ff3@64:29 spec=GF3@65:26 adl-ns= routes=ord(::->ff3@64:29)
 65:41-65:44  expr  'ff3' -> ff3<char>@64:29 found=ff3@64:29 key=alias:GF3@65:26<char> adl-ns= routes=ord(::->ff3@64:29)
 65:50-65:51  type  'U' -> U@65:17 in=GF3@65:26
-65:45-65:49  expr  'decl' -> (dependent) in=GF3@65:26 def=1+adl
+65:45-65:49  expr  'decl' -> (dependent) in=GF3@65:26 held def=1+adl
 65:45-65:49  expr  'decl' def=decl@21:24
 65:45-65:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 spec=GF3@65:26 adl-ns= routes=ord(::->decl@21:24)
 65:45-65:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 key=alias:GF3@65:26<char> adl-ns= routes=ord(::->decl@21:24)
@@ -131,12 +131,12 @@
 81:35-81:36  type  't' -> NF8::t@76:9 q=81:30 in=fh2@81:40
 81:38-81:39  type  'V' -> V@81:26 in=fh2@81:40
 81:44-81:45  type  'U' -> U@81:17 in=(anonymous)@81:45
-82:41-82:44  expr  'fh2' -> (dependent) in=GH2@82:26 def=1+adl
+82:41-82:44  expr  'fh2' -> (dependent) in=GH2@82:26 held def=1+adl
 82:41-82:44  expr  'fh2' def=fh2@81:40
 82:41-82:44  expr  'fh2' -> fh2<char, Other>@81:40 found=fh2@81:40 spec=GH2@82:26 adl-ns= routes=ord(::->fh2@81:40)
 82:41-82:44  expr  'fh2' -> fh2<char, Other>@81:40 found=fh2@81:40 key=alias:GH2@82:26<char> adl-ns= routes=ord(::->fh2@81:40)
 82:50-82:51  type  'U' -> U@82:17 in=GH2@82:26
-82:45-82:49  expr  'decl' -> (dependent) in=GH2@82:26 def=1+adl
+82:45-82:49  expr  'decl' -> (dependent) in=GH2@82:26 held def=1+adl
 82:45-82:49  expr  'decl' def=decl@21:24
 82:45-82:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 spec=GH2@82:26 adl-ns= routes=ord(::->decl@21:24)
 82:45-82:49  expr  'decl' -> decl<char>@21:24 found=decl@21:24 key=alias:GH2@82:26<char> adl-ns= routes=ord(::->decl@21:24)
@@ -363,7 +363,7 @@
 225:27-225:30  spec-target  'IsC' -> IsC@224:41 in=IsC@225:27
 225:63-225:65  base  'IC' -> IC@14:32 in=IsC@225:27
 226:62-226:63  nns  'T' -> T@226:17 in=GCF@226:28
-226:65-226:66  expr  'f' -> (dependent) q=226:62 in=GCF@226:28 dep-lookup=type-member
+226:65-226:66  expr  'f' -> (dependent) q=226:62 in=GCF@226:28 dep-lookup=type-member held
 226:65-226:66  expr  'f' -> SR1<char, Meta>::f@309:24 spec=GCF@226:28
 226:65-226:66  expr  'f' -> SR2<Meta>::f@328:73 spec=GCF@226:28
 226:65-226:66  expr  'f' -> SR1<char, Meta>::f@309:24 key=sat:GCF@226:28<SR1<char, Meta>> unsatisfied
@@ -392,7 +392,7 @@
 236:28-236:31  nns  'SE4' -> SE4@233:27 in=SE4<Other>::f@236:49
 236:49-236:50  redecl  'f' -> SE4<Other>::f@233:55 q=236:28 in=SE4<Other>::f@236:49
 237:41-237:42  nns  'T' -> T@237:17 in=ST4@237:26
-237:44-237:45  expr  'f' -> (dependent) q=237:41 in=ST4@237:26 dep-lookup=type-member
+237:44-237:45  expr  'f' -> (dependent) q=237:41 in=ST4@237:26 dep-lookup=type-member held
 237:44-237:45  expr  'f' -> SE4<Meta>::f@233:55 spec=ST4@237:26
 237:44-237:45  expr  'f' -> SE4<Meta>::f@233:55 key=alias:ST4@237:26<SE4<Meta>>
 237:32-237:34  template  'IC' -> IC@14:32 in=ST4@237:26
@@ -438,7 +438,7 @@
 253:28-253:31  nns  'SH7' -> SH7@249:27 in=SH7<Other>::s@253:49
 253:49-253:50  redecl  's' -> SH7<Other>::s@249:51 q=253:28 in=SH7<Other>::s@253:49
 254:41-254:42  nns  'T' -> T@254:17 in=SF7@254:26
-254:44-254:47  expr  'get' -> (dependent) q=254:41 in=SF7@254:26 dep-lookup=type-member
+254:44-254:47  expr  'get' -> (dependent) q=254:41 in=SF7@254:26 dep-lookup=type-member held
 254:44-254:47  expr  'get' -> SH7<Meta>::get@249:76 spec=SF7@254:26
 254:44-254:47  expr  'get' -> SH7<Meta>::get@249:76 key=alias:SF7@254:26<SH7<Meta>>
 254:32-254:34  template  'IC' -> IC@14:32 in=SF7@254:26
@@ -767,7 +767,7 @@
 388:29-388:30  expr  'f' -> SOM<char>::f@383:55 q=388:18 in=so2@388:7
 388:13-388:16  template  'SO2' -> SO2@387:25 in=so2@388:7
 389:41-389:42  nns  'T' -> T@389:17 in=SO3@389:26
-389:44-389:45  expr  'f' -> (dependent) q=389:41 in=SO3@389:26 dep-lookup=type-member
+389:44-389:45  expr  'f' -> (dependent) q=389:41 in=SO3@389:26 dep-lookup=type-member held
 389:44-389:45  expr  'f' -> SE4<Meta>::f@233:55 spec=SO3@389:26
 389:44-389:45  expr  'f' -> SE4<Meta>::f@233:55 key=alias:SO3@389:26<SE4<Meta>>
 389:32-389:34  template  'IC' -> IC@14:32 in=SO3@389:26

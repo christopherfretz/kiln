@@ -167,7 +167,7 @@
 101:34-101:49  nns  'strong_ordering' -> std::strong_ordering@94:8 in=std::strong_ordering::greater@101:51
 101:51-101:58  redecl  'greater' -> std::strong_ordering::greater@96:45 q=101:34 in=std::strong_ordering::greater@101:51
 112:45-112:46  type  'T' -> T@112:16 in=soundness::HasBar@112:27
-112:52-112:55  expr  'bar' -> (dependent) in=soundness::HasBar@112:27 def=0+adl
+112:52-112:55  expr  'bar' -> (dependent) in=soundness::HasBar@112:27 held def=0+adl
 112:52-112:55  expr  'bar' -> (unresolved) key=sat:soundness::HasBar@112:27<soundness::N::X> adl-ns=soundness::N@105:11 adl-cls=soundness::N::X@106:8 adl-bring=soundness::N@105:11<-soundness::N::X@106:8 routes=none unsatisfied
 112:56-112:57  expr  't' -> t@112:47 in=soundness::HasBar@112:27
 113:46-113:47  type  'T' -> T@113:16 in=soundness::Box::a@113:37

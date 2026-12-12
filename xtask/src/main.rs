@@ -38,6 +38,7 @@ mod test;
 mod tier0_tests;
 mod util;
 mod written_refs;
+mod written_refs_discard;
 
 const USAGE: &str = "\
 usage: cargo xtask <command>

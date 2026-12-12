@@ -1,11 +1,11 @@
 attempt_pass_mod.cppm:6:39-6:40  type  'T' -> T@attempt_pass_mod.cppm:6:17 in=(anonymous)@attempt_pass_mod.cppm:6:43
 attempt_pass_mod.cppm:6:37-6:38  template  'O' -> pm::O@attempt_pass_mod.cppm:5:27 in=(anonymous)@attempt_pass_mod.cppm:6:43
 attempt_pass_mod.cppm:7:18-7:19  type  'J' -> pm::J@attempt_pass_mod.cppm:4:8 in=(anonymous)@attempt_pass_mod.cppm:7:21
-attempt_pass_mod.cppm:9:44-9:50  expr  'toJSON' -> (dependent) in=fwd@attempt_pass_mod.cppm:9:89 def=0+adl
+attempt_pass_mod.cppm:9:44-9:50  expr  'toJSON' -> (dependent) in=fwd@attempt_pass_mod.cppm:9:89 held def=0+adl
 attempt_pass_mod.cppm:9:44-9:50  expr  'toJSON' -> pm::toJSON@14:20 spec=fwd<pm::K, int>@attempt_pass_mod.cppm:9:89 how=adl adl-ns=pm@attempt_pass_mod.cppm:2:18 adl-cls=pm::K@attempt_pass_mod.cppm:3:8 adl-bring=pm@attempt_pass_mod.cppm:2:18<-pm::K@attempt_pass_mod.cppm:3:8 routes=adl-ns(pm@attempt_pass_mod.cppm:2:18->pm::toJSON@14:20)
 attempt_pass_mod.cppm:9:44-9:50  expr  'toJSON' -> (unresolved) key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::K>#default1/e1 how=adl adl-ns=pm@attempt_pass_mod.cppm:2:18 adl-cls=pm::K@attempt_pass_mod.cppm:3:8 adl-bring=pm@attempt_pass_mod.cppm:2:18<-pm::K@attempt_pass_mod.cppm:3:8 routes=adl-ns(pm@attempt_pass_mod.cppm:2:18->pm::toJSON@attempt_pass_mod.cppm:6:24),adl-ns(pm@attempt_pass_mod.cppm:2:18->pm::toJSON@attempt_pass_mod.cppm:7:5) failed
 attempt_pass_mod.cppm:9:59-9:60  type  'T' -> T@attempt_pass_mod.cppm:9:24 in=fwd@attempt_pass_mod.cppm:9:89
-attempt_pass_mod.cppm:11:44-11:50  expr  'toJSON' -> (dependent) in=rev@attempt_pass_mod.cppm:11:92 def=0+adl
+attempt_pass_mod.cppm:11:44-11:50  expr  'toJSON' -> (dependent) in=rev@attempt_pass_mod.cppm:11:92 held def=0+adl
 attempt_pass_mod.cppm:11:44-11:50  expr  'toJSON' -> pm::toJSON@attempt_pass_mod.cppm:7:5 spec=rev<pm::J, int>@attempt_pass_mod.cppm:11:92 how=adl adl-ns=pm@attempt_pass_mod.cppm:2:18 adl-cls=pm::J@attempt_pass_mod.cppm:4:8 adl-bring=pm@attempt_pass_mod.cppm:2:18<-pm::J@attempt_pass_mod.cppm:4:8 routes=adl-ns(pm@attempt_pass_mod.cppm:2:18->pm::toJSON@attempt_pass_mod.cppm:7:5)
 attempt_pass_mod.cppm:11:44-11:50  expr  'toJSON' -> (unresolved) key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::J>#default1/e1 how=adl adl-ns=pm@attempt_pass_mod.cppm:2:18 adl-cls=pm::J@attempt_pass_mod.cppm:4:8 adl-bring=pm@attempt_pass_mod.cppm:2:18<-pm::J@attempt_pass_mod.cppm:4:8 routes=adl-ns(pm@attempt_pass_mod.cppm:2:18->pm::toJSON@attempt_pass_mod.cppm:6:24),adl-ns(pm@attempt_pass_mod.cppm:2:18->pm::toJSON@attempt_pass_mod.cppm:7:5),adl-ns(pm@attempt_pass_mod.cppm:2:18->pm::toJSON@14:20),adl-ns(pm@attempt_pass_mod.cppm:2:18->pm::toJSON@14:43) failed
 attempt_pass_mod.cppm:11:59-11:60  type  'T' -> T@attempt_pass_mod.cppm:11:24 in=rev@attempt_pass_mod.cppm:11:92
@@ -26,9 +26,11 @@ attempt_pass_mod.cppm:13:48-13:51  expr  'rev' -> rev<pm::J, decltype(toJSON(*(c
 keys  key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=attempt_pass_mod.cppm:9:44
 keys  key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::K>#default1/e1 place=written:expr@attempt_pass_mod.cppm:13:31
+keys  key=deduce:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::K>#default1/e1 discarded-only=candidate:fwd(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@attempt_pass_mod.cppm:9:89 for=written:expr@attempt_pass_mod.cppm:13:31@attempt_pass_mod.cppm:13:31
 keys  key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::J>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::J>#default1/e1 fail=sema_ovl_ambiguous_call at=attempt_pass_mod.cppm:11:44
 keys  key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::J>#default1/e1 place=written:expr@16:16
+keys  key=deduce:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pm::J>#default1/e1 discarded-only=candidate:rev(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@attempt_pass_mod.cppm:11:92 for=written:expr@16:16@16:16
 token-less  attempt_pass_mod.cppm:9:63  builtin-conversion -> (builtin) in=fwd@attempt_pass_mod.cppm:9:89 spec=fwd<pm::K, int>@attempt_pass_mod.cppm:9:89 how=builtin
 token-less  attempt_pass_mod.cppm:11:63  builtin-conversion -> (builtin) in=rev@attempt_pass_mod.cppm:11:92 spec=rev<pm::J, int>@attempt_pass_mod.cppm:11:92 how=builtin
 token-less  attempt_pass_mod.cppm:11:72  builtin-conversion -> (builtin) in=rev@attempt_pass_mod.cppm:11:92 spec=rev<pm::J, int>@attempt_pass_mod.cppm:11:92 how=builtin

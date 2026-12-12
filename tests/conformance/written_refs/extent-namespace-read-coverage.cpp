@@ -8,13 +8,13 @@
 // pattern at a point that is not itself a namespace-scope declaration
 // head, and the body of a call operator specialized after the declaration
 // containing its lambda-expression has ended. Those, and the other open
-// paths below, are `g` rows. The ones still open (`gB9`, `gB12`, `gB13`,
-// `gB16h`) are `unaccounted=0` on the reader while the value flips
-// with `W`'s `noexcept`; the other `g` rows were open here and now charge
-// through a class template's member extents (WP-5068), the body closure
-// (WP-4641), a variable's initialization bit (WP-5058), an enum-base's
-// extent (WP-5078) or a template's head bit (WP-5106), and keep their
-// names.
+// paths below, are `g` rows. The ones still open (`gB9`, `gB13`) are
+// `unaccounted=0` on the reader while the value flips with `W`'s
+// `noexcept`; the other `g` rows were open here and now charge through a
+// class template's member extents (WP-5068), the body closure (WP-4641), a
+// variable's initialization bit (WP-5058), an enum-base's extent (WP-5078),
+// a template's head bit (WP-5106) or a concept's bit (WP-5125), and keep
+// their names; generic lambdas' rows are `k` rows (WP-5089, at the end).
 // `o` rows are conservative charges (no flip); `c` rows are clean and
 // complete.
 //@ std: c++20
@@ -107,15 +107,15 @@ using gA13 = XA13<int>;
 
 // Not held: non-dependent reads while parsing a template pattern (a
 // function template's default argument or requires-clause, a template-head
-// default argument, a concept definition). In `gB9`, `gB12`, `gB13` (and
-// `gB16h`) the satisfaction key under the reader is charged; the reader
-// itself is complete. A class template's members (`gB1`-`gB3`, `gB5`-`gB7`)
-// are held by their member extents (WP-5068) and charge; so do a
-// `constexpr` function template's default argument (`gB8`) and a lambda in
-// a template-head default argument (`gB11`), through the body closure of
-// the evaluation that calls them (WP-4641). A template-head default
-// argument naming a variable whose initializer missed (`gB4`) charges
-// through the variable's bit (WP-5058).
+// default argument). In `gB9` and `gB13` the satisfaction key under the
+// reader is charged; the reader itself is complete. A concept definition's
+// reads charge through its bit (`gB12`, `gB16h`, WP-5125). A class template's
+// members (`gB1`-`gB3`, `gB5`-`gB7`) are held by their member extents
+// (WP-5068) and charge; so do a `constexpr` function template's default
+// argument (`gB8`) and a lambda in a template-head default argument (`gB11`),
+// through the body closure of the evaluation that calls them (WP-4641). A
+// template-head default argument naming a variable whose initializer missed
+// (`gB4`) charges through the variable's bit (WP-5058).
 template <class T> struct K1 { static constexpr bool k = vb; };
 template <class T> using XB1 = IC<bool, K1<T>::k>;
 using gB1 = XB1<int>;
@@ -165,37 +165,37 @@ Other f13(...);
 template <class T> using XB13 = decltype(f13(T{}));
 using gB13 = XB13<int>;
 
-// Not held: a generic lambda's body whose call operator is specialized
-// after the declaration containing the lambda-expression has ended, here
-// after `vb`'s earlier read: a namespace-scope variable, a `static inline`
-// member, a data member's closure type, a member alias, a namespace-scope
-// alias of the closure type, a closure returned from an inline function, a
-// default template argument and a concept definition. A constant
-// evaluation that calls the operator walks its body (WP-4641), so all but
-// the concept definition's (`gB16h`) charge, conservatively. A call through
-// a `constexpr` variable or static data member holding the closure charges
-// (`kSG`, `kLC`), conservatively: a clean closure charges too (`oLCC`).
+// A generic lambda's body whose call operator is specialized after the
+// declaration containing the lambda-expression has ended, after `vb`'s
+// earlier read: a namespace-scope variable, a `static inline` member, a
+// data member's closure type, a member alias, a namespace-scope alias of
+// the closure type, a closure returned from an inline function, a default
+// template argument and a concept definition. A constant evaluation that
+// calls the operator walks its body (WP-4641), so all charge in every
+// order; the concept definition's (`gB16h`) through the concept's bit
+// (WP-5125). A call through a `constexpr` variable or static data member
+// holding the closure charges (`kSG`, `kLC`); a clean one too (`oLCC`).
 inline auto l16 = [](auto...) -> bool { return noexcept(W<long>()); };
 template <class T> using XB16A = IC<bool, l16() && sizeof(T)>;
-using gB16a = XB16A<int>;
+using kB16a = XB16A<int>;
 struct SI16 { static inline auto sg = [](auto...) -> bool { return noexcept(W<long>()); }; };
 template <class T> using XB16B = IC<bool, SI16::sg() && sizeof(T)>;
-using gB16b = XB16B<int>;
+using kB16b = XB16B<int>;
 struct NM16 { decltype([](auto...) -> bool { return noexcept(W<long>()); }) f; };
 template <class T> using XB16C = IC<bool, NM16{}.f() && sizeof(T)>;
-using gB16c = XB16C<int>;
+using kB16c = XB16C<int>;
 struct AM16 { using L = decltype([](auto...) -> bool { return noexcept(W<long>()); }); };
 template <class T> using XB16D = IC<bool, AM16::L{}() && sizeof(T)>;
-using gB16d = XB16D<int>;
+using kB16d = XB16D<int>;
 using LA16 = decltype([](auto...) -> bool { return noexcept(W<long>()); });
 template <class T> using XB16E = IC<bool, LA16{}() && sizeof(T)>;
-using gB16e = XB16E<int>;
+using kB16e = XB16E<int>;
 inline auto mk16() { return [](auto...) -> bool { return noexcept(W<long>()); }; }
 template <class T> using XB16F = IC<bool, decltype(mk16()){}() && sizeof(T)>;
-using gB16f = XB16F<int>;
+using kB16f = XB16F<int>;
 template <class L = decltype([](auto...) -> bool { return noexcept(W<long>()); })> struct D16 { using type = L; };
 template <class T> using XB16G = IC<bool, D16<>::type{}() && sizeof(T)>;
-using gB16g = XB16G<int>;
+using kB16g = XB16G<int>;
 template <class T> concept C16 = ([](auto...) -> bool { return noexcept(W<long>()); })() && sizeof(T) > 0;
 template <class T> using XB16H = IC<bool, C16<T>>;
 using gB16h = XB16H<int>;
@@ -313,3 +313,21 @@ using kS11 = XS11<int>;
 struct HL12 { static constexpr bool b = sizeof(PL) == 1; };
 template <class T> using XS12 = IC<bool, HL12::b && sizeof(T)>;
 using kS12 = XS12<int>;
+
+// A lambda's body that missed where it is written puts its call operator
+// (a generic lambda's: the call operator template's pattern) in
+// `body_miss`, a pattern bit read by every specialization a constant
+// evaluation calls (WP-5089). It carries a read no walk re-checks: a
+// default template argument's body naming a missed alias, after the
+// alias's earlier read (`GT` above): generic under a written (`kB16i`) and
+// a deduced (`kB16j`) return type, and non-generic (`kB16k`).
+template <class L = decltype([](auto...) -> bool { return __is_same(GT::type, Meta); })> struct D16I { using type = L; };
+static_assert(D16I<>::type{}() || !D16I<>::type{}());
+template <class T> using XB16I = IC<bool, D16I<>::type{}() && sizeof(T)>;
+using kB16i = XB16I<int>;
+template <class L = decltype([](auto...) { return __is_same(GT::type, Meta); })> struct D16J { using type = L; };
+template <class T> using XB16J = IC<bool, D16J<>::type{}() && sizeof(T)>;
+using kB16j = XB16J<int>;
+template <class L = decltype([]() -> bool { return __is_same(GT::type, Meta); })> struct D16K { using type = L; };
+template <class T> using XB16K = IC<bool, D16K<>::type{}() && sizeof(T)>;
+using kB16k = XB16K<int>;

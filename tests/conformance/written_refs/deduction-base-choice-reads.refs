@@ -44,7 +44,7 @@
 31:62-31:66  type  'type' -> (unresolved) key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 naming=EI<false, int>@22:35 failed
 31:75-31:76  type  'T' -> T@31:17 in=(anonymous)@31:76
 33:21-33:23  expr  'gq' -> gq@32:6 in=Q2@33:7 adl-ns= routes=ord(::->gq@32:6)
-36:40-36:42  expr  'fq' -> (dependent) in=RQ@36:26 def=2+adl
+36:40-36:42  expr  'fq' -> (dependent) in=RQ@36:26 held def=2+adl
 36:40-36:42  expr  'fq' def=fq@26:25
 36:40-36:42  expr  'fq' def=fq@27:6
 36:40-36:42  expr  'fq' -> fq@27:6 spec=RQ@36:26 adl-ns= routes=ord(::->fq@27:6)
@@ -70,27 +70,39 @@ keys  key=alias:RQ@36:26<long> made=spec:36:40-36:42 expr 'fq' -> fq@27:6 spec=R
 keys  key=alias:RQ@36:26<long> root[0]=decltype(fq(long()))
 keys  key=alias:RQ@36:26<long> unaccounted-misses=1
 keys  key=base-clause:SC@21:27<long> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:SC@21:27<long> discarded-only=candidate:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@40:25 for=written:expr@42:21@42:21
 keys  key=base-clause:SC@21:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:SC@21:27<long> root[0]=Pick<__is_same(long, short), Meta, Other>::type
 keys  key=base-clause:SN@20:27<long> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:SN@20:27<long> discarded-only=candidate:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@26:25 for=spec:expr@36:40 in=RQ@36:26@36:40
+keys  key=base-clause:SN@20:27<long> discarded-only=candidate:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@26:25 for=written:expr@28:21@28:21
+keys  key=base-clause:SN@20:27<long> discarded-only=candidate:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>@31:72 for=written:expr@33:21@33:21
 keys  key=base-clause:SN@20:27<long> place=unplaced reason=class-definition
 keys  key=base-clause:SN@20:27<long> root[0]=Pick<noexcept(W<long>()), Meta, Other>::type
 keys  key=base-clause:SN@20:27<long> unaccounted-misses=1
 keys  key=deduce:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=0 failed cert=1
 keys  key=deduce:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=40:68
 keys  key=deduce:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@42:21
+keys  key=deduce:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@40:25 for=written:expr@42:21@42:21
 keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 fail=sema_typename_nested_not_found at=26:68
 keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=spec:expr@36:40 in=RQ@36:26
 keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@28:21
+keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@26:25 for=spec:expr@36:40 in=RQ@36:26@36:40
+keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@26:25 for=written:expr@28:21@28:21
 keys  key=deduce:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0><long>#signature/e0 unaccounted-misses=1
 keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 fail=sema_typename_nested_not_found at=31:62
 keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 place=written:expr@33:21
+keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 discarded-only=candidate:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>@31:72 for=written:expr@33:21@33:21
 keys  key=deduce:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1><long>#default1/e0 unaccounted-misses=1
 keys  key=partial:Pick@17:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@17:37<false, Meta, Other> place=subst:base-clause:SC@21:27<long>
 keys  key=partial:Pick@17:37<false, Meta, Other> place=subst:base-clause:SN@20:27<long>
+keys  key=partial:Pick@17:37<false, Meta, Other> discarded-only=candidate:fc(type-parameter-0-0) -> typename EI<(<dependent type>)SC<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@40:25 for=written:expr@42:21@42:21
+keys  key=partial:Pick@17:37<false, Meta, Other> discarded-only=candidate:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@26:25 for=spec:expr@36:40 in=RQ@36:26@36:40
+keys  key=partial:Pick@17:37<false, Meta, Other> discarded-only=candidate:fq(type-parameter-0-0) -> typename EI<(<dependent type>)SN<type-parameter-0-0>::mv == 1, int>::type template<type-parameter-0-0>@26:25 for=written:expr@28:21@28:21
+keys  key=partial:Pick@17:37<false, Meta, Other> discarded-only=candidate:gq(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>@31:72 for=written:expr@33:21@33:21
 keys  key=partial:Pick@17:37<false, Meta, Other> root[0]=false
 keys  key=partial:Pick@17:37<false, Meta, Other> root[1]=Meta
 keys  key=partial:Pick@17:37<false, Meta, Other> root[2]=Other

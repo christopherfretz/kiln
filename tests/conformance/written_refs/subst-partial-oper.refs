@@ -3,11 +3,11 @@
 18:20-18:21  type  'T' -> T@18:17 in=val@18:22
 22:31-22:32  type  'T' -> T@22:17 in=shl@22:27
 22:54-22:55  type  'T' -> T@22:17 in=shl@22:27
-22:50-22:53  expr  'val' -> (dependent) in=shl@22:27 def=1+adl
+22:50-22:53  expr  'val' -> (dependent) in=shl@22:27 held def=1+adl
 22:50-22:53  expr  'val' def=val@18:22
 22:50-22:53  expr  'val' -> val<a::X>@18:22 found=val@18:22 key=partial:shl@22:27<a::X, void> adl-ns= routes=ord(::->val@18:22)
 22:66-22:67  type  'T' -> T@22:17 in=shl@22:27
-22:62-22:65  expr  'val' -> (dependent) in=shl@22:27 def=1+adl
+22:62-22:65  expr  'val' -> (dependent) in=shl@22:27 held def=1+adl
 22:62-22:65  expr  'val' def=val@18:22
 22:62-22:65  expr  'val' -> val<a::X>@18:22 found=val@18:22 key=partial:shl@22:27<a::X, void> adl-ns= routes=ord(::->val@18:22)
 22:59-22:61  operator  '<<' -> (dependent) in=shl@22:27 search=operator<<:unqualified+per-instantiation(member,adl) def=0+adl

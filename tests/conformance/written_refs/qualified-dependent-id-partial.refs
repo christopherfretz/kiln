@@ -43,18 +43,22 @@ keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, type
 keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 fail=child child=default:lib::WQ@20:83<int>#1
 keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 delegation=default:lib::WQ@20:83<int>#1
 keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@23:30
+keys  key=deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0>@21:24 for=written:expr@23:30@23:30
 keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 fail=child child=default:lib::WU@17:76<int>#1
 keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 delegation=default:lib::WU@17:76<int>#1
 keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@23:22
+keys  key=deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0>@18:24 for=written:expr@23:22@23:22
 keys  key=default:lib::WQ@20:83<int>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:lib::WQ@20:83<int>#1 fail=sema_nested_name_spec_non_tag at=20:59
 keys  key=default:lib::WQ@20:83<int>#1 not-reached=after-failure at=20:70
 keys  key=default:lib::WQ@20:83<int>#1 place=subst:deduce:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0
+keys  key=default:lib::WQ@20:83<int>#1 discarded-only=candidate:lib::wq(type-parameter-0-0 &&, lib::WQ<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0>@21:24 for=written:expr@23:30@23:30
 keys  key=default:lib::WU@17:76<int>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:lib::WU@17:76<int>#1 fail=sema_nested_name_spec_non_tag at=17:52
 keys  key=default:lib::WU@17:76<int>#1 not-reached=after-failure at=17:63
 keys  key=default:lib::WU@17:76<int>#1 place=subst:deduce:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0><int>#signature/e0
+keys  key=default:lib::WU@17:76<int>#1 discarded-only=candidate:lib::wu(type-parameter-0-0 &&, lib::WU<type-parameter-0-0, typename lib::id<typename type-parameter-0-0::iterator>::type> *) -> int template<type-parameter-0-0>@18:24 for=written:expr@23:22@23:22
 keys  key=partial:lib::SQ@15:27<int, void *> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:lib::SQ@15:27<int, void *> fail=sema_nested_name_spec_non_tag at=15:64
 keys  key=partial:lib::SQ@15:27<int, void *> not-reached=after-failure at=15:75
