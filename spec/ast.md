@@ -3766,6 +3766,61 @@ refused. A recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
 set.
+
+**Qualifying a call that used argument-dependent lookup (WP-5135).** An
+unqualified, non-dependent call `f(args)` whose overload resolution ran
+argument-dependent lookup (`how` `Adl` or `Both`, or a non-empty
+associated set, §18.7.4) selected `F` from a candidate set `C`: what
+ordinary lookup found plus what argument-dependent lookup found
+([basic.lookup.argdep]/4). `requal_admissible` (or `respell_admissible`
+with zero replaced components) certifies an inserted qualifier `N::`
+(rooted or not) when the qualified lookup set `Q` at the call contains
+`F` and only candidates of `C`. The qualified call suppresses
+argument-dependent lookup ([basic.lookup.argdep]/1), so its candidates
+are exactly `Q` with the same arguments, types and value categories.
+`F` is better than every other viable candidate of `C`
+([over.match.best]/2). That relation compares two candidates against
+the arguments; no third candidate enters it, and each template
+candidate's deduction depends only on itself and the arguments
+([temp.deduct.call], [temp.func.order]). So overload resolution over
+`Q` selects `F` again ([over.match]), even when `Q` drops viable
+candidates that lost. An entry of `Q` is proved to be in `C` when it is
+`F` (compared by entity with the selected function's recorded routes,
+§18.16.4, so another visible declaration of `F`, such as a
+using-declaration in `N`, also qualifies), or when it is a function or
+function template that a namespace in the recorded associated set
+declares, or names in a using-declaration, before the call:
+argument-dependent lookup in an associated namespace is the qualified
+lookup in it without its using-directives, so it found that entry. The
+query refuses with:
+
+- `HiddenEntity` when `F` is a hidden friend (an `AdlFriend` route):
+  qualified lookup cannot find it ([namespace.memdef]/3,
+  [basic.lookup.argdep]/4.2). A hidden friend that lost does not block
+  the edit;
+- `QualifierUnstable` when `Q` lacks `F` (it selects another function,
+  as when `N` is another associated namespace) or holds an entry not
+  proved to be in `C`: a function of a namespace outside the associated
+  set (a using-directive of `N` can reach one, possibly a more
+  specialized template that partial ordering would prefer), or a
+  non-function. Such an entry could beat `F`, so the query does not
+  assume it loses;
+- `HiddenEntity`, as before, for a spelling left unqualified, a callee
+  name received from a macro (a respelling would change every use of
+  the macro, and the certificate covers one call site), an
+  operator-function-id written as a call, a unit that uses modules, and
+  a site whose lookup runs in more than one scope (an in-place split).
+  An operator expression (`a + b`, [over.match.oper]) has no editable
+  name and keeps its refusal.
+
+The certificate covers the respelled call only. A qualified name
+suppresses argument-dependent lookup for that call alone, and other
+calls keep their own lookups and certificates. The recorded routes and
+associated set are the evidence. Kiln does not rerun overload
+resolution: the finished unit no longer has a semantic state that
+could. Tests: `crates/kiln_driver/tests/ns_requal/wp5135.rs`, and the
+clang-oracle matrix `requal_diff_adl_call_qualification_matrix` in
+`crates/kiln_driver/tests/requal_diff.rs`.
 An edit gives `NoEvidence` when either spelling relies on unrooted lookup
 inside a reopening with an omitted inline parent, including nested scopes
 in that opening. The written parent can give a different unqualified

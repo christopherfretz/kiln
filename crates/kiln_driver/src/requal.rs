@@ -34,6 +34,7 @@ use crate::placement::{
     is_live, placement_admissible_with_base, precedes_line_splice, source_instances,
 };
 
+mod adl_call;
 mod in_place;
 mod landing;
 mod member;
@@ -842,6 +843,10 @@ enum NamespaceSpelling {
     },
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one spelling check; argument-dependent calls share its scope walk"
+)]
 fn check_namespace_spelling_impl(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -866,7 +871,13 @@ fn check_namespace_spelling_impl(
         }
         return check_conversion_spelling(session, row, &original, replaced, target, rooted);
     }
-    let (mut kind, needs_ownership) = lookup_kind(session.ast, id, row, declarative)?;
+    // WP-5135: a call whose lookup ran argument-dependent lookup can be
+    // certified once qualified, by its candidates (`adl_call`).
+    let found_kind = lookup_kind(session.ast, id, row, declarative);
+    let adl_call = matches!(found_kind, Err(R::HiddenEntity))
+        && adl_call::is_adl_call(session, row, &original);
+    let (mut kind, needs_ownership) =
+        if adl_call { (LookupKind::Ordinary, false) } else { found_kind? };
     check_namespace_token(session.ast, &original, declarative)?;
     let suffix = original.qualifier.get(usize::from(replaced)..).ok_or(R::UnsupportedForm)?;
     let lookup = session.edited_lookup()?;
@@ -878,6 +889,9 @@ fn check_namespace_spelling_impl(
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
     let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
     let rooted = rooted || (unchanged && original.rooted);
+    if adl_call && !rooted && path.is_empty() {
+        return Err(R::HiddenEntity);
+    }
     let definition =
         if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
     if rooted && definition.is_some_and(is_tag_definition_kind) {
@@ -899,7 +913,11 @@ fn check_namespace_spelling_impl(
     )?;
     let name = original.name;
     let original_lookup = session.original_lookup()?;
-    let expected = original_found_set(session, id, row, &original, (scopes.first, kind))?;
+    let expected = if adl_call {
+        adl_call::selection_keys(session, original_lookup, id)?
+    } else {
+        original_found_set(session, id, row, &original, (scopes.first, kind))?
+    };
     if expected.is_empty() {
         return Err(R::QualifierUnstable);
     }
@@ -912,6 +930,9 @@ fn check_namespace_spelling_impl(
     let recorded_scope = scopes.is_only(row.enclosing.unwrap_or(session.ast.tu));
     for (i, enclosing) in scopes.iter().enumerate() {
         if !recorded_scope && (i == 0 || !original.rooted) {
+            if adl_call {
+                return Err(R::HiddenEntity);
+            }
             check_original_namespace_found(
                 session.ast,
                 original_lookup,
@@ -934,6 +955,16 @@ fn check_namespace_spelling_impl(
             (&path, suffix.is_empty(), target),
         )
         .map_err(|reason| member_lookup_refusal(session.ast, member, reason))?;
+        if adl_call {
+            adl_call::check_qualified_candidates(
+                session,
+                lookup,
+                (id, original.start),
+                &after,
+                &expected,
+            )?;
+            continue;
+        }
         check_after_lookup_and_ownership(
             session.ast,
             lookup,
