@@ -20164,23 +20164,41 @@ odr kinds: any of them makes the entity used.
   instantiated definitions count. The clause does not run the lookup.
 - **D3.** A name resolved in a potentially-evaluated position of a
   template definition is a pattern witness. The witness is formed in the
-  template-definition branch of the mark site, outside a statement
-  already known to be discarded. Its unit is the outermost function that
-  encloses the naming. Until the units are tracked, every pattern witness
-  gives `PatternUnheld`, which is used. A pattern witness alone sets
-  `pattern` and the kind `Pattern`. A witness is formed for a function
-  and for a variable. A variable local to the template being defined
-  (a block-scope variable in a dependent context, a local of a generic
-  lambda's call operator included) is a special case: the instantiation
-  keeps the node that names it (a template argument in a local's type,
-  an array bound), and that node names the pattern's variable. So the
-  witness sets `pattern` and `Pattern` on the pattern's variable, and
-  makes each copy of the variable that an instantiation declares used,
-  with kind `PatternUnheld`, at every level of instantiation (a static
-  local of a generic lambda's specialization in a function template's
-  specialization). A block-scope variable of a function that is not a
-  template, named from a generic lambda in it, has a witness of its
-  own.
+  template-definition branch of every mark site (spec/sema.md §5.2; the
+  sites are the same set), outside a statement already known to be
+  discarded. Its unit is the outermost function that encloses the naming.
+  Until the units are tracked, every pattern witness gives
+  `PatternUnheld`, which is used. A pattern witness alone sets `pattern`
+  and the kind `Pattern`.
+
+  A witness is recorded on the entity that the named declaration
+  declares, whatever scope the declaration is in. A block-scope `extern`
+  declaration or function declaration names the entity with linkage that
+  it redeclares. A block-scope variable that the template defines names
+  itself.
+
+  An instantiation that keeps the position (a template argument in a
+  local's type, an array bound, an attribute argument) keeps the
+  declaration of the template definition in it. What the instantiation
+  uses is the entity that its own declaration declares. So each
+  block-scope declaration that an instantiation makes from a declaration
+  of the template definition records a *declared-from edge* between the
+  two entities, when they differ (`OdrUses::note_decl_edge`). The
+  instantiation's entity is its own (the copy of a block-scope variable
+  the template defines, one per specialization) or one with linkage (the
+  namespace-scope variable of a block-scope `extern` first declared in
+  the template; the function of a block-scope function declaration). An
+  entity with linkage has an edge to each template that declares it. D3
+  makes used, with `PatternUnheld`, every entity reachable from a
+  witnessed entity along these edges, through every level of
+  instantiation (a static local of a generic lambda's specialization in a
+  function template's specialization).
+
+  The function of a `cleanup` attribute is the one kept position that
+  can name a member of the current instantiation or of a local class.
+  When the attribute is copied to an instantiated variable, the function
+  the instantiation declared from the named one is recorded, with kind
+  `Implicit`.
 - **Roll-up.** A record with an odr kind is also made, with kind
   `ViaSpecialization`, on every templated entity of the entity's chain
   (`odr_uses::pattern_chain`). The derived clauses roll up the same way.
@@ -20190,9 +20208,9 @@ odr kinds: any of them makes the entity used.
   - the pattern of a specialization's own template, when
     `instantiated_from` skips it (`A<int>::mt<char>` gives
     `A<int>::mt<U>` as well as `A<T>::mt<U>`);
-  - for a variable local to a function that an instantiation defined,
-    the pattern's variable it was declared from
-    (`OdrUses::note_local_link`, the substituter's map of locals);
+  - for an entity that one block-scope declaration of an instantiation
+    declares (a variable local to a function that an instantiation
+    defined), the entity it was declared from (its declared-from edge);
   - for a member of a closure type that an instantiation rebuilt, the
     member of the pattern closure with the same role
     (`OdrUses::note_closure_pattern`): the call operator, the
@@ -20208,6 +20226,21 @@ odr kinds: any of them makes the entity used.
   a query on an intermediate templated entity (the call operator
   template of a closure rebuilt in a specialization). An explicit
   specialization has no such link and is its own entity.
+
+  The roll-up also follows every declared-from edge: a used entity gives
+  `ViaSpecialization` to each entity it was declared from, and to that
+  entity's chain.
+
+**Kinds and the witness of a derived answer.** The kinds of an answer are
+the union of the kinds of its records and of every derived clause and
+roll-up that applies to the entity. The answer does not depend on the
+order in which the clauses are evaluated or in which instantiations were
+made, so it is the same at every clang level that accepts the unit in the
+same way. When no record has an odr kind, the witness is the derived one:
+a clause of the entity's own (D3, then D1, then D2) goes before a roll-up.
+Inside D3 it is the first pattern witness in record order; an entity
+reached along edges takes the witness of the entity it is first reached
+from, breadth first, edges in the order they were made.
 
 A template definition odr-uses nothing ([temp.inst]). A use that only
 instantiations have is recorded when the specialization's definition is
@@ -20269,6 +20302,10 @@ odr-use. Every one is safe for the consumer.
 | a speculative mark (a tentative parse, or a trial rolled back after a mark) | marks are never retracted |
 | a default member initializer's mark, made when the initializer is checked | the per-initializer consumed rule is not implemented yet |
 | `Imported` | a use in the interface counts in the importer |
+| D3, a block-scope variable of a template definition that the definition names, when no instantiation uses its copy | the witness's unit is not tracked; the same as for any other entity a template definition names |
+| D3, an entity declared from a witnessed one, when the instantiation that declared it does not keep the naming position (a nested generic lambda that is never called) | an edge says which declaration an entity came from, not which positions were kept |
+| the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
+| `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
 
 There is no known under-approximation.
 

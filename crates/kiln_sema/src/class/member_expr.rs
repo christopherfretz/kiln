@@ -2971,8 +2971,8 @@ impl Sema<'_, '_> {
                     }
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
-                } else if self.unevaluated == 0 && !self.in_template() && kind == DeclKind::Var {
-                    self.queue_var_odr_use(e, m, ref_init_missing);
+                } else if self.unevaluated == 0 && kind == DeclKind::Var {
+                    self.mark_var_named(e, m, loc, ref_init_missing);
                 }
                 e
             }

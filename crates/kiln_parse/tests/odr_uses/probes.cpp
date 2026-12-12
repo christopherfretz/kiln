@@ -646,11 +646,47 @@ template <class T> int t_dc() {
   return 0;
 }
 template <class T> int t_never() {
-  static int s; // @N "t_never()::s"
+  static int s; // @N~ "t_never()::s"
   TX<&s> x;
   (void)x;
   return 0;
 }
+// A block-scope `extern` names the namespace-scope variable, declared
+// before the template (F9) or after it (P2); the instantiation's own
+// declaration declares it.
+int t_f9; // @Y "t_f9"
+template <class T> int t_ex1() {
+  extern int t_f9;
+  TX<&t_f9> x;
+  (void)x;
+  return 0;
+}
+int g5b_ex1 = t_ex1<int>();
+template <class T> int t_ex2() {
+  extern int t_p2;
+  TX<&t_p2> x;
+  (void)x;
+  return 0;
+}
+int g5b_ex2 = t_ex2<int>();
+int t_p2; // @Y "t_p2"
+// A block-scope function declaration as the `cleanup` function (F11).
+template <class T> int t_cu() {
+  void t_f11(int *);
+  int v __attribute__((cleanup(t_f11))) = 0;
+  return v;
+}
+int g5b_cu = t_cu<int>();
+void t_f11(int *) {} // @Y "t_f11(int *)"
+// A static data member named by a class member access (F13).
+struct TSM { static int sm; }; // @Y "TSM::sm"
+TSM t_sm_o;
+template <class T> int t_ma() {
+  TX<&t_sm_o.sm> x;
+  (void)x;
+  return 0;
+}
+int g5b_ma = t_ma<int>();
 int g5b_templated() {
   return t_cl<int>() + t_gl<int>() + TM::mf<int>() + t_nl<int>() + t_up<int>() + t_da<int>() + t_s1<int>() +
          t_s2<int>() + t_s3<int>() + t_s4<int>() + *t_s5<int>() + *t_tl<int>() + TO::g<int>() + TCM<int>().m() +

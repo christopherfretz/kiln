@@ -1428,6 +1428,11 @@ impl Sema<'_, '_> {
         if !in_template && !self.defer_default_use(d, loc) {
             self.mark_used_as(d, Some(loc), kind);
         }
+        if in_template && self.ast.odr_uses.is_on() {
+            // The pattern witness of a mark a template definition holds
+            // back (spec/sema.md §5.2).
+            self.note_odr_pattern(d, loc, kind);
+        }
         // An evaluated reflection can need a concrete function's definition
         // while the enclosing template pattern is being parsed.
         self.note_used_for_instantiation(d, loc);
@@ -3372,7 +3377,8 @@ impl Sema<'_, '_> {
                     }
                 }
                 DeclKind::Var | DeclKind::ParmVar => {
-                    self.queue_var_odr_use(e, d, ref_init_missing);
+                    let at = self.eloc(e);
+                    self.mark_var_named(e, d, at, ref_init_missing);
                 }
                 _ => {}
             }
@@ -3394,24 +3400,9 @@ impl Sema<'_, '_> {
         } else if self.unevaluated == 0
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
-            // A local of the template being defined: the instantiation
-            // may keep the node that names it (a template argument in a
-            // local's type, an array bound), which names the pattern's
-            // variable, so the witness reaches the variable's copies in
-            // the instantiations (D3). A block-scope variable of a
-            // function that is not a template (named from a generic
-            // lambda in it) has a witness of its own.
-            if n.kind() == DeclKind::Var
-                && self.ast.odr_uses.is_on()
-                && !self.in_discarded_statement()
-            {
+            if n.kind() != DeclKind::Binding {
                 let at = self.eloc(e);
-                if self.ast.is_function_local(d) && n.has(DeclFlags::DEPENDENT_CTX) {
-                    self.note_odr_local_pattern(d, at);
-                } else {
-                    let kind = self.odr_name_kind();
-                    self.note_odr_pattern(d, at, kind);
-                }
+                self.mark_var_named(e, d, at, ref_init_missing);
             }
             self.note_potential_capture(e, d);
         }
@@ -3444,9 +3435,32 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The mark site of a variable, parameter or static data member that
+    /// `e` names at `at` in a potentially-evaluated operand, by an
+    /// id-expression (`build_decl_ref`) or a class member access
+    /// (spec/sema.md §5.2). Outside a template definition the use is
+    /// queued for the end of its full-expression
+    /// ([`Sema::queue_var_odr_use`], whose only caller this is: lint
+    /// `odr_use_lint`); in one, a variable gets its pattern witness, on
+    /// the entity it declares whatever its scope. An instantiation that
+    /// keeps the node (a template argument in a local's type, an array
+    /// bound) uses the entity its own declaration declares, which the
+    /// declared-from edges give (`Sema::note_odr_local_link`).
+    pub(crate) fn mark_var_named(&mut self, e: ExprId, d: DeclId, at: Loc, ref_init_missing: bool) {
+        if !self.in_template() {
+            self.queue_var_odr_use(e, d, ref_init_missing);
+        } else if self.kind_of(d) == DeclKind::Var
+            && self.ast.odr_uses.is_on()
+            && !self.in_discarded_statement()
+        {
+            let kind = self.odr_name_kind();
+            self.note_odr_pattern(d, at, kind);
+        }
+    }
+
     /// Queues the use of a variable or static data member for the end of
     /// its full-expression, after instantiating the initializer if needed.
-    pub(crate) fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
+    fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
         if ref_init_missing && self.var_has_init(d) {
             self.ref_odr_at_build.insert(e);
         }

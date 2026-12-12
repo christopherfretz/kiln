@@ -6,6 +6,6 @@ odr-use not-used - "Task::promise_type::final_suspend()"
 odr-use not-used - "Task::promise_type::return_void()"
 odr-use not-used - "Task::promise_type::unhandled_exception()"
 odr-use not-used - "rf(type-parameter-0-0 &)"
-odr-use not-used pattern "rf(type-parameter-0-0 &)::s" pattern 20:19
-odr-use not-used pattern "rf(type-parameter-0-0 &)::x" pattern 20:24
+odr-use used pattern-unheld,pattern "rf(type-parameter-0-0 &)::s" witness 20:19 pattern 20:19
+odr-use used pattern-unheld,pattern "rf(type-parameter-0-0 &)::x" witness 20:24 pattern 20:24
 odr-use not-used - "coro(type-parameter-0-0)"

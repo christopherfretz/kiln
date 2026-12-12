@@ -3,7 +3,7 @@
 //! `Ast::odr_use`, spec/ast.md §29.6).
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::DeclFlags;
+use kiln_ast::decl::{DeclFlags, VarStorage};
 use kiln_ast::odr_uses::{self, OdrUseKind};
 use kiln_source::Loc;
 
@@ -85,23 +85,29 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Links `inst`, declared by an instantiation from the pattern's
-    /// declaration `pattern` (the substituter's map of locals), for the
-    /// roll-up and D3 (`OdrUses::note_local_link`): only a variable local
-    /// to a function, the one entity that map declares without an
-    /// `instantiated_from` link.
+    /// Records that the block-scope declaration `inst` of an instantiation
+    /// was declared from the template definition's declaration `pattern`
+    /// (the substituter's map of locals), for D3 and the roll-up
+    /// (`OdrUses::note_decl_edge`, spec/ast.md §29.6.5). The edge is
+    /// between the entities, whatever they are: the instantiation's own
+    /// (a block-scope variable definition) or one with linkage that the
+    /// declaration redeclares (an `extern` variable, a function), which
+    /// several templates may declare. No edge when both declarations
+    /// declare the same entity: a witness on it is its own.
     pub(crate) fn note_odr_local_link(&mut self, inst: DeclId, pattern: DeclId) {
-        if !self.ast.odr_uses.is_on() || inst == pattern {
+        if !self.ast.odr_uses.is_on() || inst == pattern || !self.ast.is_function_local(inst) {
             return;
         }
         let (i, p) = (self.ast.first(inst), self.ast.first(pattern));
-        if self.ast.decls.get(i).kind().payload() == kiln_ast::decl::PayloadClass::Var
-            && odr_uses::is_entity(&self.ast, i)
-            && self.ast.is_function_local(i)
-            && self.ast.instantiated_from(i).is_none()
-        {
-            self.ast.odr_uses.note_local_link(i, p);
+        if i == p || !odr_uses::is_entity(&self.ast, i) || !odr_uses::is_entity(&self.ast, p) {
+            return;
         }
+        // Declared by this one declaration: a variable local to the
+        // function, not redeclarable (no `extern`), with no link of its own.
+        let own = self.ast.is_function_local(i)
+            && self.ast.instantiated_from(i).is_none()
+            && self.ast.decls.var(i).is_some_and(|v| v.spec.storage() != VarStorage::Extern);
+        self.ast.odr_uses.note_decl_edge(i, p, own);
     }
 
     /// Records a pattern witness: `d` is named at `loc` in a
@@ -139,20 +145,6 @@ impl Sema<'_, '_> {
         }
         let unit = unit.map(|u| self.ast.first(u));
         self.ast.odr_uses.note(f, loc, holder, unit, OdrUseKind::Pattern);
-    }
-
-    /// Records a pattern witness at `loc` on `d`, a variable local to the
-    /// template being defined (spec/sema.md §5.2 "Pattern witnesses"):
-    /// the instantiation keeps the node that names it, so each copy of
-    /// `d` an instantiation declares is used (D3).
-    #[cold]
-    pub(crate) fn note_odr_local_pattern(&mut self, d: DeclId, loc: Loc) {
-        let f = self.ast.first(d);
-        if !odr_uses::is_entity(&self.ast, f) {
-            return;
-        }
-        let holder = self.odr_holder();
-        self.ast.odr_uses.note_local_pattern(f, loc, holder);
     }
 
     /// The kind of the mark of `d` at `loc` an instantiation makes again

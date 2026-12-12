@@ -8187,7 +8187,7 @@ bit, diagnostic and IR is the same.
 | the variable decision at the end of a full-expression (`act_on_full_expr_in`, after the potential results) | `Named` |
 | either of the two rows above, for a name resolved inside `Sema::odr_implicit` at its instantiation depth: a range-based `for`'s `begin`/`end` (`build_for_range`), a structured binding's `get` (`decompose_tuple_binding`), the coroutine protocol (the parameter moves, the promise, its calls and the awaiter's, the suspends, `operator new` and `delete`, the body's statements), a conversion function call (`conversion_function_call`: contextual and surrogate-call conversions included) and a literal operator call (`udl_call`, `udl_template_call`) | `Implicit` |
 | the replay of a default argument's deferred marks (`queue_default_arg_uses`) | `DefaultArg` |
-| reflection (`meta/value.rs`, `meta/mod.rs`) | `Reflection` |
+| reflection (`meta/value.rs`, `meta/mod.rs`; `use_reflected_var` records only) | `Reflection` |
 | a library function called through its builtin; the copy helper and parameter of a defaulted member; a `cleanup` function; a defaulted comparison's members; labels and the range variable of a range-based `for` (these two are not entities) | `Implicit` |
 | explicit instantiation definitions of variables (`templ/var.rs`), a synthesized comparison, a deduction guide | `DefinitionOnly` |
 | the module image's replay (`bmi_image.rs`, `bmi_image/spec.rs`, `bmi_image/fnspec.rs`) | `Imported` |
@@ -8197,17 +8197,21 @@ bit, diagnostic and IR is the same.
 
 - The recursion return in `mark_function_referenced`, which is a use from
   the function's own body, records `Recursive`.
-- The template-definition branches of `mark_function_referenced` and
-  `build_decl_ref` record a pattern witness (`note_odr_pattern`) for a
-  function and for a variable. Neither branch records in an unevaluated
-  operand or a statement already known to be discarded. The witness's
-  unit is the outermost function that encloses the naming. A witness
-  made with kind `Implicit` is remembered by entity and location, for
-  the instantiation walk. A variable local to the template being defined
-  (a local with `DEPENDENT_CTX`) gets a local witness instead
-  (`note_odr_local_pattern`). The instantiation keeps the node, which
-  names the pattern's variable, so the query makes each copy of the
-  variable that an instantiation declared used (`PatternUnheld`).
+- The template-definition branch of every mark site records a pattern
+  witness (`note_odr_pattern`) on the first declaration of the function
+  or variable named: `mark_function_referenced`, `mark_used_at`,
+  `build_decl_ref` and the static-data-member arm of the class member
+  access. A mark site and its template-definition branch are in one
+  function: for a variable that is `Sema::mark_var_named`, the only
+  caller of `queue_var_odr_use` (`xtask` `odr_use_lint`). No branch
+  records in an unevaluated operand or a statement already known to be
+  discarded. The witness's unit is the outermost function that encloses
+  the naming. A witness made with kind `Implicit` is remembered by
+  entity and location, for the instantiation walk. There is no separate
+  witness for a variable local to the template being defined.
+- The copy of a `cleanup` attribute to an instantiated variable records
+  `Implicit` on the function the instantiation declared from the named
+  one. `use_reflected_var` records `Reflection` on the variable.
 - The two constexpr-special-member definitions record
   `ConstEvalDefinition`: `define_constexpr_special_in_template` and the
   discarded-statement branch.
@@ -8220,9 +8224,12 @@ whose initializer is being checked (`depr_init`, then
 `ViaSpecialization`, on every templated entity of the entity's chain
 (spec/ast.md §29.6.5). The substitution records the two links that
 `instantiated_from` lacks:
-- each local variable it declares from a pattern variable
-  (`note_verified_inst_pattern` → `note_odr_local_link`, and the
-  anonymous union object);
+- each block-scope declaration it makes from a declaration of the
+  template definition (`note_verified_inst_pattern` →
+  `note_odr_local_link` → `OdrUses::note_decl_edge`): a variable
+  definition, a block-scope `extern`, a block-scope function
+  declaration, the anonymous union object. The edge is between the two
+  entities, when they differ;
 - each closure type it rebuilds (`lambda_expr` →
   `OdrUses::note_closure_pattern`). Every member of the rebuilt closure
   then continues to the pattern closure's member with the same role.
