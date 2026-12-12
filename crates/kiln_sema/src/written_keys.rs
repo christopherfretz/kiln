@@ -4736,28 +4736,28 @@ impl Sema<'_, '_> {
             std::mem::take(&mut s.attempt_keys),
             std::mem::take(&mut s.sfinae_attempt_keys),
         );
-        let late = std::mem::take(&mut s.late);
+        self.hand_off_deduction(handed_delegations, handed_misses, key, (handed, shadow, &s.late));
         self.recycle_key_scope(s);
-        if !shadow {
-            if handed {
-                self.late_inherit(&late, None);
-            } else if key.is_some() {
-                self.late_close_scope(key, &late);
-            }
-        }
-        self.hand_off_deduction(handed_delegations, handed_misses, key);
         key
     }
 
     /// Rule K after a `Deduction` scope closed: a succeeded deduction's
     /// delegations and misses go to the holder that ran it, and a committed
-    /// key is a child key of that holder.
+    /// key is a child key of that holder. Its waits on late charges
+    /// (`late`, with whether it was handed; none in a shadow) go with its
+    /// misses, or stay with its key (WP-5121).
     fn hand_off_deduction(
         &mut self,
         delegations: Vec<SubstDelegation>,
         misses: bool,
         key: Option<SubstKeyId>,
+        (handed, shadow, late): (bool, bool, &[SubstDelegation]),
     ) {
+        if !shadow && handed {
+            self.late_inherit(late, None);
+        } else if !shadow && key.is_some() {
+            self.late_close_scope(key, late);
+        }
         for d in delegations {
             self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
         }

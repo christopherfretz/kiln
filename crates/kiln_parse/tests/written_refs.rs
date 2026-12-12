@@ -43010,17 +43010,18 @@ fn holder_charges_further_forms() {
     );
 }
 
-/// A late charge does not reach a settled bit (spec/ast.md §18.14.11): a
-/// known limit, WP-5121. `holder-charges-late.cpp`'s failed `probe`
-/// candidate in `g<ns::Tag>`'s declared return type is conserved as
-/// certified into `g<ns::Tag>`'s bit, then marked diverged; `A<ns::Tag>`,
-/// formed after the divergence, finds `g<ns::Tag>` in the memo and stays
-/// certified. The twin declares `first_fn` first: no divergence, and the
-/// value flips (`sizeof(int)`) while the verdict stays the same. Both
-/// `cert=1` pins are the limit; WP-5121 flips the first (and the twin's
-/// verdict is then the one to re-derive).
+/// A late charge stays pending until the end of the unit (spec/ast.md
+/// §18.14.11, WP-5121; a known limit of WP-5107).
+/// `holder-charges-late.cpp`'s failed `probe` candidate in `g<ns::Tag>`'s
+/// declared return type is conserved as certified into `g<ns::Tag>`'s bit,
+/// which is published pending on it, then marked diverged; `A<ns::Tag>`,
+/// formed after the divergence, finds `g<ns::Tag>` in the memo, waits on
+/// the key and is charged at the end of the unit. The twin declares
+/// `first_fn` first: no divergence (the value flips to `sizeof(int)`), and
+/// `A<ns::Tag>` is certified. No conserve is left without a wait
+/// (`census-late-charges 0`).
 #[test]
-fn holder_charges_late_limit() {
+fn holder_charges_late_settles() {
     let src = include_str!("../../../tests/conformance/written_refs/holder-charges-late.cpp");
     let decl = "namespace ns { int first_fn(Tag); }\n";
     let first = "static_assert(sizeof(g(ns::Tag{})) == sizeof(long));\n";
@@ -43032,13 +43033,11 @@ fn holder_charges_late_limit() {
     for compat in [19, 22] {
         let (keys, dump, late) = key_verdicts("holder_charges_late.cpp", src, compat);
         let at = |label: &str| format!("{label} compat {compat}: {keys:?}\n{dump}");
-        // Labels print `ns::Tag` sugared as written (`Tag`). WP-5121: the
-        // late charge reaches `g<ns::Tag>`'s bit, and this pin flips to
-        // (true, false).
-        assert_eq!(keys.get("alias:A<Tag>"), Some(&(false, true)), "{}", at("alias:A"));
+        // Labels print `ns::Tag` sugared as written (`Tag`).
+        assert_eq!(keys.get("alias:A<Tag>"), Some(&(true, false)), "{}", at("alias:A"));
         assert_eq!(keys.get("deduce:probe<Tag>"), Some(&(true, false)), "{}", at("probe"));
         assert!(dump.contains(" diverged failed cert=0"), "{}", at("probe diverged"));
-        assert_eq!(late, 1, "{}", at("census-late-charges"));
+        assert_eq!(late, 0, "{}", at("census-late-charges"));
         let (keys, dump, late) = key_verdicts("holder_charges_late_twin.cpp", &twin, compat);
         let at = |label: &str| format!("twin {label} compat {compat}: {keys:?}\n{dump}");
         assert_eq!(keys.get("alias:A<Tag>"), Some(&(false, true)), "{}", at("alias:A"));
