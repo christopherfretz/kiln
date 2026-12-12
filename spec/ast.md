@@ -3617,6 +3617,11 @@ certified; the first refused landing, in landing order, is the answer.
 The certificate is lazy and memoized per site, edit and target, so the
 rows of one written site share it. File-text rows never build one.
 Editing a replacement-list token before a parameter use is out of scope.
+The certificate is not a paste check. A paste between namespace members
+is `placement_admissible` ("Namespace paste positions"), which admits a
+member boundary just before an invocation that starts a member or just
+after one that ends it, and gives `InsideMacroInvocation` inside one
+(WP-5137, K-7).
 
 Lookup of the proposed spelling uses the namespace world after the
 supplied edits and only declarations visible at the site. The site uses
