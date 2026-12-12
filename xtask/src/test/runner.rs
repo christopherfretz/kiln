@@ -745,6 +745,11 @@ impl Test<'_> {
             let (status, why) = sanitizer_runtime_gate(r, self.cfg.require_sanitizer_runtime);
             return (status, Some(why), String::new());
         }
+        if spec.requires_bmi_image && self.cfg.bmi_kind == Some(1) {
+            let reason =
+                "requires bmi-image; `--bmi-kind 1` module files carry no declaration image";
+            return (Status::Skip, Some(reason.to_owned()), String::new());
+        }
         if let Some(reason) = self.mode_skip(&spec, &source) {
             return (Status::Skip, Some(reason), String::new());
         }

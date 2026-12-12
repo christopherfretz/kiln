@@ -1837,13 +1837,21 @@ impl Sema<'_, '_> {
         self.report_unrowed_instantiated_dependent_type_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
+            for msg in self.ast.written_refs.subst_spelling_faults(&self.ast.types) {
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
             self.verify_written_made_by();
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]
             self.report_stray_trait_reads();
+            self.report_unbound_holders();
             let open = self.open_extent_count();
             if open != 0 {
                 let msg = format!("{open} entity extent(s) open at the end of the unit");
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
+            // The discarded-only marks (spec/ast.md §18.14.14).
+            for msg in self.ast.written_refs.discard_mark_faults(self.ast.decls.len()) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
             }
         }

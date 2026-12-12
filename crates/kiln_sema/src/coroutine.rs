@@ -563,7 +563,11 @@ impl Sema<'_, '_> {
             loc,
             Loc::INVALID,
         );
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.oper_override = prev;
         let out = match res {
             OperResult::Done(x) => x,
@@ -1539,7 +1543,11 @@ impl Sema<'_, '_> {
                 Some(gro)
             }
         })();
-        let gro_attempts = if gro_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let gro_attempts = if gro_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !gro_attempts.is_empty() {
             if let Some(place) = gro_conv_perf.or(ret_place) {
                 self.attach_selection_attempts_held(place, gro_attempts);
@@ -1586,7 +1594,11 @@ impl Sema<'_, '_> {
                     s.convert_for_init(call, ret, ConvCtx::Return)
                 })
             };
-            let af_attempts = if af_collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let af_attempts = if af_collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if !af_attempts.is_empty() {
                 if let Some(place) = self.udc_performer_of_expr(v, call).or(ret_place) {
                     self.attach_selection_attempts_held(place, af_attempts);

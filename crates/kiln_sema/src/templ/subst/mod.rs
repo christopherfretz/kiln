@@ -214,6 +214,14 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// call's callee: a template-id there is not resolved to its one
     /// specialization (the call deduces). Taken by that node.
     pub(crate) as_callee: bool,
+    /// The pattern `UnresolvedLookupExpr` and its rebuild that
+    /// [`Substituter::callee`] has just noted as a per-specialization row
+    /// (spec/ast.md §18.9.4), when `Substituter::expr` reached it as an
+    /// uncalled name (`&f<T>`, `&f`) and it stayed an overload set: the
+    /// enclosing `expr` does not note the same rebuild again, which would
+    /// count a second reach of the entry that the set's one resolution
+    /// credits once (WP-5126). Scoped to one `expr` call.
+    pub(crate) callee_noted: Option<(kiln_ast::ExprId, kiln_ast::ExprId)>,
     /// The type about to be substituted is the destroyed type
     /// `S::template Q<args>` of `p->S::F::~Q<args>()`, written without
     /// `template`: a non-template `Q` is clang's "'Q' does not refer to a
@@ -364,6 +372,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             own_fn_failed: None,
             skip_param_abis: false,
             as_callee: false,
+            callee_noted: None,
             dtor_template_name: false,
             written_scope: None,
             in_partial_head: false,

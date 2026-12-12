@@ -29,6 +29,14 @@
 //! entity and canonical signature, and (b) `clang++-19` and `clang++-22`
 //! compile, link, and execute `main()` (which takes an exact function pointer
 //! to the original overload and checks its runtime side effect) with exit 0.
+//!
+//! A separate matrix (`requal_diff_adl_call_qualification_matrix`, WP-5135)
+//! qualifies unqualified calls whose overload resolution ran
+//! argument-dependent lookup and checks every certified edit the same way.
+//!
+//! `requal_diff/dependent_calls.rs` (WP-5132) runs the same oracle over
+//! `respell_admissible` for dependent calls qualified in a non-dependent
+//! namespace (its own matrix is described there).
 
 #![forbid(unsafe_code)]
 
@@ -2628,3 +2636,468 @@ fn requal_diff_definition_scope_and_qualifier_rebind_matrix() {
         start.elapsed().as_secs_f64(),
     );
 }
+
+/// WP-5135 differential harness: qualifying an unqualified non-dependent call
+/// whose overload resolution ran argument-dependent lookup
+/// ([basic.lookup.argdep], [over.match], [namespace.memdef]/3). Each cell
+/// pins the exact verdict of `requal_admissible` (rooted, before the last
+/// written `callee(`) at compat 19 and 22. A certified edit must re-elaborate
+/// in Kiln at compat 19 and 22 with 0 errors and its `static_assert`s (the
+/// selected function's value) holding, and `clang++-19`/`clang++-22` must
+/// compile, link and run it with exit 0. A refused cell marked adversarial
+/// has its qualifier forced in, which must fail both clang oracles
+/// (non-vacuity: the qualified set selects another function or none, or
+/// calls it with another default argument). Round 2 adds C language linkage
+/// declarations in two namespaces with different default arguments
+/// ([dcl.fct.default]/4), on the argument-dependent path and on the
+/// ordinary path, a non-dependent call in a template, and a more
+/// constrained template outside the qualified set. Round 3 adds a qualified
+/// lookup that reaches both declarations through two using-directives or
+/// through an inline namespace (refused; clang accepts the forced edit, g++
+/// rejects it, [over.match.best]/4).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn requal_diff_adl_call_qualification_matrix() {
+    struct AdlCase {
+        label: &'static str,
+        src: &'static str,
+        callee: &'static str,
+        target: &'static [&'static str],
+        expect: Result<&'static str, RequalReason>,
+        adversarial: bool,
+    }
+
+    const REPRO: &str = "namespace llvm { struct Style {};\n\
+          bool is_separator(char c, Style) { return c == '/'; } }\n\
+        bool f(llvm::Style s) { return is_separator('/', s); }\n\
+        int main() { return f({}) ? 0 : 1; }\n";
+    const HIDDEN_FRIEND: &str = "namespace llvm { struct Style {\n\
+          friend constexpr int is_separator(char, Style) { return 1; } }; }\n\
+        constexpr int f(llvm::Style s) { return is_separator('/', s); }\n\
+        static_assert(f({}) == 1);\n\
+        int main() { return f({}) == 1 ? 0 : 1; }\n";
+    const LOSING_FRIEND: &str = "namespace llvm { struct Style {\n\
+          friend constexpr int g(Style, long) { return 2; } };\n\
+          constexpr int g(Style, int) { return 1; } }\n\
+        constexpr int f(llvm::Style s) { return g(s, 0); }\n\
+        static_assert(f({}) == 1);\n\
+        int main() { return f({}) == 1 ? 0 : 1; }\n";
+    const TWO_NAMESPACES: &str = "namespace a { struct A {}; }\n\
+        namespace b { struct B {}; }\n\
+        namespace a { constexpr int f(A, b::B, int) { return 1; } }\n\
+        namespace b { constexpr int f(a::A, B, long) { return 2; } }\n\
+        constexpr int call(a::A x, b::B y) { return f(x, y, 0); }\n\
+        static_assert(call({}, {}) == 1);\n\
+        int main() { return call({}, {}) == 1 ? 0 : 1; }\n";
+    const ORDINARY_WINNER: &str = "namespace assoc { struct Arg {}; constexpr long f(Arg, long) { return 2; } }\n\
+        constexpr int f(assoc::Arg, int) { return 1; }\n\
+        constexpr int original() { return f(assoc::Arg{}, 0); }\n\
+        static_assert(original() == 1);\n\
+        int main() { return original() == 1 ? 0 : 1; }\n";
+    const USING_DECL: &str = "namespace llvm { struct Style {};\n\
+          constexpr int is_separator(char, Style) { return 1; } }\n\
+        namespace app { using llvm::is_separator;\n\
+          constexpr int f(llvm::Style s) { return is_separator('/', s); } }\n\
+        static_assert(app::f({}) == 1);\n\
+        int main() { return app::f({}) == 1 ? 0 : 1; }\n";
+    const TEMPLATE: &str = "namespace llvm { struct Style {};\n\
+          template<class C> constexpr int is_separator(C, Style) { return 1; } }\n\
+        constexpr int f(llvm::Style s) { return is_separator('/', s); }\n\
+        static_assert(f({}) == 1);\n\
+        int main() { return f({}) == 1 ? 0 : 1; }\n";
+    const DIRECTIVES: &str = "namespace impl { struct S {}; template<class T> constexpr int g(T, S) { return 1; } }\n\
+        namespace other { template<class T> constexpr int g(T *, impl::S) { return 2; } }\n\
+        namespace facade { using namespace impl; using namespace other; }\n\
+        namespace same { using namespace impl; }\n\
+        constexpr int h(impl::S s) { int *p = nullptr; return g(p, s); }\n\
+        static_assert(h({}) == 1);\n\
+        int main() { return h({}) == 1 ? 0 : 1; }\n";
+    const INLINE: &str = "namespace llvm { inline namespace v1 { struct Style {};\n\
+          constexpr int is_separator(char, Style) { return 1; } } }\n\
+        constexpr int f(llvm::Style s) { return is_separator('/', s); }\n\
+        static_assert(f({}) == 1);\n\
+        int main() { return f({}) == 1 ? 0 : 1; }\n";
+    const TEMPLATE_ID: &str = "namespace llvm { struct T {}; template<int I> constexpr int get(T) { return I; } }\n\
+        constexpr int f(llvm::T t) { return get<3>(t); }\n\
+        static_assert(f({}) == 3);\n\
+        int main() { return f({}) == 3 ? 0 : 1; }\n";
+    const LATER: &str = "namespace llvm { struct Style {}; constexpr int is_separator(long, Style) { return 1; } }\n\
+        constexpr int f(llvm::Style s) { return is_separator('/', s); }\n\
+        namespace llvm { constexpr int is_separator (char, Style) { return 2; } }\n\
+        static_assert(f({}) == 1);\n\
+        int main() { return f({}) == 1 ? 0 : 1; }\n";
+
+    // Round 2: C language linkage declarations in two namespaces with their
+    // own default arguments ([dcl.fct.default]/4, [over.match.best]/4).
+    const C_LINKAGE_RUN: &str = "namespace a { struct A {}; extern \"C\" int kf(A, int v = 1) { return v; } }\n\
+        namespace b { extern \"C\" int kf(a::A, int v = 2); }\n\
+        namespace c { using b::kf; }\n\
+        int main() { return kf(a::A{}) == 1 ? 0 : 1; }\n";
+    const C_LINKAGE_CONST: &str = "namespace a { struct A {}; extern \"C\" constexpr int kf(A, int v = 1) { return v; } }\n\
+        namespace b { extern \"C\" constexpr int kf(a::A, int v = 2); }\n\
+        namespace d { using a::kf; }\n\
+        constexpr int g(a::A v) { return kf(v); }\n\
+        static_assert(g({}) == 1);\n\
+        int main() { return g({}) == 1 ? 0 : 1; }\n";
+    const C_LINKAGE_ORDINARY: &str = "namespace a { extern \"C\" constexpr int kf(int, int v = 1) { return v; } }\n\
+        namespace b { extern \"C\" constexpr int kf(int, int v = 2); }\n\
+        namespace a { constexpr int g() { return kf(0); } }\n\
+        static_assert(a::g() == 1);\n\
+        int main() { return a::g() == 1 ? 0 : 1; }\n";
+    const IN_TEMPLATE: &str = "namespace llvm { struct Style {}; constexpr int sep(long, Style) { return 1; } }\n\
+        template<class T> constexpr int t(T) { return sep('/', llvm::Style{}); }\n\
+        namespace llvm { constexpr int sep (char, Style) { return 2; } }\n\
+        static_assert(t(0) == 1);\n\
+        int main() { return t(0) == 1 ? 0 : 1; }\n";
+    const CONSTRAINED: &str = "namespace a { struct A {}; template<class T> constexpr int g(T, A) { return 1; } }\n\
+        namespace facade { using a::g; }\n\
+        namespace a { template<class T> requires true constexpr int g(T, A) { return 2; } }\n\
+        constexpr int h(a::A x) { return g(0, x); }\n\
+        static_assert(h({}) == 2);\n\
+        int main() { return h({}) == 2 ? 0 : 1; }\n";
+    // Round 3: qualified lookup in `c` reaches both declarations through
+    // its using-directives, in `a` through its inline namespace. The
+    // forced edits keep the value under clang, which accepts them; g++
+    // rejects them ([over.match.best]/4), so these refused cells are not
+    // adversarial here.
+    const TWO_DIRECTIVES: &str = "namespace b { extern \"C\" int kf(int, int v = 2); }\n\
+        namespace a { extern \"C\" int kf(int, int v = 1) { return v; } }\n\
+        namespace c { using namespace b; using namespace a; }\n\
+        namespace a { int g() { return kf(0); } }\n\
+        int main() { return a::g() == 1 ? 0 : 1; }\n";
+    const INLINE_SET: &str = "namespace a { extern \"C\" int kf(int, int v = 1);\n\
+          inline namespace v { extern \"C\" int kf(int, int v = 2) { return v; }\n\
+            int g() { return kf(0); } } }\n\
+        int main() { return a::g() == 2 ? 0 : 1; }\n";
+
+    use RequalReason as R;
+    let cases = [
+        AdlCase {
+            label: "repro",
+            src: REPRO,
+            callee: "is_separator",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "hidden_friend",
+            src: HIDDEN_FRIEND,
+            callee: "is_separator",
+            target: &["llvm"],
+            expect: Err(R::HiddenEntity),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "losing_hidden_friend",
+            src: LOSING_FRIEND,
+            callee: "g",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "two_ns_same_winner",
+            src: TWO_NAMESPACES,
+            callee: "f",
+            target: &["a"],
+            expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "two_ns_other_winner",
+            src: TWO_NAMESPACES,
+            callee: "f",
+            target: &["b"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "ordinary_winner_global",
+            src: ORDINARY_WINNER,
+            callee: "f",
+            target: &[],
+            expect: Ok("::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "ordinary_winner_assoc",
+            src: ORDINARY_WINNER,
+            callee: "f",
+            target: &["assoc"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "using_decl_llvm",
+            src: USING_DECL,
+            callee: "is_separator",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "using_decl_app",
+            src: USING_DECL,
+            callee: "is_separator",
+            target: &["app"],
+            expect: Ok("::app::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "template",
+            src: TEMPLATE,
+            callee: "is_separator",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "directives_better_template",
+            src: DIRECTIVES,
+            callee: "g",
+            target: &["facade"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "directives_same_template",
+            src: DIRECTIVES,
+            callee: "g",
+            target: &["same"],
+            expect: Ok("::same::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "directives_declaring_ns",
+            src: DIRECTIVES,
+            callee: "g",
+            target: &["impl"],
+            expect: Ok("::impl::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "inline_ns",
+            src: INLINE,
+            callee: "is_separator",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "template_id",
+            src: TEMPLATE_ID,
+            callee: "get<3>",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "later_overload",
+            src: LATER,
+            callee: "is_separator",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "c_linkage_run_b",
+            src: C_LINKAGE_RUN,
+            callee: "kf",
+            target: &["b"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "c_linkage_run_c_using_b",
+            src: C_LINKAGE_RUN,
+            callee: "kf",
+            target: &["c"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "c_linkage_run_a",
+            src: C_LINKAGE_RUN,
+            callee: "kf",
+            target: &["a"],
+            expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "c_linkage_const_b",
+            src: C_LINKAGE_CONST,
+            callee: "kf",
+            target: &["b"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "c_linkage_const_d_using_a",
+            src: C_LINKAGE_CONST,
+            callee: "kf",
+            target: &["d"],
+            expect: Ok("::d::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "c_linkage_ordinary_b",
+            src: C_LINKAGE_ORDINARY,
+            callee: "kf",
+            target: &["b"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "c_linkage_ordinary_a",
+            src: C_LINKAGE_ORDINARY,
+            callee: "kf",
+            target: &["a"],
+            expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "in_template_bound",
+            src: IN_TEMPLATE,
+            callee: "sep",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "constrained_facade",
+            src: CONSTRAINED,
+            callee: "g",
+            target: &["facade"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "constrained_a",
+            src: CONSTRAINED,
+            callee: "g",
+            target: &["a"],
+            expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "two_directives_c",
+            src: TWO_DIRECTIVES,
+            callee: "kf",
+            target: &["c"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "two_directives_a",
+            src: TWO_DIRECTIVES,
+            callee: "kf",
+            target: &["a"],
+            expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "inline_set_a",
+            src: INLINE_SET,
+            callee: "kf",
+            target: &["a"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: false,
+        },
+    ];
+
+    let start = Instant::now();
+    let scratch = Scratch::new("adl-call");
+    let insert = |src: &str, callee: &str, qualifier: &str| {
+        let at = src.rfind(&format!("{callee}(")).unwrap();
+        format!("{}{qualifier}{}", &src[..at], &src[at..])
+    };
+    let mut certified_jobs = Vec::new();
+    let mut adversarial_jobs = Vec::new();
+    let mut certified_cells = 0usize;
+    for case in &cases {
+        let at = case.src.rfind(&format!("{}(", case.callee)).unwrap();
+        let file = scratch.write(&format!("adl_{}.cpp", case.label), case.src);
+        for compat in [19u8, 22u8] {
+            let args = [
+                "-std=c++20".to_owned(),
+                "-fsyntax-only".to_owned(),
+                format!("-fclang-compat={compat}"),
+                file.to_str().unwrap().to_owned(),
+            ];
+            let rep = run_front_end("kiln++", &args, fe_options(), |fe| {
+                let ast = fe.ast;
+                let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(at).unwrap());
+                let call = ast
+                    .written_refs
+                    .iter()
+                    .find_map(|(id, r)| {
+                        (r.role == RefRole::Expr && r.range.lo == loc).then_some(id)
+                    })
+                    .unwrap_or_else(|| panic!("{}: no call row", case.label));
+                let session = RequalSession::new(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let target = NsRef::Real(ns_decl(ast, case.target));
+                kiln_driver::requal_admissible(&session, call, target, true)
+                    .map(|path| spell_prefix(ast, &path, true))
+            })
+            .unwrap();
+            assert_eq!(rep.errors, 0, "{} c{compat}: {:?}", case.label, rep.first_error);
+            let verdict = rep.value.unwrap();
+            assert_eq!(
+                verdict.as_deref().map_err(|&e| e),
+                case.expect,
+                "{} c{compat}: unexpected verdict",
+                case.label
+            );
+            if let Ok(qualifier) = verdict {
+                certified_cells += 1;
+                let edited = insert(case.src, case.callee, &qualifier);
+                for recompat in [19u8, 22u8] {
+                    let re = scratch
+                        .write(&format!("re_{}_c{compat}_{recompat}.cpp", case.label), &edited);
+                    let args = [
+                        "-std=c++20".to_owned(),
+                        "-fsyntax-only".to_owned(),
+                        format!("-fclang-compat={recompat}"),
+                        re.to_str().unwrap().to_owned(),
+                    ];
+                    let rep = run_front_end("kiln++", &args, fe_options(), |_| {}).unwrap();
+                    assert_eq!(
+                        rep.errors, 0,
+                        "{} c{compat}->c{recompat}: SOUNDNESS VIOLATION: certified edit failed Kiln re-elaboration: {:?}\n{edited}",
+                        case.label, rep.first_error
+                    );
+                }
+                if compat == 22 {
+                    certified_jobs.push((certified_jobs.len(), case.label.to_owned(), edited));
+                }
+            } else if case.adversarial && compat == 22 {
+                let forced = format!("::{}::", case.target.join("::")).replace("::::", "::");
+                adversarial_jobs.push((
+                    adversarial_jobs.len(),
+                    case.label.to_owned(),
+                    insert(case.src, case.callee, &forced),
+                ));
+            }
+        }
+    }
+    run_clang_batch(&scratch, "adl", &certified_jobs, true);
+    run_clang_batch(&scratch, "adladv", &adversarial_jobs, false);
+    eprintln!(
+        "requal_diff adl-call summary: cases={} cells={} certified_cells={certified_cells} clang_certified={} adversarial_refused={} clangs={} elapsed={:.2}s",
+        cases.len(),
+        cases.len() * 2,
+        certified_jobs.len(),
+        adversarial_jobs.len(),
+        available_clangs().len(),
+        start.elapsed().as_secs_f64(),
+    );
+}
+
+#[path = "requal_diff/dependent_calls.rs"]
+mod dependent_calls;

@@ -425,7 +425,7 @@ impl Sema<'_, '_> {
     fn build_for_range(&mut self, parts: &Parts) -> Option<RangeForHead> {
         let tl = self.token_less_rollback_mark();
         let expr_mark = self.ast.exprs.len();
-        let mut range_attempts = Vec::new();
+        let mut range_attempts = crate::written_keys::AttemptBuf::new();
         let res = self.build_for_range_inner(parts, &mut range_attempts);
         if res.is_none() {
             self.rollback_token_less(tl);
@@ -469,7 +469,7 @@ impl Sema<'_, '_> {
             deref: None,
             oper_set: parts.oper_set,
             pattern_stmt: parts.pattern_stmt,
-            range_attempts: Vec::new(),
+            range_attempts: crate::written_keys::AttemptBuf::new(),
         };
         if self.is_dependent_type(range_var_ty) {
             // The range is implicitly used as a placeholder; the loop
@@ -996,7 +996,11 @@ impl Sema<'_, '_> {
     ) -> (Status, Option<ExprId>) {
         let collecting = self.push_attempt_collector();
         let res = self.begin_end_call_inner(bef, member, range, colon);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !attempts.is_empty() {
             if let (_, Some(call)) = res {
                 self.stash_expr_attempts(call, attempts);

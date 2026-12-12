@@ -90,6 +90,7 @@ keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> rows=1 un
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> delegation=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X>
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> place=subst:sat:DT@constraint-dependent-initializer.h:15:27<S<N::X>>
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> made=spec:constraint-dependent-initializer.h:7:56-constraint-dependent-initializer.h:7:57 expr 'v' -> S<N::X>::In::v@constraint-dependent-initializer.h:5:37 spec=S<N::X>::dt@constraint-dependent-initializer.h:7:31
+keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> discarded-only=candidate:S<N::X>::dt() const -> int template<type-parameter-0-0> requires((S::In::v))@constraint-dependent-initializer.h:7:31 for=subst:sat:DT@constraint-dependent-initializer.h:15:27<S<N::X>>@constraint-dependent-initializer.h:15:50
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> root[0]=In::v
 keys  key=sat:S<N::X>::dt@constraint-dependent-initializer.h:7:31<int> unaccounted-misses=1
 keys  key=sat:S<N::X>::t@constraint-dependent-initializer.h:8:7<N::X> rows=1 unaccounted=1 unsatisfied cert=0
@@ -110,5 +111,6 @@ keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> rows=1 unaccount
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> delegation=sat:HasBar@constraint-dependent-initializer.h:2:27<N::X>
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> place=subst:sat:FT@constraint-dependent-initializer.h:17:27<N::X>
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> made=spec:constraint-dependent-initializer.h:10:36-constraint-dependent-initializer.h:10:41 expr 'value' -> Tr<N::X>::value@constraint-dependent-initializer.h:3:53 spec=ft@constraint-dependent-initializer.h:10:47
+keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> discarded-only=candidate:ft(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Tr<type-parameter-0-0>::value))@constraint-dependent-initializer.h:10:47 for=subst:sat:FT@constraint-dependent-initializer.h:17:27<N::X>@constraint-dependent-initializer.h:17:48
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> root[0]=Tr<N::X>::value
 keys  key=sat:ft@constraint-dependent-initializer.h:10:47<N::X> unaccounted-misses=1

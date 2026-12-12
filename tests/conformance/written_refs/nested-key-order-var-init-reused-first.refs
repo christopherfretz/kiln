@@ -46,10 +46,13 @@ keys  key=base-clause:U@24:26<int> unaccounted-misses=1
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=15:46
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@22:37 in=V<int>@21:26
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0>@15:24 for=spec:expr@22:37 in=V<int>@21:26@22:37
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=16:46
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@22:70 in=V<int>@21:26
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0>@16:24 for=spec:expr@22:70 in=V<int>@21:26@22:70
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 fail=sema_nested_name_spec_non_tag at=17:46
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 place=spec:expr@18:49 in=X<int>@18:26
+keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0>@17:24 for=spec:expr@18:49 in=X<int>@18:26@18:49
 token-less  22:83  builtin-conversion -> (builtin) in=V::value@22:21 how=builtin

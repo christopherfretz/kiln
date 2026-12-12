@@ -2366,7 +2366,7 @@ impl Parser<'_, '_> {
     ) -> Option<(kiln_source::symbol::Symbol, Loc, Option<QualType>)> {
         let first = self.ident()?;
         let fl = self.bump().span.lo;
-        let mut first_attempts = Vec::new();
+        let mut first_attempts = kiln_sema::AttemptBuf::new();
         let first_ty = if self.pos() < cc {
             // `p->A<int>::~A<int>()`.
             let (t, attempts) = self.parse_pseudo_dtor_template_id(qual, first, fl);
@@ -2453,7 +2453,7 @@ impl Parser<'_, '_> {
             && self.s.is_dependent_ctx(q.ctx)
         {
             let Some((args, _, _)) = self.parse_template_arg_list() else {
-                return (None, Vec::new());
+                return (None, kiln_sema::AttemptBuf::new());
             };
             let l = self.s.ast.types.arg_list(&args);
             return (
@@ -2463,14 +2463,14 @@ impl Parser<'_, '_> {
                     Some(l),
                     kiln_ast::types::TagKeyword::None,
                 )),
-                Vec::new(),
+                kiln_sema::AttemptBuf::new(),
             );
         }
         let class = self.s.classify_pseudo_destructor_template(qual, name);
         if !matches!(class, NameClass::TypeTemplate(_)) {
             let _ = self.parse_template_arg_list();
             self.s.diagnose_pseudo_destructor_non_template(class, name, nl);
-            return (None, Vec::new());
+            return (None, kiln_sema::AttemptBuf::new());
         }
         let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
         let ty = match res {
@@ -2852,8 +2852,11 @@ impl Parser<'_, '_> {
                     let addr = qual.is_some() && self.whole_addr_operand(start);
                     let res_collecting = self.s.push_attempt_collector();
                     let r = self.s.resolve_single_template_id_in(e, addr);
-                    let res_attempts =
-                        if res_collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+                    let res_attempts = if res_collecting {
+                        self.s.pop_attempt_collector()
+                    } else {
+                        kiln_sema::AttemptBuf::new()
+                    };
                     if !res_attempts.is_empty() {
                         self.s.stash_expr_attempts(r, res_attempts);
                     }

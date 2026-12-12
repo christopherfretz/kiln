@@ -45,6 +45,7 @@ mod class_b_attrs;
 mod cleanup_attr;
 mod code_model;
 mod complex;
+mod concept_operands;
 mod const_init_attr;
 mod consteval;
 mod consteval_block;
@@ -62,6 +63,7 @@ mod deduce;
 mod deprecated;
 pub mod designator;
 mod diagnose_if;
+mod discard_marks;
 mod empty_body;
 mod enable_if;
 mod entity;
@@ -205,6 +207,7 @@ pub use declspec::{
     HeldAttrDiag, NullSpec, ParamInfo, Sign, SpecialName, StorageSpec, TagSite, TypeSpecKind,
     Width,
 };
+pub use discard_marks::DiscardCheck;
 pub use empty_body::EmptyBodyStmt;
 pub use expansion::{ExpansionHead, ExpansionInit, ExpansionInitMark};
 pub use gnu::{OffsetofComponent, StmtExprScope};

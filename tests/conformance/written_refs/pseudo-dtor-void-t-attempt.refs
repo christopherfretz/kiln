@@ -177,6 +177,7 @@ spec-miss  81:58 spec=PN@81:27 frame=discarded-no-key
 keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 fail=sema_pseudo_dtor_type_mismatch
 keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 place=written:expr@38:31
+keys  key=deduce:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0><int &>#signature/e1 discarded-only=candidate:f(int) -> decltype(dv<type-parameter-0-0 &>().~type-parameter-0-0() , 1) template<type-parameter-0-0>@36:25 for=written:expr@38:31@38:31
 keys  key=partial:P@21:27<X, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:P@21:27<X, void> place=written:nns@22:15
 keys  key=partial:P@21:27<X, void> place=unplaced reason=unrecorded-selection

@@ -1,0 +1,65 @@
+discard_mark.h:3:20-3:21  type  'T' -> T@discard_mark.h:3:17 in=dm::declval@discard_mark.h:3:24
+discard_mark.h:4:20-4:21  type  'T' -> T@discard_mark.h:4:17 in=dm::integral_constant@discard_mark.h:4:32
+discard_mark.h:4:69-4:70  type  'T' -> T@discard_mark.h:4:17 in=dm::integral_constant::value@discard_mark.h:4:71
+discard_mark.h:4:79-4:80  expr  'v' -> v@discard_mark.h:4:22 in=dm::integral_constant::value@discard_mark.h:4:71
+discard_mark.h:6:43-6:44  type  'T' -> T@discard_mark.h:6:17 in=dm::enable_if@discard_mark.h:6:27
+discard_mark.h:6:27-6:36  spec-target  'enable_if' -> dm::enable_if@discard_mark.h:5:42 in=dm::enable_if@discard_mark.h:6:27
+discard_mark.h:6:61-6:62  type  'T' -> T@discard_mark.h:6:17 in=dm::enable_if::type@discard_mark.h:6:54
+discard_mark.h:7:74-7:75  expr  'B' -> B@discard_mark.h:7:16 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:77-7:78  type  'T' -> T@discard_mark.h:7:25 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:64-7:73  nns  'enable_if' -> dm::enable_if@discard_mark.h:5:42 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:81-7:85  type  'type' -> (dependent) q=discard_mark.h:7:64 in=dm::enable_if_t@discard_mark.h:7:41 dep-lookup=type-member
+discard_mark.h:9:66-9:67  type  'F' -> F@discard_mark.h:8:17 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:9:69-9:70  type  'T' -> T@discard_mark.h:8:26 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:9:25-9:42  base  'integral_constant' -> dm::integral_constant@discard_mark.h:4:32 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:10:54-10:55  type  'C' -> C@discard_mark.h:10:17 in=dm::result_t@discard_mark.h:10:26
+discard_mark.h:10:46-10:53  expr  'declval' -> (dependent) in=dm::result_t@discard_mark.h:10:26 held def=1+adl
+discard_mark.h:10:46-10:53  expr  'declval' def=dm::declval@discard_mark.h:3:24
+discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10:61 in=dm::result_t@discard_mark.h:10:26 search=operator():per-instantiation(member,conversions)
+10:17-10:19  using-directive  'dm' -> dm@discard_mark.h:2:11 in=using-directive@10:1 routes=ord(::->dm@discard_mark.h:2:11)
+11:50-11:51  type  'T' -> T@11:17 in=Conv@11:28
+11:35-11:49  nns  'is_convertible' -> dm::is_convertible@discard_mark.h:9:8 in=Conv@11:28 udir=dm@10:1 routes=ord(::,udir=dm@10:1->dm::is_convertible@discard_mark.h:9:8)
+11:59-11:64  expr  'value' -> (dependent) q=11:35 in=Conv@11:28 dep-lookup=type-member
+11:59-11:64  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 spec=Conv@11:28 naming=dm::is_convertible<Meta2, int>@discard_mark.h:9:8
+11:59-11:64  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 spec=Conv@11:28 naming=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8
+11:59-11:64  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 key=sat:Conv@11:28<Meta2> naming=dm::is_convertible<Meta2, int>@discard_mark.h:9:8 unsatisfied
+11:59-11:64  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 key=sat:Conv@11:28<dm::Str> naming=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8 unsatisfied
+12:34-12:35  type  'T' -> T@12:17 in=h@12:42
+12:29-12:33  concept  'Conv' -> Conv@11:28 in=h@12:42
+12:44-12:45  type  'T' -> T@12:17 in=(anonymous)@12:45
+15:22-15:23  expr  'h' -> h@13:6 in=trial_first@15:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->h@13:6)
+15:24-15:27  type  'Str' -> dm::Str@discard_mark.h:11:8 in=trial_first@15:6 udir=dm@10:1 routes=ord(::,udir=dm@10:1->dm::Str@discard_mark.h:11:8)
+16:21-16:24  type  'Str' -> dm::Str@discard_mark.h:11:8 in=static_assert@16:1 udir=dm@10:1 routes=ord(::,udir=dm@10:1->dm::Str@discard_mark.h:11:8)
+16:16-16:20  concept  'Conv' -> Conv@11:28 in=static_assert@16:1
+17:21-17:26  type  'Meta2' -> Meta2@14:8 in=static_assert@17:1
+17:16-17:20  concept  'Conv' -> Conv@11:28 in=static_assert@17:1
+18:22-18:23  expr  'h' -> h@13:6 in=trial_after@18:6 how=both adl-ns=:: adl-cls=Meta2@14:8 adl-bring=::<-Meta2@14:8 routes=ord(::->h@13:6),adl-ns(::->h@13:6)
+18:24-18:29  type  'Meta2' -> Meta2@14:8 in=trial_after@18:6
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, int> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, int> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, int> root[0]=integral_constant<bool, __is_convertible(Meta2, int)>
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int> root[0]=integral_constant<bool, __is_convertible(dm::Str, int)>
+keys  key=sat:Conv@11:28<Meta2> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Conv@11:28<Meta2> delegation=base-clause:dm::is_convertible@discard_mark.h:9:8<Meta2, int>
+keys  key=sat:Conv@11:28<Meta2> place=subst:sat:h@12:42<Meta2>
+keys  key=sat:Conv@11:28<Meta2> place=written:concept@17:16
+keys  key=sat:Conv@11:28<Meta2> made=spec:11:59-11:64 expr 'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 spec=Conv@11:28 naming=dm::is_convertible<Meta2, int>@discard_mark.h:9:8
+keys  key=sat:Conv@11:28<Meta2> root[0]=is_convertible<Meta2, int>::value
+keys  key=sat:Conv@11:28<dm::Str> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:Conv@11:28<dm::Str> delegation=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, int>
+keys  key=sat:Conv@11:28<dm::Str> place=subst:sat:h@12:42<dm::Str>
+keys  key=sat:Conv@11:28<dm::Str> place=written:concept@16:16
+keys  key=sat:Conv@11:28<dm::Str> made=spec:11:59-11:64 expr 'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 spec=Conv@11:28 naming=dm::is_convertible<dm::Str, int>@discard_mark.h:9:8
+keys  key=sat:Conv@11:28<dm::Str> root[0]=is_convertible<dm::Str, int>::value
+keys  key=sat:h@12:42<Meta2> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:h@12:42<Meta2> delegation=sat:Conv@11:28<Meta2>
+keys  key=sat:h@12:42<Meta2> place=written:expr@18:22
+keys  key=sat:h@12:42<Meta2> discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0> head requires(Conv<type-parameter-0-0>)@12:42 for=written:expr@18:22@18:22
+keys  key=sat:h@12:42<Meta2> root[0]=Conv<Meta2>
+keys  key=sat:h@12:42<dm::Str> rows=0 unaccounted=0 unsatisfied cert=1
+keys  key=sat:h@12:42<dm::Str> delegation=sat:Conv@11:28<dm::Str>
+keys  key=sat:h@12:42<dm::Str> place=written:expr@15:22
+keys  key=sat:h@12:42<dm::Str> discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0> head requires(Conv<type-parameter-0-0>)@12:42 for=written:expr@15:22@15:22
+keys  key=sat:h@12:42<dm::Str> root[0]=Conv<dm::Str>

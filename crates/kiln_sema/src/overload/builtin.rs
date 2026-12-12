@@ -503,7 +503,11 @@ impl Sema<'_, '_> {
             if let Some(arms) = arm_attempts.as_deref_mut() {
                 let collecting = self.push_attempt_collector();
                 self.add_types_converted_from(&mut s, t, true, false, vis);
-                let got = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let got = if collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 self.merge_attempts(&mut arms[i], got);
             } else {
                 self.add_types_converted_from(&mut s, t, true, false, vis);
@@ -813,7 +817,11 @@ impl Sema<'_, '_> {
                 {
                     let collecting = self.push_attempt_collector();
                     let x = self.try_implicit_conversion(&a, to, opts);
-                    let got = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let got = if collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     self.merge_attempts(&mut arms[i], got);
                     x
                 } else {
@@ -903,8 +911,11 @@ impl Sema<'_, '_> {
                             if keys_on { self.ast.written_refs.token_less_len_raw() } else { 0 };
                         let collecting = self.push_attempt_collector();
                         out[i] = self.call_conversion_function(e, f, found, set.loc);
-                        let got =
-                            if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                        let got = if collecting {
+                            self.pop_attempt_collector()
+                        } else {
+                            crate::written_keys::AttemptBuf::new()
+                        };
                         self.merge_attempts(&mut arm_attempts[i], got);
                         if keys_on && self.ast.written_refs.token_less_len_raw() > tl_mark {
                             places[i] = self.token_less_performer_of_expr(out[i], Some(e));

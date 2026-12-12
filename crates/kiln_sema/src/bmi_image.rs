@@ -231,7 +231,15 @@ use locs::{FileRec, LocTable, SlocRec};
 /// an unproved part.
 /// Version 201 (WP-5114) validates the dependent-call record of entries in
 /// `refs` (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
-/// Version 202 (WP-5134) adds the `pattern_friend_links` section after
+/// Version 202 (WP-5118) carries a key's spelling record (key flag 4,
+/// after its failure point): written positions, formed flag, rest, sugared
+/// converted arguments (encoded as the key's own: a pack as its count and
+/// elements, a `Satisfaction` or `NttpType` key's holes as the hole tag)
+/// and the root type as built.
+/// Version 203 (WP-5121) carries `TemplState::late` in `refs`, after
+/// `body_miss`, as a graph: the vertices the pending bits and the waiting
+/// keys reach, each bit's vertex, and each key's edges.
+/// Version 205 (WP-5134) adds the `pattern_friend_links` section after
 /// `dependent_member_specs`: the friends of templated classes linked off
 /// their entity's chain (`Ast::link_pattern_friend`), whose records carry
 /// no previous declaration, then the `pattern_friend_firsts` section: the
@@ -240,7 +248,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// section: the friend class templates that are still the first declaration
 /// of their entity, which a later class template of their namespace joins
 /// (`Sema::pattern_friend_class_firsts`), in an importing unit too.
-pub(crate) const IMAGE_VERSION: u32 = 202;
+pub(crate) const IMAGE_VERSION: u32 = 205;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

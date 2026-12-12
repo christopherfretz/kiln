@@ -86,6 +86,7 @@ impl Sema<'_, '_> {
         canonical: ArgListId,
     ) -> Option<Result<DeclId, ()>> {
         let s = self.ast.templates.find_spec(tmpl, canonical)?;
+        self.dm_use_fn_spec(s);
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return Some(Ok(s));
         }
@@ -122,6 +123,25 @@ impl Sema<'_, '_> {
     /// `explicit(!__convertible_from_tuple_like<_UTuple>())`; §6.1).
     #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
     pub(crate) fn get_function_spec_signature(
+        &mut self,
+        tmpl: DeclId,
+        args: ConvertedArgs,
+        loc: Loc,
+    ) -> Result<DeclId, ()> {
+        let first = self.ast.first(tmpl);
+        let canonical = args.canonical;
+        let dm = self.dm_fn_begin();
+        let r = self.get_function_spec_signature_inner(tmpl, args, loc);
+        self.dm_fn_end(dm, first, canonical);
+        r
+    }
+
+    #[allow(
+        clippy::result_unit_err,
+        clippy::too_many_lines,
+        reason = "the body, split from its use-graph bracket"
+    )]
+    fn get_function_spec_signature_inner(
         &mut self,
         tmpl: DeclId,
         args: ConvertedArgs,
@@ -315,6 +335,14 @@ impl Sema<'_, '_> {
     /// pending.
     #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
     pub(crate) fn finish_function_spec_explicit(&mut self, spec: DeclId) -> Result<(), ()> {
+        let dm = self.dm_fn_spec_begin(spec);
+        let r = self.finish_function_spec_explicit_inner(spec);
+        self.dm_bracket_end(dm);
+        r
+    }
+
+    #[allow(clippy::result_unit_err, reason = "the body, split from its use-graph bracket")]
+    fn finish_function_spec_explicit_inner(&mut self, spec: DeclId) -> Result<(), ()> {
         if !self.templ.explicit_pending.remove(&spec) {
             return Ok(());
         }
@@ -1059,7 +1087,11 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_selection_attempts(attempts);
         if suppress {
             self.inst.suppress_access.set(false);
@@ -1132,7 +1164,11 @@ impl Sema<'_, '_> {
                 Err(_) => {}
             }
         }
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_selection_attempts(attempts);
         if suppress {
             self.inst.suppress_access.set(false);
