@@ -1803,8 +1803,8 @@ impl<'a> AstBuilder<'a> {
     /// or not) naming a templated entity that can be a template argument
     /// only by its address ([temp.arg.nontype]/2: bound to a reference
     /// parameter, or an array or function converted to a pointer): a
-    /// templated function, or a templated variable with static or thread
-    /// storage duration that is an array or is not potentially constant
+    /// templated function, or a templated variable with static storage
+    /// duration that is an array or is not potentially constant
     /// ([expr.const]/3; its value is no constant expression). clang's
     /// converted `Declaration` argument is dependent when the
     /// declaration's context is (`TemplateArgument::getDependence`), so
@@ -1813,31 +1813,30 @@ impl<'a> AstBuilder<'a> {
     /// N`) is usually passed by value (`TC<N>` is folded) and stays
     /// non-dependent.
     pub(crate) fn names_templated_by_address(&self, mut e: ExprId) -> bool {
-        let x = &self.ast.exprs;
+        let exprs = &self.ast.exprs;
         for _ in 0..256 {
-            match x.get(e).kind() {
-                ExprKind::ParenExpr => e = x.operand(e),
+            match exprs.get(e).kind() {
+                ExprKind::ParenExpr => e = exprs.operand(e),
                 ExprKind::DeclRefExpr => break,
                 _ => return false,
             }
         }
-        if x.get(e).kind() != ExprKind::DeclRefExpr {
+        if exprs.get(e).kind() != ExprKind::DeclRefExpr {
             return false;
         }
-        let d = x.decl(e);
-        if !self.is_templated_static(d) {
+        let decl = exprs.decl(e);
+        if !self.is_templated_static(decl) {
             return false;
         }
-        let n = self.ast.decls.get(d);
-        if n.kind() != DeclKind::Var {
+        if self.ast.decls.get(decl).kind() != DeclKind::Var {
             return true;
         }
-        let Some(t) = n.ty() else { return false };
+        let Some(ty) = self.ast.decls.get(decl).ty() else { return false };
         let types = &self.ast.types;
-        types.is_array(t)
-            || !(self.ast.decls.var(d).is_some_and(|v| v.spec.is_constexpr())
-                || types.effective_quals(t).is_const()
-                || types.is_reference(t))
+        types.is_array(ty)
+            || !(self.ast.decls.var(decl).is_some_and(|v| v.spec.is_constexpr())
+                || types.effective_quals(ty).is_const()
+                || types.is_reference(ty))
     }
 
     /// Whether `d` is a templated variable with static storage duration
