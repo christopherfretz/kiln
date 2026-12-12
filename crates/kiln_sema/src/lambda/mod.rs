@@ -249,6 +249,15 @@ pub(crate) struct LambdaScope {
     /// `default_arg`, `template_default`.
     saved_mangle_site: (Option<DeclId>, Option<DeclId>, bool),
     pub(crate) body_open: bool,
+    /// The closure type's declaration extent, open from the introducer
+    /// through the lambda-declarator and, for a deduced return type, the
+    /// body (spec/ast.md §18.14.11, WP-5062).
+    head_extent: Option<crate::written_keys::MemberExtent>,
+    /// The extent holding the body's reads, watched for the body's own
+    /// miss ([`Sema::hold_lambda_body`], WP-5089); under a written return
+    /// type, a namespace-scope declaration's extent holds the body out of
+    /// the declaration.
+    body_hold: Option<crate::written_keys::LambdaBodyHold>,
     /// The body names a parameter pack of an enclosing template that it
     /// does not expand: the lambda-expression contains an unexpanded
     /// pack ([temp.variadic]/5; clang's
@@ -489,6 +498,9 @@ impl Sema<'_, '_> {
         // (even one only named by `decltype`): the lambda-expression
         // creates its object.
         self.ast.decls.set_complete_definition_required(closure);
+        // The closure's declarations (its call operator's signature) are
+        // read from here (spec/ast.md §18.14.11, WP-5062).
+        let head_extent = self.begin_class_extent(closure);
         self.lambdas.push(LambdaScope {
             id,
             closure,
@@ -508,6 +520,8 @@ impl Sema<'_, '_> {
             saved_ctor_entity: None,
             saved_mangle_site: (None, None, false),
             body_open: false,
+            head_extent,
+            body_hold: None,
             has_packs: false,
             packs: Vec::new(),
             explicit_constexpr: false,
@@ -1468,6 +1482,7 @@ impl Sema<'_, '_> {
     /// state and the current full-expression's are saved, the
     /// parameters enter a new function scope.
     fn begin_lambda_body(&mut self, f: DeclId, explicit_constexpr: bool) {
+        self.end_closure_head_extent_at_body(f);
         let outer_this = self.current_this();
         let id = self.lambdas.last().map(|t| t.id);
         let this_ty = match id {
@@ -1558,14 +1573,14 @@ impl Sema<'_, '_> {
                 self.push_local(sym, p);
             }
             let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-            if !self.require_complete(pty, self.ast.decls.get(p).loc())
+            let ploc = self.ast.decls.get(p).loc();
+            let place = self.decl_type_performer(p);
+            if !self.with_selection_place(Some(place), |s| s.require_complete(pty, ploc))
                 && !self.ast.types.is_reference(pty)
                 && !self.is_error_type(pty)
             {
-                let msg = self
-                    .diag(DiagId::sema_typecheck_decl_incomplete_type, self.ast.decls.get(p).loc())
-                    .arg(self.ty_arg(pty));
-                self.emit(self.incomplete_note(msg, pty));
+                let msg = self.diag(DiagId::sema_typecheck_decl_incomplete_type, ploc);
+                self.emit(self.incomplete_note(msg.arg(self.ty_arg(pty)), pty));
             }
         }
         if let Some(id) = id {
@@ -1666,9 +1681,18 @@ impl Sema<'_, '_> {
             self.add_function_pointer_conversion(id, closure, f, top.explicit_constexpr);
         }
         self.finish_closure(closure);
+        // A body under a deduced return type is the closure's declaration:
+        // its watch ends before the closure's extent does.
+        if let Some(hold) = top.body_hold.filter(|h| !h.is_ns()) {
+            self.release_lambda_body(hold, top.call_op, true);
+        }
+        self.end_closure_head_extent(&mut top);
         let ty = self.tag_type(closure);
         let lbracket = self.ast.exprs.lambdas.get(id).lbracket;
         let e = self.builder().lambda_expr(id, ty, top.has_packs, lbracket, rbrace);
+        if let Some(hold) = top.body_hold.filter(|h| h.is_ns()) {
+            self.release_ns_lambda_body(hold, closure, top.call_op, Some(e));
+        }
         if !top.packs.is_empty() {
             self.lambda_packs.insert(id, top.packs);
         }
@@ -1815,9 +1839,39 @@ impl Sema<'_, '_> {
         self.pop_lambda_heads(top.heads, top.scope_base, top.saved_invented);
         self.invalidate(top.closure);
         self.finish_closure(top.closure);
+        if let Some(hold) = top.body_hold.filter(|h| !h.is_ns()) {
+            self.release_lambda_body(hold, top.call_op, false);
+        }
+        self.end_closure_head_extent(&mut top);
+        if let Some(hold) = top.body_hold.filter(|h| h.is_ns()) {
+            self.release_ns_lambda_body(hold, top.closure, top.call_op, None);
+        }
         if let Some(depth) = top.saved_dependent_depth {
             self.ast.templates.dependent_depth = depth;
         }
+    }
+
+    /// Ends the closure's declaration extent opened at the introducer, if
+    /// still open: a miss puts the closure in `extent_miss` (spec/ast.md
+    /// §18.14.11, WP-5062).
+    fn end_closure_head_extent(&mut self, top: &mut LambdaScope) {
+        let me = top.head_extent.take();
+        self.end_class_extent(me, top.closure);
+    }
+
+    /// At the body of the lambda whose call operator is `f`: a body is not
+    /// part of the closure's declarations unless it deduces the call
+    /// operator's return type, and then it is held out of the enclosing
+    /// namespace-scope declaration's extent too (spec/ast.md §18.14.11,
+    /// WP-5062). Either way the extent holding the body's reads is watched
+    /// for the body's own miss, the call operator's pattern bit (WP-5089).
+    fn end_closure_head_extent_at_body(&mut self, f: DeclId) {
+        let Some(mut top) = self.lambdas.pop() else { return };
+        if !self.declared_with_placeholder_return(f) {
+            self.end_closure_head_extent(&mut top);
+        }
+        top.body_hold = self.hold_lambda_body();
+        self.lambdas.push(top);
     }
 
     /// Completes the closure class's definition at the lambda's `}`.

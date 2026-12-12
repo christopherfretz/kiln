@@ -13,17 +13,19 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
-    AdlSet, AttemptOwner, DeductionExtra, OuterBoundEntry, PatternNode, PlaceIncomplete,
-    REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds, SpecUnkeyedKind,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags, dump_udir,
+    AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionStep,
+    DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode,
+    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
+    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
+    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
+    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
+    dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -42,6 +44,12 @@ fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
 fn add_unaccounted(key: &mut SubstKey, extra: u16) {
     if let Some(count) = key.unaccounted() {
         key.unaccounted = count.saturating_add(extra).min(SUBST_UNACCOUNTED_MAX);
+    }
+}
+
+fn sub_unaccounted(key: &mut SubstKey, min: u16, delta: u16) {
+    if let Some(count) = key.unaccounted() {
+        key.unaccounted = count.saturating_sub(delta).max(min);
     }
 }
 
@@ -187,7 +195,151 @@ impl WrittenRefs {
         if is_attempt {
             self.subst.attempt_keys = self.subst.attempt_keys.saturating_add(1);
         }
+        if account.unaccounted != super::SUBST_NO_ACCOUNT
+            && let Some(waiters) = self.subst.unlinked_waiters.remove(&identity)
+        {
+            for caller in waiters {
+                let min = u16::from(self.subst.key_diverged.contains(&caller));
+                sub_unaccounted(&mut self.subst.keys[caller.index()], min, 1);
+            }
+            self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        }
+        // An earlier attempt passed the step this one failed or was
+        // rejected at (§18.14.12, WP-5001).
+        if kind == SubstKind::Deduction && self.deduction_pass_contradicts(id) {
+            self.mark_subst_diverged(id);
+        }
         Some(id)
+    }
+
+    /// Whether a recorded passed step contradicts `Deduction` key `id`
+    /// (§18.14.12, WP-5001): a `Failed` key at the `Deduce` step by a pass
+    /// whose [`DeduceRegions`] contain a [`DeduceRegion`] it failed in
+    /// (none while no region is recorded), any other `Failed` key, and a
+    /// `Rejected` key at the `Default` step (its parameter was not deduced
+    /// in either run, so only its default decides), by the pass with its
+    /// identity. Any other `Rejected` key depends on the call or the
+    /// target type, which the identity does not name.
+    fn deduction_pass_contradicts(&self, id: SubstKeyId) -> bool {
+        let key = &self.subst.keys[id.index()];
+        let Some(d) = key.deduction() else { return false };
+        let rec = |extra| SubstDelegation {
+            kind: SubstKind::Deduction,
+            template: key.template,
+            args: key.args,
+            extra,
+        };
+        let passed =
+            |set: DeduceRegions| self.subst.deduction_passed.contains(&rec(set.tag(key.extra)));
+        match key.outcome {
+            SubstOutcome::Failed if d.step == DeductionStep::Deduce => {
+                DeduceRegion::ALL.into_iter().any(|r| {
+                    self.subst.deduction_failed_regions.contains(&rec(r.tag(key.extra)))
+                        && DeduceRegions::PASSES
+                            .into_iter()
+                            .any(|set| set.contains(r) && passed(set))
+                })
+            }
+            SubstOutcome::Failed => passed(DeduceRegions::NONE),
+            SubstOutcome::Rejected => {
+                d.step == DeductionStep::Default && passed(DeduceRegions::NONE)
+            }
+            _ => false,
+        }
+    }
+
+    /// Records that a function template deduction substituted the step
+    /// with this `Deduction` identity (`template`'s first declaration,
+    /// canonical `args`, [`DeductionExtra`] `extra` tagged with the
+    /// [`DeduceRegions`] it substituted) without failure, and marks a
+    /// committed attempt key it contradicts `diverged` (§18.14.12,
+    /// WP-5001). A key committed later is marked when it is committed, or
+    /// when its failing region is recorded
+    /// ([`Self::note_deduction_failed_region`]). Nothing when keys are off.
+    pub fn note_deduction_passed(&mut self, template: DeclId, args: ArgListId, extra: u32) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let pass = SubstDelegation { kind: SubstKind::Deduction, template, args, extra };
+        if !self.subst.deduction_passed.insert(pass) {
+            return;
+        }
+        self.mark_if_pass_contradicts(template, args, DeduceRegions::split(extra).0);
+    }
+
+    /// Records that committed `Deduction` key `template`, `args`, `extra`
+    /// (untagged) failed at the `Deduce` step in `region` (§18.14.12,
+    /// WP-5001), and marks it `diverged` when a recorded pass contradicts
+    /// it now. Nothing when keys are off.
+    pub fn note_deduction_failed_region(
+        &mut self,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+        region: DeduceRegion,
+    ) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let rec = SubstDelegation {
+            kind: SubstKind::Deduction,
+            template,
+            args,
+            extra: region.tag(extra),
+        };
+        if self.subst.deduction_failed_regions.insert(rec) {
+            self.mark_if_pass_contradicts(template, args, extra);
+        }
+    }
+
+    /// [`Self::note_deduction_failed_region`] for committed key `id`, when
+    /// it is a `Failed` `Deduction` key at the `Deduce` step.
+    pub fn note_deduction_key_region(&mut self, id: SubstKeyId, region: DeduceRegion) {
+        let key = &self.subst.keys[id.index()];
+        if key.outcome == SubstOutcome::Failed
+            && key.deduction().is_some_and(|d| d.step == DeductionStep::Deduce)
+        {
+            let (template, args, extra) = (key.template, key.args, key.extra);
+            self.note_deduction_failed_region(template, args, extra, region);
+        }
+    }
+
+    fn mark_if_pass_contradicts(&mut self, template: DeclId, args: ArgListId, extra: u32) {
+        let identity = SubstIdentity::new(SubstKind::Deduction, template, args, extra);
+        if let Some(&id) = self.subst.index.get(&identity)
+            && self.deduction_pass_contradicts(id)
+        {
+            self.mark_subst_diverged(id);
+        }
+    }
+
+    /// The regions committed `Deduce`-step keys failed in
+    /// ([`Self::note_deduction_failed_region`]), as tagged identities,
+    /// sorted (for snapshots and declaration images).
+    pub fn deduction_failed_regions_sorted(&self) -> Vec<SubstDelegation> {
+        let mut v: Vec<SubstDelegation> =
+            self.subst.deduction_failed_regions.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// The passed `Deduction` step identities ([`Self::note_deduction_passed`]),
+    /// sorted (for snapshots and declaration images).
+    pub fn deduction_passed_sorted(&self) -> Vec<SubstDelegation> {
+        let mut v: Vec<SubstDelegation> = self.subst.deduction_passed.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Whether a function template deduction passed the step with this
+    /// `Deduction` identity ([`Self::note_deduction_passed`]).
+    pub fn deduction_passed(&self, template: DeclId, args: ArgListId, extra: u32) -> bool {
+        self.subst.deduction_passed.contains(&SubstDelegation {
+            kind: SubstKind::Deduction,
+            template,
+            args,
+            extra,
+        })
     }
 
     /// Records the parse-time entry-id region spans of written template
@@ -214,6 +366,18 @@ impl WrittenRefs {
         }
         self.subst.region_spans.extend_from_slice(spans);
         self.subst.regions.insert(decl, (start, len));
+    }
+
+    /// Appends `span` to `decl`'s recorded region spans without overwriting
+    /// existing spans (e.g. `BaseClause` on a partial specialization that
+    /// already carries `Args` and `Constraint` spans; WP-4986).
+    pub fn append_subst_region(&mut self, decl: DeclId, span: RegionSpan) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let mut spans = self.subst_region_spans(decl).to_vec();
+        spans.push(span);
+        self.set_subst_region(decl, &spans);
     }
 
     /// Removes any recorded region spans for `decl`, withholding its region
@@ -466,17 +630,127 @@ impl WrittenRefs {
         self.subst.key_diverged.contains(&id)
     }
 
-    /// Mark this identity divergent, charging its account once.
+    /// Mark this identity divergent, charging its account once. A key some
+    /// extent already conserved as certified counts as a late charge
+    /// ([`Self::subst_late_charges`]).
     pub fn mark_subst_diverged(&mut self, id: SubstKeyId) {
         if self.subst.key_diverged.insert(id) {
             add_unaccounted(&mut self.subst.keys[id.index()], 1);
+            self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+            if !self.subst.conserved_certified.is_empty()
+                && self.subst.conserved_certified.contains(&self.subst.keys[id.index()].identity())
+            {
+                self.subst.late_charges = self.subst.late_charges.saturating_add(1);
+            }
         }
     }
 
-    /// Charge previously linked attempt edges whose target could not be carried.
+    /// Records that an extent conserved committed key `id` as certified
+    /// (rule K, spec/ast.md §18.14.11): the extent's bit stays clear for
+    /// it, so a later charge of the key does not reach the bit's readers
+    /// (parse-local, WP-5107).
+    pub fn note_subst_conserved_certified(&mut self, id: SubstKeyId) {
+        if self.subst_keys_on() {
+            let identity = self.subst.keys[id.index()].identity();
+            let _ = self.subst.conserved_certified.insert(identity);
+        }
+    }
+
+    /// Charges committed key `id` one miss at the end of the unit: it
+    /// waits on a pending extent bit whose key a late charge reached
+    /// (spec/ast.md §18.14.11, WP-5121). Returns whether its account
+    /// changed (a key with no account, or a saturated one, is already
+    /// uncertified).
+    pub fn charge_subst_late(&mut self, id: SubstKeyId) -> bool {
+        let key = &mut self.subst.keys[id.index()];
+        if key.unaccounted().is_none() {
+            return false;
+        }
+        let before = key.unaccounted;
+        add_unaccounted(key, 1);
+        // One miss, as an eager read of a set bit takes.
+        let misses = self.subst.key_misses.entry(id).or_insert(0);
+        *misses = misses.saturating_add(1);
+        let changed = self.subst.keys[id.index()].unaccounted != before;
+        if changed {
+            self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// The keys marked `diverged` after an extent conserved them as
+    /// certified (`census-late-charges`, parse-local, WP-5107).
+    pub fn subst_late_charges(&self) -> u64 {
+        self.subst.late_charges
+    }
+
+    /// Counts `n` units of late-charge graph work: edges recorded, and
+    /// steps of the end-of-unit settlement (WP-5121). Parse-local and not
+    /// in the census: a test's linear work bound.
+    #[inline]
+    pub fn note_subst_late_work(&mut self, n: usize) {
+        self.subst.late_work = self.subst.late_work.saturating_add(n as u64);
+    }
+
+    /// The late-charge graph work this parse did
+    /// ([`Self::note_subst_late_work`]).
+    pub fn subst_late_work(&self) -> u64 {
+        self.subst.late_work
+    }
+
+    /// Changes whenever a committed key's account changes, a key gains an
+    /// attempt edge after its commit, or a rollback renumbers the keys: a
+    /// certification verdict memoized at another epoch must be computed
+    /// again.
+    pub fn subst_account_epoch(&self) -> u32 {
+        self.subst.account_epoch
+    }
+
+    /// Adjusts key `id`'s numeric unaccounted count by `delta`, clamped to
+    /// `[min, SUBST_UNACCOUNTED_MAX]` where `min` is 1 for a diverged key and
+    /// 0 otherwise. No-op when `id` has no numeric account.
     #[doc(hidden)]
-    pub fn note_subst_missing_delegations(&mut self, id: SubstKeyId, lost: u16) {
-        add_unaccounted(&mut self.subst.keys[id.index()], lost);
+    pub fn adjust_subst_unaccounted(&mut self, id: SubstKeyId, delta: i32) {
+        let min = i32::from(u16::from(self.subst.key_diverged.contains(&id)));
+        let key = &mut self.subst.keys[id.index()];
+        if let Some(count) = key.unaccounted() {
+            let next = (i32::from(count) + delta).clamp(min, i32::from(SUBST_UNACCOUNTED_MAX));
+            key.unaccounted = next as u16;
+            self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        }
+    }
+
+    /// Records that key `id` (with a numeric account) currently carries a `+1`
+    /// unaccounted charge for unlinked delegation `d`, so that a subsequent
+    /// commit of `d`'s identity with a numeric account reverses that charge.
+    pub fn note_subst_unlinked_delegation(&mut self, id: SubstKeyId, d: SubstDelegation) {
+        if self.subst.keys[id.index()].unaccounted().is_some() {
+            self.subst.unlinked_waiters.entry(d.identity()).or_default().push(id);
+        }
+    }
+
+    /// Rebuilds the transient unlinked-delegation waiter map after restoring a
+    /// snapshot (`Ast::get_written_refs`).
+    pub(super) fn rebuild_unlinked_waiters(&mut self, ast: &crate::Ast) {
+        self.subst.unlinked_waiters.clear();
+        if !self.subst.on || self.subst.keys.is_empty() {
+            return;
+        }
+        for i in 0..self.subst.keys.len() {
+            if self.subst.keys[i].unaccounted().is_none() {
+                continue;
+            }
+            let id = SubstKeyId::from_index(i);
+            let (dlo, dlen) = self.subst.delegation_spans[i];
+            let lo = dlo as usize;
+            let hi = lo + dlen as usize;
+            for j in lo..hi {
+                let d = self.subst.delegations[j];
+                if !self.is_delegation_linked(ast, d) {
+                    self.subst.unlinked_waiters.entry(d.identity()).or_default().push(id);
+                }
+            }
+        }
     }
 
     /// The suffix of [`Self::subst_not_reached`] skipped after a failure.
@@ -554,7 +828,11 @@ impl WrittenRefs {
                     if self.has_subst_region_for(first, d.kind) { first } else { return false }
                 }
             }
-            SubstKind::PartialMatch | SubstKind::Deduction => return false,
+            SubstKind::PartialMatch
+            | SubstKind::Deduction
+            | SubstKind::BaseClause
+            | SubstKind::VarInit
+            | SubstKind::ConstexprBody => return false,
         };
         let spans = self.subst_region_spans(target);
         // Must have at least one span belonging to `d.kind` (or for Alias,
@@ -597,6 +875,75 @@ impl WrittenRefs {
         saw_part
     }
 
+    /// Whether key `id`'s account is not zero, or can still become so in
+    /// another order: a passed step recorded later marks a failed
+    /// `Deduction` key (or one rejected at the `Default` step) `diverged`
+    /// (§18.14.12, [`Self::deduction_pass_contradicts`]), so such a key
+    /// counts as charged for the closures that decide a delegation.
+    fn subst_key_charged_any_order(&self, id: SubstKeyId) -> bool {
+        let key = self.subst_key(id);
+        key.unaccounted() != Some(0)
+            || key.deduction().is_some_and(|d| match key.outcome {
+                SubstOutcome::Failed => true,
+                SubstOutcome::Rejected => d.step == DeductionStep::Default,
+                _ => false,
+            })
+    }
+
+    /// For each key of `starts`, whether a consumer following its delegation
+    /// records recursively (spec/ast.md §18.14.11) reaches a key, itself
+    /// included, whose account is not zero (or can become so in another
+    /// order, [`Self::subst_key_charged_any_order`]). A delegation with no committed
+    /// target needs no visit: an unlinked one that is not provably trivial
+    /// charges its caller's own account. One walk collects the keys the
+    /// starts reach (each once, cycles included); one pass back from the
+    /// charged ones over the reversed edges marks every key that reaches
+    /// one. Past `limit` keys the walk stops and every start reports
+    /// charged: over-reporting is allowed.
+    pub fn subst_closures_charged(&self, starts: &[SubstKeyId], limit: usize) -> Vec<bool> {
+        let mut slot: FxHashMap<SubstKeyId, usize> = FxHashMap::default();
+        let mut nodes: Vec<SubstKeyId> = Vec::new();
+        for &k in starts {
+            if let std::collections::hash_map::Entry::Vacant(e) = slot.entry(k) {
+                e.insert(nodes.len());
+                nodes.push(k);
+            }
+        }
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        while i < nodes.len() {
+            if nodes.len() > limit {
+                return vec![true; starts.len()];
+            }
+            let from = i;
+            for &d in self.subst_delegations(nodes[i]) {
+                let Some(t) = self.subst_delegation_key(d) else { continue };
+                let to = *slot.entry(t).or_insert_with(|| {
+                    nodes.push(t);
+                    nodes.len() - 1
+                });
+                edges.push((from, to));
+            }
+            i += 1;
+        }
+        let mut charged: Vec<bool> =
+            nodes.iter().map(|&k| self.subst_key_charged_any_order(k)).collect();
+        let mut back: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        for &(from, to) in &edges {
+            back[to].push(from);
+        }
+        let mut stack: Vec<usize> = (0..nodes.len()).filter(|&n| charged[n]).collect();
+        while let Some(n) = stack.pop() {
+            for &m in &back[n] {
+                if !charged[m] {
+                    charged[m] = true;
+                    stack.push(m);
+                }
+            }
+        }
+        starts.iter().map(|k| charged[slot[k]]).collect()
+    }
+
     /// The committed target of `d`, even when the target has no account.
     pub fn subst_delegation_key(&self, d: SubstDelegation) -> Option<SubstKeyId> {
         self.subst_key_of(d.kind, d.template, d.args, d.extra)
@@ -612,6 +959,65 @@ impl WrittenRefs {
         }
     }
 
+    /// The consumer's verdict on every committed key, indexed by
+    /// [`SubstKeyId::index`] (spec/ast.md §18.14.11 "Certified"). A key is
+    /// certified when its own account is zero, every delegation it records
+    /// has a certified target (a delegation with no committed target only
+    /// when [`Self::is_delegation_trivial`]), and every key attempted at its
+    /// own selection place (`SelectionPlace::Subst`) is certified.
+    ///
+    /// Computed as the greatest fixpoint: a cycle of keys that are otherwise
+    /// clean is certified, and an uncertified key uncertifies every key that
+    /// relies on it, however long the chain.
+    pub fn subst_certified(&self, ast: &crate::Ast) -> Vec<bool> {
+        let n = self.subst.keys.len();
+        let mut relied_by: Vec<Vec<u32>> = vec![Vec::new(); n];
+        let mut cert = self.subst_reliance(ast, |r, t| relied_by[t].push(r as u32));
+        let mut work: Vec<usize> = (0..n).filter(|&i| !cert[i]).collect();
+        while let Some(t) = work.pop() {
+            for &r in &relied_by[t] {
+                let r = r as usize;
+                if cert[r] {
+                    cert[r] = false;
+                    work.push(r);
+                }
+            }
+        }
+        cert
+    }
+
+    /// The reliance graph [`Self::subst_certified`] propagates over: each
+    /// committed key's own verdict (its account is zero and every
+    /// delegation with no committed target is trivial), indexed by
+    /// [`SubstKeyId::index`], with `relies(r, t)` called for every key `r`
+    /// that relies on key `t` (a delegation, or an attempt at its
+    /// selection place). A key is certified when no key it reaches,
+    /// itself included, fails its own verdict.
+    pub fn subst_reliance(
+        &self,
+        ast: &crate::Ast,
+        mut relies: impl FnMut(usize, usize),
+    ) -> Vec<bool> {
+        let mut own = vec![false; self.subst.keys.len()];
+        for (id, k) in self.subst_keys() {
+            let i = id.index();
+            let mut ok = k.unaccounted() == Some(0);
+            for &d in self.subst_delegations(id) {
+                match self.subst_delegation_key(d) {
+                    Some(t) => relies(i, t.index()),
+                    None => ok &= self.is_delegation_trivial(ast, d),
+                }
+            }
+            for &t in self.subst_attempts_at(SelectionPlace::Subst(id)) {
+                if t != id {
+                    relies(i, t.index());
+                }
+            }
+            own[i] = ok;
+        }
+        own
+    }
+
     /// Every committed key, in commit order (not part of the contract:
     /// compare sorted).
     pub fn subst_keys(&self) -> impl Iterator<Item = (SubstKeyId, &SubstKey)> + '_ {
@@ -621,6 +1027,159 @@ impl WrittenRefs {
     /// Key `id`.
     pub fn subst_key(&self, id: SubstKeyId) -> &SubstKey {
         &self.subst.keys[id.index()]
+    }
+
+    /// Sets the discarded-only marks the use graph decided at the end of
+    /// the unit (§18.14.14, WP-5127). Marks only add information: nothing
+    /// else in the table changes.
+    pub fn set_discard_marks(&mut self, mut m: DiscardMarks) {
+        m.marks.sort_unstable();
+        m.marks.dedup();
+        m.more.sort_unstable();
+        m.more.dedup_by_key(|x| x.0);
+        let t = &mut self.subst;
+        t.discard_trials = m.trials;
+        t.discard_marks = m.marks;
+        t.discard_more = m.more;
+        t.discard_unplaced = m.unplaced;
+    }
+
+    /// The named roots of key `id`'s discarded-only mark, as `(key, root)`
+    /// (§18.14.14); empty for an unmarked key.
+    pub fn subst_discard_marks(&self, id: SubstKeyId) -> &[(SubstKeyId, DiscardTrialId)] {
+        let m = &self.subst.discard_marks;
+        let lo = m.partition_point(|x| x.0 < id);
+        let hi = m.partition_point(|x| x.0 <= id);
+        &m[lo..hi]
+    }
+
+    /// The number of roots of key `id`'s mark beyond the named ones
+    /// (§18.14.14): a consumer that has to check every call treats a mark
+    /// with unnamed roots as a gate.
+    pub fn subst_discard_more(&self, id: SubstKeyId) -> u32 {
+        let m = &self.subst.discard_more;
+        m.binary_search_by_key(&id, |x| x.0).map_or(0, |i| m[i].1)
+    }
+
+    /// Named root `id` of a discarded-only mark (§18.14.14).
+    pub fn discard_trial(&self, id: DiscardTrialId) -> &DiscardTrial {
+        &self.subst.discard_trials[id.index()]
+    }
+
+    /// The number of marked keys (§18.14.14).
+    pub fn subst_discard_marked_len(&self) -> usize {
+        let mut n = 0;
+        let mut last = None;
+        for m in &self.subst.discard_marks {
+            if last != Some(m.0) {
+                n += 1;
+                last = Some(m.0);
+            }
+        }
+        n
+    }
+
+    /// The designator of root `id`'s candidate (§18.14.14): the function as
+    /// a function key prints it, with the position of its first
+    /// declaration, comparable across two images of the edited unit.
+    pub fn discard_candidate_designator(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        main: Option<FileId>,
+        id: DiscardTrialId,
+    ) -> String {
+        let subst_names = crate::diag_names::SubstKeyNames::new(ast, main);
+        let names = dump_names(ast, sm).canonical_args().with_subst_names(Some(&subst_names));
+        let pos = |loc| {
+            let (file, position) = dump_position(sm, main, loc);
+            file + &position
+        };
+        let mut c = String::new();
+        Self::write_discard_candidate(self.discard_trial(id).candidate, ast, &names, &pos, &mut c);
+        c
+    }
+
+    /// Candidate `d` as a function key names it, sugar-free: the two-pass
+    /// check's identity of a trial (§18.14.14).
+    #[must_use]
+    pub fn discard_candidate_name(ast: &crate::Ast, d: DeclId) -> String {
+        let mut s = String::new();
+        crate::diag_names::DiagNames::of_ast(ast)
+            .closures_as_lambda()
+            .for_key_arguments()
+            .write_key_function(d, &mut s);
+        s
+    }
+
+    /// `candidate` as a discarded-only mark names it (§18.14.14): exactly
+    /// the function key form a `deduce:` key header prints (return type,
+    /// template head and requires-clause included), then its position.
+    fn write_discard_candidate(
+        cand: DeclId,
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        names.for_key_arguments().write_key_function(cand, out);
+        let _ = write!(out, "@{}", pos(ast.decls.get(cand).loc()));
+    }
+
+    /// Records a rollback (§18.14.5) for the use graph of §18.14.14: the
+    /// lowest key index it dropped (`u32::MAX` for none) and its mark,
+    /// merged with any earlier one the graph has not read.
+    pub(super) fn note_discard_rollback(&mut self, key_floor: u32, m: RefMark) {
+        let r = &mut self.subst.discard_rollback;
+        *r = Some(match *r {
+            None => (key_floor, m),
+            Some((k, o)) => (
+                k.min(key_floor),
+                RefMark {
+                    entries: o.entries.min(m.entries),
+                    decls: o.decls.min(m.decls),
+                    token_less: o.token_less.min(m.token_less),
+                },
+            ),
+        });
+    }
+
+    /// Takes the rollback noted since the last call, if any (§18.14.14).
+    pub fn take_discard_rollback(&mut self) -> Option<(u32, RefMark)> {
+        self.subst.discard_rollback.take()
+    }
+
+    /// The verifier's checks of the discarded-only marks (§18.14.7,
+    /// §18.14.14): a marked key exists; every named root has a candidate
+    /// declaration and a live place; no key has unnamed roots and no
+    /// named one; the marks are sorted and unique.
+    pub fn discard_mark_faults(&self, decls: usize) -> Vec<String> {
+        let t = &self.subst;
+        let mut out = Vec::new();
+        if !t.discard_marks.is_sorted() || t.discard_marks.windows(2).any(|w| w[0] == w[1]) {
+            out.push("discarded-only marks are not sorted and unique".to_owned());
+        }
+        for &(k, r) in &t.discard_marks {
+            if k.index() >= t.keys.len() {
+                out.push(format!("discarded-only mark on missing key {}", k.index()));
+            }
+            let Some(trial) = t.discard_trials.get(r.index()) else {
+                out.push(format!("discarded-only mark names missing root {}", r.index()));
+                continue;
+            };
+            if trial.candidate.index() as usize > decls {
+                out.push(format!("discarded-only root {} has no candidate", r.index()));
+            }
+            if !self.is_selection_place_live(trial.place) {
+                out.push(format!("discarded-only root {} has no live place", r.index()));
+            }
+        }
+        for &(k, _) in &t.discard_more {
+            if self.subst_discard_marks(k).is_empty() {
+                out.push(format!("key {} has unnamed discarded-only roots only", k.index()));
+            }
+        }
+        out
     }
 
     /// The number of committed keys.
@@ -789,10 +1348,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return false;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return false;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return false;
         }
         if place == SelectionPlace::Subst(key) {
@@ -850,10 +1406,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst.rejected_attempt_links.push((place, key, owner));
@@ -866,10 +1419,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch)
+        if key.index() >= self.subst.keys.len()
             || place == SelectionPlace::Subst(key)
             || !self.is_selection_place_live(place)
         {
@@ -1038,10 +1588,7 @@ impl WrittenRefs {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst.misheaded_attempt_links.push((place, key, head, row_loc));
@@ -1076,6 +1623,90 @@ impl WrittenRefs {
         out
     }
 
+    /// Whether any instantiation has caller events (§18.9.3, WP-4987).
+    #[inline]
+    pub fn has_inst_caller_events(&self) -> bool {
+        !self.subst.inst_caller_events.is_empty()
+    }
+
+    /// The caller events the instantiation of `entity` (a first
+    /// declaration) gave at `reach`, in the order given (§18.9.3, WP-4987).
+    #[inline]
+    pub fn inst_caller_events(&self, entity: DeclId, reach: InstReach) -> &[CallerEvent] {
+        self.subst.inst_caller_events.get(&(entity, reach)).map_or(&[], Vec::as_slice)
+    }
+
+    /// Notes `event` in the caller-event set of `(entity, reach)`
+    /// (§18.9.3, WP-4987, WP-4999). Every event kind (`Edge`, `Miss`, `Inst`)
+    /// is kept once in insertion order; self-links and calls while keys are
+    /// off are ignored. Returns `true` when `event` was inserted.
+    pub fn note_inst_caller_event(
+        &mut self,
+        entity: DeclId,
+        reach: InstReach,
+        event: CallerEvent,
+    ) -> bool {
+        if !self.subst_keys_on() || event == CallerEvent::Inst(entity, reach) {
+            return false;
+        }
+        let key = (entity, reach);
+        let events = self.subst.inst_caller_events.entry(key).or_default();
+        if let Some(seen) = self.subst.inst_caller_seen.get_mut(&key) {
+            if !seen.insert(event) {
+                return false;
+            }
+        } else {
+            if events.contains(&event) {
+                return false;
+            }
+            if events.len() >= super::INST_CALLER_HASH_THRESHOLD {
+                let mut seen: FxHashSet<CallerEvent> = events.iter().copied().collect();
+                let _ = seen.insert(event);
+                self.subst.inst_caller_seen.insert(key, seen);
+            }
+        }
+        events.push(event);
+        true
+    }
+
+    /// Drops any instantiation list containing a `CallerEvent::Inst` link to
+    /// an instantiation that has no list, repeating to a fixed point so the
+    /// invariant "every link target has a list" holds (WP-4999).
+    pub(super) fn drop_dangling_inst_links(
+        map: &mut FxHashMap<(DeclId, InstReach), Vec<CallerEvent>>,
+        seen: &mut FxHashMap<(DeclId, InstReach), FxHashSet<CallerEvent>>,
+    ) {
+        loop {
+            let dead: Vec<(DeclId, InstReach)> = map
+                .iter()
+                .filter_map(|(&k, events)| {
+                    events
+                        .iter()
+                        .any(
+                            |e| matches!(*e, CallerEvent::Inst(e, r) if !map.contains_key(&(e, r))),
+                        )
+                        .then_some(k)
+                })
+                .collect();
+            if dead.is_empty() {
+                break;
+            }
+            for k in dead {
+                map.remove(&k);
+                seen.remove(&k);
+            }
+        }
+    }
+
+    /// Every instantiation's caller events, sorted by `(entity, reach)`,
+    /// for carriage (§18.10.1, WP-4987).
+    pub fn sorted_inst_caller_events(&self) -> Vec<((DeclId, InstReach), Vec<CallerEvent>)> {
+        let mut out: Vec<_> =
+            self.subst.inst_caller_events.iter().map(|(&k, v)| (k, v.clone())).collect();
+        out.sort_unstable_by_key(|&(k, _)| k);
+        out
+    }
+
     /// Increments the measurement counter of written rows created while a
     /// declared performer was open in the same home.
     #[inline]
@@ -1093,18 +1724,16 @@ impl WrittenRefs {
         self.subst.written_rows_under_declared_performer
     }
 
-    /// Marks `Deduction`/`PartialMatch` key `key` as `PLACE_INCOMPLETE` with
+    /// Marks key `key` (any kind; WP-4981) as `PLACE_INCOMPLETE` with
     /// `reason` (§18.14.12, WP-4790), keeping the strongest severity
-    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide`)
+    /// (`Unplaced < Unswept* < UnrecordedSelection < ConstEval < DeductionGuide <
+    /// ClassDefinition`)
     /// so an exemption never hides a stronger reason.
     pub fn note_place_incomplete(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
         if !self.subst_keys_on() {
             return;
         }
-        let Some(k) = self.subst.keys.get(key.index()) else {
-            return;
-        };
-        if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
+        if key.index() >= self.subst.keys.len() {
             return;
         }
         self.subst
@@ -1125,11 +1754,16 @@ impl WrittenRefs {
     /// `UnrecordedSelection` check (a key whose linked places are all rows
     /// that record no selected function is flagged `UnrecordedSelection`,
     /// whereas linking any outcome-recording row clears `UnrecordedSelection`).
+    /// The derived check is the attempt kinds' (`Deduction`, `PartialMatch`)
+    /// only: another kind's places name where it was substituted, not a
+    /// selection (WP-4981).
     #[inline]
     pub fn subst_place_incomplete(&self, key: SubstKeyId) -> Option<PlaceIncomplete> {
         let explicit = self.subst.key_place_incomplete.get(&key).copied();
         let places = self.subst_attempt_places(key);
-        if places.is_empty() {
+        if places.is_empty()
+            || !self.subst.keys.get(key.index()).is_some_and(|k| k.kind.is_selection_attempt())
+        {
             return explicit;
         }
         if places.iter().any(|&p| self.place_records_selection(p)) {
@@ -1153,10 +1787,7 @@ impl WrittenRefs {
     /// deterministic serialization.
     pub fn sorted_place_incomplete(&self) -> Vec<(SubstKeyId, PlaceIncomplete)> {
         let mut out = Vec::new();
-        for (idx, k) in self.subst.keys.iter().enumerate() {
-            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                continue;
-            }
+        for idx in 0..self.subst.keys.len() {
             let kid = SubstKeyId::from_index(idx);
             if let Some(reason) = self.subst_place_incomplete(kid) {
                 out.push((kid, reason));
@@ -1194,6 +1825,9 @@ impl WrittenRefs {
         place: SelectionPlace,
         key: SubstKeyId,
     ) {
+        if matches!(place, SelectionPlace::Subst(_)) {
+            self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        }
         let already = match (
             self.subst.attempts_by_place.get(&place),
             self.subst.places_by_attempt.get(&key),
@@ -1262,15 +1896,17 @@ impl WrittenRefs {
         }
     }
 
-    /// The `Deduction` and `PartialMatch` keys of candidates tried at
-    /// `place`, in O(1) (§18.14.12, WP-4790).
+    /// The keys substituted at `place`, in O(1) (§18.14.12): the
+    /// `Deduction` and `PartialMatch` keys of candidates tried there
+    /// (WP-4790) and the `Alias`, `DefaultArg`, `Satisfaction` and
+    /// `NttpType` keys substituted or reused there (WP-4981).
     #[inline]
     pub fn subst_attempts_at(&self, place: SelectionPlace) -> &[SubstKeyId] {
         self.subst.attempts_by_place.get(&place).map_or(&[], SmallIds::as_slice)
     }
 
-    /// Every selection place that tried or reused `Deduction`/`PartialMatch`
-    /// key `key`, in O(1) (§18.14.12, WP-4790).
+    /// Every selection place that tried, substituted or reused key `key`,
+    /// of any kind, in O(1) (§18.14.12, WP-4790, WP-4981).
     #[inline]
     pub fn subst_attempt_places(&self, key: SubstKeyId) -> &[SelectionPlace] {
         self.subst.places_by_attempt.get(&key).map_or(&[], SmallIds::as_slice)
@@ -1326,7 +1962,42 @@ impl WrittenRefs {
     pub(super) fn truncate_subst(&mut self, m: RefMark, tl_truncated: bool) {
         let n = m.entries as usize;
         let entries_truncated = n < self.entries.len();
+        if tl_truncated && !self.subst.token_less_made_by.is_empty() {
+            let tl_len = self.token_less.len();
+            self.truncate_made_by(None, tl_len);
+        }
+        // The use graph of §18.14.14 forgets what the rollback can renumber
+        // or reuse: the key floor is filled in below once the dropped keys
+        // are known. Marks set at the end of the unit cannot survive a
+        // later rollback.
+        self.note_discard_rollback(u32::MAX, m);
+        if !self.subst.discard_marks.is_empty() || !self.subst.discard_more.is_empty() {
+            self.subst.discard_marks.clear();
+            self.subst.discard_more.clear();
+            self.subst.discard_trials.clear();
+        }
         let t = &mut self.subst;
+        // A passed `Deduction` step of a template the rollback drops goes
+        // with it (WP-5001).
+        t.deduction_passed.retain(|d| d.template.index() <= m.decls);
+        t.deduction_failed_regions.retain(|d| d.template.index() <= m.decls);
+        t.conserved_certified.retain(|d| d.1.index() <= m.decls);
+        if !t.inst_caller_events.is_empty() {
+            // An instantiation, attempt delegation, or linked instantiation
+            // made after the mark is gone: its declaration ids are reused
+            // (WP-4987, WP-4999).
+            let live = |d: DeclId| d.index() <= m.decls;
+            t.inst_caller_events.retain(|&(entity, _), events| {
+                live(entity)
+                    && events.iter().all(|e| match e {
+                        CallerEvent::Edge(d) => live(d.template) && d.parameter().is_none_or(live),
+                        CallerEvent::Miss => true,
+                        CallerEvent::Inst(e, _) => live(*e),
+                    })
+            });
+            t.inst_caller_seen.retain(|k, _| t.inst_caller_events.contains_key(k));
+            Self::drop_dangling_inst_links(&mut t.inst_caller_events, &mut t.inst_caller_seen);
+        }
         if t.keys.is_empty()
             && t.expanded_nodes.is_empty()
             && t.regions.is_empty()
@@ -1418,6 +2089,10 @@ impl WrittenRefs {
         let mut key_remap: Option<Vec<Option<SubstKeyId>>> = None;
         if (0..t.keys.len()).any(|i| key_gone(i, &t.keys[i], t)) {
             let gone: Vec<_> = t.keys.iter().enumerate().map(|(i, k)| key_gone(i, k, t)).collect();
+            let floor = gone.iter().position(|&g| g).map_or(u32::MAX, |i| i as u32);
+            if let Some((k, _)) = &mut t.discard_rollback {
+                *k = (*k).min(floor);
+            }
             let mut remap = vec![None; t.keys.len()];
             let mut keys = Vec::with_capacity(t.keys.len());
             let mut rows = Vec::with_capacity(t.rows.len());
@@ -1426,6 +2101,7 @@ impl WrittenRefs {
             let mut dspans = Vec::with_capacity(t.delegation_spans.len());
             let mut delegs = Vec::with_capacity(t.delegations.len());
             let mut key_region_decl = HashMap::new();
+            let mut key_spelling = FxHashMap::default();
             let mut key_foreign = HashMap::new();
             let mut key_misses = HashMap::new();
             let mut key_failures = HashMap::new();
@@ -1436,8 +2112,13 @@ impl WrittenRefs {
             let mut key_reach_short_spans = HashMap::new();
             let mut key_reach_short = Vec::new();
             let mut key_place_incomplete = FxHashMap::default();
+            let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
+            // Per old key, how many keys before it are kept: a spelling's
+            // run start (§18.14.13) in new ids.
+            let mut kept_before: Vec<u32> = Vec::with_capacity(t.keys.len());
             for i in 0..t.keys.len() {
                 let k = &t.keys[i];
+                kept_before.push(keys.len() as u32);
                 if gone[i] {
                     continue;
                 }
@@ -1449,20 +2130,18 @@ impl WrittenRefs {
                 rows.extend_from_slice(&t.rows[r..r + k.rows.1 as usize]);
                 let (dlo, dlen) = t.delegation_spans[i];
                 let edges = &t.delegations[dlo as usize..(dlo + dlen) as usize];
-                let lost = edges
-                    .iter()
-                    .filter(|d| {
-                        t.index.get(&d.identity()).is_some_and(|id| {
-                            let child = &t.keys[id.index()];
-                            gone[id.index()]
-                                && matches!(
-                                    child.outcome,
-                                    SubstOutcome::Failed | SubstOutcome::Rejected
-                                )
-                                && child.unaccounted().is_some()
-                        })
-                    })
-                    .count();
+                let mut lost = 0usize;
+                for d in edges {
+                    if t.index.get(&d.identity()).is_some_and(|id| {
+                        let child = &t.keys[id.index()];
+                        gone[id.index()] && child.unaccounted().is_some()
+                    }) {
+                        lost += 1;
+                        if k.unaccounted().is_some() {
+                            lost_waiters.push((d.identity(), new_id));
+                        }
+                    }
+                }
                 let mut kept = SubstKey { rows: (start, k.rows.1), ..*k };
                 add_unaccounted(&mut kept, u16::try_from(lost).unwrap_or(u16::MAX));
                 keys.push(kept);
@@ -1473,6 +2152,11 @@ impl WrittenRefs {
                 delegs.extend_from_slice(edges);
                 if let Some(&rd) = t.key_region_decl.get(&old_id) {
                     key_region_decl.insert(new_id, rd);
+                }
+                if let Some(&sp) = t.key_spelling.get(&old_id) {
+                    let run_start = kept_before.get(sp.run_start as usize).copied();
+                    let run_start = run_start.unwrap_or(new_id.index() as u32);
+                    key_spelling.insert(new_id, super::KeySpelling { run_start, ..sp });
                 }
                 if let Some(&f) = t.key_foreign.get(&old_id) {
                     key_foreign.insert(new_id, f);
@@ -1512,6 +2196,22 @@ impl WrittenRefs {
                 .enumerate()
                 .map(|(i, k)| (k.identity(), SubstKeyId::from_index(i)))
                 .collect();
+            let mut unlinked_waiters: FxHashMap<SubstIdentity, Vec<SubstKeyId>> =
+                FxHashMap::default();
+            for (ident, old_callers) in std::mem::take(&mut t.unlinked_waiters) {
+                let mapped: Vec<SubstKeyId> =
+                    old_callers.into_iter().filter_map(|old_id| remap[old_id.index()]).collect();
+                if !mapped.is_empty() {
+                    unlinked_waiters.insert(ident, mapped);
+                }
+            }
+            for (ident, caller) in lost_waiters {
+                unlinked_waiters.entry(ident).or_default().push(caller);
+            }
+            t.unlinked_waiters = unlinked_waiters;
+            // Key ids were remapped and kept callers may have been charged:
+            // a memoized certification verdict is stale.
+            t.account_epoch = t.account_epoch.wrapping_add(1);
             t.keys = keys;
             t.rows = rows;
             t.root_spans = spans;
@@ -1519,6 +2219,7 @@ impl WrittenRefs {
             t.delegation_spans = dspans;
             t.delegations = delegs;
             t.key_region_decl = key_region_decl;
+            t.key_spelling = key_spelling;
             t.key_foreign = key_foreign;
             t.key_misses = key_misses;
             t.key_failures = key_failures;
@@ -1591,6 +2292,10 @@ impl WrittenRefs {
                 }
             }
         }
+        if let Some(map) = key_remap.as_deref() {
+            let tl_len = self.token_less.len();
+            self.truncate_made_by(Some(map), tl_len);
+        }
     }
 
     /// The bytes (live, reserved) of the region tables (§18.14, WP-4245).
@@ -1609,6 +2314,7 @@ impl WrittenRefs {
     /// metadata, the expanded nodes and the pending overload sets (a hash
     /// slot counted twice its element, as in
     /// [`provenance_mem`](Self::provenance_mem)).
+    #[allow(clippy::too_many_lines, reason = "accounts for every field of SubstTable")]
     pub fn subst_mem(&self) -> (u64, u64) {
         let t = &self.subst;
         let key = size_of::<SubstKey>() as u64;
@@ -1621,6 +2327,7 @@ impl WrittenRefs {
         let ob = (size_of::<(DeclId, (u32, u32))>() as u64) * 2;
         let obe = size_of::<OuterBoundEntry>() as u64;
         let kdecl = (size_of::<(SubstKeyId, DeclId)>() as u64) * 2;
+        let kspelling = (size_of::<(SubstKeyId, super::KeySpelling)>() as u64) * 2;
         let ku16 = (size_of::<(SubstKeyId, u16)>() as u64) * 2;
         let kspan = (size_of::<(SubstKeyId, (u32, u32))>() as u64) * 2;
         let wid = size_of::<WrittenRefId>() as u64;
@@ -1632,6 +2339,14 @@ impl WrittenRefs {
         let kpi_slot = (size_of::<(SubstKeyId, PlaceIncomplete)>() as u64) * 2;
         let decl_node_slot = (size_of::<(DeclId, WrittenRefId)>() as u64) * 2;
         let expr_node_slot = (size_of::<(crate::ids::ExprId, WrittenRefId)>() as u64) * 2;
+        let waiter_slot = (size_of::<(SubstIdentity, Vec<SubstKeyId>)>() as u64) * 2;
+        let (waiter_vec_live, waiter_vec_res) =
+            t.unlinked_waiters.values().fold((0u64, 0u64), |(l, r), v| {
+                (
+                    l + v.len() as u64 * size_of::<SubstKeyId>() as u64,
+                    r + v.capacity() as u64 * size_of::<SubstKeyId>() as u64,
+                )
+            });
         let (place_many_live, place_many_res) =
             t.attempts_by_place.values().fold((0u64, 0u64), |(l, r), s| match s {
                 SmallIds::One(_) => (l, r),
@@ -1649,6 +2364,7 @@ impl WrittenRefs {
                 ),
             });
         let (rlive, rres) = self.regions_mem();
+        let (caller_live, caller_res) = self.inst_caller_events_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
             + t.index.len() as u64 * slot
@@ -1659,6 +2375,7 @@ impl WrittenRefs {
             + t.outer_bound.len() as u64 * ob
             + t.outer_bound_entries.len() as u64 * obe
             + t.key_region_decl.len() as u64 * kdecl
+            + t.key_spelling.len() as u64 * kspelling
             + t.key_foreign.len() as u64 * ku16
             + t.key_misses.len() as u64 * ku16
             + t.key_not_reached_spans.len() as u64 * kspan
@@ -1668,13 +2385,18 @@ impl WrittenRefs {
             + t.key_failures.len() as u64 * kfail
             + t.key_after_failure.len() as u64 * kafter
             + t.key_diverged.len() as u64 * kdiverged
+            + t.deduction_passed.len() as u64 * deleg * 2
+            + t.deduction_failed_regions.len() as u64 * deleg * 2
             + t.attempts_by_place.len() as u64 * by_place_slot
             + t.places_by_attempt.len() as u64 * by_attempt_slot
             + t.key_place_incomplete.len() as u64 * kpi_slot
             + t.decl_type_nodes.len() as u64 * decl_node_slot
             + (t.expr_type_nodes.len() + t.expr_row_nodes.len()) as u64 * expr_node_slot
+            + t.unlinked_waiters.len() as u64 * waiter_slot
+            + waiter_vec_live
             + place_many_live
             + attempt_many_live
+            + caller_live
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
             + t.rows.capacity() as u64 * row
@@ -1686,6 +2408,7 @@ impl WrittenRefs {
             + t.outer_bound.capacity() as u64 * ob
             + t.outer_bound_entries.capacity() as u64 * obe
             + t.key_region_decl.capacity() as u64 * kdecl
+            + t.key_spelling.capacity() as u64 * kspelling
             + t.key_foreign.capacity() as u64 * ku16
             + t.key_misses.capacity() as u64 * ku16
             + t.key_not_reached_spans.capacity() as u64 * kspan
@@ -1695,15 +2418,30 @@ impl WrittenRefs {
             + t.key_failures.capacity() as u64 * kfail
             + t.key_after_failure.capacity() as u64 * kafter
             + t.key_diverged.capacity() as u64 * kdiverged
+            + t.deduction_passed.capacity() as u64 * deleg * 2
+            + t.deduction_failed_regions.capacity() as u64 * deleg * 2
             + t.attempts_by_place.capacity() as u64 * by_place_slot
             + t.places_by_attempt.capacity() as u64 * by_attempt_slot
             + t.key_place_incomplete.capacity() as u64 * kpi_slot
             + t.decl_type_nodes.capacity() as u64 * decl_node_slot
             + (t.expr_type_nodes.capacity() + t.expr_row_nodes.capacity()) as u64 * expr_node_slot
+            + t.unlinked_waiters.capacity() as u64 * waiter_slot
+            + waiter_vec_res
             + place_many_res
             + attempt_many_res
+            + caller_res
             + rres;
         (live, reserved)
+    }
+
+    /// Live and reserved bytes of the instantiations' caller events (WP-4987).
+    fn inst_caller_events_mem(&self) -> (u64, u64) {
+        let t = &self.subst.inst_caller_events;
+        let slot = (size_of::<((DeclId, InstReach), Vec<CallerEvent>)>() as u64) * 2;
+        let event = size_of::<CallerEvent>() as u64;
+        t.values().fold((t.len() as u64 * slot, t.capacity() as u64 * slot), |(l, r), v| {
+            (l + v.len() as u64 * event, r + v.capacity() as u64 * event)
+        })
     }
 
     /// The memory rows `written_refs.subst.regions` (count: region spans) and
@@ -1806,6 +2544,19 @@ impl WrittenRefs {
     pub fn note_subst_failed_run_no_remark(&mut self) {
         if self.subst_keys_on() {
             self.subst.failed_run_no_remark = self.subst.failed_run_no_remark.saturating_add(1);
+        }
+    }
+
+    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local, WP-5026).
+    pub fn extent_charges(&self) -> [u64; super::ExtentChargeEvent::ALL.len()] {
+        self.subst.extent_charges
+    }
+
+    /// Records one extent-accounting charge for event `ev` (parse-local, WP-5026).
+    pub fn note_extent_charge(&mut self, ev: super::ExtentChargeEvent) {
+        if self.subst_keys_on() {
+            let slot = &mut self.subst.extent_charges[ev as usize];
+            *slot = slot.saturating_add(1);
         }
     }
 
@@ -2042,9 +2793,34 @@ impl WrittenRefs {
         }
     }
 
+    /// The header line of key `id`'s block: `keys  <key> rows=<n>
+    /// unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`.
+    fn key_header_line(&self, id: SubstKeyId, key: &str, certified: bool) -> String {
+        let k = self.subst_key(id);
+        let mut l = format!("keys  {key} rows={}", k.rows.1);
+        match k.unaccounted() {
+            Some(u) => {
+                let _ = write!(l, " unaccounted={u}");
+            }
+            None => l.push_str(" unaccounted=?"),
+        }
+        let foreign = self.subst_foreign(id);
+        if foreign != 0 {
+            let _ = write!(l, " foreign={foreign}");
+        }
+        if self.subst_diverged(id) {
+            l.push_str(" diverged");
+        }
+        l.push_str(k.outcome.suffix());
+        let _ = write!(l, " cert={}", u8::from(certified));
+        l.push('\n');
+        l
+    }
+
     /// The `keys` block (§18.14.6, WP-4245 §5.5), after the entries: per key
-    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]`
-    /// (`unaccounted=?` when no account is available), then one line per slot
+    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>][ diverged][ <outcome>] cert=<0|1>`
+    /// (`unaccounted=?` when no account is available; `cert` the consumer's
+    /// verdict, [`Self::subst_certified`]), then one line per slot
     /// of its root (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]);
     /// the blocks sorted by their first line, each once.
     pub(super) fn dump_key_blocks(
@@ -2053,34 +2829,21 @@ impl WrittenRefs {
         sm: &SourceManager,
         keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         written: &crate::diag_names::DiagNames<'_>,
-        pos: &dyn Fn(Loc) -> String,
+        (pos, made): (&dyn Fn(Loc) -> String, &FxHashMap<SubstKeyId, Vec<String>>),
         out: &mut String,
     ) {
         let (canon, headers) = keys;
         let dependent_args = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         let dependent_alias_names = written.for_dependent_alias_root();
+        let certified = self.subst_certified(ast);
         let mut blocks: Vec<(String, String)> = self
             .subst_keys()
             .map(|(id, k)| {
                 let key = format!("key={}", headers[id.index()]);
-                let mut l = format!("keys  {key} rows={}", k.rows.1);
-                match k.unaccounted() {
-                    Some(u) => {
-                        let _ = write!(l, " unaccounted={u}");
-                    }
-                    None => l.push_str(" unaccounted=?"),
-                }
-                let foreign = self.subst_foreign(id);
-                if foreign != 0 {
-                    let _ = write!(l, " foreign={foreign}");
-                }
-                if self.subst_diverged(id) {
-                    l.push_str(" diverged");
-                }
-                l.push_str(k.outcome.suffix());
-                l.push('\n');
+                let l = self.key_header_line(id, &key, certified[id.index()]);
                 let mut body = String::new();
-                self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, &mut body);
+                let made = made.get(&id).map_or(&[][..], Vec::as_slice);
+                self.dump_attempt_lines(id, &key, ast, sm, (canon, headers), pos, made, &mut body);
                 let root_names = if matches!(k.kind, SubstKind::Alias | SubstKind::NttpType)
                     && ast.types.arg_list_flags(k.args).intersects(dependent_args)
                 {
@@ -2092,6 +2855,9 @@ impl WrittenRefs {
                     let _ = write!(body, "keys  {key} root[{i}]=");
                     Self::write_root_slot(slot, ast, root_names, &mut body);
                     body.push('\n');
+                }
+                if self.subst.spelling_dump {
+                    self.dump_spelling_lines(id, &key, ast, root_names, pos, &mut body);
                 }
                 if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
                     let mut named = 0usize;
@@ -2157,9 +2923,56 @@ impl WrittenRefs {
         }
     }
 
+    /// Per key, the sorted `made=` lines of the template-keyed rows its run
+    /// recorded (§18.14.12): `spec:<lo>-<hi> <role> '<text>' -> <row>` with
+    /// the row's `specs()` text, or `tokenless:<row>` with its token-less
+    /// text. Distinct rows never print alike.
+    pub(super) fn made_by_lines(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        canon: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        canon_decl: &dyn Fn(DeclId, &mut String),
+    ) -> FxHashMap<SubstKeyId, Vec<String>> {
+        let mut out: FxHashMap<SubstKeyId, Vec<String>> = FxHashMap::default();
+        for (key, (rows, tls)) in super::made_by::made_by_reverse(self) {
+            let mut lines = Vec::with_capacity(rows.len() + tls.len());
+            for row in rows {
+                let sr = self.spec(row);
+                let r = self.get(sr.entry);
+                let text = sm.span_text(r.range).unwrap_or("?");
+                let mut l = format!(
+                    "spec:{}-{} {} '{text}' -> ",
+                    pos(r.range.lo),
+                    pos(r.range.hi),
+                    r.role.spelling()
+                );
+                self.write_spec_row_tail(r, row, sr, ast, (canon, None), pos, canon_decl, &mut l);
+                lines.push(l);
+            }
+            for id in tls {
+                let mut l = String::from("tokenless:");
+                let _ = self.write_token_less_row(
+                    self.token_less(id),
+                    ast,
+                    (canon, canon),
+                    pos,
+                    (canon_decl, canon_decl),
+                    &mut l,
+                );
+                lines.push(l);
+            }
+            lines.sort();
+            lines.dedup();
+            out.insert(key, lines);
+        }
+        out
+    }
+
     /// The attempt lines of key `id` (§18.14.12): its failure point, the
-    /// entries not reached after the failure, its delegations to failed or
-    /// rejected keys (every delegation when `id` itself failed), and the
+    /// entries not reached after the failure, every delegation with a
+    /// committed target (§18.14.11: the edges a consumer follows), and the
     /// selection places that tried or reused `id`.
     #[allow(clippy::too_many_arguments, reason = "the dump's shared printers")]
     fn dump_attempt_lines(
@@ -2170,6 +2983,7 @@ impl WrittenRefs {
         sm: &SourceManager,
         keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         pos: &dyn Fn(Loc) -> String,
+        made: &[String],
         body: &mut String,
     ) {
         let (canon, _) = keys;
@@ -2180,13 +2994,8 @@ impl WrittenRefs {
             let at = pos(self.get(skipped).range.lo);
             let _ = writeln!(body, "keys  {key} not-reached=after-failure at={at}");
         }
-        let failed = |k: SubstKeyId| {
-            matches!(self.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
-        };
         for &d in self.subst_delegations(id) {
-            if let Some(other) = self.subst_delegation_key(d)
-                && (failed(id) || failed(other))
-            {
+            if let Some(other) = self.subst_delegation_key(d) {
                 let _ = write!(body, "keys  {key} delegation=");
                 Self::write_key(self.subst_key(other), ast, canon, pos, body);
                 body.push('\n');
@@ -2202,6 +3011,37 @@ impl WrittenRefs {
             rendered.dedup();
             for p in rendered {
                 let _ = writeln!(body, "keys  {key} place={p}");
+            }
+        }
+        // The template-keyed rows this key's run recorded (§18.14.12).
+        for m in made {
+            let _ = writeln!(body, "keys  {key} made={m}");
+        }
+        // The discarded-only mark (§18.14.14): one line per named root,
+        // the last one with the count of the unnamed ones.
+        let marks = self.subst_discard_marks(id);
+        if !marks.is_empty() {
+            let mut lines: Vec<String> = marks
+                .iter()
+                .map(|&(_, r)| {
+                    let t = self.discard_trial(r);
+                    let mut l = String::from("discarded-only=candidate:");
+                    Self::write_discard_candidate(t.candidate, ast, canon, pos, &mut l);
+                    let place = self.format_selection_place(t.place, ast, sm, keys, pos);
+                    let _ = write!(l, " for={place}@{}", pos(t.at));
+                    l
+                })
+                .collect();
+            lines.sort();
+            lines.dedup();
+            let more = self.subst_discard_more(id);
+            let last = lines.len() - 1;
+            for (i, l) in lines.iter().enumerate() {
+                if i == last && more != 0 {
+                    let _ = writeln!(body, "keys  {key} {l} more={more}");
+                } else {
+                    let _ = writeln!(body, "keys  {key} {l}");
+                }
             }
         }
         if let Some(reason) = self.subst_place_incomplete(id) {
@@ -2327,6 +3167,7 @@ impl WrittenRefs {
         let names = crate::diag_names::DiagNames::of_ast(ast);
         let mut leaves: BTreeMap<(&'static str, String), (usize, usize)> = BTreeMap::new();
         let mut diverged_by_template: BTreeMap<(&'static str, String), usize> = BTreeMap::new();
+        let certified = self.subst_certified(ast);
         for (id, k) in self.subst_keys() {
             let no_account = k.unaccounted().is_none();
             let unacc = k.unaccounted().unwrap_or(0);
@@ -2352,6 +3193,9 @@ impl WrittenRefs {
             let mut unlinked_default = 0usize;
             let mut unlinked_nttp = 0usize;
             let mut unlinked_attempt = 0usize;
+            let mut unlinked_base = 0usize;
+            let mut unlinked_var_init = 0usize;
+            let mut unlinked_constexpr_body = 0usize;
             let mut committed_no_account_delegs = 0usize;
             for &d in self.subst_delegations(id) {
                 if !self.is_delegation_linked(ast, d) {
@@ -2367,6 +3211,9 @@ impl WrittenRefs {
                         SubstKind::DefaultArg => unlinked_default += 1,
                         SubstKind::NttpType => unlinked_nttp += 1,
                         SubstKind::PartialMatch | SubstKind::Deduction => unlinked_attempt += 1,
+                        SubstKind::BaseClause => unlinked_base += 1,
+                        SubstKind::VarInit => unlinked_var_init += 1,
+                        SubstKind::ConstexprBody => unlinked_constexpr_body += 1,
                     }
                 }
             }
@@ -2419,7 +3266,7 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt} unlinked_base={unlinked_base} unlinked_var_init={unlinked_var_init} unlinked_constexpr_body={unlinked_constexpr_body} certified={}",
                 k.kind.spelling(),
                 rows.len(),
                 u8::from(complete),
@@ -2437,6 +3284,7 @@ impl WrittenRefs {
                 fmt_roles(&ttp_roles),
                 fmt_roles(&nttp_roles),
                 fmt_roles(&reach_roles),
+                u8::from(certified[id.index()]),
             );
         }
         self.dump_unkeyed_census(&mut out);
@@ -2465,6 +3313,13 @@ impl WrittenRefs {
         }
         let _ = writeln!(out, "census-withheld-run {}", self.subst_withheld_runs());
         let _ = writeln!(out, "census-inert-key-commits {}", self.subst_inert_key_commits());
+        // The discarded-only marks (§18.14.14): marked keys, named
+        // `(key, root)` pairs, keys with unnamed roots, roots dropped for a
+        // place that never resolved.
+        let _ = writeln!(out, "census-discarded-only-keys {}", self.subst_discard_marked_len());
+        let _ = writeln!(out, "census-discarded-only-roots {}", self.subst.discard_marks.len());
+        let _ = writeln!(out, "census-discarded-only-more {}", self.subst.discard_more.len());
+        let _ = writeln!(out, "census-discarded-only-unplaced {}", self.subst.discard_unplaced);
         let _ = writeln!(
             out,
             "census-dependent-no-account-commits {}",
@@ -2472,22 +3327,62 @@ impl WrittenRefs {
         );
         let _ = writeln!(out, "census-failed-run-no-remark {}", self.subst_failed_run_no_remark());
         self.dump_place_incomplete_census(&mut out);
+        self.dump_nested_place_census(ast, &mut out);
         let _ = writeln!(
             out,
             "census-written-rows-under-declared-performer {}",
             self.written_rows_under_declared_performer()
         );
+        let ec = self.extent_charges();
+        let _ = writeln!(
+            out,
+            "census-extent-charges a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
+            ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
+        );
+        let _ = writeln!(out, "census-late-charges {}", self.subst_late_charges());
         out
     }
 
+    /// `census-nested-place construct= reason= cycle= dead=` over the keys
+    /// whose places are all `Subst` (where each chain ends), then
+    /// `census-operand-rows made= unkeyed= unattributed=` over the
+    /// template-keyed rows (§18.14.12, WP-5087). `cycle`, `dead` and
+    /// `unattributed` are defects.
+    fn dump_nested_place_census(&self, ast: &crate::Ast, out: &mut String) {
+        let mut counts = [0u64; 4];
+        for end in self.nested_place_ends().into_iter().flatten() {
+            counts[end as usize] += 1;
+        }
+        let _ = writeln!(
+            out,
+            "census-nested-place construct={} reason={} cycle={} dead={}",
+            counts[0], counts[1], counts[2], counts[3]
+        );
+        let template_owner =
+            |d: DeclId| crate::templates::is_template_kind(ast.decls.get(d).kind());
+        let c = self.operand_row_census_with(&template_owner);
+        let _ = writeln!(
+            out,
+            "census-operand-rows made={} unkeyed={} unattributed={}",
+            c.made, c.unkeyed, c.unattributed
+        );
+    }
+
+    /// `census-place-incomplete <reason> <n>` per reason over the attempt
+    /// kinds (`Deduction`, `PartialMatch`), then (WP-4981)
+    /// `census-subst-place-incomplete <kind> <reason> <n>` per other kind and
+    /// reason, kept apart so the attempt kinds' counts and ratchet stay as
+    /// they were.
     fn dump_place_incomplete_census(&self, out: &mut String) {
         let mut counts = [0u64; PlaceIncomplete::ALL.len()];
+        let mut other = [[0u64; PlaceIncomplete::ALL.len()]; SubstKind::ALL.len()];
         for (id, k) in self.subst_keys() {
-            if !matches!(k.kind, SubstKind::Deduction | SubstKind::PartialMatch) {
-                continue;
-            }
             if let Some(reason) = self.subst_place_incomplete(id) {
-                counts[reason as usize] += 1;
+                if k.kind.is_selection_attempt() {
+                    counts[reason as usize] += 1;
+                } else if let Some(i) = SubstKind::ALL.iter().position(|&x| x == k.kind) {
+                    other[i][reason as usize] += 1;
+                }
             }
         }
         for reason in PlaceIncomplete::ALL {
@@ -2495,6 +3390,19 @@ impl WrittenRefs {
             if n != 0 {
                 let label = reason.reason_spelling().unwrap_or("unplaced");
                 let _ = writeln!(out, "census-place-incomplete {label} {n}");
+            }
+        }
+        for (kind, row) in SubstKind::ALL.into_iter().zip(&other) {
+            for reason in PlaceIncomplete::ALL {
+                let n = row[reason as usize];
+                if n != 0 {
+                    let label = reason.reason_spelling().unwrap_or("unplaced");
+                    let _ = writeln!(
+                        out,
+                        "census-subst-place-incomplete {} {label} {n}",
+                        kind.spelling()
+                    );
+                }
             }
         }
     }
@@ -2769,15 +3677,15 @@ mod tests {
         let out = t.dump(&ast, &sm, Some(file));
         for sample in [
             "1:1-1:5  type  'type' -> (unresolved) key=alias:En@3:1<int> naming=X@5:1 failed",
-            "keys  key=alias:En@3:1<int> rows=1 unaccounted=0 failed",
+            "keys  key=alias:En@3:1<int> rows=1 unaccounted=0 failed cert=1",
             "keys  key=alias:En@3:1<int> fail=sema_no_member at=1:1",
-            "keys  key=partial:S@2:1<int> rows=0 unaccounted=0 failed",
+            "keys  key=partial:S@2:1<int> rows=0 unaccounted=0 failed cert=1",
             "keys  key=partial:S@2:1<int> fail=child child=alias:En@3:1<int>",
             "keys  key=partial:S@2:1<int> not-reached=after-failure at=6:1",
             "keys  key=partial:S@2:1<int> delegation=alias:En@3:1<int>",
             concat!(
                 "keys  key=deduce:fwd(type-parameter-0-0) -> int ",
-                "template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 diverged rejected",
+                "template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 diverged rejected cert=0",
             ),
         ] {
             assert!(out.lines().any(|line| line == sample), "missing {sample:?}\n{out}");
@@ -2877,6 +3785,38 @@ mod tests {
         assert!(census.contains("census-inert-key-commits 1\n"), "{census}");
         assert!(census.contains("census-dependent-no-account-commits 1\n"), "{census}");
         assert!(census.contains("census-failed-run-no-remark 1\n"), "{census}");
+        assert!(census.contains("census-late-charges 0\n"), "{census}");
+    }
+
+    /// §18.14.11 (WP-5107): a key marked `diverged` after an extent
+    /// conserved it as certified is one late charge, counted once; a key no
+    /// extent conserved is not counted.
+    #[test]
+    fn wp5107_late_charges_count_conserved_keys_that_diverge() {
+        let commit = |t: &mut WrittenRefs, template: u32| {
+            t.commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(template),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap()
+        };
+        let mut t = table(true);
+        let conserved = commit(&mut t, 2);
+        let other = commit(&mut t, 3);
+        t.note_subst_conserved_certified(conserved);
+        assert_eq!(t.subst_late_charges(), 0);
+        t.mark_subst_diverged(other);
+        assert_eq!(t.subst_late_charges(), 0);
+        t.mark_subst_diverged(conserved);
+        t.mark_subst_diverged(conserved);
+        assert_eq!(t.subst_late_charges(), 1);
+        assert_eq!(t.subst_key(conserved).unaccounted(), Some(1));
     }
 
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is
@@ -3036,6 +3976,100 @@ mod tests {
         assert!(!t.is_expanded_node(PatternNode::Decl(DeclId::new(2))));
     }
 
+    /// §18.9.3 (WP-4987): a rollback drops the caller events of an
+    /// instantiation declared after the mark, and those of one declared
+    /// before it whose events name a delegation target declared after it;
+    /// an instantiation and targets both before the mark keep theirs, in
+    /// order.
+    #[test]
+    fn truncate_drops_caller_events_past_the_mark() {
+        let mut t = table(true);
+        let _ = dep_entry(&mut t);
+        let mark = t.mark(5);
+        let edge = |template: u32| {
+            CallerEvent::Edge(SubstDelegation {
+                kind: SubstKind::Alias,
+                template: DeclId::new(template),
+                args: args(1),
+                extra: 0,
+            })
+        };
+        let reach = InstReach::Definition;
+        // (a) The instantiation is declared after the mark.
+        t.note_inst_caller_event(DeclId::new(7), reach, CallerEvent::Miss);
+        // (b) Declared before it, delegating to a target declared after it.
+        t.note_inst_caller_event(DeclId::new(3), reach, edge(2));
+        t.note_inst_caller_event(DeclId::new(3), reach, edge(8));
+        // (c) Both before it (the mark's last declaration included).
+        t.note_inst_caller_event(DeclId::new(4), reach, edge(5));
+        t.note_inst_caller_event(DeclId::new(4), reach, CallerEvent::Miss);
+        t.note_inst_caller_event(DeclId::new(5), InstReach::Body, CallerEvent::Miss);
+        assert_eq!(t.sorted_inst_caller_events().len(), 4);
+        t.truncate(mark);
+        assert_eq!(
+            t.sorted_inst_caller_events(),
+            [
+                ((DeclId::new(4), reach), vec![edge(5), CallerEvent::Miss]),
+                ((DeclId::new(5), InstReach::Body), vec![CallerEvent::Miss]),
+            ]
+        );
+        assert!(t.inst_caller_events(DeclId::new(7), reach).is_empty());
+        assert!(t.inst_caller_events(DeclId::new(3), reach).is_empty());
+    }
+
+    /// §18.9.3 (WP-4999): dedup of `Edge`, `Miss`, and `Inst` holds past the
+    /// linear threshold (hash index), self-links are rejected, and a rollback
+    /// cascades across `Inst` links to a fixed point.
+    #[test]
+    fn caller_event_set_dedup_past_limit_and_rollback_cascade() {
+        let mut t = table(true);
+        let _ = dep_entry(&mut t);
+        let reach = InstReach::Definition;
+        // Dedup past INST_CALLER_HASH_THRESHOLD (= 16).
+        let host = DeclId::new(1);
+        assert!(!t.note_inst_caller_event(host, reach, CallerEvent::Inst(host, reach)));
+        for i in 2..=24 {
+            assert!(t.note_inst_caller_event(
+                host,
+                reach,
+                CallerEvent::Inst(DeclId::new(i), reach)
+            ));
+        }
+        assert!(t.note_inst_caller_event(host, reach, CallerEvent::Miss));
+        assert!(!t.note_inst_caller_event(host, reach, CallerEvent::Miss));
+        assert!(!t.note_inst_caller_event(host, reach, CallerEvent::Inst(DeclId::new(2), reach)));
+        assert!(!t.note_inst_caller_event(host, reach, CallerEvent::Inst(DeclId::new(24), reach)));
+        assert_eq!(t.inst_caller_events(host, reach).len(), 24);
+
+        // Rollback cascade: 2 -> 3 -> 4 (4 has a target past mark=5), plus
+        // surviving 5. Dropping 4 cascades to 3 and 2, leaving only 5.
+        let mut t2 = table(true);
+        let _ = dep_entry(&mut t2);
+        let mark = t2.mark(5);
+        assert!(t2.note_inst_caller_event(DeclId::new(6), reach, CallerEvent::Miss));
+        assert!(t2.note_inst_caller_event(
+            DeclId::new(4),
+            reach,
+            CallerEvent::Inst(DeclId::new(6), reach)
+        ));
+        assert!(t2.note_inst_caller_event(
+            DeclId::new(3),
+            reach,
+            CallerEvent::Inst(DeclId::new(4), reach)
+        ));
+        assert!(t2.note_inst_caller_event(
+            DeclId::new(2),
+            reach,
+            CallerEvent::Inst(DeclId::new(3), reach)
+        ));
+        assert!(t2.note_inst_caller_event(DeclId::new(5), reach, CallerEvent::Miss));
+        t2.truncate(mark);
+        assert_eq!(
+            t2.sorted_inst_caller_events(),
+            [((DeclId::new(5), reach), vec![CallerEvent::Miss])]
+        );
+    }
+
     /// §18.14.7: with the table on and keys off nothing is kept or
     /// allocated, and there is no memory row; keys on, the row is there
     /// with 0 rows until a key with rows commits.
@@ -3184,6 +4218,188 @@ mod tests {
         assert_eq!(t.subst_key(k_noacc_after).unaccounted(), None);
     }
 
+    /// A passed `Deduction` step marks a committed key with its identity
+    /// `diverged` in either order: every `Failed` key, a `Rejected` key only
+    /// at `Default`; other identities and repeats stay untouched; a rollback
+    /// drops the passes of templates it drops (§18.14.12, WP-5001).
+    #[test]
+    fn passed_deduction_steps_mark_contradicted_keys() {
+        use crate::written_refs::{DeductionStep, FailReason};
+        let mut t = table(true);
+        let ft = DeclId::new(3);
+        let ex = |step, index| DeductionExtra::new(step, 1, index).encode();
+        let commit = |t: &mut WrittenRefs, outcome, a, extra| {
+            let failure = (outcome == SubstOutcome::Failed).then_some(SubstFail {
+                entry: None,
+                child: SubstFail::NO_CHILD,
+                reason: FailReason::MISMATCH,
+            });
+            let account = SubstAccountCommit { unaccounted: 0, failure, ..Default::default() };
+            t.commit_subst_with_account(
+                SubstKind::Deduction,
+                outcome,
+                ft,
+                args(a),
+                extra,
+                &[],
+                &[],
+                account,
+            )
+            .unwrap()
+        };
+        let diverged = |t: &WrittenRefs, k| (t.subst_diverged(k), t.subst_key(k).unaccounted());
+        // Failed, then passed: marked once.
+        let failed = commit(&mut t, SubstOutcome::Failed, 1, ex(DeductionStep::Default, 1));
+        t.note_deduction_passed(ft, args(2), ex(DeductionStep::Default, 1));
+        t.note_deduction_passed(ft, args(1), ex(DeductionStep::Default, 2));
+        t.note_deduction_passed(ft, args(1), ex(DeductionStep::Signature, 0));
+        t.note_deduction_passed(DeclId::new(4), args(1), ex(DeductionStep::Default, 1));
+        assert_eq!(diverged(&t, failed), (false, Some(0)));
+        t.note_deduction_passed(ft, args(1), ex(DeductionStep::Default, 1));
+        t.note_deduction_passed(ft, args(1), ex(DeductionStep::Default, 1));
+        assert_eq!(diverged(&t, failed), (true, Some(1)));
+        // Passed, then failed: marked when committed.
+        t.note_deduction_passed(ft, args(5), ex(DeductionStep::Post, 0));
+        let late = commit(&mut t, SubstOutcome::Failed, 5, ex(DeductionStep::Post, 0));
+        assert_eq!(diverged(&t, late), (true, Some(1)));
+        // `Rejected`: only at `Default`.
+        let deduce = commit(&mut t, SubstOutcome::Rejected, 6, ex(DeductionStep::Deduce, 0));
+        t.note_deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0));
+        assert_eq!(diverged(&t, deduce), (false, Some(0)));
+        t.note_deduction_passed(ft, args(7), ex(DeductionStep::Default, 1));
+        let default = commit(&mut t, SubstOutcome::Rejected, 7, ex(DeductionStep::Default, 1));
+        assert_eq!(diverged(&t, default), (true, Some(1)));
+        assert!(t.deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0)));
+        assert_eq!(t.deduction_passed_sorted().len(), 8);
+        // A rollback drops the passes and failed regions of templates
+        // created after its mark.
+        let deduce = ex(DeductionStep::Deduce, 0);
+        let trailing = DeduceRegion::TrailingReturn;
+        t.note_deduction_failed_region(DeclId::new(4), args(1), deduce, trailing);
+        t.note_deduction_failed_region(ft, args(1), deduce, DeduceRegion::Params);
+        assert_eq!(t.deduction_failed_regions_sorted().len(), 2);
+        t.truncate(RefMark { entries: 0, decls: 3, token_less: 0 });
+        assert_eq!(t.deduction_failed_regions_sorted().len(), 1);
+        assert!(t.deduction_passed(ft, args(6), ex(DeductionStep::Deduce, 0)));
+        assert!(!t.deduction_passed(DeclId::new(4), args(1), ex(DeductionStep::Default, 1)));
+        // Keys off: nothing is recorded.
+        let mut off = table(false);
+        off.note_deduction_passed(ft, args(1), ex(DeductionStep::Default, 1));
+        assert!(off.deduction_passed_sorted().is_empty());
+    }
+
+    /// A `Deduce`-step pass contradicts a `Failed` key there when the
+    /// regions it substituted contain a region the key failed in (any pass
+    /// for `Neutral`); a key with no recorded region is never contradicted;
+    /// in either order (§18.14.12, WP-5001).
+    #[test]
+    fn deduce_step_passes_contradict_the_failed_region() {
+        use crate::written_refs::FailReason;
+        let mut t = table(true);
+        let ft = DeclId::new(3);
+        let deduce = DeductionExtra::new(DeductionStep::Deduce, 1, 0).encode();
+        let commit = |t: &mut WrittenRefs, a| {
+            let failure = Some(SubstFail {
+                entry: None,
+                child: SubstFail::NO_CHILD,
+                reason: FailReason::MISMATCH,
+            });
+            let account = SubstAccountCommit { unaccounted: 0, failure, ..Default::default() };
+            let k = SubstKind::Deduction;
+            t.commit_subst_with_account(
+                k,
+                SubstOutcome::Failed,
+                ft,
+                args(a),
+                deduce,
+                &[],
+                &[],
+                account,
+            )
+            .unwrap()
+        };
+        let pass = |t: &mut WrittenRefs, a, set: DeduceRegions| {
+            t.note_deduction_passed(ft, args(a), set.tag(deduce));
+        };
+        // A trailing return type failure, then a call's pass: not
+        // contradicted; a declaration's (whole type) pass is.
+        let trailing = commit(&mut t, 1);
+        pass(&mut t, 1, DeduceRegions::CALL);
+        assert!(!t.subst_diverged(trailing));
+        t.note_deduction_key_region(trailing, DeduceRegion::TrailingReturn);
+        assert!(!t.subst_diverged(trailing));
+        pass(&mut t, 1, DeduceRegions::WHOLE_NO_EXC);
+        assert!(t.subst_diverged(trailing));
+        // A parameter type failure, then a call's pass: contradicted.
+        let params = commit(&mut t, 2);
+        t.note_deduction_key_region(params, DeduceRegion::Params);
+        assert!(!t.subst_diverged(params));
+        pass(&mut t, 2, DeduceRegions::CALL);
+        assert!(t.subst_diverged(params));
+        // An address's pass first, then a call failing at a leading return
+        // type: marked when the region is recorded.
+        pass(&mut t, 3, DeduceRegions::WHOLE);
+        let leading = commit(&mut t, 3);
+        assert!(!t.subst_diverged(leading));
+        t.note_deduction_key_region(leading, DeduceRegion::LeadingReturn);
+        assert!(t.subst_diverged(leading));
+        // An exception specification failure: only a whole-type pass.
+        let exc = commit(&mut t, 4);
+        t.note_deduction_key_region(exc, DeduceRegion::ExceptionSpec);
+        pass(&mut t, 4, DeduceRegions::CALL.with(DeduceRegion::TrailingReturn));
+        pass(&mut t, 4, DeduceRegions::WHOLE_NO_EXC);
+        assert!(!t.subst_diverged(exc));
+        pass(&mut t, 4, DeduceRegions::WHOLE);
+        assert!(t.subst_diverged(exc));
+        // A `Neutral` failure (the constraints) is contradicted by any pass
+        // of the step, not by another step's.
+        let neutral = commit(&mut t, 5);
+        t.note_deduction_key_region(neutral, DeduceRegion::Neutral);
+        pass(&mut t, 5, DeduceRegions::NONE);
+        assert!(!t.subst_diverged(neutral));
+        pass(&mut t, 5, DeduceRegions::CALL);
+        assert!(t.subst_diverged(neutral));
+        assert_eq!(t.subst_key(neutral).unaccounted(), Some(1));
+        // Several failing points: a pass containing any of them.
+        let both = commit(&mut t, 6);
+        t.note_deduction_key_region(both, DeduceRegion::ExceptionSpec);
+        pass(&mut t, 6, DeduceRegions::CALL);
+        assert!(!t.subst_diverged(both));
+        t.note_deduction_key_region(both, DeduceRegion::Params);
+        assert!(t.subst_diverged(both));
+        assert_eq!(t.deduction_failed_regions_sorted().len(), 7);
+    }
+
+    /// The region tags round-trip and validate (§18.14.12, WP-5001).
+    #[test]
+    fn deduce_region_tags() {
+        let deduce = DeductionExtra::new(DeductionStep::Deduce, 2, 0);
+        let post = DeductionExtra::new(DeductionStep::Post, 2, 0);
+        for r in DeduceRegion::ALL {
+            assert_eq!(DeduceRegion::split(r.tag(deduce.encode())), (deduce.encode(), Some(r)));
+            assert_eq!(DeduceRegion::tagged_ok(r.tag(deduce.encode())), Some(deduce));
+            assert_eq!(DeduceRegion::tagged_ok(r.tag(post.encode())), None);
+        }
+        assert_eq!(DeduceRegion::split(deduce.encode() | 5 << 28).1, None);
+        for set in DeduceRegions::PASSES {
+            assert_eq!(DeduceRegions::split(set.tag(deduce.encode())), (deduce.encode(), set));
+            assert_eq!(DeduceRegions::tagged_ok(set.tag(deduce.encode())), Some(deduce));
+            assert_eq!(DeduceRegions::tagged_ok(set.tag(post.encode())), None);
+            assert!(set.contains(DeduceRegion::Neutral));
+            assert!(set.contains(DeduceRegion::Params));
+            assert!(set.contains(DeduceRegion::LeadingReturn));
+        }
+        assert_eq!(DeduceRegions::tagged_ok(post.encode()), Some(post));
+        assert_eq!(DeduceRegions::tagged_ok(deduce.encode()), None);
+        let odd = DeduceRegions::NONE.with(DeduceRegion::ExceptionSpec);
+        assert_eq!(DeduceRegions::tagged_ok(odd.tag(deduce.encode())), None);
+        assert!(!DeduceRegions::NONE.contains(DeduceRegion::Neutral));
+        assert!(!DeduceRegions::CALL.contains(DeduceRegion::TrailingReturn));
+        assert!(DeduceRegions::WHOLE_NO_EXC.contains(DeduceRegion::TrailingReturn));
+        assert!(!DeduceRegions::WHOLE_NO_EXC.contains(DeduceRegion::ExceptionSpec));
+        assert!(DeduceRegions::WHOLE.contains(DeduceRegion::ExceptionSpec));
+    }
+
     /// PR1 carry-forward: `DeductionExtra::try_new` rejects `index > u16::MAX`
     /// on indexed steps (`Explicit`, `Default`), ignores index on non-indexed
     /// steps, and saturates `explicit_count` at 255.
@@ -3302,10 +4518,20 @@ mod tests {
             (7, RegionPart::ParamType),
             (8, RegionPart::Noexcept),
             (9, RegionPart::Explicit),
+            (10, RegionPart::BaseClause),
+            (11, RegionPart::VarInit),
+            (12, RegionPart::ConstexprBody),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(10), None);
+        assert_eq!(RegionPart::from_u8(13), None);
+        assert!(RegionPart::BaseClause.belongs_to(SubstKind::BaseClause));
+        assert!(!RegionPart::BaseClause.belongs_to(SubstKind::Deduction));
+        assert!(!RegionPart::Args.belongs_to(SubstKind::BaseClause));
+        assert!(RegionPart::VarInit.belongs_to(SubstKind::VarInit));
+        assert!(!RegionPart::VarInit.belongs_to(SubstKind::BaseClause));
+        assert!(RegionPart::ConstexprBody.belongs_to(SubstKind::ConstexprBody));
+        assert!(!RegionPart::ConstexprBody.belongs_to(SubstKind::VarInit));
         for part in [
             RegionPart::ReturnType,
             RegionPart::ParamType,
@@ -3461,8 +4687,8 @@ mod tests {
         let link = |t: &mut WrittenRefs, place, key, owner| {
             t.link_attempt(place, key, owner, |d| d, |_| None)
         };
-        // Non-Deduction/PartialMatch target is ignored; self-link is ignored.
-        assert!(!link(&mut t, w_place0, alias, AttemptOwner::Unit));
+        // An out-of-range target is ignored; self-link is ignored.
+        assert!(!link(&mut t, w_place0, SubstKeyId::from_index(99), AttemptOwner::Unit));
         assert!(!link(
             &mut t,
             SelectionPlace::Subst(ded_kept),
@@ -3600,6 +4826,17 @@ mod tests {
         let mut places = t.subst_attempt_places(ded_kept_remapped).to_vec();
         places.sort_unstable();
         assert_eq!(places, vec![w_place0, SelectionPlace::Subst(alias), se0]);
+
+        // WP-4981: a key of another kind links too, both ways, and derives
+        // no `UnrecordedSelection` from a row that records no selection.
+        assert!(link(&mut t, w_place0, alias, AttemptOwner::Unit));
+        assert_eq!(t.subst_attempt_places(alias), &[w_place0]);
+        assert!(t.subst_attempts_at(w_place0).contains(&alias));
+        assert_eq!(t.subst_place_incomplete(alias), None);
+        t.note_place_incomplete(alias, PlaceIncomplete::ClassDefinition);
+        assert_eq!(t.subst_place_incomplete(alias), Some(PlaceIncomplete::ClassDefinition));
+        t.note_place_incomplete(alias, PlaceIncomplete::UnsweptSpecReplay);
+        assert_eq!(t.subst_place_incomplete(alias), Some(PlaceIncomplete::UnsweptSpecReplay));
     }
 
     /// WP-4790 §2.3 & Case 19: `WrittenRefs::link_attempt` enforces the home
@@ -3754,5 +4991,137 @@ mod tests {
             |d| d,
             parent_ctx,
         ));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises waiter reversal, no-account commit, diverged clamp, and truncate"
+    )]
+    fn unlinked_waiters_reverse_on_commit_and_survive_truncate() {
+        use crate::ids::RawId as _;
+
+        let mut t = table(true);
+        let e0 = dep_entry(&mut t);
+        let mark = t.mark(10);
+        let e1 = dep_entry(&mut t);
+        let d_alias = SubstDelegation {
+            kind: SubstKind::Alias,
+            template: DeclId::new(2),
+            args: ArgListId::new(1),
+            extra: 0,
+        };
+        let d_sat = SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: DeclId::new(3),
+            args: ArgListId::new(2),
+            extra: 0,
+        };
+        let d_noacc = SubstDelegation {
+            kind: SubstKind::DefaultArg,
+            template: DeclId::new(4),
+            args: ArgListId::new(3),
+            extra: DeclId::new(5).raw(),
+        };
+
+        // Caller waiting on duplicate edge to `d_alias` plus one edge to `d_noacc`.
+        let caller = t
+            .commit_subst_with_account(
+                SubstKind::DefaultArg,
+                SubstOutcome::Substituted,
+                DeclId::new(6),
+                ArgListId::new(4),
+                DeclId::new(7).raw(),
+                &[row(e0, 8)],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 3,
+                    delegations: &[d_alias, d_alias, d_noacc],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        t.note_subst_unlinked_delegation(caller, d_alias);
+        t.note_subst_unlinked_delegation(caller, d_alias);
+        t.note_subst_unlinked_delegation(caller, d_noacc);
+
+        // Committing `d_noacc` with `SUBST_NO_ACCOUNT` does NOT decrement `caller`.
+        t.commit_subst_with_account(
+            d_noacc.kind,
+            SubstOutcome::Substituted,
+            d_noacc.template,
+            d_noacc.args,
+            d_noacc.extra,
+            &[],
+            &[],
+            SubstAccountCommit::default(),
+        )
+        .unwrap();
+        assert_eq!(t.subst_key(caller).unaccounted(), Some(3));
+
+        // Committing `d_alias` with a numeric account reverses BOTH waiting edges.
+        t.commit_subst_with_account(
+            d_alias.kind,
+            SubstOutcome::Substituted,
+            d_alias.template,
+            d_alias.args,
+            d_alias.extra,
+            &[row(e0, 9)],
+            &[],
+            SubstAccountCommit { unaccounted: 0, ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(t.subst_key(caller).unaccounted(), Some(1));
+
+        // Diverged key keeps minimum unaccounted count of 1.
+        t.mark_subst_diverged(caller);
+        assert_eq!(t.subst_key(caller).unaccounted(), Some(2));
+        t.adjust_subst_unaccounted(caller, -10);
+        assert_eq!(t.subst_key(caller).unaccounted(), Some(1));
+
+        // Truncation dropping a `Substituted` accounted child (`d_sat`) charges
+        // `+1` to its kept caller and registers a waiter so a later re-commit
+        // reverses the charge back to 0.
+        let sat_caller = t
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(8),
+                ArgListId::new(5),
+                0,
+                &[row(e0, 8)],
+                &[],
+                SubstAccountCommit { unaccounted: 0, delegations: &[d_sat], ..Default::default() },
+            )
+            .unwrap();
+        let _sat_child = t
+            .commit_subst_with_account(
+                d_sat.kind,
+                SubstOutcome::Substituted,
+                d_sat.template,
+                d_sat.args,
+                d_sat.extra,
+                &[row(e1, 9)],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap();
+        t.truncate(mark);
+        let sat_caller_after =
+            t.subst_key_of(SubstKind::Alias, DeclId::new(8), ArgListId::new(5), 0).unwrap();
+        assert_eq!(sat_caller_after, sat_caller);
+        assert_eq!(t.subst_key(sat_caller_after).unaccounted(), Some(1));
+        t.commit_subst_with_account(
+            d_sat.kind,
+            SubstOutcome::Substituted,
+            d_sat.template,
+            d_sat.args,
+            d_sat.extra,
+            &[row(e0, 9)],
+            &[],
+            SubstAccountCommit { unaccounted: 0, ..Default::default() },
+        )
+        .unwrap();
+        assert_eq!(t.subst_key(sat_caller_after).unaccounted(), Some(0));
     }
 }

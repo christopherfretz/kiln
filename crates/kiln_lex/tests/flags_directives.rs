@@ -127,3 +127,29 @@ fn lex_in_range() {
     assert_eq!(lx.diagnostics().len(), 0);
     assert_eq!(lx.mode(), LexMode::Normal);
 }
+
+/// [lex.phases]/1.2, [cpp.pre]: `line_start` is just after the last line
+/// terminator skipped as white space (LF, CR, CR LF); one in a block
+/// comment or a line splice does not start a line.
+#[test]
+fn lex_line_start() {
+    let text = "a\n  /*\r*/ #b\\\n c\r\nd\re";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("<test>", text.to_owned()).unwrap();
+    let interner = Interner::new();
+    let mut lx = Lexer::new(&sm, &interner, file, sm.loc(file, 0), cxx26());
+    assert_eq!(lx.line_start(), 0);
+    let mut starts = Vec::new();
+    loop {
+        let t = lx.next();
+        if t.kind == TokKind::Eof {
+            break;
+        }
+        starts.push((lx.spelling(&t).into_owned(), lx.line_start()));
+    }
+    let want: Vec<(String, u32)> = [("a", 0), ("#", 2), ("b", 2), ("c", 2), ("d", 18), ("e", 20)]
+        .iter()
+        .map(|&(s, n)| (s.to_owned(), n))
+        .collect();
+    assert_eq!(starts, want);
+}

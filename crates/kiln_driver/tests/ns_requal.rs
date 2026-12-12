@@ -268,7 +268,7 @@ fn full_lookup_set_matters_even_if_the_selected_overload_stays() {
 }
 
 #[test]
-fn qualifying_a_call_cannot_remove_even_a_losing_adl_candidate() {
+fn qualifying_a_call_may_drop_a_losing_adl_candidate() {
     let src = concat!(
         "namespace assoc { struct Arg {}; long f(Arg, long); }\n",
         "int f(assoc::Arg, int);\n",
@@ -281,7 +281,9 @@ fn qualifying_a_call_cannot_remove_even_a_losing_adl_candidate() {
         let tu = NsRef::Real(fe.ast.tu);
         let session =
             RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
-        assert_eq!(requal_admissible(&session, plain, tu, true), Err(RequalReason::HiddenEntity));
+        // The qualified set keeps the winner and drops only the losing
+        // `assoc::f`: overload resolution selects `::f` again (WP-5135).
+        assert_eq!(requal_admissible(&session, plain, tu, true), Ok(vec![]));
         assert_eq!(respell_admissible(&session, qualified, 0, tu, true), Ok(vec![]));
     });
 }
@@ -1813,7 +1815,6 @@ fn unsupported_spelling_requests_have_distinct_refusals() {
         for (token, prefix, role, reason) in [
             ("N::f()", "N::", RefRole::Expr, R::NotLeader),
             ("x+x", "x", RefRole::Operator, R::NoNameToken),
-            ("CALLEE()", "", RefRole::Expr, R::InsideMacroInvocation),
             ("f(t)", "", RefRole::Expr, R::DependentName),
             ("S* self", "", RefRole::Type, R::InjectedClassName),
             ("b.member", "b.", RefRole::Member, R::NotNamespaceMember),
@@ -1823,6 +1824,11 @@ fn unsupported_spelling_requests_have_distinct_refusals() {
             let r = row(fe, src.find(token).unwrap() + prefix.len(), role);
             assert_eq!(requal_admissible(&session, r, target, true), Err(reason), "{token}");
         }
+        // KM-3: the name written in the object-like macro's body lands once,
+        // after `{`, so `#define CALLEE ::N::f` is certified.
+        let r = row(fe, src.find("CALLEE()").unwrap(), RefRole::Expr);
+        let path = requal_admissible(&session, r, target, true).unwrap();
+        assert_eq!(spell(fe.ast, &path, true), "::N::");
     });
 }
 
@@ -3849,3 +3855,25 @@ mod wp4777;
 mod wp4782;
 #[path = "ns_requal/wp4784.rs"]
 mod wp4784;
+#[path = "ns_requal/wp4963.rs"]
+mod wp4963;
+#[path = "ns_requal/wp4968.rs"]
+mod wp4968;
+#[path = "ns_requal/wp4969.rs"]
+mod wp4969;
+#[path = "ns_requal/wp4973.rs"]
+mod wp4973;
+#[path = "ns_requal/wp4984.rs"]
+mod wp4984;
+#[path = "ns_requal/wp5025.rs"]
+mod wp5025;
+#[path = "ns_requal/wp5132.rs"]
+mod wp5132;
+#[path = "ns_requal/wp5135.rs"]
+mod wp5135;
+#[path = "ns_requal/wp5137.rs"]
+mod wp5137;
+#[path = "ns_requal/wp5163.rs"]
+mod wp5163;
+#[path = "ns_requal/wp5167.rs"]
+mod wp5167;

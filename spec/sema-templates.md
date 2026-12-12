@@ -1315,6 +1315,15 @@ instantiation is not a definition:
   `ParseClassSpecifier`; WP-3846,
   `temp.explicit/class-definition-without-template-id.cpp`).
 Test `tests/conformance/temp.explicit/instantiation-with-definition.cpp`.
+An explicit instantiation of a class template, member class template, member
+class of a class template specialization, or member union may qualify its
+elaborated-type-specifier with a `decltype(...)` nested-name-specifier
+([temp.explicit]/3, [expr.prim.id.qual]/1; WP-4917), whereas declarative tag
+forms (explicit/partial specializations and tag declarations or definitions,
+including an explicit instantiation recovered as an explicit specialization
+because it has a body) diagnose `sema_decltype_in_declarator` at the name
+([expr.prim.id.qual]/3; `act_on_tag_qual`, `act_on_class_template_id_tag`).
+Tests `temp.explicit/decltype-qualifier-{verify,ir,two-tu-run}.cpp`.
 After a template-id declarator-id a `(` always starts a parameter clause
 (clang `Declarator::mayBeFollowedByCXXDirectInit` is false for a
 non-identifier name; parse.md §2): `template int t<char>(1);` and
@@ -5117,6 +5126,23 @@ here because the GCC cases reaching them are template tests:
   `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
   around written expressions (`CXXTemporaryObjectExpr`, `CallExpr`, etc.)
   stay intact because the shared inner expression is not rebuilt. The
+  full-expression of a `return` operand and of a default argument is the
+  exception: as clang's `TransformInitializer` does for them
+  (`TransformReturnStmt`, `SubstDefaultArgument`), the instantiation
+  strips the pattern's `ExprWithCleanups` before it substitutes the
+  operand (`Substituter::without_cleanups`), and the rebuilt `return` or
+  default argument finishes a full-expression of its own around the
+  operand's conversion. The pattern could not convert the operand to a
+  deduced or dependent return type or to a dependent parameter type, so
+  the instantiation does, and the operand's temporaries must outlive that
+  conversion ([class.temporary]/4). Before WP-5103 the conversion wrapped
+  the shared `ExprWithCleanups`: `return X(0).v;` in a generic lambda, a
+  lambda of a template or a function template with a deduced return type
+  read `v` after `X(0)` was destroyed, and constant evaluation rejected
+  it as a read outside its lifetime
+  (`tests/conformance/class.temporary/instantiated-return-temporary-constexpr-cxx17.cpp`,
+  `instantiated-return-temporary-constexpr.cpp`,
+  `instantiated-return-temporary-dangling.cpp`). The
   checks clang would redo by rebuilding it are replayed
   from what the definition recorded: designator warnings of a list
   (WP-196) and `-Wnull-dereference` (spec/sema.md §5.15, WP-235).

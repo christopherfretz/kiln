@@ -1,0 +1,650 @@
+19:32-19:33  type  'T' -> T@19:16 in=legacy::detail::Box::t@19:34
+20:1-20:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator+@20:5
+20:21-20:24  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@20:26
+20:34-20:37  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator+@20:38
+20:54-20:57  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@20:59
+21:1-21:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator-@21:5
+21:21-21:24  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@21:26
+21:34-21:37  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator-@21:38
+21:54-21:57  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@21:59
+22:1-22:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator*@22:5
+22:21-22:24  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@22:26
+22:34-22:37  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator*@22:38
+22:54-22:57  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@22:59
+23:1-23:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator/@23:5
+23:21-23:24  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@23:26
+23:34-23:37  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator/@23:38
+23:54-23:57  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@23:59
+24:1-24:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator+=@24:5
+24:16-24:19  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@24:21
+24:29-24:32  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator+=@24:33
+24:44-24:47  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@24:49
+25:1-25:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator-=@25:5
+25:16-25:19  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@25:21
+25:29-25:32  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator-=@25:33
+25:44-25:47  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@25:49
+26:1-26:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator*=@26:5
+26:16-26:19  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@26:21
+26:29-26:32  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator*=@26:33
+26:44-26:47  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@26:49
+27:1-27:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator/=@27:5
+27:16-27:19  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@27:21
+27:29-27:32  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator/=@27:33
+27:44-27:47  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@27:49
+28:23-28:26  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@28:28
+28:58-28:61  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@28:63
+29:23-29:26  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@29:28
+29:58-29:61  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@29:63
+30:22-30:25  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@30:27
+30:56-30:59  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@30:61
+31:1-31:3  type  'Aw' -> legacy::detail::Aw@18:8 in=legacy::detail::operator co_await@31:4
+31:28-31:31  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@31:33
+31:36-31:38  type  'Aw' -> legacy::detail::Aw@18:8 in=legacy::detail::operator co_await@31:39
+31:57-31:60  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@31:63
+32:1-32:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_x@32:5
+32:39-32:42  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_y@32:43
+33:1-33:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_p@33:5
+33:39-33:42  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_q@33:43
+34:19-34:22  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator<<@34:23
+34:40-34:43  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@34:45
+34:47-34:48  type  'T' -> T@34:16 in=(anonymous)@34:48
+34:67-34:68  type  'T' -> T@34:16 in=legacy::detail::operator<<@34:23
+35:19-35:22  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator>>@35:23
+35:40-35:43  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@35:45
+35:47-35:48  type  'T' -> T@35:16 in=(anonymous)@35:48
+35:67-35:68  type  'T' -> T@35:16 in=legacy::detail::operator>>@35:23
+36:19-36:22  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator^@36:23
+36:39-36:42  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@36:44
+36:46-36:47  type  'T' -> T@36:16 in=(anonymous)@36:47
+37:19-37:22  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_t@37:23
+38:19-38:20  type  'T' -> T@38:16 in=legacy::detail::tf@38:21
+38:24-38:25  type  'T' -> T@38:16 in=(anonymous)@38:25
+42:18-42:21  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::C::operator const Big *@42:3
+42:48-42:51  template  'Box' -> legacy::detail::Box@19:26 in=legacy::detail::C::operator const Box<int> *@42:33
+43:12-43:15  template  'Box' -> legacy::detail::Box@19:26 in=legacy::detail::C::operator Box<int>@43:3
+43:39-43:42  template  'Box' -> legacy::detail::Box@19:26 in=legacy::detail::C::operator Box<long>@43:30
+50:3-50:4  type  'C' -> legacy::detail::C@39:8 in=legacy::detail::C::operator->@50:6 how=injected
+50:26-50:27  type  'C' -> legacy::detail::C@39:8 in=legacy::detail::C::operator->@50:29 how=injected
+54:28-54:29  type  'T' -> T@54:18 in=(anonymous)@54:29
+57:1-57:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator%@57:5
+57:21-57:24  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@57:26
+57:34-57:35  type  'F' -> legacy::detail::F@56:8 in=(anonymous)@57:37
+57:40-57:43  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator%@57:44
+57:60-57:63  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@57:65
+57:67-57:68  type  'F' -> legacy::detail::F@56:8 in=(anonymous)@57:70
+58:1-58:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator%@58:5
+58:21-58:24  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@58:26
+58:28-58:29  type  'F' -> legacy::detail::F@56:8 in=(anonymous)@58:31
+59:8-59:9  redecl  'F' -> legacy::detail::F@56:8 in=legacy::detail::F@59:8
+60:10-60:13  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::F::@60:14
+60:30-60:33  type  'Big' -> legacy::detail::Big@17:8 in=a@60:35
+60:44-60:45  type  'F' -> legacy::detail::F@56:8 in=(anonymous)@60:47 how=injected
+60:14-60:23  elaborated  'operator%' -> legacy::detail::operator%@57:5 in=legacy::detail::F::@60:14
+61:10-61:13  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::F::@61:14
+61:30-61:33  type  'Big' -> legacy::detail::Big@17:8 in=a@61:35
+61:38-61:39  type  'F' -> legacy::detail::F@56:8 in=(anonymous)@61:41 how=injected
+61:14-61:23  elaborated  'operator%' -> legacy::detail::operator%@57:44 in=legacy::detail::F::@61:14
+62:10-62:13  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::F::@62:14
+62:30-62:33  type  'Big' -> legacy::detail::Big@17:8 in=a@62:35
+62:38-62:39  type  'F' -> legacy::detail::F@56:8 in=(anonymous)@62:66 how=injected
+62:14-62:23  elaborated  'operator%' -> legacy::detail::operator%@58:5 in=legacy::detail::F::@62:14
+60:58-60:59  expr  'a' -> a@60:35 in=legacy::detail::operator%@60:14
+61:52-61:55  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator%@61:14
+61:56-61:57  expr  'a' -> a@61:35 in=legacy::detail::operator%@61:14
+61:58-61:59  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator%@61:14
+67:1-67:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator+@67:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+67:9-67:12  type  'Big' -> legacy::detail::Big@17:8 q=67:1 in=legacy::detail::operator+@67:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+67:13-67:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator+@67:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+67:37-67:40  type  'Big' -> legacy::detail::Big@17:8 in=a@67:42
+67:61-67:64  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator+@67:21
+67:65-67:66  expr  'a' -> a@67:42 in=legacy::detail::operator+@67:21
+67:67-67:68  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator+@67:21
+67:71-67:72  expr  'b' -> b@67:49 in=legacy::detail::operator+@67:21
+67:21-67:30  redecl  'operator+' -> legacy::detail::operator+@20:5 q=67:13 in=legacy::detail::operator+@67:21 routes=qual(legacy::detail@16:30->legacy::detail::operator+@20:5),qual(legacy::detail@16:30->legacy::detail::operator+@20:38)
+68:1-68:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator+@68:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+68:9-68:12  type  'Big' -> legacy::detail::Big@17:8 q=68:1 in=legacy::detail::operator+@68:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+68:13-68:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator+@68:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+68:37-68:40  type  'Big' -> legacy::detail::Big@17:8 in=a@68:42
+68:64-68:65  expr  'a' -> a@68:42 in=legacy::detail::x@68:60
+68:66-68:67  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::x@68:60
+68:69-68:70  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:77-68:78  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:85-68:86  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:93-68:94  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:101-68:102  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:109-68:110  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:117-68:118  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:125-68:126  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:140-68:143  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator+@68:21
+68:144-68:145  expr  'x' -> legacy::detail::x@68:60 in=legacy::detail::operator+@68:21
+68:148-68:149  expr  'b' -> b@68:50 in=legacy::detail::operator+@68:21
+68:21-68:30  redecl  'operator+' -> legacy::detail::operator+@20:38 q=68:13 in=legacy::detail::operator+@68:21 routes=qual(legacy::detail@16:30->legacy::detail::operator+@67:21),qual(legacy::detail@16:30->legacy::detail::operator+@20:38)
+69:5-69:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator<=>@69:13 routes=ord(legacy@16:11->legacy::detail@16:30)
+69:31-69:34  type  'Big' -> legacy::detail::Big@17:8 in=a@69:36
+69:55-69:56  expr  'a' -> a@69:36 in=legacy::detail::operator<=>@69:13
+69:57-69:58  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator<=>@69:13
+69:61-69:62  expr  'b' -> b@69:43 in=legacy::detail::operator<=>@69:13
+69:13-69:24  redecl  'operator<=>' -> legacy::detail::operator<=>@29:5 q=69:5 in=legacy::detail::operator<=>@69:13 routes=qual(legacy::detail@16:30->legacy::detail::operator<=>@29:5),qual(legacy::detail@16:30->legacy::detail::operator<=>@29:40)
+70:5-70:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator<=>@70:13 routes=ord(legacy@16:11->legacy::detail@16:30)
+70:31-70:34  type  'Big' -> legacy::detail::Big@17:8 in=a@70:36
+70:60-70:61  expr  'a' -> a@70:36 in=legacy::detail::operator<=>@70:13
+70:62-70:63  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator<=>@70:13
+70:66-70:67  expr  'b' -> b@70:44 in=legacy::detail::operator<=>@70:13
+70:13-70:24  redecl  'operator<=>' -> legacy::detail::operator<=>@29:40 q=70:5 in=legacy::detail::operator<=>@70:13 routes=qual(legacy::detail@16:30->legacy::detail::operator<=>@69:13),qual(legacy::detail@16:30->legacy::detail::operator<=>@29:40)
+71:1-71:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator co_await@71:20 routes=ord(legacy@16:11->legacy::detail@16:30)
+71:9-71:11  type  'Aw' -> legacy::detail::Aw@18:8 q=71:1 in=legacy::detail::operator co_await@71:20 routes=qual(legacy::detail@16:30->legacy::detail::Aw@18:8)
+71:12-71:18  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator co_await@71:20 routes=ord(legacy@16:11->legacy::detail@16:30)
+71:44-71:47  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@71:49
+71:60-71:62  type  'Aw' -> legacy::detail::Aw@18:8 in=legacy::detail::operator co_await@71:20
+71:20-71:37  redecl  'operator co_await' -> legacy::detail::operator co_await@31:4 q=71:12 in=legacy::detail::operator co_await@71:20 routes=qual(legacy::detail@16:30->legacy::detail::operator co_await@31:4),qual(legacy::detail@16:30->legacy::detail::operator co_await@31:39)
+72:1-72:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator co_await@72:20 routes=ord(legacy@16:11->legacy::detail@16:30)
+72:9-72:11  type  'Aw' -> legacy::detail::Aw@18:8 q=72:1 in=legacy::detail::operator co_await@72:20 routes=qual(legacy::detail@16:30->legacy::detail::Aw@18:8)
+72:12-72:18  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator co_await@72:20 routes=ord(legacy@16:11->legacy::detail@16:30)
+72:38-72:41  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@72:44
+72:106-72:107  expr  'x' -> legacy::detail::x@72:53 in=legacy::detail::operator co_await@72:20
+72:116-72:118  type  'Aw' -> legacy::detail::Aw@18:8 in=legacy::detail::operator co_await@72:20
+72:20-72:37  redecl  'operator co_await' -> legacy::detail::operator co_await@31:39 q=72:12 in=legacy::detail::operator co_await@72:20 routes=qual(legacy::detail@16:30->legacy::detail::operator co_await@71:20),qual(legacy::detail@16:30->legacy::detail::operator co_await@31:39)
+73:1-73:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_x@73:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+73:9-73:12  type  'Big' -> legacy::detail::Big@17:8 q=73:1 in=legacy::detail::operator""_x@73:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+73:13-73:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_x@73:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+73:65-73:68  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_x@73:21
+73:74-73:75  expr  'n' -> n@73:53 in=legacy::detail::operator""_x@73:21
+73:21-73:33  redecl  'operator""_x' -> legacy::detail::operator""_x@32:5 q=73:13 in=legacy::detail::operator""_x@73:21 routes=qual(legacy::detail@16:30->legacy::detail::operator""_x@32:5)
+74:1-74:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_y@74:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+74:9-74:12  type  'Big' -> legacy::detail::Big@17:8 q=74:1 in=legacy::detail::operator""_y@74:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+74:13-74:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_y@74:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+74:65-74:68  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_y@74:21
+74:74-74:75  expr  'n' -> n@74:53 in=legacy::detail::operator""_y@74:21
+74:21-74:33  redecl  'operator""_y' -> legacy::detail::operator""_y@32:43 q=74:13 in=legacy::detail::operator""_y@74:21 routes=qual(legacy::detail@16:30->legacy::detail::operator""_y@32:43)
+75:1-75:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_p@75:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+75:9-75:12  type  'Big' -> legacy::detail::Big@17:8 q=75:1 in=legacy::detail::operator""_p@75:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+75:13-75:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_p@75:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+75:66-75:69  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_p@75:21
+75:75-75:76  expr  'n' -> n@75:54 in=legacy::detail::operator""_p@75:21
+75:21-75:34  redecl  'operator"" _p' -> legacy::detail::operator""_p@33:5 q=75:13 in=legacy::detail::operator""_p@75:21 routes=qual(legacy::detail@16:30->legacy::detail::operator""_p@33:5)
+76:1-76:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_q@76:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+76:9-76:12  type  'Big' -> legacy::detail::Big@17:8 q=76:1 in=legacy::detail::operator""_q@76:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+76:13-76:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_q@76:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+76:66-76:69  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_q@76:21
+76:75-76:76  expr  'n' -> n@76:54 in=legacy::detail::operator""_q@76:21
+76:21-76:34  redecl  'operator"" _q' -> legacy::detail::operator""_q@33:43 q=76:13 in=legacy::detail::operator""_q@76:21 routes=qual(legacy::detail@16:30->legacy::detail::operator""_q@33:43)
+77:21-77:27  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_t@77:41 routes=ord(legacy@16:11->legacy::detail@16:30)
+77:29-77:32  type  'Big' -> legacy::detail::Big@17:8 q=77:21 in=legacy::detail::operator""_t@77:41 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+77:33-77:39  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_t@77:41 routes=ord(legacy@16:11->legacy::detail@16:30)
+77:65-77:68  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_t@77:41
+77:84-77:85  expr  'C' -> C@77:18 in=legacy::detail::operator""_t@77:41
+77:41-77:53  redecl  'operator""_t' -> legacy::detail::operator""_t@37:23 q=77:33 in=legacy::detail::operator""_t@77:41 routes=qual(legacy::detail@16:30->legacy::detail::operator""_t@37:23)
+80:1-80:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator-@80:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+80:9-80:12  type  'Big' -> legacy::detail::Big@17:8 q=80:1 in=legacy::detail::operator-@80:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+80:13-80:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator-@80:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+80:37-80:40  type  'Big' -> legacy::detail::Big@17:8 in=a@80:42
+80:61-80:64  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator-@80:21
+80:65-80:66  expr  'a' -> a@80:42 in=legacy::detail::operator-@80:21
+80:67-80:68  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator-@80:21
+80:71-80:72  expr  'b' -> b@80:49 in=legacy::detail::operator-@80:21
+80:21-80:30  redecl  'operator-' -> legacy::detail::operator-@21:5 q=80:13 in=legacy::detail::operator-@80:21 routes=qual(legacy::detail@16:30->legacy::detail::operator-@21:5),qual(legacy::detail@16:30->legacy::detail::operator-@21:38)
+81:1-81:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator-@81:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+81:9-81:12  type  'Big' -> legacy::detail::Big@17:8 q=81:1 in=legacy::detail::operator-@81:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+81:13-81:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator-@81:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+81:37-81:40  type  'Big' -> legacy::detail::Big@17:8 in=a@81:42
+81:21-81:30  redecl  'operator-' -> legacy::detail::operator-@21:38 q=81:13 in=legacy::detail::operator-@81:21 routes=qual(legacy::detail@16:30->legacy::detail::operator-@80:21),qual(legacy::detail@16:30->legacy::detail::operator-@21:38)
+82:6-82:12  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator==@82:14 routes=ord(legacy@16:11->legacy::detail@16:30)
+82:31-82:34  type  'Big' -> legacy::detail::Big@17:8 in=a@82:36
+82:55-82:56  expr  'a' -> a@82:36 in=legacy::detail::operator==@82:14
+82:57-82:58  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator==@82:14
+82:62-82:63  expr  'b' -> b@82:43 in=legacy::detail::operator==@82:14
+82:14-82:24  redecl  'operator==' -> legacy::detail::operator==@28:6 q=82:6 in=legacy::detail::operator==@82:14 routes=qual(legacy::detail@16:30->legacy::detail::operator==@28:6),qual(legacy::detail@16:30->legacy::detail::operator==@28:41)
+83:6-83:12  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator==@83:14 routes=ord(legacy@16:11->legacy::detail@16:30)
+83:31-83:34  type  'Big' -> legacy::detail::Big@17:8 in=a@83:36
+83:112-83:113  expr  'a' -> a@83:36 in=legacy::detail::operator==@83:14
+83:114-83:115  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator==@83:14
+83:119-83:120  expr  'b' -> b@83:44 in=legacy::detail::operator==@83:14
+83:14-83:24  redecl  'operator==' -> legacy::detail::operator==@28:41 q=83:6 in=legacy::detail::operator==@83:14 routes=qual(legacy::detail@16:30->legacy::detail::operator==@82:14),qual(legacy::detail@16:30->legacy::detail::operator==@28:41)
+84:6-84:12  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator&@84:14 routes=ord(legacy@16:11->legacy::detail@16:30)
+84:30-84:33  type  'Big' -> legacy::detail::Big@17:8 in=a@84:35
+84:54-84:55  expr  'a' -> a@84:35 in=legacy::detail::operator&@84:14
+84:56-84:57  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator&@84:14
+84:60-84:61  expr  'b' -> b@84:42 in=legacy::detail::operator&@84:14
+84:14-84:23  redecl  'operator&' -> legacy::detail::operator&@30:6 q=84:6 in=legacy::detail::operator&@84:14 routes=qual(legacy::detail@16:30->legacy::detail::operator&@30:6),qual(legacy::detail@16:30->legacy::detail::operator&@30:40)
+85:6-85:12  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator&@85:14 routes=ord(legacy@16:11->legacy::detail@16:30)
+85:30-85:33  type  'Big' -> legacy::detail::Big@17:8 in=a@85:35
+85:109-85:110  expr  'a' -> a@85:35 in=legacy::detail::operator&@85:14
+85:111-85:112  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator&@85:14
+85:115-85:116  expr  'b' -> b@85:43 in=legacy::detail::operator&@85:14
+85:14-85:23  redecl  'operator&' -> legacy::detail::operator&@30:40 q=85:6 in=legacy::detail::operator&@85:14 routes=qual(legacy::detail@16:30->legacy::detail::operator&@84:14),qual(legacy::detail@16:30->legacy::detail::operator&@30:40)
+86:19-86:25  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator<<@86:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+86:27-86:30  type  'Big' -> legacy::detail::Big@17:8 q=86:19 in=legacy::detail::operator<<@86:39 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+86:31-86:37  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator<<@86:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+86:56-86:59  type  'Big' -> legacy::detail::Big@17:8 in=a@86:61
+86:64-86:65  type  'T' -> T@86:16 in=(anonymous)@86:65
+86:84-86:85  type  'T' -> T@86:16 in=legacy::detail::operator<<@86:39
+86:101-86:102  expr  'a' -> a@86:61 in=legacy::detail::operator<<@86:39
+86:39-86:49  redecl  'operator<<' -> legacy::detail::operator<<@34:23 q=86:31 in=legacy::detail::operator<<@86:39 routes=qual(legacy::detail@16:30->legacy::detail::operator<<@34:23)
+87:19-87:25  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator>>@87:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+87:27-87:30  type  'Big' -> legacy::detail::Big@17:8 q=87:19 in=legacy::detail::operator>>@87:39 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+87:31-87:37  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator>>@87:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+87:56-87:59  type  'Big' -> legacy::detail::Big@17:8 in=a@87:61
+87:64-87:65  type  'T' -> T@87:16 in=(anonymous)@87:65
+87:84-87:85  type  'T' -> T@87:16 in=legacy::detail::operator>>@87:39
+87:145-87:146  expr  'a' -> a@87:61 in=legacy::detail::operator>>@87:39
+87:39-87:49  redecl  'operator>>' -> legacy::detail::operator>>@35:23 q=87:31 in=legacy::detail::operator>>@87:39 routes=qual(legacy::detail@16:30->legacy::detail::operator>>@35:23)
+88:1-88:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator*@88:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+88:9-88:12  type  'Big' -> legacy::detail::Big@17:8 q=88:1 in=legacy::detail::operator*@88:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+88:13-88:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator*@88:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+88:37-88:40  type  'Big' -> legacy::detail::Big@17:8 in=a@88:42
+88:59-88:60  expr  'a' -> a@88:42 in=legacy::detail::operator*@88:21
+88:21-88:30  redecl  'operator*' -> legacy::detail::operator*@22:5 q=88:13 in=legacy::detail::operator*@88:21 routes=qual(legacy::detail@16:30->legacy::detail::operator*@22:5),qual(legacy::detail@16:30->legacy::detail::operator*@22:38)
+89:1-89:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator*@89:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+89:9-89:12  type  'Big' -> legacy::detail::Big@17:8 q=89:1 in=legacy::detail::operator*@89:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+89:13-89:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator*@89:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+89:88-89:91  type  'Big' -> legacy::detail::Big@17:8 in=a@89:93
+89:111-89:112  expr  'a' -> a@89:93 in=legacy::detail::operator*@89:21
+89:21-89:30  redecl  'operator*' -> legacy::detail::operator*@22:38 q=89:13 in=legacy::detail::operator*@89:21 routes=qual(legacy::detail@16:30->legacy::detail::operator*@88:21),qual(legacy::detail@16:30->legacy::detail::operator*@22:38)
+90:1-90:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator%@90:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+90:9-90:12  type  'Big' -> legacy::detail::Big@17:8 q=90:1 in=legacy::detail::operator%@90:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+90:13-90:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator%@90:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+90:37-90:40  type  'Big' -> legacy::detail::Big@17:8 in=a@90:42
+90:45-90:46  type  'F' -> legacy::detail::F@56:8 in=(anonymous)@90:48
+90:59-90:60  expr  'a' -> a@90:42 in=legacy::detail::operator%@90:21
+90:21-90:30  redecl  'operator%' -> legacy::detail::operator%@58:5 q=90:13 in=legacy::detail::operator%@90:21 routes=qual(legacy::detail@16:30->legacy::detail::operator%@57:5),qual(legacy::detail@16:30->legacy::detail::operator%@57:44),qual(legacy::detail@16:30->legacy::detail::operator%@58:5)
+92:19-92:25  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^@92:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+92:27-92:30  type  'Big' -> legacy::detail::Big@17:8 q=92:19 in=legacy::detail::operator^@92:39 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+92:31-92:37  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^@92:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+92:55-92:58  type  'Big' -> legacy::detail::Big@17:8 in=a@92:60
+92:63-92:64  type  'T' -> T@92:16 in=(anonymous)@92:64
+92:75-92:76  expr  'a' -> a@92:60 in=legacy::detail::operator^@92:39
+92:39-92:48  redecl  'operator^' -> legacy::detail::operator^@36:23 q=92:31 in=legacy::detail::operator^@92:39 routes=qual(legacy::detail@16:30->legacy::detail::operator^@36:23)
+93:12-93:18  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^<int>@93:32 routes=ord(legacy@16:11->legacy::detail@16:30)
+93:20-93:23  type  'Big' -> legacy::detail::Big@17:8 q=93:12 in=legacy::detail::operator^<int>@93:32 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+93:24-93:30  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^<int>@93:32 routes=ord(legacy@16:11->legacy::detail@16:30)
+93:32-93:41  spec-target  'operator^' -> legacy::detail::operator^@36:23 q=93:24 in=legacy::detail::operator^<int>@93:32 routes=qual(legacy::detail@16:30->legacy::detail::operator^@92:39)
+93:53-93:56  type  'Big' -> legacy::detail::Big@17:8 in=a@93:58
+93:75-93:76  expr  'a' -> a@93:58 in=legacy::detail::operator^<int>@93:32
+94:12-94:18  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 routes=ord(legacy@16:11->legacy::detail@16:30)
+94:20-94:23  type  'Big' -> legacy::detail::Big@17:8 q=94:12 in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+94:24-94:30  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 routes=ord(legacy@16:11->legacy::detail@16:30)
+94:32-94:41  spec-target  'operator^' -> legacy::detail::operator^@36:23 q=94:24 in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 routes=qual(legacy::detail@16:30->legacy::detail::operator^@92:39)
+94:100-94:103  type  'Big' -> legacy::detail::Big@17:8 in=a@94:105
+94:123-94:124  expr  'a' -> a@94:105 in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32
+95:10-95:16  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^<short>@92:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+95:18-95:21  type  'Big' -> legacy::detail::Big@17:8 q=95:10 in=legacy::detail::operator^<short>@92:39 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+95:22-95:28  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^<short>@92:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+95:30-95:39  spec-target  'operator^' -> legacy::detail::operator^@36:23 q=95:22 in=legacy::detail::operator^<short>@92:39 routes=qual(legacy::detail@16:30->legacy::detail::operator^@92:39)
+95:53-95:56  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@95:58
+96:10-96:16  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^<decltype(1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U)>@92:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+96:18-96:21  type  'Big' -> legacy::detail::Big@17:8 q=96:10 in=legacy::detail::operator^<decltype(1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U)>@92:39 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+96:22-96:28  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator^<decltype(1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U)>@92:39 routes=ord(legacy@16:11->legacy::detail@16:30)
+96:30-96:39  spec-target  'operator^' -> legacy::detail::operator^@36:23 q=96:22 in=legacy::detail::operator^<decltype(1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U + 1U)>@92:39 routes=qual(legacy::detail@16:30->legacy::detail::operator^@92:39)
+96:117-96:120  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@96:122
+97:12-97:18  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_t<'1'>@97:32 routes=ord(legacy@16:11->legacy::detail@16:30)
+97:20-97:23  type  'Big' -> legacy::detail::Big@17:8 q=97:12 in=legacy::detail::operator""_t<'1'>@97:32 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+97:24-97:30  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_t<'1'>@97:32 routes=ord(legacy@16:11->legacy::detail@16:30)
+97:32-97:44  spec-target  'operator""_t' -> legacy::detail::operator""_t@37:23 q=97:24 in=legacy::detail::operator""_t<'1'>@97:32 routes=qual(legacy::detail@16:30->legacy::detail::operator""_t@77:41)
+97:61-97:64  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_t<'1'>@97:32
+98:12-98:18  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_t<'1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1'>@98:32 routes=ord(legacy@16:11->legacy::detail@16:30)
+98:20-98:23  type  'Big' -> legacy::detail::Big@17:8 q=98:12 in=legacy::detail::operator""_t<'1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1'>@98:32 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+98:24-98:30  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator""_t<'1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1'>@98:32 routes=ord(legacy@16:11->legacy::detail@16:30)
+98:32-98:44  spec-target  'operator""_t' -> legacy::detail::operator""_t@37:23 q=98:24 in=legacy::detail::operator""_t<'1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1'>@98:32 routes=qual(legacy::detail@16:30->legacy::detail::operator""_t@77:41)
+98:137-98:140  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator""_t<'1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1'>@98:32
+99:16-99:22  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::tf<int>@99:24 routes=ord(legacy@16:11->legacy::detail@16:30)
+99:24-99:26  spec-target  'tf' -> legacy::detail::tf@38:21 q=99:16 in=legacy::detail::tf<int>@99:24 routes=qual(legacy::detail@16:30->legacy::detail::tf@38:21)
+99:48-99:49  expr  'a' -> a@99:36 in=legacy::detail::tf<int>@99:24
+100:17-100:23  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::tf<long>@100:25 routes=ord(legacy@16:11->legacy::detail@16:30)
+100:25-100:27  spec-target  'tf' -> legacy::detail::tf@38:21 q=100:17 in=legacy::detail::tf<long>@100:25 routes=qual(legacy::detail@16:30->legacy::detail::tf@38:21)
+100:51-100:52  expr  'a' -> a@100:39 in=legacy::detail::tf<long>@100:25
+102:1-102:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::C@102:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+102:9-102:10  nns  'C' -> legacy::detail::C@39:8 q=102:1 in=legacy::detail::C::C@102:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+102:12-102:13  redecl  'C' -> legacy::detail::C::C@40:3 q=102:9 in=legacy::detail::C::C@102:12
+103:1-103:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::C@103:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+103:9-103:10  nns  'C' -> legacy::detail::C@39:8 q=103:1 in=legacy::detail::C::C@103:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+103:32-103:33  expr  'a' -> a@103:18 in=legacy::detail::C::x@103:28
+103:85-103:86  expr  'x' -> legacy::detail::C::x@103:28 in=legacy::detail::C::C@103:12
+103:12-103:13  redecl  'C' -> legacy::detail::C::C@40:8 q=103:9 in=legacy::detail::C::C@103:12
+104:1-104:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::~C@104:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+104:9-104:10  nns  'C' -> legacy::detail::C@39:8 q=104:1 in=legacy::detail::C::~C@104:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+104:77-104:78  expr  'x' -> legacy::detail::C::x@104:24 in=legacy::detail::C::~C@104:12
+104:13-104:14  redecl  'C' -> legacy::detail::C::~C@40:16 q=104:9 tilde=104:12 in=legacy::detail::C::~C@104:12
+105:1-105:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator int@105:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+105:9-105:10  nns  'C' -> legacy::detail::C@39:8 q=105:1 in=legacy::detail::C::operator int@105:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+105:12-105:24  redecl  'operator int' -> legacy::detail::C::operator int@41:3 q=105:9 in=legacy::detail::C::operator int@105:12
+106:1-106:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator long@106:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+106:9-106:10  nns  'C' -> legacy::detail::C@39:8 q=106:1 in=legacy::detail::C::operator long@106:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+106:12-106:25  redecl  'operator long' -> legacy::detail::C::operator long@41:25 q=106:9 in=legacy::detail::C::operator long@106:12
+107:1-107:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator const Big *@107:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+107:9-107:10  nns  'C' -> legacy::detail::C@39:8 q=107:1 in=legacy::detail::C::operator const Big *@107:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+107:27-107:30  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::C::operator const Big *@107:12
+107:12-107:32  redecl  'operator const Big *' -> legacy::detail::C::operator const Big *@42:3 q=107:9 in=legacy::detail::C::operator const Big *@107:12
+108:1-108:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator const Box<int> *@108:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+108:9-108:10  nns  'C' -> legacy::detail::C@39:8 q=108:1 in=legacy::detail::C::operator const Box<int> *@108:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+108:27-108:30  template  'Box' -> legacy::detail::Box@19:26 in=legacy::detail::C::operator const Box<int> *@108:12
+108:106-108:107  expr  'x' -> legacy::detail::C::x@108:53 in=legacy::detail::C::operator const Box<int> *@108:12
+108:12-108:37  redecl  'operator const Box<int> *' -> legacy::detail::C::operator const Box<int> *@42:33 q=108:9 in=legacy::detail::C::operator const Box<int> *@108:12
+109:1-109:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator Box<int>@109:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+109:9-109:10  nns  'C' -> legacy::detail::C@39:8 q=109:1 in=legacy::detail::C::operator Box<int>@109:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+109:21-109:24  template  'Box' -> legacy::detail::Box@19:26 in=legacy::detail::C::operator Box<int>@109:12
+109:12-109:29  redecl  'operator Box<int>' -> legacy::detail::C::operator Box<int>@43:3 q=109:9 in=legacy::detail::C::operator Box<int>@109:12
+110:1-110:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator Box<long>@110:12 routes=ord(legacy@16:11->legacy::detail@16:30)
+110:9-110:10  nns  'C' -> legacy::detail::C@39:8 q=110:1 in=legacy::detail::C::operator Box<long>@110:12 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+110:21-110:24  template  'Box' -> legacy::detail::Box@19:26 in=legacy::detail::C::operator Box<long>@110:12
+110:12-110:30  redecl  'operator Box<long>' -> legacy::detail::C::operator Box<long>@43:30 q=110:9 in=legacy::detail::C::operator Box<long>@110:12
+111:5-111:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator()@111:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+111:13-111:14  nns  'C' -> legacy::detail::C@39:8 q=111:5 in=legacy::detail::C::operator()@111:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+111:49-111:50  expr  'a' -> a@111:31 in=legacy::detail::C::operator()@111:16
+111:16-111:26  redecl  'operator()' -> legacy::detail::C::operator()@45:7 q=111:13 in=legacy::detail::C::operator()@111:16
+112:5-112:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator()@112:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+112:13-112:14  nns  'C' -> legacy::detail::C@39:8 q=112:5 in=legacy::detail::C::operator()@112:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+112:54-112:55  expr  'a' -> a@112:32 in=legacy::detail::C::operator()@112:16
+112:16-112:26  redecl  'operator()' -> legacy::detail::C::operator()@45:34 q=112:13 in=legacy::detail::C::operator()@112:16
+113:5-113:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator()@113:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+113:13-113:14  nns  'C' -> legacy::detail::C@39:8 q=113:5 in=legacy::detail::C::operator()@113:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+113:134-113:135  expr  'a' -> a@113:31 in=legacy::detail::C::operator()@113:16
+113:16-113:26  redecl  'operator()' -> legacy::detail::C::operator()@46:7 q=113:13 in=legacy::detail::C::operator()@113:16
+114:5-114:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator[]@114:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+114:13-114:14  nns  'C' -> legacy::detail::C@39:8 q=114:5 in=legacy::detail::C::operator[]@114:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+114:49-114:50  expr  'a' -> a@114:31 in=legacy::detail::C::operator[]@114:16
+114:16-114:26  redecl  'operator[]' -> legacy::detail::C::operator[]@48:7 q=114:13 in=legacy::detail::C::operator[]@114:16
+115:5-115:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator[]@115:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+115:13-115:14  nns  'C' -> legacy::detail::C@39:8 q=115:5 in=legacy::detail::C::operator[]@115:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+115:54-115:55  expr  'a' -> a@115:32 in=legacy::detail::C::operator[]@115:16
+115:16-115:26  redecl  'operator[]' -> legacy::detail::C::operator[]@48:34 q=115:13 in=legacy::detail::C::operator[]@115:16
+116:5-116:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator->*@116:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+116:13-116:14  nns  'C' -> legacy::detail::C@39:8 q=116:5 in=legacy::detail::C::operator->*@116:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+116:50-116:51  expr  'a' -> a@116:32 in=legacy::detail::C::operator->*@116:16
+116:16-116:27  redecl  'operator->*' -> legacy::detail::C::operator->*@49:7 q=116:13 in=legacy::detail::C::operator->*@116:16
+117:5-117:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator->*@117:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+117:13-117:14  nns  'C' -> legacy::detail::C@39:8 q=117:5 in=legacy::detail::C::operator->*@117:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+117:55-117:56  expr  'a' -> a@117:33 in=legacy::detail::C::operator->*@117:16
+117:16-117:27  redecl  'operator->*' -> legacy::detail::C::operator->*@49:35 q=117:13 in=legacy::detail::C::operator->*@117:16
+118:1-118:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator->@118:23 routes=ord(legacy@16:11->legacy::detail@16:30)
+118:9-118:10  type  'C' -> legacy::detail::C@39:8 q=118:1 in=legacy::detail::C::operator->@118:23 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+118:12-118:18  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator->@118:23 routes=ord(legacy@16:11->legacy::detail@16:30)
+118:20-118:21  nns  'C' -> legacy::detail::C@39:8 q=118:12 in=legacy::detail::C::operator->@118:23 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+118:23-118:33  redecl  'operator->' -> legacy::detail::C::operator->@50:6 q=118:20 in=legacy::detail::C::operator->@118:23
+119:7-119:13  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator->@119:29 routes=ord(legacy@16:11->legacy::detail@16:30)
+119:15-119:16  type  'C' -> legacy::detail::C@39:8 q=119:7 in=legacy::detail::C::operator->@119:29 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+119:18-119:24  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator->@119:29 routes=ord(legacy@16:11->legacy::detail@16:30)
+119:26-119:27  nns  'C' -> legacy::detail::C@39:8 q=119:18 in=legacy::detail::C::operator->@119:29 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+119:108-119:109  expr  'x' -> legacy::detail::C::x@119:55 in=legacy::detail::C::operator->@119:29
+119:29-119:39  redecl  'operator->' -> legacy::detail::C::operator->@50:29 q=119:26 in=legacy::detail::C::operator->@119:29
+120:7-120:13  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator new@120:18 routes=ord(legacy@16:11->legacy::detail@16:30)
+120:15-120:16  nns  'C' -> legacy::detail::C@39:8 q=120:7 in=legacy::detail::C::operator new@120:18 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+120:64-120:76  expr  'operator new' -> operator new@? q=::120:62 in=legacy::detail::C::operator new@120:18 routes=qual(::->operator new@?),qual(::->operator new@?)
+120:77-120:78  expr  'n' -> n@120:50 in=legacy::detail::C::operator new@120:18
+120:18-120:30  redecl  'operator new' -> legacy::detail::C::operator new@51:65 q=120:15 in=legacy::detail::C::operator new@120:18
+121:7-121:13  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator new[]@121:18 routes=ord(legacy@16:11->legacy::detail@16:30)
+121:15-121:16  nns  'C' -> legacy::detail::C@39:8 q=121:7 in=legacy::detail::C::operator new[]@121:18 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+121:66-121:78  expr  'operator new' -> operator new@? q=::121:64 in=legacy::detail::C::operator new[]@121:18 routes=qual(::->operator new@?),qual(::->operator new@?)
+121:79-121:80  expr  'n' -> n@121:52 in=legacy::detail::C::operator new[]@121:18
+121:18-121:32  redecl  'operator new[]' -> legacy::detail::C::operator new[]@51:16 q=121:15 in=legacy::detail::C::operator new[]@121:18
+122:6-122:12  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator delete[]@122:17 routes=ord(legacy@16:11->legacy::detail@16:30)
+122:14-122:15  nns  'C' -> legacy::detail::C@39:8 q=122:6 in=legacy::detail::C::operator delete[]@122:17 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+122:48-122:63  expr  'operator delete' -> operator delete@? q=::122:46 in=legacy::detail::C::operator delete[]@122:17 routes=qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?)
+122:64-122:65  expr  'p' -> p@122:41 in=legacy::detail::C::operator delete[]@122:17
+122:17-122:34  redecl  'operator delete[]' -> legacy::detail::C::operator delete[]@52:52 q=122:14 in=legacy::detail::C::operator delete[]@122:17
+123:6-123:12  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator delete@123:17 routes=ord(legacy@16:11->legacy::detail@16:30)
+123:14-123:15  nns  'C' -> legacy::detail::C@39:8 q=123:6 in=legacy::detail::C::operator delete@123:17 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+123:46-123:61  expr  'operator delete' -> operator delete@? q=::123:44 in=legacy::detail::C::operator delete@123:17 routes=qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?),qual(::->operator delete@?)
+123:62-123:63  expr  'p' -> p@123:39 in=legacy::detail::C::operator delete@123:17
+123:124-123:125  expr  'x' -> legacy::detail::C::x@123:71 in=legacy::detail::C::operator delete@123:17
+123:17-123:32  redecl  'operator delete' -> legacy::detail::C::operator delete@52:15 q=123:14 in=legacy::detail::C::operator delete@123:17
+124:5-124:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::f@124:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+124:13-124:14  nns  'C' -> legacy::detail::C@39:8 q=124:5 in=legacy::detail::C::f@124:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+124:40-124:41  expr  'a' -> a@124:22 in=legacy::detail::C::f@124:16
+124:16-124:17  redecl  'f' -> legacy::detail::C::f@53:7 q=124:13 in=legacy::detail::C::f@124:16
+125:5-125:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::f@125:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+125:13-125:14  nns  'C' -> legacy::detail::C@39:8 q=125:5 in=legacy::detail::C::f@125:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+125:45-125:46  expr  'a' -> a@125:23 in=legacy::detail::C::f@125:16
+125:16-125:17  redecl  'f' -> legacy::detail::C::f@53:25 q=125:13 in=legacy::detail::C::f@125:16
+126:23-126:29  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::mt@126:34 routes=ord(legacy@16:11->legacy::detail@16:30)
+126:31-126:32  nns  'C' -> legacy::detail::C@39:8 q=126:23 in=legacy::detail::C::mt@126:34 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+126:37-126:38  type  'T' -> T@126:16 in=t@126:39
+126:61-126:62  expr  't' -> t@126:39 in=legacy::detail::C::mt@126:34
+126:34-126:36  redecl  'mt' -> legacy::detail::C::mt@54:25 q=126:31 in=legacy::detail::C::mt@126:34
+128:1-128:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator/@128:28 routes=ord(legacy@16:11->legacy::detail@16:30)
+128:9-128:12  type  'Big' -> legacy::detail::Big@17:8 q=128:1 in=legacy::detail::operator/@128:28 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+128:13-128:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator/@128:28 routes=ord(legacy@16:11->legacy::detail@16:30)
+128:51-128:54  type  'Big' -> legacy::detail::Big@17:8 in=a@128:56
+128:73-128:74  expr  'a' -> a@128:56 in=legacy::detail::operator/@128:28
+128:28-128:44  redecl  'operator /*c*/ /' -> legacy::detail::operator/@23:5 q=128:13 in=legacy::detail::operator/@128:28 routes=qual(legacy::detail@16:30->legacy::detail::operator/@23:5),qual(legacy::detail@16:30->legacy::detail::operator/@23:38)
+129:1-129:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator/@129:28 routes=ord(legacy@16:11->legacy::detail@16:30)
+129:9-129:12  type  'Big' -> legacy::detail::Big@17:8 q=129:1 in=legacy::detail::operator/@129:28 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+129:13-129:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator/@129:28 routes=ord(legacy@16:11->legacy::detail@16:30)
+129:51-129:54  type  'Big' -> legacy::detail::Big@17:8 in=a@129:56
+129:74-129:77  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator/@129:28
+129:78-129:79  expr  'a' -> a@129:56 in=legacy::detail::operator/@129:28
+129:80-129:81  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator/@129:28
+129:28-129:44  redecl  'operator /*c*/ /' -> legacy::detail::operator/@23:38 q=129:13 in=legacy::detail::operator/@129:28 routes=qual(legacy::detail@16:30->legacy::detail::operator/@128:28),qual(legacy::detail@16:30->legacy::detail::operator/@23:38)
+130:1-130:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator-=@130:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+130:9-130:12  type  'Big' -> legacy::detail::Big@17:8 q=130:1 in=legacy::detail::operator-=@130:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+130:13-130:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator-=@130:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+131:4-131:7  type  'Big' -> legacy::detail::Big@17:8 in=a@131:9
+131:26-131:27  expr  'a' -> a@131:9 in=legacy::detail::operator-=@130:21
+130:21-131:3  redecl  'operator\
+-=' -> legacy::detail::operator-=@25:5 q=130:13 in=legacy::detail::operator-=@130:21 routes=qual(legacy::detail@16:30->legacy::detail::operator-=@25:5),qual(legacy::detail@16:30->legacy::detail::operator-=@25:33)
+132:1-132:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator-=@132:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+132:9-132:12  type  'Big' -> legacy::detail::Big@17:8 q=132:1 in=legacy::detail::operator-=@132:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+132:13-132:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator-=@132:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+133:4-133:7  type  'Big' -> legacy::detail::Big@17:8 in=a@133:9
+133:27-133:30  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator-=@132:21
+133:31-133:32  expr  'a' -> a@133:9 in=legacy::detail::operator-=@132:21
+133:33-133:34  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator-=@132:21
+132:21-133:3  redecl  'operator\
+-=' -> legacy::detail::operator-=@25:33 q=132:13 in=legacy::detail::operator-=@132:21 routes=qual(legacy::detail@16:30->legacy::detail::operator-=@130:21),qual(legacy::detail@16:30->legacy::detail::operator-=@25:33)
+134:1-134:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator+=@13:15 routes=ord(legacy@16:11->legacy::detail@16:30)
+134:9-134:12  type  'Big' -> legacy::detail::Big@17:8 q=134:1 in=legacy::detail::operator+=@13:15 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+134:13-134:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator+=@13:15 routes=ord(legacy@16:11->legacy::detail@16:30)
+134:27-134:30  type  'Big' -> legacy::detail::Big@17:8 in=a@134:32
+134:49-134:50  expr  'a' -> a@134:32 in=legacy::detail::operator+=@13:15
+13:15-13:25  redecl  'operator+=' -> legacy::detail::operator+=@24:5 q=134:13 in=legacy::detail::operator+=@13:15 exp=134:21 routes=qual(legacy::detail@16:30->legacy::detail::operator+=@24:5),qual(legacy::detail@16:30->legacy::detail::operator+=@24:33)
+135:1-135:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator+=@13:15 routes=ord(legacy@16:11->legacy::detail@16:30)
+135:9-135:12  type  'Big' -> legacy::detail::Big@17:8 q=135:1 in=legacy::detail::operator+=@13:15 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+135:13-135:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator+=@13:15 routes=ord(legacy@16:11->legacy::detail@16:30)
+135:27-135:30  type  'Big' -> legacy::detail::Big@17:8 in=a@135:32
+135:50-135:53  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator+=@13:15
+135:54-135:55  expr  'a' -> a@135:32 in=legacy::detail::operator+=@13:15
+135:56-135:57  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator+=@13:15
+13:15-13:25  redecl  'operator+=' -> legacy::detail::operator+=@24:33 q=135:13 in=legacy::detail::operator+=@13:15 exp=135:21 routes=qual(legacy::detail@16:30->legacy::detail::operator+=@13:15),qual(legacy::detail@16:30->legacy::detail::operator+=@24:33)
+136:1-136:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator*=@14:14 routes=ord(legacy@16:11->legacy::detail@16:30)
+136:9-136:12  type  'Big' -> legacy::detail::Big@17:8 q=136:1 in=legacy::detail::operator*=@14:14 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+136:13-136:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator*=@14:14 routes=ord(legacy@16:11->legacy::detail@16:30)
+136:29-136:32  type  'Big' -> legacy::detail::Big@17:8 in=a@136:34
+136:51-136:52  expr  'a' -> a@136:34 in=legacy::detail::operator*=@14:14
+136:21-136:28  redecl  'OPKW *=' -> legacy::detail::operator*=@26:5 q=136:13 expr=14:14 in=legacy::detail::operator*=@14:14 routes=qual(legacy::detail@16:30->legacy::detail::operator*=@26:5),qual(legacy::detail@16:30->legacy::detail::operator*=@26:33)
+137:1-137:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator*=@14:14 routes=ord(legacy@16:11->legacy::detail@16:30)
+137:9-137:12  type  'Big' -> legacy::detail::Big@17:8 q=137:1 in=legacy::detail::operator*=@14:14 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+137:13-137:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator*=@14:14 routes=ord(legacy@16:11->legacy::detail@16:30)
+137:29-137:32  type  'Big' -> legacy::detail::Big@17:8 in=a@137:34
+137:52-137:55  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator*=@14:14
+137:56-137:57  expr  'a' -> a@137:34 in=legacy::detail::operator*=@14:14
+137:58-137:59  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator*=@14:14
+137:21-137:28  redecl  'OPKW *=' -> legacy::detail::operator*=@26:33 q=137:13 expr=14:14 in=legacy::detail::operator*=@14:14 routes=qual(legacy::detail@16:30->legacy::detail::operator*=@14:14),qual(legacy::detail@16:30->legacy::detail::operator*=@26:33)
+138:1-138:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator/=@138:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+138:9-138:12  type  'Big' -> legacy::detail::Big@17:8 q=138:1 in=legacy::detail::operator/=@138:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+138:13-138:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator/=@138:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+138:46-138:49  type  'Big' -> legacy::detail::Big@17:8 in=a@138:51
+138:68-138:69  expr  'a' -> a@138:51 in=legacy::detail::operator/=@138:21
+138:21-138:38  redecl  'operator /*c*/ /=' -> legacy::detail::operator/=@27:5 q=138:13 in=legacy::detail::operator/=@138:21 routes=qual(legacy::detail@16:30->legacy::detail::operator/=@27:5),qual(legacy::detail@16:30->legacy::detail::operator/=@27:33)
+139:1-139:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator/=@139:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+139:9-139:12  type  'Big' -> legacy::detail::Big@17:8 q=139:1 in=legacy::detail::operator/=@139:21 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+139:13-139:19  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::operator/=@139:21 routes=ord(legacy@16:11->legacy::detail@16:30)
+139:46-139:49  type  'Big' -> legacy::detail::Big@17:8 in=a@139:51
+139:69-139:72  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator/=@139:21
+139:73-139:74  expr  'a' -> a@139:51 in=legacy::detail::operator/=@139:21
+139:75-139:76  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator/=@139:21
+139:21-139:38  redecl  'operator /*c*/ /=' -> legacy::detail::operator/=@27:33 q=139:13 in=legacy::detail::operator/=@139:21 routes=qual(legacy::detail@16:30->legacy::detail::operator/=@138:21),qual(legacy::detail@16:30->legacy::detail::operator/=@27:33)
+140:5-140:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator()@140:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+140:13-140:14  nns  'C' -> legacy::detail::C@39:8 q=140:5 in=legacy::detail::C::operator()@140:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+140:63-140:64  expr  'a' -> a@140:45 in=legacy::detail::C::operator()@140:16
+140:16-140:38  redecl  'operator /**/ ( /**/ )' -> legacy::detail::C::operator()@47:7 q=140:13 in=legacy::detail::C::operator()@140:16
+141:5-141:11  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator()@141:16 routes=ord(legacy@16:11->legacy::detail@16:30)
+141:13-141:14  nns  'C' -> legacy::detail::C@39:8 q=141:5 in=legacy::detail::C::operator()@141:16 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+141:62-141:63  expr  'a' -> a@141:44 in=legacy::detail::C::operator()@141:16
+141:16-141:38  redecl  'operator /**/ ( /**/ )' -> legacy::detail::C::operator()@47:36 q=141:13 in=legacy::detail::C::operator()@141:16
+142:1-142:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator long long@15:17 routes=ord(legacy@16:11->legacy::detail@16:30)
+142:9-142:10  nns  'C' -> legacy::detail::C@39:8 q=142:1 in=legacy::detail::C::operator long long@15:17 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+142:12-142:27  redecl  'CONV(long long)' -> legacy::detail::C::operator long long@44:3 q=142:9 expr=15:17 in=legacy::detail::C::operator long long@15:17
+143:1-143:7  nns  'detail' -> legacy::detail@16:30 in=legacy::detail::C::operator unsigned int@15:17 routes=ord(legacy@16:11->legacy::detail@16:30)
+143:9-143:10  nns  'C' -> legacy::detail::C@39:8 q=143:1 in=legacy::detail::C::operator unsigned int@15:17 routes=qual(legacy::detail@16:30->legacy::detail::C@39:8)
+143:12-143:26  redecl  'CONV(unsigned)' -> legacy::detail::C::operator unsigned int@44:31 q=143:9 expr=15:17 in=legacy::detail::C::operator unsigned int@15:17
+147:1-147:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator~@147:5
+147:21-147:24  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@147:26
+147:29-147:32  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator!@147:33
+147:49-147:52  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@147:54
+148:1-148:4  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator,@148:5
+148:21-148:24  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@148:26
+148:34-148:37  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator,@148:38
+148:54-148:57  type  'Big' -> legacy::detail::Big@17:8 in=(anonymous)@148:59
+150:1-150:7  nns  'legacy' -> legacy@16:11 in=legacy::detail::operator~@150:40 routes=ord(::->legacy@146:11)
+150:9-150:15  nns  'detail' -> legacy::detail@16:30 q=150:1 in=legacy::detail::operator~@150:40 routes=qual(legacy@16:11->legacy::detail@146:19)
+150:17-150:20  type  'Big' -> legacy::detail::Big@17:8 q=150:9 in=legacy::detail::operator~@150:40 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+150:24-150:30  nns  'legacy' -> legacy@16:11 q=::150:22 in=legacy::detail::operator~@150:40 routes=qual(::->legacy@146:11)
+150:32-150:38  nns  'detail' -> legacy::detail@16:30 q=150:24 in=legacy::detail::operator~@150:40 routes=qual(legacy@16:11->legacy::detail@146:19)
+150:57-150:63  nns  'legacy' -> legacy@16:11 in=a@150:78 routes=ord(::->legacy@146:11)
+150:65-150:71  nns  'detail' -> legacy::detail@16:30 q=150:57 in=a@150:78 routes=qual(legacy@16:11->legacy::detail@146:19)
+150:73-150:76  type  'Big' -> legacy::detail::Big@17:8 q=150:65 in=a@150:78 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+150:90-150:91  expr  'a' -> a@150:78 in=legacy::detail::operator~@150:40
+150:40-150:49  redecl  'operator~' -> legacy::detail::operator~@147:5 q=150:32 in=legacy::detail::operator~@150:40 routes=qual(legacy::detail@16:30->legacy::detail::operator~@147:5)
+151:1-151:7  nns  'legacy' -> legacy@16:11 in=legacy::detail::operator!@151:40 routes=ord(::->legacy@146:11)
+151:9-151:15  nns  'detail' -> legacy::detail@16:30 q=151:1 in=legacy::detail::operator!@151:40 routes=qual(legacy@16:11->legacy::detail@146:19)
+151:17-151:20  type  'Big' -> legacy::detail::Big@17:8 q=151:9 in=legacy::detail::operator!@151:40 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+151:24-151:30  nns  'legacy' -> legacy@16:11 q=::151:22 in=legacy::detail::operator!@151:40 routes=qual(::->legacy@146:11)
+151:32-151:38  nns  'detail' -> legacy::detail@16:30 q=151:24 in=legacy::detail::operator!@151:40 routes=qual(legacy@16:11->legacy::detail@146:19)
+151:57-151:63  nns  'legacy' -> legacy@16:11 in=a@151:78 routes=ord(::->legacy@146:11)
+151:65-151:71  nns  'detail' -> legacy::detail@16:30 q=151:57 in=a@151:78 routes=qual(legacy@16:11->legacy::detail@146:19)
+151:73-151:76  type  'Big' -> legacy::detail::Big@17:8 q=151:65 in=a@151:78 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+151:90-151:96  nns  'legacy' -> legacy@16:11 in=legacy::detail::operator!@151:40 routes=ord(::->legacy@146:11)
+151:98-151:104  nns  'detail' -> legacy::detail@16:30 q=151:90 in=legacy::detail::operator!@151:40 routes=qual(legacy@16:11->legacy::detail@146:19)
+151:106-151:109  type  'Big' -> legacy::detail::Big@17:8 q=151:98 in=legacy::detail::operator!@151:40 routes=qual(legacy::detail@16:30->legacy::detail::Big@17:8)
+151:110-151:111  expr  'a' -> a@151:78 in=legacy::detail::operator!@151:40
+151:112-151:113  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator!@151:40
+151:40-151:49  redecl  'operator!' -> legacy::detail::operator!@147:33 q=151:32 in=legacy::detail::operator!@151:40 routes=qual(legacy::detail@16:30->legacy::detail::operator!@147:33)
+152:8-152:14  nns  'legacy' -> legacy@16:11 q=::152:6 in=legacy::detail::operator,@152:24 routes=qual(::->legacy@146:11)
+152:16-152:22  nns  'detail' -> legacy::detail@16:30 q=152:8 in=legacy::detail::operator,@152:24 routes=qual(legacy@16:11->legacy::detail@146:19)
+152:40-152:43  type  'Big' -> legacy::detail::Big@17:8 in=a@152:45
+152:56-152:59  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator,@152:24
+152:69-152:70  expr  'a' -> a@152:45 in=legacy::detail::operator,@152:24
+152:24-152:33  redecl  'operator,' -> legacy::detail::operator,@148:5 q=152:16 in=legacy::detail::operator,@152:24 routes=qual(legacy::detail@16:30->legacy::detail::operator,@148:5),qual(legacy::detail@16:30->legacy::detail::operator,@148:38)
+153:8-153:14  nns  'legacy' -> legacy@16:11 q=::153:6 in=legacy::detail::operator,@153:24 routes=qual(::->legacy@146:11)
+153:16-153:22  nns  'detail' -> legacy::detail@16:30 q=153:8 in=legacy::detail::operator,@153:24 routes=qual(legacy@16:11->legacy::detail@146:19)
+153:40-153:43  type  'Big' -> legacy::detail::Big@17:8 in=a@153:45
+153:57-153:60  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator,@153:24
+153:70-153:73  type  'Big' -> legacy::detail::Big@17:8 in=legacy::detail::operator,@153:24
+153:74-153:75  expr  'a' -> a@153:45 in=legacy::detail::operator,@153:24
+153:76-153:77  member  'v' -> legacy::detail::Big::v@17:19 in=legacy::detail::operator,@153:24
+153:24-153:33  redecl  'operator,' -> legacy::detail::operator,@148:38 q=153:16 in=legacy::detail::operator,@153:24 routes=qual(legacy::detail@16:30->legacy::detail::operator,@152:24),qual(legacy::detail@16:30->legacy::detail::operator,@148:38)
+token-less  34:72  builtin-conversion -> (builtin) in=legacy::detail::operator<<@34:23 how=builtin
+token-less  35:72  builtin-conversion -> (builtin) in=legacy::detail::operator>>@35:23 how=builtin
+token-less  35:116  builtin-conversion -> (builtin) in=legacy::detail::operator>>@35:23 how=builtin
+token-less  61:62  builtin-conversion -> (builtin) in=legacy::detail::operator%@61:14 how=builtin
+token-less  67:71  builtin-conversion -> (builtin) in=legacy::detail::operator+@67:21 how=builtin
+token-less  68:74  builtin-conversion -> (builtin) in=legacy::detail::operator+@68:21 how=builtin
+token-less  68:82  builtin-conversion -> (builtin) in=legacy::detail::operator+@68:21 how=builtin
+token-less  68:90  builtin-conversion -> (builtin) in=legacy::detail::operator+@68:21 how=builtin
+token-less  68:98  builtin-conversion -> (builtin) in=legacy::detail::operator+@68:21 how=builtin
+token-less  68:106  builtin-conversion -> (builtin) in=legacy::detail::operator+@68:21 how=builtin
+token-less  68:114  builtin-conversion -> (builtin) in=legacy::detail::operator+@68:21 how=builtin
+token-less  68:122  builtin-conversion -> (builtin) in=legacy::detail::operator+@68:21 how=builtin
+token-less  68:130  builtin-conversion -> (builtin) in=legacy::detail::operator+@68:21 how=builtin
+token-less  69:59  builtin-conversion -> (builtin) in=legacy::detail::operator<=>@69:13 how=builtin
+token-less  69:61  builtin-conversion -> (builtin) in=legacy::detail::operator<=>@69:13 how=builtin
+token-less  70:64  builtin-conversion -> (builtin) in=legacy::detail::operator<=>@70:13 how=builtin
+token-less  72:57  builtin-conversion -> (builtin) in=legacy::detail::x@72:53 how=builtin
+token-less  73:74  builtin-conversion -> (builtin) in=legacy::detail::operator""_x@73:21 how=builtin
+token-less  74:74  builtin-conversion -> (builtin) in=legacy::detail::operator""_y@74:21 how=builtin
+token-less  74:79  builtin-conversion -> (builtin) in=legacy::detail::operator""_y@74:21 how=builtin
+token-less  75:75  builtin-conversion -> (builtin) in=legacy::detail::operator""_p@75:21 how=builtin
+token-less  76:75  builtin-conversion -> (builtin) in=legacy::detail::operator""_q@76:21 how=builtin
+token-less  76:80  builtin-conversion -> (builtin) in=legacy::detail::operator""_q@76:21 how=builtin
+token-less  77:74  builtin-conversion -> (builtin) in=legacy::detail::operator""_t@77:41 how=builtin
+token-less  77:90  builtin-conversion -> (builtin) in=legacy::detail::operator""_t@77:41 how=builtin
+token-less  80:71  builtin-conversion -> (builtin) in=legacy::detail::operator-@80:21 how=builtin
+token-less  81:57  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:59  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:61  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:63  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:65  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:67  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:69  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:71  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:73  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:75  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:77  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:79  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:81  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:83  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:85  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:87  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:89  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:91  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  81:93  builtin-conversion -> (builtin) in=b@81:96 how=builtin
+token-less  82:62  builtin-conversion -> (builtin) in=legacy::detail::operator==@82:14 how=builtin
+token-less  84:60  builtin-conversion -> (builtin) in=legacy::detail::operator&@84:14 how=builtin
+token-less  85:61  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:63  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:65  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:67  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:69  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:71  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:73  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:75  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:77  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:79  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:81  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:83  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:85  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:87  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:89  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:91  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:93  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:95  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  85:97  builtin-conversion -> (builtin) in=legacy::detail::operator&@85:14 how=builtin
+token-less  86:89  builtin-conversion -> (builtin) in=legacy::detail::operator<<@86:39 how=builtin
+token-less  87:89  builtin-conversion -> (builtin) in=legacy::detail::operator>>@87:39 how=builtin
+token-less  87:133  builtin-conversion -> (builtin) in=legacy::detail::operator>>@87:39 how=builtin
+token-less  94:54  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:56  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:58  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:60  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:62  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:64  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:66  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:68  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:70  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:72  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:74  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:76  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:78  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:80  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:82  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:84  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:86  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:88  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  94:90  builtin-conversion -> (builtin) in=legacy::detail::operator^<decltype(1L + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1)>@94:32 how=builtin
+token-less  97:65  builtin-conversion -> (builtin) in=legacy::detail::operator""_t<'1'>@97:32 how=builtin
+token-less  98:141  builtin-conversion -> (builtin) in=legacy::detail::operator""_t<'1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1', '1'>@98:32 how=builtin
+token-less  100:55  builtin-conversion -> (builtin) in=legacy::detail::tf<long>@100:25 how=builtin
+token-less  103:34  builtin-conversion -> (builtin) in=legacy::detail::C::x@103:28 how=builtin
+token-less  104:28  builtin-conversion -> (builtin) in=legacy::detail::C::x@104:24 how=builtin
+token-less  106:43  builtin-conversion -> (builtin) in=legacy::detail::C::operator long@106:12 how=builtin
+token-less  107:50  builtin-conversion -> (builtin) in=legacy::detail::C::operator const Big *@107:12 how=builtin
+token-less  108:57  builtin-conversion -> (builtin) in=legacy::detail::C::x@108:53 how=builtin
+token-less  108:116  builtin-conversion -> (builtin) in=legacy::detail::C::operator const Box<int> *@108:12 how=builtin
+token-less  110:49  builtin-conversion -> (builtin) in=legacy::detail::C::operator Box<long>@110:12 how=builtin
+token-less  112:54  builtin-conversion -> (builtin) in=legacy::detail::C::operator()@112:16 how=builtin
+token-less  115:54  builtin-conversion -> (builtin) in=legacy::detail::C::operator[]@115:16 how=builtin
+token-less  117:55  builtin-conversion -> (builtin) in=legacy::detail::C::operator->*@117:16 how=builtin
+token-less  119:59  builtin-conversion -> (builtin) in=legacy::detail::C::x@119:55 how=builtin
+token-less  121:83  builtin-conversion -> (builtin) in=legacy::detail::C::operator new[]@121:18 how=builtin
+token-less  123:75  builtin-conversion -> (builtin) in=legacy::detail::C::x@123:71 how=builtin
+token-less  125:45  builtin-conversion -> (builtin) in=legacy::detail::C::f@125:16 how=builtin
+token-less  129:84  builtin-conversion -> (builtin) in=legacy::detail::operator/@129:28 how=builtin
+token-less  133:37  builtin-conversion -> (builtin) in=legacy::detail::operator-=@132:21 how=builtin
+token-less  135:60  builtin-conversion -> (builtin) in=legacy::detail::operator+=@13:15 how=builtin
+token-less  137:62  builtin-conversion -> (builtin) in=legacy::detail::operator*=@14:14 how=builtin
+token-less  139:79  builtin-conversion -> (builtin) in=legacy::detail::operator/=@139:21 how=builtin
+token-less  140:63  builtin-conversion -> (builtin) in=legacy::detail::C::operator()@140:16 how=builtin
+token-less  141:62  builtin-conversion -> (builtin) in=legacy::detail::C::operator()@141:16 how=builtin
+token-less  142:45  builtin-conversion -> (builtin) in=legacy::detail::C::operator long long@15:17 how=builtin
+token-less  143:44  builtin-conversion -> (builtin) in=legacy::detail::C::operator unsigned int@15:17 how=builtin
+token-less  151:116  builtin-conversion -> (builtin) in=legacy::detail::operator!@151:40 how=builtin
+token-less  153:80  builtin-conversion -> (builtin) in=legacy::detail::operator,@153:24 how=builtin

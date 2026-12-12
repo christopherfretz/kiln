@@ -124,6 +124,45 @@ impl Writer<'_, '_, '_> {
         Ok(out)
     }
 
+    /// The image arguments of a key's sugared converted argument list
+    /// `list` (spec/ast.md §18.14.13): an argument pack as
+    /// [`ArgRec::Pack`] followed by its elements, as for the key's own
+    /// arguments, and an expression argument as its expression; a failed
+    /// slot as [`ArgRec::Hole`] when `allow_holes`.
+    pub(super) fn spelling_arg_recs(
+        &mut self,
+        list: kiln_ast::ArgListId,
+        allow_holes: bool,
+    ) -> W<Vec<ArgRec>> {
+        let args: Vec<TemplateArg> = self.s.ast.types.args(list).to_vec();
+        let mut out = Vec::with_capacity(args.len());
+        for a in args {
+            if let ArgView::Pack(l) = a.view() {
+                let elems: Vec<TemplateArg> = self.s.ast.types.args(l).to_vec();
+                out.push(ArgRec::Pack(u32::try_from(elems.len()).map_err(|_| ARG)?));
+                for x in elems {
+                    out.push(self.written_arg_rec(x)?);
+                }
+            } else if allow_holes && a == TemplateArg::NULL {
+                out.push(ArgRec::Hole);
+            } else {
+                out.push(self.written_arg_rec(a)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The image argument of `a` as written: an expression argument as
+    /// its expression.
+    fn written_arg_rec(&mut self, a: TemplateArg) -> W<ArgRec> {
+        match a.view() {
+            ArgView::Expr { expr, profile } => {
+                Ok(ArgRec::Expr(self.texpr(expr)?, profile.is_some()))
+            }
+            _ => self.arg_rec(a),
+        }
+    }
+
     /// The image arguments of a type's argument list `list` as written:
     /// an expression argument as its expression (WP-1300, [`super::exprs`]).
     pub(super) fn written_arg_recs(&mut self, list: kiln_ast::ArgListId) -> W<Vec<ArgRec>> {
@@ -258,7 +297,7 @@ impl Writer<'_, '_, '_> {
         if !class && !var && ast.decls.function(d).is_none() {
             return Err(super::varspec::VAR_SPEC);
         }
-        if var && let Some(why) = self.var_spec_why(&si) {
+        if var && let Some(why) = self.var_spec_why(d, &si) {
             return Err(why);
         }
         // Instantiated (or to be) from the primary template's own
@@ -904,9 +943,13 @@ impl Sema<'_, '_> {
             }
             if used {
                 if func {
-                    self.mark_function_referenced(d, loc);
+                    self.mark_function_referenced_as(
+                        d,
+                        loc,
+                        kiln_ast::odr_uses::OdrUseKind::Imported,
+                    );
                 } else {
-                    self.mark_used(d);
+                    self.mark_used_as(d, Some(loc), kiln_ast::odr_uses::OdrUseKind::Imported);
                 }
             } else if r.flags & DeclFlags::REFERENCED.bits() != 0 {
                 self.ast.decls.set_flags(d, DeclFlags::REFERENCED);

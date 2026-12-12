@@ -2,20 +2,20 @@
 13:12-13:16  base  'Base' -> Base@8:8 in=n1::A@13:8
 14:7-14:11  type  'Base' -> Base@8:8 in=(anonymous)@14:11
 15:7-15:11  type  'Base' -> Base@8:8 in=(anonymous)@15:11
-18:47-18:48  expr  'g' -> (dependent) in=TypeDefault@19:9 def=1+adl
+18:47-18:48  expr  'g' -> (dependent) in=TypeDefault@19:9 held def=1+adl
 18:47-18:48  expr  'g' def=g@9:6
 18:47-18:48  expr  'g' -> n1::g@14:5 spec=TypeDefault@19:9 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base@8:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base@8:8 routes=adl-ns(n1@12:11->n1::g@14:5)
 18:52-18:53  type  'T' -> T@18:16 in=TypeDefault@19:9
-18:49-18:51  expr  'mk' -> (dependent) in=TypeDefault@19:9 def=1+adl
+18:49-18:51  expr  'mk' -> (dependent) in=TypeDefault@19:9 held def=1+adl
 18:49-18:51  expr  'mk' def=mk@11:21
 18:49-18:51  expr  'mk' -> mk<n1::A>@11:21 found=mk@11:21 spec=TypeDefault@19:9 adl-ns= routes=ord(::->mk@11:21)
 19:30-19:31  type  'V' -> V@18:34 in=TypeDefault@19:9
 19:58-19:59  type  'U' -> U@18:25 in=TypeDefault@19:9
-20:43-20:44  expr  'f' -> (dependent) in=ValueDefault@21:9 def=1+adl
+20:43-20:44  expr  'f' -> (dependent) in=ValueDefault@21:9 held def=1+adl
 20:43-20:44  expr  'f' def=f@10:6
 20:43-20:44  expr  'f' -> n1::f@15:5 spec=ValueDefault@21:9 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base@8:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base@8:8 routes=adl-ns(n1@12:11->n1::f@15:5)
 20:48-20:49  type  'T' -> T@20:16 in=ValueDefault@21:9
-20:45-20:47  expr  'mk' -> (dependent) in=ValueDefault@21:9 def=1+adl
+20:45-20:47  expr  'mk' -> (dependent) in=ValueDefault@21:9 held def=1+adl
 20:45-20:47  expr  'mk' def=mk@11:21
 20:45-20:47  expr  'mk' -> mk<n1::A>@11:21 found=mk@11:21 spec=ValueDefault@21:9 adl-ns= routes=ord(::->mk@11:21)
 21:24-21:25  expr  'N' -> N@20:32 in=ValueDefault@21:9
@@ -47,15 +47,20 @@
 30:28-30:30  nns  'n1' -> n1@12:11 in=static_assert@30:1 routes=ord(::->n1@12:11)
 30:32-30:33  type  'A' -> n1::A@13:8 q=30:28 in=static_assert@30:1 routes=qual(n1@12:11->n1::A@13:8)
 30:15-30:27  concept  'NestedCaller' -> NestedCaller@26:27 in=static_assert@30:1
-keys  key=sat:Nested@25:36<n1::A, (no value)> rows=0 unaccounted=1
+keys  key=sat:Nested@25:36<n1::A, (no value)> rows=0 unaccounted=1 cert=0
+keys  key=sat:Nested@25:36<n1::A, (no value)> place=subst:sat:NestedCaller@26:27<n1::A>
 keys  key=sat:Nested@25:36<n1::A, (no value)> root[0]=true
 keys  key=sat:Nested@25:36<n1::A, (no value)> unaccounted-misses=1
-keys  key=sat:NestedCaller@26:27<n1::A> rows=1 unaccounted=0
+keys  key=sat:NestedCaller@26:27<n1::A> rows=1 unaccounted=0 cert=0
+keys  key=sat:NestedCaller@26:27<n1::A> delegation=sat:Nested@25:36<n1::A, (no value)>
+keys  key=sat:NestedCaller@26:27<n1::A> place=written:concept@30:15
 keys  key=sat:NestedCaller@26:27<n1::A> root[0]=true
-keys  key=sat:TypeCaller@23:27<n1::A> rows=1 unaccounted=1
+keys  key=sat:TypeCaller@23:27<n1::A> rows=1 unaccounted=1 cert=0
+keys  key=sat:TypeCaller@23:27<n1::A> place=written:concept@28:15
 keys  key=sat:TypeCaller@23:27<n1::A> root[0]=true
 keys  key=sat:TypeCaller@23:27<n1::A> unaccounted-misses=1
-keys  key=sat:ValueCaller@24:27<n1::A> rows=1 unaccounted=1
+keys  key=sat:ValueCaller@24:27<n1::A> rows=1 unaccounted=1 cert=0
+keys  key=sat:ValueCaller@24:27<n1::A> place=written:concept@29:15
 keys  key=sat:ValueCaller@24:27<n1::A> root[0]=true
 keys  key=sat:ValueCaller@24:27<n1::A> unaccounted-misses=1
 token-less  18:49  builtin-conversion -> (builtin) in=TypeDefault@19:9 spec=TypeDefault@19:9 how=builtin

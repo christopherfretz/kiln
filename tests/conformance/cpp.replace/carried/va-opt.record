@@ -1,0 +1,109 @@
+tok 1 va-opt.cpp:548:a0@b0[0]<va-opt.cpp:550
+tok + va-opt.cpp:548:b3
+tok 2 va-opt.cpp:548:a1@b4[0]<va-opt.cpp:553
+tok 1 va-opt.cpp:566:a0@b0[0]<va-opt.cpp:568
+tok 1 va-opt.cpp:581:a0@b0[0]<va-opt.cpp:583
+tok ( va-opt.cpp:599:b0
+tok 0 va-opt.cpp:599:b1
+tok + va-opt.cpp:599:b4
+tok + va-opt.cpp:599:b6
+tok 1 va-opt.cpp:599:b7
+tok ) va-opt.cpp:599:b9
+tok ( va-opt.cpp:616:b0
+tok 0 va-opt.cpp:616:b1
+tok + va-opt.cpp:616:b4
+tok 2 va-opt.cpp:616:a0@b5[0]<va-opt.cpp:618
+tok + va-opt.cpp:616:b6
+tok 1 va-opt.cpp:616:b7
+tok ) va-opt.cpp:616:b9
+tok ( va-opt.cpp:634:b0
+tok 0 va-opt.cpp:634:b1
+tok ) va-opt.cpp:634:b9
+tok g va-opt.cpp:649:b0
+tok ( va-opt.cpp:649:b1
+tok 1 va-opt.cpp:649:a0@b2[0]<va-opt.cpp:651
+tok ) va-opt.cpp:649:b6
+tok g va-opt.cpp:664:b0
+tok ( va-opt.cpp:664:b1
+tok 1 va-opt.cpp:664:a0@b2[0]<va-opt.cpp:666
+tok , va-opt.cpp:664:b3
+tok 2 va-opt.cpp:664:a1@b5[0]<va-opt.cpp:669
+tok ) va-opt.cpp:664:b6
+def va-opt.cpp:394 E file dir va-opt.cpp:386..va-opt.cpp:395 =
+def va-opt.cpp:404 V(a, ...) file dir va-opt.cpp:396..va-opt.cpp:441 = a __VA_OPT__ ( + __VA_ARGS__ )
+param va-opt.cpp:404 0 a va-opt.cpp:406 uses b0:plain
+param va-opt.cpp:404 1 __VA_ARGS__ va-opt.cpp:409 uses b4:plain/va-opt
+def va-opt.cpp:450 W(a, ...) file dir va-opt.cpp:442..va-opt.cpp:483 = ( 0 __VA_OPT__ ( + a + 1 ) )
+param va-opt.cpp:450 0 a va-opt.cpp:452 uses b5:plain/va-opt
+param va-opt.cpp:450 1 __VA_ARGS__ va-opt.cpp:455 uses none
+def va-opt.cpp:492 G(a, ...) file dir va-opt.cpp:484..va-opt.cpp:521 = g ( a , ## __VA_ARGS__ )
+param va-opt.cpp:492 0 a va-opt.cpp:494 uses b2:plain
+param va-opt.cpp:492 1 __VA_ARGS__ va-opt.cpp:497 uses b5:paste
+exp va-opt.cpp:548 V def va-opt.cpp:404 end va-opt.cpp:554 args a0=va-opt.cpp:550..va-opt.cpp:551/1 a1=va-opt.cpp:553..va-opt.cpp:554/1
+exp va-opt.cpp:566 V def va-opt.cpp:404 end va-opt.cpp:569 args a0=va-opt.cpp:568..va-opt.cpp:569/1 elided
+exp va-opt.cpp:581 V def va-opt.cpp:404 end va-opt.cpp:587 args a0=va-opt.cpp:583..va-opt.cpp:584/1 a1=va-opt.cpp:586..va-opt.cpp:587/1
+exp va-opt.cpp:586 E def va-opt.cpp:394 parent va-opt.cpp:581 end va-opt.cpp:586 empty
+exp va-opt.cpp:599 W def va-opt.cpp:450 end va-opt.cpp:604 args a0=va-opt.cpp:601..va-opt.cpp:601/0 a1=va-opt.cpp:603..va-opt.cpp:604/1
+exp va-opt.cpp:616 W def va-opt.cpp:450 end va-opt.cpp:622 args a0=va-opt.cpp:618..va-opt.cpp:619/1 a1=va-opt.cpp:621..va-opt.cpp:622/1
+exp va-opt.cpp:634 W def va-opt.cpp:450 end va-opt.cpp:637 args a0=va-opt.cpp:636..va-opt.cpp:637/1 elided
+exp va-opt.cpp:649 G def va-opt.cpp:492 end va-opt.cpp:652 args a0=va-opt.cpp:651..va-opt.cpp:652/1 elided
+exp va-opt.cpp:664 G def va-opt.cpp:492 end va-opt.cpp:670 args a0=va-opt.cpp:666..va-opt.cpp:667/1 a1=va-opt.cpp:669..va-opt.cpp:670/1
+record complete
+fate va-opt.cpp:427 + exp va-opt.cpp:548 delivered va-opt.cpp:548:b3
+fate va-opt.cpp:427 + exp va-opt.cpp:566 dropped va-opt.cpp:566
+fate va-opt.cpp:427 + exp va-opt.cpp:581 dropped va-opt.cpp:581
+fate va-opt.cpp:460 ( exp va-opt.cpp:599 delivered va-opt.cpp:599:b0
+fate va-opt.cpp:460 ( exp va-opt.cpp:616 delivered va-opt.cpp:616:b0
+fate va-opt.cpp:460 ( exp va-opt.cpp:634 delivered va-opt.cpp:634:b0
+fate va-opt.cpp:461 0 exp va-opt.cpp:599 delivered va-opt.cpp:599:b1
+fate va-opt.cpp:461 0 exp va-opt.cpp:616 delivered va-opt.cpp:616:b1
+fate va-opt.cpp:461 0 exp va-opt.cpp:634 delivered va-opt.cpp:634:b1
+fate va-opt.cpp:474 + exp va-opt.cpp:599 delivered va-opt.cpp:599:b4
+fate va-opt.cpp:474 + exp va-opt.cpp:616 delivered va-opt.cpp:616:b4
+fate va-opt.cpp:474 + exp va-opt.cpp:634 dropped va-opt.cpp:634
+fate va-opt.cpp:478 + exp va-opt.cpp:599 delivered va-opt.cpp:599:b6
+fate va-opt.cpp:478 + exp va-opt.cpp:616 delivered va-opt.cpp:616:b6
+fate va-opt.cpp:478 + exp va-opt.cpp:634 dropped va-opt.cpp:634
+fate va-opt.cpp:480 1 exp va-opt.cpp:599 delivered va-opt.cpp:599:b7
+fate va-opt.cpp:480 1 exp va-opt.cpp:616 delivered va-opt.cpp:616:b7
+fate va-opt.cpp:480 1 exp va-opt.cpp:634 dropped va-opt.cpp:634
+fate va-opt.cpp:482 ) exp va-opt.cpp:599 delivered va-opt.cpp:599:b9
+fate va-opt.cpp:482 ) exp va-opt.cpp:616 delivered va-opt.cpp:616:b9
+fate va-opt.cpp:482 ) exp va-opt.cpp:634 delivered va-opt.cpp:634:b9
+fate va-opt.cpp:502 g exp va-opt.cpp:649 delivered va-opt.cpp:649:b0
+fate va-opt.cpp:502 g exp va-opt.cpp:664 delivered va-opt.cpp:664:b0
+fate va-opt.cpp:503 ( exp va-opt.cpp:649 delivered va-opt.cpp:649:b1
+fate va-opt.cpp:503 ( exp va-opt.cpp:664 delivered va-opt.cpp:664:b1
+fate va-opt.cpp:505 , exp va-opt.cpp:649 dropped va-opt.cpp:649
+fate va-opt.cpp:505 , exp va-opt.cpp:664 delivered va-opt.cpp:664:b3
+fate va-opt.cpp:520 ) exp va-opt.cpp:649 delivered va-opt.cpp:649:b6
+fate va-opt.cpp:520 ) exp va-opt.cpp:664 delivered va-opt.cpp:664:b6
+fate va-opt.cpp:550 1 delivered va-opt.cpp:548:a0@b0[0]<va-opt.cpp:550
+fate va-opt.cpp:553 2 delivered va-opt.cpp:548:a1@b4[0]<va-opt.cpp:553
+fate va-opt.cpp:568 1 delivered va-opt.cpp:566:a0@b0[0]<va-opt.cpp:568
+fate va-opt.cpp:583 1 delivered va-opt.cpp:581:a0@b0[0]<va-opt.cpp:583
+fate va-opt.cpp:586 E invoked va-opt.cpp:586
+fate va-opt.cpp:603 x dropped va-opt.cpp:599 a1
+fate va-opt.cpp:618 2 delivered va-opt.cpp:616:a0@b5[0]<va-opt.cpp:618
+fate va-opt.cpp:621 x dropped va-opt.cpp:616 a1
+fate va-opt.cpp:636 2 dropped va-opt.cpp:634 a0
+fate va-opt.cpp:651 1 delivered va-opt.cpp:649:a0@b2[0]<va-opt.cpp:651
+fate va-opt.cpp:666 1 delivered va-opt.cpp:664:a0@b2[0]<va-opt.cpp:666
+fate va-opt.cpp:669 2 delivered va-opt.cpp:664:a1@b5[0]<va-opt.cpp:669
+carried va-opt.cpp:404 t0 exp va-opt.cpp:548 delivered va-opt.cpp:548:a0@b0[0]<va-opt.cpp:550 1
+carried va-opt.cpp:404 t0 exp va-opt.cpp:566 delivered va-opt.cpp:566:a0@b0[0]<va-opt.cpp:568 1
+carried va-opt.cpp:404 t0 exp va-opt.cpp:581 delivered va-opt.cpp:581:a0@b0[0]<va-opt.cpp:583 1
+carried va-opt.cpp:404 t4 exp va-opt.cpp:548 delivered va-opt.cpp:548:a1@b4[0]<va-opt.cpp:553 1
+carried va-opt.cpp:404 t4 exp va-opt.cpp:566 dropped va-opt.cpp:566
+carried va-opt.cpp:404 t4 exp va-opt.cpp:581 dropped va-opt.cpp:581
+carried va-opt.cpp:450 t5 exp va-opt.cpp:599 empty
+carried va-opt.cpp:450 t5 exp va-opt.cpp:616 delivered va-opt.cpp:616:a0@b5[0]<va-opt.cpp:618 1
+carried va-opt.cpp:450 t5 exp va-opt.cpp:634 dropped va-opt.cpp:634
+carried va-opt.cpp:492 t2 exp va-opt.cpp:649 delivered va-opt.cpp:649:a0@b2[0]<va-opt.cpp:651 1
+carried va-opt.cpp:492 t2 exp va-opt.cpp:664 delivered va-opt.cpp:664:a0@b2[0]<va-opt.cpp:666 1
+carried va-opt.cpp:492 t3 exp va-opt.cpp:649 dropped va-opt.cpp:649
+carried va-opt.cpp:492 t3 exp va-opt.cpp:664 delivered va-opt.cpp:664:b3 1
+carried va-opt.cpp:492 t5 exp va-opt.cpp:649 empty
+carried va-opt.cpp:492 t5 exp va-opt.cpp:664 delivered va-opt.cpp:664:a1@b5[0]<va-opt.cpp:669 1
+fates-check received 71 written 63 unrecorded 0 mismatches 0
+carried-check entries 15 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

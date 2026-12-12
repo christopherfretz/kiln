@@ -131,6 +131,7 @@ impl Preprocessor<'_, '_> {
         if self.is_position_literal(s.tok.span.lo) {
             self.macro_history_position_use(Span::new(at.lo, rp.tok.span.hi));
         }
+        self.rec_volatile(at.lo, true);
         let text = destringize(&self.spelling(&s.tok));
         self.record_observed_pragma_op(at, rp.tok.span, &text);
         let old = self.rec_cur;

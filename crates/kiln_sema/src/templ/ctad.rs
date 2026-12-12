@@ -19,8 +19,7 @@ use crate::conv;
 use crate::declspec::{Chunk, DeclSpec, Declarator};
 use crate::init::{Designator, InitItem, InitList, InitValue, Initializer};
 use crate::overload::{
-    Candidate, CandidateFailure, CandidateKind, IcsOptions, OverloadCandidateSet, OvlOutcome,
-    SetKind,
+    CandidateFailure, CandidateKind, IcsOptions, OverloadCandidateSet, OvlOutcome, SetKind,
 };
 use crate::templ::args::{LevelMode, MultiLevelArgs};
 use crate::templ::deduce::{DeducedArgs, Tdk};
@@ -1609,8 +1608,16 @@ impl Sema<'_, '_> {
                 TemplateArg::pack(ArgListId::EMPTY)
             } else {
                 let default = self.template_default(p).ok_or(AliasGuideFailure::Arguments)?;
-                self.default_template_arg(alias, deduced.depth, p, default, loc, &deduced.args[..i])
-                    .map_err(|()| AliasGuideFailure::Arguments)?
+                self.default_template_arg_from(
+                    kiln_ast::written_refs::SpellingRest::Deduced,
+                    alias,
+                    deduced.depth,
+                    p,
+                    default,
+                    loc,
+                    &deduced.args[..i],
+                )
+                .map_err(|()| AliasGuideFailure::Arguments)?
             };
         }
         // The deduction list has one slot per parameter. The ordinary
@@ -2186,7 +2193,11 @@ impl Sema<'_, '_> {
         let out = self.deduce_ctad_guides(
             declared, args, braced, how, init, loc, name_loc, name, tmpl, &guides,
         );
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_selection_attempts(attempts);
         out
     }
@@ -2402,7 +2413,7 @@ impl Sema<'_, '_> {
                     None
                 } else {
                     // clang `MarkFunctionReferenced` on the selected guide.
-                    self.mark_used(f);
+                    self.mark_used_as(f, None, kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
                     let ty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
                     let ret = self.ast.types.proto_of(ty.ty()).or_else(|| self.ast.types.proto(ty));
                     let ret = ret.map_or(QualType::ERROR, FuncProto::ret);
@@ -2496,7 +2507,7 @@ impl Sema<'_, '_> {
         template: Option<DeclId>,
     ) {
         self.ovl.stats.candidates += 1;
-        let mut c = Candidate::new(pattern, g, CandidateKind::Function);
+        let mut c = self.new_candidate(pattern, g, CandidateKind::Function);
         let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
         c.ics = start..start;
         c.template = template;

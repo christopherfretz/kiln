@@ -1,0 +1,24 @@
+tok ( forwarded-mid-argument.cpp:597/1:b0
+tok 1 forwarded-mid-argument.cpp:597/1:a0@b1[0]<forwarded-mid-argument.cpp:597:b2
+tok + forwarded-mid-argument.cpp:597/1:a0@b1[1]<forwarded-mid-argument.cpp:597:b3
+tok a forwarded-mid-argument.cpp:597/1:a0@b1[2]<forwarded-mid-argument.cpp:597:a0@b4[0]<forwarded-mid-argument.cpp:599
+tok ) forwarded-mid-argument.cpp:597/1:b2
+def forwarded-mid-argument.cpp:547 G(y) file dir forwarded-mid-argument.cpp:539..forwarded-mid-argument.cpp:555 = ( y )
+param forwarded-mid-argument.cpp:547 0 y forwarded-mid-argument.cpp:549 uses b1:plain
+def forwarded-mid-argument.cpp:564 F(x) file dir forwarded-mid-argument.cpp:556..forwarded-mid-argument.cpp:577 = G ( 1 + x )
+param forwarded-mid-argument.cpp:564 0 x forwarded-mid-argument.cpp:566 uses b4:plain
+exp forwarded-mid-argument.cpp:597 F def forwarded-mid-argument.cpp:564 end forwarded-mid-argument.cpp:600 args a0=forwarded-mid-argument.cpp:599..forwarded-mid-argument.cpp:600/1
+exp forwarded-mid-argument.cpp:597/1 G def forwarded-mid-argument.cpp:547 name forwarded-mid-argument.cpp:597:b0 parent forwarded-mid-argument.cpp:597 end forwarded-mid-argument.cpp:597:b5 args a0=forwarded-mid-argument.cpp:597:b2..forwarded-mid-argument.cpp:597:a0@b4<forwarded-mid-argument.cpp:600/3
+record complete
+fate forwarded-mid-argument.cpp:552 ( exp forwarded-mid-argument.cpp:597/1 delivered forwarded-mid-argument.cpp:597/1:b0
+fate forwarded-mid-argument.cpp:554 ) exp forwarded-mid-argument.cpp:597/1 delivered forwarded-mid-argument.cpp:597/1:b2
+fate forwarded-mid-argument.cpp:569 G exp forwarded-mid-argument.cpp:597 invoked forwarded-mid-argument.cpp:597/1
+fate forwarded-mid-argument.cpp:570 ( exp forwarded-mid-argument.cpp:597 invoked forwarded-mid-argument.cpp:597/1
+fate forwarded-mid-argument.cpp:571 1 exp forwarded-mid-argument.cpp:597 delivered forwarded-mid-argument.cpp:597/1:a0@b1[0]<forwarded-mid-argument.cpp:597:b2
+fate forwarded-mid-argument.cpp:573 + exp forwarded-mid-argument.cpp:597 delivered forwarded-mid-argument.cpp:597/1:a0@b1[1]<forwarded-mid-argument.cpp:597:b3
+fate forwarded-mid-argument.cpp:576 ) exp forwarded-mid-argument.cpp:597 invoked forwarded-mid-argument.cpp:597/1
+fate forwarded-mid-argument.cpp:599 a delivered forwarded-mid-argument.cpp:597/1:a0@b1[2]<forwarded-mid-argument.cpp:597:a0@b4[0]<forwarded-mid-argument.cpp:599
+carried forwarded-mid-argument.cpp:547 t1 exp forwarded-mid-argument.cpp:597/1 delivered forwarded-mid-argument.cpp:597/1:a0@b1[0]<forwarded-mid-argument.cpp:597:b2 3
+carried forwarded-mid-argument.cpp:564 t4 exp forwarded-mid-argument.cpp:597 forwarded forwarded-mid-argument.cpp:597/1 a0 forwarded-mid-argument.cpp:597:a0@b4[0]<forwarded-mid-argument.cpp:599
+fates-check received 14 written 17 unrecorded 0 mismatches 0
+carried-check entries 2 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

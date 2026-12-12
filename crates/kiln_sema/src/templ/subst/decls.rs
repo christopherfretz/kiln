@@ -489,6 +489,10 @@ impl Substituter<'_, '_, '_> {
         self.var_init_with_place(d, v, None)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "substitutes variable initializer with optional VarInit key scope"
+    )]
     fn var_init_with_place(
         &mut self,
         d: DeclId,
@@ -536,6 +540,38 @@ impl Substituter<'_, '_, '_> {
         let outer = self.sema.note_var_init_subst(Some(v));
         let recovery = self.sema.call_recovery.take();
         let last = self.recovered_call.take();
+        let var_init_key_scope = if self.sema.ast.written_refs.subst_keys_on()
+            && self.sema.inst.stack.frames.last().is_some_and(|f| {
+                f.key_scope == 0
+                    && matches!(
+                        f.kind,
+                        FrameKind::ClassInstantiation
+                            | FrameKind::MemberClass
+                            | FrameKind::StaticDataMember
+                            | FrameKind::VarTemplateInit
+                    )
+            })
+            && self
+                .sema
+                .ast
+                .written_refs
+                .has_subst_region_for(d, kiln_ast::written_refs::SubstKind::VarInit)
+            && self.sema.expr_is_value_dependent(init)
+            && !self.sema.is_pure_var_init(init, None)
+            && let Some((template, args)) = self.sema.var_init_key_identity_with_pattern(v, Some(d))
+        {
+            self.sema.key_scope_open_with_region(
+                kiln_ast::written_refs::SubstKind::VarInit,
+                template,
+                d,
+                args,
+                0,
+                None,
+            )
+        } else {
+            None
+        };
+        let reads = self.sema.begin_written_var_init_reads(Some(v));
         let claimant = self.sema.enter_written_tl_claimant(v);
         let i = self.initializer(init, style);
         self.sema.written_tl_claimant = claimant;
@@ -552,6 +588,19 @@ impl Substituter<'_, '_, '_> {
                 None => s.act_on_uninit(v),
             });
             self.sema.written_tl_claimant = claimant;
+            self.sema.end_var_init_reads(reads, v);
+            if let Some(ks) = var_init_key_scope {
+                let concrete = self.sema.ast.decls.var(v).and_then(|x| x.init);
+                let ok = concrete.is_some_and(|c| !self.sema.is_pure_var_init(init, Some(c)));
+                if ok && let Some(c) = concrete {
+                    self.sema.close_var_init_scope(ks, v, init, c);
+                }
+                self.sema.key_scope_close_as(
+                    ks,
+                    ok,
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                );
+            }
             Ok(())
         } else if let Some((d, ty)) = recovered
             && d == depth
@@ -559,6 +608,14 @@ impl Substituter<'_, '_, '_> {
             && !self.sema.has_undeduced_type(v)
             && !self.sema.ast.decls.get(v).ty().is_some_and(|t| self.sema.is_ctad_placeholder(t))
         {
+            self.sema.end_var_init_reads(reads, v);
+            if let Some(ks) = var_init_key_scope {
+                self.sema.key_scope_close_as(
+                    ks,
+                    false,
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                );
+            }
             // A call of the initializer failed where clang builds a
             // `RecoveryExpr` (an overloaded call, a member function call;
             // never under SFINAE): its initializer still substitutes, and
@@ -582,6 +639,14 @@ impl Substituter<'_, '_, '_> {
             self.sema.act_on_init(v, crate::init::Initializer::Expr(e));
             Ok(())
         } else {
+            self.sema.end_var_init_reads(reads, v);
+            if let Some(ks) = var_init_key_scope {
+                self.sema.key_scope_close_as(
+                    ks,
+                    false,
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                );
+            }
             // clang marks the declaration invalid: no follow-up
             // "must be initialized" diagnostic.
             self.sema.invalidate(v);
@@ -1158,6 +1223,7 @@ impl Substituter<'_, '_, '_> {
             None => (Vec::new(), self.ty(t, loc)?, kiln_ast::types::ExcSpec::None),
         };
         let lazy_exc = matches!(exc, kiln_ast::types::ExcSpec::Deferred(x) if x == d);
+        let copied_exc = exc;
         let mut ds = self.pattern_declspec(d, ret);
         // `explicit(expr)`: substituted, so the declaration resolves it
         // when it no longer depends on these levels ([dcl.fct.spec]/3,
@@ -1467,6 +1533,8 @@ impl Substituter<'_, '_, '_> {
                 self.sema.instantiate_exception_spec(f, loc);
                 self.sema.check_delayed_exc_equiv(f);
             }
+        } else {
+            self.sema.note_copied_exc_spec(f, d, copied_exc);
         }
         if requires.is_some() {
             let args = self.args.clone();
@@ -1858,6 +1926,7 @@ impl Substituter<'_, '_, '_> {
                 return Err(e);
             }
         };
+        self.sema.note_copied_exc_spec(spec, pat, exc);
         let mut ptys = Vec::with_capacity(params.len());
         let mut ids = Vec::with_capacity(params.len());
         for pi in &params {
@@ -2066,6 +2135,10 @@ impl Substituter<'_, '_, '_> {
                 // A member template can be matched against its explicit
                 // specialization before class completion replays its default.
                 (pat, a)
+            } else if self.sema.image_texprs.pending_defaults.contains(&a) {
+                // A declaration image's parameter whose default comes with
+                // the image's bodies (WP-5040, `bmi_image/protoparams.rs`).
+                (pat, a)
             } else {
                 match self.sema.ast.decls.param(a).and_then(|x| x.default_arg) {
                     Some(def)
@@ -2178,7 +2251,7 @@ impl Substituter<'_, '_, '_> {
                 }
                 return;
             }
-            _ => self.expr(def),
+            _ => self.expr(self.without_cleanups(def)),
         };
         if let Ok(e) = e {
             // (A pattern's pack has no default argument to substitute.)
@@ -2449,39 +2522,44 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn static_assert_decl(&mut self, d: DeclId) -> SubstResult<(DeclId, bool)> {
         let loc = self.sema.ast.decls.get(d).loc();
         let Some(sa) = self.sema.ast.decls.static_assert(d).copied() else { return Err(SubstFail) };
-        // Manifestly constant-evaluated, as where it was written (clang
-        // `TransformStaticAssertDecl`'s `ConstantEvaluated` context): its
-        // invocations are not immediate invocations, nor its
-        // consteval-only values leaves (WP-1328).
-        self.sema.enter_constant_evaluated();
-        let c = self.expr(sa.cond);
-        self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
-        let c = c?;
-        // The static_assert-message is parsed as a constant-expression
-        // (`parse_constant_expr`) and is an unevaluated operand when the
-        // condition holds or manifestly constant-evaluated when it fails
-        // ([dcl.pre]/12, P2741R3; clang `TransformStaticAssertDecl`'s
-        // `ConstantEvaluated` context): substitute it in a
-        // constant-evaluated context so shared or rebuilt immediate calls
-        // are never evaluated as immediate invocations.
-        let m = match sa.message {
-            Some(msg) => {
-                self.sema.enter_constant_evaluated();
-                let m = self.expr(msg);
-                self.sema.exit_constant_evaluated(m.as_ref().ok().copied());
-                Some(m?)
-            }
-            None => None,
-        };
-        // The errors of the check itself (a failed assertion, a condition
-        // that is not constant) leave a declaration; those of a body
-        // instantiated by its evaluation are counted there.
-        let (errors, body_errors) = (self.sema.diags.error_count(), self.sema.inst.body_errors);
-        let r = self.sema.static_assert_checked(c, m, loc);
-        let nested = self.sema.inst.body_errors.saturating_sub(body_errors);
-        let own = self.sema.diags.error_count().saturating_sub(errors).saturating_sub(nested);
-        self.sema.inst.checked_decl_errors += own;
-        Ok(r)
+        let no_value = self.sema.begin_no_value_assert();
+        let res = (|| {
+            // Manifestly constant-evaluated, as where it was written (clang
+            // `TransformStaticAssertDecl`'s `ConstantEvaluated` context): its
+            // invocations are not immediate invocations, nor its
+            // consteval-only values leaves (WP-1328).
+            self.sema.enter_constant_evaluated();
+            let c = self.expr(sa.cond);
+            self.sema.exit_constant_evaluated(c.as_ref().ok().copied());
+            let c = c?;
+            // The static_assert-message is parsed as a constant-expression
+            // (`parse_constant_expr`) and is an unevaluated operand when the
+            // condition holds or manifestly constant-evaluated when it fails
+            // ([dcl.pre]/12, P2741R3; clang `TransformStaticAssertDecl`'s
+            // `ConstantEvaluated` context): substitute it in a
+            // constant-evaluated context so shared or rebuilt immediate calls
+            // are never evaluated as immediate invocations.
+            let m = match sa.message {
+                Some(msg) => {
+                    self.sema.enter_constant_evaluated();
+                    let m = self.expr(msg);
+                    self.sema.exit_constant_evaluated(m.as_ref().ok().copied());
+                    Some(m?)
+                }
+                None => None,
+            };
+            // The errors of the check itself (a failed assertion, a condition
+            // that is not constant) leave a declaration; those of a body
+            // instantiated by its evaluation are counted there.
+            let (errors, body_errors) = (self.sema.diags.error_count(), self.sema.inst.body_errors);
+            let r = self.sema.static_assert_checked(c, m, loc);
+            let nested = self.sema.inst.body_errors.saturating_sub(body_errors);
+            let own = self.sema.diags.error_count().saturating_sub(errors).saturating_sub(nested);
+            self.sema.inst.checked_decl_errors += own;
+            Ok(r)
+        })();
+        self.sema.end_no_value_assert(no_value);
+        res
     }
 
     /// A consteval block of the pattern: substituted and evaluated once
@@ -3253,6 +3331,9 @@ impl Substituter<'_, '_, '_> {
         self.sema.ast.templates.dependent_depth -= 1;
 
         if heads_match {
+            if depth == 0 && prev_t.is_none() {
+                self.sema.link_instantiated_pattern_friend_class(t_inst, t);
+            }
             let first = self.sema.ast.first(t_inst);
             self.sema.push_friend(first);
         } else {

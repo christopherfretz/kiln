@@ -510,8 +510,11 @@ impl Sema<'_, '_> {
             let ctad_collecting = self.push_attempt_collector();
             let ctad_res =
                 self.with_selection_place(ty_place, |s| s.new_ctad_elem(elem, &init, tid.loc));
-            let ctad_attempts =
-                if ctad_collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let ctad_attempts = if ctad_collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             self.finish_new_type_attempts(ty_place, None, tid.loc, ctad_attempts);
             match ctad_res {
                 Some(t) => elem = t,
@@ -544,8 +547,11 @@ impl Sema<'_, '_> {
                     &tid.constraint_arg_locs,
                 )
             });
-            let auto_attempts =
-                if auto_collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let auto_attempts = if auto_collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             self.finish_new_type_attempts(ty_place, None, tid.loc, auto_attempts);
             match deduced {
                 Some(t) => {
@@ -951,8 +957,11 @@ impl Sema<'_, '_> {
                 Ok((Some(op_new), op_delete, pass_align, placement_list))
             })()
         };
-        let mut alloc_attempts =
-            if alloc_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let mut alloc_attempts = if alloc_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if self.ast.written_refs.subst_keys_on() {
             self.drain_expr_attempts_since(alloc_expr_mark, &mut alloc_attempts);
         }
@@ -992,8 +1001,11 @@ impl Sema<'_, '_> {
                 let init_res = self.with_selection_place(ty_place, |s| {
                     s.new_initializer(elem, array_form, first, const_bound, init, tid.loc)
                 });
-                let init_attempts =
-                    if init_collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let init_attempts = if init_collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 let init_udc = init_res
                     .as_ref()
                     .ok()
@@ -2315,7 +2327,11 @@ impl Sema<'_, '_> {
                         selected.push((ft, f));
                     }
                 }
-                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let attempts = if collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 self.propagate_selection_attempts(attempts);
                 selected.sort_by_key(|s| s.0);
             }
@@ -2945,7 +2961,11 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let collecting = self.push_attempt_collector();
         let expr = self.act_on_cxx_delete_inner(global, array_written, loc, operand, cxx26);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !attempts.is_empty() {
             self.stash_expr_attempts(expr, attempts);
         }

@@ -45,6 +45,7 @@ mod class_b_attrs;
 mod cleanup_attr;
 mod code_model;
 mod complex;
+mod concept_operands;
 mod const_init_attr;
 mod consteval;
 mod consteval_block;
@@ -62,6 +63,7 @@ mod deduce;
 mod deprecated;
 pub mod designator;
 mod diagnose_if;
+mod discard_marks;
 mod empty_body;
 mod enable_if;
 mod entity;
@@ -117,6 +119,7 @@ mod nonnull;
 mod null_compare;
 mod null_deref;
 mod nullability;
+mod odr_uses;
 mod oven_bridge;
 pub mod overload;
 mod packed;
@@ -205,6 +208,7 @@ pub use declspec::{
     HeldAttrDiag, NullSpec, ParamInfo, Sign, SpecialName, StorageSpec, TagSite, TypeSpecKind,
     Width,
 };
+pub use discard_marks::DiscardCheck;
 pub use empty_body::EmptyBodyStmt;
 pub use expansion::{ExpansionHead, ExpansionInit, ExpansionInitMark};
 pub use gnu::{OffsetofComponent, StmtExprScope};
@@ -226,7 +230,13 @@ pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};
 pub use template_id_typo::TemplateIdTypo;
 pub use vector_ops::LaxVectorConversions;
-pub use written_keys::{AttemptBuf, ShadowFailedRepeat};
+pub use written_keys::{AttemptBuf, PartRead, ShadowFailedRepeat, TagHeadReads};
+#[cfg(feature = "inst-work-counter")]
+#[doc(hidden)]
+pub use written_keys::{
+    inst_event_work, reset_inst_event_work, reset_trait_init_work, trait_init_work,
+};
+pub use written_refs::MeasuredName;
 
 /// A delayed-typo diagnostic held for the end of its full-expression
 /// ([`Sema::begin_delayed_typos`]): its sequence number and the recovery
@@ -367,6 +377,14 @@ pub struct Sema<'a, 'sm> {
     /// reported if the definition makes the variable an immediate object
     /// (P4101R1 [expr.const.const]/3, the odr-use sentence).
     pub(crate) early_odr_uses: kiln_source::fx::FxHashMap<DeclId, Vec<Loc>>,
+    /// Variable pattern witnesses waiting for the end of their
+    /// full-expression (spec/sema.md §5.2 "Pattern witnesses",
+    /// [`Sema::queue_odr_pattern_var`]); only while recording.
+    pub(crate) odr_pattern_vars: Vec<odr_uses::PatternVar>,
+    /// The default member initializers being analysed while recording:
+    /// (field, the function whose body was open, the instantiation
+    /// depth), innermost last ([`Sema::begin_odr_dmi`]).
+    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize)>,
     /// The consteval-only leaf of each default argument and default
     /// member initializer walked so far (`consteval_only.rs`).
     pub(crate) default_leaves: kiln_source::fx::FxHashMap<DeclId, Option<ExprId>>,
@@ -461,6 +479,10 @@ pub struct Sema<'a, 'sm> {
     /// 22's point of instantiation for a class or enumeration completed
     /// as a qualifier (`Sema::nns_poi`).
     pub nns_start: Option<Loc>,
+    /// The typedef or alias the last written nested-name-specifier
+    /// component's lookup found through a using-declaration, which that
+    /// component's use does not diagnose ([`Sema::act_on_nns_component_use`]).
+    pub(crate) nns_shadowed_typedef: Option<DeclId>,
     /// GCC's implicit library builtins (`-stdlib=libstdc++`, WP-380): a
     /// call of a recognized C library `ceil` / `floor` / `trunc` /
     /// `round` / `fabs` / `fmin` / `fmax` / `copysign` function folds in
@@ -621,6 +643,16 @@ pub struct Sema<'a, 'sm> {
     pub(crate) func: Option<stmt::FnState>,
     /// Depth of unevaluated operands (`sizeof`, `alignof`).
     pub(crate) unevaluated: u32,
+    /// Depth of the constructs being parsed whose expressions a type that
+    /// can be mangled may hold (spec/ast.md §18.12.8, WP-5114).
+    pub(crate) mangled_types: u32,
+    /// The innermost region being parsed is one no mangled type holds (a
+    /// function body, a default member initializer; spec/ast.md §18.12.8).
+    pub(crate) unmangled_region: bool,
+    /// A region being parsed was entered inside a mangled type (a lambda's
+    /// body in a `decltype` operand): everything in it is held, nested
+    /// regions included (spec/ast.md §18.12.8).
+    pub(crate) held_region: bool,
     /// The id-expression being built is a qualified name that is the
     /// whole operand of unary `&` ([`Sema::act_on_id_expression_in`]).
     pub(crate) address_operand: bool,
@@ -639,10 +671,15 @@ pub struct Sema<'a, 'sm> {
     /// there (`init_dtor.rs`).
     /// The unrecoverable error count when the outermost braced list
     /// being checked started: clang's `InitListChecker::hadError`, which
-    /// suppresses "excess elements" once an element failed (WP-420).
-    pub(crate) agg_error_mark: Option<u32>,
+    /// suppresses "excess elements" once an element failed (WP-420); and
+    /// the instantiation depth it started at. A list checked at another
+    /// depth (by an instantiation an element needed) saves this and
+    /// [`Sema::agg_excess`], starts its own, and restores them (WP-5119).
+    pub(crate) agg_error_mark: Option<(u32, usize)>,
     /// An initializer clause was left over in the outermost braced list
-    /// being checked: the initialization failed (clang's `hadError`).
+    /// being checked at this depth, or (despite the name) an element of
+    /// it failed in a SFINAE context, where its error is trapped, not
+    /// counted: the initialization failed (clang's `hadError`).
     pub(crate) agg_excess: std::cell::Cell<bool>,
     pub(crate) agg_list_end: Option<Loc>,
     /// Depth of immediate function contexts ([expr.const]/16) entered
@@ -669,6 +706,21 @@ pub struct Sema<'a, 'sm> {
     /// odr-uses ([basic.def.odr]/4): resolved at the end of the
     /// full-expression (spec/sema.md §5.2).
     pub(crate) pending_odr: Vec<ExprId>,
+    /// While sema builds a use the source does not write (a protocol
+    /// call, a conversion function call, a literal operator call;
+    /// [`Sema::odr_implicit`]): the instantiation depth it builds at. A
+    /// name resolved at that depth is recorded `Implicit`, not `Named`
+    /// (spec/ast.md §29.6.4).
+    pub(crate) odr_implicit_at: Option<usize>,
+    /// The function whose definition holds the marks made after its body
+    /// was finished (the subobject destructors of a destructor
+    /// definition, `act_on_finish_function_body`): the holder of those
+    /// records (spec/ast.md §29.6.3).
+    pub(crate) odr_holder_fn: Option<DeclId>,
+    /// The `DeclRefExpr`s of [`Sema::pending_odr`] built under
+    /// [`Sema::odr_implicit_at`], recorded `Implicit` at the end of the
+    /// full-expression (only while recording).
+    pub(crate) odr_implicit_refs: kiln_source::fx::FxHashSet<ExprId>,
     /// The `DeclRefExpr`s of [`Sema::pending_odr`] naming a variable of
     /// reference type whose initializer that very naming instantiated (a
     /// variable template specialization or a static data member of a class
@@ -1035,6 +1087,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) key_scopes: written_keys::KeyScopes,
     /// The written-reference owner while deducing an alias guide.
     pub(crate) alias_guide_scope: Option<written_specs::AliasGuideScope>,
+    /// The made-by kind of the rows recorded under the specialization key
+    /// override (`WrittenRefs::spec_key`) it was set with (§18.14.12).
+    pub(crate) spec_key_kind: Option<((u32, DeclId), kiln_ast::written_refs::SpecUnkeyedKind)>,
     /// Live-cache provenance for alias substitution and constraints.
     pub(crate) written_memos: written_memos::WrittenMemos,
     /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
@@ -1140,17 +1195,21 @@ pub struct Sema<'a, 'sm> {
     /// Special-member state (spec/sema-class.md §8.3).
     pub(crate) special: class::SpecialState,
     /// Access checks delayed until their declaration exists
-    /// (spec/sema-class.md §2.4).
-    pub(crate) delayed_access: Vec<class::AccessCheck>,
+    /// (spec/sema-class.md §2.4), tagged with a recording sequence number.
+    pub(crate) delayed_access: Vec<(u64, class::AccessCheck)>,
     /// `delayed_access.len()`, the context and whether the checks are
     /// dropped ([temp.spec.general]/6) at each open delay point,
     /// innermost last.
     pub(crate) delayed_access_depth: Vec<(usize, DeclId, bool)>,
     /// Deprecation warnings held by the open delay points (with the
-    /// 1-based depth of the point holding them), emitted when the
-    /// declaration they belong to is formed and is not deprecated
-    /// (spec/sema.md "Deprecation warnings").
-    pub(crate) delayed_deprecations: Vec<(usize, Diag, bool)>,
+    /// 1-based depth of the point holding them and a recording sequence
+    /// number), emitted when the declaration they belong to is formed
+    /// and is not deprecated (spec/sema.md "Deprecation warnings").
+    pub(crate) delayed_deprecations: Vec<(usize, Diag, bool, u64)>,
+    /// Monotonic sequence counter shared by `delayed_access` and
+    /// `delayed_deprecations` so interleaved delayed diagnostics flush in
+    /// recording order (clang's single `ParsingDeclRAIIObject` pool).
+    pub(crate) delayed_diag_seq: u64,
     /// The open deprecation delay points: the context each was opened in.
     pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is
@@ -1428,6 +1487,11 @@ pub struct Sema<'a, 'sm> {
     /// clang's `EST_Uninstantiated`): the first declaration maps to its
     /// pattern; its type carries `ExcSpec::Deferred(pattern)`.
     pub(crate) uninstantiated_exc: kiln_source::fx::FxHashMap<DeclId, DeclId>,
+    /// Specializations whose non-dependent `noexcept(expr)` was copied
+    /// from the pattern and is not resolved yet: the first declaration
+    /// maps to the operand, marked when resolved
+    /// ([`Sema::note_copied_exc_spec`]).
+    pub(crate) copied_exc_marks: kiln_source::fx::FxHashMap<DeclId, ExprId>,
     /// The `)` of each dynamic exception specification naming a
     /// dependent type, by its types (function types are interned, so a
     /// declaration's list may be an earlier one's): where clang reports a type its
@@ -1585,6 +1649,16 @@ pub struct Sema<'a, 'sm> {
     /// (`pattern_friend_prev`): its seq's const rule on postcondition
     /// parameters is checked on the pattern ([dcl.contract.func]/7).
     pub(crate) friend_pattern_prev: kiln_source::fx::FxHashMap<DeclId, DeclId>,
+    /// The friend class templates of templated classes that are the first
+    /// declaration of their entity, by enclosing namespace and name, in
+    /// declaration order: a later declaration of the class template outside
+    /// any templated class is keyed by the first one
+    /// (`link_after_pattern_friend_class`; WP-5134). Such a friend is not
+    /// in its namespace's lookup table ([temp.friend]/1, WP-3781). The key
+    /// is the lookup table's (`Ast::lookup_local`: the namespace's primary
+    /// context), made by `pattern_friend_class_key` and nowhere else.
+    pub(crate) pattern_friend_class_firsts:
+        kiln_source::fx::FxHashMap<(DeclId, kiln_source::symbol::Symbol), Vec<DeclId>>,
     /// The static data member whose out-of-line initializer is being
     /// analysed: its class is the access context ([class.access]/7).
     pub(crate) initializing: Option<DeclId>,
@@ -1715,6 +1789,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             consteval_only_inits: kiln_source::fx::FxHashSet::default(),
             immediate_vars: kiln_source::fx::FxHashMap::default(),
             early_odr_uses: kiln_source::fx::FxHashMap::default(),
+            odr_pattern_vars: Vec::new(),
+            odr_dmi: Vec::new(),
             default_leaves: kiln_source::fx::FxHashMap::default(),
             subst_expr_depth: 0,
             call_recovery: None,
@@ -1737,6 +1813,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             x86_features: Vec::new(),
             target_attr_features: |_, _, _| Vec::new(),
             nns_start: None,
+            nns_shadowed_typedef: None,
             gnu_lib_builtins: false,
             no_builtin: false,
             sized_deallocation: true,
@@ -1779,6 +1856,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             ctx: tu,
             func: None,
             unevaluated: 0,
+            mangled_types: 0,
+            unmangled_region: false,
+            held_region: false,
             address_operand: false,
             deref_after_amp: false,
             volatile_assigns: Vec::new(),
@@ -1792,6 +1872,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             discarding_init: false,
             std: kiln_lex::Std::Cxx26,
             pending_odr: Vec::new(),
+            odr_implicit_at: None,
+            odr_holder_fn: None,
+            odr_implicit_refs: kiln_source::fx::FxHashSet::default(),
             ref_odr_at_build: kiln_source::fx::FxHashSet::default(),
             potential_caps: Vec::new(),
             misaligned: Vec::new(),
@@ -1873,6 +1956,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
             alias_guide_scope: None,
+            spec_key_kind: None,
             written_memos: written_memos::WrittenMemos::default(),
             lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),
@@ -1901,6 +1985,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_access: Vec::new(),
             delayed_access_depth: Vec::new(),
             delayed_deprecations: Vec::new(),
+            delayed_diag_seq: 0,
             depr_points: Vec::new(),
             depr_init: None,
             member_depr_init: None,
@@ -1970,6 +2055,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_exc_equiv: Vec::new(),
             unparsed_default_args: kiln_source::fx::FxHashMap::default(),
             uninstantiated_exc: kiln_source::fx::FxHashMap::default(),
+            copied_exc_marks: kiln_source::fx::FxHashMap::default(),
             dyn_exc_rparen: kiln_source::fx::FxHashMap::default(),
             implicit_exc_dtors: kiln_source::fx::FxHashSet::default(),
             uninstantiated_annots: kiln_source::fx::FxHashMap::default(),
@@ -2004,6 +2090,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             post_param_diagnosed: kiln_source::fx::FxHashSet::default(),
             post_param_pattern_locs: kiln_source::fx::FxHashSet::default(),
             friend_pattern_prev: kiln_source::fx::FxHashMap::default(),
+            pattern_friend_class_firsts: kiln_source::fx::FxHashMap::default(),
             initializing: None,
             inst_enable_if: None,
             templ: templ::TemplState::default(),

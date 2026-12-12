@@ -128,6 +128,10 @@ pub struct ClassBuild {
     /// own invented head is above them; those below belong to enclosing
     /// declarations (a generic lambda around a local class).
     pub heads: usize,
+    /// The class's declaration extent, open from its head (spec/ast.md
+    /// §18.14.11, WP-5055 addendum A1): continued through the completion
+    /// at `}`, and ended by every teardown of the build.
+    pub(crate) decl_extent: Option<crate::written_keys::MemberExtent>,
 }
 
 /// The function being defined when a nested function definition starts
@@ -161,6 +165,7 @@ impl ClassBuild {
             friends: Vec::new(),
             outer,
             heads: 0,
+            decl_extent: None,
         }
     }
 }
@@ -817,6 +822,7 @@ impl Sema<'_, '_> {
         if self.nsdmi_this.last().is_some_and(|&(f, _)| f == field) {
             self.nsdmi_this.pop();
         }
+        self.end_odr_dmi(field);
     }
 
     /// Ends a failed default member initializer. Later constructor and
@@ -825,6 +831,7 @@ impl Sema<'_, '_> {
         if self.nsdmi_this.last().is_some_and(|&(f, _)| f == field) {
             self.nsdmi_this.pop();
         }
+        self.end_odr_dmi(field);
         self.invalidate(field);
     }
 
@@ -837,6 +844,7 @@ impl Sema<'_, '_> {
         let t = self.this_class_type(class);
         let p = self.ast.types.pointer_to(t);
         self.nsdmi_this.push((field, p));
+        self.begin_odr_dmi(field);
     }
 
     /// After the outermost class `r` (not nested in a class being defined)

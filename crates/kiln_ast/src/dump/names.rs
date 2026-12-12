@@ -124,6 +124,10 @@ pub struct AstNames<'a> {
     /// lambdas whose presumed `file:line:col` is formatted into the string
     /// (for namespace-view position-builtin checks, WP-4176).
     pub unnamed_locs: Option<&'a RefCell<Vec<Loc>>>,
+    /// Suppress the repeated `template ` keyword from a `QualifiedTemplateName`
+    /// under an `Nns::Type` with `template_kw` ([`TypeNames::dedup_nns_template_kw`],
+    /// WP-4875).
+    pub dedup_nns_template_kw: bool,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -156,6 +160,7 @@ impl<'a> AstNames<'a> {
             basename_locations: false,
             pos_observer: None,
             unnamed_locs: None,
+            dedup_nns_template_kw: false,
         }
     }
 
@@ -182,6 +187,7 @@ impl<'a> AstNames<'a> {
             basename_locations: false,
             pos_observer: None,
             unnamed_locs: None,
+            dedup_nns_template_kw: false,
         }
     }
 
@@ -2764,7 +2770,11 @@ impl<'a> AstNames<'a> {
         let plain = self.unrecorded();
         self.span(None, crate::fn_names::DEPENDENT, out, |o| plain.write_decl_name_value(name, o));
         if let Some(&l) = self.ast.templates.expr_targs.get(e) {
-            write_arg_list(&self.ast.types, self, l, out);
+            if self.key || self.subst_key_args {
+                write_arg_list_canonical(&self.ast.types, self, l, out);
+            } else {
+                write_arg_list(&self.ast.types, self, l, out);
+            }
         }
     }
 
@@ -2876,10 +2886,14 @@ impl AstNames<'_> {
         out: &mut String,
     ) {
         if self.key {
-            self.write_key_name(decl, out);
+            if scoped && self.ast.template_parm(decl).is_none() {
+                self.write_key_name(decl, out);
+            } else {
+                self.write_key_component(decl, out);
+            }
             return;
         }
-        if self.subst_key_args && self.write_subst_scoped_decl(decl, out) {
+        if self.subst_key_args && scoped && self.write_subst_scoped_decl(decl, out) {
             return;
         }
         let n = self.ast.decls.get(decl);
@@ -2997,6 +3011,10 @@ impl TypeNames for AstNames<'_> {
         self.subst_key_args
     }
 
+    fn key_nns(&self) -> bool {
+        self.key || self.subst_key_args
+    }
+
     fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
         let node = self.ast.exprs.get(expr);
         if node.kind() == ExprKind::DeclRefExpr
@@ -3107,6 +3125,10 @@ impl TypeNames for AstNames<'_> {
     /// ([`Self::local_scopes`]).
     fn scoped_subst_qualifier(&self) -> bool {
         self.local_scopes
+    }
+
+    fn dedup_nns_template_kw(&self) -> bool {
+        self.dedup_nns_template_kw
     }
 
     fn is_anonymous_namespace(&self, ns: DeclId) -> bool {

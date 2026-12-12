@@ -5,8 +5,9 @@
 use kiln_ast::expr::ValueCategory;
 use kiln_ast::types::{BuiltinType, FloatFormat, TypeView};
 use kiln_ast::{ExprId, QualType, TypeId};
+use kiln_source::Loc;
 
-use super::bases::{find_base, is_derived_from};
+use super::bases::is_derived_from;
 use super::qual::{QualRelation, is_function_pointer_conversion, qualification_relation};
 use super::rank::{
     FloatOrder, enum_data, float_format, float_order, format_subset, is_integral_or_unscoped_enum,
@@ -351,7 +352,8 @@ pub fn standard_conversion(
     let n = *s.ast.exprs.get(e);
     let bw = bit_field_width(s, e);
     let npc = is_null_pointer_constant(s, e) || super::cxx98_zero_constant(s, e, to);
-    let r = standard_conversion_from(s, n.ty(), n.value_category(), npc, bw, to, ctx);
+    let at = s.begin_loc(e);
+    let r = standard_conversion_from(s, n.ty(), n.value_category(), npc, bw, to, ctx, at);
     if r.is_some()
         || matches!(
             ctx,
@@ -403,7 +405,10 @@ pub fn deprecated_string_conversion(
 
 /// [`standard_conversion`] from an expression described by its type,
 /// value category, whether it is a null pointer constant, and the width
-/// of the bit-field it designates.
+/// of the bit-field it designates, beginning at `at` (where a class a
+/// derived-to-base pointer or pointer-to-member conversion needs is
+/// instantiated, [`Sema::derived_from_at`]).
+#[allow(clippy::too_many_arguments, reason = "the expression's properties, one each")]
 pub fn standard_conversion_from(
     s: &mut Sema<'_, '_>,
     from: QualType,
@@ -412,8 +417,9 @@ pub fn standard_conversion_from(
     bit_field: Option<u32>,
     to: QualType,
     ctx: ConvCtx,
+    at: Loc,
 ) -> Option<StandardConversion> {
-    let r = standard_conversion_non_atomic(s, from, vk, npc, bit_field, to, ctx);
+    let r = standard_conversion_non_atomic(s, from, vk, npc, bit_field, to, ctx, at);
     if r.is_some() {
         return r;
     }
@@ -421,9 +427,10 @@ pub fn standard_conversion_from(
     // conversion to `T`, then `NonAtomicToAtomic` (applied by
     // `apply_standard_conversion` when the sequence ends at `T`).
     let v = s.ast.types.as_atomic(to)?;
-    standard_conversion_non_atomic(s, from, vk, npc, bit_field, v, ctx)
+    standard_conversion_non_atomic(s, from, vk, npc, bit_field, v, ctx, at)
 }
 
+#[allow(clippy::too_many_arguments, reason = "as standard_conversion_from")]
 fn standard_conversion_non_atomic(
     s: &mut Sema<'_, '_>,
     from: QualType,
@@ -432,6 +439,7 @@ fn standard_conversion_non_atomic(
     bit_field: Option<u32>,
     to: QualType,
     ctx: ConvCtx,
+    at: Loc,
 ) -> Option<StandardConversion> {
     let types = &s.ast.types;
     if types.as_record(from).is_some() || types.as_record(to).is_some() {
@@ -506,10 +514,10 @@ fn standard_conversion_non_atomic(
         || (is_integral_or_unscoped_enum(s, cur) && types.is_floating(to))
     {
         (SecondStep::FloatingIntegral, to)
-    } else if let Some(t) = pointer_conversion(s, cur, to, npc) {
+    } else if let Some(t) = pointer_conversion(s, cur, to, npc, at) {
         scs.null_pointer = npc && !types_pointer_like(s, cur);
         (SecondStep::PointerConversion, t)
-    } else if let Some(t) = member_pointer_conversion(s, cur, to, npc) {
+    } else if let Some(t) = member_pointer_conversion(s, cur, to, npc, at) {
         scs.null_pointer = npc && !is_member_pointer(s, cur);
         (SecondStep::MemberPointerConversion, t)
     } else if let Some(step) = vector_conversion(s, cur, to) {
@@ -640,6 +648,7 @@ fn pointer_conversion(
     from: QualType,
     to: QualType,
     npc: bool,
+    at: Loc,
 ) -> Option<QualType> {
     if is_nullptr_t(s, to) {
         return npc.then_some(to);
@@ -655,15 +664,10 @@ fn pointer_conversion(
     if s.ast.types.is_void(to_pointee) && !s.ast.types.is_function(from_pointee) {
         return Some(similarly_qualified_pointer(s, from_pointee, to));
     }
-    if let (Some(d), Some(b)) =
-        (s.ast.types.as_record(from_pointee), s.ast.types.as_record(to_pointee))
-        && {
-            // clang `IsDerivedFrom`: the derived class is completed first,
-            // instantiating a class template specialization ([temp.inst]/2).
-            let _ = s.require_complete_silent(from_pointee, kiln_source::Loc::INVALID);
-            find_base(s, d, b).is_derived()
-        }
-    {
+    // clang `IsDerivedFrom` (in `IsPointerConversion`): the derived class
+    // is completed first, instantiating a class template specialization
+    // ([temp.inst]/2).
+    if s.derived_from_at(from_pointee, to_pointee, at) {
         return Some(similarly_qualified_pointer(s, from_pointee, to));
     }
     None
@@ -675,17 +679,21 @@ fn member_pointer_conversion(
     from: QualType,
     to: QualType,
     npc: bool,
+    at: Loc,
 ) -> Option<QualType> {
     let (_, to_class) = member_pointer_parts(s, to)?;
     if npc {
         return Some(to);
     }
     let (from_pointee, from_class) = member_pointer_parts(s, from)?;
-    let (b, d) = (class_decl(s, from_class)?, class_decl(s, to_class)?);
-    if s.ast.types.same_unqualified(QualType::unqual(from_class), QualType::unqual(to_class)) {
+    let (fc, tc) = (QualType::unqual(from_class), QualType::unqual(to_class));
+    if s.ast.types.same_unqualified(fc, tc) {
         return None;
     }
-    if !is_derived_from(s, d, b) {
+    // [conv.mem]/2: the TO class must be derived from the FROM class, so
+    // it is the one instantiated (clang `IsMemberPointerConversion`'s
+    // `IsDerivedFrom`), at the expression.
+    if !s.derived_from_at(tc, fc, at) {
         return None;
     }
     Some(s.ast.types.member_pointer(from_pointee, to_class))

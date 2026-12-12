@@ -1,0 +1,14 @@
+discard_mark_mod.cppm:5:29-5:30  type  'T' -> T@discard_mark_mod.cppm:5:17 in=sm::W@discard_mark_mod.cppm:5:27
+discard_mark_mod.cppm:5:48-5:49  nns  'T' -> T@discard_mark_mod.cppm:5:17 in=sm::W@discard_mark_mod.cppm:5:27
+discard_mark_mod.cppm:5:51-5:55  type  'type' -> (dependent) q=discard_mark_mod.cppm:5:48 in=sm::W@discard_mark_mod.cppm:5:27 dep-lookup=type-member
+discard_mark_mod.cppm:5:51-5:55  type  'type' -> sm::S::type@discard_mark_mod.cppm:3:18 key=partial:sm::W@discard_mark_mod.cppm:5:27<sm::S, int *, int>
+discard_mark_mod.cppm:5:27-5:28  spec-target  'W' -> sm::W@discard_mark_mod.cppm:4:50 in=sm::W@discard_mark_mod.cppm:5:27
+discard_mark_mod.cppm:6:22-6:23  type  'S' -> sm::S@discard_mark_mod.cppm:3:8 in=(anonymous)@discard_mark_mod.cppm:6:38
+discard_mark_mod.cppm:6:20-6:21  template  'W' -> sm::W@discard_mark_mod.cppm:4:50 in=(anonymous)@discard_mark_mod.cppm:6:38
+discard_mark_mod.cppm:8:31-8:32  expr  'k' -> sm::k@discard_mark_mod.cppm:7:12 in=sm::in_unit@discard_mark_mod.cppm:8:12 how=both adl-ns=sm@discard_mark_mod.cppm:2:18 adl-cls=sm::S@discard_mark_mod.cppm:3:8 adl-bring=sm@discard_mark_mod.cppm:2:18<-sm::S@discard_mark_mod.cppm:3:8 routes=ord(sm@discard_mark_mod.cppm:2:18->sm::k@discard_mark_mod.cppm:7:12),adl-ns(sm@discard_mark_mod.cppm:2:18->sm::k@discard_mark_mod.cppm:7:12)
+discard_mark_mod.cppm:8:33-8:34  type  'S' -> sm::S@discard_mark_mod.cppm:3:8 in=sm::in_unit@discard_mark_mod.cppm:8:12
+keys  key=partial:sm::W@discard_mark_mod.cppm:5:27<sm::S, int *, int> rows=1 unaccounted=0 cert=1
+keys  key=partial:sm::W@discard_mark_mod.cppm:5:27<sm::S, int *, int> place=written:expr@discard_mark_mod.cppm:8:31
+keys  key=partial:sm::W@discard_mark_mod.cppm:5:27<sm::S, int *, int> root[0]=sm::S
+keys  key=partial:sm::W@discard_mark_mod.cppm:5:27<sm::S, int *, int> root[1]=int *
+keys  key=partial:sm::W@discard_mark_mod.cppm:5:27<sm::S, int *, int> root[2]=typename sm::S::type

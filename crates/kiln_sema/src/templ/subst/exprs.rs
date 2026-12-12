@@ -45,6 +45,61 @@ impl Substituter<'_, '_, '_> {
         deps.intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK | ExprDeps::LOCAL)
     }
 
+    /// Whether `e` (possibly parenthesized and under `&`) is a non-dependent
+    /// overload set the substituter forms again per specialization instead
+    /// of sharing the pattern's node, carrying the same declarations
+    /// ([`Self::clone_shared_overload_set`]):
+    /// - one whose naming class is a templated class (`&D::m` in `D<X>`
+    ///   naming a member template of a non-dependent base), in every mode:
+    ///   the use resolving it checks access with the instantiated naming
+    ///   class `D<int>` ([class.access.base]/5, [class.protected]; clang's
+    ///   `TransformUnresolvedLookupExpr` transforms the naming class), not
+    ///   the pattern's, which no specialization's member derives from;
+    /// - while written references are recorded, one whose written name the
+    ///   pattern recorded `DEPENDENT`: a set resolved only by its use
+    ///   against a dependent target (an argument of a dependent call, an
+    ///   initializer, cast or return of a dependent type, a non-type
+    ///   template argument for a dependent parameter; [over.over],
+    ///   [temp.deduct.funcaddr]), so the use resolving it records its
+    ///   `SpecRef`/`SubstRef` row with the pattern lookup's routes
+    ///   (spec/ast.md §18.9.4, §18.16.1, WP-5109).
+    pub(super) fn rebuilds_shared_overload_set(&self, e: ExprId) -> bool {
+        use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT};
+        let x = self.sema.addr_operand(e);
+        if self.sema.ast.exprs.get(x).kind() != ExprKind::UnresolvedLookupExpr
+            || self.needs_rebuild(x)
+        {
+            return false;
+        }
+        if self
+            .sema
+            .ovl
+            .ule_found
+            .get(&x)
+            .and_then(|f| f.naming)
+            .is_some_and(|n| self.sema.in_dependent_class(n))
+        {
+            return true;
+        }
+        let refs = &self.sema.ast.written_refs;
+        refs.has_pattern_nodes()
+            && refs
+                .pattern_entry(PatternNode::Expr(x))
+                .is_some_and(|w| refs.get(w).flags & REF_DEPENDENT != 0)
+    }
+
+    /// A copy of the non-dependent overload set `c` (see
+    /// [`Self::rebuilds_shared_overload_set`]): the same declarations,
+    /// qualifier, explicit arguments and lookup provenance, its naming
+    /// class instantiated ([`Self::keep_ule_found`]).
+    fn clone_shared_overload_set(&mut self, c: ExprId, n: &ExprNode) -> ExprId {
+        let name = self.sema.ast.unresolved_name(c);
+        let decls = self.sema.ast.unresolved_decls(c);
+        let nns = self.sema.ast.templates.expr_nns.get(c).copied();
+        let targs = self.sema.ast.templates.expr_targs.get(c).copied();
+        self.rebuild_unresolved_lookup(c, name, &decls, n.aux() != 0, nns, targs, n.loc())
+    }
+
     /// Substitutes into the unevaluated operand `e` of `sizeof`,
     /// `alignof`, `noexcept` or an expression trait ([expr.context]/1):
     /// rebuilt inside an unevaluated context, as the parser builds it, so
@@ -172,6 +227,7 @@ impl Substituter<'_, '_, '_> {
         if !self.needs_rebuild(e)
             && self.sema.member_overload_operand(e).is_none()
             && !self.dealiased_in_expansion(e)
+            && !self.rebuilds_shared_overload_set(e)
         {
             if self.lambda_bodies > 0 {
                 self.note_shared_captures(e);
@@ -214,6 +270,7 @@ impl Substituter<'_, '_, '_> {
             crate::written_specs::CarryLookupMark::default()
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
+        let saved_callee_noted = self.callee_noted.take();
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -281,11 +338,16 @@ impl Substituter<'_, '_, '_> {
             self.sema.ast.exprs.fp_env_scope = fp_env;
         }
         self.sema.subst_expr_depth -= 1;
+        // `callee` noted this node's rebuild already (an uncalled name that
+        // stayed an overload set): one substitution is one reach (WP-5126).
+        let noted = std::mem::replace(&mut self.callee_noted, saved_callee_noted);
         if let Some(errors) = written {
             if let Ok(r) = r {
-                let kept_expr = self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
+                let dup = noted == Some((e, r));
+                let kept_expr =
+                    !dup && self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                 let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                let kept_oper = self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                let kept_oper = !dup && self.sema.note_written_spec_oper(e, r, ops, carry_mark);
                 let mut leftover = self.sema.take_expr_attempts(r);
                 // A `->` chain re-formed for a non-dependent access (no
                 // operator pattern node took it above).
@@ -949,6 +1011,9 @@ impl Substituter<'_, '_, '_> {
                 let p = self.sema.var_ttp_ref(e).ok_or(SubstFail)?;
                 self.ttp_template_id(e, p, loc).unwrap_or(Err(SubstFail))
             }
+            ExprKind::UnresolvedLookupExpr if self.rebuilds_shared_overload_set(e) => {
+                Ok(self.clone_shared_overload_set(e, &n))
+            }
             ExprKind::UnresolvedLookupExpr => {
                 let addr = std::mem::take(&mut self.sema.address_operand);
                 let callee = std::mem::take(&mut self.as_callee);
@@ -967,8 +1032,18 @@ impl Substituter<'_, '_, '_> {
             }
             ExprKind::MemberExpr => self.subst_member_expr(e, n, loc, end),
             ExprKind::CXXPseudoDestructorExpr => {
+                // The object expression's failure is its own sites' to
+                // account, as for any member access (WP-5029).
+                let (orig_base, arrow, _) = self.sema.ast.exprs.pseudo_destructor(e);
+                let base = match self.member_base(orig_base) {
+                    Ok(b) => b,
+                    Err(err) => {
+                        self.poison_req_only_key();
+                        return Err(err);
+                    }
+                };
                 let before = self.sema.active_attempt_evidence_mark();
-                let r = self.pseudo_destructor_expr(e, loc);
+                let r = self.pseudo_destructor_expr(e, base, loc);
                 match r {
                     Err(_) => {
                         if self.sema.active_attempt_has_new_evidence(before) {
@@ -979,7 +1054,9 @@ impl Substituter<'_, '_, '_> {
                     }
                     Ok(x) if self.sema.is_err_expr(x) => {
                         let nns = self.subst_expr_nns.filter(|(p, _)| *p == e).map(|(_, n)| n);
-                        if self.sema.has_unresolved_expr_evidence(e, x, nns) {
+                        if self.sema.has_unresolved_expr_evidence(e, x, nns)
+                            || self.pseudo_destructor_failed_attempt_accounted(e, base, arrow)
+                        {
                             self.poison_req_only_key();
                         } else {
                             self.poison_req_key();
@@ -1653,6 +1730,19 @@ impl Substituter<'_, '_, '_> {
             && self.sema.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr
         {
             let _ = self.sema.ast.templates.expr_begin.insert(r, b);
+        }
+        if let Some(&ule) = self.sema.ovl.template_id_refs.get(&e)
+            && !self.sema.is_err_expr(r)
+        {
+            let name = self.sema.ast.unresolved_name(ule);
+            let decls = self.sema.ast.unresolved_decls(ule);
+            let targs = self.sema.ast.templates.expr_targs.get(ule).copied();
+            let adl = self.sema.ast.exprs.get(ule).aux() != 0;
+            let sub_ule = self.rebuild_unresolved_lookup(ule, name, &decls, adl, nns, targs, loc);
+            if let Some(b) = self.sema.ast.templates.expr_begin.get(ule).copied() {
+                let _ = self.sema.ast.templates.expr_begin.insert(sub_ule, b);
+            }
+            let _ = self.sema.ovl.template_id_refs.insert(r, sub_ule);
         }
         Ok(r)
     }
@@ -3491,12 +3581,65 @@ impl Substituter<'_, '_, '_> {
         Ok(QualType::new(inner.ty(), inner.quals_bits() | quals))
     }
 
-    /// Substitutes a `CXXPseudoDestructorExpr`; failures inside a requirement
-    /// poison the key scope (fail-closed, WP-4254).
-    fn pseudo_destructor_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
-        let (base, arrow, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
+    /// Whether a failed rebuild of pseudo-destructor `e` on the substituted
+    /// object `base` can safely commit its failed attempt key instead of
+    /// hitting the fail-closed poison backstop (WP-5029, WP-5030;
+    /// spec/ast.md §18.14.12):
+    ///
+    /// - Non-late forms (`!pseudo_dtor_name`): the destroyed and first
+    ///   type-names were bound at the definition or substituted, so with `.`
+    ///   the failure is a type/destructor check and the `Failed` key is
+    ///   complete; with `->` on a class object (`arrow_base` searched
+    ///   `operator->`), committing requires `PatternNode::Oper(e, 0)` so
+    ///   `written_arrow_sels` leaving `->` unrecorded on the error expression
+    ///   charges the `Failed` key (`unaccounted > 0`, fail-closed).
+    /// - Late `~Q` / `.T::~Q` / `.~C<args>` (`pseudo_dtor_name`): on a
+    ///   non-class object with `.`, no class exists or is read and
+    ///   `note_written_spec_expr` records `(unresolved)` for `Q` (complete
+    ///   `Failed` key); with `->`, committing requires `PatternNode::Oper(e, 0)`
+    ///   so `->` stays charged. A late `~Q` on a class object with `.` stays
+    ///   gated on `has_unresolved_expr_evidence` (`naming=<class>`).
+    fn pseudo_destructor_failed_attempt_accounted(
+        &self,
+        e: ExprId,
+        base: ExprId,
+        arrow: bool,
+    ) -> bool {
+        let bt = self.sema.ety(base);
+        let types = &self.sema.ast.types;
+        if types.is_dependent(bt) {
+            return false;
+        }
+        let late = self.sema.ast.templates.pseudo_dtor_name.contains(e);
+        if arrow {
+            if types.as_record(bt).is_some() || late {
+                return self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(kiln_ast::written_refs::PatternNode::Oper(e, 0))
+                    .is_some();
+            }
+            return true;
+        }
+        if !late {
+            return true;
+        }
+        types.as_record(bt).is_none()
+            && self
+                .sema
+                .ast
+                .written_refs
+                .pattern_entry(kiln_ast::written_refs::PatternNode::Expr(e))
+                .is_some()
+    }
+
+    /// Substitutes a `CXXPseudoDestructorExpr` on the substituted object
+    /// `base`; failures inside a requirement poison the key scope
+    /// (fail-closed, WP-4254).
+    fn pseudo_destructor_expr(&mut self, e: ExprId, base: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        let (_, arrow, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
         let qualified = self.sema.ast.exprs.pseudo_destructor_qualified(e);
-        let base = self.member_base(base)?;
         let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
         // `p->~N()` whose `N` named no type at the definition: it is looked
         // up now, in the object's class (clang
@@ -4294,15 +4437,9 @@ impl Substituter<'_, '_, '_> {
                 }
                 return Ok(e);
             }
-            let nns = match self.sema.ast.templates.expr_nns.get(c).copied() {
-                Some(q) => Some(self.written_qualifier(c, q, n.loc())?),
-                None => None,
-            };
+            let nns = self.subst_expr_qualifier(c, n.loc())?;
             if self.sema.kind_of(d) == DeclKind::FunctionTemplate || targs.is_some() {
-                let r =
-                    self.sema.builder().unresolved_lookup(name, &[d], false, nns, targs, n.loc());
-                self.keep_ule_found(c, r);
-                self.keep_unresolved_found(c, r);
+                let r = self.rebuild_unresolved_lookup(c, name, &[d], false, nns, targs, n.loc());
                 return Ok(r);
             }
             return Ok(self.sema.build_decl_ref_qualified(d, n.loc(), None, nns));
@@ -4326,14 +4463,36 @@ impl Substituter<'_, '_, '_> {
             }
             ds.push(self.find_instantiated_decl(d, n.loc())?);
         }
-        let nns = match self.sema.ast.templates.expr_nns.get(c).copied() {
-            Some(q) => Some(self.written_qualifier(c, q, n.loc())?),
-            None => None,
-        };
-        let r = self.sema.builder().unresolved_lookup(name, &ds, false, nns, targs, n.loc());
+        let nns = self.subst_expr_qualifier(c, n.loc())?;
+        Ok(self.rebuild_unresolved_lookup(c, name, &ds, false, nns, targs, n.loc()))
+    }
+
+    fn subst_expr_qualifier(&mut self, c: ExprId, loc: Loc) -> SubstResult<Option<NnsId>> {
+        match self.sema.ast.templates.expr_nns.get(c).copied() {
+            Some(q) => Ok(Some(self.written_qualifier(c, q, loc)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Rebuilds an `UnresolvedLookupExpr` from pattern node `c`, preserving
+    /// type-dependence when any substituted candidate remains in a dependent
+    /// context and carrying `ule_found` / `unresolved_found` metadata.
+    #[allow(clippy::too_many_arguments, reason = "mirrors unresolved_lookup_in fields")]
+    fn rebuild_unresolved_lookup(
+        &mut self,
+        c: ExprId,
+        name: DeclName,
+        decls: &[DeclId],
+        adl: bool,
+        nns: Option<NnsId>,
+        targs: Option<ArgListId>,
+        loc: Loc,
+    ) -> ExprId {
+        let dep = self.sema.overload_set_is_dependent(decls);
+        let r = self.sema.builder().unresolved_lookup_in(name, decls, adl, nns, targs, dep, loc);
         self.keep_ule_found(c, r);
         self.keep_unresolved_found(c, r);
-        Ok(r)
+        r
     }
 
     /// The qualified name `r` rebuilt from `c` keeps what `c`'s lookup
@@ -4342,7 +4501,8 @@ impl Substituter<'_, '_, '_> {
     /// address resolving it checks the access of the function it selects
     /// ([class.access]/4, [class.protected]) as the parser's would.
     /// Its naming class is instantiated too (`&D::f<T>` in `D<T>` names
-    /// `D<int>`'s member).
+    /// `D<int>`'s member); one still dependent (or not found) stays the
+    /// pattern's, as when `c` is shared.
     fn keep_ule_found(&mut self, c: ExprId, r: ExprId) {
         let Some(mut f) = self.sema.ovl.ule_found.get(&c).cloned() else { return };
         if self.sema.ast.unresolved_decls(r) != self.sema.ast.unresolved_decls(c) {
@@ -4350,11 +4510,11 @@ impl Substituter<'_, '_, '_> {
         }
         if let Some(n) = f.naming {
             let loc = self.sema.ast.exprs.get(c).loc();
-            let Ok(n) = self.find_instantiated_decl(n, loc) else { return };
-            if self.sema.in_dependent_class(n) {
-                return;
+            if let Ok(n) = self.find_instantiated_decl(n, loc)
+                && !self.sema.in_dependent_class(n)
+            {
+                f.naming = Some(n);
             }
-            f.naming = Some(n);
         }
         let decls = self.sema.ast.unresolved_decls(r);
         for (slot, &d) in f.found.iter_mut().zip(&decls) {
@@ -4507,6 +4667,7 @@ impl Substituter<'_, '_, '_> {
                 let kept_expr = self.sema.note_written_spec_expr(c, r, None, carry_mark);
                 let kept_oper = self.sema.note_written_spec_oper(c, r, None, carry_mark);
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
+                self.callee_noted = Some((c, r));
             } else {
                 self.sema.note_written_spec_failed(c, errors);
                 self.sema.finish_carry_node(carry_mark, false);
@@ -5711,6 +5872,23 @@ impl Substituter<'_, '_, '_> {
             }
             _ => None,
         }
+    }
+
+    /// The pattern full-expression `e` of a `return` operand or a default
+    /// argument without its `ExprWithCleanups`, as clang's
+    /// `TransformInitializer` strips it there too (`TransformReturnStmt`,
+    /// `SubstDefaultArgument`). The instantiation converts the operand to
+    /// a type the pattern could not (a dependent or deduced return type,
+    /// a dependent parameter type), and the rebuilt action finishes the
+    /// full-expression around that conversion, so its temporaries live
+    /// until the operand is read ([class.temporary]/4). Shared whole, the
+    /// operand kept its own cleanups inside the conversion: `return
+    /// X(0).v;` in a generic lambda read `v` after `X(0)` was destroyed,
+    /// which the Oven rejected. A shared operand's temporaries are noted
+    /// for the new full-expression ([`Sema::note_shared_temporaries`]).
+    pub(crate) fn without_cleanups(&self, e: ExprId) -> ExprId {
+        let ex = &self.sema.ast.exprs;
+        if ex.get(e).kind() == ExprKind::ExprWithCleanups { ex.operand(e) } else { e }
     }
 
     /// The initializer `init` without the implicit nodes clang's

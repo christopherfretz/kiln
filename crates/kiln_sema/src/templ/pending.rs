@@ -176,8 +176,8 @@ impl Sema<'_, '_> {
                 self.inst.pending.clear();
                 for (q, _, resumed, _) in &mut saved {
                     q.clear();
-                    if *resumed {
-                        let _ = self.inst.stack.pop();
+                    if *resumed && let Some(f) = self.inst.stack.pop() {
+                        self.complete_inst_frame(f.entity, f.kind);
                     }
                 }
                 return;
@@ -212,8 +212,8 @@ impl Sema<'_, '_> {
             }
             // Leave the scope: its queue and vtable uses are exhausted.
             let Some((outer, outer_vt, resumed, var_def)) = saved.pop() else { return };
-            if resumed {
-                let _ = self.inst.stack.pop();
+            if resumed && let Some(f) = self.inst.stack.pop() {
+                self.complete_inst_frame(f.entity, f.kind);
             }
             if let Some(d) = var_def {
                 self.ast.templates.add_end_of_tu_def(d);

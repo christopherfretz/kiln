@@ -1,0 +1,42 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@11:32
+11:54-11:55  type  'T' -> T@11:17 in=IC::value@11:56
+11:64-11:65  expr  'V' -> V@11:22 in=IC::value@11:56
+13:30-13:31  type  'T' -> T@13:17 in=PS@13:27
+13:27-13:29  spec-target  'PS' -> PS@12:41 in=PS@13:27
+14:31-14:32  type  'T' -> T@14:17 in=B@14:49
+14:28-14:30  nns  'PS' -> PS@12:41 in=B@14:49
+14:35-14:40  expr  'value' -> (dependent) q=14:28 in=B@14:49 dep-lookup=type-member
+14:55-14:56  type  'T' -> T@14:17 in=(anonymous)@14:56
+14:88-14:89  expr  'V' -> V@14:24 in=B::value@14:80
+15:31-15:32  type  'T' -> T@15:17 in=D@15:49
+15:28-15:30  nns  'PS' -> PS@12:41 in=D@15:49
+15:35-15:40  expr  'value' -> (dependent) q=15:28 in=D@15:49 dep-lookup=type-member
+15:35-15:40  expr  'value' -> PS<int>::value@13:62 spec=<deduction guide for D><int, 1>@15:49
+15:55-15:56  type  'T' -> T@15:17 in=D@15:49
+15:58-15:59  expr  'V' -> V@15:24 in=D@15:49
+15:53-15:54  base  'B' -> B@14:49 in=D@15:49
+15:71-15:72  type  'T' -> T@15:17 in=D::B<type-parameter-0-0, V>@15:78
+15:74-15:75  expr  'V' -> V@15:24 in=D::B<type-parameter-0-0, V>@15:78
+15:69-15:70  nns  'B' -> B@14:49 in=D::B<type-parameter-0-0, V>@15:78
+15:78-15:79  using-decl  'B' -> (dependent) q=15:69 in=D::B<type-parameter-0-0, V>@15:78 dep-lookup=type-member
+15:78-15:79  using-decl  'B' -> B<int, 1>::B@14:53 spec=D<int, 1>@15:49
+16:47-16:48  template  'D' -> D@15:49 in=A@16:26
+16:49-16:50  type  'T' -> T@16:17 in=A@16:26
+16:56-16:61  expr  'value' -> (dependent) q=specifier:16:38 in=A@16:26 dep-lookup=type-member
+16:56-16:61  expr  'value' -> B<int, 1>::value@14:80 spec=A@16:26 naming=D<int, 1>@15:49 routes=member(D<int, 1>@15:49->B<int, 1>::value@14:80)
+16:56-16:61  expr  'value' -> B<int, 1>::value@14:80 key=alias:A@16:26<int> naming=D<int, 1>@15:49 routes=member(D<int, 1>@15:49->B<int, 1>::value@14:80)
+16:62-16:63  operator  '+' -> (dependent) in=A@16:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+16:62-16:63  operator  '+' -> (builtin) spec=A@16:26 how=builtin routes=none
+16:62-16:63  operator  '+' -> (builtin) key=alias:A@16:26<int> how=builtin routes=none
+16:30-16:32  template  'IC' -> IC@11:32 in=A@16:26
+17:15-17:16  nns  'A' -> A@16:26 in=static_assert@17:1
+17:23-17:28  expr  'value' -> IC<int, 1>::value@11:56 q=17:15 in=static_assert@17:1
+keys  key=alias:A@16:26<int> rows=2 unaccounted=0 cert=1
+keys  key=alias:A@16:26<int> place=written:nns@17:15
+keys  key=alias:A@16:26<int> made=spec:16:56-16:61 expr 'value' -> B<int, 1>::value@14:80 spec=A@16:26 naming=D<int, 1>@15:49 routes=member(D<int, 1>@15:49->B<int, 1>::value@14:80)
+keys  key=alias:A@16:26<int> made=spec:16:62-16:63 operator '+' -> (builtin) spec=A@16:26 how=builtin routes=none
+keys  key=alias:A@16:26<int> root[0]=IC<int, decltype(D<int, 1>(int()))::value + 0>
+keys  key=partial:PS@13:27<int, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:PS@13:27<int, void> place=subst:alias:A@16:26<int>
+keys  key=partial:PS@13:27<int, void> root[0]=int
+keys  key=partial:PS@13:27<int, void> root[1]=void

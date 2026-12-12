@@ -138,6 +138,7 @@ impl Substituter<'_, '_, '_> {
         let obj = self.sema.act_on_decl_spec_only(&ds).ok_or(SubstFail)?;
         self.copy_local_index(obj, v);
         self.locals.insert(v, super::DeclOrPack::Decl(obj));
+        self.sema.note_odr_local_link(obj, v);
         Ok(obj)
     }
 
@@ -149,6 +150,75 @@ impl Substituter<'_, '_, '_> {
     /// function's (`function_decl`, `function_spec_signature`).
     pub(crate) fn class_attrs(&mut self, spec: DeclId, def: DeclId) {
         self.copy_attrs(spec, def, false);
+    }
+
+    /// `[[deprecated]]` / `__attribute__((deprecated))` /
+    /// `__attribute__((unavailable))` of a pattern member class (or member
+    /// class template pattern) declaration `pat` on its instantiation `spec`
+    /// (clang `TemplateDeclInstantiator::VisitCXXRecordDecl`): other
+    /// attributes (`alignas`, `packed`, `availability`, ...) wait until the
+    /// definition is instantiated ([`Self::class_body_attrs`]).
+    pub(crate) fn member_class_decl_attrs(&mut self, spec: DeclId, pat: DeclId) {
+        let ast = &self.sema.ast;
+        let nodes: Vec<(AttrId, AttrNode)> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(pat))
+            .map(|a| (a, *ast.attrs.get(a)))
+            .filter(|(_, n)| matches!(n.kind, AttrKind::DEPRECATED | AttrKind::UNAVAILABLE))
+            .collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let existing: Vec<AttrKind> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(spec))
+            .map(|a| ast.attrs.get(a).kind)
+            .collect();
+        let nodes: Vec<(AttrId, AttrNode)> =
+            nodes.into_iter().filter(|(_, n)| !existing.contains(&n.kind)).collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let out = self.subst_attr_nodes(spec, pat, &nodes);
+        self.sema.builder().append_attrs(spec, &out);
+    }
+
+    /// [`Self::class_attrs`] for a class body instantiation (`InstantiateClass`):
+    /// when `spec` already carries attributes (for instance `deprecated` /
+    /// `unavailable` copied onto a member class declaration or from a class
+    /// template's primary declaration), appends `def`'s remaining attributes
+    /// without duplicating an existing `deprecated` or `unavailable`.
+    pub(crate) fn class_body_attrs(&mut self, spec: DeclId, def: DeclId) {
+        let ast = &self.sema.ast;
+        if ast.attrs.of_decl(spec) == kiln_ast::ids::ListId::EMPTY {
+            self.copy_attrs(spec, def, false);
+            return;
+        }
+        self.copy_annotations(spec, def);
+        let ast = &self.sema.ast;
+        let existing: Vec<AttrKind> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(spec))
+            .map(|a| ast.attrs.get(a).kind)
+            .collect();
+        let nodes: Vec<(AttrId, AttrNode)> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(def))
+            .map(|a| (a, *ast.attrs.get(a)))
+            .filter(|(_, n)| {
+                !matches!(n.kind, AttrKind::VISIBILITY | AttrKind::TYPE_VISIBILITY | AttrKind::MODE)
+            })
+            .filter(|(_, n)| {
+                !matches!(n.kind, AttrKind::DEPRECATED | AttrKind::UNAVAILABLE)
+                    || !existing.contains(&n.kind)
+            })
+            .collect();
+        if nodes.is_empty() {
+            return;
+        }
+        let mut out = self.subst_attr_nodes(spec, def, &nodes);
+        self.instantiated_pure_const(spec, &mut out);
+        self.sema.builder().append_attrs(spec, &out);
     }
 
     /// A class specialization takes the member function's availability as
@@ -337,7 +407,8 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// Copies `def`'s attributes onto `spec`: only `aligned`/`cleanup`/
-    /// `annotate` when `only_aligned`.
+    /// `annotate` when `only_aligned`. A `cleanup` function is found
+    /// again in the instantiation ([`Self::subst_attr_nodes`]).
     fn copy_attrs(&mut self, spec: DeclId, def: DeclId, only_aligned: bool) {
         self.copy_annotations(spec, def);
         let ast = &self.sema.ast;
@@ -347,11 +418,11 @@ impl Substituter<'_, '_, '_> {
             .iter::<AttrId>(list)
             .map(|a| (a, *ast.attrs.get(a)))
             // A local variable's `cleanup` names a function, not a dependent
-            // entity (WP-807); clang's `annotate` is lowered on every
-            // instantiated variable (WP-1113); a `#pragma clang section`
-            // one is cloned (WP-1744); so is a member typedef's or a
-            // function pointer's `warn_unused_result`, which a call
-            // through it reads (WP-1837).
+            // entity (WP-807), found again in the instantiation (WP-5148);
+            // clang's `annotate` is lowered on every instantiated variable
+            // (WP-1113); a `#pragma clang section` one is cloned (WP-1744);
+            // so is a member typedef's or a function pointer's
+            // `warn_unused_result`, which a call through it reads (WP-1837).
             .filter(|(_, n)| {
                 !only_aligned
                     || matches!(
@@ -569,9 +640,87 @@ impl Substituter<'_, '_, '_> {
                 }
                 continue;
             }
+            if node.kind == AttrKind::CLEANUP
+                && node.is_checked()
+                && let Some(f) = DeclId::from_raw(node.a)
+            {
+                // The function a checked `cleanup` names is the one the
+                // instantiation declared from it ([temp.inst]/3: a
+                // member of the current instantiation or of a local
+                // class, a block-scope function declaration), not the
+                // template definition's; a namespace-scope function is
+                // itself. The scope's exit calls it, so it is referenced
+                // and used, as at the check (`cleanup_function`): a
+                // specialization's member is instantiated, and the use is
+                // recorded `Implicit` (spec/ast.md §29.6.5, D3). When no
+                // mapping is found the copy keeps the definition's function.
+                let at = kiln_source::Loc::from_raw(node.b);
+                let Ok(x) = self.instantiated_cleanup_fn(f, at) else { continue };
+                let x = x.unwrap_or(f);
+                if x != f {
+                    // Checked as at the definition: a deleted function or
+                    // unsatisfied constraints drop the copy.
+                    if !self.sema.check_instantiated_cleanup_fn(x, at) {
+                        continue;
+                    }
+                    self.sema.mark_function_referenced(x, at);
+                    self.sema.mark_used_at(x, at, kiln_ast::odr_uses::OdrUseKind::Implicit);
+                }
+                out.push(self.sema.ast.attrs.push(AttrNode { a: x.raw(), ..node }));
+                continue;
+            }
             out.push(self.sema.ast.attrs.push(node));
         }
         out
+    }
+
+    /// The function the instantiation declared from pattern function `f`,
+    /// named by a `cleanup` argument at `at` ([`Self::subst_attr_nodes`]),
+    /// or `None` when there is no mapping. A specialization of a member
+    /// function template of a templated class (`sf<char>`) is
+    /// the specialization of the instantiation's member template for the
+    /// substituted arguments ([temp.inst]/3, [temp.spec.general]/1): one
+    /// that already exists (an explicit specialization, one an earlier use
+    /// declared) is found, else it is declared, once its associated
+    /// constraints are satisfied ([temp.names]/9; `Err` after "not a
+    /// single function", as at the definition). Any other function is
+    /// [`Self::find_instantiated_decl`]'s.
+    fn instantiated_cleanup_fn(
+        &mut self,
+        f: DeclId,
+        at: kiln_source::Loc,
+    ) -> Result<Option<DeclId>, ()> {
+        let Some((ft, args)) = self.sema.ast.spec_info(f).map(|(_, s)| (s.template, s.args)) else {
+            return Ok(self.find_instantiated_decl(f, at).ok());
+        };
+        if self.sema.kind_of(ft) != DeclKind::FunctionTemplate
+            || !self.sema.ast.decls.get(ft).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return Ok(Some(f));
+        }
+        let Some(it) = self.find_instantiated_decl(ft, at).ok().filter(|&it| it != ft) else {
+            return Ok(None);
+        };
+        let Ok(sugared) = self.args(args, at) else { return Ok(None) };
+        let ty = &self.sema.ast.types;
+        let canonical = ty.canonical_args(sugared);
+        if ty.args(sugared).len() != self.sema.template_params(it).len()
+            || ty.arg_list_flags(canonical).intersects(
+                kiln_ast::types::TypeFlags::DEPENDENT | kiln_ast::types::TypeFlags::UNEXPANDED_PACK,
+            )
+        {
+            return Ok(None);
+        }
+        match self.sema.function_template_args_satisfied(it, sugared, at) {
+            Some(true) => {}
+            Some(false) => {
+                self.sema.diagnose_unsatisfied_cleanup_spec(it, at);
+                return Err(());
+            }
+            None => return Err(()),
+        }
+        let conv = crate::templ::args::ConvertedArgs { sugared, canonical };
+        Ok(self.sema.get_function_spec(it, &conv, at).ok())
     }
 
     /// A `const` / `pure` function whose substituted result is `void`

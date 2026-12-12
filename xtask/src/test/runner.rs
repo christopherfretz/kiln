@@ -116,6 +116,10 @@ pub struct Config {
     /// Aggregated written-reference place-incomplete census across swept
     /// well-formed tests (`--written-ref-keys-sweep`).
     pub keys_sweep_census: std::sync::Mutex<crate::written_refs::CensusReport>,
+    /// The same census per swept test, ratcheted reasons only (WP-4965,
+    /// [`crate::written_refs::KeysSweepPerTest`]); every swept well-formed
+    /// test has an entry, empty when its counts are all zero.
+    pub keys_sweep_per_test: std::sync::Mutex<crate::written_refs::PerTestCounts>,
 }
 
 /// The debug-info sweep's configuration.
@@ -510,6 +514,8 @@ impl Test<'_> {
                 "decl-extents:"
             } else if spec.fn_names.is_some() {
                 "fn-names:"
+            } else if spec.odr_uses.is_some() {
+                "odr-uses:"
             } else {
                 "pp-record:"
             };
@@ -673,6 +679,11 @@ impl Test<'_> {
         {
             c.arg("-fkiln-decl-extents");
         }
+        // A consumer that records odr-use records refuses a prefix built
+        // without them (spec/ast.md §29.6.11).
+        if self.is_kiln(program) && spec.odr_uses.is_some() && !self.cfg.written_ref_keys_sweep {
+            c.arg("-fkiln-odr-uses");
+        }
         let lang = if self.case.lang == Lang::C { "c-header" } else { "c++-header" };
         c.args(["-x", lang]).arg(&src).arg("-o").arg(&out);
         let o = self.exec(who, &c, self.cfg.compile_timeout)?;
@@ -741,13 +752,20 @@ impl Test<'_> {
             let (status, why) = sanitizer_runtime_gate(r, self.cfg.require_sanitizer_runtime);
             return (status, Some(why), String::new());
         }
+        if spec.requires_bmi_image && self.cfg.bmi_kind == Some(1) {
+            let reason =
+                "requires bmi-image; `--bmi-kind 1` module files carry no declaration image";
+            return (Status::Skip, Some(reason.to_owned()), String::new());
+        }
         if let Some(reason) = self.mode_skip(&spec, &source) {
             return (Status::Skip, Some(reason), String::new());
         }
         if let Some(reason) = unsupported_by(&spec, kind) {
             return (Status::Skip, Some(reason), String::new());
         }
-        if let Some(reason) = self.clang_unit_skip(&spec) {
+        if !self.cfg.written_ref_keys_sweep
+            && let Some(reason) = self.clang_unit_skip(&spec)
+        {
             return (Status::Skip, Some(reason), String::new());
         }
         if kind == CompilerKind::Gcc
@@ -1664,6 +1682,9 @@ impl Test<'_> {
         if spec.fn_names.is_some() && reports {
             cmd.arg("-fkiln-dump-fn-names");
         }
+        if spec.odr_uses.is_some() && reports {
+            cmd.arg("-fkiln-dump-odr-uses");
+        }
         if !spec.oven.is_empty() && reports {
             // Only kiln gets here (`evaluate` skips the rest). A stale report
             // must not pass for this compile's.
@@ -1682,7 +1703,10 @@ impl Test<'_> {
         if spec.inst_report.is_some() && reports {
             self.inst_report = Some(inst_report::extract(&stderr));
         }
-        if (spec.written_refs.is_some() || spec.decl_extents.is_some() || spec.fn_names.is_some())
+        if (spec.written_refs.is_some()
+            || spec.decl_extents.is_some()
+            || spec.fn_names.is_some()
+            || spec.odr_uses.is_some())
             && reports
         {
             self.written_refs = Some(o.stdout_str());
@@ -1968,9 +1992,11 @@ impl Test<'_> {
         check_keys_sweep_health(&self.case.name, &o, true)?;
         let stderr = o.stderr_str();
         let stdout = if expects_error { String::new() } else { o.stdout_str() };
+        let keys_units = self.sweep_units(&compiler, &swept, expects_error, timeout)?;
 
-        // Pass 2: keys-off producers and consumer in `<dir>/keys-off/`,
-        // comparing every producer and the consumer against pass 1.
+        // Pass 2: keys-off producers, consumer, and `unit:` TUs in
+        // `<dir>/keys-off/`, comparing every producer, the consumer, and
+        // every `unit:` TU against pass 1.
         let plain_res = self.run_keys_sweep_plain(
             &compiler,
             &swept,
@@ -1978,26 +2004,108 @@ impl Test<'_> {
             timeout,
             &keys_on_dir,
             &keys_producers,
+            &keys_units,
             &stderr,
             o.success(),
         );
         self.keys_sweep_plain = false;
         plain_res?;
 
-        if expects_error || o.success() {
-            if !expects_error && o.success() {
-                let mut census =
-                    self.cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned");
-                census.files += 1;
-                census.ingest(&stdout);
+        if !expects_error {
+            if !o.success() {
+                return Err(Problem::Fail(format!(
+                    "compiler failed with -fkiln-written-ref-keys ({})\n{}",
+                    o.describe_end(),
+                    indent(&stderr)
+                )));
             }
-            return Ok(());
+            for u in &keys_units {
+                if !u.ok {
+                    return Err(Problem::Fail(format!(
+                        "compiler failed on {} with -fkiln-written-ref-keys\n{}",
+                        u.label,
+                        indent(&u.stderr)
+                    )));
+                }
+            }
+            let mut one = crate::written_refs::CensusReport::default();
+            one.ingest(&stdout);
+            self.cfg
+                .keys_sweep_per_test
+                .lock()
+                .expect("keys sweep per-test lock poisoned")
+                .insert(self.case.name.clone(), crate::written_refs::ratcheted_counts(&one));
+            let mut census =
+                self.cfg.keys_sweep_census.lock().expect("keys sweep census lock poisoned");
+            census.files += 1;
+            census.ingest(&stdout);
         }
-        Err(Problem::Fail(format!(
-            "compiler failed with -fkiln-written-ref-keys ({})\n{}",
-            o.describe_end(),
-            indent(&stderr)
-        )))
+        Ok(())
+    }
+
+    /// Compiles each non-foreign `unit:` translation unit of `spec` with
+    /// `-fsyntax-only` during `--written-ref-keys-sweep` (keys-on or keys-off
+    /// per `self.keys_sweep_plain`), rejecting crashes, ICEs, hangs, and
+    /// verifier failures and recording per-unit output for drift comparison
+    /// (WP-4910). `clang-unit:` files are compiled only by foreign clang and
+    /// are skipped.
+    fn sweep_units(
+        &mut self,
+        compiler: &Path,
+        spec: &TestSpec,
+        expects_error: bool,
+        timeout: Duration,
+    ) -> Result<Vec<KeysSweepUnit>, Problem> {
+        let mut out = Vec::new();
+        let keys_on = !self.keys_sweep_plain;
+        for (i, unit) in spec.units.iter().enumerate() {
+            if spec.unit_by_clang.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let src = self.module_source(unit);
+            if !src.is_file() {
+                return Err(Problem::Broken(format!(
+                    "`unit: {}`: no such file {}",
+                    unit.display(),
+                    src.display()
+                )));
+            }
+            let lang = if src.extension().is_some_and(|x| x == "c") { Lang::C } else { Lang::Cxx };
+            let other = lang != self.case.lang;
+            let mut c = Command::new(compiler);
+            crate::util::isolate_caches(&mut c);
+            c.current_dir(&self.cfg.root);
+            if self.is_kiln(compiler) {
+                c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                self.verify_written_refs(&mut c, spec);
+            }
+            if lang == Lang::C {
+                c.args(["-x", "c"]);
+            } else if other {
+                c.args(["-x", "c++"]);
+            }
+            match (other, lang) {
+                (true, Lang::C) => c.arg("-std=c17"),
+                (true, Lang::Cxx) => c.arg("-std=c++26"),
+                (false, _) => c.arg(format!("-std={}", spec.std)),
+            };
+            c.args(self.no_crash_reports(compiler));
+            if let Some(n) = self.clang_compat(compiler, spec) {
+                c.arg(format!("-fclang-compat={n}"));
+            }
+            c.arg("-fsyntax-only");
+            if expects_error {
+                c.arg("-ferror-limit=0");
+            }
+            c.args(self.args_for(compiler, spec));
+            c.args(self.module_flags(compiler, spec, spec.modules.len()));
+            c.arg(&src);
+            let label = format!("unit `{}`", unit.display());
+            let o = self.exec("the compiler", &c, timeout)?;
+            check_keys_sweep_health(&label, &o, keys_on)?;
+            out.push(KeysSweepUnit { label, stderr: o.stderr_str(), ok: o.success() });
+        }
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments, reason = "keys-off pass compares against keys-on outputs")]
@@ -2009,6 +2117,7 @@ impl Test<'_> {
         timeout: Duration,
         keys_on_dir: &Path,
         keys_producers: &[KeysSweepUnit],
+        keys_units: &[KeysSweepUnit],
         keys_stderr: &str,
         keys_ok: bool,
     ) -> Result<(), Problem> {
@@ -2056,6 +2165,26 @@ impl Test<'_> {
             keys_ok,
         ) {
             return Err(Problem::Fail(diff));
+        }
+
+        let plain_units = self.sweep_units(compiler, swept, expects_error, timeout)?;
+        for (plain_u, keys_u) in plain_units.iter().zip(keys_units) {
+            if let Some(diff) = keys_sweep_unit_diag_diff(
+                Some(&keys_u.label),
+                &normalize_keys_sweep_stderr(&plain_u.stderr, &keys_off_dir),
+                &normalize_keys_sweep_stderr(&keys_u.stderr, keys_on_dir),
+                plain_u.ok,
+                keys_u.ok,
+            ) {
+                return Err(Problem::Fail(diff));
+            }
+        }
+        if plain_units.len() != keys_units.len() {
+            return Err(Problem::Fail(format!(
+                "unit count drifted with -fkiln-written-ref-keys (keys-off {}, keys-on {})",
+                plain_units.len(),
+                keys_units.len()
+            )));
         }
         Ok(())
     }
@@ -2258,6 +2387,9 @@ impl Test<'_> {
         }
         if let Some(rel) = &spec.fn_names {
             return self.check_dump(rel, "fn-names", "function-name span", false);
+        }
+        if let Some(rel) = &spec.odr_uses {
+            return self.check_dump(rel, "odr-uses", "odr-use", false);
         }
         Ok(())
     }
@@ -3536,6 +3668,8 @@ const KEYS_SWEEP_DROPPED: &[&[&str]] = &[
     &["-fkiln-dump-written-ref-census"],
     &["-fkiln-dump-decl-extents"],
     &["-fkiln-dump-fn-names"],
+    &["-fkiln-dump-odr-uses"],
+    &["-fkiln-odr-uses"],
     &["-fkiln-dump-expr-extents"],
     &["-fkiln-dump-stmt-extents"],
     &["-fkiln-written-refs"],
@@ -3638,6 +3772,7 @@ fn keys_sweep_spec(spec: &TestSpec) -> TestSpec {
     out.written_refs = None;
     out.decl_extents = None;
     out.fn_names = None;
+    out.odr_uses = None;
     out.inst_report = None;
     out.oven.clear();
     let mut args = Vec::with_capacity(spec.args.len());

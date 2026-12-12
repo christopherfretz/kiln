@@ -104,11 +104,13 @@ impl Sema<'_, '_> {
         // still not viable.
         let (kind, opts, by_ctor) = if style == InitStyle::Copy {
             let same_or_derived = match args {
-                [a] => self.ast.types.as_record(self.ety(*a)).is_some_and(|r| {
-                    crate::conv::bases::same_class(self, r, c)
-                        || crate::conv::bases::complete_class(self, r)
-                            .is_some_and(|r| crate::conv::bases::is_derived_from(self, r, c))
-                }),
+                [a] => {
+                    let (ety, cty) = (self.ety(*a), self.class_type(c));
+                    self.ast.types.as_record(ety).is_some_and(|r| {
+                        crate::conv::bases::same_class(self, r, c)
+                            || self.derived_from_at(ety, cty, loc)
+                    })
+                }
                 _ => false,
             };
             let opts = if same_or_derived && !no_udc {
@@ -466,6 +468,7 @@ impl Sema<'_, '_> {
                     {
                         let start = c.ics.start as usize;
                         set.cands.truncate(n);
+                        set.dm_discarded.retain(|&i| (i as usize) < n);
                         set.ics.truncate(start);
                     }
                 }

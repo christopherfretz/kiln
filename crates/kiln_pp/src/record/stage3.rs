@@ -5,13 +5,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use kiln_lex::{Interner, Symbol};
 use kiln_snap::Snap;
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
+use super::lazy::LazyIndex;
 use super::shadow::read_bits;
 use super::{
     CondIx, CondKind, CondOutcome, DefIx, Dumper, EntryKind, ExpIx, IX_MASK, IncIx, MadeKind, NONE,
@@ -338,7 +339,7 @@ pub(super) struct Stage3 {
     /// `(owner, pos in dir_reads)` sorted by `owner`, built on demand only
     /// when `has_non_cond_reads` is true (`Cond`, `Inc`, then `Line`).
     #[snap(skip)]
-    read_index: std::cell::RefCell<(usize, Vec<(u32, u32)>)>,
+    read_index: LazyIndex<usize, Vec<(u32, u32)>>,
     read: ReadState,
     queries: Vec<QueryRow>,
     query_text: String,
@@ -420,7 +421,7 @@ pub(super) struct Stage3 {
     /// `(group start, CondIx)` sorted by start, built on demand for
     /// `conds.len()` rows.
     #[snap(skip)]
-    cond_index: std::cell::RefCell<(usize, Vec<(Loc, u32)>)>,
+    cond_index: LazyIndex<usize, Vec<(Loc, u32)>>,
 }
 
 /// `NONE`, or an index below `n`.
@@ -676,7 +677,7 @@ impl Stage3 {
         self.reads = Vec::new();
         self.dir_reads = Vec::new();
         self.has_non_cond_reads = false;
-        *self.read_index.borrow_mut() = (0, Vec::new());
+        self.read_index.reset();
         self.read = ReadState::default();
         self.queries = Vec::new();
         self.query_text = String::new();
@@ -723,7 +724,7 @@ impl Stage3 {
             + self.str_space_bits.capacity()
             + self.reads.capacity() * size_of::<Read>()
             + self.dir_reads.capacity() * size_of::<(u32, u32)>()
-            + self.read_index.borrow().1.capacity() * size_of::<(u32, u32)>()
+            + self.read_index.built().map_or(0, Vec::capacity) * size_of::<(u32, u32)>()
             + self.queries.capacity() * size_of::<QueryRow>()
             + self.query_text.capacity()
             + self.stack.capacity() * size_of::<StackEvent>()
@@ -749,7 +750,12 @@ impl Stage3 {
                 })
                 .sum::<usize>()
             + self.once_prov.len() * size_of::<(FileId, Provenance)>()
-            + self.cond_index.borrow().1.capacity() * size_of::<(Loc, u32)>()
+            + self.cond_index.built().map_or(0, Vec::capacity) * size_of::<(Loc, u32)>()
+    }
+
+    /// The conditional rows are about to grow.
+    pub(super) fn cond_index_reset(&mut self) {
+        self.cond_index.reset();
     }
 }
 
@@ -897,7 +903,7 @@ record_methods! {
 
     /// A macro name tested (`left`: an identifier left after expansion) at
     /// `at`, bound to `def`.
-    pub(crate) fn read(&mut self, left: bool, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
+    pub(crate) fn read(&mut self, left: bool, at: Loc, name: Symbol, def: Option<&Arc<MacroDef>>) {
         debug_assert!(self.is_full(), "read called on a Structure record");
         let div = self.shadow.as_deref_mut().map_or(0, |s| read_bits(std::mem::take(&mut s.next)));
         if !self.is_full() || !self.s3.read.active {
@@ -1092,6 +1098,7 @@ record_methods! {
                     });
             }
             if c != NONE && evaluated && n < TOP && (n > r.done || r.partial) {
+                self.s3.read_index.reset();
                 self.s3.dir_reads.push((c, r.done | if r.partial { TOP } else { 0 }));
                 self.s3.read.done = n;
             } else {
@@ -1194,6 +1201,7 @@ record_methods! {
             self.s3.reads.push(r);
         }
         let done = self.s3.reads.len() as u32;
+        self.s3.read_index.reset();
         self.s3.dir_reads.push((owner_key, start));
         self.s3.read.done = done;
         if in_prog.is_none() {
@@ -1227,7 +1235,7 @@ record_methods! {
     /// Records an unbound identifier (or uninvoked function-like macro with
     /// `def`) in the per-outermost-expansion `Left`-only scratch buffer,
     /// stamped with the current expansion count to preserve exact entry order.
-    pub(crate) fn scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Rc<MacroDef>>) {
+    pub(crate) fn scratch_left(&mut self, at: Loc, name: Symbol, def: Option<&Arc<MacroDef>>) {
         if !self.is_full() || !self.s3.scratch_active || self.s3.scratch_overflow {
             return;
         }
@@ -1329,8 +1337,8 @@ record_methods! {
         at: Loc,
         name: Symbol,
         kind: StackKind,
-        def: Option<&Rc<MacroDef>>,
-        replaced: Option<&Rc<MacroDef>>,
+        def: Option<&Arc<MacroDef>>,
+        replaced: Option<&Arc<MacroDef>>,
         exp: u32,
     ) {
         debug_assert!(self.is_full(), "stack_event called on a Structure record");
@@ -1637,8 +1645,7 @@ record_methods! {
         if !self.s3.has_non_cond_reads {
             return self.s3.dir_reads.binary_search_by_key(&key, |&(x, _)| x).ok();
         }
-        let mut ix = self.s3.read_index.borrow_mut();
-        if ix.0 != self.s3.dir_reads.len() {
+        let ix = self.s3.read_index.get(self.s3.dir_reads.len(), || {
             let mut v = Vec::with_capacity(self.s3.dir_reads.len());
             for tag in [OWNER_COND, OWNER_INC, OWNER_LINE] {
                 for (pos, &(k, _)) in self.s3.dir_reads.iter().enumerate() {
@@ -1647,10 +1654,10 @@ record_methods! {
                     }
                 }
             }
-            *ix = (self.s3.dir_reads.len(), v);
-        }
-        let found = ix.1.binary_search_by_key(&key, |&(k, _)| k).ok()?;
-        Some(ix.1[found].1 as usize)
+            v
+        });
+        let found = ix.binary_search_by_key(&key, |&(k, _)| k).ok()?;
+        Some(ix[found].1 as usize)
     }
 
     /// The reads of conditional, inclusion, `#line` / line-marker, or
@@ -1726,8 +1733,7 @@ record_methods! {
         if !loc.is_valid() {
             return None;
         }
-        let mut ix = self.s3.cond_index.borrow_mut();
-        if ix.0 != self.conds.len() || ix.1.is_empty() && !self.conds.is_empty() {
+        let ix = self.s3.cond_index.get(self.conds.len(), || {
             let mut v: Vec<(Loc, u32)> = (0..self.conds.len())
                 .filter(|&i| {
                     let x = &self.conds[i];
@@ -1736,10 +1742,10 @@ record_methods! {
                 .map(|i| (self.conds[i].end, i as u32))
                 .collect();
             v.sort_unstable();
-            *ix = (self.conds.len(), v);
-        }
-        let at = ix.1.partition_point(|&(lo, _)| lo <= loc);
-        let mut c = ix.1.get(at.checked_sub(1)?).map(|&(_, c)| CondIx(c));
+            v
+        });
+        let at = ix.partition_point(|&(lo, _)| lo <= loc);
+        let mut c = ix.get(at.checked_sub(1)?).map(|&(_, c)| CondIx(c));
         drop(ix);
         // Each step is one conditional further out (bounded by the rows).
         while let Some(x) = c {

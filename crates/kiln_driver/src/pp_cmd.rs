@@ -1185,11 +1185,15 @@ impl Job<'_> {
             // The origins of the output's macro-expanded tokens (full scope
             // only), then the record (spec/pp.md "Preprocessing record").
             let mut toks = Vec::new();
+            let mut received = Vec::new();
             let collect_toks = a.pp_record_scope.is_full();
             loop {
                 let t = pp.next();
                 if t.kind == TokKind::Eof {
                     break;
+                }
+                if a.dump_pp_record_fates {
+                    received.push(t.span.lo);
                 }
                 if collect_toks && sm.is_macro_loc(t.span.lo) {
                     let sp = kiln_lex::spelling(sm, &t, pp.lex_options()).into_owned();
@@ -1203,6 +1207,9 @@ impl Job<'_> {
                     &toks,
                     a.pp_record_dump_options(),
                 ));
+                if a.dump_pp_record_fates {
+                    result.output.push_str(&r.dump_fates(sm, interner, &received));
+                }
             }
         } else {
             let opts = PrintOptions {

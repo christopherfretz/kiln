@@ -1,77 +1,109 @@
-7:12-7:16  base  'Base' -> Base@5:8 in=n::S@7:8
-8:16-8:20  base  'Base' -> Base@5:8 in=n::Other@8:8
-12:44-12:45  type  'T' -> T@12:26 in=(anonymous)@12:45
-13:51-13:52  nns  'T' -> T@13:17 in=GA4@13:26
-13:54-13:55  type  'X' -> (dependent) q=13:51 in=GA4@13:26 dep-lookup=type-member
-13:54-13:55  type  'X' -> n::Other::X@8:30 spec=<deduction guide for GA4><n::Other>@13:20
-13:54-13:55  type  'X' -> n::Other::X@8:30 spec=GA4@13:26
-13:54-13:55  type  'X' -> n::S::X@7:26 spec=<deduction guide for GA4><n::S>@13:20
-13:54-13:55  type  'X' -> n::S::X@7:26 spec=GA4@13:26
-13:35-13:41  template  'void_t' -> void_t@10:27 in=GA4@13:26
-13:58-13:59  type  'T' -> T@13:17 in=GA4@13:26
-13:32-13:34  template  'G4' -> G4@12:36 in=GA4@13:26
-14:5-14:6  nns  'n' -> n@6:11 in=rhs_explicit_first@14:11 routes=ord(::->n@6:11)
-14:8-14:9  type  'S' -> n::S@7:8 q=14:5 in=rhs_explicit_first@14:11 routes=qual(n@6:11->n::S@7:8)
-14:1-14:4  template  'GA4' -> GA4@13:26 in=rhs_explicit_first@14:11
-14:30-14:31  nns  'n' -> n@6:11 in=rhs_explicit_first@14:11 routes=ord(::->n@6:11)
-14:33-14:34  type  'S' -> n::S@7:8 q=14:30 in=rhs_explicit_first@14:11 routes=qual(n@6:11->n::S@7:8)
-15:1-15:4  template  'GA4' -> GA4@13:26 in=rhs_deduced_second@15:5
-15:24-15:25  nns  'n' -> n@6:11 in=rhs_deduced_second@15:5 routes=ord(::->n@6:11)
-15:27-15:28  type  'S' -> n::S@7:8 q=15:24 in=rhs_deduced_second@15:5 routes=qual(n@6:11->n::S@7:8)
-16:1-16:4  template  'GA4' -> GA4@13:26 in=rhs_deduced_first@16:5
-16:23-16:24  nns  'n' -> n@6:11 in=rhs_deduced_first@16:5 routes=ord(::->n@6:11)
-16:26-16:31  type  'Other' -> n::Other@8:8 q=16:23 in=rhs_deduced_first@16:5 routes=qual(n@6:11->n::Other@8:8)
-17:5-17:6  nns  'n' -> n@6:11 in=rhs_explicit_second@17:15 routes=ord(::->n@6:11)
-17:8-17:13  type  'Other' -> n::Other@8:8 q=17:5 in=rhs_explicit_second@17:15 routes=qual(n@6:11->n::Other@8:8)
-17:1-17:4  template  'GA4' -> GA4@13:26 in=rhs_explicit_second@17:15
-17:35-17:36  nns  'n' -> n@6:11 in=rhs_explicit_second@17:15 routes=ord(::->n@6:11)
-17:38-17:43  type  'Other' -> n::Other@8:8 q=17:35 in=rhs_explicit_second@17:15 routes=qual(n@6:11->n::Other@8:8)
-19:35-19:36  type  'T' -> T@19:17 in=(anonymous)@19:36
-20:49-20:50  nns  'T' -> T@20:17 in=GA3@21:7
-20:52-20:53  type  'X' -> (dependent) q=20:49 in=GA3@21:7 dep-lookup=type-member
-20:52-20:53  type  'X' -> n::Other::X@8:30 spec=<deduction guide for GA3><n::Other>@21:1
-20:52-20:53  type  'X' -> n::Other::X@8:30 spec=GA3@21:7
-20:52-20:53  type  'X' -> n::S::X@7:26 spec=<deduction guide for GA3><n::S>@21:1
-20:52-20:53  type  'X' -> n::S::X@7:26 spec=GA3@21:7
-21:16-21:17  type  'T' -> T@20:17 in=GA3@21:7
-21:13-21:15  template  'G3' -> G3@19:27 in=GA3@21:7
-22:5-22:6  nns  'n' -> n@6:11 in=requires_explicit_first@22:11 routes=ord(::->n@6:11)
-22:8-22:9  type  'S' -> n::S@7:8 q=22:5 in=requires_explicit_first@22:11 routes=qual(n@6:11->n::S@7:8)
-22:1-22:4  template  'GA3' -> GA3@21:7 in=requires_explicit_first@22:11
-22:35-22:36  nns  'n' -> n@6:11 in=requires_explicit_first@22:11 routes=ord(::->n@6:11)
-22:38-22:39  type  'S' -> n::S@7:8 q=22:35 in=requires_explicit_first@22:11 routes=qual(n@6:11->n::S@7:8)
-23:1-23:4  template  'GA3' -> GA3@21:7 in=requires_deduced_second@23:5
-23:29-23:30  nns  'n' -> n@6:11 in=requires_deduced_second@23:5 routes=ord(::->n@6:11)
-23:32-23:33  type  'S' -> n::S@7:8 q=23:29 in=requires_deduced_second@23:5 routes=qual(n@6:11->n::S@7:8)
-24:1-24:4  template  'GA3' -> GA3@21:7 in=requires_deduced_first@24:5
-24:28-24:29  nns  'n' -> n@6:11 in=requires_deduced_first@24:5 routes=ord(::->n@6:11)
-24:31-24:36  type  'Other' -> n::Other@8:8 q=24:28 in=requires_deduced_first@24:5 routes=qual(n@6:11->n::Other@8:8)
-25:5-25:6  nns  'n' -> n@6:11 in=requires_explicit_second@25:15 routes=ord(::->n@6:11)
-25:8-25:13  type  'Other' -> n::Other@8:8 q=25:5 in=requires_explicit_second@25:15 routes=qual(n@6:11->n::Other@8:8)
-25:1-25:4  template  'GA3' -> GA3@21:7 in=requires_explicit_second@25:15
-25:40-25:41  nns  'n' -> n@6:11 in=requires_explicit_second@25:15 routes=ord(::->n@6:11)
-25:43-25:48  type  'Other' -> n::Other@8:8 q=25:40 in=requires_explicit_second@25:15 routes=qual(n@6:11->n::Other@8:8)
-27:34-27:52  expr  'rhs_explicit_first' -> rhs_explicit_first@14:11 in=static_assert@27:1
-27:64-27:65  nns  'n' -> n@6:11 in=static_assert@27:1 routes=ord(::->n@6:11)
-27:67-27:68  type  'S' -> n::S@7:8 q=27:64 in=static_assert@27:1 routes=qual(n@6:11->n::S@7:8)
-27:55-27:57  template  'G4' -> G4@12:36 in=static_assert@27:1
-28:34-28:52  expr  'rhs_deduced_second' -> rhs_deduced_second@15:5 in=static_assert@28:1
-28:64-28:82  expr  'rhs_explicit_first' -> rhs_explicit_first@14:11 in=static_assert@28:1
-29:34-29:51  expr  'rhs_deduced_first' -> rhs_deduced_first@16:5 in=static_assert@29:1
-29:63-29:64  nns  'n' -> n@6:11 in=static_assert@29:1 routes=ord(::->n@6:11)
-29:66-29:71  type  'Other' -> n::Other@8:8 q=29:63 in=static_assert@29:1 routes=qual(n@6:11->n::Other@8:8)
-29:54-29:56  template  'G4' -> G4@12:36 in=static_assert@29:1
-30:34-30:53  expr  'rhs_explicit_second' -> rhs_explicit_second@17:15 in=static_assert@30:1
-30:65-30:82  expr  'rhs_deduced_first' -> rhs_deduced_first@16:5 in=static_assert@30:1
-31:34-31:57  expr  'requires_explicit_first' -> requires_explicit_first@22:11 in=static_assert@31:1
-31:63-31:64  nns  'n' -> n@6:11 in=static_assert@31:1 routes=ord(::->n@6:11)
-31:66-31:67  type  'S' -> n::S@7:8 q=31:63 in=static_assert@31:1 routes=qual(n@6:11->n::S@7:8)
-31:60-31:62  template  'G3' -> G3@19:27 in=static_assert@31:1
-32:34-32:57  expr  'requires_deduced_second' -> requires_deduced_second@23:5 in=static_assert@32:1
-32:69-32:92  expr  'requires_explicit_first' -> requires_explicit_first@22:11 in=static_assert@32:1
-33:34-33:56  expr  'requires_deduced_first' -> requires_deduced_first@24:5 in=static_assert@33:1
-33:62-33:63  nns  'n' -> n@6:11 in=static_assert@33:1 routes=ord(::->n@6:11)
-33:65-33:70  type  'Other' -> n::Other@8:8 q=33:62 in=static_assert@33:1 routes=qual(n@6:11->n::Other@8:8)
-33:59-33:61  template  'G3' -> G3@19:27 in=static_assert@33:1
-34:34-34:58  expr  'requires_explicit_second' -> requires_explicit_second@25:15 in=static_assert@34:1
-34:70-34:92  expr  'requires_deduced_first' -> requires_deduced_first@24:5 in=static_assert@34:1
+11:12-11:16  base  'Base' -> Base@9:8 in=n::S@11:8
+12:16-12:20  base  'Base' -> Base@9:8 in=n::Other@12:8
+16:44-16:45  type  'T' -> T@16:26 in=(anonymous)@16:45
+17:51-17:52  nns  'T' -> T@17:17 in=GA4@17:26
+17:54-17:55  type  'X' -> (dependent) q=17:51 in=GA4@17:26 dep-lookup=type-member
+17:54-17:55  type  'X' -> n::Other::X@12:30 spec=<deduction guide for GA4><n::Other>@17:20
+17:54-17:55  type  'X' -> n::Other::X@12:30 spec=GA4@17:26
+17:54-17:55  type  'X' -> n::S::X@11:26 spec=<deduction guide for GA4><n::S>@17:20
+17:54-17:55  type  'X' -> n::S::X@11:26 spec=GA4@17:26
+17:54-17:55  type  'X' -> n::Other::X@12:30 key=alias:GA4@17:26<n::Other>
+17:54-17:55  type  'X' -> n::S::X@11:26 key=alias:GA4@17:26<n::S>
+17:35-17:41  template  'void_t' -> void_t@14:27 in=GA4@17:26
+17:58-17:59  type  'T' -> T@17:17 in=GA4@17:26
+17:32-17:34  template  'G4' -> G4@16:36 in=GA4@17:26
+18:5-18:6  nns  'n' -> n@10:11 in=rhs_explicit_first@18:11 routes=ord(::->n@10:11)
+18:8-18:9  type  'S' -> n::S@11:8 q=18:5 in=rhs_explicit_first@18:11 routes=qual(n@10:11->n::S@11:8)
+18:1-18:4  template  'GA4' -> GA4@17:26 in=rhs_explicit_first@18:11
+18:30-18:31  nns  'n' -> n@10:11 in=rhs_explicit_first@18:11 routes=ord(::->n@10:11)
+18:33-18:34  type  'S' -> n::S@11:8 q=18:30 in=rhs_explicit_first@18:11 routes=qual(n@10:11->n::S@11:8)
+19:1-19:4  template  'GA4' -> GA4@17:26 in=rhs_deduced_second@19:5
+19:24-19:25  nns  'n' -> n@10:11 in=rhs_deduced_second@19:5 routes=ord(::->n@10:11)
+19:27-19:28  type  'S' -> n::S@11:8 q=19:24 in=rhs_deduced_second@19:5 routes=qual(n@10:11->n::S@11:8)
+20:1-20:4  template  'GA4' -> GA4@17:26 in=rhs_deduced_first@20:5
+20:23-20:24  nns  'n' -> n@10:11 in=rhs_deduced_first@20:5 routes=ord(::->n@10:11)
+20:26-20:31  type  'Other' -> n::Other@12:8 q=20:23 in=rhs_deduced_first@20:5 routes=qual(n@10:11->n::Other@12:8)
+21:5-21:6  nns  'n' -> n@10:11 in=rhs_explicit_second@21:15 routes=ord(::->n@10:11)
+21:8-21:13  type  'Other' -> n::Other@12:8 q=21:5 in=rhs_explicit_second@21:15 routes=qual(n@10:11->n::Other@12:8)
+21:1-21:4  template  'GA4' -> GA4@17:26 in=rhs_explicit_second@21:15
+21:35-21:36  nns  'n' -> n@10:11 in=rhs_explicit_second@21:15 routes=ord(::->n@10:11)
+21:38-21:43  type  'Other' -> n::Other@12:8 q=21:35 in=rhs_explicit_second@21:15 routes=qual(n@10:11->n::Other@12:8)
+23:35-23:36  type  'T' -> T@23:17 in=(anonymous)@23:36
+24:49-24:50  nns  'T' -> T@24:17 in=GA3@25:7
+24:52-24:53  type  'X' -> (dependent) q=24:49 in=GA3@25:7 dep-lookup=type-member
+24:52-24:53  type  'X' -> n::Other::X@12:30 spec=<deduction guide for GA3><n::Other>@25:1
+24:52-24:53  type  'X' -> n::Other::X@12:30 spec=GA3@25:7
+24:52-24:53  type  'X' -> n::S::X@11:26 spec=<deduction guide for GA3><n::S>@25:1
+24:52-24:53  type  'X' -> n::S::X@11:26 spec=GA3@25:7
+24:52-24:53  type  'X' -> n::Other::X@12:30 key=sat:GA3@25:7<n::Other>
+24:52-24:53  type  'X' -> n::S::X@11:26 key=sat:GA3@25:7<n::S>
+25:16-25:17  type  'T' -> T@24:17 in=GA3@25:7
+25:13-25:15  template  'G3' -> G3@23:27 in=GA3@25:7
+26:5-26:6  nns  'n' -> n@10:11 in=requires_explicit_first@26:11 routes=ord(::->n@10:11)
+26:8-26:9  type  'S' -> n::S@11:8 q=26:5 in=requires_explicit_first@26:11 routes=qual(n@10:11->n::S@11:8)
+26:1-26:4  template  'GA3' -> GA3@25:7 in=requires_explicit_first@26:11
+26:35-26:36  nns  'n' -> n@10:11 in=requires_explicit_first@26:11 routes=ord(::->n@10:11)
+26:38-26:39  type  'S' -> n::S@11:8 q=26:35 in=requires_explicit_first@26:11 routes=qual(n@10:11->n::S@11:8)
+27:1-27:4  template  'GA3' -> GA3@25:7 in=requires_deduced_second@27:5
+27:29-27:30  nns  'n' -> n@10:11 in=requires_deduced_second@27:5 routes=ord(::->n@10:11)
+27:32-27:33  type  'S' -> n::S@11:8 q=27:29 in=requires_deduced_second@27:5 routes=qual(n@10:11->n::S@11:8)
+28:1-28:4  template  'GA3' -> GA3@25:7 in=requires_deduced_first@28:5
+28:28-28:29  nns  'n' -> n@10:11 in=requires_deduced_first@28:5 routes=ord(::->n@10:11)
+28:31-28:36  type  'Other' -> n::Other@12:8 q=28:28 in=requires_deduced_first@28:5 routes=qual(n@10:11->n::Other@12:8)
+29:5-29:6  nns  'n' -> n@10:11 in=requires_explicit_second@29:15 routes=ord(::->n@10:11)
+29:8-29:13  type  'Other' -> n::Other@12:8 q=29:5 in=requires_explicit_second@29:15 routes=qual(n@10:11->n::Other@12:8)
+29:1-29:4  template  'GA3' -> GA3@25:7 in=requires_explicit_second@29:15
+29:40-29:41  nns  'n' -> n@10:11 in=requires_explicit_second@29:15 routes=ord(::->n@10:11)
+29:43-29:48  type  'Other' -> n::Other@12:8 q=29:40 in=requires_explicit_second@29:15 routes=qual(n@10:11->n::Other@12:8)
+31:34-31:52  expr  'rhs_explicit_first' -> rhs_explicit_first@18:11 in=static_assert@31:1
+31:64-31:65  nns  'n' -> n@10:11 in=static_assert@31:1 routes=ord(::->n@10:11)
+31:67-31:68  type  'S' -> n::S@11:8 q=31:64 in=static_assert@31:1 routes=qual(n@10:11->n::S@11:8)
+31:55-31:57  template  'G4' -> G4@16:36 in=static_assert@31:1
+32:34-32:52  expr  'rhs_deduced_second' -> rhs_deduced_second@19:5 in=static_assert@32:1
+32:64-32:82  expr  'rhs_explicit_first' -> rhs_explicit_first@18:11 in=static_assert@32:1
+33:34-33:51  expr  'rhs_deduced_first' -> rhs_deduced_first@20:5 in=static_assert@33:1
+33:63-33:64  nns  'n' -> n@10:11 in=static_assert@33:1 routes=ord(::->n@10:11)
+33:66-33:71  type  'Other' -> n::Other@12:8 q=33:63 in=static_assert@33:1 routes=qual(n@10:11->n::Other@12:8)
+33:54-33:56  template  'G4' -> G4@16:36 in=static_assert@33:1
+34:34-34:53  expr  'rhs_explicit_second' -> rhs_explicit_second@21:15 in=static_assert@34:1
+34:65-34:82  expr  'rhs_deduced_first' -> rhs_deduced_first@20:5 in=static_assert@34:1
+35:34-35:57  expr  'requires_explicit_first' -> requires_explicit_first@26:11 in=static_assert@35:1
+35:63-35:64  nns  'n' -> n@10:11 in=static_assert@35:1 routes=ord(::->n@10:11)
+35:66-35:67  type  'S' -> n::S@11:8 q=35:63 in=static_assert@35:1 routes=qual(n@10:11->n::S@11:8)
+35:60-35:62  template  'G3' -> G3@23:27 in=static_assert@35:1
+36:34-36:57  expr  'requires_deduced_second' -> requires_deduced_second@27:5 in=static_assert@36:1
+36:69-36:92  expr  'requires_explicit_first' -> requires_explicit_first@26:11 in=static_assert@36:1
+37:34-37:56  expr  'requires_deduced_first' -> requires_deduced_first@28:5 in=static_assert@37:1
+37:62-37:63  nns  'n' -> n@10:11 in=static_assert@37:1 routes=ord(::->n@10:11)
+37:65-37:70  type  'Other' -> n::Other@12:8 q=37:62 in=static_assert@37:1 routes=qual(n@10:11->n::Other@12:8)
+37:59-37:61  template  'G3' -> G3@23:27 in=static_assert@37:1
+38:34-38:58  expr  'requires_explicit_second' -> requires_explicit_second@29:15 in=static_assert@38:1
+38:70-38:92  expr  'requires_deduced_first' -> requires_deduced_first@28:5 in=static_assert@38:1
+keys  key=alias:GA3@25:7<n::Other> rows=0 unaccounted=0 cert=1
+keys  key=alias:GA3@25:7<n::Other> place=written:template@28:1
+keys  key=alias:GA3@25:7<n::Other> place=written:template@29:1
+keys  key=alias:GA3@25:7<n::Other> root[0]=G3<n::Other>
+keys  key=alias:GA3@25:7<n::S> rows=0 unaccounted=0 cert=1
+keys  key=alias:GA3@25:7<n::S> place=written:template@26:1
+keys  key=alias:GA3@25:7<n::S> place=written:template@27:1
+keys  key=alias:GA3@25:7<n::S> root[0]=G3<n::S>
+keys  key=alias:GA4@17:26<n::Other> rows=1 unaccounted=0 cert=1
+keys  key=alias:GA4@17:26<n::Other> place=written:template@20:1
+keys  key=alias:GA4@17:26<n::Other> place=written:template@21:1
+keys  key=alias:GA4@17:26<n::Other> made=spec:17:54-17:55 type 'X' -> n::Other::X@12:30 spec=GA4@17:26
+keys  key=alias:GA4@17:26<n::Other> root[0]=G4<void_t<typename n::Other::X>, n::Other>
+keys  key=alias:GA4@17:26<n::S> rows=1 unaccounted=0 cert=1
+keys  key=alias:GA4@17:26<n::S> place=written:template@18:1
+keys  key=alias:GA4@17:26<n::S> place=written:template@19:1
+keys  key=alias:GA4@17:26<n::S> made=spec:17:54-17:55 type 'X' -> n::S::X@11:26 spec=GA4@17:26
+keys  key=alias:GA4@17:26<n::S> root[0]=G4<void_t<typename n::S::X>, n::S>
+keys  key=sat:GA3@25:7<n::Other> rows=1 unaccounted=0 cert=1
+keys  key=sat:GA3@25:7<n::Other> place=written:template@28:1
+keys  key=sat:GA3@25:7<n::Other> place=written:template@29:1
+keys  key=sat:GA3@25:7<n::Other> made=spec:24:52-24:53 type 'X' -> n::Other::X@12:30 spec=GA3@25:7
+keys  key=sat:GA3@25:7<n::Other> root[0]=requires { }
+keys  key=sat:GA3@25:7<n::S> rows=1 unaccounted=0 cert=1
+keys  key=sat:GA3@25:7<n::S> place=written:template@26:1
+keys  key=sat:GA3@25:7<n::S> place=written:template@27:1
+keys  key=sat:GA3@25:7<n::S> made=spec:24:52-24:53 type 'X' -> n::S::X@11:26 spec=GA3@25:7
+keys  key=sat:GA3@25:7<n::S> root[0]=requires { }

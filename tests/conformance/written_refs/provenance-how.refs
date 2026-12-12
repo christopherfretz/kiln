@@ -1,11 +1,11 @@
 13:18-13:20  nns  'ns' -> ns@7:11 in=Derived@13:8 routes=ord(::->ns@7:11)
 13:22-13:26  base  'Base' -> ns::Base@8:8 q=13:18 in=Derived@13:8 routes=qual(ns@7:11->ns::Base@8:8)
 17:3-17:10  type  'Derived' -> Derived@13:8 in=Derived::self@17:12 how=injected
-14:15-14:19  mem-init  'Base' -> ns::Base@8:8 in=Derived::Derived@14:3 how=injected
+14:15-14:19  mem-init  'Base' -> ns::Base@8:8 found=ns::Base@8:8 in=Derived::Derived@14:3 how=injected
 14:24-14:27  mem-init  'own' -> Derived::own@16:7 in=Derived::Derived@14:3
 15:18-15:25  mem-init  'Derived' -> Derived@13:8 in=Derived::Derived@15:3 how=injected
 18:22-18:24  expr  'bm' -> ns::Base::bm@10:7 in=Derived::get@18:7
-18:27-18:31  nns  'Base' -> ns::Base@8:8 in=Derived::get@18:7 how=injected
+18:27-18:31  nns  'Base' -> ns::Base@8:8 found=ns::Base@8:8 in=Derived::get@18:7 how=injected
 18:33-18:35  expr  'bm' -> ns::Base::bm@10:7 q=18:27 in=Derived::get@18:7
 18:38-18:45  nns  'Derived' -> Derived@13:8 in=Derived::get@18:7 how=injected
 18:47-18:50  expr  'own' -> Derived::own@16:7 q=18:38 in=Derived::get@18:7

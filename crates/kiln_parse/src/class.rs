@@ -22,7 +22,7 @@ use kiln_sema::{
     BaseSpecInfo, Chunk, DeclSpec, Declarator, DeclaratorContext, Initializer, MemInitId,
     MemInitInfo, NameClass, SpecialName, StorageSpec, TypeSpecKind,
 };
-use kiln_sema::{ContractDeclKind, DeclSite};
+use kiln_sema::{ContractDeclKind, DeclSite, MeasuredName};
 use kiln_source::symbol::Symbol;
 use kiln_source::trace;
 use kiln_source::{Loc, Span};
@@ -31,6 +31,7 @@ use crate::decl::{is_deduction_guide, is_untyped_special};
 use crate::fp_pragma::FpAt;
 use crate::keywords::Kw;
 use crate::parser::{Parser, quote};
+use crate::templ::TemplateDeclKind;
 
 /// Saved tokens, their deferred preprocessor events (keyed by local token
 /// index in `toks`), and the location of the `Eof` sentinel that ends their
@@ -696,6 +697,12 @@ impl Parser<'_, '_> {
         final_loc: Option<Loc>,
         in_type_id: bool,
     ) {
+        // The member-specification and the replayed members start their
+        // own region (spec/ast.md §18.12.8).
+        self.in_mangle_region(false, |p| p.parse_record_body_in(r, final_loc, in_type_id));
+    }
+
+    fn parse_record_body_in(&mut self, r: DeclId, final_loc: Option<Loc>, in_type_id: bool) {
         // `-ftime-trace` (spec/driver.md "Time trace"): clang's
         // `ParseClass`, the late-parsed member bodies included.
         let _trace = trace::Scope::with_detail("ParseClass", || self.decl_name(r));
@@ -720,7 +727,9 @@ impl Parser<'_, '_> {
         let mut base_items = Vec::new();
         if self.at(Punct::Colon) {
             base_colon = self.loc();
+            let base_wmark = self.s.ast.written_refs.len() as u32;
             self.parse_base_clause(r, &mut bases, record_clauses.then_some(&mut base_items));
+            self.s.note_base_clause_region(r, base_wmark);
         }
         self.trace(|_| format!("base_specifiers({})", bases.len()));
         self.s.act_on_base_specifiers(r, &bases);
@@ -757,11 +766,13 @@ impl Parser<'_, '_> {
                 }
                 let amark = self.s.ast.clause_extents.attr_mark();
                 let mut attrs = Vec::new();
+                let reads = self.s.begin_tag_head_reads();
                 if nested {
                     self.parse_gnu_attr_seq(&mut attrs);
                 } else {
                     self.parse_gnu_attr_seq_deferring(&mut attrs);
                 }
+                self.s.end_tag_head_reads(reads, Some(r));
                 self.s
                     .ast
                     .clause_extents
@@ -821,6 +832,15 @@ impl Parser<'_, '_> {
         let heads = self.s.act_on_reenter_template_scopes(r);
         self.trace(|p| format!("start_delayed_class({})", p.decl_name(r)));
         let prev_ctx = self.s.act_on_start_delayed_class(r);
+        // Default arguments, exception specifications and default member
+        // initializers are parts of the class's declarations: they replay
+        // under its re-opened extent; member bodies do not, except the body
+        // of a member with a placeholder return type (spec/ast.md
+        // §18.14.11, WP-5055 addendum A2, r3 F6).
+        let decl_parts = ph != Phase::Body;
+        if decl_parts {
+            self.s.act_on_start_late_member_parts(r);
+        }
         for item in &mut class.items {
             match item {
                 LateItem::Method { f, parts } if ph == Phase::Method => {
@@ -840,6 +860,10 @@ impl Parser<'_, '_> {
                     let f = *f;
                     let ctor = *ctor;
                     let toks = toks.take();
+                    // The body of a member with a placeholder return type
+                    // decides its declared type: it replays under the
+                    // class's re-opened extent (WP-5055 r3 F6).
+                    self.s.act_on_start_late_member_body(r, f);
                     self.with_late_ambient(f, kiln_sema::AmbientPart::LateBody, |p| {
                         p.begin_replay_late(toks);
                         let n = p.s.act_on_reenter_template_scopes(f);
@@ -847,6 +871,7 @@ impl Parser<'_, '_> {
                         p.s.act_on_exit_reentered_template_scopes(n);
                         p.finish_replay();
                     });
+                    self.s.act_on_finish_late_member_parts(r);
                 }
                 LateItem::Contracts { f, toks } if ph == Phase::Body => {
                     let f = *f;
@@ -873,6 +898,9 @@ impl Parser<'_, '_> {
                 LateItem::Nested(c) => self.replay_phase(c, ph),
                 _ => {}
             }
+        }
+        if decl_parts {
+            self.s.act_on_finish_late_member_parts(r);
         }
         self.trace(|p| format!("finish_delayed_class({})", p.decl_name(r)));
         self.s.act_on_finish_delayed_class(r, prev_ctx);
@@ -941,6 +969,7 @@ impl Parser<'_, '_> {
                     p.s.act_on_start_delayed_default_arg(param);
                 }
                 let mark = p.s.begin_default_arg_uses();
+                let reads = p.s.begin_part_reads(kiln_sema::PartRead::DefaultArg, false);
                 if p.at(Punct::LBrace) {
                     // `= { ... }` ([dcl.fct.default]/1: an initializer-clause).
                     if let Ok(l) = p.parse_init_list() {
@@ -975,6 +1004,7 @@ impl Parser<'_, '_> {
                     .filter(|&&param| !p.s.ast.decls.get(param).has(DeclFlags::INVALID))
                     .and_then(|&param| p.s.ast.decls.param(param))
                     .and_then(|x| x.default_arg);
+                p.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, params.get(i).copied());
                 p.s.end_default_arg_uses(mark, arg);
                 p.s.act_on_end_delayed_default_arg();
                 p.s.claim_written_refs(wmark, params.get(i).copied());
@@ -993,7 +1023,10 @@ impl Parser<'_, '_> {
                 // function's noexcept-specifier.
                 let scope = p.s.act_on_start_delayed_noexcept_replay(f);
                 let exc_lo = p.s.written_ref_len();
+                let reads = p.s.begin_part_reads(kiln_sema::PartRead::ExceptionSpec, false);
                 let spec = p.parse_exception_spec();
+                let exc_missed =
+                    p.s.end_part_reads(reads, kiln_sema::PartRead::ExceptionSpec, None);
                 let exc_hi = p.s.written_ref_len();
                 p.s.act_on_end_delayed_noexcept_replay(scope);
                 p.s.act_on_exit_friend_ns_scope(ns_entered);
@@ -1007,6 +1040,9 @@ impl Parser<'_, '_> {
                     p.s.act_on_exception_spec(f, spec);
                     f
                 };
+                if exc_missed {
+                    p.s.note_exc_spec_read_miss(owner);
+                }
                 p.s.note_function_template_noexcept_region(owner, exc_lo, exc_hi);
                 p.s.claim_written_refs(wmark, Some(owner));
                 p.finish_replay();
@@ -1035,7 +1071,11 @@ impl Parser<'_, '_> {
         // clang 19's `ActOnFinishCXXInClassMemberInitializer` corrects the
         // delayed typos before the initialization, with no filter (WP-408).
         let typos = self.begin_typo_correction();
-        let init = self.parse_member_initializer(false);
+        // A read scope (spec/ast.md §18.14.11, WP-5078): the field's bit.
+        let reads = self.s.begin_part_reads(kiln_sema::PartRead::MemberInit, false);
+        // No mangled type holds a default member initializer (spec/ast.md
+        // §18.12.8).
+        let init = self.in_mangle_region(true, |p| p.parse_member_initializer(false));
         self.correct_typos(typos, init.is_some());
         if let Some(init) = init {
             self.trace(|p| format!("field_init({})", p.decl_name(field)));
@@ -1046,6 +1086,7 @@ impl Parser<'_, '_> {
         } else {
             self.s.act_on_failed_field_init(field);
         }
+        self.s.end_part_reads(reads, kiln_sema::PartRead::MemberInit, Some(field));
         let arg = (!self.s.ast.decls.get(field).has(DeclFlags::INVALID))
             .then(|| self.s.ast.decls.field(field).and_then(|x| x.init))
             .flatten();
@@ -1110,6 +1151,31 @@ impl Parser<'_, '_> {
     /// [class.base.init]), at `:`, `try` or `{`; `ctor` if `f` declares a
     /// constructor.
     pub(crate) fn parse_function_definition(&mut self, f: DeclId, ctor: bool) {
+        // A body is not part of a namespace-scope declaration unless it
+        // deduces the function's return type (spec/ast.md §18.14.11,
+        // WP-5062). A `constexpr` body is read by every constant evaluation
+        // that calls the function: its body extent records what it reads.
+        // The body of a templated function, ctor-initializers included, is
+        // also a read scope: its non-dependent parts are resolved here,
+        // once, for every specialization (WP-5078).
+        let suspended = self.s.act_on_start_definition_body(f);
+        self.s.act_on_start_body_extent(f);
+        let templated = self.s.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX);
+        let reads = self.s.begin_part_reads(kiln_sema::PartRead::Body, templated);
+        // No mangled type holds a function body (spec/ast.md §18.12.8).
+        self.in_mangle_region(true, |p| p.parse_function_definition_body(f, ctor));
+        self.s.end_part_reads(reads, kiln_sema::PartRead::Body, Some(f));
+        self.s.act_on_finish_body_extent(f);
+        self.s.act_on_finish_definition_body(suspended);
+    }
+
+    /// [`Self::parse_function_definition`] within its extents and its read
+    /// scope.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "parses function body with constructor init, try block, and ConstexprBody region"
+    )]
+    fn parse_function_definition_body(&mut self, f: DeclId, ctor: bool) {
         // function-try-block ([except.pre]/1): `try ctor-initializer?
         // compound-statement handler-seq` (clang `ParseFunctionTryBlock`).
         let fn_try = self.eat_kw(Kw::Try);
@@ -1193,6 +1259,7 @@ impl Parser<'_, '_> {
             return;
         }
         if let Some(try_loc) = fn_try {
+            let body_wmark = self.s.ast.written_refs.len() as u32;
             let (body, end) = self.fn_body_fp(|p| match p.parse_try_block_common(try_loc, true) {
                 Some(t) => {
                     // The `}` of the last handler ends the definition.
@@ -1206,12 +1273,19 @@ impl Parser<'_, '_> {
             self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
             self.sync_attr_macros();
             self.s.act_on_finish_function_def(f, body, end);
+            if !ctor {
+                self.s.note_constexpr_body_region(f, body_wmark);
+            }
             return;
         }
+        let body_wmark = self.s.ast.written_refs.len() as u32;
         let (body, rbrace) = self.fn_body_fp(|p| p.parse_compound(false));
         self.trace(|p| format!("finish_function_def({})", p.decl_name(f)));
         self.sync_attr_macros();
         self.s.act_on_finish_function_def(f, body, rbrace);
+        if !ctor {
+            self.s.note_constexpr_body_region(f, body_wmark);
+        }
     }
 
     /// mem-initializer ([class.base.init]): the initializer (when sema can
@@ -1813,6 +1887,9 @@ impl Parser<'_, '_> {
         }
         let saved_depr = self.s.enter_member_depr_init(var);
         let depr_level = (!is_fn).then(|| self.s.begin_delayed_init_deprecation(var));
+        let access_level = (!is_fn).then(|| self.s.begin_delayed_init_access());
+        let init_wmark = self.s.ast.written_refs.len() as u32;
+        let reads = self.s.begin_written_var_init_reads(var);
         match self.parse_member_initializer(is_fn) {
             Some(_) if is_fn => {
                 if !d.invalid {
@@ -1823,6 +1900,7 @@ impl Parser<'_, '_> {
                 if let Some(v) = var {
                     self.trace(|_| "init".to_owned());
                     self.s.with_selection_place(ds_place, |s| s.act_on_init(v, i));
+                    self.s.note_var_init_region(v, init_wmark);
                 }
             }
             None => {
@@ -1832,9 +1910,10 @@ impl Parser<'_, '_> {
                 self.skip_until(&[Punct::Comma], true, false);
             }
         }
-        if let Some(level) = depr_level {
-            self.s.end_delayed_deprecation_to(level, var);
+        if let Some(v) = var {
+            self.s.end_var_init_reads(reads, v);
         }
+        self.s.end_delayed_init_diagnostics(depr_level, access_level, var);
         self.s.exit_member_depr_init(saved_depr);
     }
 
@@ -2049,9 +2128,13 @@ impl Parser<'_, '_> {
         self.member_ref_mark = self.s.written_ref_mark();
         // The member's first token (spec/ast.md §19.3).
         let read_mark = self.s.decl_read_scope_mark();
+        // In a class template's definition, each member-declaration is an
+        // extent of its own (spec/ast.md §18.14.11).
+        self.s.act_on_start_member_declaration();
         self.ext_lead();
         self.parse_member_declaration_inner();
         self.ext_drop_lead();
+        self.s.act_on_finish_member_declaration();
         self.s.truncate_decl_read_scopes(read_mark);
         self.member_ref_mark = wmark;
     }
@@ -2081,6 +2164,7 @@ impl Parser<'_, '_> {
         if !self.stack_ok() || self.parse_member_declaration_leader() {
             return;
         }
+        let ds_depr_mark = self.s.delayed_deprecation_mark();
         let begin = self.ext_begin();
         let specs_pos = self.pos();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::Member);
@@ -2100,9 +2184,15 @@ impl Parser<'_, '_> {
         }
         let mut tmpl_group = self.template_group(tmpl_kind);
         if self.at(Punct::Semi) {
+            if ds.tag.is_some() && tmpl_kind == Some(TemplateDeclKind::ExplicitSpecialization) {
+                self.s.discard_delayed_deprecations_since(ds_depr_mark);
+            }
             self.prohibit_friend_lead_attrs(&mut ds);
             self.bump();
             let d = self.act_on_member_decl_spec_only(&ds);
+            if let Some(level) = self.member_depr.take() {
+                self.s.end_delayed_deprecation_to(level, d);
+            }
             let group = Self::ext_group(&ds, d.as_slice());
             self.ext_finish(&group, begin);
             return;
@@ -2120,6 +2210,10 @@ impl Parser<'_, '_> {
         let mut group = self.s.group_after_specifiers(self.member_ref_mark);
         let mut ext_decls = Vec::new();
         loop {
+            if !first {
+                let level = self.s.begin_delayed_deprecation();
+                self.member_depr = Some(level);
+            }
             let mut d = Declarator::new(DeclaratorContext::Member, self.loc());
             d.friend = ds.friend.is_some();
             d.typedef = is_typedef;
@@ -2154,6 +2248,9 @@ impl Parser<'_, '_> {
                 self.parse_declarator_in_group(&ds, &mut d);
                 self.member_ds_range = saved;
                 decl_locus = self.prev_end();
+                if tmpl_kind == Some(TemplateDeclKind::ExplicitSpecialization) {
+                    self.s.discard_delayed_deprecations_since(ds_depr_mark);
+                }
                 self.parse_trailing_requires(&mut d);
                 self.set_declarator_end(&mut d);
             }
@@ -2276,6 +2373,9 @@ impl Parser<'_, '_> {
                 if let Some(f) = target.or(parts.friend_decl) {
                     self.push_late(LateItem::Method { f, parts });
                 }
+            }
+            if let Some(level) = self.member_depr.take() {
+                self.s.end_delayed_deprecation_to(level, None);
             }
             if !self.next_declarator(&mut tmpl_group) {
                 break;
@@ -2513,7 +2613,14 @@ impl Parser<'_, '_> {
             }
         });
         if let Some(level) = self.member_depr.take() {
-            self.s.end_delayed_deprecation_to(level, target.or(decl));
+            // An invalid friend keeps its `Friend` node so its delayed
+            // diagnostics are discarded (WP-4848).
+            let owner = if decl.is_some_and(|x| self.s.is_invalid_friend_decl(x)) {
+                decl
+            } else {
+                target.or(decl)
+            };
+            self.s.end_delayed_deprecation_to(level, owner);
         }
         let decl_ref = self.note_declarator_ref(decl, d);
         if ds.friend.is_some()
@@ -3156,7 +3263,9 @@ impl Parser<'_, '_> {
         if !self.at(Punct::Less) {
             return;
         }
-        let op_span = Span::new(loc, self.prev_end());
+        // Measured before the template arguments, which may push the
+        // name out of the parser's recent-token window (WP-4973).
+        let op_at = self.measure_declarator_op_name(loc);
         if d.friend && !self.s.has_pending_head() {
             // `friend bool operator==<>(const X&, const X&);` ([temp.friend]/1.3).
             let t = self.s.friend_spec_template(name, d.qualifier);
@@ -3168,16 +3277,16 @@ impl Parser<'_, '_> {
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if let Some(t) = t {
-                if self.s.records_written_refs() {
-                    d.id_ref = self.s.note_written_decl_name(
-                        op_span,
+                if let Some(op_at) = op_at {
+                    d.id_ref = self.s.note_written_decl_name_at(
+                        op_at,
                         Some(t),
                         RefRole::Elaborated,
                         d.id_link,
                         false,
                     );
                     // The head is the `operator` token, where the row starts.
-                    d.id_ref_loc = op_span.lo;
+                    d.id_ref_loc = op_at.written.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
                         self.s.ast.written_refs.set_args(id, l, r);
@@ -3212,16 +3321,16 @@ impl Parser<'_, '_> {
             };
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
-            if has_head && self.s.records_written_refs() {
-                d.id_ref = self.s.note_written_decl_name(
-                    op_span,
+            if has_head && let Some(op_at) = op_at {
+                d.id_ref = self.s.note_written_decl_name_at(
+                    op_at,
                     Some(t),
                     RefRole::SpecTarget,
                     d.id_link,
                     false,
                 );
                 // The head is the `operator` token, where the row starts.
-                d.id_ref_loc = op_span.lo;
+                d.id_ref_loc = op_at.written.lo;
                 d.id_recorded = true;
             }
             d.spec_langle = l;
@@ -3328,11 +3437,22 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// The operator-function-id or literal-operator-id from `operator` at
+    /// `loc` to the last token consumed, measured for its
+    /// written-reference entry while the parser's recent-token window
+    /// holds all of it (spec/ast.md §18.2.1, WP-4973); `None` when not
+    /// recording.
+    fn measure_declarator_op_name(&self, loc: Loc) -> Option<MeasuredName> {
+        let span = Span::new(loc, self.prev_end());
+        self.s.records_written_refs().then(|| self.s.measure_written_name(span))
+    }
+
     /// Template arguments following a `literal-operator-id` in a declarator
     /// (`operator""_x<'1'>()`, [temp.expl.spec], [temp.explicit],
     /// [temp.friend]/1.3, [over.literal]).
     fn parse_literal_operator_template_id(&mut self, d: &mut Declarator, suffix: Symbol, loc: Loc) {
-        let op_span = Span::new(loc, self.prev_end());
+        // Measured before the template arguments (WP-4973).
+        let op_at = self.measure_declarator_op_name(loc);
         if d.friend && !self.s.has_pending_head() {
             let tmpl = self.s.friend_spec_template(DeclName::literal_operator(suffix), d.qualifier);
             let arg_lo = self.s.written_ref_len();
@@ -3343,16 +3463,16 @@ impl Parser<'_, '_> {
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if let Some(tmpl) = tmpl {
-                if self.s.records_written_refs() {
-                    d.id_ref = self.s.note_written_decl_name(
-                        op_span,
+                if let Some(op_at) = op_at {
+                    d.id_ref = self.s.note_written_decl_name_at(
+                        op_at,
                         Some(tmpl),
                         RefRole::Elaborated,
                         d.id_link,
                         false,
                     );
                     // The head is the `operator` token, where the row starts.
-                    d.id_ref_loc = op_span.lo;
+                    d.id_ref_loc = op_at.written.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
                         self.s.ast.written_refs.set_args(id, langle, rangle);
@@ -3394,16 +3514,16 @@ impl Parser<'_, '_> {
         if let Some(tmpl) = self.s.literal_operator_function_template(suffix, d.qualifier) {
             if !has_head {
                 d.missing_spec_header = true;
-            } else if self.s.records_written_refs() {
-                d.id_ref = self.s.note_written_decl_name(
-                    op_span,
+            } else if let Some(op_at) = op_at {
+                d.id_ref = self.s.note_written_decl_name_at(
+                    op_at,
                     Some(tmpl),
                     RefRole::SpecTarget,
                     d.id_link,
                     false,
                 );
                 // The head is the `operator` token, where the row starts.
-                d.id_ref_loc = op_span.lo;
+                d.id_ref_loc = op_at.written.lo;
                 d.id_recorded = true;
             }
             d.spec_langle = langle;

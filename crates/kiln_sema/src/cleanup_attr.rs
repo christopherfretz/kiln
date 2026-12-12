@@ -112,8 +112,35 @@ impl Sema<'_, '_> {
             return None;
         }
         self.mark_function_referenced(f, at);
-        self.mark_used_at(f, at);
+        self.mark_used_at(f, at, kiln_ast::odr_uses::OdrUseKind::Implicit);
         Some(f)
+    }
+
+    /// The `cleanup` function `x` an instantiation resolved at `at` from
+    /// the one the template definition names (WP-5148) is diagnosed as a
+    /// use of it would be: a function whose constraints are not satisfied
+    /// ([temp.names]/9) or a deleted one ([dcl.fct.def.delete]/2). False
+    /// after a diagnostic, and the copied attribute is dropped.
+    pub(crate) fn check_instantiated_cleanup_fn(&mut self, x: DeclId, at: Loc) -> bool {
+        if self.diagnose_unsatisfied_use(x, at) {
+            return false;
+        }
+        if self.is_deleted_fn(x) {
+            self.diagnose_deleted_use(x, at);
+            return false;
+        }
+        true
+    }
+
+    /// A `cleanup` argument at `at` named a specialization of the
+    /// instantiation's member template `it` whose associated constraints
+    /// are not satisfied: it names no single function, as at the
+    /// definition ([`Sema::cleanup_callee`]).
+    pub(crate) fn diagnose_unsatisfied_cleanup_spec(&mut self, it: DeclId, at: Loc) {
+        let fname = format!("'{}'", self.decl_name_str(self.ast.decls.get(it).name()));
+        let msg = self.diag(DiagId::sema_cleanup_arg_not_single_function, at).arg(fname);
+        let note = self.plain_candidate_note(it);
+        self.emit(msg.with_note(note));
     }
 
     /// Checks the type of `cleanup` function `f`'s parameter `p` against

@@ -11,7 +11,7 @@ use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
 
 use super::ics::{UdcVia, UserConv};
-use super::{Candidate, CandidateFailure, CandidateKind, Ics, IcsOptions, OverloadCandidateSet};
+use super::{CandidateFailure, CandidateKind, Ics, IcsOptions, OverloadCandidateSet};
 use crate::Sema;
 use crate::conv::StandardConversion;
 
@@ -46,7 +46,7 @@ impl Sema<'_, '_> {
         proto: &FuncProto,
     ) {
         self.ovl.stats.candidates += 1;
-        let mut cand = Candidate::new(f, found, CandidateKind::Surrogate);
+        let mut cand = self.new_candidate(f, found, CandidateKind::Surrogate);
         let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
         let Some(o) = set.object else { return };
         let obj = self.object_ics(&o, f);

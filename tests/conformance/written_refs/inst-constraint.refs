@@ -1,6 +1,6 @@
 17:32-17:33  type  'T' -> T@16:17 in=Sized@17:9
 18:3-18:4  expr  't' -> t@17:35 in=Sized@17:9
-18:5-18:9  member  'size' -> (dependent) in=Sized@17:9
+18:5-18:9  member  'size' -> (dependent) in=Sized@17:9 held
 18:5-18:9  member  'size' -> V::size@13:16 spec=Sized@17:9
 18:5-18:9  member  'size' -> W::size@14:16 spec=Sized@17:9
 19:12-19:13  nns  'T' -> T@16:17 in=Sized@17:9
@@ -25,7 +25,7 @@
 24:54-24:55  type  'T' -> T@24:17 in=(anonymous)@24:57
 25:35-25:36  type  'T' -> T@25:17 in=t@25:38
 25:61-25:62  expr  't' -> t@25:38 in=len2@25:24
-25:63-25:67  member  'size' -> (dependent) in=len2@25:24
+25:63-25:67  member  'size' -> (dependent) in=len2@25:24 held
 25:63-25:67  member  'size' -> V::size@13:16 spec=len2@25:24
 27:34-27:35  type  'T' -> T@26:17 in=Box::get@27:7
 27:28-27:33  concept  'Sized' -> Sized@17:9 in=Box::get@27:7

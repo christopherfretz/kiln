@@ -113,10 +113,10 @@ fn dumps(d: &Path) -> (Out, Out) {
     (snap, plain)
 }
 
-/// A PCH built recording carries the header's record: the consumer's
-/// record is the record of the same compile with `-include h.h`, entry
-/// for entry, and complete. Built with `-fkiln-dump-pp-record` it is the
-/// same.
+/// A PCH built recording carries the header's record, fate logs included
+/// (WP-5043): the consumer's record is the record of the same compile with
+/// `-include h.h`, entry for entry, and complete like it. Built with
+/// `-fkiln-dump-pp-record` it is the same.
 #[test]
 fn pch_snapshot_carries_the_record() {
     let d = tree("on", &[("h.h", H), ("t.cpp", MAIN)]);
@@ -148,8 +148,9 @@ fn pch_snapshot_carries_the_record() {
 }
 
 /// A PCH built without the record restores all the same: the record of a
-/// recording consumer is `restored`, with a `-v` note saying why; and a
-/// consumer that does not record is unchanged by a PCH that has one.
+/// recording consumer is `restored (not-carried)`, with a `-v` note saying
+/// why; and a consumer that does not record is unchanged by a PCH that has
+/// one.
 #[test]
 fn pch_snapshot_without_the_record() {
     let d = tree("off", &[("h.h", H), ("t.cpp", MAIN)]);
@@ -162,7 +163,11 @@ fn pch_snapshot_without_the_record() {
         "{}",
         snap.stderr
     );
-    assert!(snap.stdout.ends_with("\nrecord incomplete: restored\n"), "{}", snap.stdout);
+    assert!(
+        snap.stdout.ends_with("\nrecord incomplete: restored (not-carried, unseen-definition)\n"),
+        "{}",
+        snap.stdout
+    );
     assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
     ok(
         &d,
@@ -236,6 +241,62 @@ fn named_module_image_is_named() {
     assert!(!o.stdout.contains("\nimage "), "{}", o.stdout);
     assert!(o.stdout.contains("def n.cppm:25 NV file"), "{}", o.stdout);
     assert!(o.stdout.ends_with("\nrecord complete\n"), "{}", o.stdout);
+}
+
+/// A purview with nested expansions, argument copies, `#`, `##`,
+/// `#undef` and redefinition, and an importer reading its exports.
+const NM: &str = "\
+export module NM;
+#define ID(x) x
+#define TWICE(x) x + x
+#define STR(x) #x
+#define CAT(a, b) a##b
+#define K 1
+export int CAT(n, 1) = TWICE(ID(K));
+export const char *n2 = STR(K);
+#undef K
+#define K 2
+export int n3 = ID(K);
+";
+const NM_USE: &str = "import NM;\n#define Z 1\nint v = n1 + n3 + Z;\n";
+
+/// The dump's rows keyed in `file` (`<kind> <file>:<offset> ...`).
+fn rows_in<'a>(dump: &'a str, file: &str) -> Vec<&'a str> {
+    let key = format!("{file}:");
+    dump.lines().filter(|l| l.split(' ').nth(1).is_some_and(|k| k.starts_with(&key))).collect()
+}
+
+/// A BMI carries no macro record (WP-5043, spec/modules.md 11.11): an
+/// importer never preprocesses a named module's purview, so a client
+/// reads the interface compile's record. Replayed from its capsule, the
+/// purview's rows are that record's, key for key; imported from its
+/// declaration image, nothing of it is recorded but the image row, and
+/// the record is `imported`.
+#[test]
+fn purview_rows_are_the_interface_compiles() {
+    let d = tree("purview", &[("n.cppm", NM), ("u.cpp", NM_USE)]);
+    let iface = ok(&d, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-pp-record", "n.cppm"]);
+    assert!(iface.stdout.ends_with("\nrecord complete\n"), "{}", iface.stdout);
+    let want = rows_in(&iface.stdout, "n.cppm");
+    for kind in ["def ", "undef ", "exp ", "made "] {
+        assert!(want.iter().any(|l| l.starts_with(kind)), "{kind}:\n{}", iface.stdout);
+    }
+    ok(&d, &["-std=c++20", "-fkiln-bmi-image", "--precompile", "n.cppm", "-o", "NM.pcm"]);
+    let import = |image: bool| {
+        let mut a = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-pp-record"];
+        if image {
+            a.push("-fkiln-bmi-image");
+        }
+        a.extend(["-fmodule-file=NM=NM.pcm", "u.cpp"]);
+        ok(&d, &a).stdout
+    };
+    let replay = import(false);
+    assert_eq!(rows_in(&replay, "n.cppm"), want, "{replay}");
+    assert!(replay.ends_with("\nrecord complete\n"), "{replay}");
+    let image = import(true);
+    assert!(image.contains("\nimage u.cpp:7 NM files n.cppm"), "{image}");
+    assert!(rows_in(&image, "n.cppm").is_empty(), "{image}");
+    assert!(image.ends_with("\nrecord incomplete: imported\n"), "{image}");
 }
 
 /// WP-3729: `Structure` scope across PCH snapshots (same-scope, Full -> Structure
@@ -334,7 +395,9 @@ fn pch_snapshot_structure_scope_and_cross_scope() {
         wider_consumer.stderr
     );
     assert!(
-        wider_consumer.stdout.ends_with("\nrecord incomplete: restored\n"),
+        wider_consumer
+            .stdout
+            .ends_with("\nrecord incomplete: restored (structure-prefix, unseen-definition)\n"),
         "{}",
         wider_consumer.stdout
     );
@@ -494,7 +557,7 @@ int use_v = sub_v + pre_bytes[0];
     assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
     let plain = ok(&d, &["-include", "pre.h", "-fkiln-dump-pp-record", "-fsyntax-only", "t.cpp"]);
     assert_eq!(snap.stdout, plain.stdout);
-    assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+    assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
     for needle in ["expanded SUB_HDR pre.h:", "expanded PICK pre.h:", "expanded LIM pre.h:"] {
         assert!(snap.stdout.contains(needle), "missing `{needle}`:\n{}", snap.stdout);
     }
@@ -607,7 +670,7 @@ int val = M;
     let plain =
         ok(&d, &["-DA=1", "-include", "pre.h", "-fkiln-dump-pp-record", "-fsyntax-only", "t.cpp"]);
     assert_eq!(snap.stdout, plain.stdout);
-    assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+    assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
     // Consumer pops match prefix pushes (`push pre.h:...`), `XCAT` reads carry `A`,
     // overflow carries `incomplete`, and `#line` rows + reads are present (no skipped `#line`).
     for needle in [
@@ -754,7 +817,7 @@ int use_it() { return b_fn() + emb[0]; }
         ],
     );
     assert_eq!(snap.stdout, plain.stdout);
-    assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+    assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
     assert!(snap.stdout.contains("embedded file b.h"), "{}", snap.stdout);
     assert!(
         snap.stdout.contains("include \"only_skipped.h\" header-name")
@@ -1256,8 +1319,10 @@ fn wp4075_pch_and_dump_preserve_macro_once_locations() {
                 "main.cpp",
             ],
         );
+        // A carried record, `Full` or `Structure`, is the `-include`
+        // compile's (WP-5043: the fate logs are carried).
         assert_eq!(snap.stdout, plain.stdout, "{scope_flag}");
-        assert!(snap.stdout.ends_with("\nrecord complete\n"), "{}", snap.stdout);
+        assert!(plain.stdout.ends_with("\nrecord complete\n"), "{}", plain.stdout);
         let once_lines: Vec<_> = snap.stdout.lines().filter(|l| l.starts_with("once ")).collect();
         assert_eq!(once_lines, want);
     }

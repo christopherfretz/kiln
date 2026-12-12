@@ -1120,7 +1120,7 @@ impl Sema<'_, '_> {
         &mut self,
         v: Option<DeclId>,
         has_init: bool,
-    ) -> (u32, u32, Option<DeclId>, Option<usize>) {
+    ) -> (u32, u32, Option<DeclId>, Option<usize>, Option<usize>) {
         let keep_discarded = self.clang_compat >= 22;
         let (quiet, discarded) = self.func.as_mut().map_or((0, 0), |f| {
             let keep = if keep_discarded { f.discarded } else { 0 };
@@ -1130,13 +1130,20 @@ impl Sema<'_, '_> {
         });
         let depr = std::mem::replace(&mut self.depr_init, v);
         let depr_level = has_init.then(|| self.begin_delayed_init_deprecation(v));
-        (quiet, discarded, depr, depr_level)
+        let access_level = has_init.then(|| self.begin_delayed_init_access());
+        (quiet, discarded, depr, depr_level, access_level)
     }
 
     /// After a variable's initializer.
     pub fn exit_var_initializer(
         &mut self,
-        (quiet, discarded, depr, depr_level): (u32, u32, Option<DeclId>, Option<usize>),
+        (quiet, discarded, depr, depr_level, access_level): (
+            u32,
+            u32,
+            Option<DeclId>,
+            Option<usize>,
+            Option<usize>,
+        ),
     ) {
         if let Some(f) = self.func.as_mut() {
             f.rt_quiet = quiet;
@@ -1148,9 +1155,7 @@ impl Sema<'_, '_> {
         if let Some(v) = self.depr_init {
             self.module_flush_exposures(v);
         }
-        if let Some(level) = depr_level {
-            self.end_delayed_deprecation_to(level, self.depr_init);
-        }
+        self.end_delayed_init_diagnostics(depr_level, access_level, self.depr_init);
         self.depr_init = depr;
     }
 
@@ -1927,7 +1932,7 @@ impl Sema<'_, '_> {
     /// `goto name;` ([stmt.goto]).
     pub fn act_on_goto(&mut self, name: Symbol, name_loc: Loc, loc: Loc) -> StmtId {
         let d = self.label_decl(name, name_loc);
-        self.ast.decls.set_flags(d, DeclFlags::USED);
+        self.mark_used_as(d, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
         if let Some(l) = self.func.as_mut().and_then(|f| f.labels.get_mut(d)) {
             l.first_use.get_or_insert(name_loc);
         }
@@ -2001,7 +2006,7 @@ impl Sema<'_, '_> {
     /// `ActOnAddrLabel`, which marks it used).
     pub fn act_on_asm_goto_label(&mut self, name: Symbol, name_loc: Loc) -> DeclId {
         let d = self.label_decl(name, name_loc);
-        self.ast.decls.set_flags(d, DeclFlags::USED);
+        self.mark_used_as(d, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
         if let Some(l) = self.func.as_mut().and_then(|f| f.labels.get_mut(d)) {
             l.first_use.get_or_insert(name_loc);
         }
@@ -2040,7 +2045,11 @@ impl Sema<'_, '_> {
             }
             let collecting = self.push_attempt_collector();
             ret = self.with_selection_place(None, |s| s.deduce_return(value, loc));
-            let ded_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let ded_attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if !ded_attempts.is_empty() {
                 self.finish_token_less_site_attempts(
                     loc,
@@ -2118,8 +2127,11 @@ impl Sema<'_, '_> {
                         (cand, final_e)
                     });
                     candidate = cand;
-                    let ret_attempts =
-                        if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let ret_attempts = if ret_collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     if !ret_attempts.is_empty() {
                         if let Some(place) = self.udc_performer_of_expr(final_e, e) {
                             self.attach_selection_attempts_held(place, ret_attempts);

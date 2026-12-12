@@ -178,6 +178,11 @@ impl Sema<'_, '_> {
                 self.assoc_arg(a, &mut assoc);
             }
         }
+        // G3 (spec/ast.md §18.14.11, WP-5055): the friend lists of the
+        // associated classes are read.
+        for &c in &assoc.classes {
+            self.note_class_read(c);
+        }
         // In an evaluation session's run: every associated class this
         // lookup would have instantiated reaches its kept instantiation
         // (spec/eval-session.md §5.1 `Class`).
@@ -201,6 +206,10 @@ impl Sema<'_, '_> {
         explain: bool,
     ) -> Option<AdlFacts> {
         let assoc = self.adl_associated_set_with(args, loc, explain);
+        // Rule B (spec/ast.md §18.14.11): the associated classes and
+        // namespaces, and so the hidden friends found, come from the
+        // base-specifier choice of each class whose bases were entered.
+        self.note_adl_bases_read(assoc.bases_expanded());
         let decls = self.ast.decls.len();
         let before = out.len();
         let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, None);

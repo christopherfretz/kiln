@@ -873,6 +873,12 @@ pub struct Declarator {
     /// declaration-extent table's name range (spec/ast.md §19). Set by
     /// the parser; invalid until then.
     pub id_span: Span,
+    /// `id_span` as its written-reference entry records it, measured when
+    /// the parser finished the declarator-id (spec/ast.md §18.2.1,
+    /// WP-4973): the entry is made only with the declaration, after the
+    /// parameters, trailing parts and body, when the parser's recent-token
+    /// window no longer holds a long name. `None` when not recording.
+    pub id_written: Option<crate::MeasuredName>,
     /// See `id_span`.
     pub id_qual: Loc,
     /// The name of the last component of the declarator-id's
@@ -1003,6 +1009,10 @@ pub struct Declarator {
     /// specification (`noexcept(...)` / `throw(...)`) when substitution keys
     /// are enabled (WP-4742).
     pub noexcept_refs: Option<(u32, u32)>,
+    /// The immediate exception specification read a missed class
+    /// (spec/ast.md §18.14.11, WP-5078): the declared function records it
+    /// ([`crate::Sema::note_exc_spec_read_miss`]).
+    pub noexcept_read_missed: bool,
     /// Written reference span `(lo, hi)` of a trailing return type when
     /// substitution keys are enabled (WP-4742).
     pub trailing_return_refs: Option<(u32, u32)>,
@@ -1206,6 +1216,7 @@ impl Declarator {
             loc,
             after: Loc::INVALID,
             id_span: Span::INVALID,
+            id_written: None,
             id_qual: Loc::INVALID,
             qual_last: Loc::INVALID,
             id_link: kiln_ast::written_refs::RefQualifier::NONE,
@@ -1256,6 +1267,7 @@ impl Declarator {
             param_type_refs: Vec::new(),
             param_type_refs_overflow: false,
             noexcept_refs: None,
+            noexcept_read_missed: false,
             trailing_return_refs: None,
             conversion_type_refs: None,
             spec_langle: Loc::INVALID,

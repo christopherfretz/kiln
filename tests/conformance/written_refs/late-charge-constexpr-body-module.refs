@@ -1,0 +1,107 @@
+late_charge_body_mod.cppm:4:37-4:38  type  'T' -> T@late_charge_body_mod.cppm:4:17 in=t@late_charge_body_mod.cppm:4:39
+late_charge_body_mod.cppm:4:54-4:55  expr  'f' -> (dependent) in=lb::p@late_charge_body_mod.cppm:4:35 held def=0+adl
+late_charge_body_mod.cppm:4:54-4:55  expr  'f' -> lb::f@17:20 spec=lb::p<lb::Tag>@late_charge_body_mod.cppm:4:35 how=adl adl-ns=lb@late_charge_body_mod.cppm:2:18 adl-cls=lb::Tag@late_charge_body_mod.cppm:3:8 adl-bring=lb@late_charge_body_mod.cppm:2:18<-lb::Tag@late_charge_body_mod.cppm:3:8 routes=adl-ns(lb@late_charge_body_mod.cppm:2:18->lb::f@17:20)
+late_charge_body_mod.cppm:4:54-4:55  expr  'f' -> (unresolved) key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 how=adl adl-ns=lb@late_charge_body_mod.cppm:2:18 adl-cls=lb::Tag@late_charge_body_mod.cppm:3:8 adl-bring=lb@late_charge_body_mod.cppm:2:18<-lb::Tag@late_charge_body_mod.cppm:3:8 routes=none failed
+late_charge_body_mod.cppm:4:56-4:57  expr  't' -> t@late_charge_body_mod.cppm:4:39 in=lb::p@late_charge_body_mod.cppm:4:35
+late_charge_body_mod.cppm:4:58-4:59  operator  ',' -> (dependent) in=lb::p@late_charge_body_mod.cppm:4:35 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+late_charge_body_mod.cppm:4:58-4:59  operator  ',' -> (builtin) spec=lb::p<lb::Tag>@late_charge_body_mod.cppm:4:35 how=builtin routes=none
+late_charge_body_mod.cppm:6:30-6:31  expr  'p' -> lb::p@late_charge_body_mod.cppm:5:16 in=lb::fb@late_charge_body_mod.cppm:6:16 how=both adl-ns=lb@late_charge_body_mod.cppm:2:18 adl-cls=lb::Tag@late_charge_body_mod.cppm:3:8 adl-bring=lb@late_charge_body_mod.cppm:2:18<-lb::Tag@late_charge_body_mod.cppm:3:8 routes=ord(lb@late_charge_body_mod.cppm:2:18->lb::p@late_charge_body_mod.cppm:5:16),adl-ns(lb@late_charge_body_mod.cppm:2:18->lb::p@late_charge_body_mod.cppm:5:16)
+late_charge_body_mod.cppm:6:32-6:35  type  'Tag' -> lb::Tag@late_charge_body_mod.cppm:3:8 in=lb::fb@late_charge_body_mod.cppm:6:16
+late_charge_body_mod.cppm:7:30-7:32  expr  'fb' -> lb::fb@late_charge_body_mod.cppm:6:16 in=lb::fc@late_charge_body_mod.cppm:7:16 adl-ns= routes=ord(lb@late_charge_body_mod.cppm:2:18->lb::fb@late_charge_body_mod.cppm:6:16)
+late_charge_body_mod.cppm:11:37-11:38  type  'T' -> T@late_charge_body_mod.cppm:11:17 in=t@late_charge_body_mod.cppm:11:39
+late_charge_body_mod.cppm:11:54-11:55  expr  'f' -> (dependent) in=lc::p@late_charge_body_mod.cppm:11:35 held def=0+adl
+late_charge_body_mod.cppm:11:54-11:55  expr  'f' -> (unresolved) key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 how=adl adl-ns=lc@late_charge_body_mod.cppm:9:18 adl-cls=lc::Tag@late_charge_body_mod.cppm:10:8 adl-bring=lc@late_charge_body_mod.cppm:9:18<-lc::Tag@late_charge_body_mod.cppm:10:8 routes=none failed
+late_charge_body_mod.cppm:11:56-11:57  expr  't' -> t@late_charge_body_mod.cppm:11:39 in=lc::p@late_charge_body_mod.cppm:11:35
+late_charge_body_mod.cppm:11:58-11:59  operator  ',' -> (dependent) in=lc::p@late_charge_body_mod.cppm:11:35 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+late_charge_body_mod.cppm:13:30-13:31  expr  'p' -> lc::p@late_charge_body_mod.cppm:12:16 in=lc::fb@late_charge_body_mod.cppm:13:16 how=both adl-ns=lc@late_charge_body_mod.cppm:9:18 adl-cls=lc::Tag@late_charge_body_mod.cppm:10:8 adl-bring=lc@late_charge_body_mod.cppm:9:18<-lc::Tag@late_charge_body_mod.cppm:10:8 routes=ord(lc@late_charge_body_mod.cppm:9:18->lc::p@late_charge_body_mod.cppm:12:16),adl-ns(lc@late_charge_body_mod.cppm:9:18->lc::p@late_charge_body_mod.cppm:12:16)
+late_charge_body_mod.cppm:13:32-13:35  type  'Tag' -> lc::Tag@late_charge_body_mod.cppm:10:8 in=lc::fb@late_charge_body_mod.cppm:13:16
+late_charge_body_mod.cppm:14:30-14:32  expr  'fb' -> lc::fb@late_charge_body_mod.cppm:13:16 in=lc::fc@late_charge_body_mod.cppm:14:16 adl-ns= routes=ord(lc@late_charge_body_mod.cppm:9:18->lc::fb@late_charge_body_mod.cppm:13:16)
+16:20-16:21  type  'T' -> T@16:17 in=IC@16:32
+16:54-16:55  type  'T' -> T@16:17 in=IC::value@16:56
+16:64-16:65  expr  'V' -> V@16:22 in=IC::value@16:56
+17:22-17:25  type  'Tag' -> lb::Tag@late_charge_body_mod.cppm:3:8 in=(anonymous)@17:25
+18:11-18:13  nns  'lb' -> lb@late_charge_body_mod.cppm:2:18 in=x1@18:6 routes=ord(::->lb@17:11)
+18:15-18:16  expr  'p' -> lb::p<lb::Tag>@late_charge_body_mod.cppm:4:35 found=lb::p@late_charge_body_mod.cppm:4:35 q=18:11 in=x1@18:6 routes=qual(lb@late_charge_body_mod.cppm:2:18->lb::p@late_charge_body_mod.cppm:4:35),qual(lb@late_charge_body_mod.cppm:2:18->lb::p@late_charge_body_mod.cppm:5:16)
+18:17-18:19  nns  'lb' -> lb@late_charge_body_mod.cppm:2:18 in=x1@18:6 routes=ord(::->lb@17:11)
+18:21-18:24  type  'Tag' -> lb::Tag@late_charge_body_mod.cppm:3:8 q=18:17 in=x1@18:6 routes=qual(lb@late_charge_body_mod.cppm:2:18->lb::Tag@late_charge_body_mod.cppm:3:8)
+19:11-19:13  nns  'lc' -> lc@late_charge_body_mod.cppm:9:18 in=x3@19:6 routes=ord(::->lc@late_charge_body_mod.cppm:9:18)
+19:15-19:16  expr  'p' -> lc::p@late_charge_body_mod.cppm:12:16 q=19:11 in=x3@19:6 routes=qual(lc@late_charge_body_mod.cppm:9:18->lc::p@late_charge_body_mod.cppm:11:35),qual(lc@late_charge_body_mod.cppm:9:18->lc::p@late_charge_body_mod.cppm:12:16)
+19:17-19:19  nns  'lc' -> lc@late_charge_body_mod.cppm:9:18 in=x3@19:6 routes=ord(::->lc@late_charge_body_mod.cppm:9:18)
+19:21-19:24  type  'Tag' -> lc::Tag@late_charge_body_mod.cppm:10:8 q=19:17 in=x3@19:6 routes=qual(lc@late_charge_body_mod.cppm:9:18->lc::Tag@late_charge_body_mod.cppm:10:8)
+20:40-20:42  nns  'lb' -> lb@late_charge_body_mod.cppm:2:18 in=A1@20:26 routes=ord(::->lb@17:11)
+20:44-20:46  expr  'fb' -> lb::fb@late_charge_body_mod.cppm:6:16 q=20:40 in=A1@20:26 routes=qual(lb@late_charge_body_mod.cppm:2:18->lb::fb@late_charge_body_mod.cppm:6:16)
+20:62-20:63  type  'T' -> T@20:17 in=A1@20:26
+20:31-20:33  template  'IC' -> IC@16:32 in=A1@20:26
+21:40-21:42  nns  'lb' -> lb@late_charge_body_mod.cppm:2:18 in=C1@21:26 routes=ord(::->lb@17:11)
+21:44-21:46  expr  'fc' -> lb::fc@late_charge_body_mod.cppm:7:16 q=21:40 in=C1@21:26 routes=qual(lb@late_charge_body_mod.cppm:2:18->lb::fc@late_charge_body_mod.cppm:7:16)
+21:62-21:63  type  'T' -> T@21:17 in=C1@21:26
+21:31-21:33  template  'IC' -> IC@16:32 in=C1@21:26
+22:40-22:42  nns  'lc' -> lc@late_charge_body_mod.cppm:9:18 in=A3@22:26 routes=ord(::->lc@late_charge_body_mod.cppm:9:18)
+22:44-22:46  expr  'fb' -> lc::fb@late_charge_body_mod.cppm:13:16 q=22:40 in=A3@22:26 routes=qual(lc@late_charge_body_mod.cppm:9:18->lc::fb@late_charge_body_mod.cppm:13:16)
+22:62-22:63  type  'T' -> T@22:17 in=A3@22:26
+22:31-22:33  template  'IC' -> IC@16:32 in=A3@22:26
+23:40-23:42  nns  'lc' -> lc@late_charge_body_mod.cppm:9:18 in=C3@23:26 routes=ord(::->lc@late_charge_body_mod.cppm:9:18)
+23:44-23:46  expr  'fc' -> lc::fc@late_charge_body_mod.cppm:14:16 q=23:40 in=C3@23:26 routes=qual(lc@late_charge_body_mod.cppm:9:18->lc::fc@late_charge_body_mod.cppm:14:16)
+23:62-23:63  type  'T' -> T@23:17 in=C3@23:26
+23:31-23:33  template  'IC' -> IC@16:32 in=C3@23:26
+24:12-24:14  template  'A1' -> A1@20:26 in=a1@24:7
+25:12-25:14  template  'C1' -> C1@21:26 in=c1@25:7
+26:12-26:14  template  'A3' -> A3@22:26 in=a3@26:7
+27:12-27:14  template  'C3' -> C3@23:26 in=c3@27:7
+28:15-28:17  nns  'a1' -> a1@24:7 in=static_assert@28:1
+28:19-28:24  expr  'value' -> IC<long, 1>::value@16:56 q=28:15 in=static_assert@28:1
+28:33-28:35  nns  'c1' -> c1@25:7 in=static_assert@28:1
+28:37-28:42  expr  'value' -> IC<long, 2>::value@16:56 q=28:33 in=static_assert@28:1
+28:51-28:53  nns  'a3' -> a3@26:7 in=static_assert@28:1
+28:55-28:60  expr  'value' -> IC<long, 1>::value@16:56 q=28:51 in=static_assert@28:1
+28:69-28:71  nns  'c3' -> c3@27:7 in=static_assert@28:1
+28:73-28:78  expr  'value' -> IC<long, 2>::value@16:56 q=28:69 in=static_assert@28:1
+keys  key=alias:A1@20:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:A1@20:26<char> place=written:template@24:12
+keys  key=alias:A1@20:26<char> made=tokenless:20:49  builtin-conversion -> (builtin) in=A1@20:26 spec=A1@20:26 how=builtin
+keys  key=alias:A1@20:26<char> root[0]=IC<long, lb::fb() + 0 * sizeof(char)>
+keys  key=alias:A1@20:26<char> unaccounted-misses=1
+keys  key=alias:A3@22:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:A3@22:26<char> place=written:template@26:12
+keys  key=alias:A3@22:26<char> made=tokenless:22:49  builtin-conversion -> (builtin) in=A3@22:26 spec=A3@22:26 how=builtin
+keys  key=alias:A3@22:26<char> root[0]=IC<long, lc::fb() + 0 * sizeof(char)>
+keys  key=alias:C1@21:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:C1@21:26<char> place=written:template@25:12
+keys  key=alias:C1@21:26<char> made=tokenless:21:49  builtin-conversion -> (builtin) in=C1@21:26 spec=C1@21:26 how=builtin
+keys  key=alias:C1@21:26<char> root[0]=IC<long, lb::fc() + 0 * sizeof(char)>
+keys  key=alias:C1@21:26<char> unaccounted-misses=1
+keys  key=alias:C3@23:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:C3@23:26<char> place=written:template@27:12
+keys  key=alias:C3@23:26<char> made=tokenless:23:49  builtin-conversion -> (builtin) in=C3@23:26 spec=C3@23:26 how=builtin
+keys  key=alias:C3@23:26<char> root[0]=IC<long, lc::fc() + 0 * sizeof(char)>
+keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 fail=sema_undeclared_var_use at=late_charge_body_mod.cppm:4:54
+keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 place=written:expr@late_charge_body_mod.cppm:6:30
+keys  key=deduce:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lb::Tag>#signature/e0 discarded-only=candidate:lb::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0>@late_charge_body_mod.cppm:4:35 for=written:expr@late_charge_body_mod.cppm:6:30@late_charge_body_mod.cppm:6:30
+keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 fail=sema_undeclared_var_use at=late_charge_body_mod.cppm:11:54
+keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 place=written:expr@19:15
+keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 place=written:expr@late_charge_body_mod.cppm:13:30
+keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 discarded-only=candidate:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0>@late_charge_body_mod.cppm:11:35 for=written:expr@19:15@19:11
+keys  key=deduce:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0><lc::Tag>#signature/e0 discarded-only=candidate:lc::p(type-parameter-0-0) -> decltype(f(function-parameter-0-0:type-parameter-0-0) , 0L) template<type-parameter-0-0>@late_charge_body_mod.cppm:11:35 for=written:expr@late_charge_body_mod.cppm:13:30@late_charge_body_mod.cppm:13:30
+token-less  20:46  builtin-conversion -> (builtin) in=A1@20:26 how=builtin
+token-less  20:49  builtin-conversion -> (builtin) in=A1@20:26 spec=A1@20:26 how=builtin
+token-less  20:51  builtin-conversion -> (builtin) in=A1@20:26 how=builtin
+token-less  21:46  builtin-conversion -> (builtin) in=C1@21:26 how=builtin
+token-less  21:49  builtin-conversion -> (builtin) in=C1@21:26 spec=C1@21:26 how=builtin
+token-less  21:51  builtin-conversion -> (builtin) in=C1@21:26 how=builtin
+token-less  22:46  builtin-conversion -> (builtin) in=A3@22:26 how=builtin
+token-less  22:49  builtin-conversion -> (builtin) in=A3@22:26 spec=A3@22:26 how=builtin
+token-less  22:51  builtin-conversion -> (builtin) in=A3@22:26 how=builtin
+token-less  23:46  builtin-conversion -> (builtin) in=C3@23:26 how=builtin
+token-less  23:49  builtin-conversion -> (builtin) in=C3@23:26 spec=C3@23:26 how=builtin
+token-less  23:51  builtin-conversion -> (builtin) in=C3@23:26 how=builtin
+token-less  28:28  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
+token-less  28:46  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
+token-less  28:64  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
+token-less  28:82  builtin-conversion -> (builtin) in=static_assert@28:1 how=builtin
+token-less  late_charge_body_mod.cppm:4:73  builtin-conversion -> (builtin) in=lb::p@late_charge_body_mod.cppm:4:35 spec=lb::p<lb::Tag>@late_charge_body_mod.cppm:4:35 how=builtin
+token-less  late_charge_body_mod.cppm:5:32  builtin-conversion -> (builtin) in=lb::p@late_charge_body_mod.cppm:5:16 how=builtin
+token-less  late_charge_body_mod.cppm:7:37  builtin-conversion -> (builtin) in=lb::fc@late_charge_body_mod.cppm:7:16 how=builtin
+token-less  late_charge_body_mod.cppm:12:32  builtin-conversion -> (builtin) in=lc::p@late_charge_body_mod.cppm:12:16 how=builtin
+token-less  late_charge_body_mod.cppm:14:37  builtin-conversion -> (builtin) in=lc::fc@late_charge_body_mod.cppm:14:16 how=builtin

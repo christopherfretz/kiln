@@ -1,6 +1,10 @@
 // Deduction and an explicit alias template-id share the same underlying
-// lookup for each type, whichever use instantiates the alias first.
+// lookup for each type, whichever use instantiates the alias first. The
+// alias template's own rows are made by the same key in either order
+// (`made=`, spec/ast.md §18.14.12): a use served from the alias or
+// satisfaction cache links the rows it replays to the hit's key.
 //@ std: c++20
+//@ args: -fkiln-written-ref-keys
 //@ written-refs: alias-ctad-both-orders.refs
 struct Base { struct X { int m; }; };
 namespace n {

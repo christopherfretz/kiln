@@ -1,0 +1,462 @@
+24:51-24:52  type  'T' -> T@24:17 in=W::W<T>@24:31
+25:65-25:66  type  'A' -> A@25:25 in=Pick::type@25:58
+26:49-26:50  type  'A' -> A@26:17 in=Pick@26:37
+26:52-26:54  type  'B2' -> B2@26:26 in=Pick@26:37
+26:37-26:41  spec-target  'Pick' -> Pick@25:45 in=Pick@26:37
+26:71-26:73  type  'B2' -> B2@26:26 in=Pick::type@26:64
+27:20-27:21  type  'T' -> T@27:17 in=IC@27:32
+27:54-27:55  type  'T' -> T@27:17 in=IC::value@27:56
+27:64-27:65  expr  'V' -> V@27:22 in=IC::value@27:56
+31:36-31:37  type  'T' -> T@31:17 in=EI@31:27
+31:27-31:29  spec-target  'EI' -> EI@30:35 in=EI@31:27
+31:54-31:55  type  'T' -> T@31:17 in=EI::type@31:47
+32:27-32:28  template  'W' -> W@24:27 in=D6@32:8
+32:39-32:43  type  'Meta' -> Meta@28:8 in=D6@32:8
+32:45-32:50  type  'Other' -> Other@29:8 in=D6@32:8
+32:13-32:17  nns  'Pick' -> Pick@25:45 in=D6@32:8
+32:53-32:57  base  'type' -> Pick<false, Meta, Other>::type@26:64 q=32:13 in=D6@32:8
+33:42-33:46  type  'Meta' -> Meta@28:8 in=D6C@33:8
+33:48-33:53  type  'Other' -> Other@29:8 in=D6C@33:8
+33:14-33:18  nns  'Pick' -> Pick@25:45 in=D6C@33:8
+33:56-33:60  base  'type' -> Pick<true, Meta, Other>::type@25:58 q=33:14 in=D6C@33:8
+34:14-34:16  type  'D6' -> D6@32:8 in=Hold@34:7
+35:47-35:51  type  'Hold' -> Hold@34:7 in=Wrap::type@35:40
+36:46-36:50  type  'Meta' -> Meta@28:8 in=Cw@36:28
+36:61-36:62  nns  'U' -> U@36:17 in=Cw@36:28
+36:64-36:68  type  'type' -> (dependent) q=36:61 in=Cw@36:28 dep-lookup=type-member
+36:64-36:68  type  'type' -> Wrap<int>::type@35:40 spec=Cw@36:28
+36:64-36:68  type  'type' -> Wrap<int>::type@35:40 key=sat:Cw@36:28<Wrap<int>> unsatisfied
+37:35-37:39  type  'Meta' -> Meta@28:8 in=want@37:15
+37:41-37:45  type  'Hold' -> Hold@34:7 in=want@37:15
+39:41-39:42  type  'T' -> T@39:17 in=PS@39:38
+39:44-39:47  type  'Tag' -> Tag@39:26 in=PS@39:38
+39:69-39:70  type  'T' -> T@39:17 in=PS@39:38
+39:64-39:68  template  'Wrap' -> Wrap@35:27 in=PS@39:38
+39:61-39:63  concept  'Cw' -> Cw@36:28 in=PS@39:38
+39:58-39:60  nns  'EI' -> EI@30:35 in=PS@39:38
+39:81-39:85  type  'type' -> (dependent) q=39:58 in=PS@39:38 dep-lookup=type-member
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_alias, void> naming=EI<false, void>@30:35 failed
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_calleedefault, void> naming=EI<false, void>@30:35 failed
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_concept, void> naming=EI<false, void>@30:35 failed
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_deep, void> naming=EI<false, void>@30:35 failed
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_default, void> naming=EI<false, void>@30:35 failed
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_explicit, void> naming=EI<false, void>@30:35 failed
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_icreturn, void> naming=EI<false, void>@30:35 failed
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_partial, void> naming=EI<false, void>@30:35 failed
+39:81-39:85  type  'type' -> (unresolved) key=partial:PS@39:38<int, f3_sfinae, void> naming=EI<false, void>@30:35 failed
+39:38-39:40  spec-target  'PS' -> PS@38:52 in=PS@39:38
+45:31-45:32  type  'T' -> T@45:17 in=f3_alias_f@45:52
+45:34-45:42  type  'f3_alias' -> f3_alias@44:8 in=f3_alias_f@45:52
+45:28-45:30  nns  'PS' -> PS@38:52 in=f3_alias_f@45:52
+45:45-45:50  expr  'value' -> (dependent) q=45:28 in=f3_alias_f@45:52 dep-lookup=type-member
+45:45-45:50  expr  'value' -> PS<int, f3_alias>::value@38:78 spec=f3_alias_f<int>@45:52
+45:20-45:22  template  'IC' -> IC@27:32 in=f3_alias_f@45:52
+45:63-45:64  type  'T' -> T@45:17 in=(anonymous)@45:64
+46:36-46:37  type  'T' -> T@46:17 in=t@46:38
+46:53-46:63  expr  'f3_alias_f' -> (dependent) in=f3_alias_g@46:25 held def=1+adl
+46:53-46:63  expr  'f3_alias_f' def=f3_alias_f@45:52
+46:53-46:63  expr  'f3_alias_f' -> f3_alias_f<int>@45:52 found=f3_alias_f@45:52 spec=f3_alias_g<int>@46:25 adl-ns= routes=ord(::->f3_alias_f@45:52)
+46:64-46:65  expr  't' -> t@46:38 in=f3_alias_g@46:25
+47:56-47:66  expr  'f3_alias_g' -> (dependent) in=f3_alias_A@47:26 held def=1+adl
+47:56-47:66  expr  'f3_alias_g' def=f3_alias_g@46:25
+47:56-47:66  expr  'f3_alias_g' -> f3_alias_g<int>@46:25 found=f3_alias_g@46:25 spec=f3_alias_A@47:26 adl-ns= routes=ord(::->f3_alias_g@46:25)
+47:56-47:66  expr  'f3_alias_g' -> f3_alias_g<int>@46:25 found=f3_alias_g@46:25 key=alias:f3_alias_A@47:26<int> adl-ns= routes=ord(::->f3_alias_g@46:25)
+47:67-47:68  type  'T' -> T@47:17 in=f3_alias_A@47:26
+47:74-47:79  expr  'value' -> (dependent) q=specifier:47:47 in=f3_alias_A@47:26 dep-lookup=type-member
+47:74-47:79  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_alias_A@47:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+47:74-47:79  expr  'value' -> IC<int, 2>::value@27:56 key=alias:f3_alias_A@47:26<int> routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+47:80-47:81  operator  '+' -> (dependent) in=f3_alias_A@47:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+47:80-47:81  operator  '+' -> (builtin) spec=f3_alias_A@47:26 how=builtin routes=none
+47:80-47:81  operator  '+' -> (builtin) key=alias:f3_alias_A@47:26<int> how=builtin routes=none
+47:39-47:41  template  'IC' -> IC@27:32 in=f3_alias_A@47:26
+48:15-48:25  nns  'f3_alias_A' -> f3_alias_A@47:26 in=static_assert@48:1
+48:32-48:37  expr  'value' -> IC<int, 2>::value@27:56 q=48:15 in=static_assert@48:1
+48:41-48:45  expr  'want' -> want@37:15 in=static_assert@48:1
+52:31-52:32  type  'T' -> T@52:17 in=f3_concept_f@52:54
+52:34-52:44  type  'f3_concept' -> f3_concept@51:8 in=f3_concept_f@52:54
+52:28-52:30  nns  'PS' -> PS@38:52 in=f3_concept_f@52:54
+52:47-52:52  expr  'value' -> (dependent) q=52:28 in=f3_concept_f@52:54 dep-lookup=type-member
+52:47-52:52  expr  'value' -> PS<int, f3_concept>::value@38:78 spec=f3_concept_f<int>@52:54
+52:20-52:22  template  'IC' -> IC@27:32 in=f3_concept_f@52:54
+52:67-52:68  type  'T' -> T@52:17 in=(anonymous)@52:68
+53:38-53:39  type  'T' -> T@53:17 in=t@53:40
+53:55-53:67  expr  'f3_concept_f' -> (dependent) in=f3_concept_g@53:25 held def=1+adl
+53:55-53:67  expr  'f3_concept_f' def=f3_concept_f@52:54
+53:55-53:67  expr  'f3_concept_f' -> f3_concept_f<int>@52:54 found=f3_concept_f@52:54 spec=f3_concept_g<int>@53:25 adl-ns= routes=ord(::->f3_concept_f@52:54)
+53:68-53:69  expr  't' -> t@53:40 in=f3_concept_g@53:25
+54:52-54:64  expr  'f3_concept_g' -> (dependent) in=f3_concept_C@54:28 held def=1+adl
+54:52-54:64  expr  'f3_concept_g' def=f3_concept_g@53:25
+54:52-54:64  expr  'f3_concept_g' -> f3_concept_g<int>@53:25 found=f3_concept_g@53:25 spec=f3_concept_C@54:28 adl-ns= routes=ord(::->f3_concept_g@53:25)
+54:52-54:64  expr  'f3_concept_g' -> f3_concept_g<int>@53:25 found=f3_concept_g@53:25 key=sat:f3_concept_C@54:28<int> adl-ns= routes=ord(::->f3_concept_g@53:25) unsatisfied
+54:65-54:66  type  'T' -> T@54:17 in=f3_concept_C@54:28
+54:72-54:77  expr  'value' -> (dependent) q=specifier:54:43 in=f3_concept_C@54:28 dep-lookup=type-member
+54:72-54:77  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_concept_C@54:28 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+54:72-54:77  expr  'value' -> IC<int, 2>::value@27:56 key=sat:f3_concept_C@54:28<int> routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56) unsatisfied
+54:78-54:80  operator  '==' -> (dependent) in=f3_concept_C@54:28 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+54:78-54:80  operator  '==' -> (builtin) spec=f3_concept_C@54:28 how=builtin routes=none
+54:78-54:80  operator  '==' -> (builtin) key=sat:f3_concept_C@54:28<int> how=builtin routes=none unsatisfied
+55:15-55:27  concept  'f3_concept_C' -> f3_concept_C@54:28 in=static_assert@55:1
+55:37-55:41  expr  'want' -> want@37:15 in=static_assert@55:1
+59:31-59:32  type  'T' -> T@59:17 in=f3_default_f@59:54
+59:34-59:44  type  'f3_default' -> f3_default@58:8 in=f3_default_f@59:54
+59:28-59:30  nns  'PS' -> PS@38:52 in=f3_default_f@59:54
+59:47-59:52  expr  'value' -> (dependent) q=59:28 in=f3_default_f@59:54 dep-lookup=type-member
+59:47-59:52  expr  'value' -> PS<int, f3_default>::value@38:78 spec=f3_default_f<int>@59:54
+59:20-59:22  template  'IC' -> IC@27:32 in=f3_default_f@59:54
+59:67-59:68  type  'T' -> T@59:17 in=(anonymous)@59:68
+60:38-60:39  type  'T' -> T@60:17 in=t@60:40
+60:55-60:67  expr  'f3_default_f' -> (dependent) in=f3_default_g@60:25 held def=1+adl
+60:55-60:67  expr  'f3_default_f' def=f3_default_f@59:54
+60:55-60:67  expr  'f3_default_f' -> f3_default_f<int>@59:54 found=f3_default_f@59:54 spec=f3_default_g<int>@60:25 adl-ns= routes=ord(::->f3_default_f@59:54)
+60:68-60:69  expr  't' -> t@60:40 in=f3_default_g@60:25
+61:37-61:49  expr  'f3_default_g' -> (dependent) in=f3_default_D@61:71 held def=1+adl
+61:37-61:49  expr  'f3_default_g' def=f3_default_g@60:25
+61:37-61:49  expr  'f3_default_g' -> f3_default_g<int>@60:25 found=f3_default_g@60:25 spec=f3_default_D@61:71 adl-ns= routes=ord(::->f3_default_g@60:25)
+61:37-61:49  expr  'f3_default_g' -> f3_default_g<int>@60:25 found=f3_default_g@60:25 key=default:f3_default_D@61:71<int>#1 adl-ns= routes=ord(::->f3_default_g@60:25)
+61:50-61:51  type  'T' -> T@61:17 in=f3_default_D@61:71
+61:57-61:62  expr  'value' -> (dependent) q=specifier:61:28 in=f3_default_D@61:71 dep-lookup=type-member
+61:57-61:62  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_default_D@61:71 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+61:57-61:62  expr  'value' -> IC<int, 2>::value@27:56 key=default:f3_default_D@61:71<int>#1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+62:32-62:33  expr  'V' -> V@61:24 in=f3_default_D::value@62:24
+64:15-64:27  nns  'f3_default_D' -> f3_default_D@61:71 in=static_assert@64:1
+64:34-64:39  expr  'value' -> f3_default_D<int>::value@62:24 q=64:15 in=static_assert@64:1
+64:43-64:47  expr  'want' -> want@37:15 in=static_assert@64:1
+68:31-68:32  type  'T' -> T@68:17 in=f3_partial_f@68:54
+68:34-68:44  type  'f3_partial' -> f3_partial@67:8 in=f3_partial_f@68:54
+68:28-68:30  nns  'PS' -> PS@38:52 in=f3_partial_f@68:54
+68:47-68:52  expr  'value' -> (dependent) q=68:28 in=f3_partial_f@68:54 dep-lookup=type-member
+68:47-68:52  expr  'value' -> PS<int, f3_partial>::value@38:78 spec=f3_partial_f<int>@68:54
+68:20-68:22  template  'IC' -> IC@27:32 in=f3_partial_f@68:54
+68:67-68:68  type  'T' -> T@68:17 in=(anonymous)@68:68
+69:38-69:39  type  'T' -> T@69:17 in=t@69:40
+69:55-69:67  expr  'f3_partial_f' -> (dependent) in=f3_partial_g@69:25 held def=1+adl
+69:55-69:67  expr  'f3_partial_f' def=f3_partial_f@68:54
+69:55-69:67  expr  'f3_partial_f' -> f3_partial_f<int>@68:54 found=f3_partial_f@68:54 spec=f3_partial_g<int>@69:25 adl-ns= routes=ord(::->f3_partial_f@68:54)
+69:68-69:69  expr  't' -> t@69:40 in=f3_partial_g@69:25
+71:40-71:41  type  'T' -> T@71:17 in=f3_partial_H@71:27
+71:64-71:76  expr  'f3_partial_g' -> (dependent) in=f3_partial_H@71:27 held def=1+adl
+71:64-71:76  expr  'f3_partial_g' def=f3_partial_g@69:25
+71:64-71:76  expr  'f3_partial_g' -> f3_partial_g<int>@69:25 found=f3_partial_g@69:25 key=partial:f3_partial_H@71:27<int, void> adl-ns= routes=ord(::->f3_partial_g@69:25) failed
+71:77-71:78  type  'T' -> T@71:17 in=f3_partial_H@71:27
+71:84-71:89  expr  'value' -> (dependent) q=specifier:71:55 in=f3_partial_H@71:27 dep-lookup=type-member
+71:84-71:89  expr  'value' -> IC<int, 2>::value@27:56 key=partial:f3_partial_H@71:27<int, void> routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56) failed
+71:90-71:92  operator  '==' -> (dependent) in=f3_partial_H@71:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+71:90-71:92  operator  '==' -> (builtin) key=partial:f3_partial_H@71:27<int, void> how=builtin routes=none failed
+71:52-71:54  nns  'EI' -> EI@30:35 in=f3_partial_H@71:27
+71:103-71:107  type  'type' -> (dependent) q=71:52 in=f3_partial_H@71:27 dep-lookup=type-member
+71:103-71:107  type  'type' -> (unresolved) key=partial:f3_partial_H@71:27<int, void> naming=EI<false, void>@30:35 failed
+71:27-71:39  spec-target  'f3_partial_H' -> f3_partial_H@70:41 in=f3_partial_H@71:27
+74:15-74:27  nns  'f3_partial_H' -> f3_partial_H@70:41 in=static_assert@74:1
+74:34-74:39  expr  'value' -> f3_partial_H<int>::value@70:77 q=74:15 in=static_assert@74:1
+74:43-74:47  expr  'want' -> want@37:15 in=static_assert@74:1
+78:41-78:42  type  'T' -> T@78:17 in=f3_calleedefault_f@78:73
+78:44-78:60  type  'f3_calleedefault' -> f3_calleedefault@77:8 in=f3_calleedefault_f@78:73
+78:38-78:40  nns  'PS' -> PS@38:52 in=f3_calleedefault_f@78:73
+78:63-78:68  expr  'value' -> (dependent) q=78:38 in=f3_calleedefault_f@78:73 dep-lookup=type-member
+78:63-78:68  expr  'value' -> PS<int, f3_calleedefault>::value@38:78 spec=f3_calleedefault_f<int, IC<int, 2>>@78:73
+78:30-78:32  template  'IC' -> IC@27:32 in=f3_calleedefault_f@78:73
+78:71-78:72  type  'R' -> R@78:26 in=f3_calleedefault_f@78:73
+78:92-78:93  type  'T' -> T@78:17 in=(anonymous)@78:93
+79:44-79:45  type  'T' -> T@79:17 in=t@79:46
+79:61-79:79  expr  'f3_calleedefault_f' -> (dependent) in=f3_calleedefault_g@79:25 held def=1+adl
+79:61-79:79  expr  'f3_calleedefault_f' def=f3_calleedefault_f@78:73
+79:61-79:79  expr  'f3_calleedefault_f' -> f3_calleedefault_f<int, IC<int, 2>>@78:73 found=f3_calleedefault_f@78:73 spec=f3_calleedefault_g<int>@79:25 adl-ns= routes=ord(::->f3_calleedefault_f@78:73)
+79:80-79:81  expr  't' -> t@79:46 in=f3_calleedefault_g@79:25
+80:64-80:82  expr  'f3_calleedefault_g' -> (dependent) in=f3_calleedefault_A@80:26 held def=1+adl
+80:64-80:82  expr  'f3_calleedefault_g' def=f3_calleedefault_g@79:25
+80:64-80:82  expr  'f3_calleedefault_g' -> f3_calleedefault_g<int>@79:25 found=f3_calleedefault_g@79:25 spec=f3_calleedefault_A@80:26 adl-ns= routes=ord(::->f3_calleedefault_g@79:25)
+80:64-80:82  expr  'f3_calleedefault_g' -> f3_calleedefault_g<int>@79:25 found=f3_calleedefault_g@79:25 key=alias:f3_calleedefault_A@80:26<int> adl-ns= routes=ord(::->f3_calleedefault_g@79:25)
+80:83-80:84  type  'T' -> T@80:17 in=f3_calleedefault_A@80:26
+80:90-80:95  expr  'value' -> (dependent) q=specifier:80:55 in=f3_calleedefault_A@80:26 dep-lookup=type-member
+80:90-80:95  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_calleedefault_A@80:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+80:90-80:95  expr  'value' -> IC<int, 2>::value@27:56 key=alias:f3_calleedefault_A@80:26<int> routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+80:96-80:97  operator  '+' -> (dependent) in=f3_calleedefault_A@80:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+80:96-80:97  operator  '+' -> (builtin) spec=f3_calleedefault_A@80:26 how=builtin routes=none
+80:96-80:97  operator  '+' -> (builtin) key=alias:f3_calleedefault_A@80:26<int> how=builtin routes=none
+80:47-80:49  template  'IC' -> IC@27:32 in=f3_calleedefault_A@80:26
+81:15-81:33  nns  'f3_calleedefault_A' -> f3_calleedefault_A@80:26 in=static_assert@81:1
+81:40-81:45  expr  'value' -> IC<int, 2>::value@27:56 q=81:15 in=static_assert@81:1
+81:49-81:53  expr  'want' -> want@37:15 in=static_assert@81:1
+85:31-85:32  type  'T' -> T@85:17 in=f3_icreturn_f@85:55
+85:34-85:45  type  'f3_icreturn' -> f3_icreturn@84:8 in=f3_icreturn_f@85:55
+85:28-85:30  nns  'PS' -> PS@38:52 in=f3_icreturn_f@85:55
+85:48-85:53  expr  'value' -> (dependent) q=85:28 in=f3_icreturn_f@85:55 dep-lookup=type-member
+85:48-85:53  expr  'value' -> PS<int, f3_icreturn>::value@38:78 spec=f3_icreturn_f<int>@85:55
+85:20-85:22  template  'IC' -> IC@27:32 in=f3_icreturn_f@85:55
+85:69-85:70  type  'T' -> T@85:17 in=(anonymous)@85:70
+86:39-86:40  type  'T' -> T@86:17 in=t@86:41
+86:64-86:77  expr  'f3_icreturn_f' -> (dependent) in=f3_icreturn_g@86:25 held def=1+adl
+86:64-86:77  expr  'f3_icreturn_f' def=f3_icreturn_f@85:55
+86:64-86:77  expr  'f3_icreturn_f' -> f3_icreturn_f<int>@85:55 found=f3_icreturn_f@85:55 spec=f3_icreturn_g<int>@86:25 adl-ns= routes=ord(::->f3_icreturn_f@85:55)
+86:78-86:79  expr  't' -> t@86:41 in=f3_icreturn_g@86:25
+86:83-86:88  expr  'value' -> (dependent) q=specifier:86:55 in=f3_icreturn_g@86:25 dep-lookup=type-member
+86:83-86:88  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_icreturn_g<int>@86:25 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+86:47-86:49  template  'IC' -> IC@27:32 in=f3_icreturn_g@86:25
+87:59-87:72  expr  'f3_icreturn_g' -> (dependent) in=f3_icreturn_A@87:26 held def=1+adl
+87:59-87:72  expr  'f3_icreturn_g' def=f3_icreturn_g@86:25
+87:59-87:72  expr  'f3_icreturn_g' -> f3_icreturn_g<int>@86:25 found=f3_icreturn_g@86:25 spec=f3_icreturn_A@87:26 adl-ns= routes=ord(::->f3_icreturn_g@86:25)
+87:59-87:72  expr  'f3_icreturn_g' -> f3_icreturn_g<int>@86:25 found=f3_icreturn_g@86:25 key=alias:f3_icreturn_A@87:26<int> adl-ns= routes=ord(::->f3_icreturn_g@86:25)
+87:73-87:74  type  'T' -> T@87:17 in=f3_icreturn_A@87:26
+87:80-87:85  expr  'value' -> (dependent) q=specifier:87:50 in=f3_icreturn_A@87:26 dep-lookup=type-member
+87:80-87:85  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_icreturn_A@87:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+87:80-87:85  expr  'value' -> IC<int, 2>::value@27:56 key=alias:f3_icreturn_A@87:26<int> routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+87:86-87:87  operator  '+' -> (dependent) in=f3_icreturn_A@87:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+87:86-87:87  operator  '+' -> (builtin) spec=f3_icreturn_A@87:26 how=builtin routes=none
+87:86-87:87  operator  '+' -> (builtin) key=alias:f3_icreturn_A@87:26<int> how=builtin routes=none
+87:42-87:44  template  'IC' -> IC@27:32 in=f3_icreturn_A@87:26
+88:15-88:28  nns  'f3_icreturn_A' -> f3_icreturn_A@87:26 in=static_assert@88:1
+88:35-88:40  expr  'value' -> IC<int, 2>::value@27:56 q=88:15 in=static_assert@88:1
+88:44-88:48  expr  'want' -> want@37:15 in=static_assert@88:1
+92:35-92:36  type  'T' -> T@92:17 in=f3_sfinae_f@92:80
+92:38-92:47  type  'f3_sfinae' -> f3_sfinae@91:8 in=f3_sfinae_f@92:80
+92:32-92:34  nns  'PS' -> PS@38:52 in=f3_sfinae_f@92:80
+92:50-92:55  expr  'value' -> (dependent) q=92:32 in=f3_sfinae_f@92:80 dep-lookup=type-member
+92:50-92:55  expr  'value' -> PS<int, f3_sfinae>::value@38:78 key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 failed
+92:56-92:58  operator  '==' -> (dependent) in=f3_sfinae_f@92:80 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+92:56-92:58  operator  '==' -> (builtin) key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 how=builtin routes=none failed
+92:62-92:64  template  'IC' -> IC@27:32 in=f3_sfinae_f@92:80
+92:29-92:31  nns  'EI' -> EI@30:35 in=f3_sfinae_f@92:80
+92:75-92:79  type  'type' -> (dependent) q=92:29 in=f3_sfinae_f@92:80 dep-lookup=type-member
+92:75-92:79  type  'type' -> (unresolved) key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 naming=EI<false, IC<int, 1>>@30:35 failed
+92:92-92:93  type  'T' -> T@92:17 in=(anonymous)@92:93
+93:1-93:3  template  'IC' -> IC@27:32 in=f3_sfinae_f@93:12
+94:37-94:38  type  'T' -> T@94:17 in=t@94:39
+94:54-94:65  expr  'f3_sfinae_f' -> (dependent) in=f3_sfinae_g@94:25 held def=2+adl
+94:54-94:65  expr  'f3_sfinae_f' def=f3_sfinae_f@92:80
+94:54-94:65  expr  'f3_sfinae_f' def=f3_sfinae_f@93:12
+94:54-94:65  expr  'f3_sfinae_f' -> f3_sfinae_f@93:12 spec=f3_sfinae_g<int>@94:25 adl-ns= routes=ord(::->f3_sfinae_f@93:12)
+94:66-94:67  expr  't' -> t@94:39 in=f3_sfinae_g@94:25
+95:57-95:68  expr  'f3_sfinae_g' -> (dependent) in=f3_sfinae_A@95:26 held def=1+adl
+95:57-95:68  expr  'f3_sfinae_g' def=f3_sfinae_g@94:25
+95:57-95:68  expr  'f3_sfinae_g' -> f3_sfinae_g<int>@94:25 found=f3_sfinae_g@94:25 spec=f3_sfinae_A@95:26 adl-ns= routes=ord(::->f3_sfinae_g@94:25)
+95:57-95:68  expr  'f3_sfinae_g' -> f3_sfinae_g<int>@94:25 found=f3_sfinae_g@94:25 key=alias:f3_sfinae_A@95:26<int> adl-ns= routes=ord(::->f3_sfinae_g@94:25)
+95:69-95:70  type  'T' -> T@95:17 in=f3_sfinae_A@95:26
+95:76-95:81  expr  'value' -> (dependent) q=specifier:95:48 in=f3_sfinae_A@95:26 dep-lookup=type-member
+95:76-95:81  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_sfinae_A@95:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+95:76-95:81  expr  'value' -> IC<int, 2>::value@27:56 key=alias:f3_sfinae_A@95:26<int> routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+95:82-95:83  operator  '+' -> (dependent) in=f3_sfinae_A@95:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+95:82-95:83  operator  '+' -> (builtin) spec=f3_sfinae_A@95:26 how=builtin routes=none
+95:82-95:83  operator  '+' -> (builtin) key=alias:f3_sfinae_A@95:26<int> how=builtin routes=none
+95:40-95:42  template  'IC' -> IC@27:32 in=f3_sfinae_A@95:26
+96:15-96:26  nns  'f3_sfinae_A' -> f3_sfinae_A@95:26 in=static_assert@96:1
+96:33-96:38  expr  'value' -> IC<int, 2>::value@27:56 q=96:15 in=static_assert@96:1
+96:42-96:46  expr  'want' -> want@37:15 in=static_assert@96:1
+100:31-100:32  type  'T' -> T@100:17 in=f3_explicit_f@100:55
+100:34-100:45  type  'f3_explicit' -> f3_explicit@99:8 in=f3_explicit_f@100:55
+100:28-100:30  nns  'PS' -> PS@38:52 in=f3_explicit_f@100:55
+100:48-100:53  expr  'value' -> (dependent) q=100:28 in=f3_explicit_f@100:55 dep-lookup=type-member
+100:48-100:53  expr  'value' -> PS<int, f3_explicit>::value@38:78 spec=f3_explicit_f<int>@100:55
+100:20-100:22  template  'IC' -> IC@27:32 in=f3_explicit_f@100:55
+101:67-101:68  type  'T' -> T@101:17 in=f3_explicit_g@101:25
+101:53-101:66  expr  'f3_explicit_f' -> (dependent) in=f3_explicit_g@101:25 held def=1+adl
+101:53-101:66  expr  'f3_explicit_f' def=f3_explicit_f@100:55
+101:53-101:66  expr  'f3_explicit_f' -> f3_explicit_f<int>@100:55 found=f3_explicit_f@100:55 spec=f3_explicit_g<int>@101:25 adl-ns= routes=ord(::->f3_explicit_f@100:55)
+102:73-102:74  type  'T' -> T@102:17 in=f3_explicit_A@102:26
+102:59-102:72  expr  'f3_explicit_g' -> (dependent) in=f3_explicit_A@102:26 held def=1+adl
+102:59-102:72  expr  'f3_explicit_g' def=f3_explicit_g@101:25
+102:59-102:72  expr  'f3_explicit_g' -> f3_explicit_g<int>@101:25 found=f3_explicit_g@101:25 spec=f3_explicit_A@102:26 adl-ns= routes=ord(::->f3_explicit_g@101:25)
+102:59-102:72  expr  'f3_explicit_g' -> f3_explicit_g<int>@101:25 found=f3_explicit_g@101:25 key=alias:f3_explicit_A@102:26<int> adl-ns= routes=ord(::->f3_explicit_g@101:25)
+102:80-102:85  expr  'value' -> (dependent) q=specifier:102:50 in=f3_explicit_A@102:26 dep-lookup=type-member
+102:80-102:85  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_explicit_A@102:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+102:80-102:85  expr  'value' -> IC<int, 2>::value@27:56 key=alias:f3_explicit_A@102:26<int> routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+102:86-102:87  operator  '+' -> (dependent) in=f3_explicit_A@102:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+102:86-102:87  operator  '+' -> (builtin) spec=f3_explicit_A@102:26 how=builtin routes=none
+102:86-102:87  operator  '+' -> (builtin) key=alias:f3_explicit_A@102:26<int> how=builtin routes=none
+102:42-102:44  template  'IC' -> IC@27:32 in=f3_explicit_A@102:26
+103:15-103:28  nns  'f3_explicit_A' -> f3_explicit_A@102:26 in=static_assert@103:1
+103:35-103:40  expr  'value' -> IC<int, 2>::value@27:56 q=103:15 in=static_assert@103:1
+103:44-103:48  expr  'want' -> want@37:15 in=static_assert@103:1
+107:31-107:32  type  'T' -> T@107:17 in=f3_deep_f@107:51
+107:34-107:41  type  'f3_deep' -> f3_deep@106:8 in=f3_deep_f@107:51
+107:28-107:30  nns  'PS' -> PS@38:52 in=f3_deep_f@107:51
+107:44-107:49  expr  'value' -> (dependent) q=107:28 in=f3_deep_f@107:51 dep-lookup=type-member
+107:44-107:49  expr  'value' -> PS<int, f3_deep>::value@38:78 spec=f3_deep_f<int>@107:51
+107:20-107:22  template  'IC' -> IC@27:32 in=f3_deep_f@107:51
+107:61-107:62  type  'T' -> T@107:17 in=(anonymous)@107:62
+108:35-108:36  type  'T' -> T@108:17 in=t@108:37
+108:52-108:61  expr  'f3_deep_f' -> (dependent) in=f3_deep_g@108:25 held def=1+adl
+108:52-108:61  expr  'f3_deep_f' def=f3_deep_f@107:51
+108:52-108:61  expr  'f3_deep_f' -> f3_deep_f<int>@107:51 found=f3_deep_f@107:51 spec=f3_deep_g<int>@108:25 adl-ns= routes=ord(::->f3_deep_f@107:51)
+108:62-108:63  expr  't' -> t@108:37 in=f3_deep_g@108:25
+109:35-109:36  type  'T' -> T@109:17 in=t@109:37
+109:52-109:61  expr  'f3_deep_g' -> (dependent) in=f3_deep_h@109:25 held def=1+adl
+109:52-109:61  expr  'f3_deep_g' def=f3_deep_g@108:25
+109:52-109:61  expr  'f3_deep_g' -> f3_deep_g<int>@108:25 found=f3_deep_g@108:25 spec=f3_deep_h<int>@109:25 adl-ns= routes=ord(::->f3_deep_g@108:25)
+109:62-109:63  expr  't' -> t@109:37 in=f3_deep_h@109:25
+110:55-110:64  expr  'f3_deep_h' -> (dependent) in=f3_deep_A@110:26 held def=1+adl
+110:55-110:64  expr  'f3_deep_h' def=f3_deep_h@109:25
+110:55-110:64  expr  'f3_deep_h' -> f3_deep_h<int>@109:25 found=f3_deep_h@109:25 spec=f3_deep_A@110:26 adl-ns= routes=ord(::->f3_deep_h@109:25)
+110:55-110:64  expr  'f3_deep_h' -> f3_deep_h<int>@109:25 found=f3_deep_h@109:25 key=alias:f3_deep_A@110:26<int> adl-ns= routes=ord(::->f3_deep_h@109:25)
+110:65-110:66  type  'T' -> T@110:17 in=f3_deep_A@110:26
+110:72-110:77  expr  'value' -> (dependent) q=specifier:110:46 in=f3_deep_A@110:26 dep-lookup=type-member
+110:72-110:77  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_deep_A@110:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+110:72-110:77  expr  'value' -> IC<int, 2>::value@27:56 key=alias:f3_deep_A@110:26<int> routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+110:78-110:79  operator  '+' -> (dependent) in=f3_deep_A@110:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+110:78-110:79  operator  '+' -> (builtin) spec=f3_deep_A@110:26 how=builtin routes=none
+110:78-110:79  operator  '+' -> (builtin) key=alias:f3_deep_A@110:26<int> how=builtin routes=none
+110:38-110:40  template  'IC' -> IC@27:32 in=f3_deep_A@110:26
+111:15-111:24  nns  'f3_deep_A' -> f3_deep_A@110:26 in=static_assert@111:1
+111:31-111:36  expr  'value' -> IC<int, 2>::value@27:56 q=111:15 in=static_assert@111:1
+111:40-111:44  expr  'want' -> want@37:15 in=static_assert@111:1
+keys  key=alias:f3_alias_A@47:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:f3_alias_A@47:26<int> delegation=partial:PS@39:38<int, f3_alias, void>
+keys  key=alias:f3_alias_A@47:26<int> place=written:nns@48:15
+keys  key=alias:f3_alias_A@47:26<int> made=spec:47:56-47:66 expr 'f3_alias_g' -> f3_alias_g<int>@46:25 found=f3_alias_g@46:25 spec=f3_alias_A@47:26 adl-ns= routes=ord(::->f3_alias_g@46:25)
+keys  key=alias:f3_alias_A@47:26<int> made=spec:47:74-47:79 expr 'value' -> IC<int, 2>::value@27:56 spec=f3_alias_A@47:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+keys  key=alias:f3_alias_A@47:26<int> made=spec:47:80-47:81 operator '+' -> (builtin) spec=f3_alias_A@47:26 how=builtin routes=none
+keys  key=alias:f3_alias_A@47:26<int> root[0]=IC<int, decltype(f3_alias_g(int()))::value + 0>
+keys  key=alias:f3_alias_A@47:26<int> unaccounted-misses=1
+keys  key=alias:f3_calleedefault_A@80:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:f3_calleedefault_A@80:26<int> delegation=partial:PS@39:38<int, f3_calleedefault, void>
+keys  key=alias:f3_calleedefault_A@80:26<int> place=written:nns@81:15
+keys  key=alias:f3_calleedefault_A@80:26<int> made=spec:80:64-80:82 expr 'f3_calleedefault_g' -> f3_calleedefault_g<int>@79:25 found=f3_calleedefault_g@79:25 spec=f3_calleedefault_A@80:26 adl-ns= routes=ord(::->f3_calleedefault_g@79:25)
+keys  key=alias:f3_calleedefault_A@80:26<int> made=spec:80:90-80:95 expr 'value' -> IC<int, 2>::value@27:56 spec=f3_calleedefault_A@80:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+keys  key=alias:f3_calleedefault_A@80:26<int> made=spec:80:96-80:97 operator '+' -> (builtin) spec=f3_calleedefault_A@80:26 how=builtin routes=none
+keys  key=alias:f3_calleedefault_A@80:26<int> root[0]=IC<int, decltype(f3_calleedefault_g(int()))::value + 0>
+keys  key=alias:f3_calleedefault_A@80:26<int> unaccounted-misses=1
+keys  key=alias:f3_deep_A@110:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:f3_deep_A@110:26<int> delegation=partial:PS@39:38<int, f3_deep, void>
+keys  key=alias:f3_deep_A@110:26<int> place=written:nns@111:15
+keys  key=alias:f3_deep_A@110:26<int> made=spec:110:55-110:64 expr 'f3_deep_h' -> f3_deep_h<int>@109:25 found=f3_deep_h@109:25 spec=f3_deep_A@110:26 adl-ns= routes=ord(::->f3_deep_h@109:25)
+keys  key=alias:f3_deep_A@110:26<int> made=spec:110:72-110:77 expr 'value' -> IC<int, 2>::value@27:56 spec=f3_deep_A@110:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+keys  key=alias:f3_deep_A@110:26<int> made=spec:110:78-110:79 operator '+' -> (builtin) spec=f3_deep_A@110:26 how=builtin routes=none
+keys  key=alias:f3_deep_A@110:26<int> root[0]=IC<int, decltype(f3_deep_h(int()))::value + 0>
+keys  key=alias:f3_deep_A@110:26<int> unaccounted-misses=1
+keys  key=alias:f3_explicit_A@102:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:f3_explicit_A@102:26<int> delegation=partial:PS@39:38<int, f3_explicit, void>
+keys  key=alias:f3_explicit_A@102:26<int> place=written:nns@103:15
+keys  key=alias:f3_explicit_A@102:26<int> made=spec:102:59-102:72 expr 'f3_explicit_g' -> f3_explicit_g<int>@101:25 found=f3_explicit_g@101:25 spec=f3_explicit_A@102:26 adl-ns= routes=ord(::->f3_explicit_g@101:25)
+keys  key=alias:f3_explicit_A@102:26<int> made=spec:102:80-102:85 expr 'value' -> IC<int, 2>::value@27:56 spec=f3_explicit_A@102:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+keys  key=alias:f3_explicit_A@102:26<int> made=spec:102:86-102:87 operator '+' -> (builtin) spec=f3_explicit_A@102:26 how=builtin routes=none
+keys  key=alias:f3_explicit_A@102:26<int> root[0]=IC<int, decltype(f3_explicit_g<int>())::value + 0>
+keys  key=alias:f3_explicit_A@102:26<int> unaccounted-misses=1
+keys  key=alias:f3_icreturn_A@87:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:f3_icreturn_A@87:26<int> delegation=partial:PS@39:38<int, f3_icreturn, void>
+keys  key=alias:f3_icreturn_A@87:26<int> place=written:nns@88:15
+keys  key=alias:f3_icreturn_A@87:26<int> made=spec:87:59-87:72 expr 'f3_icreturn_g' -> f3_icreturn_g<int>@86:25 found=f3_icreturn_g@86:25 spec=f3_icreturn_A@87:26 adl-ns= routes=ord(::->f3_icreturn_g@86:25)
+keys  key=alias:f3_icreturn_A@87:26<int> made=spec:87:80-87:85 expr 'value' -> IC<int, 2>::value@27:56 spec=f3_icreturn_A@87:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+keys  key=alias:f3_icreturn_A@87:26<int> made=spec:87:86-87:87 operator '+' -> (builtin) spec=f3_icreturn_A@87:26 how=builtin routes=none
+keys  key=alias:f3_icreturn_A@87:26<int> root[0]=IC<int, decltype(f3_icreturn_g(int()))::value + 0>
+keys  key=alias:f3_icreturn_A@87:26<int> unaccounted-misses=1
+keys  key=alias:f3_sfinae_A@95:26<int> rows=3 unaccounted=1 cert=0
+keys  key=alias:f3_sfinae_A@95:26<int> delegation=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0
+keys  key=alias:f3_sfinae_A@95:26<int> place=written:nns@96:15
+keys  key=alias:f3_sfinae_A@95:26<int> made=spec:95:57-95:68 expr 'f3_sfinae_g' -> f3_sfinae_g<int>@94:25 found=f3_sfinae_g@94:25 spec=f3_sfinae_A@95:26 adl-ns= routes=ord(::->f3_sfinae_g@94:25)
+keys  key=alias:f3_sfinae_A@95:26<int> made=spec:95:76-95:81 expr 'value' -> IC<int, 2>::value@27:56 spec=f3_sfinae_A@95:26 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+keys  key=alias:f3_sfinae_A@95:26<int> made=spec:95:82-95:83 operator '+' -> (builtin) spec=f3_sfinae_A@95:26 how=builtin routes=none
+keys  key=alias:f3_sfinae_A@95:26<int> root[0]=IC<int, decltype(f3_sfinae_g(int()))::value + 0>
+keys  key=alias:f3_sfinae_A@95:26<int> unaccounted-misses=1
+keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed cert=0
+keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=92:75
+keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@39:38<int, f3_sfinae, void>
+keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 place=spec:expr@94:54 in=f3_sfinae_g<int>@94:25
+keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0>@92:80 for=spec:expr@94:54 in=f3_sfinae_g<int>@94:25@94:54
+keys  key=deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
+keys  key=default:f3_default_D@61:71<int>#1 rows=2 unaccounted=1 cert=0
+keys  key=default:f3_default_D@61:71<int>#1 delegation=partial:PS@39:38<int, f3_default, void>
+keys  key=default:f3_default_D@61:71<int>#1 place=written:nns@64:15
+keys  key=default:f3_default_D@61:71<int>#1 made=spec:61:37-61:49 expr 'f3_default_g' -> f3_default_g<int>@60:25 found=f3_default_g@60:25 spec=f3_default_D@61:71 adl-ns= routes=ord(::->f3_default_g@60:25)
+keys  key=default:f3_default_D@61:71<int>#1 made=spec:61:57-61:62 expr 'value' -> IC<int, 2>::value@27:56 spec=f3_default_D@61:71 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+keys  key=default:f3_default_D@61:71<int>#1 root[0]=2
+keys  key=default:f3_default_D@61:71<int>#1 unaccounted-misses=1
+keys  key=partial:PS@39:38<int, f3_alias, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_alias, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_alias, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_alias, void> place=spec:expr@46:53 in=f3_alias_g<int>@46:25
+keys  key=partial:PS@39:38<int, f3_alias, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_alias, void> root[1]=f3_alias
+keys  key=partial:PS@39:38<int, f3_alias, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f3_calleedefault, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_calleedefault, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_calleedefault, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_calleedefault, void> place=spec:expr@79:61 in=f3_calleedefault_g<int>@79:25
+keys  key=partial:PS@39:38<int, f3_calleedefault, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_calleedefault, void> root[1]=f3_calleedefault
+keys  key=partial:PS@39:38<int, f3_calleedefault, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f3_concept, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_concept, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_concept, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_concept, void> place=spec:expr@53:55 in=f3_concept_g<int>@53:25
+keys  key=partial:PS@39:38<int, f3_concept, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_concept, void> root[1]=f3_concept
+keys  key=partial:PS@39:38<int, f3_concept, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f3_deep, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_deep, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_deep, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_deep, void> place=spec:expr@108:52 in=f3_deep_g<int>@108:25
+keys  key=partial:PS@39:38<int, f3_deep, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_deep, void> root[1]=f3_deep
+keys  key=partial:PS@39:38<int, f3_deep, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f3_default, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_default, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_default, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_default, void> place=spec:expr@60:55 in=f3_default_g<int>@60:25
+keys  key=partial:PS@39:38<int, f3_default, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_default, void> root[1]=f3_default
+keys  key=partial:PS@39:38<int, f3_default, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f3_explicit, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_explicit, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_explicit, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_explicit, void> place=spec:expr@101:53 in=f3_explicit_g<int>@101:25
+keys  key=partial:PS@39:38<int, f3_explicit, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_explicit, void> root[1]=f3_explicit
+keys  key=partial:PS@39:38<int, f3_explicit, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f3_icreturn, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_icreturn, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_icreturn, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_icreturn, void> place=spec:expr@86:64 in=f3_icreturn_g<int>@86:25
+keys  key=partial:PS@39:38<int, f3_icreturn, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_icreturn, void> root[1]=f3_icreturn
+keys  key=partial:PS@39:38<int, f3_icreturn, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f3_partial, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_partial, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_partial, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_partial, void> place=spec:expr@69:55 in=f3_partial_g<int>@69:25
+keys  key=partial:PS@39:38<int, f3_partial, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_partial, void> root[1]=f3_partial
+keys  key=partial:PS@39:38<int, f3_partial, void> root[2]=failed
+keys  key=partial:PS@39:38<int, f3_sfinae, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@39:38<int, f3_sfinae, void> fail=sema_typename_nested_not_found at=39:81
+keys  key=partial:PS@39:38<int, f3_sfinae, void> delegation=sat:Cw@36:28<Wrap<int>>
+keys  key=partial:PS@39:38<int, f3_sfinae, void> place=subst:deduce:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0
+keys  key=partial:PS@39:38<int, f3_sfinae, void> discarded-only=candidate:f3_sfinae_f(type-parameter-0-0) -> typename EI<(<dependent type>)PS<type-parameter-0-0, f3_sfinae, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0>@92:80 for=spec:expr@94:54 in=f3_sfinae_g<int>@94:25@94:54
+keys  key=partial:PS@39:38<int, f3_sfinae, void> root[0]=int
+keys  key=partial:PS@39:38<int, f3_sfinae, void> root[1]=f3_sfinae
+keys  key=partial:PS@39:38<int, f3_sfinae, void> root[2]=failed
+keys  key=partial:Pick@26:37<false, Meta, Other> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@26:37<false, Meta, Other> place=written:nns@32:13
+keys  key=partial:Pick@26:37<false, Meta, Other> place=unplaced reason=unrecorded-selection
+keys  key=partial:Pick@26:37<false, Meta, Other> root[0]=false
+keys  key=partial:Pick@26:37<false, Meta, Other> root[1]=Meta
+keys  key=partial:Pick@26:37<false, Meta, Other> root[2]=Other
+keys  key=partial:f3_partial_H@71:27<int, void> rows=4 unaccounted=1 failed cert=0
+keys  key=partial:f3_partial_H@71:27<int, void> fail=sema_typename_nested_not_found at=71:103
+keys  key=partial:f3_partial_H@71:27<int, void> delegation=partial:PS@39:38<int, f3_partial, void>
+keys  key=partial:f3_partial_H@71:27<int, void> place=written:nns@74:15
+keys  key=partial:f3_partial_H@71:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:f3_partial_H@71:27<int, void> root[0]=int
+keys  key=partial:f3_partial_H@71:27<int, void> root[1]=failed
+keys  key=partial:f3_partial_H@71:27<int, void> unaccounted-misses=1
+keys  key=sat:Cw@36:28<Wrap<int>> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_alias, void>
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_calleedefault, void>
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_concept, void>
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_deep, void>
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_default, void>
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_explicit, void>
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_icreturn, void>
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_partial, void>
+keys  key=sat:Cw@36:28<Wrap<int>> place=subst:partial:PS@39:38<int, f3_sfinae, void>
+keys  key=sat:Cw@36:28<Wrap<int>> made=spec:36:64-36:68 type 'type' -> Wrap<int>::type@35:40 spec=Cw@36:28
+keys  key=sat:Cw@36:28<Wrap<int>> root[0]=__is_base_of(Meta, typename Wrap<int>::type)
+keys  key=sat:Cw@36:28<Wrap<int>> unaccounted-misses=1
+keys  key=sat:f3_concept_C@54:28<int> rows=3 unaccounted=1 unsatisfied cert=0
+keys  key=sat:f3_concept_C@54:28<int> delegation=partial:PS@39:38<int, f3_concept, void>
+keys  key=sat:f3_concept_C@54:28<int> place=written:concept@55:15
+keys  key=sat:f3_concept_C@54:28<int> made=spec:54:52-54:64 expr 'f3_concept_g' -> f3_concept_g<int>@53:25 found=f3_concept_g@53:25 spec=f3_concept_C@54:28 adl-ns= routes=ord(::->f3_concept_g@53:25)
+keys  key=sat:f3_concept_C@54:28<int> made=spec:54:72-54:77 expr 'value' -> IC<int, 2>::value@27:56 spec=f3_concept_C@54:28 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
+keys  key=sat:f3_concept_C@54:28<int> made=spec:54:78-54:80 operator '==' -> (builtin) spec=f3_concept_C@54:28 how=builtin routes=none
+keys  key=sat:f3_concept_C@54:28<int> root[0]=decltype(f3_concept_g(int()))::value == 1
+keys  key=sat:f3_concept_C@54:28<int> unaccounted-misses=1
+token-less  55:15  builtin-conversion -> (builtin) in=static_assert@55:1 how=builtin
+token-less  55:36  builtin-conversion -> (builtin) in=static_assert@55:1 how=builtin

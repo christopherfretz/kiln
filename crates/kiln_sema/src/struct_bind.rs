@@ -538,7 +538,11 @@ impl Sema<'_, '_> {
         } else {
             let collecting = self.push_attempt_collector();
             let tl = self.tuple_like(loc, dty);
-            let ts_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let ts_attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             match tl {
                 TupleLike::Error => {
                     self.propagate_selection_attempts(ts_attempts);
@@ -980,7 +984,8 @@ impl Sema<'_, '_> {
             if !self.push_inst_frame(FrameKind::BindingInit, b, b, loc) {
                 return false;
             }
-            let r = self.decompose_tuple_binding(&tc, i, b);
+            // `get` is a use the source does not write (spec/ast.md §29.6.4).
+            let r = self.odr_implicit(|s| s.decompose_tuple_binding(&tc, i, b));
             self.pop_inst_frame();
             match r {
                 Some(true) => {}
@@ -1036,7 +1041,11 @@ impl Sema<'_, '_> {
             let m = self.act_on_member_template_args(m, targs);
             let collecting = self.push_attempt_collector();
             let call = self.act_on_call(m, &[], loc, loc);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if !attempts.is_empty() {
                 self.stash_expr_attempts(call, attempts);
             }
@@ -1056,7 +1065,11 @@ impl Sema<'_, '_> {
             let saved = self.ovl.binding_get.replace(ule);
             let collecting = self.push_attempt_collector();
             let call = self.act_on_call(ule, &[e], loc, loc);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if !attempts.is_empty() {
                 self.stash_expr_attempts(call, attempts);
             }
@@ -1079,7 +1092,11 @@ impl Sema<'_, '_> {
         }
         let collecting = self.push_attempt_collector();
         let te_res = self.tuple_element_type(loc, i as u64, dty);
-        let te_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let te_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let Some((t, te_class)) = te_res else {
             let call_attempts = self.take_expr_attempts(call);
             self.propagate_selection_attempts(call_attempts);

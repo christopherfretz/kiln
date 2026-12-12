@@ -1,0 +1,48 @@
+odr-use not-used - "Q::a(int *)"
+odr-use not-used - "Q::b(int *)"
+odr-use not-used - "Q::m()"
+odr-use not-used pattern "Q::m()::v1" pattern 15:12
+odr-use not-used pattern "Q::a<int>(int *)" pattern 13:35
+odr-use not-used pattern "Q::m()::v2" pattern 15:17
+odr-use not-used pattern "Q::b<int>(int *)" pattern 14:35
+odr-use not-used - "q"
+odr-use not-used - "Q<int>::a(int *)"
+odr-use not-used - "Q<int>::b(int *)"
+odr-use not-used - "Q<int>::m()"
+odr-use used implicit "Q<int>::Q()" witness 18:8 in "q"
+odr-use unknown(trivial-destructor) - "Q<int>::~Q()"
+odr-use not-used - "Q2::a(int *)"
+odr-use not-used - "Q2::b(int *)"
+odr-use not-used - "Q2::c(int *)"
+odr-use not-used - "Q2::d(int *)"
+odr-use not-used - "Q2::e(int *)"
+odr-use not-used - "Q2::m()"
+odr-use not-used - "Q2::N::m()"
+odr-use not-used - "Q2::l()"
+odr-use not-used - "Q2::k()"
+odr-use not-used pattern "Q2::m()::v" pattern 28:99
+odr-use not-used pattern "Q2::a<int>(int *)" pattern 28:61
+odr-use not-used pattern "Q2::N::m()::v" pattern 29:75
+odr-use not-used pattern "Q2::b<int>(int *)" pattern 29:53
+odr-use not-used - "Q2::l()::(lambda at m22-cleanup-templates-clean.cpp:30:20)::operator()() const"
+odr-use not-used pattern "Q2::l()::(lambda at m22-cleanup-templates-clean.cpp:30:20)::operator()() const::v" pattern 30:76
+odr-use not-used pattern "Q2::c<int>(int *)" pattern 30:54
+odr-use not-used - "Q2::l()::(lambda at m22-cleanup-templates-clean.cpp:30:20)::operator auto (*)()() const"
+odr-use not-used - "Q2::l()::(lambda at m22-cleanup-templates-clean.cpp:30:20)::__invoke()"
+odr-use not-used - "Q2::k()::x"
+odr-use not-used pattern "Q2::k()::y" pattern 31:73
+odr-use not-used - "q2"
+odr-use not-used - "Q2<int>::a(int *)"
+odr-use not-used - "Q2<int>::b(int *)"
+odr-use not-used - "Q2<int>::c(int *)"
+odr-use not-used - "Q2<int>::d(int *)"
+odr-use not-used - "Q2<int>::e(int *)"
+odr-use not-used - "Q2<int>::m()"
+odr-use not-used - "Q2<int>::l()"
+odr-use not-used - "Q2<int>::k()"
+odr-use used implicit "Q2<int>::Q2()" witness 33:9 in "q2"
+odr-use unknown(trivial-destructor) - "Q2<int>::~Q2()"
+odr-use not-used - "n2"
+odr-use not-used - "Q2<int>::N::m()"
+odr-use used implicit "Q2<int>::N::N()" witness 34:12 in "n2"
+odr-use unknown(trivial-destructor) - "Q2<int>::N::~N()"

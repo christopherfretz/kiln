@@ -1,0 +1,54 @@
+tok L body-per-expansion.cpp:440:b0
+tok :: body-per-expansion.cpp:440:b1
+tok log body-per-expansion.cpp:440:b2
+tok ( body-per-expansion.cpp:440:b3
+tok 1 body-per-expansion.cpp:440:a0@b4[0]<body-per-expansion.cpp:444
+tok ) body-per-expansion.cpp:440:b5
+tok L body-per-expansion.cpp:450:b0
+tok :: body-per-expansion.cpp:450:b1
+tok log body-per-expansion.cpp:450:b2
+tok ( body-per-expansion.cpp:450:b3
+tok 2 body-per-expansion.cpp:450:a0@b4[0]<body-per-expansion.cpp:454
+tok ) body-per-expansion.cpp:450:b5
+tok L body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b0
+tok :: body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b1
+tok log body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b2
+tok ( body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b3
+tok 3 body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:a0@b4[0]<body-per-expansion.cpp:466
+tok ) body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b5
+def body-per-expansion.cpp:395 LOG(m) file dir body-per-expansion.cpp:387..body-per-expansion.cpp:411 = L :: log ( m )
+param body-per-expansion.cpp:395 0 m body-per-expansion.cpp:399 uses b4:plain
+def body-per-expansion.cpp:420 W(x) file dir body-per-expansion.cpp:412..body-per-expansion.cpp:426 = x
+param body-per-expansion.cpp:420 0 x body-per-expansion.cpp:422 uses b0:plain
+exp body-per-expansion.cpp:440 LOG def body-per-expansion.cpp:395 end body-per-expansion.cpp:445 args a0=body-per-expansion.cpp:444..body-per-expansion.cpp:445/1
+exp body-per-expansion.cpp:450 LOG def body-per-expansion.cpp:395 end body-per-expansion.cpp:455 args a0=body-per-expansion.cpp:454..body-per-expansion.cpp:455/1
+exp body-per-expansion.cpp:460 W def body-per-expansion.cpp:420 end body-per-expansion.cpp:468 args a0=body-per-expansion.cpp:462..body-per-expansion.cpp:468/4
+exp body-per-expansion.cpp:462 LOG def body-per-expansion.cpp:395 parent body-per-expansion.cpp:460 end body-per-expansion.cpp:467 args a0=body-per-expansion.cpp:466..body-per-expansion.cpp:467/1
+record complete
+fate body-per-expansion.cpp:402 L exp body-per-expansion.cpp:440 delivered body-per-expansion.cpp:440:b0
+fate body-per-expansion.cpp:402 L exp body-per-expansion.cpp:450 delivered body-per-expansion.cpp:450:b0
+fate body-per-expansion.cpp:402 L exp body-per-expansion.cpp:462 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b0
+fate body-per-expansion.cpp:403 :: exp body-per-expansion.cpp:440 delivered body-per-expansion.cpp:440:b1
+fate body-per-expansion.cpp:403 :: exp body-per-expansion.cpp:450 delivered body-per-expansion.cpp:450:b1
+fate body-per-expansion.cpp:403 :: exp body-per-expansion.cpp:462 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b1
+fate body-per-expansion.cpp:405 log exp body-per-expansion.cpp:440 delivered body-per-expansion.cpp:440:b2
+fate body-per-expansion.cpp:405 log exp body-per-expansion.cpp:450 delivered body-per-expansion.cpp:450:b2
+fate body-per-expansion.cpp:405 log exp body-per-expansion.cpp:462 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b2
+fate body-per-expansion.cpp:408 ( exp body-per-expansion.cpp:440 delivered body-per-expansion.cpp:440:b3
+fate body-per-expansion.cpp:408 ( exp body-per-expansion.cpp:450 delivered body-per-expansion.cpp:450:b3
+fate body-per-expansion.cpp:408 ( exp body-per-expansion.cpp:462 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b3
+fate body-per-expansion.cpp:410 ) exp body-per-expansion.cpp:440 delivered body-per-expansion.cpp:440:b5
+fate body-per-expansion.cpp:410 ) exp body-per-expansion.cpp:450 delivered body-per-expansion.cpp:450:b5
+fate body-per-expansion.cpp:410 ) exp body-per-expansion.cpp:462 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b5
+fate body-per-expansion.cpp:444 1 delivered body-per-expansion.cpp:440:a0@b4[0]<body-per-expansion.cpp:444
+fate body-per-expansion.cpp:454 2 delivered body-per-expansion.cpp:450:a0@b4[0]<body-per-expansion.cpp:454
+fate body-per-expansion.cpp:462 LOG invoked body-per-expansion.cpp:462
+fate body-per-expansion.cpp:465 ( invoked body-per-expansion.cpp:462
+fate body-per-expansion.cpp:466 3 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:a0@b4[0]<body-per-expansion.cpp:466
+fate body-per-expansion.cpp:467 ) invoked body-per-expansion.cpp:462
+carried body-per-expansion.cpp:395 t4 exp body-per-expansion.cpp:440 delivered body-per-expansion.cpp:440:a0@b4[0]<body-per-expansion.cpp:444 1
+carried body-per-expansion.cpp:395 t4 exp body-per-expansion.cpp:450 delivered body-per-expansion.cpp:450:a0@b4[0]<body-per-expansion.cpp:454 1
+carried body-per-expansion.cpp:395 t4 exp body-per-expansion.cpp:462 forwarded body-per-expansion.cpp:460 a0 body-per-expansion.cpp:462:a0@b4[0]<body-per-expansion.cpp:466
+carried body-per-expansion.cpp:420 t0 exp body-per-expansion.cpp:460 delivered body-per-expansion.cpp:460:a0@b0<body-per-expansion.cpp:462:b0 6
+fates-check received 39 written 32 unrecorded 0 mismatches 0
+carried-check entries 4 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

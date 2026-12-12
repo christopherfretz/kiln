@@ -19,6 +19,7 @@ use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::templates::SpecKind;
+use kiln_ast::types::TypeView;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -114,13 +115,62 @@ impl Sema<'_, '_> {
         self.pattern_of(info.template)
     }
 
+    /// Whether `d` is a `Friend` declaration whose befriended function or
+    /// function template failed semantic validation (`DeclFlags::INVALID`),
+    /// where clang's `ActOnFriendFunctionDecl` returns null and discards
+    /// delayed availability diagnostics rather than evaluating them in the
+    /// enclosing namespace.
+    pub fn is_invalid_friend_decl(&self, d: DeclId) -> bool {
+        if self.kind_of(d) != DeclKind::Friend {
+            return false;
+        }
+        let kiln_ast::decl::FriendTarget::Decl(t) = self.ast.decls.friend_target(d) else {
+            return false;
+        };
+        let target = self.pattern_of(t).unwrap_or(t);
+        self.is_invalid_decl(target)
+    }
+
+    /// Unwraps `ctx` to the semantic declaration whose availability and
+    /// enclosing semantic contexts govern uses in its decl-specifiers and
+    /// declarator (clang `ShouldDiagnoseAvailabilityInContext`).
+    ///
+    /// A friend function or friend function template is wrapped in a `Friend`
+    /// node whose context is the lexical befriending class, whereas the friend
+    /// itself lives in its semantic context (the enclosing namespace or, for a
+    /// qualified member friend, the befriended class). Invalid friend
+    /// declarations, friend type declarations, and friend class template
+    /// declarations remain in the befriending class. A template declaration's
+    /// availability attributes sit on its pattern.
+    fn avail_context_start(&self, ctx: DeclId) -> DeclId {
+        let mut d = ctx;
+        if self.kind_of(d) == DeclKind::Friend
+            && !self.is_invalid_friend_decl(d)
+            && let kiln_ast::decl::FriendTarget::Decl(t) = self.ast.decls.friend_target(d)
+            && (self.kind_of(t).is_function() || self.kind_of(t) == DeclKind::FunctionTemplate)
+        {
+            d = t;
+        }
+        if matches!(
+            self.kind_of(d),
+            DeclKind::FunctionTemplate
+                | DeclKind::ClassTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+        ) && let Some(p) = self.pattern_of(d)
+        {
+            d = p;
+        }
+        d
+    }
+
     /// Whether `ctx` or a context enclosing it is unavailable (`unavail`)
     /// or either deprecated or unavailable: a deprecated use there is not
     /// warned, an unavailable one only in an unavailable context (clang
     /// `ShouldDiagnoseAvailabilityInContext`, which walks the semantic
     /// contexts).
     fn in_avail_context(&mut self, ctx: DeclId, unavail: bool) -> bool {
-        let mut cur = Some(ctx);
+        let mut cur = Some(self.avail_context_start(ctx));
         for _ in 0..256 {
             let Some(x) = cur else { return false };
             let check = self.pattern_of(x).unwrap_or(x);
@@ -166,6 +216,15 @@ impl Sema<'_, '_> {
                 let names = names.typed_args_of(d);
                 kiln_ast::types::write_arg_list_scoped_of(types, &names, d, args, &mut name);
             }
+        } else if let Some((_, i)) = self.ast.partial_spec_info(d) {
+            // clang `ClassTemplatePartialSpecializationDecl::getNameForDiagnostic`
+            // / `VarTemplatePartialSpecializationDecl::getNameForDiagnostic`:
+            // prints the specialization's arguments as written (preserving
+            // typedefs, qualifiers, written expressions, and omitting defaults),
+            // falling back to the converted arguments.
+            let names = crate::names::sema_names(self);
+            let args = self.ast.templates.args_as_written(d).unwrap_or(i.args);
+            kiln_ast::types::write_arg_list(&self.ast.types, &names, args, &mut name);
         }
         name
     }
@@ -176,6 +235,9 @@ impl Sema<'_, '_> {
     /// declarator, at parse time) the warning waits for the declaration
     /// ([`Sema::flush_delayed_deprecations`]).
     pub(crate) fn diagnose_deprecated(&mut self, d: DeclId, loc: Loc) {
+        // A use reads the declaration of what it names (spec/ast.md
+        // §18.14.11, WP-5062).
+        self.probe_named_extent(d);
         // [basic.link]/15: in a module interface, a use may make its
         // declaration an exposure (`modules/exposure.rs`).
         self.module_note_use(d, loc);
@@ -324,7 +386,7 @@ impl Sema<'_, '_> {
     /// `BuildVariableInstantiation` (`VarTemplateInstantiation`) also stays
     /// in the caller's declaration context without pushing an undelayed
     /// state, so only frames of those kinds inherit an active delay point.
-    fn only_delayable_frames(&self) -> bool {
+    pub(crate) fn only_delayable_frames(&self) -> bool {
         self.inst.stack.frames.iter().all(|f| {
             (f.kind == crate::templ::stack::FrameKind::AliasTemplate
                 && matches!(
@@ -335,6 +397,21 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// The context that opened the active deprecation delay point, unwrapping
+    /// any qualified declarator scopes entered while parsing the declarator
+    /// suffix (`friend void Other::dep_mf(Old*);`, `void Other::dep_mf(Old*)`).
+    fn depr_delay_ctx(&self) -> DeclId {
+        let mut cur = self.ctx;
+        for r in self.declarator_records.iter().rev() {
+            if r.ctx == cur {
+                cur = r.saved_ctx;
+            } else {
+                break;
+            }
+        }
+        cur
+    }
+
     fn delay_alias_availability(&self) -> bool {
         if self.trap_now().is_some() || !self.only_delayable_frames() {
             return false;
@@ -342,7 +419,9 @@ impl Sema<'_, '_> {
         let Some(&(point, delay_in_fn, _)) = self.depr_points.last() else {
             return false;
         };
-        if !self.ctx_in_depr_scope(point) {
+        // A qualified declarator (`friend void Other::dep_mf(Old*);`) enters
+        // its qualifier's scope; the delay point is the enclosing one (WP-4848).
+        if !self.ctx_in_depr_scope(point) && self.depr_delay_ctx() != point {
             return false;
         }
         delay_in_fn || !self.kind_of(self.ctx).is_function() || self.active_depr_init().is_some()
@@ -429,7 +508,8 @@ impl Sema<'_, '_> {
         }
         if self.delay_alias_availability() {
             let level = self.depr_points.len();
-            self.delayed_deprecations.push((level, msg, unavail));
+            let seq = self.next_delayed_seq();
+            self.delayed_deprecations.push((level, msg, unavail, seq));
             return;
         }
         if self.in_avail_context(self.ctx, unavail)
@@ -535,18 +615,60 @@ impl Sema<'_, '_> {
     }
 
     /// The nested-name-specifier component `n` just formed, its `::` at
-    /// `cc`: a namespace it names is used there (clang's
-    /// `BuildCXXNestedNameSpecifier` diagnoses at the `::`).
+    /// `cc`: a namespace it names is used there, and so is a typedef or
+    /// alias written as the component (clang's
+    /// `BuildCXXNestedNameSpecifier` diagnoses both at the `::`). One
+    /// named through a using-declaration is not diagnosed (clang checks
+    /// the shadow). Every typedef or alias in the written type's sugar
+    /// chain has its declaration extent read
+    /// ([`Sema::probe_named_extent`]). A class or enumeration written as
+    /// the component is not diagnosed here; clang warns for a deprecated
+    /// one (WP-5112).
     pub fn act_on_nns_component_use(&mut self, n: kiln_ast::ids::NnsId, cc: Loc) {
-        if let kiln_ast::types::Nns::Namespace { ns, .. } = self.ast.types.nns_view(n) {
-            self.act_on_namespace_name_use(ns, cc);
+        match self.ast.types.nns_view(n) {
+            kiln_ast::types::Nns::Namespace { ns, .. } => self.act_on_namespace_name_use(ns, cc),
+            kiln_ast::types::Nns::Type { ty, .. } => {
+                let shadowed = self.nns_shadowed_typedef.take();
+                let mut written = true;
+                let mut t = ty;
+                for _ in 0..64 {
+                    match self.ast.types.view(t.ty()) {
+                        TypeView::Typedef { decl, underlying } => {
+                            if written && shadowed != Some(decl) {
+                                self.diagnose_type_name_use(decl, cc, false);
+                            } else {
+                                self.probe_named_extent(decl);
+                            }
+                            written = false;
+                            t = underlying;
+                        }
+                        TypeView::Elaborated { named, .. } => t = named,
+                        TypeView::Using { underlying, .. } => {
+                            written = false;
+                            t = underlying;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
     /// A type-name or elaborated-type-specifier naming `d` at `loc`: a
     /// class, enumeration, typedef or alias is a use (a template name is
     /// not; its specialization is, [`Sema::diagnose_template_id_use`]).
-    pub(crate) fn diagnose_type_name_use(&mut self, d: DeclId, loc: Loc) {
+    ///
+    /// Suppresses availability diagnostics when `injected_class_name` is true:
+    /// in clang, an injected-class-name is an implicit member declaration with
+    /// no availability attributes of its own, so `friend void f(DS*);` inside a
+    /// `[[deprecated]]` class `DS` does not warn on `DS` while `::DS` does.
+    pub(crate) fn diagnose_type_name_use(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        injected_class_name: bool,
+    ) {
         if matches!(
             self.kind_of(d),
             DeclKind::CXXRecord
@@ -555,20 +677,39 @@ impl Sema<'_, '_> {
                 | DeclKind::Typedef
                 | DeclKind::TypeAlias
         ) {
-            self.diagnose_deprecated(d, loc);
+            if injected_class_name {
+                self.module_note_use(d, loc);
+                self.emit_suppressed_diags(d, loc);
+                self.diagnose_if_use(d, loc);
+                self.warn_used_but_marked_unused(d, loc);
+            } else {
+                self.diagnose_deprecated(d, loc);
+            }
         }
     }
 
     /// A template-id naming class template specialization `spec`, with
     /// the template name at `loc` (clang `CheckTemplateIdType`), also
-    /// when re-formed by substitution.
+    /// when re-formed by substitution. Copies `deprecated`/`unavailable`
+    /// from the primary template onto an undeclared specialization before
+    /// diagnosing (clang `InstantiateAttrsForDecl`), so a later implicit
+    /// or explicit instantiation matching a plain partial specialization
+    /// retains it, while a specialization first formed by an explicit
+    /// instantiation matching a plain partial does not acquire it.
     pub(crate) fn diagnose_template_id_use(&mut self, spec: DeclId, loc: Loc) {
+        if let Some((_, info)) = self.ast.spec_info(spec)
+            && info.kind == SpecKind::Undeclared
+        {
+            self.inherit_primary_avail_attrs(spec, info.template);
+        }
         self.diagnose_deprecated(spec, loc);
     }
 
     /// clang 22's diagnostic of class template specialization `spec`,
     /// just implicitly instantiated at `poi`: its `availability`
-    /// attributes arrive with the definition (`InstantiateClass`), so a
+    /// attributes (or `deprecated`/`unavailable` from a partial
+    /// specialization or out-of-line member class template definition)
+    /// arrive with the definition (`InstantiateClass`), so a
     /// specialization the template-id found available (no `deprecated`
     /// or `unavailable` of the primary template) is diagnosed at the
     /// point of instantiation (the variable, the expression, the base
@@ -576,19 +717,7 @@ impl Sema<'_, '_> {
     /// has no such diagnostic: only a later template-id naming the
     /// instantiated specialization reports it.
     pub(crate) fn diagnose_instantiated_availability(&mut self, spec: DeclId, poi: Loc) {
-        if self.clang_compat < 22
-            || !self.ast.attrs.has_kind(AttrKind::AVAILABILITY)
-            || self.ast.availability_target.is_none_or(|(_, v)| v.is_empty())
-        {
-            return;
-        }
-        let Some((_, info)) = self.ast.spec_info(spec) else { return };
-        let primary = self.pattern_of(info.template).map(|p| self.ast.latest(p));
-        let plain = |s: &Self, k: AttrKind| {
-            s.find_attr(s.ast.latest(spec), k).is_some()
-                || primary.is_some_and(|p| s.find_attr(p, k).is_some())
-        };
-        if plain(self, AttrKind::DEPRECATED) || plain(self, AttrKind::UNAVAILABLE) {
+        if self.clang_compat < 22 {
             return;
         }
         if let Some((v, owner)) = self.deprecation_of(spec) {
@@ -623,6 +752,31 @@ impl Sema<'_, '_> {
         let level = self.depr_points.len();
         self.depr_points.push((self.ctx, true, var));
         level
+    }
+
+    /// Watermark into `delayed_deprecations` for
+    /// [`Sema::discard_delayed_deprecations_since`].
+    pub fn delayed_deprecation_mark(&self) -> usize {
+        self.delayed_deprecations.len()
+    }
+
+    /// Drops delayed availability diagnostics recorded since `mark` without
+    /// altering open delay points, delayed access checks, or module exposure
+    /// tracking (clang's `SuppressAccessChecks` around a declarator).
+    pub fn discard_delayed_deprecations_since(&mut self, mark: usize) {
+        self.delayed_deprecations.truncate(mark.min(self.delayed_deprecations.len()));
+    }
+
+    /// Drops delayed availability diagnostics held at the innermost open
+    /// deprecation delay point without altering delayed access checks or
+    /// module exposure tracking (clang's uncompleted `ParsingDeclRAIIObject`
+    /// for an alias template declaration).
+    pub fn discard_top_delayed_deprecations(&mut self) {
+        let Some(top) = self.depr_points.len().checked_sub(1) else {
+            return;
+        };
+        let keep = self.delayed_deprecations.iter().take_while(|&&(l, ..)| l <= top).count();
+        self.delayed_deprecations.truncate(keep);
     }
 
     /// Closes the deprecation delay points opened above `level` for
@@ -688,6 +842,39 @@ impl Sema<'_, '_> {
             || self.member_depr_init.is_some_and(|v| self.in_avail_context(v, unavail))
     }
 
+    /// Drains the deprecation warnings held at `level` and above (with
+    /// their recording sequence numbers), or returns empty if `decl` is
+    /// an invalid friend declaration.
+    pub(crate) fn take_delayed_deprecations(
+        &mut self,
+        level: usize,
+        decl: Option<DeclId>,
+    ) -> Vec<(Diag, bool, u64)> {
+        let Some(start) = self.delayed_deprecations.iter().position(|&(l, ..)| l >= level) else {
+            return Vec::new();
+        };
+        let held: Vec<(Diag, bool, u64)> =
+            self.delayed_deprecations.drain(start..).map(|(_, d, u, s)| (d, u, s)).collect();
+        if decl.is_some_and(|d| self.is_invalid_friend_decl(d)) { Vec::new() } else { held }
+    }
+
+    /// Emits one previously delayed deprecation warning unless suppressed by
+    /// `at` (or an outer initializer context when `check_outer_init`).
+    pub(crate) fn emit_delayed_deprecation(
+        &mut self,
+        d: Diag,
+        unavail: bool,
+        at: DeclId,
+        check_outer_init: bool,
+    ) {
+        if self.in_avail_context(at, unavail)
+            || (check_outer_init && self.in_depr_init_context(unavail))
+        {
+            return;
+        }
+        self.emit(d);
+    }
+
     /// Emits the deprecation warnings held at `level` and above for
     /// declaration `decl`, unless `decl` (or, with none, the current
     /// context) is deprecated or in a deprecated context.
@@ -697,19 +884,13 @@ impl Sema<'_, '_> {
         decl: Option<DeclId>,
         check_outer_init: bool,
     ) {
-        let Some(start) = self.delayed_deprecations.iter().position(|&(l, ..)| l >= level) else {
+        let held = self.take_delayed_deprecations(level, decl);
+        if held.is_empty() {
             return;
-        };
-        let held: Vec<(Diag, bool)> =
-            self.delayed_deprecations.drain(start..).map(|(_, d, u)| (d, u)).collect();
+        }
         let at = decl.unwrap_or(self.ctx);
-        for (d, unavail) in held {
-            if self.in_avail_context(at, unavail)
-                || (check_outer_init && self.in_depr_init_context(unavail))
-            {
-                continue;
-            }
-            self.emit(d);
+        for (d, unavail, _) in held {
+            self.emit_delayed_deprecation(d, unavail, at, check_outer_init);
         }
     }
 

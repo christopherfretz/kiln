@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 
-use kiln_ast::decl_order::tu_cmp;
+use kiln_ast::decl_order::{token_cmp, tu_cmp};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::ns_lookup::record_view_steps;
 use kiln_source::{Loc, SourceManager, Span};
@@ -176,6 +176,21 @@ impl<T: Copy> Iterator for PositionsAt<'_, T> {
         }
         None
     }
+}
+
+/// Whether `a` comes before `b`: in token expansion order when both were
+/// received from one macro expansion (KM-3), else in TU order.
+pub(super) fn token_before(sm: &SourceManager, a: Loc, b: Loc) -> bool {
+    if !a.is_file() && !b.is_file() && sm.expansion_loc(a) == sm.expansion_loc(b) {
+        token_cmp(sm, a, b).is_lt()
+    } else {
+        is_before_in_tu(sm, a, b)
+    }
+}
+
+/// [`contains`] in [`token_before`] order.
+pub(super) fn token_contains(sm: &SourceManager, span: Span, at: Loc) -> bool {
+    (span.lo == at || token_before(sm, span.lo, at)) && token_before(sm, at, span.hi)
 }
 
 pub(super) fn contains(sm: &SourceManager, span: Span, at: Loc) -> bool {

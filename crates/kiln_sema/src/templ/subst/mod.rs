@@ -76,6 +76,18 @@ struct LeadingOccurrences {
     positions: FxHashMap<Loc, usize>,
 }
 
+/// The part of a function declaration's own type
+/// ([`Substituter::own_fn_decl`]) whose substitution failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnFnPart {
+    /// The return type, leading or trailing.
+    Return,
+    /// A parameter type, or the parameters' checks.
+    Params,
+    /// The exception specification.
+    ExcSpec,
+}
+
 /// One substitution (clang's `TemplateInstantiator`, §5.2).
 #[allow(clippy::struct_excessive_bools)]
 pub struct Substituter<'s, 'a, 'sm> {
@@ -188,6 +200,10 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// when its return and parameter types take their written
     /// occurrences by its declaration's rules (§5.8).
     pub(crate) own_fn_decl: Option<DeclId>,
+    /// The part of the [`Self::own_fn_decl`] function type whose
+    /// substitution failed, set only when it fails (§18.14.12 of
+    /// spec/ast.md, WP-5001: the region a failed `Deduce` step records).
+    pub(crate) own_fn_failed: Option<OwnFnPart>,
     /// The Swift parameter ABIs of substituted function types are not
     /// checked (`checkExtParameterInfos`): clang 22 compares a
     /// declaration's or an address's deduced function type with the
@@ -198,6 +214,14 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// call's callee: a template-id there is not resolved to its one
     /// specialization (the call deduces). Taken by that node.
     pub(crate) as_callee: bool,
+    /// The pattern `UnresolvedLookupExpr` and its rebuild that
+    /// [`Substituter::callee`] has just noted as a per-specialization row
+    /// (spec/ast.md §18.9.4), when `Substituter::expr` reached it as an
+    /// uncalled name (`&f<T>`, `&f`) and it stayed an overload set: the
+    /// enclosing `expr` does not note the same rebuild again, which would
+    /// count a second reach of the entry that the set's one resolution
+    /// credits once (WP-5126). Scoped to one `expr` call.
+    pub(crate) callee_noted: Option<(kiln_ast::ExprId, kiln_ast::ExprId)>,
     /// The type about to be substituted is the destroyed type
     /// `S::template Q<args>` of `p->S::F::~Q<args>()`, written without
     /// `template`: a non-template `Q` is clang's "'Q' does not refer to a
@@ -303,6 +327,16 @@ impl std::fmt::Debug for Substituter<'_, '_, '_> {
 }
 
 impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
+    /// `e`, noting first that `part` of the function declaration's own
+    /// type failed when `own` ([`Self::own_fn_failed`]).
+    #[cold]
+    pub(crate) fn own_failed(&mut self, own: bool, part: OwnFnPart, e: SubstFail) -> SubstFail {
+        if own {
+            self.own_fn_failed = Some(part);
+        }
+        e
+    }
+
     /// A substituter for `args`.
     pub fn new(sema: &'s mut Sema<'a, 'sm>, args: &'s MultiLevelArgs) -> Self {
         Substituter {
@@ -335,8 +369,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             written_locs: true,
             own_fn_type: false,
             own_fn_decl: None,
+            own_fn_failed: None,
             skip_param_abis: false,
             as_callee: false,
+            callee_noted: None,
             dtor_template_name: false,
             written_scope: None,
             in_partial_head: false,
@@ -943,14 +979,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         nns: NnsId,
         carry_mark: crate::written_specs::CarryLookupMark,
     ) {
-        if r == n || !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+        if !self.sema.templ.written_locs.contains_key(&WrittenKey::Template(n)) {
+            return;
+        }
+        if r == n && !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
         }
         let at = self.template_name_loc(n, loc);
-        let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
-        let i = v.partition_point(|&l| l < at);
-        if v.get(i) != Some(&at) {
-            v.insert(i, at);
+        if r != n {
+            let v = self.sema.templ.written_locs.entry(WrittenKey::Template(r)).or_default();
+            let i = v.partition_point(|&l| l < at);
+            if v.get(i) != Some(&at) {
+                v.insert(i, at);
+            }
         }
         // A guessed occurrence stands for no entry: the instantiation that
         // resolves it then finds no node, a miss.
@@ -961,11 +1002,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
             return;
         };
-        self.sema.ast.written_refs.note_pattern_node(PatternNode::Template(r, at), w);
-        let key = self.sema.ast.written_refs.subst_keys_on().then(|| {
-            self.sema.written_key_scope().map(|id| self.sema.key_scope_ref(id, w, Some(old)))
-        });
-        self.sema.note_written_spec_still_dependent_nns(w, key.flatten(), Some(nns));
+        let new = PatternNode::Template(r, at);
+        if r != n {
+            self.sema.ast.written_refs.note_pattern_node(new, w);
+        }
+        let key = if self.sema.ast.written_refs.subst_keys_on() {
+            let key = self.sema.written_row_keys_still_dependent(w, Some(old)).key;
+            self.sema.note_keyed_still_dependent(w, key, old, new);
+            key
+        } else {
+            None
+        };
+        self.sema.note_written_spec_still_dependent_nns(w, key, Some(nns));
         let kept = self.sema.finish_still_dependent_carry(w, carry_mark);
         self.sema.finish_carry_node(carry_mark, kept);
     }
@@ -1645,26 +1693,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
         match a.view() {
             ArgView::Type(t) => Ok(TemplateArg::ty(self.ty(t, loc)?)),
-            ArgView::Expr { expr, .. } => {
-                // A constant-expression ([temp.arg.nontype]/1), a
-                // full-expression of its own converted later: its
-                // temporaries end with it, and the enclosing
-                // full-expression's cleanups stay pending
-                // (spec/sema-class.md §5.3).
-                // Manifestly constant-evaluated as where it was written
-                // ([expr.const]/22, [temp.arg.nontype]/1): an immediate
-                // invocation in it is part of the one constant
-                // expression, not one of its own (`use<parameters_of(
-                // ^^f<N>)[0]>()`: the vector is not a result of it).
-                // Evaluated even inside an unevaluated operand
-                // (`sizeof(f<(T(), 0)>())`, [expr.context]/1; clang's
-                // `ConstantEvaluated` context). A template-argument for
-                // the lambda rules (WP-1671).
-                let saved = self.sema.enter_template_argument();
-                let e = self.constant_operand(expr);
-                self.sema.exit_template_argument(saved);
-                Ok(self.sema.ast.builder().template_arg_expr(e?))
-            }
+            ArgView::Expr { expr, .. } => self.expr_template_arg(expr),
             ArgView::Template(n) => Ok(TemplateArg::template(self.template_name(n, loc)?)),
             // A converted argument pack (a partial specialization's
             // `<U>` against `class... Up` is the pack `{U}`): its
@@ -1689,6 +1718,28 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             ArgView::Null | ArgView::Value { .. } => Ok(a),
         }
+    }
+
+    /// Substitutes into the expression template argument `expr` (§5.3).
+    fn expr_template_arg(&mut self, expr: kiln_ast::ExprId) -> SubstResult<TemplateArg> {
+        // A constant-expression ([temp.arg.nontype]/1), a
+        // full-expression of its own converted later: its
+        // temporaries end with it, and the enclosing
+        // full-expression's cleanups stay pending
+        // (spec/sema-class.md §5.3).
+        // Manifestly constant-evaluated as where it was written
+        // ([expr.const]/22, [temp.arg.nontype]/1): an immediate
+        // invocation in it is part of the one constant
+        // expression, not one of its own (`use<parameters_of(
+        // ^^f<N>)[0]>()`: the vector is not a result of it).
+        // Evaluated even inside an unevaluated operand
+        // (`sizeof(f<(T(), 0)>())`, [expr.context]/1; clang's
+        // `ConstantEvaluated` context). A template-argument for
+        // the lambda rules (WP-1671).
+        let saved = self.sema.enter_template_argument();
+        let e = self.constant_operand(expr);
+        self.sema.exit_template_argument(saved);
+        Ok(self.sema.ast.builder().template_arg_expr(e?))
     }
 
     /// Substitutes into constant-expression `expr`: manifestly
@@ -1735,7 +1786,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 out.get_or_insert_with(|| prefix(self)).extend(x);
                 continue;
             }
-            let b = self.template_arg(a, loc)?;
+            // A written non-dependent overload set resolved against a
+            // dependent parameter's type, or named through a templated
+            // class, is formed again (WP-5109); a template parameter's
+            // default is not (its entry is patched by its first use,
+            // spec/ast.md §18.16.1).
+            let b = match a.view() {
+                ArgView::Expr { expr, .. } if self.rebuilds_shared_overload_set(expr) => {
+                    self.expr_template_arg(expr)?
+                }
+                _ => self.template_arg(a, loc)?,
+            };
             if let Some(o) = out.as_mut() {
                 o.push(b);
             } else if b != a {
@@ -2324,7 +2385,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             kiln_ast::types::TypeView::UnresolvedUsing(d) => {
                 let nl = self.written(WrittenKey::Nns(n), loc);
                 let i = self.find_instantiated_decl(d, nl)?;
-                if i == d { Err(SubstFail) } else { Ok(self.decl_type(i)) }
+                if i != d {
+                    Ok(self.decl_type(i))
+                } else if self.sema.kind_of(i) == DeclKind::UnresolvedUsingTypename {
+                    // Still dependent: `d`'s enclosing template level is
+                    // retained (a member template's default template argument
+                    // `In::k` substituted for an in-class use in the enclosing
+                    // template; WP-4842), as in `TypeView::UnresolvedUsing`.
+                    Ok(ty)
+                } else {
+                    Err(SubstFail)
+                }
             }
             kiln_ast::types::TypeView::DependentTemplateSpecialization { nns, .. } => {
                 let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
@@ -2930,11 +3001,21 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// became (clang's `FindInstantiatedDecl`, §5.6): a local of the
     /// pattern, a member of an instantiated class, or `d` itself when it
     /// is not in a dependent context.
+    pub fn find_instantiated_decl(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
+        let x = self.find_instantiated_decl_inner(d, loc)?;
+        // A member being instantiated reads the sibling it names
+        // (spec/ast.md §18.14.11).
+        if x != d {
+            self.sema.note_sibling_named(x);
+        }
+        Ok(x)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "resolves instantiated declarations across local, member, and enclosing scopes"
     )]
-    pub fn find_instantiated_decl(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
+    fn find_instantiated_decl_inner(&mut self, d: DeclId, loc: Loc) -> SubstResult<DeclId> {
         let mapped = match self.locals.get(&d).copied() {
             Some(x) => Some(x),
             None if !self.enclosing_locals_seeded && !self.enclosing_fns.is_empty() => {
@@ -3039,7 +3120,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             let place = self.nns_qual_entry.map(|_| {
                 crate::performer::Performer::unswept(crate::performer::SiteKind::SpecReplay)
             });
-            let _ = self.sema.with_selection_place(place, |s| s.require_complete_reported(ty, loc));
+            // Finding the class's own member never enters its bases: a
+            // lookup-only completion (rule B, spec/ast.md §18.14.11).
+            let _ =
+                self.sema.with_selection_place(place, |s| s.require_complete_own_member(ty, loc));
         } else {
             self.sema.require_member_enum(inst_parent, loc);
         }

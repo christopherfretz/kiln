@@ -1074,7 +1074,7 @@ impl Sema<'_, '_> {
             return self.mismatch(r, tc, loc);
         }
         let first = self.ast.first(d);
-        self.mark_used(first);
+        self.mark_used_as(first, Some(loc), kiln_ast::odr_uses::OdrUseKind::Reflection);
         let ty = self.ast.types.pointer_to(ft);
         let cv = self.push_const(Scalar::Pointer {
             ty,
@@ -1147,7 +1147,7 @@ impl Sema<'_, '_> {
         }
         let first = self.ast.first(d);
         if !field {
-            self.mark_used(first);
+            self.mark_used_as(first, Some(loc), kiln_ast::odr_uses::OdrUseKind::Reflection);
         }
         let kind = if field { MemberKind::Data } else { MemberKind::Function };
         let cv = self.push_const(Scalar::MemberPtr {
