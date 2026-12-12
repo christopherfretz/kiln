@@ -1877,6 +1877,11 @@ pub(crate) struct KeyScopes {
     /// Reads of pending bits not yet applied ([`Sema::late_read`],
     /// WP-5121). Transient.
     late_reads: std::cell::RefCell<Vec<late::LateRead>>,
+    /// Whether `TemplState::late` has a pending body bit: 0 not known yet
+    /// (scanned at the first read), 1 none, 2 some ([`Sema::no_body_bits`],
+    /// WP-5131). Pending bits are never dropped (but a cached
+    /// satisfaction's), so a new one only moves it to 2. Transient.
+    late_body: std::cell::Cell<u8>,
     /// The late-wait edges holders took while a memoized computation runs
     /// ([`Sema::begin_memo_account`]), and how many are open. Transient.
     late_journal: Vec<LateEdge>,
