@@ -142,6 +142,23 @@ odr-use used named "D3<int>::a(int *)" witness 125:17 in "D3<int>::m()"
 odr-use used named "D3<int>::b(int *)" witness 125:34 in "D3<int>::m()"
 odr-use used named "D3<int>::m()" witness 127:21 in "ud3"
 odr-use not-used - "D3<int>::D3()"
+odr-use used via-specialization "E1::sf(int *)" witness 135:35 in "E1<int>::m()"
+odr-use used via-specialization "E1::m()" witness 142:21 in "ue1"
+odr-use used via-specialization,pattern-unheld,pattern "E1::m()::v1" witness 137:12 in "E1<int>::m()" pattern 137:12
+odr-use used pattern-unheld,pattern "E1::sf<int>(int *)" witness 134:35 pattern 134:35
+odr-use used via-specialization,pattern-unheld,pattern "E1::m()::v2" witness 137:17 in "E1<int>::m()" pattern 137:17
+odr-use used pattern-unheld,pattern "E1::sf<short>(int *)" witness 135:35 pattern 135:35
+odr-use used via-specialization,pattern-unheld,pattern "E1::m()::v3" witness 137:22 in "E1<int>::m()" pattern 137:22
+odr-use used pattern-unheld,pattern "E1::sf<long>(int *)" witness 136:35 pattern 136:35
+odr-use used via-specialization "E1<int>::sf(int *)" witness 135:35 in "E1<int>::m()"
+odr-use used named "E1<int>::m()" witness 142:21 in "ue1"
+odr-use used implicit "E1<int>::sf<int>(int *)" witness 134:35 in "E1<int>::m()"
+odr-use not-used - "ue0"
+odr-use used implicit "E1<int>::sf<short>(int *)" witness 135:35 in "E1<int>::m()"
+odr-use not-used - "ue1"
+odr-use not-used - "E1<int>::E1()"
+odr-use not-used - "ue2"
+odr-use used implicit "E1<int>::sf<long>(int *)" witness 136:35 in "E1<int>::m()"
 odr-use used named,pattern-unheld "f7<int>()::v" witness 15:10 in "f7<int>()"
 odr-use used named,pattern-unheld "f7<int>()::w" witness 15:14 in "f7<int>()"
 odr-use used named,pattern-unheld "C<int>::g()::v" witness 21:60 in "C<int>::g()"
@@ -220,3 +237,6 @@ odr-use used named,pattern-unheld "D3<int>::m()::y" witness 125:63 in "D3<int>::
 odr-use used implicit "TF<&D3<int>::a(int *)>::TF()" witness 125:20 in "D3<int>::m()"
 odr-use unknown(trivial-destructor) - "TF<&D3<int>::a(int *)>::~TF()"
 odr-use not-used - "D3<int>::m()::x"
+odr-use used named,pattern-unheld "E1<int>::m()::v1" witness 137:12 in "E1<int>::m()"
+odr-use used named,pattern-unheld "E1<int>::m()::v2" witness 137:17 in "E1<int>::m()"
+odr-use used named,pattern-unheld "E1<int>::m()::v3" witness 137:22 in "E1<int>::m()"

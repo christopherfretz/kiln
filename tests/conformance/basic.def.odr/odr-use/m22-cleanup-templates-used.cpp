@@ -125,3 +125,19 @@ template <class T> struct D3 {
   int m() { TF<&a> y; int x[&D3::b != nullptr ? 2 : 1]; (void)y; return (int)sizeof x; }
 };
 int ud3 = D3<int>().m();
+// K2, the specialization the instantiation's member template already has, for a member template of the
+// current instantiation named by the function of a `cleanup` attribute: an explicit specialization, one an
+// unevaluated operand declared before the use, one declared after it. Each is used (implicit).
+template <class T> struct E1 {
+  template <class U> static void sf(int *) {}
+  int m() {
+    int v1 __attribute__((cleanup(sf<int>))) = 0;
+    int v2 __attribute__((cleanup(sf<short>))) = 0;
+    int v3 __attribute__((cleanup(sf<long>))) = 0;
+    return v1 + v2 + v3;
+  }
+};
+template <> template <> void E1<int>::sf<int>(int *) {}
+int ue0 = (int)sizeof(&E1<int>::sf<short>);
+int ue1 = E1<int>().m();
+int ue2 = (int)sizeof(&E1<int>::sf<long>);
