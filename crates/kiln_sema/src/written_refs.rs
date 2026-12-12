@@ -6,6 +6,7 @@
 
 mod declarative_verify;
 mod inst_verify;
+mod selection_verify;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprFlags, ExprKind};
@@ -1870,6 +1871,7 @@ impl Sema<'_, '_> {
                 .arg(message)
                 .emit(self.diags);
         }
+        self.verify_selection_twins(&index);
         let suspended = refs.suspended_instantiations();
         if suspended != 0 {
             self.diag(DiagId::drv_verify_written_refs, Loc::INVALID)

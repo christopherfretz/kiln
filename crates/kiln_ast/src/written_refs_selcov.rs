@@ -24,7 +24,7 @@ use crate::types::ExcSpec;
 
 /// A part of one written declaration: a run of main-table entries that a
 /// substitution reads as a unit (§18.18 "Parts").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PatternPart {
     /// The written declaration whose region table holds the span.
     pub decl: DeclId,

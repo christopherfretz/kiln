@@ -669,6 +669,41 @@ macro_rules! root_impl {
                 Ok(())
             }
 
+            /// Run an end-of-unit semantic check on a private AST, evaluation
+            /// state and diagnostic sink. The snapshot keeps declaration and
+            /// expression ids stable for comparison with the original.
+            #[allow(clippy::clone_on_copy, reason = "the configuration census lists both Copy and owned fields")]
+            pub(crate) fn with_verifier_copy<R>(
+                &self,
+                run: impl FnOnce(&mut Sema<'_, 'sm>) -> R,
+            ) -> Result<R, String> {
+                self.state_ready()?;
+                let oven = self.oven.as_ref().ok_or("an evaluation is running")?;
+                let mut w = Writer::new();
+                w.put(&self.ast.symbols_arc());
+                self.put_snapshot(&self.ast, oven, &mut w)?;
+                let buf = w.into_bytes();
+                let mut r = Reader::new(&buf);
+                let symbols = r.get().map_err(|e| e.to_string())?;
+                let mut ast = Ast::new(symbols, kiln_ast::types::TypeContext::default());
+                ast.written_refs.set_on(self.ast.written_refs.is_on());
+                ast.written_refs.set_keys_on(self.ast.written_refs.subst_keys_on());
+                let options = kiln_diag::DiagOptions {
+                    clang_compat: self.clang_compat,
+                    ..kiln_diag::DiagOptions::default()
+                };
+                let diags = kiln_diag::DiagEngine::new(
+                    self.diags.sm(),
+                    &options,
+                    kiln_diag::MemorySink::new(),
+                );
+                let mut copy = Sema::for_target(ast, &diags, self.abi.clone());
+                copy.snap_restore(&mut r).map_err(|e| e.to_string())?;
+                $( copy.$c = self.$c.clone(); )*
+                copy.inst.limits = self.inst.limits;
+                Ok(run(&mut copy))
+            }
+
             /// The encoded size of each part [`Self::snap_put`] writes, in
             /// write order (`ast`, `oven`, then each state field): what a
             /// snapshot's size is made of. Normal mode.

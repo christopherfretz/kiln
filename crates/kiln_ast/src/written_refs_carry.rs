@@ -1892,6 +1892,18 @@ mod tests {
         assert_rejected("out-of-range owner", vec![(p1, DeclId::new(ast.decls.len() as u32 + 99))]);
     }
 
+    #[test]
+    fn quiet_selection_gaps_survive_snapshot_restore() {
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        ast.written_refs.add_suspended_instantiations(3);
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        restored.get_written_refs(&mut Reader::new(&bytes), (true, true), 0).unwrap();
+        assert_eq!(restored.written_refs.suspended_instantiations(), 3);
+    }
+
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
     /// recording order with their index rebuilt (a miss noted again after
     /// the restore is kept once); a miss carried twice, or of a

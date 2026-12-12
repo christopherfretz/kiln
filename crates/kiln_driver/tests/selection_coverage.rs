@@ -250,3 +250,120 @@ fn changing_the_definition_time_found_set_opens_both_copies() {
         }
     }
 }
+
+#[test]
+fn prefix_and_module_carry_the_twin_parts() {
+    let dir = scratch("selection-coverage-carry");
+    let (header, tail) =
+        TWINS.split_once("template<class T> bool test(T) requires (T{} == T{}) {").unwrap();
+    let main = format!(
+        "namespace legacy {{\ntemplate<class T> bool test(T) requires (T{{}} == T{{}}) {{{tail}"
+    );
+    std::fs::write(dir.join("p.hpp"), format!("{header}}}\n")).unwrap();
+    std::fs::write(dir.join("main.cpp"), main).unwrap();
+    std::fs::write(dir.join("library.cppm"), format!("export module library;\nexport {TWINS}"))
+        .unwrap();
+    std::fs::write(
+        dir.join("import.cpp"),
+        "import library;\nbool b = legacy::test(legacy::X{});\n",
+    )
+    .unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (producer, pch) in
+            [("-fkiln-written-ref-keys", "keys.pch"), ("-fkiln-written-refs", "plain.pch")]
+        {
+            let made = kiln(&dir, &[compat, producer, "-x", "c++-header", "p.hpp", "-o", pch]);
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+            let used = kiln(
+                &dir,
+                &[
+                    compat,
+                    "-v",
+                    "-fsyntax-only",
+                    "-fkiln-dump-selection-coverage",
+                    "-DINSTANTIATE",
+                    "-include-pch",
+                    pch,
+                    "main.cpp",
+                ],
+            );
+            let diagnostic = String::from_utf8(used.stderr).unwrap();
+            assert!(used.status.success(), "{diagnostic}");
+            assert!(diagnostic.contains("matches; restoring it"), "{diagnostic}");
+            let dump = String::from_utf8(used.stdout).unwrap();
+            if pch == "keys.pch" {
+                assert_eq!(
+                    section(&dump, "2:46"),
+                    ["complete part=Constraint[0] twins=p.hpp:4:46 rows=2"],
+                    "{dump}"
+                );
+                assert_eq!(
+                    section(&dump, "p.hpp:4:46"),
+                    ["complete part=Constraint[0] twins=2:46 rows=2"],
+                    "{dump}"
+                );
+            } else {
+                assert_eq!(section(&dump, "2:46"), ["incomplete(open-group(no-region))"], "{dump}");
+                assert_eq!(section(&dump, "p.hpp:4:46"), ["incomplete(unrecorded)"], "{dump}");
+            }
+        }
+
+        let made = kiln(
+            &dir,
+            &[
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "library.cppm",
+                "-o",
+                "library.pcm",
+            ],
+        );
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let used = kiln(
+            &dir,
+            &[
+                compat,
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-dump-selection-coverage",
+                "-fkiln-bmi-image",
+                "-fmodule-file=library=library.pcm",
+                "import.cpp",
+            ],
+        );
+        let diagnostic = String::from_utf8(used.stderr).unwrap();
+        assert!(used.status.success(), "{diagnostic}");
+        assert!(
+            diagnostic.contains("imported 'library' from its declaration image"),
+            "{diagnostic}"
+        );
+        let dump = String::from_utf8(used.stdout).unwrap();
+        for (site, twin) in [(5, 6), (6, 5)] {
+            assert_eq!(
+                section(&dump, &format!("library.cppm:{site}:46")),
+                [format!("complete part=Constraint[0] twins=library.cppm:{twin}:46 rows=2")],
+                "{dump}",
+            );
+        }
+    }
+}
+
+#[test]
+fn an_invalid_redeclaration_never_certifies() {
+    let dir = scratch("selection-coverage-errors");
+    let code = "template<class T> requires (T::v == 1) struct C;\n\
+                template<class T> requires (T::v == 2) struct C {};\n";
+    std::fs::write(dir.join("invalid.cpp"), code).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out =
+            kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "invalid.cpp"]);
+        assert!(!out.status.success(), "{compat} accepted mismatched constraints");
+        let dump = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(section(&dump, "1:32"), ["incomplete(unit-errors)"], "{dump}");
+    }
+}

@@ -68,6 +68,8 @@ pub(crate) struct WrittenMemos {
     pub(crate) atom: FxHashMap<AtomKey, Arc<[WrittenMemoFact]>>,
     #[snap(skip)]
     captures: Vec<Capture>,
+    #[snap(skip)]
+    selection_replay: Option<Vec<SpecRefId>>,
 }
 
 impl WrittenMemos {
@@ -295,7 +297,25 @@ impl Sema<'_, '_> {
         covers.then_some(SubstDelegation { kind: SubstKind::Alias, template, args, extra: 0 })
     }
 
+    /// Capture replayed rows even when the ordinary table already has them.
+    /// Only a private end-of-unit verifier copy opens this capture.
+    pub(crate) fn selection_replay_rows<R>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Vec<SpecRef>) {
+        self.written_memos.selection_replay = Some(Vec::new());
+        let result = run(self);
+        let ids = self.written_memos.selection_replay.take().expect("open selection replay");
+        let refs = &self.ast.written_refs;
+        let rows =
+            ids.into_iter().map(|id| *refs.spec(id)).filter(|r| r.flags & SPEC_DEAD == 0).collect();
+        (result, rows)
+    }
+
     pub(crate) fn capture_written_memo_row(&mut self, id: SpecRefId) {
+        if let Some(rows) = &mut self.written_memos.selection_replay {
+            rows.push(id);
+        }
         if !self.written_memos.captures.is_empty()
             && let Some((owner, kind)) = self.natural_written_spec_row()
         {

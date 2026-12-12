@@ -527,6 +527,21 @@ impl Sema<'_, '_> {
         Satisfaction { ok, records }
     }
 
+    /// Rechecks the reached copy of a single constraint part in the
+    /// verifier's private semantic state. Keep the constraint evaluator's
+    /// normal short-circuiting and access context.
+    pub(crate) fn sweep_selection_constraint(
+        &mut self,
+        entity: DeclId,
+        expr: ExprId,
+        levels: &MultiLevelArgs,
+        shown: ArgListId,
+        at: Loc,
+    ) -> bool {
+        self.inst.concepts.atom_cache.clear();
+        self.satisfy(entity, &[expr], levels, shown, at, None).ok
+    }
+
     /// A satisfaction check's spelling of its arguments `args`
     /// (§18.14.13): `written` leading positions written (or `formed`),
     /// the rest from `rest`. Nothing for no arguments.
