@@ -1,0 +1,56 @@
+--- a/crates/kiln_ast/src/odr_uses.rs
++++ b/crates/kiln_ast/src/odr_uses.rs
+@@ -930,13 +930,52 @@
+     // golden does not depend on the directory the compile ran from.
+     let names = crate::dump::AstNames::for_keys(ast, sm).with_basename_locations();
+     let mut out = String::new();
++    let probe1616 = std::env::var_os("KILN_ODR_PROBE1616").is_some();
++    if probe1616 {
++        // PROBE ONLY (not part of the change): entities an instantiation
++        // declared that have no step to what they were declared from.
++        for d in ast.decls.ids() {
++            let n = ast.decls.get(d);
++            if !is_entity(ast, d) || ast.first(d) != d || n.has(DeclFlags::IMPLICIT) {
++                continue;
++            }
++            let mut made = false;
++            let mut c = n.ctx();
++            while let Some(x) = c {
++                let k = ast.decls.get(x).kind();
++                if k.is_function() || crate::assoc::is_class_kind(k) {
++                    let fx = ast.first(x);
++                    if ast.instantiated_from(fx).is_some()
++                        || ast.odr_uses.closure_links.contains_key(&fx)
++                    {
++                        made = true;
++                        break;
++                    }
++                    if k.is_function() && ast.decls.get(fx).has(DeclFlags::DEPENDENT_CTX) {
++                        break;
++                    }
++                }
++                c = ast.decls.get(x).ctx();
++            }
++            let edge = ast.odr_uses.decl_edges.iter().any(|&(i, _)| i == d);
++            if made && pattern_step(ast, d).is_none() && !edge {
++                let local = n.kind().payload() == PayloadClass::Var && ast.is_function_local(d);
++                let used = matches!(ast.odr_use(d).map(|u| u.state), Some(OdrUseState::Used));
++                if local {
++                    let _ = writeln!(out, "probe-unlinked-local {:?} {:?}", n.kind(), names.decl_key(d));
++                } else if used && ast.spec_info(d).is_none() {
++                    let _ = writeln!(out, "probe-unlinked-used {:?} {:?}", n.kind(), names.decl_key(d));
++                }
++            }
++        }
++    }
+     for d in ast.decls.ids() {
+         let n = ast.decls.get(d);
+         if !is_entity(ast, d)
+             || ast.first(d) != d
+             || ast.decls.builtin_id(d).is_some()
+             || ast.decls.lib_builtin(d).is_some()
+-            || n.kind().payload() == PayloadClass::Var && n.has(DeclFlags::IMPLICIT)
++            || n.kind().payload() == PayloadClass::Var && n.has(DeclFlags::IMPLICIT) && !probe1616
+             || !in_main(n.loc())
+         {
+             continue;

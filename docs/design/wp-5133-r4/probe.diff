@@ -1,0 +1,649 @@
+diff --git a/crates/kiln_ast/src/odr_uses.rs b/crates/kiln_ast/src/odr_uses.rs
+index 8584abfc2..59a7088d4 100644
+--- a/crates/kiln_ast/src/odr_uses.rs
++++ b/crates/kiln_ast/src/odr_uses.rs
+@@ -294,12 +294,25 @@ struct PatternRec {
+     loc: Loc,
+ }
+ 
++/// What the derived clauses add to one entity: the union of their kinds
++/// and one witness. The witness is chosen by a fixed rule, so the answer
++/// does not depend on the order the clauses run in: a clause of the
++/// entity's own (D1, D2, D3) goes before the roll-up of another entity's
++/// (`ViaSpecialization`); within each, the first in the order of
++/// [`Derived::compute`], which iterates declarations and witnesses in the
++/// order they were made.
++#[derive(Clone, Copy, Debug)]
++struct DerivedUse {
++    kinds: OdrUseKinds,
++    kind: OdrUseKind,
++    loc: Loc,
++}
++
+ /// What the derived clauses add, computed once on the first query.
+ #[derive(Debug, Default)]
+ struct Derived {
+-    /// First declaration -> the kind of the derived clause that makes it
+-    /// used and its witness location.
+-    used: FxHashMap<DeclId, (OdrUseKind, Loc)>,
++    /// First declaration -> what the derived clauses give it.
++    used: FxHashMap<DeclId, DerivedUse>,
+ }
+ 
+ /// The odr-use records of a unit (`Ast::odr_uses`). Off by default; one
+@@ -314,15 +327,21 @@ pub struct OdrUses {
+     rows: FxHashMap<DeclId, Row>,
+     patterns: Vec<PatternRec>,
+     pattern_seen: FxHashSet<(DeclId, Option<DeclId>)>,
+-    /// Pattern witnesses on a variable local to the template being
+-    /// defined: the variable (first declaration) and the first witness's
+-    /// location. D3 reaches its copies in the instantiations
+-    /// ([`OdrUses::note_local_link`]).
+-    local_patterns: FxHashMap<DeclId, Loc>,
+-    /// A variable local to a function an instantiation defined (first
+-    /// declaration) -> the pattern's variable it was declared from: the
+-    /// substituter's map of locals, which `instantiated_from` does not
+-    /// record, followed by the roll-up and by D3.
++    /// The declared-from edges of block-scope declarations, in the order
++    /// they were made: (the entity a declaration of an instantiation
++    /// declares, the entity the template definition's declaration it was
++    /// declared from declares), both first declarations and distinct. D3
++    /// follows them from a witnessed entity to every entity declared
++    /// from it; the roll-up follows them the other way.
++    decl_edges: Vec<(DeclId, DeclId)>,
++    decl_edge_seen: FxHashSet<(DeclId, DeclId)>,
++    /// The edge of an entity that only one declaration declares (a
++    /// variable local to a function an instantiation defined): the
++    /// pattern's variable, a step of [`pattern_chain`], which
++    /// `instantiated_from` does not record. An entity with linkage (a
++    /// block-scope `extern` or function declaration names a
++    /// namespace-scope entity) may be declared from several templates
++    /// and has no entry here.
+     local_links: FxHashMap<DeclId, DeclId>,
+     /// A closure type an instantiation rebuilt (first declaration) -> the
+     /// pattern closure type. Each member of the rebuilt closure continues
+@@ -435,32 +454,23 @@ impl OdrUses {
+         }
+     }
+ 
+-    /// Links the variable `inst`, local to a function an instantiation
+-    /// defined, to the pattern's variable `pattern` it was declared from
+-    /// (both first declarations): the roll-up continues to `pattern`, and
+-    /// a pattern witness on `pattern` reaches `inst` (D3).
+-    pub fn note_local_link(&mut self, inst: DeclId, pattern: DeclId) {
+-        if self.on && inst != pattern {
+-            self.local_links.insert(inst, pattern);
++    /// Records that the entity `inst` is declared by a block-scope
++    /// declaration an instantiation made from the template definition's
++    /// declaration of the entity `pattern` (both first declarations).
++    /// `own` says that `inst` is declared by that one declaration only (a
++    /// block-scope variable definition): the roll-up then continues from
++    /// `inst` to `pattern` as a step of [`pattern_chain`].
++    pub fn note_decl_edge(&mut self, inst: DeclId, pattern: DeclId, own: bool) {
++        if !self.on || inst == pattern {
++            return;
++        }
++        if self.decl_edge_seen.insert((inst, pattern)) {
++            self.decl_edges.push((inst, pattern));
+             self.forget_derived();
+         }
+-    }
+-
+-    /// Records a pattern witness at `loc` on `first`, a variable local to
+-    /// the template being defined (spec/ast.md §29.6.5, D3): the variable
+-    /// gets `pattern` and the kind `Pattern`, and each copy of it in an
+-    /// instantiation ([`OdrUses::note_local_link`]) is used.
+-    pub fn note_local_pattern(&mut self, first: DeclId, loc: Loc, holder: Option<DeclId>) {
+-        self.forget_derived();
+-        self.marks += 1;
+-        let row = self.rows.entry(first).or_insert(Row {
+-            kinds: OdrUseKinds::EMPTY,
+-            witness: None,
+-            pattern: None,
+-        });
+-        row.kinds.insert(OdrUseKind::Pattern);
+-        row.pattern.get_or_insert(OdrWitness { loc, holder, kind: OdrUseKind::Pattern });
+-        self.local_patterns.entry(first).or_insert(loc);
++        if own {
++            self.local_links.insert(inst, pattern);
++        }
+     }
+ 
+     /// Records that the pattern witness of `first` at `loc` was made for a
+@@ -488,39 +498,53 @@ impl OdrUses {
+ 
+ impl Derived {
+     fn compute(ast: &Ast, rec: &OdrUses) -> Derived {
+-        let mut used: FxHashMap<DeclId, (OdrUseKind, Loc)> = FxHashMap::default();
++        let mut used: FxHashMap<DeclId, DerivedUse> = FxHashMap::default();
+         // D3 (spec/ast.md §29.6.5): a pattern witness makes its entity
+-        // used, and the end of its `instantiated_from` chain
+-        // (`ViaSpecialization`), as D1 and D2 do. Instantiation units are
+-        // not tracked yet, so every one is held fail-closed
+-        // (`PatternUnheld`).
++        // used, whatever it is. Instantiation units are not tracked yet,
++        // so every one is held fail-closed (`PatternUnheld`).
++        let mut d3: Vec<(DeclId, Loc)> = Vec::new();
++        let mut d3_seen: FxHashSet<DeclId> = FxHashSet::default();
+         for p in &rec.patterns {
+             let _ = p.unit;
+-            put_derived(ast, &mut used, p.entity, OdrUseKind::PatternUnheld, p.loc);
+-        }
+-        // D3 on a local of a template: the instantiation keeps the
+-        // pattern's node, which names the pattern's variable, so each copy
+-        // of the variable an instantiation declared is used, through every
+-        // level of instantiation (a generic lambda's specialization in a
+-        // function template's).
+-        if !rec.local_patterns.is_empty() {
+-            for &inst in rec.local_links.keys() {
+-                let hit = pattern_chain(ast, inst)
+-                    .into_iter()
+-                    .find_map(|p| rec.local_patterns.get(&p).copied());
+-                if let Some(at) = hit {
+-                    put_derived(ast, &mut used, inst, OdrUseKind::PatternUnheld, at);
++            if d3_seen.insert(p.entity) {
++                d3.push((p.entity, p.loc));
++            }
++        }
++        // D3 across instantiation: the position an instantiation keeps
++        // names the declaration of the template definition, and the
++        // instantiation uses the entity its own declaration declares. So
++        // every entity declared from a witnessed one, through every level
++        // of instantiation, is used as well.
++        if !rec.decl_edges.is_empty() && !d3.is_empty() {
++            let mut from: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
++            for &(inst, pattern) in &rec.decl_edges {
++                from.entry(pattern).or_default().push(inst);
++            }
++            let mut i = 0;
++            while i < d3.len() {
++                let (p, at) = d3[i];
++                i += 1;
++                if let Some(insts) = from.get(&p) {
++                    for &e in insts {
++                        if d3_seen.insert(e) {
++                            d3.push((e, at));
++                        }
++                    }
+                 }
+             }
+         }
++        for &(e, at) in &d3 {
++            put_derived(ast, &mut used, e, OdrUseKind::PatternUnheld, at);
++        }
+         // The roll-up of a record made before its chain was linked: the
+         // eager roll-up at the mark (`Sema::note_odr_use`) covers the rest.
+-        for (&e, row) in &rec.rows {
+-            if let Some(w) = row.witness {
+-                for p in pattern_chain(ast, e) {
+-                    if rec.rows.get(&p).is_none_or(|r| r.witness.is_none()) {
+-                        used.entry(p).or_insert((OdrUseKind::ViaSpecialization, w.loc));
+-                    }
++        let mut recorded: Vec<(DeclId, Loc)> =
++            rec.rows.iter().filter_map(|(&e, r)| r.witness.map(|w| (e, w.loc))).collect();
++        recorded.sort_unstable_by_key(|&(e, _)| e);
++        for &(e, at) in &recorded {
++            for p in pattern_chain(ast, e) {
++                if rec.rows.get(&p).is_none_or(|r| r.witness.is_none()) {
++                    roll_up(&mut used, p, at);
+                 }
+             }
+         }
+@@ -604,6 +628,31 @@ impl Derived {
+                 put_derived(ast, &mut used, f, OdrUseKind::ClassAllocation, at);
+             }
+         }
++        // The roll-up along the declared-from edges `pattern_chain` does
++        // not follow (an entity with linkage is declared from each
++        // template that declares it at block scope): to a fixpoint, a
++        // level of instantiation per pass.
++        for _ in 0..64 {
++            let mut changed = false;
++            for &(inst, pattern) in &rec.decl_edges {
++                let at = match rec.rows.get(&inst).and_then(|r| r.witness) {
++                    Some(w) => Some(w.loc),
++                    None => used.get(&inst).map(|u| u.loc),
++                };
++                let Some(at) = at else { continue };
++                let via = OdrUseKind::ViaSpecialization;
++                if used.get(&pattern).is_none_or(|u| !u.kinds.contains(via)) {
++                    changed = true;
++                    roll_up(&mut used, pattern, at);
++                    for p in pattern_chain(ast, pattern) {
++                        roll_up(&mut used, p, at);
++                    }
++                }
++            }
++            if !changed {
++                break;
++            }
++        }
+         Derived { used }
+     }
+ }
+@@ -612,21 +661,40 @@ impl Derived {
+ /// every templated entity of its chain ([`pattern_chain`]).
+ fn put_derived(
+     ast: &Ast,
+-    used: &mut FxHashMap<DeclId, (OdrUseKind, Loc)>,
++    used: &mut FxHashMap<DeclId, DerivedUse>,
+     f: DeclId,
+     kind: OdrUseKind,
+     at: Loc,
+ ) {
+-    used.entry(f).or_insert((kind, at));
++    match used.get_mut(&f) {
++        Some(u) => {
++            // A clause of the entity's own goes before a roll-up.
++            if u.kind == OdrUseKind::ViaSpecialization {
++                (u.kind, u.loc) = (kind, at);
++            }
++            u.kinds.insert(kind);
++        }
++        None => {
++            used.insert(f, DerivedUse { kinds: OdrUseKinds::of(kind), kind, loc: at });
++        }
++    }
+     for p in pattern_chain(ast, f) {
+-        used.entry(p).or_insert((OdrUseKind::ViaSpecialization, at));
++        roll_up(used, p, at);
+     }
+ }
+ 
++/// Records the roll-up (`ViaSpecialization`) of a use at `at` on `p`.
++fn roll_up(used: &mut FxHashMap<DeclId, DerivedUse>, p: DeclId, at: Loc) {
++    let k = OdrUseKind::ViaSpecialization;
++    used.entry(p)
++        .and_modify(|u| u.kinds.insert(k))
++        .or_insert(DerivedUse { kinds: OdrUseKinds::of(k), kind: k, loc: at });
++}
++
+ /// The declaration first declaration `p` was instantiated or rebuilt
+ /// from, as a first declaration: its `instantiated_from`, else the
+ /// pattern's variable of a local an instantiation declared
+-/// ([`OdrUses::note_local_link`]), else the member of the same role of the
++/// ([`OdrUses::note_decl_edge`]), else the member of the same role of the
+ /// pattern closure of a closure type an instantiation rebuilt
+ /// ([`OdrUses::note_closure_pattern`]).
+ fn pattern_step(ast: &Ast, p: DeclId) -> Option<DeclId> {
+@@ -808,15 +876,15 @@ impl Ast {
+                 pattern,
+             });
+         }
++        let derived = rec.derived(self).used.get(&first).copied();
++        if let Some(u) = derived {
++            kinds = OdrUseKinds(kinds.0 | u.kinds.0);
++        }
+         if let Some(w) = row.and_then(|r| r.witness) {
+-            if let Some(&(k, _)) = rec.derived(self).used.get(&first) {
+-                kinds.insert(k);
+-            }
+             return Some(OdrUse { state: OdrUseState::Used, kinds, witness: Some(w), pattern });
+         }
+-        if let Some(&(kind, loc)) = rec.derived(self).used.get(&first) {
+-            kinds.insert(kind);
+-            let w = OdrWitness { loc, holder: None, kind };
++        if let Some(u) = derived {
++            let w = OdrWitness { loc: u.loc, holder: None, kind: u.kind };
+             return Some(OdrUse { state: OdrUseState::Used, kinds, witness: Some(w), pattern });
+         }
+         let state = if self.decls.get(first).kind() == DeclKind::CXXDestructor
+diff --git a/crates/kiln_parse/tests/odr_uses.rs b/crates/kiln_parse/tests/odr_uses.rs
+index 37e5210f5..2a0198bc2 100644
+--- a/crates/kiln_parse/tests/odr_uses.rs
++++ b/crates/kiln_parse/tests/odr_uses.rs
+@@ -32,7 +32,7 @@ const GROUPS: &[(&str, usize)] = &[
+ ];
+ 
+ /// The totals at compat 22: exact, over-approximate, unknown.
+-const EXPECTED: [usize; 3] = [304, 13, 1];
++const EXPECTED: [usize; 3] = [303, 14, 1];
+ 
+ /// One annotated row: its group, tag and the entity's key (as the dump
+ /// prints it, escapes included).
+@@ -384,8 +384,11 @@ fn d3_witness_of_a_local_of_a_template() {
+     let patterns = ["g3()::s", "g4()::s", "g6()::s", "Outer::g7()::s", "C::m()::s", "g5()::s"];
+     assert_used_with(src, &patterns, OdrUseKind::ViaSpecialization);
+     assert_used_with(src, &["g5<int>()::s"], OdrUseKind::Named);
++    // Named by a template no instantiation uses: the witness's unit is not
++    // tracked, so it counts (fail-closed), as for a non-local entity.
++    assert_used_with(src, &["z()::s"], OdrUseKind::PatternUnheld);
+     for version in [19, 22] {
+-        for key in ["u()::s", "u<int>()::s", "z()::s"] {
++        for key in ["u()::s", "u<int>()::s"] {
+             let a = answer_of(src, version, key);
+             assert_eq!(a.state, OdrUseState::NotUsed, "kiln {version}: {key}: {a:?}");
+         }
+@@ -527,3 +530,96 @@ fn d2_witness_is_per_class() {
+         }
+     }
+ }
++
++/// A pattern witness is a use of the entity it names and of every entity
++/// an instantiation declares from it, whatever scope declares either
++/// (spec/ast.md §29.6.5): a block-scope `extern` names the namespace-scope
++/// variable, before or after that variable's own declaration.
++#[test]
++fn d3_witness_reaches_the_entity_an_instantiation_declares() {
++    let src = "template<int*> struct X {};\n\
++               int ge; int gc; int gd;\n\
++               template<class T> int f1() { extern int ge; X<&ge> x; (void)x; return 0; }\n\
++               int u1 = f1<int>();\n\
++               template<class T> int f3() { extern int gc; int a[&gc != nullptr ? 2 : 1]; return (int)sizeof a; }\n\
++               int u3 = f3<int>();\n\
++               template<class T> int f4() { extern int gd; return [](auto) { X<&gd> x; (void)x; return 0; }(1); }\n\
++               int u4 = f4<int>();\n\
++               template<class T> int h1() { extern int ha; X<&ha> x; (void)x; return 0; }\n\
++               int v1 = h1<int>();\n\
++               int ha;\n\
++               namespace N { template<class T> int h2() { extern int hb; X<&hb> x; (void)x; return 0; } int hb; }\n\
++               int v2 = N::h2<int>();\n\
++               template<class T> int h3() { extern int hc; return [](auto) { X<&hc> x; (void)x; return 0; }(1); }\n\
++               int v3 = h3<int>();\n\
++               int hc;\n\
++               template<class T> int h4() { extern int hd; X<&hd> x; (void)x; return 0; }\n\
++               int hd;\n\
++               template<class T> int h5() { extern int he; X<&he> x; (void)x; return 0; }\n\
++               int v5 = h5<int>() + h5<long>();\n\
++               int he;\n\
++               template<class T> struct A { int m() { extern int hf; X<&hf> x; (void)x; return 0; } };\n\
++               int v6 = A<int>().m();\n\
++               int hf;\n";
++    let vars = ["ge", "gc", "gd", "ha", "N::hb", "hc", "he", "hf"];
++    assert_used_with(src, &vars, OdrUseKind::PatternUnheld);
++    for version in [19, 22] {
++        // No instantiation declares `hd` from the template's declaration.
++        let a = answer_of(src, version, "hd");
++        assert_eq!(a.state, OdrUseState::NotUsed, "kiln {version}: hd: {a:?}");
++    }
++    // A `cleanup` function the instantiation declares from the one the
++    // definition names: a block-scope function declaration, a member of
++    // the current instantiation, a member of a local class.
++    let src = "template<class T> int c1() { void cl(int*); int v __attribute__((cleanup(cl))) = 0; return v; }\n\
++               int w1 = c1<int>();\n\
++               void cl(int*) {}\n\
++               template<class T> struct C {\n\
++                 static void sf(int*) {}\n\
++                 int m() { int v __attribute__((cleanup(sf))) = 0; return v; }\n\
++               };\n\
++               int w2 = C<int>().m();\n\
++               template<class T> int c3() {\n\
++                 struct L { static void lf(int*) {} };\n\
++                 int v __attribute__((cleanup(L::lf))) = 0; return v;\n\
++               }\n\
++               int w3 = c3<int>();\n";
++    let fns = ["cl(int *)", "C<int>::sf(int *)", "c3<int>()::L::lf(int *)"];
++    assert_used_with(src, &fns, OdrUseKind::Implicit);
++    // A static data member named by a class member access.
++    let src = "template<int*> struct X {};\n\
++               struct S { static int sc; static int sd; template<class U> static int svt; };\n\
++               S gs;\n\
++               template<class T> int m1(S s) { X<&s.sc> x; (void)x; return 0; }\n\
++               int w3 = m1<int>(S());\n\
++               template<class T> int m2() { int a[&gs.sd != nullptr ? 2 : 1]; return (int)sizeof a; }\n\
++               int w4 = m2<int>();\n\
++               template<class T> int m3() { X<&gs.svt<long>> x; (void)x; return 0; }\n\
++               int w5 = m3<int>();\n";
++    assert_used_with(src, &["S::sc", "S::sd", "S::svt<long>"], OdrUseKind::PatternUnheld);
++}
++
++/// The kinds of a derived answer are the union over every clause that
++/// applies, in no order of discovery: the same at every clang level
++/// (spec/ast.md §29.6.5).
++#[test]
++fn derived_kinds_do_not_depend_on_the_clang_level() {
++    let src = "template<int*> struct X {};\n\
++               template<class T> int b1() { auto l = [](auto) { static int s; X<&s> x; (void)x; return 0; }; return l(1); }\n\
++               int ub1 = b1<int>();\n\
++               template<class T> int b6(T) { static int s; X<&s> x; (void)x; return [](auto) { static thread_local int t; int a[&t ? 1 : 2]; return (int)sizeof a; }(1); }\n\
++               int ub6 = b6(1);\n";
++    let (a, da, ea) = parse_at(src, 19, true);
++    let (b, db, eb) = parse_at(src, 22, true);
++    assert_eq!((ea, eb), (0, 0));
++    let mut both = 0;
++    for (key, x) in &a {
++        let y = b.get(key).unwrap_or_else(|| panic!("kiln 22: no entity {key}"));
++        let (Some(x), Some(y)) = (x, y) else { continue };
++        assert_eq!((x.state, x.kinds), (y.state, y.kinds), "{key}\n{da}\n{db}");
++        if x.kinds.contains(OdrUseKind::PatternUnheld) && x.kinds.contains(OdrUseKind::ViaSpecialization) {
++            both += 1;
++        }
++    }
++    assert!(both > 0, "a copy that is itself templated has both kinds\n{da}");
++}
+diff --git a/crates/kiln_parse/tests/odr_uses/probes.cpp b/crates/kiln_parse/tests/odr_uses/probes.cpp
+index 13f7ce5db..6edeb8376 100644
+--- a/crates/kiln_parse/tests/odr_uses/probes.cpp
++++ b/crates/kiln_parse/tests/odr_uses/probes.cpp
+@@ -646,7 +646,7 @@ template <class T> int t_dc() {
+   return 0;
+ }
+ template <class T> int t_never() {
+-  static int s; // @N "t_never()::s"
++  static int s; // @N~ "t_never()::s"
+   TX<&s> x;
+   (void)x;
+   return 0;
+diff --git a/crates/kiln_sema/src/class/member_expr.rs b/crates/kiln_sema/src/class/member_expr.rs
+index d5153c103..7463e0f1b 100644
+--- a/crates/kiln_sema/src/class/member_expr.rs
++++ b/crates/kiln_sema/src/class/member_expr.rs
+@@ -2971,8 +2971,15 @@ impl Sema<'_, '_> {
+                     }
+                 } else if kind == DeclKind::CXXMethod {
+                     self.exc_spec_needed(m, loc);
+-                } else if self.unevaluated == 0 && !self.in_template() && kind == DeclKind::Var {
+-                    self.queue_var_odr_use(e, m, ref_init_missing);
++                } else if self.unevaluated == 0 && kind == DeclKind::Var {
++                    if !self.in_template() {
++                        self.queue_var_odr_use(e, m, ref_init_missing);
++                    } else if self.ast.odr_uses.is_on() && !self.in_discarded_statement() {
++                        // The pattern witness of a static data member named
++                        // by a class member access (spec/sema.md §5.2).
++                        let k = self.odr_name_kind();
++                        self.note_odr_pattern(m, loc, k);
++                    }
+                 }
+                 e
+             }
+diff --git a/crates/kiln_sema/src/expr.rs b/crates/kiln_sema/src/expr.rs
+index 5d181a815..90d217fc6 100644
+--- a/crates/kiln_sema/src/expr.rs
++++ b/crates/kiln_sema/src/expr.rs
+@@ -1428,6 +1428,11 @@ impl Sema<'_, '_> {
+         if !in_template && !self.defer_default_use(d, loc) {
+             self.mark_used_as(d, Some(loc), kind);
+         }
++        if in_template && self.ast.odr_uses.is_on() {
++            // The pattern witness of a mark a template definition holds
++            // back (spec/sema.md §5.2).
++            self.note_odr_pattern(d, loc, kind);
++        }
+         // An evaluated reflection can need a concrete function's definition
+         // while the enclosing template pattern is being parsed.
+         self.note_used_for_instantiation(d, loc);
+@@ -3394,24 +3399,18 @@ impl Sema<'_, '_> {
+         } else if self.unevaluated == 0
+             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
+         {
+-            // A local of the template being defined: the instantiation
+-            // may keep the node that names it (a template argument in a
+-            // local's type, an array bound), which names the pattern's
+-            // variable, so the witness reaches the variable's copies in
+-            // the instantiations (D3). A block-scope variable of a
+-            // function that is not a template (named from a generic
+-            // lambda in it) has a witness of its own.
++            // A pattern witness on the entity `d` declares (spec/sema.md
++            // §5.2): an instantiation may keep the node that names it (a
++            // template argument in a local's type, an array bound). The
++            // entities an instantiation declares from it are reached
++            // through `Sema::note_odr_local_link`.
+             if n.kind() == DeclKind::Var
+                 && self.ast.odr_uses.is_on()
+                 && !self.in_discarded_statement()
+             {
+                 let at = self.eloc(e);
+-                if self.ast.is_function_local(d) && n.has(DeclFlags::DEPENDENT_CTX) {
+-                    self.note_odr_local_pattern(d, at);
+-                } else {
+-                    let kind = self.odr_name_kind();
+-                    self.note_odr_pattern(d, at, kind);
+-                }
++                let kind = self.odr_name_kind();
++                self.note_odr_pattern(d, at, kind);
+             }
+             self.note_potential_capture(e, d);
+         }
+diff --git a/crates/kiln_sema/src/meta/mod.rs b/crates/kiln_sema/src/meta/mod.rs
+index eb2eb2732..9e0c4a851 100644
+--- a/crates/kiln_sema/src/meta/mod.rs
++++ b/crates/kiln_sema/src/meta/mod.rs
+@@ -271,6 +271,12 @@ impl Sema<'_, '_> {
+             },
+             _ => return,
+         };
++        // Recorded as a use (record only): the value or address the
++        // operation takes reaches the constant it produces.
++        if self.kind_of(d) == DeclKind::Var && self.ast.odr_uses.is_on() {
++            let f = self.ast.first(d);
++            self.note_odr_use(f, Some(loc), kiln_ast::odr_uses::OdrUseKind::Reflection);
++        }
+         // Only a template's specialization or member has a definition
+         // left to instantiate.
+         if self.kind_of(d) != DeclKind::Var
+diff --git a/crates/kiln_sema/src/odr_uses.rs b/crates/kiln_sema/src/odr_uses.rs
+index 2539fd54d..6036caabe 100644
+--- a/crates/kiln_sema/src/odr_uses.rs
++++ b/crates/kiln_sema/src/odr_uses.rs
+@@ -85,23 +85,32 @@ impl Sema<'_, '_> {
+         }
+     }
+ 
+-    /// Links `inst`, declared by an instantiation from the pattern's
+-    /// declaration `pattern` (the substituter's map of locals), for the
+-    /// roll-up and D3 (`OdrUses::note_local_link`): only a variable local
+-    /// to a function, the one entity that map declares without an
+-    /// `instantiated_from` link.
++    /// Records that `inst` was declared by an instantiation from the
++    /// template definition's declaration `pattern` (the substituter's map
++    /// of locals), for D3 and the roll-up (`OdrUses::note_decl_edge`,
++    /// spec/ast.md §29.6.5). The edge is between the entities: `inst`'s
++    /// may be the instantiation's own (a block-scope variable definition)
++    /// or one with linkage that the block-scope declaration redeclares
++    /// (an `extern` variable, a function), which several templates may
++    /// declare. No edge when both declare the same entity: its witness is
++    /// its own.
+     pub(crate) fn note_odr_local_link(&mut self, inst: DeclId, pattern: DeclId) {
+         if !self.ast.odr_uses.is_on() || inst == pattern {
+             return;
+         }
+         let (i, p) = (self.ast.first(inst), self.ast.first(pattern));
+-        if self.ast.decls.get(i).kind().payload() == kiln_ast::decl::PayloadClass::Var
+-            && odr_uses::is_entity(&self.ast, i)
+-            && self.ast.is_function_local(i)
+-            && self.ast.instantiated_from(i).is_none()
+-        {
+-            self.ast.odr_uses.note_local_link(i, p);
++        if i == p || !odr_uses::is_entity(&self.ast, i) || !odr_uses::is_entity(&self.ast, p) {
++            return;
++        }
++        // Only a block-scope declaration: a member of a specialization has
++        // its `instantiated_from` link and marks of its own.
++        if !self.ast.is_function_local(inst) {
++            return;
+         }
++        let own = self.ast.decls.get(i).kind().payload() == kiln_ast::decl::PayloadClass::Var
++            && self.ast.is_function_local(i)
++            && self.ast.instantiated_from(i).is_none();
++        self.ast.odr_uses.note_decl_edge(i, p, own);
+     }
+ 
+     /// Records a pattern witness: `d` is named at `loc` in a
+@@ -141,20 +150,6 @@ impl Sema<'_, '_> {
+         self.ast.odr_uses.note(f, loc, holder, unit, OdrUseKind::Pattern);
+     }
+ 
+-    /// Records a pattern witness at `loc` on `d`, a variable local to the
+-    /// template being defined (spec/sema.md §5.2 "Pattern witnesses"):
+-    /// the instantiation keeps the node that names it, so each copy of
+-    /// `d` an instantiation declares is used (D3).
+-    #[cold]
+-    pub(crate) fn note_odr_local_pattern(&mut self, d: DeclId, loc: Loc) {
+-        let f = self.ast.first(d);
+-        if !odr_uses::is_entity(&self.ast, f) {
+-            return;
+-        }
+-        let holder = self.odr_holder();
+-        self.ast.odr_uses.note_local_pattern(f, loc, holder);
+-    }
+-
+     /// The kind of the mark of `d` at `loc` an instantiation makes again
+     /// for a node it keeps from the template definition: `Implicit` when
+     /// the definition's mark was ([`Sema::note_odr_pattern`]), else the
+diff --git a/crates/kiln_sema/src/templ/subst/anon.rs b/crates/kiln_sema/src/templ/subst/anon.rs
+index 82843ac31..8840eb965 100644
+--- a/crates/kiln_sema/src/templ/subst/anon.rs
++++ b/crates/kiln_sema/src/templ/subst/anon.rs
+@@ -216,6 +216,7 @@ impl Substituter<'_, '_, '_> {
+         if nodes.is_empty() {
+             return;
+         }
++        self.note_instantiated_cleanup_uses(&nodes);
+         let mut out = self.subst_attr_nodes(spec, def, &nodes);
+         self.instantiated_pure_const(spec, &mut out);
+         self.sema.builder().append_attrs(spec, &out);
+@@ -443,11 +444,41 @@ impl Substituter<'_, '_, '_> {
+         if nodes.is_empty() || ast.attrs.of_decl(spec) != kiln_ast::ids::ListId::EMPTY {
+             return;
+         }
++        self.note_instantiated_cleanup_uses(&nodes);
+         let mut out = self.subst_attr_nodes(spec, def, &nodes);
+         self.instantiated_pure_const(spec, &mut out);
+         let _ = self.sema.builder().attach_attrs(spec, &out);
+     }
+ 
++    /// Records the odr-use an instantiated variable's `cleanup` attribute
++    /// makes of the function the instantiation declared from the one the
++    /// definition names (a member of the current instantiation, a member
++    /// of a local class, a block-scope function declaration): the copied
++    /// attribute keeps the definition's function, whose pattern witness
++    /// does not reach it (spec/ast.md §29.6.5). A record only: `USED` is
++    /// unchanged.
++    fn note_instantiated_cleanup_uses(&mut self, nodes: &[(AttrId, AttrNode)]) {
++        if !self.sema.ast.odr_uses.is_on() {
++            return;
++        }
++        for &(_, node) in nodes {
++            if node.kind != AttrKind::CLEANUP {
++                continue;
++            }
++            let Some(f) = DeclId::from_raw(node.a) else { continue };
++            if !self.sema.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX) {
++                continue;
++            }
++            let loc = kiln_source::Loc::from_raw(node.b);
++            if let Ok(x) = self.find_instantiated_decl(f, loc) {
++                let (x, f) = (self.sema.ast.first(x), self.sema.ast.first(f));
++                if x != f {
++                    self.sema.note_odr_use(x, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
++                }
++            }
++        }
++    }
++
+     /// The attributes of pattern parameter `p` for its instantiation
+     /// `np` (clang `SubstParmVarDecl` → `InstantiateAttrs`, WP-2476):
+     /// each copied, inherited ones too, with a dependent argument
+diff --git a/tests/conformance/basic.def.odr/odr-use/m08-protocols-clean.odr b/tests/conformance/basic.def.odr/odr-use/m08-protocols-clean.odr
+index 0ac6ec004..97ec6c13f 100644
+--- a/tests/conformance/basic.def.odr/odr-use/m08-protocols-clean.odr
++++ b/tests/conformance/basic.def.odr/odr-use/m08-protocols-clean.odr
+@@ -6,6 +6,6 @@ odr-use not-used - "Task::promise_type::final_suspend()"
+ odr-use not-used - "Task::promise_type::return_void()"
+ odr-use not-used - "Task::promise_type::unhandled_exception()"
+ odr-use not-used - "rf(type-parameter-0-0 &)"
+-odr-use not-used pattern "rf(type-parameter-0-0 &)::s" pattern 20:19
+-odr-use not-used pattern "rf(type-parameter-0-0 &)::x" pattern 20:24
++odr-use used pattern-unheld,pattern "rf(type-parameter-0-0 &)::s" witness 20:19 pattern 20:19
++odr-use used pattern-unheld,pattern "rf(type-parameter-0-0 &)::x" witness 20:24 pattern 20:24
+ odr-use not-used - "coro(type-parameter-0-0)"

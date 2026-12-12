@@ -1,0 +1,29 @@
+f9_.cpp    ge                                         r3: not-used pattern                   new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+f9_.cpp    gc                                         r3: not-used pattern                   new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+f9_.cpp    gd                                         r3: not-used pattern                   new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+f9_.cpp    ge4                                        r3: used pattern-unheld,pattern        new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+p2_.cpp    ha                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+p2_.cpp    hf                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+p2_.cpp    hg                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+p2_.cpp    N::hi                                      r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+p2_.cpp    hj                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+p2_.cpp    hh                                         r3: not-used -                         new19: not-used -                                   new22: not-used -
+h2_.cpp    hk                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+h2_.cpp    hm                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+h2_.cpp    hn                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+h2_.cpp    ho                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+h2_.cpp    hp                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+h2_.cpp    hq                                         r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+h2_.cpp    M::hr                                      r3: not-used -                         new19: used pattern-unheld                          new22: used pattern-unheld
+h2_.cpp    hr                                         r3: not-used -                         new19: not-used -                                   new22: not-used -
+cg2_.cpp   cl2(int *)                                 r3: not-used -                         new19: used implicit,pattern-unheld                 new22: used implicit,pattern-unheld
+cg2_.cpp   C<int>::sf(int *)                          r3: not-used -                         new19: used implicit                                new22: used implicit
+cg2_.cpp   f9<int>()::L::lf(int *)                    r3: not-used -                         new19: used implicit                                new22: used implicit
+h5_.cpp    S::sc                                      r3: not-used -                         new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+h5_.cpp    S::sd                                      r3: not-used -                         new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+h5_.cpp    S::se                                      r3: not-used -                         new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+h5_.cpp    S::sh                                      r3: not-used -                         new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+h8_.cpp    S::svt<long>                               r3: not-used -                         new19: used pattern-unheld,pattern                  new22: used pattern-unheld,pattern
+h7_.cpp    gv1                                        r3: not-used -                         new19: used reflection                              new22: used reflection
+h7_.cpp    S::sm                                      r3: not-used -                         new19: used reflection                              new22: used reflection
+h6_.cpp    gv3                                        r3: not-used -                         new19: used reflection                              new22: used reflection
