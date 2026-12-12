@@ -1,269 +1,389 @@
-15:19-15:20  type  'T' -> T@15:16 in=mk@15:21
-16:87-16:88  type  'X' -> n::X@16:22 in=(anonymous)@16:88
-19:28-19:29  expr  'g' -> (dependent) in=S@19:50 def=0+adl
-19:28-19:29  expr  'g' -> n::g@16:85 spec=S@19:50 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-19:28-19:29  expr  'g' -> n::g@16:85 key=nttp-type:S@19:50<n::X>#1 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-19:33-19:34  type  'T' -> T@19:16 in=S@19:50
-19:30-19:32  expr  'mk' -> (dependent) in=S@19:50 def=1+adl
-19:30-19:32  expr  'mk' def=mk@15:21
-19:30-19:32  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=S@19:50 adl-ns= routes=ord(::->mk@15:21)
-19:30-19:32  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 key=nttp-type:S@19:50<n::X>#1 adl-ns= routes=ord(::->mk@15:21)
-19:79-19:80  expr  'N' -> N@19:40 in=S::v@19:75
-20:17-20:18  nns  'n' -> n@16:11 in=static_assert@20:1 routes=ord(::->n@16:11)
-20:20-20:21  type  'X' -> n::X@16:22 q=20:17 in=static_assert@20:1 routes=qual(n@16:11->n::X@16:22)
-20:15-20:16  nns  'S' -> S@19:50 in=static_assert@20:1
-20:27-20:28  expr  'v' -> S<n::X, '\x03'>::v@19:75 q=20:15 in=static_assert@20:1
-21:28-21:29  expr  'g' -> (dependent) in=fn@21:57 def=0+adl
-21:28-21:29  expr  'g' -> n::g@16:85 spec=fn<n::X, '\x05'>@21:57 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-21:28-21:29  expr  'g' -> n::g@16:85 key=nttp-type:fn@21:57<n::X>#1 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-21:33-21:34  type  'T' -> T@21:16 in=fn@21:57
-21:30-21:32  expr  'mk' -> (dependent) in=fn@21:57 def=1+adl
-21:30-21:32  expr  'mk' def=mk@15:21
-21:30-21:32  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=fn<n::X, '\x05'>@21:57 adl-ns= routes=ord(::->mk@15:21)
-21:30-21:32  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 key=nttp-type:fn@21:57<n::X>#1 adl-ns= routes=ord(::->mk@15:21)
-21:71-21:72  expr  'N' -> N@21:40 in=fn@21:57
-22:18-22:19  nns  'n' -> n@16:11 in=static_assert@22:1 routes=ord(::->n@16:11)
-22:21-22:22  type  'X' -> n::X@16:22 q=22:18 in=static_assert@22:1 routes=qual(n@16:11->n::X@16:22)
-22:15-22:17  expr  'fn' -> fn<n::X, '\x05'>@21:57 found=fn@21:57 in=static_assert@22:1 adl-ns= routes=ord(::->fn@21:57)
-23:28-23:29  expr  'g' -> (dependent) in=fi@23:57 def=0+adl
-23:28-23:29  expr  'g' -> n::g@16:85 spec=fi<n::X, '\x06'>@23:57 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-23:28-23:29  expr  'g' -> n::g@16:85 key=nttp-type:fi@23:57<n::X>#1 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-23:33-23:34  type  'T' -> T@23:16 in=fi@23:57
-23:30-23:32  expr  'mk' -> (dependent) in=fi@23:57 def=1+adl
-23:30-23:32  expr  'mk' def=mk@15:21
-23:30-23:32  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=fi<n::X, '\x06'>@23:57 adl-ns= routes=ord(::->mk@15:21)
-23:30-23:32  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 key=nttp-type:fi@23:57<n::X>#1 adl-ns= routes=ord(::->mk@15:21)
-23:71-23:72  expr  'N' -> N@23:40 in=fi@23:57
-24:50-24:51  type  'U' -> U@24:16 in=gi@24:33
-24:47-24:49  expr  'fi' -> (dependent) in=gi@24:33 def=1+adl
-24:47-24:49  expr  'fi' def=fi@23:57
-24:47-24:49  expr  'fi' -> fi<n::X, '\x06'>@23:57 found=fi@23:57 spec=gi<n::X>@24:33 adl-ns= routes=ord(::->fi@23:57)
-25:18-25:19  nns  'n' -> n@16:11 in=static_assert@25:1 routes=ord(::->n@16:11)
-25:21-25:22  type  'X' -> n::X@16:22 q=25:18 in=static_assert@25:1 routes=qual(n@16:11->n::X@16:22)
-25:15-25:17  expr  'gi' -> gi<n::X>@24:33 found=gi@24:33 in=static_assert@25:1 adl-ns= routes=ord(::->gi@24:33)
-27:36-27:37  expr  'g' -> (dependent) in=r@27:64 def=0+adl
-27:36-27:37  expr  'g' -> (unresolved) key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 how=adl adl-ns=m@17:11 adl-cls=m::Y@17:22 adl-bring=m@17:11<-m::Y@17:22 routes=none failed
-27:41-27:42  type  'T' -> T@27:16 in=r@27:64
-27:38-27:40  expr  'mk' -> (dependent) in=r@27:64 def=1+adl
-27:38-27:40  expr  'mk' def=mk@15:21
-27:38-27:40  expr  'mk' -> mk<m::Y>@15:21 found=mk@15:21 key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 adl-ns= routes=ord(::->mk@15:21) failed
-29:18-29:19  nns  'm' -> m@17:11 in=static_assert@29:1 routes=ord(::->m@17:11)
-29:21-29:22  type  'Y' -> m::Y@17:22 q=29:18 in=static_assert@29:1 routes=qual(m@17:11->m::Y@17:22)
-29:16-29:17  expr  'r' -> r<m::Y>@28:34 found=r@28:34 in=static_assert@29:1 adl-ns= routes=ord(::->r@28:34)
-31:38-31:39  expr  'g' -> (dependent) in=B3@31:58 def=0+adl
-31:38-31:39  expr  'g' -> n::g@16:85 spec=B3@31:58 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-31:38-31:39  expr  'g' -> n::g@16:85 key=default:B3@31:58<n::X>#1 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-31:43-31:44  type  'T' -> T@31:16 in=B3@31:58
-31:40-31:42  expr  'mk' -> (dependent) in=B3@31:58 def=1+adl
-31:40-31:42  expr  'mk' def=mk@15:21
-31:40-31:42  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=B3@31:58 adl-ns= routes=ord(::->mk@15:21)
-31:40-31:42  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 key=default:B3@31:58<n::X>#1 adl-ns= routes=ord(::->mk@15:21)
-32:63-32:64  type  'T' -> T@32:41 in=(anonymous)@32:65
-32:61-32:62  template  'U' -> U@32:32 in=(anonymous)@32:65
-33:15-33:17  expr  'tt' -> tt<B3, X>@32:58 found=tt@32:58 in=static_assert@33:1 how=both adl-ns=::,n@16:11 adl-cls=B3@31:58,n::X@16:22 adl-bring=::<-B3@31:58;n@16:11<-n::X@16:22 routes=ord(::->tt@32:58),adl-ns(::->tt@32:58)
-33:21-33:22  nns  'n' -> n@16:11 in=static_assert@33:1 routes=ord(::->n@16:11)
-33:24-33:25  type  'X' -> n::X@16:22 q=33:21 in=static_assert@33:1 routes=qual(n@16:11->n::X@16:22)
-33:18-33:20  template  'B3' -> B3@31:58 in=static_assert@33:1
-34:34-34:35  type  'T' -> T@34:16 in=(anonymous)@34:35
-35:36-35:37  expr  'g' -> (dependent) in=GA@35:55 def=0+adl
-35:36-35:37  expr  'g' -> n::g@16:85 spec=<deduction guide for GA><n::X>@35:49 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-35:36-35:37  expr  'g' -> n::g@16:85 key=default:GA@35:55<n::X>#1 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-35:41-35:42  type  'T' -> T@35:16 in=GA@35:55
-35:38-35:40  expr  'mk' -> (dependent) in=GA@35:55 def=1+adl
-35:38-35:40  expr  'mk' def=mk@15:21
-35:38-35:40  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=<deduction guide for GA><n::X>@35:49 adl-ns= routes=ord(::->mk@15:21)
-35:38-35:40  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 key=default:GA@35:55<n::X>#1 adl-ns= routes=ord(::->mk@15:21)
-35:63-35:64  type  'T' -> T@35:16 in=GA@35:55
-35:60-35:62  template  'G3' -> G3@34:26 in=GA@35:55
-36:1-36:3  template  'GA' -> GA@35:55 in=ga@36:4
-36:7-36:8  nns  'n' -> n@16:11 in=ga@36:4 routes=ord(::->n@16:11)
-36:10-36:11  type  'X' -> n::X@16:22 q=36:7 in=ga@36:4 routes=qual(n@16:11->n::X@16:22)
-38:57-38:58  nns  'T' -> T@38:16 in=HasType@38:27
-38:60-38:64  type  'type' -> (dependent) q=38:57 in=HasType@38:27 dep-lookup=type-member
-38:60-38:64  type  'type' -> n::X::type@16:32 spec=HasType@38:27
-38:60-38:64  type  'type' -> n::X::type@16:32 key=sat:HasType@38:27<n::X>
-39:36-39:37  type  'T' -> T@39:16 in=k@39:56
-39:28-39:35  concept  'HasType' -> HasType@38:27 in=k@39:56
-39:48-39:49  nns  'T' -> T@39:16 in=k@39:56
-39:51-39:55  type  'type' -> (dependent) q=39:48 in=k@39:56 dep-lookup=type-member
-39:51-39:55  type  'type' -> n::X::type@16:32 spec=k<n::X>@39:56
-39:58-39:59  type  'T' -> T@39:16 in=(anonymous)@39:59
-40:20-40:21  expr  'k' -> k<n::X>@39:56 found=k@39:56 in=K@40:7 adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=ord(::->k@39:56)
-40:22-40:23  nns  'n' -> n@16:11 in=K@40:7 routes=ord(::->n@16:11)
-40:25-40:26  type  'X' -> n::X@16:22 q=40:22 in=K@40:7 routes=qual(n@16:11->n::X@16:22)
-42:36-42:37  type  'T' -> T@42:16 in=P@42:46
-42:28-42:35  concept  'HasType' -> HasType@38:27 in=P@42:46
-42:48-42:49  type  'T' -> T@42:16 in=P@42:46
-42:46-42:47  spec-target  'P' -> P@41:26 in=P@42:46
-43:17-43:18  nns  'n' -> n@16:11 in=static_assert@43:1 routes=ord(::->n@16:11)
-43:20-43:21  type  'X' -> n::X@16:22 q=43:17 in=static_assert@43:1 routes=qual(n@16:11->n::X@16:22)
-43:15-43:16  nns  'P' -> P@41:26 in=static_assert@43:1
-43:26-43:27  expr  'v' -> P<n::X *>::v@42:76 q=43:15 in=static_assert@43:1
-44:18-44:25  concept  'HasType' -> HasType@38:27 in=(anonymous)@44:30
-45:15-45:17  expr  'tc' -> tc<n::X>@44:15 found=tc@44:15 in=static_assert@45:1 adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=ord(::->tc@44:15)
-45:18-45:19  nns  'n' -> n@16:11 in=static_assert@45:1 routes=ord(::->n@16:11)
-45:21-45:22  type  'X' -> n::X@16:22 q=45:18 in=static_assert@45:1 routes=qual(n@16:11->n::X@16:22)
-46:59-46:60  nns  'T' -> T@46:16 in=M::mf@46:44
-46:62-46:64  expr  'ok' -> (dependent) q=46:59 in=M::mf@46:44 dep-lookup=type-member
-46:62-46:64  expr  'ok' -> n::X::ok@16:66 spec=M<n::X>::mf@46:44
-46:62-46:64  expr  'ok' -> n::X::ok@16:66 key=sat:M<n::X>::mf@46:44<n::X>
-47:17-47:18  nns  'n' -> n@16:11 in=static_assert@47:1 routes=ord(::->n@16:11)
-47:20-47:21  type  'X' -> n::X@16:22 q=47:17 in=static_assert@47:1 routes=qual(n@16:11->n::X@16:22)
-47:15-47:16  template  'M' -> M@46:26 in=static_assert@47:1
-47:25-47:27  member  'mf' -> M<n::X>::mf@46:44 in=static_assert@47:1
-49:49-49:50  expr  'g' -> (dependent) in=CP2@49:36 def=0+adl
-49:49-49:50  expr  'g' -> n::g@16:85 spec=CP2@49:36 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-49:49-49:50  expr  'g' -> n::g@16:85 key=sat:CP2@49:36<n::X, (no value)> how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-49:54-49:55  type  'T' -> T@49:16 in=CP2@49:36
-49:51-49:53  expr  'mk' -> (dependent) in=CP2@49:36 def=1+adl
-49:51-49:53  expr  'mk' def=mk@15:21
-49:51-49:53  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=CP2@49:36 adl-ns= routes=ord(::->mk@15:21)
-49:51-49:53  expr  'mk' -> mk<n::X>@15:21 found=mk@15:21 key=sat:CP2@49:36<n::X, (no value)> adl-ns= routes=ord(::->mk@15:21)
-49:76-49:77  type  'U' -> U@49:25 in=CP2@49:36
-50:40-50:41  type  'T' -> T@50:16 in=Mapped@50:27
-50:52-50:53  nns  'T' -> T@50:16 in=Mapped@50:27
-50:55-50:62  type  'missing' -> (dependent) q=50:52 in=Mapped@50:27 dep-lookup=type-member
-50:55-50:62  type  'missing' -> (unresolved) key=sat:Mapped@50:27<n::X>
-50:36-50:39  concept  'CP2' -> CP2@49:36 in=Mapped@50:27
-51:22-51:23  nns  'n' -> n@16:11 in=static_assert@51:1 routes=ord(::->n@16:11)
-51:25-51:26  type  'X' -> n::X@16:22 q=51:22 in=static_assert@51:1 routes=qual(n@16:11->n::X@16:22)
-51:15-51:21  concept  'Mapped' -> Mapped@50:27 in=static_assert@51:1
-53:19-53:20  type  'T' -> T@53:16 in=IC@53:31
-53:53-53:54  type  'T' -> T@53:16 in=IC::value@53:55
-53:63-53:64  expr  'V' -> V@53:21 in=IC::value@53:55
-54:19-54:20  type  'T' -> T@54:16 in=SameType@54:29
-56:19-56:22  spec-target  'Fmt' -> Fmt@55:26 in=Fmt@56:19
-58:29-58:30  type  'T' -> T@57:16 in=(anonymous)@58:32
-59:47-59:50  type  'Sig' -> HasFmt::Sig@58:18 in=(anonymous)@59:65
-59:53-59:54  nns  'U' -> U@59:18 in=(anonymous)@59:65
-59:56-59:62  expr  'format' -> (dependent) q=59:53 in=(anonymous)@59:65 dep-lookup=type-member
-59:56-59:62  expr  'format' -> Fmt<int>::format@56:42 spec=HasFmt<int>::test<Fmt<int>>@59:33
-59:52-59:53  operator  '&' -> (dependent) in=(anonymous)@59:65 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
-59:52-59:53  operator  '&' -> (builtin) spec=HasFmt<int>::test<Fmt<int>>@59:33 how=builtin routes=none
-59:38-59:46  template  'SameType' -> SameType@54:29 in=(anonymous)@59:65
-61:45-61:46  type  'T' -> T@57:16 in=HasFmt::value@61:21
-61:41-61:44  template  'Fmt' -> Fmt@55:26 in=HasFmt::value@61:21
-61:36-61:40  expr  'test' -> (dependent) in=HasFmt::value@61:21 def=2
-61:36-61:40  expr  'test' def=HasFmt::test@59:33
-61:36-61:40  expr  'test' def=HasFmt::test@60:35
-61:36-61:40  expr  'test' -> HasFmt<int>::test<Fmt<int>>@59:33 found=HasFmt<int>::test@59:33 spec=HasFmt<int>@57:26 routes=none
-61:36-61:40  expr  'test' -> HasFmt<int>::test<Fmt<int>>@59:33 found=HasFmt<int>::test@59:33 key=var-init:HasFmt::value@61:21<int> routes=none
-63:52-63:53  type  'T' -> T@63:16 in=UsesFmt@63:26
-63:45-63:51  nns  'HasFmt' -> HasFmt@57:26 in=UsesFmt@63:26
-63:56-63:61  expr  'value' -> (dependent) q=63:45 in=UsesFmt@63:26 dep-lookup=type-member
-63:56-63:61  expr  'value' -> HasFmt<int>::value@61:21 spec=UsesFmt<int>@63:26
-63:56-63:61  expr  'value' -> HasFmt<int>::value@61:21 key=base-clause:UsesFmt@63:26<int>
-63:36-63:38  base  'IC' -> IC@53:31 in=UsesFmt@63:26
-64:15-64:22  nns  'UsesFmt' -> UsesFmt@63:26 in=static_assert@64:1
-64:29-64:34  expr  'value' -> IC<bool, true>::value@53:55 q=64:15 in=static_assert@64:1
-keys  key=alias:GA@35:55<n::X, char> rows=0 unaccounted=0 cert=1
-keys  key=alias:GA@35:55<n::X, char> place=written:template@36:1
-keys  key=alias:GA@35:55<n::X, char> root[0]=G3<n::X>
-keys  key=alias:GA@35:55<n::X, char> spelling arg[0]=formed:X
-keys  key=alias:GA@35:55<n::X, char> spelling arg[1]=formed:decltype(g(mk<n::X>()))
-keys  key=base-clause:UsesFmt@63:26<int> rows=1 unaccounted=0 cert=1
-keys  key=base-clause:UsesFmt@63:26<int> delegation=var-init:HasFmt::value@61:21<int>
-keys  key=base-clause:UsesFmt@63:26<int> place=unplaced reason=class-definition
-keys  key=base-clause:UsesFmt@63:26<int> root[0]=IC<bool, HasFmt<int>::value>
-keys  key=base-clause:UsesFmt@63:26<int> spelling arg[0]=canonical-only:specialization
-keys  key=constexpr-body:fi@23:57<n::X, '\x06'> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:fi@23:57<n::X, '\x06'> place=unplaced reason=unswept:spec-replay
-keys  key=constexpr-body:fi@23:57<n::X, '\x06'> spelling arg[0]=canonical-only:specialization
-keys  key=constexpr-body:fi@23:57<n::X, '\x06'> spelling arg[1]=canonical-only:specialization
-keys  key=constexpr-body:fn@21:57<n::X, '\x05'> rows=0 unaccounted=0 cert=1
-keys  key=constexpr-body:fn@21:57<n::X, '\x05'> place=unplaced reason=unswept:spec-replay
-keys  key=constexpr-body:fn@21:57<n::X, '\x05'> spelling arg[0]=canonical-only:specialization
-keys  key=constexpr-body:fn@21:57<n::X, '\x05'> spelling arg[1]=canonical-only:specialization
+16:19-16:20  type  'T' -> T@16:16 in=mk@16:21
+17:87-17:88  type  'X' -> n::X@17:22 in=(anonymous)@17:88
+20:28-20:29  expr  'g' -> (dependent) in=S@20:50 def=0+adl
+20:28-20:29  expr  'g' -> n::g@17:85 spec=S@20:50 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+20:28-20:29  expr  'g' -> n::g@17:85 key=nttp-type:S@20:50<n::X>#1 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+20:33-20:34  type  'T' -> T@20:16 in=S@20:50
+20:30-20:32  expr  'mk' -> (dependent) in=S@20:50 def=1+adl
+20:30-20:32  expr  'mk' def=mk@16:21
+20:30-20:32  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=S@20:50 adl-ns= routes=ord(::->mk@16:21)
+20:30-20:32  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=nttp-type:S@20:50<n::X>#1 adl-ns= routes=ord(::->mk@16:21)
+20:79-20:80  expr  'N' -> N@20:40 in=S::v@20:75
+21:17-21:18  nns  'n' -> n@17:11 in=static_assert@21:1 routes=ord(::->n@17:11)
+21:20-21:21  type  'X' -> n::X@17:22 q=21:17 in=static_assert@21:1 routes=qual(n@17:11->n::X@17:22)
+21:15-21:16  nns  'S' -> S@20:50 in=static_assert@21:1
+21:27-21:28  expr  'v' -> S<n::X, '\x03'>::v@20:75 q=21:15 in=static_assert@21:1
+22:28-22:29  expr  'g' -> (dependent) in=fn@22:57 def=0+adl
+22:28-22:29  expr  'g' -> n::g@17:85 spec=fn<n::X, '\x05'>@22:57 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+22:28-22:29  expr  'g' -> n::g@17:85 key=nttp-type:fn@22:57<n::X>#1 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+22:33-22:34  type  'T' -> T@22:16 in=fn@22:57
+22:30-22:32  expr  'mk' -> (dependent) in=fn@22:57 def=1+adl
+22:30-22:32  expr  'mk' def=mk@16:21
+22:30-22:32  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=fn<n::X, '\x05'>@22:57 adl-ns= routes=ord(::->mk@16:21)
+22:30-22:32  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=nttp-type:fn@22:57<n::X>#1 adl-ns= routes=ord(::->mk@16:21)
+22:71-22:72  expr  'N' -> N@22:40 in=fn@22:57
+23:18-23:19  nns  'n' -> n@17:11 in=static_assert@23:1 routes=ord(::->n@17:11)
+23:21-23:22  type  'X' -> n::X@17:22 q=23:18 in=static_assert@23:1 routes=qual(n@17:11->n::X@17:22)
+23:15-23:17  expr  'fn' -> fn<n::X, '\x05'>@22:57 found=fn@22:57 in=static_assert@23:1 adl-ns= routes=ord(::->fn@22:57)
+24:28-24:29  expr  'g' -> (dependent) in=fi@24:57 def=0+adl
+24:28-24:29  expr  'g' -> n::g@17:85 spec=fi<n::X, '\x06'>@24:57 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+24:28-24:29  expr  'g' -> n::g@17:85 key=nttp-type:fi@24:57<n::X>#1 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+24:33-24:34  type  'T' -> T@24:16 in=fi@24:57
+24:30-24:32  expr  'mk' -> (dependent) in=fi@24:57 def=1+adl
+24:30-24:32  expr  'mk' def=mk@16:21
+24:30-24:32  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=fi<n::X, '\x06'>@24:57 adl-ns= routes=ord(::->mk@16:21)
+24:30-24:32  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=nttp-type:fi@24:57<n::X>#1 adl-ns= routes=ord(::->mk@16:21)
+24:71-24:72  expr  'N' -> N@24:40 in=fi@24:57
+25:50-25:51  type  'U' -> U@25:16 in=gi@25:33
+25:47-25:49  expr  'fi' -> (dependent) in=gi@25:33 def=1+adl
+25:47-25:49  expr  'fi' def=fi@24:57
+25:47-25:49  expr  'fi' -> fi<n::X, '\x06'>@24:57 found=fi@24:57 spec=gi<n::X>@25:33 adl-ns= routes=ord(::->fi@24:57)
+26:18-26:19  nns  'n' -> n@17:11 in=static_assert@26:1 routes=ord(::->n@17:11)
+26:21-26:22  type  'X' -> n::X@17:22 q=26:18 in=static_assert@26:1 routes=qual(n@17:11->n::X@17:22)
+26:15-26:17  expr  'gi' -> gi<n::X>@25:33 found=gi@25:33 in=static_assert@26:1 adl-ns= routes=ord(::->gi@25:33)
+28:36-28:37  expr  'g' -> (dependent) in=r@28:64 def=0+adl
+28:36-28:37  expr  'g' -> (unresolved) key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 how=adl adl-ns=m@18:11 adl-cls=m::Y@18:22 adl-bring=m@18:11<-m::Y@18:22 routes=none failed
+28:41-28:42  type  'T' -> T@28:16 in=r@28:64
+28:38-28:40  expr  'mk' -> (dependent) in=r@28:64 def=1+adl
+28:38-28:40  expr  'mk' def=mk@16:21
+28:38-28:40  expr  'mk' -> mk<m::Y>@16:21 found=mk@16:21 key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 adl-ns= routes=ord(::->mk@16:21) failed
+30:18-30:19  nns  'm' -> m@18:11 in=static_assert@30:1 routes=ord(::->m@18:11)
+30:21-30:22  type  'Y' -> m::Y@18:22 q=30:18 in=static_assert@30:1 routes=qual(m@18:11->m::Y@18:22)
+30:16-30:17  expr  'r' -> r<m::Y>@29:34 found=r@29:34 in=static_assert@30:1 adl-ns= routes=ord(::->r@29:34)
+32:38-32:39  expr  'g' -> (dependent) in=B3@32:58 def=0+adl
+32:38-32:39  expr  'g' -> n::g@17:85 spec=B3@32:58 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+32:38-32:39  expr  'g' -> n::g@17:85 key=default:B3@32:58<n::X>#1 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+32:43-32:44  type  'T' -> T@32:16 in=B3@32:58
+32:40-32:42  expr  'mk' -> (dependent) in=B3@32:58 def=1+adl
+32:40-32:42  expr  'mk' def=mk@16:21
+32:40-32:42  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=B3@32:58 adl-ns= routes=ord(::->mk@16:21)
+32:40-32:42  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=default:B3@32:58<n::X>#1 adl-ns= routes=ord(::->mk@16:21)
+33:63-33:64  type  'T' -> T@33:41 in=(anonymous)@33:65
+33:61-33:62  template  'U' -> U@33:32 in=(anonymous)@33:65
+34:15-34:17  expr  'tt' -> tt<B3, X>@33:58 found=tt@33:58 in=static_assert@34:1 how=both adl-ns=::,n@17:11 adl-cls=B3@32:58,n::X@17:22 adl-bring=::<-B3@32:58;n@17:11<-n::X@17:22 routes=ord(::->tt@33:58),adl-ns(::->tt@33:58)
+34:21-34:22  nns  'n' -> n@17:11 in=static_assert@34:1 routes=ord(::->n@17:11)
+34:24-34:25  type  'X' -> n::X@17:22 q=34:21 in=static_assert@34:1 routes=qual(n@17:11->n::X@17:22)
+34:18-34:20  template  'B3' -> B3@32:58 in=static_assert@34:1
+35:34-35:35  type  'T' -> T@35:16 in=(anonymous)@35:35
+36:36-36:37  expr  'g' -> (dependent) in=GA@36:55 def=0+adl
+36:36-36:37  expr  'g' -> n::g@17:85 spec=<deduction guide for GA><n::X>@36:49 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+36:36-36:37  expr  'g' -> n::g@17:85 key=default:GA@36:55<n::X>#1 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+36:41-36:42  type  'T' -> T@36:16 in=GA@36:55
+36:38-36:40  expr  'mk' -> (dependent) in=GA@36:55 def=1+adl
+36:38-36:40  expr  'mk' def=mk@16:21
+36:38-36:40  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=<deduction guide for GA><n::X>@36:49 adl-ns= routes=ord(::->mk@16:21)
+36:38-36:40  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=default:GA@36:55<n::X>#1 adl-ns= routes=ord(::->mk@16:21)
+36:63-36:64  type  'T' -> T@36:16 in=GA@36:55
+36:60-36:62  template  'G3' -> G3@35:26 in=GA@36:55
+37:1-37:3  template  'GA' -> GA@36:55 in=ga@37:4
+37:7-37:8  nns  'n' -> n@17:11 in=ga@37:4 routes=ord(::->n@17:11)
+37:10-37:11  type  'X' -> n::X@17:22 q=37:7 in=ga@37:4 routes=qual(n@17:11->n::X@17:22)
+39:57-39:58  nns  'T' -> T@39:16 in=HasType@39:27
+39:60-39:64  type  'type' -> (dependent) q=39:57 in=HasType@39:27 dep-lookup=type-member
+39:60-39:64  type  'type' -> n::X::type@17:32 spec=HasType@39:27
+39:60-39:64  type  'type' -> n::X::type@17:32 key=sat:HasType@39:27<n::X>
+40:36-40:37  type  'T' -> T@40:16 in=k@40:56
+40:28-40:35  concept  'HasType' -> HasType@39:27 in=k@40:56
+40:48-40:49  nns  'T' -> T@40:16 in=k@40:56
+40:51-40:55  type  'type' -> (dependent) q=40:48 in=k@40:56 dep-lookup=type-member
+40:51-40:55  type  'type' -> n::X::type@17:32 spec=k<n::X>@40:56
+40:58-40:59  type  'T' -> T@40:16 in=(anonymous)@40:59
+41:20-41:21  expr  'k' -> k<n::X>@40:56 found=k@40:56 in=K@41:7 adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=ord(::->k@40:56)
+41:22-41:23  nns  'n' -> n@17:11 in=K@41:7 routes=ord(::->n@17:11)
+41:25-41:26  type  'X' -> n::X@17:22 q=41:22 in=K@41:7 routes=qual(n@17:11->n::X@17:22)
+43:36-43:37  type  'T' -> T@43:16 in=P@43:46
+43:28-43:35  concept  'HasType' -> HasType@39:27 in=P@43:46
+43:48-43:49  type  'T' -> T@43:16 in=P@43:46
+43:46-43:47  spec-target  'P' -> P@42:26 in=P@43:46
+44:17-44:18  nns  'n' -> n@17:11 in=static_assert@44:1 routes=ord(::->n@17:11)
+44:20-44:21  type  'X' -> n::X@17:22 q=44:17 in=static_assert@44:1 routes=qual(n@17:11->n::X@17:22)
+44:15-44:16  nns  'P' -> P@42:26 in=static_assert@44:1
+44:26-44:27  expr  'v' -> P<n::X *>::v@43:76 q=44:15 in=static_assert@44:1
+45:18-45:25  concept  'HasType' -> HasType@39:27 in=(anonymous)@45:30
+46:15-46:17  expr  'tc' -> tc<n::X>@45:15 found=tc@45:15 in=static_assert@46:1 adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=ord(::->tc@45:15)
+46:18-46:19  nns  'n' -> n@17:11 in=static_assert@46:1 routes=ord(::->n@17:11)
+46:21-46:22  type  'X' -> n::X@17:22 q=46:18 in=static_assert@46:1 routes=qual(n@17:11->n::X@17:22)
+47:59-47:60  nns  'T' -> T@47:16 in=M::mf@47:44
+47:62-47:64  expr  'ok' -> (dependent) q=47:59 in=M::mf@47:44 dep-lookup=type-member
+47:62-47:64  expr  'ok' -> n::X::ok@17:66 spec=M<n::X>::mf@47:44
+47:62-47:64  expr  'ok' -> n::X::ok@17:66 key=sat:M<n::X>::mf@47:44<n::X>
+48:17-48:18  nns  'n' -> n@17:11 in=static_assert@48:1 routes=ord(::->n@17:11)
+48:20-48:21  type  'X' -> n::X@17:22 q=48:17 in=static_assert@48:1 routes=qual(n@17:11->n::X@17:22)
+48:15-48:16  template  'M' -> M@47:26 in=static_assert@48:1
+48:25-48:27  member  'mf' -> M<n::X>::mf@47:44 in=static_assert@48:1
+50:49-50:50  expr  'g' -> (dependent) in=CP2@50:36 def=0+adl
+50:49-50:50  expr  'g' -> n::g@17:85 spec=CP2@50:36 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+50:49-50:50  expr  'g' -> n::g@17:85 key=sat:CP2@50:36<n::X, (no value)> how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+50:54-50:55  type  'T' -> T@50:16 in=CP2@50:36
+50:51-50:53  expr  'mk' -> (dependent) in=CP2@50:36 def=1+adl
+50:51-50:53  expr  'mk' def=mk@16:21
+50:51-50:53  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CP2@50:36 adl-ns= routes=ord(::->mk@16:21)
+50:51-50:53  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=sat:CP2@50:36<n::X, (no value)> adl-ns= routes=ord(::->mk@16:21)
+50:76-50:77  type  'U' -> U@50:25 in=CP2@50:36
+51:40-51:41  type  'T' -> T@51:16 in=Mapped@51:27
+51:52-51:53  nns  'T' -> T@51:16 in=Mapped@51:27
+51:55-51:62  type  'missing' -> (dependent) q=51:52 in=Mapped@51:27 dep-lookup=type-member
+51:55-51:62  type  'missing' -> (unresolved) key=sat:Mapped@51:27<n::X>
+51:36-51:39  concept  'CP2' -> CP2@50:36 in=Mapped@51:27
+52:22-52:23  nns  'n' -> n@17:11 in=static_assert@52:1 routes=ord(::->n@17:11)
+52:25-52:26  type  'X' -> n::X@17:22 q=52:22 in=static_assert@52:1 routes=qual(n@17:11->n::X@17:22)
+52:15-52:21  concept  'Mapped' -> Mapped@51:27 in=static_assert@52:1
+53:37-53:38  expr  'g' -> (dependent) in=CN@54:9 def=0+adl
+53:37-53:38  expr  'g' -> n::g@17:85 spec=CN@54:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+53:37-53:38  expr  'g' -> n::g@17:85 key=nttp-type:CN@54:9<n::X, (no value)>#2 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+53:42-53:43  type  'T' -> T@53:16 in=CN@54:9
+53:39-53:41  expr  'mk' -> (dependent) in=CN@54:9 def=1+adl
+53:39-53:41  expr  'mk' def=mk@16:21
+53:39-53:41  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CN@54:9 adl-ns= routes=ord(::->mk@16:21)
+53:39-53:41  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=nttp-type:CN@54:9<n::X, (no value)>#2 adl-ns= routes=ord(::->mk@16:21)
+54:21-54:22  expr  'g' -> (dependent) in=CN@54:9 def=0+adl
+54:21-54:22  expr  'g' -> n::g@17:85 spec=CN@54:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+54:21-54:22  expr  'g' -> n::g@17:85 key=sat:CN@54:9<n::X, (no value), '\x01'> how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+54:26-54:27  type  'T' -> T@53:16 in=CN@54:9
+54:23-54:25  expr  'mk' -> (dependent) in=CN@54:9 def=1+adl
+54:23-54:25  expr  'mk' def=mk@16:21
+54:23-54:25  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CN@54:9 adl-ns= routes=ord(::->mk@16:21)
+54:23-54:25  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=sat:CN@54:9<n::X, (no value), '\x01'> adl-ns= routes=ord(::->mk@16:21)
+54:36-54:37  expr  'N' -> N@53:49 in=CN@54:9
+54:33-54:35  operator  '==' -> (dependent) in=CN@54:9 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+54:33-54:35  operator  '==' -> (builtin) spec=CN@54:9 how=builtin routes=none
+54:33-54:35  operator  '==' -> (builtin) key=sat:CN@54:9<n::X, (no value), '\x01'> how=builtin routes=none
+54:48-54:49  type  'U' -> U@53:25 in=CN@54:9
+55:40-55:41  type  'T' -> T@55:16 in=MappedN@55:27
+55:52-55:53  nns  'T' -> T@55:16 in=MappedN@55:27
+55:55-55:62  type  'missing' -> (dependent) q=55:52 in=MappedN@55:27 dep-lookup=type-member
+55:55-55:62  type  'missing' -> (unresolved) key=sat:MappedN@55:27<n::X>
+55:37-55:39  concept  'CN' -> CN@54:9 in=MappedN@55:27
+56:23-56:24  nns  'n' -> n@17:11 in=static_assert@56:1 routes=ord(::->n@17:11)
+56:26-56:27  type  'X' -> n::X@17:22 q=56:23 in=static_assert@56:1 routes=qual(n@17:11->n::X@17:22)
+56:15-56:22  concept  'MappedN' -> MappedN@55:27 in=static_assert@56:1
+57:28-57:29  expr  'g' -> (dependent) in=CD@58:9 def=0+adl
+57:28-57:29  expr  'g' -> n::g@17:85 spec=CD@58:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+57:28-57:29  expr  'g' -> n::g@17:85 key=nttp-type:CD@58:9<n::X>#1 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+57:33-57:34  type  'T' -> T@57:16 in=CD@58:9
+57:30-57:32  expr  'mk' -> (dependent) in=CD@58:9 def=1+adl
+57:30-57:32  expr  'mk' def=mk@16:21
+57:30-57:32  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CD@58:9 adl-ns= routes=ord(::->mk@16:21)
+57:30-57:32  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=nttp-type:CD@58:9<n::X>#1 adl-ns= routes=ord(::->mk@16:21)
+57:66-57:67  nns  'T' -> T@57:16 in=CD@58:9
+57:69-57:76  type  'missing' -> (dependent) q=57:66 in=CD@58:9 dep-lookup=type-member
+57:69-57:76  type  'missing' -> (unresolved) key=default:CD@58:9<n::X, '\x01'>#2 naming=n::X@17:22 failed
+58:21-58:22  expr  'g' -> (dependent) in=CD@58:9 def=0+adl
+58:21-58:22  expr  'g' -> n::g@17:85 spec=CD@58:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+58:21-58:22  expr  'g' -> n::g@17:85 key=sat:CD@58:9<n::X, '\x01', (no value)> how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+58:26-58:27  type  'T' -> T@57:16 in=CD@58:9
+58:23-58:25  expr  'mk' -> (dependent) in=CD@58:9 def=1+adl
+58:23-58:25  expr  'mk' def=mk@16:21
+58:23-58:25  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CD@58:9 adl-ns= routes=ord(::->mk@16:21)
+58:23-58:25  expr  'mk' -> mk<n::X>@16:21 found=mk@16:21 key=sat:CD@58:9<n::X, '\x01', (no value)> adl-ns= routes=ord(::->mk@16:21)
+58:36-58:37  expr  'N' -> N@57:40 in=CD@58:9
+58:33-58:35  operator  '==' -> (dependent) in=CD@58:9 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+58:33-58:35  operator  '==' -> (builtin) spec=CD@58:9 how=builtin routes=none
+58:33-58:35  operator  '==' -> (builtin) key=sat:CD@58:9<n::X, '\x01', (no value)> how=builtin routes=none
+58:48-58:49  type  'U' -> U@57:53 in=CD@58:9
+59:40-59:41  type  'T' -> T@59:16 in=MappedD@59:27
+59:37-59:39  concept  'CD' -> CD@58:9 in=MappedD@59:27
+60:23-60:24  nns  'n' -> n@17:11 in=static_assert@60:1 routes=ord(::->n@17:11)
+60:26-60:27  type  'X' -> n::X@17:22 q=60:23 in=static_assert@60:1 routes=qual(n@17:11->n::X@17:22)
+60:15-60:22  concept  'MappedD' -> MappedD@59:27 in=static_assert@60:1
+62:19-62:20  type  'T' -> T@62:16 in=IC@62:31
+62:53-62:54  type  'T' -> T@62:16 in=IC::value@62:55
+62:63-62:64  expr  'V' -> V@62:21 in=IC::value@62:55
+63:19-63:20  type  'T' -> T@63:16 in=SameType@63:29
+65:19-65:22  spec-target  'Fmt' -> Fmt@64:26 in=Fmt@65:19
+67:29-67:30  type  'T' -> T@66:16 in=(anonymous)@67:32
+68:47-68:50  type  'Sig' -> HasFmt::Sig@67:18 in=(anonymous)@68:65
+68:53-68:54  nns  'U' -> U@68:18 in=(anonymous)@68:65
+68:56-68:62  expr  'format' -> (dependent) q=68:53 in=(anonymous)@68:65 dep-lookup=type-member
+68:56-68:62  expr  'format' -> Fmt<int>::format@65:42 spec=HasFmt<int>::test<Fmt<int>>@68:33
+68:52-68:53  operator  '&' -> (dependent) in=(anonymous)@68:65 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+68:52-68:53  operator  '&' -> (builtin) spec=HasFmt<int>::test<Fmt<int>>@68:33 how=builtin routes=none
+68:38-68:46  template  'SameType' -> SameType@63:29 in=(anonymous)@68:65
+70:45-70:46  type  'T' -> T@66:16 in=HasFmt::value@70:21
+70:41-70:44  template  'Fmt' -> Fmt@64:26 in=HasFmt::value@70:21
+70:36-70:40  expr  'test' -> (dependent) in=HasFmt::value@70:21 def=2
+70:36-70:40  expr  'test' def=HasFmt::test@68:33
+70:36-70:40  expr  'test' def=HasFmt::test@69:35
+70:36-70:40  expr  'test' -> HasFmt<int>::test<Fmt<int>>@68:33 found=HasFmt<int>::test@68:33 spec=HasFmt<int>@66:26 routes=none
+70:36-70:40  expr  'test' -> HasFmt<int>::test<Fmt<int>>@68:33 found=HasFmt<int>::test@68:33 key=var-init:HasFmt::value@70:21<int> routes=none
+72:52-72:53  type  'T' -> T@72:16 in=UsesFmt@72:26
+72:45-72:51  nns  'HasFmt' -> HasFmt@66:26 in=UsesFmt@72:26
+72:56-72:61  expr  'value' -> (dependent) q=72:45 in=UsesFmt@72:26 dep-lookup=type-member
+72:56-72:61  expr  'value' -> HasFmt<int>::value@70:21 spec=UsesFmt<int>@72:26
+72:56-72:61  expr  'value' -> HasFmt<int>::value@70:21 key=base-clause:UsesFmt@72:26<int>
+72:36-72:38  base  'IC' -> IC@62:31 in=UsesFmt@72:26
+73:15-73:22  nns  'UsesFmt' -> UsesFmt@72:26 in=static_assert@73:1
+73:29-73:34  expr  'value' -> IC<bool, true>::value@62:55 q=73:15 in=static_assert@73:1
+keys  key=alias:GA@36:55<n::X, char> rows=0 unaccounted=0 cert=1
+keys  key=alias:GA@36:55<n::X, char> place=written:template@37:1
+keys  key=alias:GA@36:55<n::X, char> root[0]=G3<n::X>
+keys  key=alias:GA@36:55<n::X, char> spelling arg[0]=formed:X
+keys  key=alias:GA@36:55<n::X, char> spelling arg[1]=formed:decltype(g(mk<n::X>()))
+keys  key=base-clause:UsesFmt@72:26<int> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:UsesFmt@72:26<int> delegation=var-init:HasFmt::value@70:21<int>
+keys  key=base-clause:UsesFmt@72:26<int> place=unplaced reason=class-definition
+keys  key=base-clause:UsesFmt@72:26<int> root[0]=IC<bool, HasFmt<int>::value>
+keys  key=base-clause:UsesFmt@72:26<int> spelling arg[0]=canonical-only:specialization
+keys  key=constexpr-body:fi@24:57<n::X, '\x06'> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:fi@24:57<n::X, '\x06'> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:fi@24:57<n::X, '\x06'> spelling arg[0]=canonical-only:specialization
+keys  key=constexpr-body:fi@24:57<n::X, '\x06'> spelling arg[1]=canonical-only:specialization
+keys  key=constexpr-body:fn@22:57<n::X, '\x05'> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:fn@22:57<n::X, '\x05'> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:fn@22:57<n::X, '\x05'> spelling arg[0]=canonical-only:specialization
+keys  key=constexpr-body:fn@22:57<n::X, '\x05'> spelling arg[1]=canonical-only:specialization
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 rows=2 unaccounted=0 failed cert=1
-keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 fail=sema_undeclared_var_use at=27:36
-keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 place=written:expr@29:16
+keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 fail=sema_undeclared_var_use at=28:36
+keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 place=written:expr@30:16
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 spelling arg[0]=canonical-only:deduced
-keys  key=default:B3@31:58<n::X>#1 rows=2 unaccounted=0 cert=1
-keys  key=default:B3@31:58<n::X>#1 place=written:expr@33:15
-keys  key=default:B3@31:58<n::X>#1 made=spec:31:38-31:39 expr 'g' -> n::g@16:85 spec=B3@31:58 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-keys  key=default:B3@31:58<n::X>#1 made=spec:31:40-31:42 expr 'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=B3@31:58 adl-ns= routes=ord(::->mk@15:21)
-keys  key=default:B3@31:58<n::X>#1 root[0]=decltype(g(mk<n::X>()))
-keys  key=default:B3@31:58<n::X>#1 spelling arg[0]=canonical-only:deduced
-keys  key=default:B3@31:58<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<n::X>())) @31:38
-keys  key=default:GA@35:55<n::X>#1 rows=2 unaccounted=0 cert=1
-keys  key=default:GA@35:55<n::X>#1 place=written:template@36:1
-keys  key=default:GA@35:55<n::X>#1 root[0]=decltype(g(mk<n::X>()))
-keys  key=default:GA@35:55<n::X>#1 spelling arg[0]=canonical-only:deduced
-keys  key=default:GA@35:55<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<n::X>())) @35:36
-keys  key=nttp-type:S@19:50<n::X>#1 rows=2 unaccounted=0 cert=1
-keys  key=nttp-type:S@19:50<n::X>#1 place=written:nns@20:15
-keys  key=nttp-type:S@19:50<n::X>#1 made=spec:19:28-19:29 expr 'g' -> n::g@16:85 spec=S@19:50 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-keys  key=nttp-type:S@19:50<n::X>#1 made=spec:19:30-19:32 expr 'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=S@19:50 adl-ns= routes=ord(::->mk@15:21)
-keys  key=nttp-type:S@19:50<n::X>#1 root[0]=decltype(g(mk<X>()))
-keys  key=nttp-type:S@19:50<n::X>#1 spelling arg[0]=written:n::X
-keys  key=nttp-type:S@19:50<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<X>())) @19:28
-keys  key=nttp-type:fi@23:57<n::X>#1 rows=2 unaccounted=0 cert=1
-keys  key=nttp-type:fi@23:57<n::X>#1 place=spec:expr@24:47 in=gi<n::X>@24:33
-keys  key=nttp-type:fi@23:57<n::X>#1 root[0]=decltype(g(mk<X>()))
-keys  key=nttp-type:fi@23:57<n::X>#1 spelling arg[0]=formed:n::X
-keys  key=nttp-type:fi@23:57<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<X>())) @23:28
-keys  key=nttp-type:fn@21:57<n::X>#1 rows=2 unaccounted=0 cert=1
-keys  key=nttp-type:fn@21:57<n::X>#1 place=written:expr@22:15
-keys  key=nttp-type:fn@21:57<n::X>#1 root[0]=decltype(g(mk<X>()))
-keys  key=nttp-type:fn@21:57<n::X>#1 spelling arg[0]=written:n::X
-keys  key=nttp-type:fn@21:57<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<X>())) @21:28
-keys  key=partial:P@42:46<n::X *> rows=0 unaccounted=0 cert=1
-keys  key=partial:P@42:46<n::X *> delegation=sat:P@42:46@42:46<n::X>
-keys  key=partial:P@42:46<n::X *> place=written:nns@43:15
-keys  key=partial:P@42:46<n::X *> place=unplaced reason=unrecorded-selection
-keys  key=partial:P@42:46<n::X *> root[0]=n::X *
-keys  key=partial:P@42:46<n::X *> spelling arg[0]=canonical-only:specialization
-keys  key=partial:P@42:46<n::X *> spelling deduced[0]=canonical-only:deduced
-keys  key=sat:CP2@49:36<n::X, (no value)> rows=2 unaccounted=0 cert=1
-keys  key=sat:CP2@49:36<n::X, (no value)> place=subst:sat:Mapped@50:27<n::X>
-keys  key=sat:CP2@49:36<n::X, (no value)> made=spec:49:49-49:50 expr 'g' -> n::g@16:85 spec=CP2@49:36 how=adl adl-ns=n@16:11 adl-cls=n::X@16:22 adl-bring=n@16:11<-n::X@16:22 routes=adl-ns(n@16:11->n::g@16:85)
-keys  key=sat:CP2@49:36<n::X, (no value)> made=spec:49:51-49:53 expr 'mk' -> mk<n::X>@15:21 found=mk@15:21 spec=CP2@49:36 adl-ns= routes=ord(::->mk@15:21)
-keys  key=sat:CP2@49:36<n::X, (no value)> root[0]=sizeof (g(mk<n::X>())) == 1
-keys  key=sat:CP2@49:36<n::X, (no value)> root[1]=-
-keys  key=sat:CP2@49:36<n::X, (no value)> spelling arg[0]=formed:n::X
-keys  key=sat:CP2@49:36<n::X, (no value)> spelling arg[1]=canonical-only:failed
-keys  key=sat:HasType@38:27<n::X> rows=1 unaccounted=0 cert=1
-keys  key=sat:HasType@38:27<n::X> place=subst:sat:P@42:46@42:46<n::X>
-keys  key=sat:HasType@38:27<n::X> place=subst:sat:k@39:56<n::X>
-keys  key=sat:HasType@38:27<n::X> place=subst:sat:tc@44:15<n::X>
-keys  key=sat:HasType@38:27<n::X> made=spec:38:60-38:64 type 'type' -> n::X::type@16:32 spec=HasType@38:27
-keys  key=sat:HasType@38:27<n::X> root[0]=requires { }
-keys  key=sat:HasType@38:27<n::X> spelling arg[0]=formed:n::X
-keys  key=sat:M<n::X>::mf@46:44<n::X> rows=1 unaccounted=0 cert=1
-keys  key=sat:M<n::X>::mf@46:44<n::X> place=written:member@47:25
-keys  key=sat:M<n::X>::mf@46:44<n::X> made=spec:46:62-46:64 expr 'ok' -> n::X::ok@16:66 spec=M<n::X>::mf@46:44
-keys  key=sat:M<n::X>::mf@46:44<n::X> root[0]=n::X::ok
-keys  key=sat:M<n::X>::mf@46:44<n::X> spelling arg[0]=canonical-only:specialization
-keys  key=sat:Mapped@50:27<n::X> rows=1 unaccounted=0 cert=1
-keys  key=sat:Mapped@50:27<n::X> delegation=sat:CP2@49:36<n::X, (no value)>
-keys  key=sat:Mapped@50:27<n::X> place=written:concept@51:15
-keys  key=sat:Mapped@50:27<n::X> root[0]=true
-keys  key=sat:Mapped@50:27<n::X> spelling arg[0]=written:n::X
-keys  key=sat:P@42:46@42:46<n::X> rows=0 unaccounted=0 cert=1
-keys  key=sat:P@42:46@42:46<n::X> delegation=sat:HasType@38:27<n::X>
-keys  key=sat:P@42:46@42:46<n::X> place=written:nns@43:15
-keys  key=sat:P@42:46@42:46<n::X> root[0]=HasType<n::X>
-keys  key=sat:P@42:46@42:46<n::X> spelling arg[0]=canonical-only:deduced
-keys  key=sat:k@39:56<n::X> rows=0 unaccounted=0 cert=1
-keys  key=sat:k@39:56<n::X> delegation=sat:HasType@38:27<n::X>
-keys  key=sat:k@39:56<n::X> place=written:expr@40:20
-keys  key=sat:k@39:56<n::X> root[0]=HasType<n::X>
-keys  key=sat:k@39:56<n::X> spelling arg[0]=canonical-only:deduced
-keys  key=sat:tc@44:15<n::X> rows=0 unaccounted=? cert=0
-keys  key=sat:tc@44:15<n::X> delegation=sat:HasType@38:27<n::X>
-keys  key=sat:tc@44:15<n::X> place=written:expr@45:15
-keys  key=sat:tc@44:15<n::X> root[0]=HasType<n::X>
-keys  key=sat:tc@44:15<n::X> spelling arg[0]=canonical-only:deduced
-keys  key=var-init:HasFmt::value@61:21<int> rows=1 unaccounted=0 cert=1
-keys  key=var-init:HasFmt::value@61:21<int> place=unplaced reason=class-definition
-keys  key=var-init:HasFmt::value@61:21<int> spelling arg[0]=canonical-only:specialization
-token-less  19:79  builtin-conversion -> (builtin) in=S::v@19:75 spec=S<n::X, '\x03'>::v@19:75 how=builtin
-token-less  20:23  builtin-conversion -> (builtin) in=static_assert@20:1 how=builtin
-token-less  21:71  builtin-conversion -> (builtin) in=fn@21:57 spec=fn<n::X, '\x05'>@21:57 how=builtin
-token-less  22:24  builtin-conversion -> (builtin) in=fn@21:57 spec=fn<n::X, '\x05'>@21:57 how=builtin
-token-less  23:71  builtin-conversion -> (builtin) in=fi@23:57 spec=fi<n::X, '\x06'>@23:57 how=builtin
-token-less  24:53  builtin-conversion -> (builtin) in=fi@23:57 spec=fi<n::X, '\x06'>@23:57 how=builtin
-token-less  49:64  builtin-conversion -> (builtin) in=CP2@49:36 how=builtin
-token-less  49:82  builtin-conversion -> (builtin) in=CP2@49:36 how=builtin
-token-less  61:49  builtin-conversion -> (builtin) in=HasFmt::value@61:21 spec=HasFmt<int>@57:26 how=builtin
-token-less  61:56  builtin-conversion -> (builtin) in=HasFmt::value@61:21 how=builtin
+keys  key=default:B3@32:58<n::X>#1 rows=2 unaccounted=0 cert=1
+keys  key=default:B3@32:58<n::X>#1 place=written:expr@34:15
+keys  key=default:B3@32:58<n::X>#1 made=spec:32:38-32:39 expr 'g' -> n::g@17:85 spec=B3@32:58 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+keys  key=default:B3@32:58<n::X>#1 made=spec:32:40-32:42 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=B3@32:58 adl-ns= routes=ord(::->mk@16:21)
+keys  key=default:B3@32:58<n::X>#1 root[0]=decltype(g(mk<n::X>()))
+keys  key=default:B3@32:58<n::X>#1 spelling order-dependent arg[0]=canonical-only:deduced
+keys  key=default:B3@32:58<n::X>#1 spelling order-dependent decltype[0.0]=written:decltype(g(mk<n::X>())) @32:38
+keys  key=default:CD@58:9<n::X, '\x01'>#2 rows=1 unaccounted=0 failed cert=1
+keys  key=default:CD@58:9<n::X, '\x01'>#2 fail=sema_typename_nested_not_found at=57:69
+keys  key=default:CD@58:9<n::X, '\x01'>#2 place=subst:sat:MappedD@59:27<n::X>
+keys  key=default:CD@58:9<n::X, '\x01'>#2 spelling arg[0]=formed:n::X
+keys  key=default:CD@58:9<n::X, '\x01'>#2 spelling arg[1]=canonical-only:default
+keys  key=default:GA@36:55<n::X>#1 rows=2 unaccounted=0 cert=1
+keys  key=default:GA@36:55<n::X>#1 place=written:template@37:1
+keys  key=default:GA@36:55<n::X>#1 root[0]=decltype(g(mk<n::X>()))
+keys  key=default:GA@36:55<n::X>#1 spelling arg[0]=canonical-only:deduced
+keys  key=default:GA@36:55<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<n::X>())) @36:36
+keys  key=nttp-type:CD@58:9<n::X>#1 rows=2 unaccounted=0 cert=1
+keys  key=nttp-type:CD@58:9<n::X>#1 place=subst:sat:MappedD@59:27<n::X>
+keys  key=nttp-type:CD@58:9<n::X>#1 made=spec:57:28-57:29 expr 'g' -> n::g@17:85 spec=CD@58:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+keys  key=nttp-type:CD@58:9<n::X>#1 made=spec:57:30-57:32 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CD@58:9 adl-ns= routes=ord(::->mk@16:21)
+keys  key=nttp-type:CD@58:9<n::X>#1 place=unplaced reason=unswept:spec-replay
+keys  key=nttp-type:CD@58:9<n::X>#1 root[0]=decltype(g(mk<X>()))
+keys  key=nttp-type:CD@58:9<n::X>#1 spelling arg[0]=formed:n::X
+keys  key=nttp-type:CD@58:9<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<X>())) @57:28
+keys  key=nttp-type:CN@54:9<n::X, (no value)>#2 rows=2 unaccounted=0 cert=1
+keys  key=nttp-type:CN@54:9<n::X, (no value)>#2 made=spec:53:37-53:38 expr 'g' -> n::g@17:85 spec=CN@54:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+keys  key=nttp-type:CN@54:9<n::X, (no value)>#2 made=spec:53:39-53:41 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CN@54:9 adl-ns= routes=ord(::->mk@16:21)
+keys  key=nttp-type:CN@54:9<n::X, (no value)>#2 place=unplaced reason=unswept:spec-replay
+keys  key=nttp-type:CN@54:9<n::X, (no value)>#2 root[0]=decltype(g(mk<X>()))
+keys  key=nttp-type:CN@54:9<n::X, (no value)>#2 spelling arg[0]=formed:n::X
+keys  key=nttp-type:CN@54:9<n::X, (no value)>#2 spelling arg[1]=canonical-only:failed
+keys  key=nttp-type:CN@54:9<n::X, (no value)>#2 spelling decltype[0.0]=written:decltype(g(mk<X>())) @53:37
+keys  key=nttp-type:S@20:50<n::X>#1 rows=2 unaccounted=0 cert=1
+keys  key=nttp-type:S@20:50<n::X>#1 place=written:nns@21:15
+keys  key=nttp-type:S@20:50<n::X>#1 made=spec:20:28-20:29 expr 'g' -> n::g@17:85 spec=S@20:50 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+keys  key=nttp-type:S@20:50<n::X>#1 made=spec:20:30-20:32 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=S@20:50 adl-ns= routes=ord(::->mk@16:21)
+keys  key=nttp-type:S@20:50<n::X>#1 root[0]=decltype(g(mk<X>()))
+keys  key=nttp-type:S@20:50<n::X>#1 spelling arg[0]=written:n::X
+keys  key=nttp-type:S@20:50<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<X>())) @20:28
+keys  key=nttp-type:fi@24:57<n::X>#1 rows=2 unaccounted=0 cert=1
+keys  key=nttp-type:fi@24:57<n::X>#1 place=spec:expr@25:47 in=gi<n::X>@25:33
+keys  key=nttp-type:fi@24:57<n::X>#1 root[0]=decltype(g(mk<X>()))
+keys  key=nttp-type:fi@24:57<n::X>#1 spelling arg[0]=formed:n::X
+keys  key=nttp-type:fi@24:57<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<X>())) @24:28
+keys  key=nttp-type:fn@22:57<n::X>#1 rows=2 unaccounted=0 cert=1
+keys  key=nttp-type:fn@22:57<n::X>#1 place=written:expr@23:15
+keys  key=nttp-type:fn@22:57<n::X>#1 root[0]=decltype(g(mk<X>()))
+keys  key=nttp-type:fn@22:57<n::X>#1 spelling arg[0]=written:n::X
+keys  key=nttp-type:fn@22:57<n::X>#1 spelling decltype[0.0]=written:decltype(g(mk<X>())) @22:28
+keys  key=partial:P@43:46<n::X *> rows=0 unaccounted=0 cert=1
+keys  key=partial:P@43:46<n::X *> delegation=sat:P@43:46@43:46<n::X>
+keys  key=partial:P@43:46<n::X *> place=written:nns@44:15
+keys  key=partial:P@43:46<n::X *> place=unplaced reason=unrecorded-selection
+keys  key=partial:P@43:46<n::X *> root[0]=n::X *
+keys  key=partial:P@43:46<n::X *> spelling arg[0]=canonical-only:specialization
+keys  key=partial:P@43:46<n::X *> spelling deduced[0]=canonical-only:deduced
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> rows=3 unaccounted=0 cert=1
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> place=subst:sat:MappedD@59:27<n::X>
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> made=spec:58:21-58:22 expr 'g' -> n::g@17:85 spec=CD@58:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> made=spec:58:23-58:25 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CD@58:9 adl-ns= routes=ord(::->mk@16:21)
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> made=spec:58:33-58:35 operator '==' -> (builtin) spec=CD@58:9 how=builtin routes=none
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> made=tokenless:58:36  builtin-conversion -> (builtin) in=CD@58:9 spec=CD@58:9 how=builtin
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> root[0]=sizeof (g(mk<n::X>())) == '\x01'
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> root[1]=-
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> spelling arg[0]=formed:n::X
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> spelling arg[1]=canonical-only:default
+keys  key=sat:CD@58:9<n::X, '\x01', (no value)> spelling arg[2]=canonical-only:failed
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> rows=3 unaccounted=0 cert=1
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> place=subst:sat:MappedN@55:27<n::X>
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> made=spec:54:21-54:22 expr 'g' -> n::g@17:85 spec=CN@54:9 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> made=spec:54:23-54:25 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CN@54:9 adl-ns= routes=ord(::->mk@16:21)
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> made=spec:54:33-54:35 operator '==' -> (builtin) spec=CN@54:9 how=builtin routes=none
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> made=tokenless:54:36  builtin-conversion -> (builtin) in=CN@54:9 spec=CN@54:9 how=builtin
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> root[0]=sizeof (g(mk<n::X>())) == '\x01'
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> root[1]=-
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> spelling arg[0]=formed:n::X
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> spelling arg[1]=canonical-only:failed
+keys  key=sat:CN@54:9<n::X, (no value), '\x01'> spelling arg[2]=canonical-only:default
+keys  key=sat:CP2@50:36<n::X, (no value)> rows=2 unaccounted=0 cert=1
+keys  key=sat:CP2@50:36<n::X, (no value)> place=subst:sat:Mapped@51:27<n::X>
+keys  key=sat:CP2@50:36<n::X, (no value)> made=spec:50:49-50:50 expr 'g' -> n::g@17:85 spec=CP2@50:36 how=adl adl-ns=n@17:11 adl-cls=n::X@17:22 adl-bring=n@17:11<-n::X@17:22 routes=adl-ns(n@17:11->n::g@17:85)
+keys  key=sat:CP2@50:36<n::X, (no value)> made=spec:50:51-50:53 expr 'mk' -> mk<n::X>@16:21 found=mk@16:21 spec=CP2@50:36 adl-ns= routes=ord(::->mk@16:21)
+keys  key=sat:CP2@50:36<n::X, (no value)> root[0]=sizeof (g(mk<n::X>())) == 1
+keys  key=sat:CP2@50:36<n::X, (no value)> root[1]=-
+keys  key=sat:CP2@50:36<n::X, (no value)> spelling arg[0]=formed:n::X
+keys  key=sat:CP2@50:36<n::X, (no value)> spelling arg[1]=canonical-only:failed
+keys  key=sat:HasType@39:27<n::X> rows=1 unaccounted=0 cert=1
+keys  key=sat:HasType@39:27<n::X> place=subst:sat:P@43:46@43:46<n::X>
+keys  key=sat:HasType@39:27<n::X> place=subst:sat:k@40:56<n::X>
+keys  key=sat:HasType@39:27<n::X> place=subst:sat:tc@45:15<n::X>
+keys  key=sat:HasType@39:27<n::X> made=spec:39:60-39:64 type 'type' -> n::X::type@17:32 spec=HasType@39:27
+keys  key=sat:HasType@39:27<n::X> root[0]=requires { }
+keys  key=sat:HasType@39:27<n::X> spelling arg[0]=formed:n::X
+keys  key=sat:M<n::X>::mf@47:44<n::X> rows=1 unaccounted=0 cert=1
+keys  key=sat:M<n::X>::mf@47:44<n::X> place=written:member@48:25
+keys  key=sat:M<n::X>::mf@47:44<n::X> made=spec:47:62-47:64 expr 'ok' -> n::X::ok@17:66 spec=M<n::X>::mf@47:44
+keys  key=sat:M<n::X>::mf@47:44<n::X> root[0]=n::X::ok
+keys  key=sat:M<n::X>::mf@47:44<n::X> spelling arg[0]=canonical-only:specialization
+keys  key=sat:Mapped@51:27<n::X> rows=1 unaccounted=0 cert=1
+keys  key=sat:Mapped@51:27<n::X> delegation=sat:CP2@50:36<n::X, (no value)>
+keys  key=sat:Mapped@51:27<n::X> place=written:concept@52:15
+keys  key=sat:Mapped@51:27<n::X> root[0]=true
+keys  key=sat:Mapped@51:27<n::X> spelling arg[0]=written:n::X
+keys  key=sat:MappedD@59:27<n::X> rows=0 unaccounted=0 cert=1
+keys  key=sat:MappedD@59:27<n::X> delegation=nttp-type:CD@58:9<n::X>#1
+keys  key=sat:MappedD@59:27<n::X> delegation=default:CD@58:9<n::X, '\x01'>#2
+keys  key=sat:MappedD@59:27<n::X> delegation=sat:CD@58:9<n::X, '\x01', (no value)>
+keys  key=sat:MappedD@59:27<n::X> place=written:concept@60:15
+keys  key=sat:MappedD@59:27<n::X> root[0]=true
+keys  key=sat:MappedD@59:27<n::X> spelling arg[0]=written:n::X
+keys  key=sat:MappedN@55:27<n::X> rows=1 unaccounted=1 cert=0
+keys  key=sat:MappedN@55:27<n::X> delegation=sat:CN@54:9<n::X, (no value), '\x01'>
+keys  key=sat:MappedN@55:27<n::X> place=written:concept@56:15
+keys  key=sat:MappedN@55:27<n::X> root[0]=true
+keys  key=sat:MappedN@55:27<n::X> spelling arg[0]=written:n::X
+keys  key=sat:MappedN@55:27<n::X> unaccounted-misses=1
+keys  key=sat:P@43:46@43:46<n::X> rows=0 unaccounted=0 cert=1
+keys  key=sat:P@43:46@43:46<n::X> delegation=sat:HasType@39:27<n::X>
+keys  key=sat:P@43:46@43:46<n::X> place=written:nns@44:15
+keys  key=sat:P@43:46@43:46<n::X> root[0]=HasType<n::X>
+keys  key=sat:P@43:46@43:46<n::X> spelling arg[0]=canonical-only:deduced
+keys  key=sat:k@40:56<n::X> rows=0 unaccounted=0 cert=1
+keys  key=sat:k@40:56<n::X> delegation=sat:HasType@39:27<n::X>
+keys  key=sat:k@40:56<n::X> place=written:expr@41:20
+keys  key=sat:k@40:56<n::X> root[0]=HasType<n::X>
+keys  key=sat:k@40:56<n::X> spelling arg[0]=canonical-only:deduced
+keys  key=sat:tc@45:15<n::X> rows=0 unaccounted=? cert=0
+keys  key=sat:tc@45:15<n::X> delegation=sat:HasType@39:27<n::X>
+keys  key=sat:tc@45:15<n::X> place=written:expr@46:15
+keys  key=sat:tc@45:15<n::X> root[0]=HasType<n::X>
+keys  key=sat:tc@45:15<n::X> spelling arg[0]=canonical-only:deduced
+keys  key=var-init:HasFmt::value@70:21<int> rows=1 unaccounted=0 cert=1
+keys  key=var-init:HasFmt::value@70:21<int> place=unplaced reason=class-definition
+keys  key=var-init:HasFmt::value@70:21<int> spelling arg[0]=canonical-only:specialization
+token-less  20:79  builtin-conversion -> (builtin) in=S::v@20:75 spec=S<n::X, '\x03'>::v@20:75 how=builtin
+token-less  21:23  builtin-conversion -> (builtin) in=static_assert@21:1 how=builtin
+token-less  22:71  builtin-conversion -> (builtin) in=fn@22:57 spec=fn<n::X, '\x05'>@22:57 how=builtin
+token-less  23:24  builtin-conversion -> (builtin) in=fn@22:57 spec=fn<n::X, '\x05'>@22:57 how=builtin
+token-less  24:71  builtin-conversion -> (builtin) in=fi@24:57 spec=fi<n::X, '\x06'>@24:57 how=builtin
+token-less  25:53  builtin-conversion -> (builtin) in=fi@24:57 spec=fi<n::X, '\x06'>@24:57 how=builtin
+token-less  50:64  builtin-conversion -> (builtin) in=CP2@50:36 how=builtin
+token-less  50:82  builtin-conversion -> (builtin) in=CP2@50:36 how=builtin
+token-less  53:53  builtin-conversion -> (builtin) in=CN@54:9 spec=CN@54:9 how=builtin
+token-less  54:36  builtin-conversion -> (builtin) in=CN@54:9 spec=CN@54:9 how=builtin
+token-less  54:54  builtin-conversion -> (builtin) in=CN@54:9 how=builtin
+token-less  57:44  builtin-conversion -> (builtin) in=CD@58:9 spec=CD@58:9 how=builtin
+token-less  58:36  builtin-conversion -> (builtin) in=CD@58:9 spec=CD@58:9 how=builtin
+token-less  58:54  builtin-conversion -> (builtin) in=CD@58:9 how=builtin
+token-less  70:49  builtin-conversion -> (builtin) in=HasFmt::value@70:21 spec=HasFmt<int>@66:26 how=builtin
+token-less  70:56  builtin-conversion -> (builtin) in=HasFmt::value@70:21 how=builtin

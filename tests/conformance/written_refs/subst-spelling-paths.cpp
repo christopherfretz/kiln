@@ -10,8 +10,9 @@
 // template-id, an alias's in class template argument deduction);
 // satisfaction with deduced arguments (a function template, a partial
 // specialization, a type-constraint) and with a specialization's (a
-// member); a partial mapping's failed slot; and the BaseClause, VarInit and
-// ConstexprBody fallback.
+// member); a partial mapping's failed slot, with a non-type parameter's
+// type and its default after the hole (`CN`) and a default before it
+// (`CD`); and the BaseClause, VarInit and ConstexprBody fallback.
 template<class T> T mk();
 namespace n { struct X { using type = int; static constexpr bool ok = true; }; char g(X); }
 namespace m { struct Y {}; }
@@ -49,6 +50,14 @@ static_assert(M<n::X>{}.mf() == 1);
 template<class T, class U> concept CP2 = sizeof(g(mk<T>())) == 1 || sizeof(U) == 0;
 template<class T> concept Mapped = CP2<T, typename T::missing>;
 static_assert(Mapped<n::X>);
+template<class T, class U, decltype(g(mk<T>())) N = 1>
+concept CN = sizeof(g(mk<T>())) == N || sizeof(U) == 0;
+template<class T> concept MappedN = CN<T, typename T::missing>;
+static_assert(MappedN<n::X>);
+template<class T, decltype(g(mk<T>())) N = 1, class U = typename T::missing>
+concept CD = sizeof(g(mk<T>())) == N || sizeof(U) == 0;
+template<class T> concept MappedD = CD<T>;
+static_assert(MappedD<n::X>);
 
 template<class T, T V> struct IC { static constexpr T value = V; };
 template<class T, T> struct SameType;
