@@ -287,6 +287,16 @@ auto legacy::helper() -> int { return sizeof(Keep) + sizeof(Mv); }\n";
     let decoys = "struct Keep {}; int keep() { return 40; }\n";
     let sources = Sources::new(&edited_header, &edited);
     for compat in ["19", "22"] {
+        let original = format!("{decoys}{source}");
+        Sources::new(header, &original).check(compat, |fe| {
+            let rows = lines(fe, header, &original);
+            for expected in [
+                format!("Type Keep@{} | QualifierUnstable | legacy | legacy", decoys.len() + 39),
+                format!("Expr keep@{} | QualifierUnstable | legacy | legacy", decoys.len() + 87),
+            ] {
+                assert!(rows.contains(&expected), "{rows:#?}");
+            }
+        });
         clang(&sources, compat, &format!("{decoys}{edited}"), None);
         clang(
             &sources,
@@ -297,6 +307,10 @@ auto legacy::helper() -> int { return sizeof(Keep) + sizeof(Mv); }\n";
             ),
             Some("does not match any declaration"),
         );
+        let wrong = edited
+            .replace("return legacy::keep()", "return keep()")
+            .replace("acme::moving(k, m, 4) != 9", "acme::moving(k, m, 4) != 46");
+        clang(&sources, compat, &format!("{decoys}{wrong}"), None);
     }
 }
 
@@ -608,6 +622,47 @@ namespace legacy {\nint sub::deep() { return 0; }\n}\n";
             "Redecl deep@48 | QualifierUnstable | QualifierUnstable | QualifierUnstable | QualifierUnstable QualifierUnstable QualifierUnstable",
         ],
     );
+    let good = source.replace("namespace legacy", "namespace acme")
+        + "\nint main() { return acme::sub::deep(); }\n";
+    check_edits(
+        &split_header(header),
+        &good,
+        Some((
+            "namespace acme {\nint sub::deep()",
+            "namespace legacy {\nint acme::sub::deep()",
+            "does not enclose namespace",
+        )),
+    );
+}
+
+#[test]
+fn definition_in_a_moved_opening_cannot_follow_a_retained_owner() {
+    let header = "namespace legacy {\nnamespace sub { int stay(); }\n}\n";
+    let source = "#include \"lookup.h\"\n\
+namespace legacy {\n\
+/*ALL*/\n\
+int sub::stay() { return 7; }\n\
+}\n";
+    for compat in ["19", "22"] {
+        Sources::new(header, source).check(compat, |fe| {
+            let got = lines(fe, header, source);
+            assert!(
+                got.iter().any(|row| row.starts_with("Redecl stay@")
+                    && row
+                        .contains("| QualifierUnstable | QualifierUnstable | QualifierUnstable |")),
+                "{got:#?}"
+            );
+        });
+    }
+    let edited = source
+        .replace("int sub::stay()", "int legacy::sub::stay()")
+        .replace("namespace legacy {", "namespace acme {")
+        + "\nint main() { return legacy::sub::stay() != 7; }\n";
+    let controls = Sources::new(header, &edited);
+    for compat in ["19", "22"] {
+        clang(&controls, compat, &edited, Some("does not enclose namespace"));
+        clang(&controls, compat, &edited.replace("namespace acme {", "namespace legacy {"), None);
+    }
 }
 
 #[test]
