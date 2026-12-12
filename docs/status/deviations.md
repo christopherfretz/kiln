@@ -170,7 +170,7 @@ checks the answers against every definition and the module.
 |---|---|---|
 | `x;` or `(void)x;` on a variable that is not a constant | `Used` | kiln marks it, as clang does |
 | the operand of a requires-clause | `Used` | marked as an evaluated operand, as clang 19 does |
-| D3, a name outside a function body of a template (a template-head, class scope, a default argument or member initializer, a variable template's initializer) | `Used` (`pattern-unheld`) | the naming has no tracked instantiation unit |
+| D3, a name outside a function body of a template (a template-head, class scope, a default argument or member initializer, a variable template's initializer, and the body of a lambda that is not generic written there) | `Used` (`pattern-unheld`) | the naming has no tracked instantiation unit |
 | D3, a name in a branch that every instantiation discards (dependent condition) | `Used` | the definition does not say which branch an instantiation takes |
 | D3, a variable in a type-dependent full-expression of an instantiated unit | `Used` | the deciding conversion is built only by the instantiation |
 | D3, a generic lambda's body or a local class member, counted with the enclosing function | `Used` | the lambda or member may never be called |

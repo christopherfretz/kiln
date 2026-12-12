@@ -20918,7 +20918,12 @@ odr kinds: any of them makes the entity used.
   function that contains them), as the first declaration at the end of
   its chain (`odr_uses::pattern_end`). A naming outside a function body
   has no unit: a template-head, class scope, a default argument, a
-  default member initializer, a variable template's initializer. A
+  default member initializer, a variable template's initializer. Nor
+  does a naming in the body of a lambda that is not generic, written in
+  one of those places (or in a lambda or local class nested in such a
+  body): its call operator is instantiated with the expression that holds
+  the lambda, never as a function definition of its own, so no unit
+  records its instantiation. A
   witness whose unit's body this unit instantiated, or whose unit is not
   itself templated, gives `PatternInstantiated`. A witness without a unit
   gives `PatternUnheld` (fail-closed). Both are used, and roll up like a
@@ -21084,7 +21089,7 @@ odr-use. Every one is safe for the consumer.
 |---|---|
 | `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
 | the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
-| D3, `PatternUnheld` | a naming outside a function body has no tracked unit |
+| D3, `PatternUnheld` | a naming outside a function body (a body of a lambda that is not generic written there included) has no tracked unit |
 | D3, a name in a branch that every instantiation of the unit discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
 | D3, a variable named in a type-dependent full-expression of an instantiated unit | the conversion that would decide it is built only by the instantiation |
 | D3, a generic lambda's body or a local class member counted with the function that contains it | the lambda or the member may never be called |

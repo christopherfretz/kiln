@@ -340,6 +340,111 @@ fn verify_reports_a_dropped_mark() {
     }
 }
 
+/// A D3 position in the body of a lambda that is not generic, written
+/// outside any function body of a template (a variable template's
+/// initializer, a static data member's, a default argument, a default
+/// member initializer, a default template argument), in a lambda nested
+/// in one, or in a local class in one: the call operator is instantiated
+/// with the enclosing initializer, not as a function definition, so the
+/// witness has no unit and is used with `PatternUnheld` (spec/ast.md
+/// §29.6.5). The same positions in a generic lambda, a lambda in a
+/// function body, a member template, an out-of-line member, an explicit
+/// instantiation and a virtual member have an instantiated unit.
+#[test]
+fn d3_lambda_outside_a_function_body_has_no_unit() {
+    let body = |n: u32| {
+        format!(
+            "int a[b{n}()]; TA<t{n}()> x; TP<&gv{n}> y; int c __attribute__((cleanup(c{n}))) = 0; \
+             (void)a; (void)x; (void)y; (void)c;"
+        )
+    };
+    let mut src = String::from("template <int N> struct TA {};\ntemplate <int *P> struct TP {};\n");
+    for n in 1..=15 {
+        src += &format!(
+            "constexpr int b{n}() {{ return 1; }} constexpr int t{n}() {{ return 1; }} int gv{n}; void c{n}(int *);\n"
+        );
+    }
+    let shapes = [
+        format!(
+            "template <class T> auto v1 = [] {{ {} return 0; }};\nint u1() {{ return v1<int>(); }}\n",
+            body(1)
+        ),
+        format!(
+            "template <class T> struct S2 {{ static inline auto l = [] {{ {} return 0; }}; }};\nint u2() {{ return S2<int>::l(); }}\n",
+            body(2)
+        ),
+        format!(
+            "template <class T> int f3(int (*p)() = [] {{ {} return 0; }}) {{ return p(); }}\nint u3() {{ return f3<int>(); }}\n",
+            body(3)
+        ),
+        format!(
+            "template <class T> struct S4 {{ int (*p)() = [] {{ {} return 0; }}; }};\nint u4() {{ return S4<int>{{}}.p(); }}\n",
+            body(4)
+        ),
+        format!(
+            "template <class T, auto F = [] {{ {} return 0; }}> int f5() {{ return F(); }}\nint u5() {{ return f5<int>(); }}\n",
+            body(5)
+        ),
+        format!(
+            "template <class T> auto v6 = [] {{ return [] {{ {} return 0; }}(); }};\nint u6() {{ return v6<int>(); }}\n",
+            body(6)
+        ),
+        format!(
+            "template <class T> auto v7 = [] {{ struct L {{ static int g() {{ {} return 0; }} }}; return L::g(); }};\nint u7() {{ return v7<int>(); }}\n",
+            body(7)
+        ),
+    ];
+    let controls = [
+        format!(
+            "template <class T> auto g8 = [](auto) {{ {} return 0; }};\nint u8() {{ return g8<int>(0); }}\n",
+            body(8)
+        ),
+        format!(
+            "template <class T> struct S9 {{ static inline auto l = [](auto) {{ {} return 0; }}; }};\nint u9() {{ return S9<int>::l(0); }}\n",
+            body(9)
+        ),
+        format!(
+            "template <class T> int f10() {{ return [] {{ {} return 0; }}(); }}\nint u10() {{ return f10<int>(); }}\n",
+            body(10)
+        ),
+        format!(
+            "struct S11 {{ template <class T> int m() {{ {} return 0; }} }};\nint u11() {{ return S11{{}}.m<int>(); }}\n",
+            body(11)
+        ),
+        format!(
+            "template <class T> struct S12 {{ int m(); }};\ntemplate <class T> int S12<T>::m() {{ {} return 0; }}\nint u12() {{ return S12<int>{{}}.m(); }}\n",
+            body(12)
+        ),
+        format!(
+            "template <class T> int f13() {{ {} return 0; }}\ntemplate int f13<int>();\n",
+            body(13)
+        ),
+        format!(
+            "template <class T> struct S14 {{ virtual int m() {{ {} return 0; }} }};\nS14<int> s14;\n",
+            body(14)
+        ),
+        format!(
+            "template <class T> int f15(int (*p)(int) = [](auto) {{ {} return 0; }}) {{ return p(0); }}\nint u15() {{ return f15<int>(); }}\n",
+            body(15)
+        ),
+    ];
+    for s in shapes.iter().chain(&controls) {
+        src += s;
+    }
+    let keys = |ns: std::ops::RangeInclusive<u32>| {
+        ns.flat_map(|n| {
+            [format!("b{n}()"), format!("t{n}()"), format!("gv{n}"), format!("c{n}(int *)")]
+        })
+        .collect::<Vec<_>>()
+    };
+    let unheld = keys(1..=7);
+    let held = keys(8..=15);
+    let unheld: Vec<&str> = unheld.iter().map(String::as_str).collect();
+    let held: Vec<&str> = held.iter().map(String::as_str).collect();
+    assert_used_with(&src, &unheld, OdrUseKind::PatternUnheld);
+    assert_used_with(&src, &held, OdrUseKind::PatternInstantiated);
+}
+
 /// The answer for `key` in `src` at `version` (the unit must parse
 /// without errors).
 fn answer_of(src: &str, version: u32, key: &str) -> OdrUse {

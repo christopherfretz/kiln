@@ -8214,8 +8214,11 @@ bit, diagnostic and IR is the same.
   of a closure count with the function that contains them, whose
   instantiation instantiates them. A naming outside a function body (a
   template-head, class scope, a default argument, an initializer) has no
-  unit. When the body of a function instantiated from a pattern is
-  instantiated (`note_odr_instantiated`, `templ/class.rs`), the end of
+  unit, nor has one in the body of a lambda that is not generic written
+  there (`odr_closure_outside_body`): its call operator is instantiated
+  with the expression that holds it. When the body of a function
+  instantiated from a pattern is instantiated (`note_odr_instantiated`,
+  `templ/class.rs`), the end of
   its chain (`odr_uses::pattern_end`) is recorded as an instantiated
   unit (WP-5141). A witness made with kind `Implicit` is remembered by
   entity and location, for the instantiation walk. There is no separate

@@ -219,7 +219,13 @@ impl Sema<'_, '_> {
     /// local class member or a closure's call operator counts with the
     /// function that contains it, whose instantiation instantiates it);
     /// `None` outside a function body: a template-head, class scope, a
-    /// default argument, an initializer.
+    /// default argument, an initializer. A body of a lambda that is not
+    /// generic, written there (or a local class in one), is outside a
+    /// function body too: its call operator is instantiated with the
+    /// enclosing initializer or argument, never as a function definition
+    /// of its own, so no instantiated unit is recorded for it
+    /// ([`Sema::note_odr_instantiated`]); the witness has no unit, and is
+    /// used (`odr_closure_outside_body`).
     fn odr_pattern_context(&self) -> (Option<DeclId>, Option<DeclId>) {
         let holder = self.odr_holder();
         let mut unit = self.func.as_ref().map(|s| s.decl);
@@ -233,6 +239,7 @@ impl Sema<'_, '_> {
                 c = self.ast.decls.get(x).ctx();
             }
         }
+        let unit = unit.filter(|&u| !odr_closure_outside_body(&self.ast, u));
         (holder, unit.map(|u| self.ast.first(u)))
     }
 
@@ -347,6 +354,18 @@ impl Sema<'_, '_> {
             self.note_odr_pattern_var(q);
         }
     }
+}
+
+/// Whether `u`, the outermost function enclosing a naming, is the call
+/// operator of a lambda that is not generic: with no function around it,
+/// the lambda is written outside a function body (a variable template's
+/// initializer, a default member initializer, a default argument or
+/// template argument), and its call operator's body is instantiated with
+/// the expression that holds the lambda, not by a function definition
+/// instantiation (spec/ast.md §29.6.5 D3).
+fn odr_closure_outside_body(ast: &kiln_ast::Ast, u: DeclId) -> bool {
+    ast.decls.get(u).ctx().is_some_and(|c| ast.closure_lambda(c).is_some())
+        && ast.redecls_of(u).all(|r| ast.described_template(r).is_none())
 }
 
 /// A variable pattern witness waiting for the end of its full-expression

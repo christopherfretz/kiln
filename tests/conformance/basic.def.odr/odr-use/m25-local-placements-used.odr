@@ -170,33 +170,33 @@ odr-use used implicit "A18<int>::operator int()" witness 51:72 in "u18"
 odr-use used named "A18<int>::m<long>()" witness 51:22 in "u18"
 odr-use used via-specialization "v19" witness 53:11 in "u19"
 odr-use used via-specialization "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const" witness 52:29
-odr-use not-used pattern "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::s" pattern 52:51
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::s" witness 52:51 pattern 52:51
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::x"
-odr-use used implicit,pattern,const-eval-definition "X<&(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::s>::X()" witness 52:54 in "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const" pattern 52:54
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::s>::X()" witness 52:54 in "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const" pattern 52:54
 odr-use unknown(trivial-destructor) - "X<&(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::s>::~X()"
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:52:29)::operator auto (*)()() const"
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:52:29)::__invoke()"
 odr-use not-used - "u19"
 odr-use used named "v19<int>" witness 53:11 in "u19"
 odr-use used via-specialization "A20::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const" witness 54:44
-odr-use not-used pattern "A20::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::s" pattern 54:66
+odr-use used via-specialization,pattern-unheld,pattern "A20::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::s" witness 54:66 pattern 54:66
 odr-use not-used - "A20::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::x"
-odr-use used implicit,pattern,const-eval-definition "X<&A20::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::s>::X()" witness 54:69 in "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const" pattern 54:69
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&A20::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::s>::X()" witness 54:69 in "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const" pattern 54:69
 odr-use unknown(trivial-destructor) - "X<&A20::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::s>::~X()"
 odr-use not-used - "A20::(lambda at m25-local-placements-used.cpp:54:44)::operator auto (*)()() const"
 odr-use not-used - "A20::(lambda at m25-local-placements-used.cpp:54:44)::__invoke()"
 odr-use not-used - "u20"
 odr-use used implicit "A20<int>::A20()" witness 55:11 in "u20"
 odr-use used default-member-init "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const" witness 54:44
-odr-use not-used - "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::s"
+odr-use used pattern-unheld "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::s" witness 54:66
 odr-use not-used - "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::operator()() const::x"
 odr-use not-used - "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::operator int (*)()() const"
 odr-use not-used - "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::__invoke()"
 odr-use unknown(trivial-destructor) - "A20<int>::(lambda at m25-local-placements-used.cpp:54:44)::~(lambda at m25-local-placements-used.cpp:54:44)()"
 odr-use used via-specialization "(lambda at m25-local-placements-used.cpp:56:35)::operator()() const" witness 56:35 in "u21"
-odr-use not-used pattern "(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::s" pattern 56:57
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::s" witness 56:57 pattern 56:57
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::x"
-odr-use used implicit,pattern,const-eval-definition "X<&(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::s>::X()" witness 56:60 in "a21<int>(int)::(lambda at m25-local-placements-used.cpp:56:35)::operator()() const" pattern 56:60
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::s>::X()" witness 56:60 in "a21<int>(int)::(lambda at m25-local-placements-used.cpp:56:35)::operator()() const" pattern 56:60
 odr-use unknown(trivial-destructor) - "X<&(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::s>::~X()"
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:56:35)::operator auto (*)()() const"
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:56:35)::__invoke()"
@@ -204,7 +204,7 @@ odr-use used via-specialization "a21(int)" witness 57:11 in "u21"
 odr-use not-used - "u21"
 odr-use used named "a21<int>(int)" witness 57:11 in "u21"
 odr-use used implicit "a21<int>(int)::(lambda at m25-local-placements-used.cpp:56:35)::operator()() const" witness 56:35 in "u21"
-odr-use not-used - "a21<int>(int)::(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::s"
+odr-use used pattern-unheld "a21<int>(int)::(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::s" witness 56:57
 odr-use not-used - "a21<int>(int)::(lambda at m25-local-placements-used.cpp:56:35)::operator()() const::x"
 odr-use not-used - "a21<int>(int)::(lambda at m25-local-placements-used.cpp:56:35)::operator int (*)()() const"
 odr-use not-used - "a21<int>(int)::(lambda at m25-local-placements-used.cpp:56:35)::__invoke()"
@@ -393,7 +393,7 @@ odr-use not-used - "fr(A18<int>)::x"
 odr-use used pattern-instantiated "A18<int>::operator int()::s" witness 49:37
 odr-use not-used - "A18<int>::operator int()::x"
 odr-use used implicit "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const" witness 52:29
-odr-use not-used - "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::s"
+odr-use used pattern-unheld "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::s" witness 52:51
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:52:29)::operator()() const::x"
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:52:29)::operator int (*)()() const"
 odr-use not-used - "(lambda at m25-local-placements-used.cpp:52:29)::__invoke()"
