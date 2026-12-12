@@ -1,13 +1,13 @@
 files=1
 spec-misses=0
 spec-misses by frame:  none
-withheld-run=5657
+withheld-run=5634
 inert-key-commits=71
 dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 245  unswept:spec-replay 5
 written-rows-under-declared-performer=6
-extent-charges: a=5 b=255 c=168 d=33 e=10 f=1 g=1046 h=60 i=178 j=0
+extent-charges: a=5 b=246 c=168 d=33 e=10 f=1 g=1046 h=60 i=178 j=0
 nested-place: construct=1126 reason=281 cycle=0 dead=0
 operand-rows: made=689 unkeyed=0 unattributed=0
 discarded-only: keys=401 roots=1128 more=8 unplaced=30
@@ -41,12 +41,12 @@ kind=partial keys=480 complete=478 certified=412 no-account=0 rows=212 unkeyed=0
   unaccounted by reason: silent 0  miss 2  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 22
   foreign: 0  expanded: 0
-kind=sat keys=796 complete=664 certified=285 no-account=0 rows=517 unkeyed=0
+kind=sat keys=796 complete=673 certified=361 no-account=0 rows=517 unkeyed=0
   unaccounted by role:   expr 46  member 6  operator 55  type 4
-  unaccounted by reason: silent 111  miss 87  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 111  miss 78  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 82
   foreign: 0  expanded: 0
-kind=var-init keys=115 complete=115 certified=115 no-account=0 rows=0 unkeyed=0
+kind=var-init keys=138 complete=138 certified=138 no-account=0 rows=23 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -59,7 +59,6 @@ unaccounted leaves by template family:
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::__iter_move::__just_deref
   kind=sat unaccounted=12 no-account=0 tus=1 template=std::ranges::__iter_move::__move_deref
   kind=default unaccounted=9 no-account=0 tus=1 template=std::chrono::__duration_cast
-  kind=sat unaccounted=9 no-account=0 tus=1 template=std::destructible
   kind=sat unaccounted=8 no-account=0 tus=1 template=std::ranges::__iter_move::__unqualified_iter_move
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::ranges::__swap::__unqualified_swappable_with
   kind=sat unaccounted=7 no-account=0 tus=1 template=std::swappable

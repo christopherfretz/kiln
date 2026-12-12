@@ -1877,6 +1877,11 @@ pub(crate) struct KeyScopes {
     /// Reads of pending bits not yet applied ([`Sema::late_read`],
     /// WP-5121). Transient.
     late_reads: std::cell::RefCell<Vec<late::LateRead>>,
+    /// Whether `TemplState::late` has a pending body bit: 0 not known yet
+    /// (scanned at the first read), 1 none, 2 some ([`Sema::no_body_bits`],
+    /// WP-5131). Pending bits are never dropped (but a cached
+    /// satisfaction's), so a new one only moves it to 2. Transient.
+    late_body: std::cell::Cell<u8>,
     /// The late-wait edges holders took while a memoized computation runs
     /// ([`Sema::begin_memo_account`]), and how many are open. Transient.
     late_journal: Vec<LateEdge>,
@@ -7225,12 +7230,7 @@ impl Sema<'_, '_> {
     /// missed class (`body_miss`, [`Self::end_part_reads`], WP-5078). Only
     /// the written pattern is consulted.
     fn body_read_missed(&self, pattern: DeclId) -> bool {
-        let first = self.ast.first(pattern);
-        let set = !self.templ.body_miss.is_empty() && self.templ.body_miss.contains(&first);
-        if !set {
-            self.late_read(LateNode::Body(first));
-        }
-        set
+        self.body_bit(self.ast.first(pattern))
     }
 
     /// Whether the value of enumerator `d`, or of the pattern enumerator
@@ -8200,12 +8200,35 @@ impl Sema<'_, '_> {
             last = Some(id);
             if r.member || self.base_choice_missed(r.class) {
                 self.apply_base_choice_read(r);
+            } else {
+                self.late_base_choice_read(&r);
             }
         }
         let q = self.key_scopes.base_choice_reads.get_mut();
         if q.is_empty() {
             *q = reads;
         }
+    }
+
+    /// A queued base-choice read `r` found its class's choice certified:
+    /// when a committed `BaseClause` key made it, the holder waits on that
+    /// key (spec/ast.md §18.14.11, WP-5121), as it would have been charged
+    /// had the key been charged before the read. A key charged later in
+    /// the unit (its delegation target `diverged`) then reaches the holder
+    /// at the end of the unit, whatever the holder handed its waits to (an
+    /// extent's bit, read again by a consumer that finds the entity in a
+    /// memo: a function specialization's signature, WP-5151). A read
+    /// accounted through its owner's delegation edge needs no wait.
+    fn late_base_choice_read(&mut self, r: &BaseChoiceRead) {
+        if r.target.suppressed || !self.late_recording() || self.base_choice_read_delegated(r) {
+            return;
+        }
+        let Some((template, args)) = self.base_clause_key_identity(r.class) else { return };
+        let Some(k) = self.ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)
+        else {
+            return;
+        };
+        let _ = self.late_conserve(r.target, k);
     }
 
     fn apply_base_choice_read(&mut self, r: BaseChoiceRead) {
@@ -10704,24 +10727,26 @@ impl Sema<'_, '_> {
     /// instantiated from, missed in its body extent (spec/ast.md §18.14.11,
     /// [`Self::act_on_start_body_extent`]), or what selected the definition
     /// of the class `f` is a member of missed (rule S,
-    /// [`Self::class_selection_missed`]).
+    /// [`Self::class_selection_missed`]). Each body bit found clear is
+    /// read as a pending one ([`Self::body_bit`]), as every reader of a
+    /// body bit does: a body that ended clear while it waited on a late
+    /// charge charges its readers when that charge arrives (WP-5121).
     fn body_missed(&self, f: DeclId) -> bool {
-        let miss = &self.templ.body_miss;
         if !self.kind_of(f).is_function() {
             return false;
         }
         if self.class_selection_missed(self.ast.semantic_parent(f), true) {
             return true;
         }
-        if miss.is_empty() {
+        if self.no_body_bits() {
             return false;
         }
-        if miss.contains(&self.ast.first(f)) {
+        if self.body_bit(self.ast.first(f)) {
             return true;
         }
         let mut pattern = self.ast.function_pattern(f);
         for _ in 0..8 {
-            if miss.contains(&self.ast.first(pattern)) {
+            if self.body_bit(self.ast.first(pattern)) {
                 return true;
             }
             match self.written_tl_patterns.get(&pattern) {
@@ -11533,6 +11558,9 @@ impl Sema<'_, '_> {
             ExprKind::CXXNoexceptExpr => concrete
                 .zip(closed)
                 .is_some_and(|(c, ks)| self.is_closed_r2_noexcept_functor_call(source, c, ks)),
+            ExprKind::DependentScopeDeclRefExpr => concrete
+                .zip(closed)
+                .is_some_and(|(c, ks)| self.is_closed_r4_inherited_member(source, c, ks)),
             ExprKind::TypeTraitExpr => concrete.is_some_and(|c| {
                 self.is_pure_builtin_type_trait(source, c, own_params)
                     || closed.is_some_and(|ks| self.is_closed_trait_under_scope(source, c, ks))
@@ -13856,6 +13884,120 @@ impl Sema<'_, '_> {
             cur = node.ctx();
         }
         false
+    }
+
+    /// Rule R4 (WP-5139, spec/ast.md §18.14.11) for `VarInit` keys of a
+    /// variable template: the initializer names a static data member
+    /// through a class template-id over the variable template's own type
+    /// parameters, `C<P...>::name`, and lookup found an arithmetic static data
+    /// member of the named specialization or of a class in its base
+    /// closure. The lookup's dependence is its classes' base choices
+    /// (rules B and L) and members (rule M), charged to this scope; the
+    /// member's value is accounted by rule H5. What none of them sees is
+    /// which pattern each class instantiated and how the template-id's
+    /// arguments convert, so every class of the closure is a plain class
+    /// or an implicit instantiation of a template without partial
+    /// specializations, and the arguments are the own parameters, written
+    /// one for one against `C`'s unconstrained type parameters.
+    fn is_closed_r4_inherited_member(&self, source: ExprId, concrete: ExprId, ks: usize) -> bool {
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        let scope = &self.key_scopes.scopes[ks];
+        if scope.kind != SubstKind::VarInit
+            || self.kind_of(scope.template) != DeclKind::VarTemplate
+            || ex.get(concrete).kind() != ExprKind::DeclRefExpr
+            || ast.templates.expr_targs.get(source).is_some()
+        {
+            return false;
+        }
+        let Some(own) = ast.template_info(scope.template).map(|t| t.params) else { return false };
+        let own = ast.templates.param_list(own).params;
+        let Some(nns) = NnsId::from_raw(ex.get(source).a()) else { return false };
+        let Nns::Type { ty, prefix, .. } = ast.types.nns_view(nns) else { return false };
+        if prefix.is_some_and(|q| !self.is_namespace_only_nns(q, 0)) {
+            return false;
+        }
+        let TypeView::TemplateSpecialization { name, args, alias: false, .. } =
+            ast.types.view(ty.ty())
+        else {
+            return false;
+        };
+        let Some(c_tmpl) = ast.types.template_decl(name).map(|d| ast.first(d)) else {
+            return false;
+        };
+        if self.kind_of(c_tmpl) != DeclKind::ClassTemplate
+            || !self.r4_args_are_own_params(c_tmpl, own, args)
+        {
+            return false;
+        }
+        // The member lookup found an arithmetic static data member, named
+        // through a specialization of `C`.
+        let w = ex.decl(concrete);
+        let Some(owner) = ast.decls.get(w).ctx() else { return false };
+        if self.kind_of(w) != DeclKind::Var
+            || ast.spec_info(w).is_some()
+            || self.kind_of(owner) != DeclKind::CXXRecord
+            || !ast.decls.get(w).ty().is_some_and(|t| {
+                !self.is_dependent_type(t) && ast.types.is_arithmetic(ast.types.canonical(t))
+            })
+        {
+            return false;
+        }
+        let Some(Nns::Type { ty: cty, .. }) =
+            ex.decl_ref_extra(concrete).and_then(|x| x.qualifier).map(|q| ast.types.nns_view(q))
+        else {
+            return false;
+        };
+        let Some(named) = ast.types.as_record(cty) else { return false };
+        if ast.spec_info(named).is_none_or(|(_, i)| ast.first(i.template) != c_tmpl) {
+            return false;
+        }
+        let closure = self.base_closure_unaudited(named);
+        closure.contains(&ast.first(owner))
+            && closure.iter().all(|&c| match ast.spec_info(c) {
+                Some((_, i)) => {
+                    i.kind == SpecKind::ImplicitInstantiation
+                        && i.from_args.is_none()
+                        && ast.templates.partials_of(ast.first(i.template)).is_empty()
+                }
+                None => ast.instantiated_from(c).is_none_or(|p| p == c),
+            })
+    }
+
+    /// R4's argument condition: `C`'s template parameters are unconstrained
+    /// type parameters (a pack only last) and `C` has no constraint; the
+    /// written arguments are, one for one, a non-pack own type parameter
+    /// for each non-pack parameter and `Q...` of an own type parameter pack
+    /// `Q` for the final pack.
+    fn r4_args_are_own_params(&self, c_tmpl: DeclId, own: ListId, args: ArgListId) -> bool {
+        let ast = &self.ast;
+        let Some(t) = ast.template_info(c_tmpl) else { return false };
+        let params: Vec<DeclId> =
+            ast.lists.iter::<DeclId>(ast.templates.param_list(t.params).params).collect();
+        let written = ast.types.args(args);
+        if t.constraint.is_some() || params.len() != written.len() {
+            return false;
+        }
+        let own_parm = |q: QualType, pack: bool| match ast.types.view(q.ty()) {
+            TypeView::TemplateTypeParm(d) => {
+                self.is_pack_decl(d) == pack && ast.lists.iter::<DeclId>(own).any(|p| p == d)
+            }
+            _ => false,
+        };
+        params.iter().zip(written).enumerate().all(|(i, (&p, a))| {
+            let pack = self.is_pack_decl(p);
+            self.kind_of(p) == DeclKind::TemplateTypeParm
+                && ast.template_parm(p).is_some_and(|tp| tp.constraint.is_none())
+                && (!pack || i + 1 == params.len())
+                && match a.view() {
+                    ArgView::Type(q) if !pack => own_parm(q, false),
+                    ArgView::Type(q) if pack => matches!(
+                        ast.types.view(q.ty()),
+                        TypeView::PackExpansion { pattern, .. } if own_parm(pattern, true)
+                    ),
+                    _ => false,
+                }
+        })
     }
 
     /// Rule R1 (`sizeof(test<...>(literal))`) for `VarInit` keys (WP-4996 design §3).
