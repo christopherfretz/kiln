@@ -1322,10 +1322,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         view.take_fail();
         view.check_decl(entity)?;
         let (scope, at) = self.edit_scope(at, enclosing)?;
-        let owner = match namespace {
-            Some(ns) => self.namespace(ns)?,
-            None => scope,
-        };
+        let owner = namespace.map(|ns| self.namespace(ns)).transpose()?.unwrap_or(scope);
         let enclosed = matches!(
             spelling,
             DeclarativeSpelling::Friend | DeclarativeSpelling::FriendFunctionTemplate
