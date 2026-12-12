@@ -18,7 +18,10 @@
 //! Skipped: the unevaluated operands of [expr.context] (`sizeof`,
 //! `alignof`, `noexcept`, `typeid` of an operand that is not a polymorphic
 //! glvalue, requires-expressions, concept-ids, the type traits),
-//! references sema marked as not an odr-use, the discarded branch of an
+//! references sema marked as not an odr-use, a pure virtual function not
+//! named by a qualified name or named to form a pointer to member, a
+//! trivial default constructor of a value-initialization (zero-initialization
+//! only), the discarded branch of an
 //! `if constexpr`, lambda bodies (their call operators are definitions of
 //! their own), reflections (naming is not an odr-use), and the forms the
 //! walk does not model yet: `_Generic` (a C form), expansion statements
@@ -171,6 +174,22 @@ impl Verifier<'_> {
         }
     }
 
+    /// Whether `e` names a pure virtual function other than by an
+    /// explicitly qualified name, or forms a pointer to member to it: not
+    /// an odr-use ([basic.def.odr]/7).
+    fn pure_virtual_not_named(&self, e: ExprId) -> bool {
+        let ast = self.ast;
+        let d = ast.exprs.decl(e);
+        if !ast.decls.function(d).is_some_and(|f| f.spec.is_pure()) {
+            return false;
+        }
+        // A `DeclRefExpr` naming a non-static member function forms a
+        // pointer to member; a member access names it qualified only
+        // with a written nested-name-specifier.
+        ast.exprs.get(e).kind() == E::DeclRefExpr
+            || !ast.exprs.decl_ref_extra(e).is_some_and(|x| x.qualifier.is_some())
+    }
+
     fn children(&mut self, e: ExprId) {
         let ast = self.ast;
         let kids = ast.exprs.children(e, &ast.lists);
@@ -193,13 +212,21 @@ impl Verifier<'_> {
         let loc = n.loc();
         match n.kind() {
             E::DeclRefExpr | E::MemberExpr => {
-                if x.non_odr_use(e) == NonOdrUse::None {
+                if x.non_odr_use(e) == NonOdrUse::None && !self.pure_virtual_not_named(e) {
                     self.check(x.decl(e), loc, OdrSite::Name);
                 }
                 self.children(e);
             }
             E::CXXConstructExpr | E::CXXTemporaryObjectExpr | E::CXXInheritedCtorInitExpr => {
-                self.check(x.constructor(e), loc, OdrSite::Constructor);
+                // Value-initialization by a trivial default constructor
+                // only zero-initializes: the constructor is not invoked
+                // ([dcl.init.general]/9).
+                let zeroing = n.kind() != E::CXXInheritedCtorInitExpr
+                    && x.construct_info(e).zeroing
+                    && ast.is_trivial_default_construction(e);
+                if !zeroing {
+                    self.check(x.constructor(e), loc, OdrSite::Constructor);
+                }
                 self.children(e);
             }
             E::CXXNewExpr => {
