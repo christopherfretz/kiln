@@ -3380,7 +3380,8 @@ impl Sema<'_, '_> {
             let at = self.eloc(e);
             if self.unevaluated == 0 && self.ast.odr_uses.is_on() && !self.in_discarded_statement()
             {
-                self.note_odr_pattern(d, at);
+                let kind = self.odr_name_kind();
+                self.note_odr_pattern(d, at, kind);
             }
             self.exc_spec_needed(d, at);
             if let Some(ule) = self.deferring_template_id_use {
@@ -3393,17 +3394,24 @@ impl Sema<'_, '_> {
         } else if self.unevaluated == 0
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
-            // A local of the template being defined is answered through
-            // its instantiations; a block-scope variable of a function
-            // that is not a template (named from a generic lambda in it)
-            // has its own answer.
+            // A local of the template being defined: the instantiation
+            // may keep the node that names it (a template argument in a
+            // local's type, an array bound), which names the pattern's
+            // variable, so the witness reaches the variable's copies in
+            // the instantiations (D3). A block-scope variable of a
+            // function that is not a template (named from a generic
+            // lambda in it) has a witness of its own.
             if n.kind() == DeclKind::Var
                 && self.ast.odr_uses.is_on()
-                && !(self.ast.is_function_local(d) && n.has(DeclFlags::DEPENDENT_CTX))
                 && !self.in_discarded_statement()
             {
                 let at = self.eloc(e);
-                self.note_odr_pattern(d, at);
+                if self.ast.is_function_local(d) && n.has(DeclFlags::DEPENDENT_CTX) {
+                    self.note_odr_local_pattern(d, at);
+                } else {
+                    let kind = self.odr_name_kind();
+                    self.note_odr_pattern(d, at, kind);
+                }
             }
             self.note_potential_capture(e, d);
         }

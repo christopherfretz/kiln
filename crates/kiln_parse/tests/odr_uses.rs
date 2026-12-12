@@ -18,19 +18,21 @@ use kiln_source::symbol::Interner;
 
 const SOURCE: &str = include_str!("odr_uses/probes.cpp");
 
-/// The design's group sizes (docs/design/wp-5133-odr-use-contract.md §4).
+/// The design's group sizes (docs/design/wp-5133-odr-use-contract.md §4),
+/// grown by the rows of later reviews (closure members and the statics of
+/// templated functions in `templated`).
 const GROUPS: &[(&str, usize)] = &[
     ("variables", 36),
     ("functions", 62),
     ("implicit", 75),
     ("coroutines", 16),
-    ("templated", 21),
+    ("templated", 66),
     ("instantiated", 54),
     ("recursion", 9),
 ];
 
 /// The totals at compat 22: exact, over-approximate, unknown.
-const EXPECTED: [usize; 3] = [261, 11, 1];
+const EXPECTED: [usize; 3] = [304, 13, 1];
 
 /// One annotated row: its group, tag and the entity's key (as the dump
 /// prints it, escapes included).
@@ -60,7 +62,9 @@ fn rows() -> Vec<Row<'static>> {
             while end < bytes.len() && bytes[end] != b'"' {
                 end += if bytes[end] == b'\\' { 2 } else { 1 };
             }
-            let key = after[..end].replace("@LINE", &(i + 1).to_string());
+            let key = after[..end]
+                .replace("@LINE", &(i + 1).to_string())
+                .replace("@PREV", &i.to_string());
             out.push(Row { group, tag, key });
             rest = &after[end..];
         }
@@ -92,18 +96,24 @@ fn parse_at(
     version: u32,
     record: bool,
 ) -> (BTreeMap<String, Option<OdrUse>>, String, usize) {
+    parse_std(src, version, record, Std::Cxx20)
+}
+
+/// [`parse_at`] at language standard `std`.
+fn parse_std(
+    src: &str,
+    version: u32,
+    record: bool,
+    std: Std,
+) -> (BTreeMap<String, Option<OdrUse>>, String, usize) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("probes.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let dopts = DiagOptions { clang_compat: version, ..DiagOptions::default() };
     let engine = DiagEngine::new(&sm, &dopts, sink.clone());
-    let opts = ParseOptions {
-        clang_compat: version,
-        std: Std::Cxx20,
-        odr_uses: record,
-        ..ParseOptions::default()
-    };
+    let opts =
+        ParseOptions { clang_compat: version, std, odr_uses: record, ..ParseOptions::default() };
     let ast = parse_file(&sm, &interner, file, &engine, Target::for_arch(Arch::X86_64), &opts);
     let errors =
         sink.take().into_iter().filter(|d| matches!(d.level, Level::Error | Level::Fatal)).count();
@@ -173,7 +183,7 @@ fn probe_table_has_no_under_approximation() {
     for &(g, n) in GROUPS {
         assert_eq!(sizes.get(g).copied().unwrap_or(0), n, "rows in group {g}");
     }
-    assert_eq!(rows.len(), 273);
+    assert_eq!(rows.len(), 318);
     let mut problems = Vec::new();
     let mut table = String::new();
     for version in [19, 22] {
@@ -241,9 +251,10 @@ fn probe_table_has_no_under_approximation() {
                 all[2]
             );
             // The design's numbers (§4): 263 exact, 4 over and 1 unknown
-            // with the full plan. Until default member initializers and
-            // template units are tracked, the seven `N~` rows
-            // over-approximate as well.
+            // of its 268 rows with the full plan. Until default member
+            // initializers and template units are tracked, the seven `N~`
+            // rows over-approximate as well. Of the rows added since, two
+            // are `N+` (spec/ast.md §29.6.7).
             assert_eq!(all, EXPECTED, "exact, over, unknown at compat 22\n{table}");
         }
     }
@@ -290,29 +301,107 @@ fn d3_rolls_up_to_the_template() {
     assert_used_with(src, &["clean(int *)", "vt", "Q::s"], OdrUseKind::ViaSpecialization);
 }
 
-/// The call operator of a closure an instantiation rebuilt rolls up to
-/// the pattern closure's (spec/ast.md §29.6.5).
+/// Every member of a closure an instantiation rebuilt rolls up to the
+/// pattern closure's member with the same role (spec/ast.md §29.6.5): the
+/// call operator, the conversion function to pointer to function, the
+/// invoker, and a generic lambda's conversion and invoker templates.
 #[test]
 fn closure_members_roll_up() {
     let src = "template<class T> int g() { auto l = [] { return 1; }; return l(); }\n\
                int ug = g<int>();\n\
                template<class T> struct S { int m() { return []{ return 1; }(); } };\n\
-               int us = S<int>().m();\n";
+               int us = S<int>().m();\n\
+               template<class T> int c() { auto l = [] { return 1; }; int (*fp)() = l; return fp(); }\n\
+               int uc = c<int>();\n\
+               template<class T> int ga() { auto l = [](auto x) { return x; }; int (*fp)(int) = l; return fp(1); }\n\
+               int uga = ga<int>();\n\
+               template<class T> int gp() { auto l = [] { return 4; }; return (+l)(); }\n\
+               int ugp = gp<int>();\n\
+               template<class T> int gn() { auto o = [] { return 1; }; return o(); }\n\
+               int ugn = gn<int>();\n";
+    // (prefix, suffix, standard answer)
+    let want = [
+        ("g()::(lambda", "::operator()() const", true),
+        ("S::m()::(lambda", "::operator()() const", true),
+        ("c()::(lambda", "::operator auto (*)()() const", true),
+        ("c()::(lambda", "::__invoke()", true),
+        ("ga()::(lambda", "::operator auto (*)(type-parameter-1-0)() const", true),
+        ("ga()::(lambda", "::__invoke(type-parameter-1-0)", true),
+        ("ga<int>()::(lambda", "::operator auto (*)(type-parameter-0-0)() const", true),
+        ("ga<int>()::(lambda", "::__invoke(type-parameter-0-0)", true),
+        ("gp()::(lambda", "::operator auto (*)()() const", true),
+        ("gp()::(lambda", "::__invoke()", true),
+        ("gn()::(lambda", "::operator auto (*)()() const", false),
+        ("gn()::(lambda", "::__invoke()", false),
+    ];
     for version in [19, 22] {
         let (by_key, _, errors) = parse_at(src, version, true);
         assert_eq!(errors, 0);
-        let mut seen = 0;
-        for prefix in ["g()::(lambda", "S::m()::(lambda"] {
-            for (key, a) in &by_key {
-                if key.starts_with(prefix) && key.ends_with("::operator()() const") {
-                    let a = a.expect("an entity");
-                    assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {key}: {a:?}");
-                    assert!(a.kinds.contains(OdrUseKind::ViaSpecialization), "{key}: {a:?}");
-                    seen += 1;
-                }
+        for (prefix, suffix, used) in want {
+            let hits: Vec<_> = by_key
+                .iter()
+                .filter(|(k, _)| k.starts_with(prefix) && k.ends_with(suffix))
+                .collect();
+            assert_eq!(hits.len(), 1, "kiln {version}: {prefix}..{suffix}");
+            let (key, a) = hits[0];
+            let a = a.expect("an entity");
+            if used {
+                assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {key}: {a:?}");
+                assert!(a.kinds.contains(OdrUseKind::ViaSpecialization), "{key}: {a:?}");
+            } else {
+                assert_eq!(a.state, OdrUseState::NotUsed, "kiln {version}: {key}: {a:?}");
             }
         }
-        assert_eq!(seen, 2, "kiln {version}: the two pattern call operators");
+    }
+}
+
+/// A static or `thread_local` local of a templated function, named where
+/// the instantiation keeps the definition's node (a template argument, an
+/// array bound): each copy is used with kind `PatternUnheld`, and the
+/// pattern's variable through them (D3, spec/ast.md §29.6.5). Unevaluated
+/// operands stay `NotUsed`.
+#[test]
+fn d3_witness_of_a_local_of_a_template() {
+    let src = "template<int*> struct X {};\n\
+               template<class T> int g3() { static int s; auto l = [](auto) { X<&s> x; (void)x; return 0; }; return l(1); }\n\
+               int ug3 = g3<int>();\n\
+               template<class T> int g4() { static int s; auto l = [](auto) { int a[&s != nullptr ? 2 : 1]; return (int)sizeof a; }; return l(1); }\n\
+               int ug4 = g4<int>();\n\
+               template<class T> int g6() { static int s; X<&s> x; (void)x; return 0; }\n\
+               int ug6 = g6<int>();\n\
+               struct Outer { template<class T> static int g7() { static int s; auto l = [](auto) { X<&s> x; (void)x; return 0; }; return l(1); } };\n\
+               int ug7 = Outer::g7<int>();\n\
+               template<class T> int *g5() { static int s; auto l = [](auto) { return &s; }; return l(1); }\n\
+               int *ug5 = g5<int>();\n\
+               template<class T> struct C { int m() { static int s; X<&s> x; (void)x; return 0; } };\n\
+               int uc = C<int>().m();\n\
+               template<class T> int u() { static int s; decltype(s) y = 0; return y + (int)sizeof(s) + noexcept(s); }\n\
+               int uu = u<int>();\n\
+               template<class T> int z() { static int s; X<&s> x; (void)x; return 0; }\n";
+    let specs =
+        ["g3<int>()::s", "g4<int>()::s", "g6<int>()::s", "Outer::g7<int>()::s", "C<int>::m()::s"];
+    assert_used_with(src, &specs, OdrUseKind::PatternUnheld);
+    let patterns = ["g3()::s", "g4()::s", "g6()::s", "Outer::g7()::s", "C::m()::s", "g5()::s"];
+    assert_used_with(src, &patterns, OdrUseKind::ViaSpecialization);
+    assert_used_with(src, &["g5<int>()::s"], OdrUseKind::Named);
+    for version in [19, 22] {
+        for key in ["u()::s", "u<int>()::s", "z()::s"] {
+            let a = answer_of(src, version, key);
+            assert_eq!(a.state, OdrUseState::NotUsed, "kiln {version}: {key}: {a:?}");
+        }
+    }
+    // The copies an expansion statement declares (C++26).
+    let src = "template<int*> struct X {};\n\
+               int f() { int r = 0; template for (auto v : {1, 2}) { static int s; X<&s> x; (void)x; r += v; } return r; }\n";
+    for version in [19, 22] {
+        let (by_key, dump, errors) = parse_std(src, version, true, Std::Cxx26);
+        assert_eq!(errors, 0, "kiln {version}\n{dump}");
+        let copies: Vec<_> = by_key.iter().filter(|(k, _)| k.starts_with("f()::s")).collect();
+        assert!(copies.len() >= 3, "kiln {version}: {copies:?}");
+        for (key, a) in copies {
+            let a = a.expect("an entity");
+            assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {key}: {a:?}");
+        }
     }
 }
 
@@ -361,6 +450,54 @@ fn protocol_uses_are_implicit() {
         }
         let n = answer_of(src, version, "b(S)");
         assert_eq!(n.state, OdrUseState::NotUsed);
+    }
+    // The same uses, built at a template definition and kept by its
+    // instantiation, stay `Implicit` there.
+    let src = "unsigned long long operator\"\"_k(unsigned long long v);\n\
+               template<class T> unsigned long long lit() { return 3_k; }\n\
+               template unsigned long long lit<int>();\n\
+               struct S { operator bool() const; };\n\
+               S gs;\n\
+               template<class T> bool cb2() { return !gs; }\n\
+               template bool cb2<int>();\n\
+               struct C2 { operator bool() const; };\n\
+               C2 gc;\n\
+               template<class T> void ifc() { if (gc) {} }\n\
+               template void ifc<int>();\n\
+               struct Q1 { operator bool() const; };\n\
+               Q1 gq;\n\
+               template<class T> int cq() { return gq && true ? 1 : 2; }\n\
+               template int cq<int>();\n\
+               struct F { using P = void (*)(int); operator P() const; };\n\
+               F gf;\n\
+               template<class T> void sur() { gf(1); }\n\
+               template void sur<int>();\n\
+               struct OP {};\n\
+               int operator+(OP, OP);\n\
+               OP gop;\n\
+               template<class T> int opp() { return gop + gop; }\n\
+               template int opp<int>();\n\
+               struct R { int *begin(); int *end(); };\n\
+               R gr;\n\
+               template<class T> void rf() { for (int i : gr) (void)i; }\n\
+               template void rf<int>();\n";
+    let keys = [
+        "operator\"\"_k(unsigned long long)",
+        "S::operator bool() const",
+        "C2::operator bool() const",
+        "Q1::operator bool() const",
+        "F::operator void (*)(int)() const",
+        "operator+(OP, OP)",
+        "R::begin()",
+        "R::end()",
+    ];
+    for version in [19, 22] {
+        for key in keys {
+            let a = answer_of(src, version, key);
+            assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {key}: {a:?}");
+            assert!(a.kinds.contains(OdrUseKind::Implicit), "kiln {version}: {key}: {a:?}");
+            assert!(!a.kinds.contains(OdrUseKind::Named), "kiln {version}: {key}: {a:?}");
+        }
     }
 }
 

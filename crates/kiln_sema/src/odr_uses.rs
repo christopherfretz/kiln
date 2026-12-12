@@ -65,9 +65,10 @@ impl Sema<'_, '_> {
 
     /// Records a mark of `f`, a first declaration, without touching
     /// `USED`: the record of [`Sema::mark_used_on`], and the record-only
-    /// sites (`Recursive`). An odr kind on a specialization, or on a
-    /// member of one, is also recorded on the end of its
-    /// `instantiated_from` chain as `ViaSpecialization`.
+    /// sites (`Recursive`). An odr kind on a specialization, on a member
+    /// of one, on a local of an instantiated function or on a member of a
+    /// rebuilt closure is also recorded as `ViaSpecialization` on each
+    /// templated entity of its chain (`odr_uses::pattern_chain`).
     #[cold]
     pub(crate) fn note_odr_use(&mut self, f: DeclId, loc: Option<Loc>, kind: OdrUseKind) {
         if !odr_uses::is_entity(&self.ast, f) {
@@ -79,9 +80,27 @@ impl Sema<'_, '_> {
         if !kind.is_odr() {
             return;
         }
-        let p = odr_uses::pattern_end(&self.ast, f);
-        if p != f {
+        for p in odr_uses::pattern_chain(&self.ast, f) {
             self.ast.odr_uses.note(p, loc, holder, None, OdrUseKind::ViaSpecialization);
+        }
+    }
+
+    /// Links `inst`, declared by an instantiation from the pattern's
+    /// declaration `pattern` (the substituter's map of locals), for the
+    /// roll-up and D3 (`OdrUses::note_local_link`): only a variable local
+    /// to a function, the one entity that map declares without an
+    /// `instantiated_from` link.
+    pub(crate) fn note_odr_local_link(&mut self, inst: DeclId, pattern: DeclId) {
+        if !self.ast.odr_uses.is_on() || inst == pattern {
+            return;
+        }
+        let (i, p) = (self.ast.first(inst), self.ast.first(pattern));
+        if self.ast.decls.get(i).kind().payload() == kiln_ast::decl::PayloadClass::Var
+            && odr_uses::is_entity(&self.ast, i)
+            && self.ast.is_function_local(i)
+            && self.ast.instantiated_from(i).is_none()
+        {
+            self.ast.odr_uses.note_local_link(i, p);
         }
     }
 
@@ -92,11 +111,19 @@ impl Sema<'_, '_> {
     /// enclosing the naming (a local class member or a closure's call
     /// operator counts with the function that contains it); `None` in a
     /// template-head or at class scope.
+    ///
+    /// `kind` is the kind the mark would have outside a template: an
+    /// `Implicit` witness is remembered, so that an instantiation which
+    /// keeps the expression marks the entity `Implicit` again
+    /// (`OdrUses::is_implicit_site`).
     #[cold]
-    pub(crate) fn note_odr_pattern(&mut self, d: DeclId, loc: Loc) {
+    pub(crate) fn note_odr_pattern(&mut self, d: DeclId, loc: Loc, kind: OdrUseKind) {
         let f = self.ast.first(d);
         if !odr_uses::is_entity(&self.ast, f) {
             return;
+        }
+        if kind == OdrUseKind::Implicit {
+            self.ast.odr_uses.note_implicit_site(f, loc);
         }
         let holder = self.odr_holder();
         let mut unit = self.func.as_ref().map(|s| s.decl);
@@ -112,5 +139,31 @@ impl Sema<'_, '_> {
         }
         let unit = unit.map(|u| self.ast.first(u));
         self.ast.odr_uses.note(f, loc, holder, unit, OdrUseKind::Pattern);
+    }
+
+    /// Records a pattern witness at `loc` on `d`, a variable local to the
+    /// template being defined (spec/sema.md §5.2 "Pattern witnesses"):
+    /// the instantiation keeps the node that names it, so each copy of
+    /// `d` an instantiation declares is used (D3).
+    #[cold]
+    pub(crate) fn note_odr_local_pattern(&mut self, d: DeclId, loc: Loc) {
+        let f = self.ast.first(d);
+        if !odr_uses::is_entity(&self.ast, f) {
+            return;
+        }
+        let holder = self.odr_holder();
+        self.ast.odr_uses.note_local_pattern(f, loc, holder);
+    }
+
+    /// The kind of the mark of `d` at `loc` an instantiation makes again
+    /// for a node it keeps from the template definition: `Implicit` when
+    /// the definition's mark was ([`Sema::note_odr_pattern`]), else the
+    /// kind of a name resolved now.
+    pub(crate) fn odr_kept_kind(&self, d: DeclId, loc: Loc) -> OdrUseKind {
+        if self.ast.odr_uses.is_on() && self.ast.odr_uses.is_implicit_site(self.ast.first(d), loc) {
+            OdrUseKind::Implicit
+        } else {
+            self.odr_name_kind()
+        }
     }
 }

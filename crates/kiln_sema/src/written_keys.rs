@@ -2216,7 +2216,10 @@ impl Sema<'_, '_> {
 
     /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
     /// instantiation verifier when `KILN_VERIFY_WRITTEN_REFS=1` is active.
+    /// The same link of a local variable feeds the odr-use roll-up and D3
+    /// while odr-use recording is on ([`Sema::note_odr_local_link`]).
     pub(crate) fn note_verified_inst_pattern(&mut self, inst: DeclId, pattern: DeclId) {
+        self.note_odr_local_link(inst, pattern);
         if inst == pattern || self.key_scopes.verified_inst_patterns.is_none() {
             return;
         }

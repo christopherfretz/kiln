@@ -314,10 +314,26 @@ pub struct OdrUses {
     rows: FxHashMap<DeclId, Row>,
     patterns: Vec<PatternRec>,
     pattern_seen: FxHashSet<(DeclId, Option<DeclId>)>,
-    /// The call operator of a closure type rebuilt by an instantiation
-    /// (first declaration) -> the pattern closure's call operator: the
-    /// link `instantiated_from` does not make, followed by the roll-up.
-    closure_patterns: FxHashMap<DeclId, DeclId>,
+    /// Pattern witnesses on a variable local to the template being
+    /// defined: the variable (first declaration) and the first witness's
+    /// location. D3 reaches its copies in the instantiations
+    /// ([`OdrUses::note_local_link`]).
+    local_patterns: FxHashMap<DeclId, Loc>,
+    /// A variable local to a function an instantiation defined (first
+    /// declaration) -> the pattern's variable it was declared from: the
+    /// substituter's map of locals, which `instantiated_from` does not
+    /// record, followed by the roll-up and by D3.
+    local_links: FxHashMap<DeclId, DeclId>,
+    /// A closure type an instantiation rebuilt (first declaration) -> the
+    /// pattern closure type. Each member of the rebuilt closure continues
+    /// its chain to the pattern closure's member of the same role
+    /// ([`closure_member_pattern`]).
+    closure_links: FxHashMap<DeclId, DeclId>,
+    /// The pattern witnesses made while sema built a use the source does
+    /// not write (`Sema::odr_implicit`), as (entity, location): an
+    /// instantiation that keeps the expression marks the entity again
+    /// with kind `Implicit` rather than `Named`.
+    implicit_sites: FxHashSet<(DeclId, Loc)>,
     /// Records made, a measurement.
     marks: u64,
     derived: OnceLock<Derived>,
@@ -384,9 +400,7 @@ impl OdrUses {
         unit: Option<DeclId>,
         kind: OdrUseKind,
     ) {
-        if self.derived.get().is_some() {
-            self.derived = OnceLock::new();
-        }
+        self.forget_derived();
         self.marks += 1;
         let row = self.rows.entry(first).or_insert(Row {
             kinds: OdrUseKinds::EMPTY,
@@ -408,15 +422,62 @@ impl OdrUses {
         row.kinds.insert(kind);
     }
 
-    /// Links the call operator `inst` of a closure type an instantiation
-    /// rebuilt to the pattern closure's call operator `pattern` (both
-    /// first declarations), for the roll-up ([`pattern_end`]).
+    /// Links the closure type `inst` an instantiation rebuilt to the
+    /// pattern closure type `pattern` (both first declarations): every
+    /// member of `inst` (call operator, conversion function to pointer to
+    /// function, static invoker, the templates of a generic lambda's and
+    /// the implicitly declared special members) continues its
+    /// [`pattern_chain`] to the member of `pattern` with the same role.
     pub fn note_closure_pattern(&mut self, inst: DeclId, pattern: DeclId) {
         if self.on && inst != pattern {
-            self.closure_patterns.insert(inst, pattern);
-            if self.derived.get().is_some() {
-                self.derived = OnceLock::new();
-            }
+            self.closure_links.insert(inst, pattern);
+            self.forget_derived();
+        }
+    }
+
+    /// Links the variable `inst`, local to a function an instantiation
+    /// defined, to the pattern's variable `pattern` it was declared from
+    /// (both first declarations): the roll-up continues to `pattern`, and
+    /// a pattern witness on `pattern` reaches `inst` (D3).
+    pub fn note_local_link(&mut self, inst: DeclId, pattern: DeclId) {
+        if self.on && inst != pattern {
+            self.local_links.insert(inst, pattern);
+            self.forget_derived();
+        }
+    }
+
+    /// Records a pattern witness at `loc` on `first`, a variable local to
+    /// the template being defined (spec/ast.md §29.6.5, D3): the variable
+    /// gets `pattern` and the kind `Pattern`, and each copy of it in an
+    /// instantiation ([`OdrUses::note_local_link`]) is used.
+    pub fn note_local_pattern(&mut self, first: DeclId, loc: Loc, holder: Option<DeclId>) {
+        self.forget_derived();
+        self.marks += 1;
+        let row = self.rows.entry(first).or_insert(Row {
+            kinds: OdrUseKinds::EMPTY,
+            witness: None,
+            pattern: None,
+        });
+        row.kinds.insert(OdrUseKind::Pattern);
+        row.pattern.get_or_insert(OdrWitness { loc, holder, kind: OdrUseKind::Pattern });
+        self.local_patterns.entry(first).or_insert(loc);
+    }
+
+    /// Records that the pattern witness of `first` at `loc` was made for a
+    /// use the source does not write.
+    pub fn note_implicit_site(&mut self, first: DeclId, loc: Loc) {
+        self.implicit_sites.insert((first, loc));
+    }
+
+    /// Whether the pattern witness of `first` at `loc` was made for a use
+    /// the source does not write ([`OdrUses::note_implicit_site`]).
+    pub fn is_implicit_site(&self, first: DeclId, loc: Loc) -> bool {
+        !self.implicit_sites.is_empty() && self.implicit_sites.contains(&(first, loc))
+    }
+
+    fn forget_derived(&mut self) {
+        if self.derived.get().is_some() {
+            self.derived = OnceLock::new();
         }
     }
 
@@ -436,6 +497,32 @@ impl Derived {
         for p in &rec.patterns {
             let _ = p.unit;
             put_derived(ast, &mut used, p.entity, OdrUseKind::PatternUnheld, p.loc);
+        }
+        // D3 on a local of a template: the instantiation keeps the
+        // pattern's node, which names the pattern's variable, so each copy
+        // of the variable an instantiation declared is used, through every
+        // level of instantiation (a generic lambda's specialization in a
+        // function template's).
+        if !rec.local_patterns.is_empty() {
+            for &inst in rec.local_links.keys() {
+                let hit = pattern_chain(ast, inst)
+                    .into_iter()
+                    .find_map(|p| rec.local_patterns.get(&p).copied());
+                if let Some(at) = hit {
+                    put_derived(ast, &mut used, inst, OdrUseKind::PatternUnheld, at);
+                }
+            }
+        }
+        // The roll-up of a record made before its chain was linked: the
+        // eager roll-up at the mark (`Sema::note_odr_use`) covers the rest.
+        for (&e, row) in &rec.rows {
+            if let Some(w) = row.witness {
+                for p in pattern_chain(ast, e) {
+                    if !rec.rows.get(&p).is_some_and(|r| r.witness.is_some()) {
+                        used.entry(p).or_insert((OdrUseKind::ViaSpecialization, w.loc));
+                    }
+                }
+            }
         }
         // D2: the classes a constructor (destructor) definition of this
         // unit uses the allocation (deallocation) functions of: its own
@@ -522,7 +609,7 @@ impl Derived {
 }
 
 /// Records derived kind `kind` on `f` and, as `ViaSpecialization`, on
-/// the end of its `instantiated_from` chain.
+/// every templated entity of its chain ([`pattern_chain`]).
 fn put_derived(
     ast: &Ast,
     used: &mut FxHashMap<DeclId, (OdrUseKind, Loc)>,
@@ -531,32 +618,121 @@ fn put_derived(
     at: Loc,
 ) {
     used.entry(f).or_insert((kind, at));
-    let p = pattern_end(ast, f);
-    if p != f {
+    for p in pattern_chain(ast, f) {
         used.entry(p).or_insert((OdrUseKind::ViaSpecialization, at));
     }
 }
 
-/// The end of the `instantiated_from` chain of first declaration `f`, as
-/// first declarations (`f` itself when it was not instantiated). The call
-/// operator of a closure type an instantiation rebuilt continues to the
-/// pattern closure's ([`OdrUses::note_closure_pattern`]).
-pub fn pattern_end(ast: &Ast, f: DeclId) -> DeclId {
+/// The declaration first declaration `p` was instantiated or rebuilt
+/// from, as a first declaration: its `instantiated_from`, else the
+/// pattern's variable of a local an instantiation declared
+/// ([`OdrUses::note_local_link`]), else the member of the same role of the
+/// pattern closure of a closure type an instantiation rebuilt
+/// ([`OdrUses::note_closure_pattern`]).
+fn pattern_step(ast: &Ast, p: DeclId) -> Option<DeclId> {
+    let rec = &ast.odr_uses;
+    let q = ast
+        .instantiated_from(p)
+        .map(|q| ast.first(q))
+        .or_else(|| rec.local_links.get(&p).copied())
+        .or_else(|| closure_member_pattern(ast, p))?;
+    (q != p).then_some(q)
+}
+
+/// The chain of first declaration `f` ([`pattern_step`]), `f` excluded:
+/// each templated entity `f` was instantiated or rebuilt from, through
+/// every level (a generic lambda's call operator specialization, the call
+/// operator template of the closure an instantiation rebuilt, the
+/// pattern closure's). A specialization whose `instantiated_from` skips
+/// the pattern of its own template (`A<int>::mt<char>` instantiated from
+/// `A<T>::mt<U>`) also gives that pattern (`A<int>::mt<U>`), a templated
+/// entity of its own.
+pub fn pattern_chain(ast: &Ast, f: DeclId) -> Vec<DeclId> {
+    let mut out = Vec::new();
     let mut p = f;
     for _ in 0..64 {
-        let Some(q) = ast
-            .instantiated_from(p)
-            .map(|q| ast.first(q))
-            .or_else(|| ast.odr_uses.closure_patterns.get(&p).copied())
-        else {
-            break;
-        };
-        if q == p {
+        let Some(q) = pattern_step(ast, p) else { break };
+        if let Some((_, s)) = ast.spec_info(p)
+            && let Some(r) = ast.template_info(s.template).and_then(|i| i.pattern)
+        {
+            let r = ast.first(r);
+            if r != p && r != q && !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        if out.contains(&q) {
             break;
         }
+        out.push(q);
         p = q;
     }
-    p
+    out
+}
+
+/// The member of the pattern closure with the role that member `m` (a
+/// first declaration) has in a closure type an instantiation rebuilt
+/// ([`OdrUses::note_closure_pattern`]): the call operator, the conversion
+/// function to pointer to function, the static invoker (a generic
+/// lambda's templates by their patterns), or the implicitly declared
+/// special member of the same kind. `None` when `m` is not a member of a
+/// rebuilt closure, or the pattern closure has no such member.
+fn closure_member_pattern(ast: &Ast, m: DeclId) -> Option<DeclId> {
+    let links = &ast.odr_uses.closure_links;
+    if links.is_empty() {
+        return None;
+    }
+    let n = ast.decls.get(m);
+    if !n.kind().is_function() {
+        return None;
+    }
+    let class = ast.first(n.ctx()?);
+    let pattern = *links.get(&class)?;
+    let op = |c: DeclId| {
+        let l = ast.closure_lambda(c)?;
+        ast.exprs.lambdas.get(l).call_op.map(|f| ast.first(f))
+    };
+    if op(class) == Some(m) {
+        return op(pattern);
+    }
+    if ast.closure_invoker(class).map(|f| ast.first(f)) == Some(m) {
+        return ast.closure_invoker(pattern).map(|f| ast.first(f));
+    }
+    if !n.has(DeclFlags::IMPLICIT) {
+        return None;
+    }
+    let role = closure_member_role(ast, m);
+    ast.members(pattern)
+        .map(|x| match ast.decls.get(x).kind() {
+            DeclKind::FunctionTemplate => ast.template_info(x).and_then(|i| i.pattern).unwrap_or(x),
+            _ => x,
+        })
+        .find(|&x| {
+            ast.decls.get(x).has(DeclFlags::IMPLICIT)
+                && Some(x) != ast.closure_invoker(pattern)
+                && closure_member_role(ast, x) == role
+        })
+        .map(|x| ast.first(x))
+}
+
+/// The role of an implicitly declared member function of a closure type
+/// (a closure has at most one of each): its kind, its operator name and,
+/// for a constructor or an assignment operator, its parameter count and
+/// whether its first parameter is an rvalue reference (copy or move).
+fn closure_member_role(
+    ast: &Ast,
+    f: DeclId,
+) -> Option<(DeclKind, Option<OverloadedOperator>, usize, bool)> {
+    let n = ast.decls.get(f);
+    let kind = n.kind();
+    if !kind.is_function() {
+        return None;
+    }
+    let params = n.ty().and_then(|t| ast.types.proto(t)).map(|p| ast.types.params(p).to_vec());
+    let params = params.unwrap_or_default();
+    let rvalue = params
+        .first()
+        .is_some_and(|&p| ast.types.canonical_kind(p) == crate::types::TypeKind::RValueRef);
+    Some((kind, n.name().as_operator(), params.len(), rvalue))
 }
 
 /// Whether `d` is declared in a dependent context: a member of a class

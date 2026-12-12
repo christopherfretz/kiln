@@ -20169,24 +20169,54 @@ odr kinds: any of them makes the entity used.
   encloses the naming. Until the units are tracked, every pattern witness
   gives `PatternUnheld`, which is used. A pattern witness alone sets
   `pattern` and the kind `Pattern`. A witness is formed for a function
-  and for a variable that is not a local of the template being defined:
-  a block-scope variable of a function that is not a template, named
-  from a generic lambda in it, has its own answer.
-- **Roll-up.** A record with an odr kind on a specialization, or on a
-  member of one, is also made on the end of its `instantiated_from`
-  chain, with kind `ViaSpecialization`. The derived clauses roll up the
-  same way. The call operator of a closure type that an instantiation
-  rebuilt continues the chain to the pattern closure's call operator
-  (`OdrUses::note_closure_pattern`), which `instantiated_from` does not
-  link. A query on the declaration that the source wrote (the function
-  template's pattern, the member of the class template, the closure
-  written in either) is then one lookup. An explicit specialization has
-  no such link and is its own entity.
+  and for a variable. A variable local to the template being defined
+  (a block-scope variable in a dependent context, a local of a generic
+  lambda's call operator included) is a special case: the instantiation
+  keeps the node that names it (a template argument in a local's type,
+  an array bound), and that node names the pattern's variable. So the
+  witness sets `pattern` and `Pattern` on the pattern's variable, and
+  makes each copy of the variable that an instantiation declares used,
+  with kind `PatternUnheld`, at every level of instantiation (a static
+  local of a generic lambda's specialization in a function template's
+  specialization). A block-scope variable of a function that is not a
+  template, named from a generic lambda in it, has a witness of its
+  own.
+- **Roll-up.** A record with an odr kind is also made, with kind
+  `ViaSpecialization`, on every templated entity of the entity's chain
+  (`odr_uses::pattern_chain`). The derived clauses roll up the same way.
+  The chain follows, from each step:
+  - the `instantiated_from` link of a specialization or of a member of
+    one;
+  - the pattern of a specialization's own template, when
+    `instantiated_from` skips it (`A<int>::mt<char>` gives
+    `A<int>::mt<U>` as well as `A<T>::mt<U>`);
+  - for a variable local to a function that an instantiation defined,
+    the pattern's variable it was declared from
+    (`OdrUses::note_local_link`, the substituter's map of locals);
+  - for a member of a closure type that an instantiation rebuilt, the
+    member of the pattern closure with the same role
+    (`OdrUses::note_closure_pattern`): the call operator, the
+    conversion function to pointer to function, the static invoker
+    `__invoke`, the conversion and invoker templates of a generic
+    lambda (by their patterns), and the implicitly declared special
+    members.
+
+  `instantiated_from` links none of the last two. A query on the
+  declaration that the source wrote (the function template's pattern,
+  the member of the class template, a local of either, the closure
+  written in either and each of its members) is then one lookup. So is
+  a query on an intermediate templated entity (the call operator
+  template of a closure rebuilt in a specialization). An explicit
+  specialization has no such link and is its own entity.
 
 A template definition odr-uses nothing ([temp.inst]). A use that only
 instantiations have is recorded when the specialization's definition is
 instantiated. Its holder is the specialization, and its location is the
-token in the template definition.
+token in the template definition. An instantiation that keeps a
+non-dependent expression of the definition marks what it names again,
+with the kind the definition's mark had: a use that sema built at the
+definition (a literal operator, a conversion function, an overloaded
+operator) stays `Implicit` (`OdrUses::is_implicit_site`).
 
 #### 29.6.6 The fail-closed rule
 
@@ -20233,6 +20263,8 @@ odr-use. Every one is safe for the consumer.
 | `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
 | the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
 | D3, `PatternUnheld` | the unit kind is not tracked |
+| D3, a name in a branch that every instantiation discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
+| D3, a constant variable read by an lvalue-to-rvalue conversion in a template definition (a local's copies included) | the witness is formed before the full-expression decides the read |
 | D2, a base's allocation function when the derived class whose constructor is defined declares its own | the clause does not run the lookup |
 | a speculative mark (a tentative parse, or a trial rolled back after a mark) | marks are never retracted |
 | a default member initializer's mark, made when the initializer is checked | the per-initializer consumed rule is not implemented yet |
@@ -20273,9 +20305,18 @@ passes. A module built in process for an importer records nothing.
 - `crates/kiln_parse/tests/odr_uses.rs`: the probe table. Each annotated
   entity of `odr_uses/probes.cpp` is checked against the standard's
   answer. The test reports how many answers are exact, over-approximate
-  and `Unknown`, and fails on any under-approximation. The same file pins
-  the roll-up of D3 and of closure call operators, the D3 witness of a
-  local of a function that is not a template, the `Implicit` protocol
-  uses and the per-class D2 witness, each at both levels.
+  and `Unknown`, and fails on any under-approximation. The same file pins,
+  each at both levels:
+  - the roll-up of D3;
+  - the roll-up of every member of a rebuilt closure (call operator,
+    conversion function, invoker, generic lambda templates, nested and
+    member-template closures, a default member initializer's closure);
+  - the D3 witness of a local of a function that is not a template, and
+    of a static or `thread_local` local of a function template, a member
+    function template, a member of a class template, a local class and
+    an expansion statement, with the unevaluated operands that stay
+    `NotUsed`;
+  - the `Implicit` protocol uses, also when an instantiation keeps them;
+  - the per-class D2 witness.
 - `xtask` `odr_use_lint` (lint V3): `DeclFlags::USED` is written only in
   `crates/kiln_sema/src/odr_uses.rs`.
