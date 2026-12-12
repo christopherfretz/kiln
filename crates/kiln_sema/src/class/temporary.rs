@@ -242,7 +242,7 @@ impl Sema<'_, '_> {
             // A pattern witness (spec/sema.md §5.2): not an odr-use, but
             // an instantiation of the definition may keep the naming.
             if self.ast.odr_uses.is_on() && !self.in_discarded_statement() {
-                self.note_odr_pattern(f, loc);
+                self.note_odr_pattern(f, loc, kind);
             }
             self.define_constexpr_special_in_template(f, loc);
             return;

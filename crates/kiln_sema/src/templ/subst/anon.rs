@@ -138,6 +138,7 @@ impl Substituter<'_, '_, '_> {
         let obj = self.sema.act_on_decl_spec_only(&ds).ok_or(SubstFail)?;
         self.copy_local_index(obj, v);
         self.locals.insert(v, super::DeclOrPack::Decl(obj));
+        self.sema.note_odr_local_link(obj, v);
         Ok(obj)
     }
 

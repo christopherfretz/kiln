@@ -8,9 +8,9 @@ odr-use not-used pattern "gl1()" pattern 23:45
 odr-use not-used pattern "mt1()" pattern 25:33
 odr-use not-used pattern "fr1()" pattern 26:24
 odr-use not-used - "arr()"
-odr-use not-used - "arr()::a"
+odr-use not-used pattern "arr()::a" pattern 17:52
 odr-use not-used - "targ()"
-odr-use not-used - "targ()::x"
+odr-use not-used pattern "targ()::x" pattern 18:52
 odr-use not-used pattern,const-eval-definition "TA<1>::TA()" pattern 18:43
 odr-use unknown(trivial-destructor) - "TA<1>::~TA()"
 odr-use not-used - "cln()"

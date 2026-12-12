@@ -5,7 +5,7 @@
 //   N   not odr-used: the contract must answer not-used
 //   N+  not odr-used: the contract over-approximates (spec/ast.md §29.6.7)
 //   Y?  odr-used: the contract answers unknown (a trivial destructor)
-// `@LINE` in a key is the annotation's own line. A `//# group <name>` line starts a group. The test fails on any
+// `@LINE` in a key is the annotation's own line, `@PREV` the line before it. A `//# group <name>` line starts a group. The test fails on any
 // under-approximation (a Y row answered not-used) and on any row whose
 // answer is not its tag's.
 
@@ -510,6 +510,149 @@ int g5_templated() {
   (void)d4;
   ++TC2<int>::s;
   return t_d1() + t_d2() + d3.v + t_d5<> + *p;
+}
+// The members of a closure an instantiation rebuilt roll up to the pattern
+// closure's (spec/ast.md §29.6.5).
+template <class T> int t_cl() {
+  auto l = [] { return 1; }; // @Y "t_cl()::(lambda at probes.cpp:@LINE:12)::operator auto (*)()() const" @Y "t_cl()::(lambda at probes.cpp:@LINE:12)::__invoke()"
+  // @Y "t_cl<int>()::(lambda at probes.cpp:@PREV:12)::operator int (*)()() const" @Y "t_cl<int>()::(lambda at probes.cpp:@PREV:12)::__invoke()"
+  int (*fp)() = l;
+  return fp();
+}
+template <class T> int t_gl() {
+  auto l = [](auto x) { return x; }; // @Y "t_gl()::(lambda at probes.cpp:@LINE:12)::operator auto (*)(type-parameter-1-0)() const" @Y "t_gl()::(lambda at probes.cpp:@LINE:12)::__invoke(type-parameter-1-0)"
+  // @Y "t_gl<int>()::(lambda at probes.cpp:@PREV:12)::operator auto (*)(type-parameter-0-0)() const" @Y "t_gl<int>()::(lambda at probes.cpp:@PREV:12)::__invoke<int>(int)"
+  int (*fp)(int) = l;
+  return fp(1);
+}
+struct TM {
+  template <class T> static int mf() {
+    int (*fp)() = [] { return 2; }; // @Y "TM::mf()::(lambda at probes.cpp:@LINE:19)::operator auto (*)()() const" @Y "TM::mf()::(lambda at probes.cpp:@LINE:19)::__invoke()"
+    return fp();
+  }
+};
+template <class T> int t_nl() {
+  return [] { // @N "t_nl()::(lambda at probes.cpp:@LINE:10)::operator auto (*)()() const" @N "t_nl()::(lambda at probes.cpp:@LINE:10)::__invoke()"
+    int (*fp)() = [] { return 3; }; // @Y "t_nl()::(lambda at probes.cpp:@PREV:10)::operator()() const::(lambda at probes.cpp:@LINE:19)::__invoke()"
+    return fp();
+  }();
+}
+template <class T> int t_up() {
+  auto l = [] { return 4; }; // @Y "t_up()::(lambda at probes.cpp:@LINE:12)::operator auto (*)()() const" @Y "t_up()::(lambda at probes.cpp:@LINE:12)::__invoke()"
+  return (+l)();
+}
+template <class T> struct TN {
+  int (*fp)() = [] { return 5; }; // @Y "TN::(lambda at probes.cpp:@LINE:17)::operator auto (*)()() const" @Y "TN::(lambda at probes.cpp:@LINE:17)::__invoke()"
+};
+TN<int> t_tn;
+template <class T> int t_da(int (*fp)() = [] { return 6; }) { return fp(); } // @Y "(lambda at probes.cpp:@LINE:43)::__invoke()"
+// A static or thread_local local of a templated function, named where
+// the instantiation keeps the definition's node (D3): every copy of it
+// is used, and the pattern's variable through them.
+template <int *> struct TX {};
+template <int> struct TI {};
+template <class T> int t_s1() {
+  static int s; // @Y "t_s1()::s" @Y "t_s1<int>()::s"
+  TX<&s> x;
+  (void)x;
+  return 0;
+}
+template <class T> int t_s2() {
+  static int s; // @Y "t_s2()::s" @Y "t_s2<int>()::s"
+  int a[&s != nullptr ? 2 : 1];
+  return (int)sizeof a;
+}
+template <class T> int t_s3() {
+  static int s; // @Y "t_s3()::s" @Y "t_s3<int>()::s"
+  auto l = [](auto) { TX<&s> x; (void)x; return 0; };
+  return l(1);
+}
+template <class T> int t_s4() {
+  static int s; // @Y "t_s4()::s" @Y "t_s4<int>()::s"
+  auto l = [](auto) { int a[&s != nullptr ? 2 : 1]; return (int)sizeof a; };
+  return l(1);
+}
+template <class T> int *t_s5() {
+  static int s; // @Y "t_s5()::s" @Y "t_s5<int>()::s"
+  auto l = [](auto) { return &s; };
+  return l(1);
+}
+template <class T> int *t_tl() {
+  thread_local int s; // @Y "t_tl()::s" @Y "t_tl<int>()::s"
+  auto l = [](auto) { return &s; };
+  return l(1);
+}
+struct TO {
+  template <class T> static int g() {
+    static int s; // @Y "TO::g()::s" @Y "TO::g<int>()::s"
+    auto l = [](auto) { TX<&s> x; (void)x; return 0; };
+    return l(1);
+  }
+};
+template <class T> struct TCM {
+  int m() {
+    static int s; // @Y "TCM::m()::s" @Y "TCM<int>::m()::s"
+    TX<&s> x;
+    (void)x;
+    return 0;
+  }
+};
+template <class T> int t_nn() {
+  static int s; // @Y "t_nn()::s" @Y "t_nn<int>()::s"
+  auto o = [](auto) { auto i = [](auto) { TX<&s> x; (void)x; return 0; }; return i(1); };
+  return o(1);
+}
+template <class T> int t_lc() {
+  struct L {
+    static int m() {
+      static int s; // @Y "t_lc()::L::m()::s" @Y "t_lc<int>()::L::m()::s"
+      TX<&s> x;
+      (void)x;
+      return 0;
+    }
+  };
+  return L::m();
+}
+template <class T> int t_al() {
+  static int s; // @Y "t_al<int>()::s"
+  using Y = TX<&s>;
+  Y y;
+  (void)y;
+  return 0;
+}
+template <class T> int t_u1() {
+  static int s; // @N "t_u1()::s" @N "t_u1<int>()::s"
+  decltype(s) y = 0;
+  return y + (int)sizeof(s) + (int)alignof(decltype(s)) + noexcept(s);
+}
+template <class T> int t_u2() {
+  static int s; // @Y "t_u2<int>()::s"
+  return (int)sizeof(TX<&s>);
+}
+template <class T> int t_ce() {
+  static constexpr int s = 3; // @N "t_ce<int>()::s"
+  TI<s> x;
+  (void)x;
+  return 0;
+}
+template <class T> int t_dc() {
+  static int s; // @N+ "t_dc<int>()::s"
+  if constexpr (sizeof(T) == 1) {
+    TX<&s> x;
+    (void)x;
+  }
+  return 0;
+}
+template <class T> int t_never() {
+  static int s; // @N "t_never()::s"
+  TX<&s> x;
+  (void)x;
+  return 0;
+}
+int g5b_templated() {
+  return t_cl<int>() + t_gl<int>() + TM::mf<int>() + t_nl<int>() + t_up<int>() + t_da<int>() + t_s1<int>() +
+         t_s2<int>() + t_s3<int>() + t_s4<int>() + *t_s5<int>() + *t_tl<int>() + TO::g<int>() + TCM<int>().m() +
+         t_nn<int>() + t_lc<int>() + t_al<int>() + t_u1<int>() + t_u2<int>() + t_ce<int>() + t_dc<int>();
 }
 
 //# group instantiated

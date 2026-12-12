@@ -58,7 +58,11 @@ impl Sema<'_, '_> {
             if let Some(ule) = defer_ule {
                 self.defer_shared_template_id_use(ule, x, d, loc, kind == ExprKind::DeclRefExpr);
             } else if matches!(kind, ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
-                self.mark_function_named(d, loc);
+                // A use sema built at the definition (a literal operator,
+                // a conversion function, an overloaded operator) stays
+                // `Implicit` (spec/ast.md §29.6.4).
+                let k = self.odr_kept_kind(d, loc);
+                self.mark_function_referenced_as(d, loc, k);
             } else {
                 self.mark_function_referenced(d, loc);
             }
@@ -66,6 +70,9 @@ impl Sema<'_, '_> {
             // A variable named in the pattern is odr-used by
             // the instantiation, decided at its full-expression
             // as for a fresh reference ([basic.def.odr]/5).
+            if self.odr_kept_kind(d, loc) == kiln_ast::odr_uses::OdrUseKind::Implicit {
+                self.odr_implicit_refs.insert(x);
+            }
             self.pending_odr.push(x);
         } else if kind == ExprKind::DeclRefExpr
             && self.ast.decls.get(d).kind() == DeclKind::Binding

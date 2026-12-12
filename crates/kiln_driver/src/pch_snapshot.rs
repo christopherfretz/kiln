@@ -432,7 +432,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// references (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
 /// Version 317 (WP-5133) adds the transient odr-use kind state of `Sema`.
 /// Version 318 (WP-5141) writes the odr-use records of `Ast::odr_uses`
-/// (spec/ast.md §29.6.11) and the `odr-use records` identity component.
+/// (spec/ast.md §29.6.11), the links from an instantiation to its pattern
+/// included, and the `odr-use records` identity component.
 pub(crate) const FORMAT_VERSION: u32 = 318;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

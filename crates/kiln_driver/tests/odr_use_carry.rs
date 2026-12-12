@@ -136,6 +136,51 @@ fn a_recorded_pch_answers_as_the_header_as_text() {
     }
 }
 
+/// A prefix that instantiates a template: the copy of its local `s` in
+/// `loc<int>` is used through the pattern witness on `loc`'s `s` (a local
+/// link, D3), and the members of the closure `loc<int>` rebuilt roll up
+/// to the pattern closure's (closure links).
+const HL: &str = "\
+template <int *> struct TX {};
+template <class T> int loc() {
+  static int s;
+  TX<&s> x;
+  (void)x;
+  return [] { return 1; }();
+}
+inline int prefix_inst = loc<int>();
+";
+
+/// A restored prefix keeps the records that link an instantiation to its
+/// pattern (the local links, the closure links, the local pattern
+/// witnesses; their round trip is pinned in `kiln_ast`): the consumer
+/// answers as for the header included as text and the verifier is clean
+/// on it, in a syntax-only compile and a compile to code.
+#[test]
+fn a_restored_prefix_keeps_local_and_closure_links() {
+    let d = scratch("odr-pch-links");
+    std::fs::write(d.join("hl.h"), HL).unwrap();
+    std::fs::write(d.join("u.cpp"), "// the prefix\nint main_use() { return loc<int>(); }\n")
+        .unwrap();
+    std::fs::write(
+        d.join("u_text.cpp"),
+        "#include \"hl.h\"\nint main_use() { return loc<int>(); }\n",
+    )
+    .unwrap();
+    ok(&d, &["-fkiln-odr-uses", "-x", "c++-header", "hl.h", "-o", "hl.pch"], &[]);
+    let dump = ["-fsyntax-only", "-fkiln-dump-odr-uses"];
+    let pch = ok(&d, &[&dump[..], &["-include-pch", "hl.pch", "u.cpp"]].concat(), &[]);
+    assert!(pch.restored && pch.stderr.is_empty(), "{}", pch.stderr);
+    let text = ok(&d, &[&dump[..], &["u_text.cpp"]].concat(), &[]);
+    assert_eq!(pch.stdout, text.stdout, "-include-pch vs the header as text");
+    let verify = [("KILN_VERIFY_ODR_USES", "1")];
+    for mode in [&["-fsyntax-only"][..], &["-S", "-emit-llvm", "-o", "u.ll"]] {
+        let v = ok(&d, &[mode, &["-include-pch", "hl.pch", "u.cpp"]].concat(), &verify);
+        assert!(v.restored, "{mode:?}: the consumer restores the snapshot:\n{}", v.stderr);
+        assert_eq!(v.stderr, "", "{mode:?}");
+    }
+}
+
 /// A consumer that records refuses a PCH built without records
 /// (`-Wpch-snapshot-unused`, "odr-use records differ") and processes the
 /// header again, recording everything: the answers are those of the
