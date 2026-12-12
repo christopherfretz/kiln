@@ -13,11 +13,11 @@ use kiln_ast::decl_order::token_cmp;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
-use kiln_ast::written_refs::{QualLink, WrittenRefId};
+use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use kiln_lex::{Lexer, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{
-    Carried, DefEnd, DefIx, DeliveredBefore, ExpIx, Fate, NoWritten, Place, PpRecordScope,
-    RecordFlags, StackKind, Written,
+    Carried, DefEnd, DefIx, DeliveredBefore, ExpIx, Fate, MadeKind, NoWritten, Origin, Place,
+    PpRecordScope, RecordFlags, StackKind, Written,
 };
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -199,9 +199,12 @@ impl Drop for MacroMode<'_> {
 
 /// The edit extent `E` of a respelling of `id` replacing `replaced`
 /// components: from the leading `::` (or the first component) through the
-/// first kept token, as received.
+/// first kept token, as received. The plain prefix alone can be used for an
+/// edit that keeps a pasted terminal.
 pub(super) struct EditExtent {
     pub(super) span: Span,
+    /// The kept terminal when the edit replaces every qualifier component.
+    kept_terminal: Option<Loc>,
     /// The original spelling has a leading `::`.
     pub(super) rooted: bool,
     /// The components and the terminal, leader first.
@@ -233,7 +236,15 @@ pub(super) fn edit_extent(
     chain.reverse();
     let lo = if rooted { refs.global_colon(chain[0])? } else { refs.get(chain[0]).range.lo };
     let kept = refs.get(*chain.get(usize::from(replaced))?);
-    Some(EditExtent { span: Span::new(lo, kept.range.hi), rooted, depth: chain.len() })
+    let kept_terminal =
+        (replaced != 0 && usize::from(replaced) + 1 == chain.len() && kept.role != RefRole::Nns)
+            .then_some(kept.range.lo);
+    Some(EditExtent {
+        span: Span::new(lo, kept.range.hi),
+        kept_terminal,
+        rooted,
+        depth: chain.len(),
+    })
 }
 
 /// Certifies a macro-written edit of `id` for the query `check_spelling`
@@ -270,6 +281,44 @@ fn written_refusal(error: NoWritten) -> RequalReason {
     }
 }
 
+fn written_site(session: &RequalSession<'_, '_>, edit: &EditExtent) -> Result<Written, NoWritten> {
+    match session.pp.written_range(session.sm, edit.span) {
+        Err(NoWritten::Made) => prefix_before_paste(session, edit).ok_or(NoWritten::Made),
+        result => result,
+    }
+}
+
+/// The first kept token of `X::get_##N` has no editable source bytes. Use
+/// the delivered separator immediately before it, when both originate in
+/// the same replacement list and the edited prefix is one plain run.
+fn prefix_before_paste(session: &RequalSession<'_, '_>, edit: &EditExtent) -> Option<Written> {
+    let (pp, sm) = (session.pp, session.sm);
+    let terminal = edit.kept_terminal?;
+    let Origin::Made { kind: MadeKind::Paste, exp: Some(exp), body: Some((first, _)), .. } =
+        pp.origin(sm, terminal)
+    else {
+        return None;
+    };
+    let DeliveredBefore::Token(separator) = pp.delivered_before(sm, terminal)? else {
+        return None;
+    };
+    let Origin::Body { exp: from, tok } = pp.origin(sm, separator) else {
+        return None;
+    };
+    if exp != from || tok.checked_add(1) != Some(first) {
+        return None;
+    }
+    let token = lex_at(session, separator)?;
+    if token.kind != TokKind::Punct(Punct::ColonColon) {
+        return None;
+    }
+    let len = sm.same_entry_distance(token.span.lo, token.span.hi)?;
+    let end = separator.with_offset(len);
+    sm.same_entry_distance(separator, end)?;
+    let site = pp.written_range(sm, Span::new(edit.span.lo, end)).ok()?;
+    matches!(site.place, Place::Body { def, .. } if pp.exp(exp).def == def).then_some(site)
+}
+
 /// The record mode KM-3 needs, checked before any work.
 fn check_record(session: &RequalSession<'_, '_>) -> Result<(), RequalReason> {
     use LandingReason as L;
@@ -293,7 +342,7 @@ fn certificate(
     query: (u8, NsRef, bool, bool),
 ) -> Result<PlacementCertificate, RequalReason> {
     check_record(session)?;
-    let site = session.pp.written_range(session.sm, edit.span).map_err(written_refusal)?;
+    let site = written_site(session, edit).map_err(written_refusal)?;
     if site.place == Place::File {
         return Err(RequalReason::InsideMacroInvocation);
     }
@@ -371,8 +420,7 @@ fn build(
                     landing.row = Some(row);
                     let own = edit_extent(session, row, replaced)
                         .ok_or(RequalReason::Landing(L::LandingDiffers))?;
-                    let bytes = pp
-                        .written_range(sm, own.span)
+                    let bytes = written_site(session, &own)
                         .map_err(|_| RequalReason::Landing(L::LandingDiffers))?;
                     if (bytes.file, bytes.lo, bytes.hi) != (site.file, site.lo, site.hi) {
                         return Err(RequalReason::Landing(L::LandingDiffers));
