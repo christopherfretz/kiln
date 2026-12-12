@@ -438,9 +438,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 319 (WP-5121) adds `TemplState::late`, the graph of late-charge
 /// waits: its vertices, each pending extent bit's vertex, and each waiting
 /// key's edges.
-/// Version 320 (WP-5133) adds the odr-use options (`Args::odr_uses`,
+/// Version 320 (WP-5142) adds `TemplState::selection_miss`, the selection
+/// bits of class templates and selection marks of their specializations
+/// (rule S).
+/// Version 321 (WP-5133) adds the odr-use options (`Args::odr_uses`,
 /// `Args::dump_odr_uses`), excluded from the identity.
-pub(crate) const FORMAT_VERSION: u32 = 320;
+pub(crate) const FORMAT_VERSION: u32 = 321;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -210,8 +210,19 @@ fn static_member_in_initializer_and_default_argument() {
         MAIN,
         Compare::All,
     );
-    for d in &dumps {
-        assert_eq!(rows_at(d, "mo.cppm:4:52-4:57").len(), 3, "the pattern's and two:\n{d}");
+    // The dumps alternate without and with substitution keys.
+    for (i, d) in dumps.iter().enumerate() {
+        let rows = rows_at(d, "mo.cppm:4:52-4:57");
+        let plain = rows.iter().filter(|r| !r.contains(" key=")).count();
+        assert_eq!(plain, 3, "the pattern's and two:\n{d}");
+        // With keys, each `VarInit` key of `vb` has its row too: rule R4
+        // proves `G<X>::touch` over `vb`'s own parameter.
+        let keyed = i % 2 == 1;
+        assert_eq!(rows.len() - plain, if keyed { 2 } else { 0 }, "the keys' rows:\n{d}");
+        for x in ["int", "long"].iter().filter(|_| keyed) {
+            let key = format!("G<{x}>::touch@mo.cppm:3:58 key=var-init:vb@mo.cppm:4:41<{x}>");
+            assert!(rows.iter().any(|r| r.ends_with(&key)), "vb<{x}>'s key row:\n{d}");
+        }
         assert_eq!(rows_at(d, "mo.cppm:5:51-5:56").len(), 2, "the pattern's and f<int>'s:\n{d}");
     }
 }

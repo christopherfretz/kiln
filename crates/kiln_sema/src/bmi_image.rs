@@ -239,7 +239,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 203 (WP-5121) carries `TemplState::late` in `refs`, after
 /// `body_miss`, as a graph: the vertices the pending bits and the waiting
 /// keys reach, each bit's vertex, and each key's edges.
-pub(crate) const IMAGE_VERSION: u32 = 203;
+/// Version 204 (WP-5142) carries `TemplState::selection_miss` in `refs`,
+/// after `late`: the selection bits of class templates and the selection
+/// marks of class template specializations (rule S).
+pub(crate) const IMAGE_VERSION: u32 = 204;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
