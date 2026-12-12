@@ -2389,26 +2389,22 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
             }
         }
     }
-    b.len(t.extent_miss.len());
-    for &w in &t.extent_miss {
-        b.u32(w);
-    }
-    b.len(t.exc_spec_miss.len());
-    for &w in &t.exc_spec_miss {
-        b.u32(w);
-    }
+    encode_words(b, &t.extent_miss);
+    encode_words(b, &t.exc_spec_miss);
     encode_made_by(b, &t.made_by);
     b.len(t.member_extent_miss.len());
     for &(c, m) in &t.member_extent_miss {
         b.u32(c);
         b.u32(m);
     }
-    b.len(t.body_miss.len());
-    for &w in &t.body_miss {
-        b.u32(w);
-    }
-    b.len(t.selection_miss.len());
-    for &w in &t.selection_miss {
+    encode_words(b, &t.body_miss);
+    encode_words(b, &t.selection_miss);
+}
+
+/// A carried declaration-word set: its length, then each word.
+fn encode_words(b: &mut Wr, words: &[u32]) {
+    b.len(words.len());
+    for &w in words {
         b.u32(w);
     }
 }
