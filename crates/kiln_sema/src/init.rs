@@ -2166,7 +2166,7 @@ impl Sema<'_, '_> {
             return self.init_from_list_in(ty, l, entity);
         }
         let mark = self.diags.unrecoverable_error_count();
-        self.agg_error_mark = Some(mark);
+        self.agg_error_mark = Some((mark, self.inst.stack.len()));
         let e = self.init_from_list_in(ty, l, entity);
         self.agg_error_mark = None;
         if self.agg_excess.replace(false) || self.diags.unrecoverable_error_count() > mark {
@@ -2653,7 +2653,7 @@ impl Sema<'_, '_> {
         if !self.is_c() {
             self.agg_excess.set(true);
         }
-        if self.agg_error_mark.is_some_and(|m| self.diags.unrecoverable_error_count() > m) {
+        if self.agg_error_mark.is_some_and(|(m, _)| self.diags.unrecoverable_error_count() > m) {
             return;
         }
         let which = if self.ast.types.is_array(ty) {
@@ -2721,15 +2721,31 @@ impl Sema<'_, '_> {
         pos: &mut usize,
         at: Loc,
     ) -> ExprId {
-        if self.inst.stack.is_empty() {
-            return self.init_element_at(ty, items, pos, at);
+        let r = if self.inst.stack.is_empty() {
+            self.init_element_at(ty, items, pos, at)
+        } else {
+            let saved = self.inst.stack.element_salt;
+            let mut h = kiln_source::fx::FxHasher::default();
+            std::hash::Hash::hash(&(saved, *pos), &mut h);
+            self.inst.stack.element_salt = std::hash::Hasher::finish(&h).max(1);
+            let r = self.init_element_at(ty, items, pos, at);
+            self.inst.stack.element_salt = saved;
+            r
+        };
+        // [temp.deduct.general]/8: an element whose initialization failed
+        // in a SFINAE context (a scoped enumeration no converting
+        // constructor of the element's class accepts) fails the whole
+        // list, as clang's `hadError` does, though its trapped error is
+        // not counted: the list is an error expression, so no expression
+        // is built over the recovered element for a partial match's root
+        // to hold (WP-5119, as a call argument's). Only at the outermost
+        // list's own depth: a list checked by an instantiation an element
+        // needed (a deduction's partial match) is not this list's element.
+        if self.agg_error_mark.is_some_and(|(_, depth)| depth == self.inst.stack.len())
+            && self.failed_in_sfinae(r)
+        {
+            self.agg_excess.set(true);
         }
-        let saved = self.inst.stack.element_salt;
-        let mut h = kiln_source::fx::FxHasher::default();
-        std::hash::Hash::hash(&(saved, *pos), &mut h);
-        self.inst.stack.element_salt = std::hash::Hasher::finish(&h).max(1);
-        let r = self.init_element_at(ty, items, pos, at);
-        self.inst.stack.element_salt = saved;
         r
     }
 

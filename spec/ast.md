@@ -12886,7 +12886,10 @@ copy-initialize a class parameter (no converting constructor accepts it,
 or the selected one is deleted or inaccessible) fails that slot in the
 immediate context whether the argument is of class type or not (a scoped
 enumeration, WP-5119): no call is built over a recovered argument for
-the slot to hold.
+the slot to hold. Likewise a braced list in a slot whose element fails
+to initialize (an array element or aggregate member, from a nested list
+or by copy-initialization) fails that slot: the list is not built over
+a recovered element.
 
 A concept-id occupies one atom slot in the calling key. If its partial
 mapping led to a completed check, that slot holds the resulting boolean

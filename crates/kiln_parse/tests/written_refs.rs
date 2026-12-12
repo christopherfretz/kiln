@@ -4528,6 +4528,120 @@ fn partial_match_scoped_enum_converting_ctor_fails_cleanly() {
     }
 }
 
+/// WP-5119 ([temp.deduct.general]/8, [dcl.init.aggr]/4.2): a partial's
+/// written argument that copy-initializes an array element from a braced
+/// list fails the match in the immediate context when the element's
+/// initialization fails: a scoped enumeration no converting constructor
+/// accepts, from a nested list (`B1`, `Arr<Ti>{{declval<T>()}}`) or a
+/// brace-elided array member (libstdc++'s `<variant>` `_Build_FUN` shape,
+/// `Build`), and the twins (an unscoped enumeration, an explicit or a
+/// deleted constructor, an aggregate element, a non-array list `B3`). The
+/// failed key has the element's failure as its reason, a `Failed` slot for
+/// that argument and the rest not reached; no root of any match holds a
+/// recovery node; the matches clang takes still substitute. At clang 19
+/// and 22.
+#[test]
+fn partial_match_braced_element_converting_ctor_fails_cleanly() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    use kiln_ast::written_refs::{
+        RootTag::{Args, Failed, NotReached},
+        SubstKind, SubstOutcome,
+    };
+    use kiln_diag::DiagId;
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/failed-partial-braced-element.cpp");
+    // The failed matches with their reason; every other match substitutes.
+    let failed = [
+        ("B1<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<U, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<int, SE, void>", DiagId::sema_ctor_explicit_copy_list),
+        ("B1<int, SD, void>", DiagId::sema_call_deleted_ctor),
+        ("B1<X, SI, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<X, Agg, void>", DiagId::sema_no_viable_conversion),
+        ("Build<N, X &&, SV, void>", DiagId::sema_no_viable_conversion),
+        ("Build<N, int &&, SD, void>", DiagId::sema_conv_deleted_ctor),
+        ("Build<N, int &&, SE, void>", DiagId::sema_no_viable_conversion),
+        ("B3<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B3<int, SD, void>", DiagId::sema_call_deleted_ctor),
+        ("B3<X, Agg, void>", DiagId::sema_no_viable_conversion),
+    ];
+    let substituted = [
+        "B1<U, SI, void>",
+        "B1<const char *, Agg, void>",
+        "Build<N, const char *&&, SV, void>",
+        "B3<int, SE, void>",
+    ];
+    for clang_compat in [19, 22] {
+        with_keys_in_compat(src, clang_compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let partials = [(30, 8), (45, 8), (55, 8)].map(|at| ast.first(decl_at(ast, sm, at)));
+            let mut seen = Vec::new();
+            for (id, k) in refs.subst_keys() {
+                if k.kind != SubstKind::PartialMatch || !partials.contains(&k.template) {
+                    continue;
+                }
+                let name = ast.decls.get(k.template).name().as_ident().expect("a name");
+                let args: Vec<String> = ast
+                    .types
+                    .args(k.args)
+                    .iter()
+                    .map(|a| match a.view() {
+                        ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+                        // `Build`'s index, always 0 here.
+                        ArgView::Value { .. } => "N".to_owned(),
+                        v => panic!("a type or a value: {v:?}"),
+                    })
+                    .collect();
+                let label = format!("{}<{}>", ast.symbols().as_str(name), args.join(", "));
+                let root = refs.subst_root(id);
+                let tags: Vec<_> = root.iter().map(|s| s.tag).collect();
+                for &slot in root.iter().filter(|s| s.tag == Args) {
+                    for e in root_exprs(ast, slot) {
+                        assert_ne!(
+                            ast.exprs.get(e).kind(),
+                            ExprKind::RecoveryExpr,
+                            "{label} at compat {clang_compat}"
+                        );
+                    }
+                }
+                // The written `void_t<...>` is the last written argument;
+                // `Build`'s non-type parameter adds a type slot after it.
+                let written = args.len();
+                if let Some(&(_, want)) = failed.iter().find(|(l, _)| *l == label) {
+                    assert_eq!(k.outcome, SubstOutcome::Failed, "{label} at compat {clang_compat}");
+                    let mut want_tags = vec![Args; written - 1];
+                    want_tags.push(Failed);
+                    want_tags.resize(tags.len(), NotReached);
+                    assert_eq!(tags, want_tags, "{label} at compat {clang_compat}");
+                    let fail = refs.subst_fail(id).expect("a failure point");
+                    assert_eq!(fail.reason.diag(), Some(want), "{label} at compat {clang_compat}");
+                } else {
+                    assert!(
+                        substituted.contains(&label.as_str()),
+                        "{label} at compat {clang_compat}"
+                    );
+                    assert_eq!(k.outcome, SubstOutcome::Substituted, "{label}");
+                    assert!(tags[..written].iter().all(|&t| t == Args), "{label}: {tags:?}");
+                    for &slot in &root[..written] {
+                        assert_root_resolved(ast, slot);
+                    }
+                }
+                seen.push(label);
+            }
+            seen.sort();
+            let mut want: Vec<_> = failed
+                .iter()
+                .map(|(l, _)| (*l).to_owned())
+                .chain(substituted.map(str::to_owned))
+                .collect();
+            want.sort();
+            assert_eq!(seen, want, "compat {clang_compat}");
+        });
+    }
+}
+
 /// WP-4246 ([temp.spec.partial.match]/2): the type slots preserve the bound
 /// declarations in a substituted NTTP type, in order after written arguments.
 #[test]

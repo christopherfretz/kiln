@@ -1,0 +1,223 @@
+17:20-17:21  type  'T' -> T@17:17 in=declval@17:24
+19:32-19:33  type  'T' -> T@19:17 in=Arr@19:26
+24:14-24:16  type  'SV' -> SV@20:8 in=Agg::s@24:17
+30:11-30:12  type  'T' -> T@29:17 in=B1@30:8
+30:14-30:16  type  'Ti' -> Ti@29:26 in=B1@30:8
+30:38-30:40  type  'Ti' -> Ti@29:26 in=B1@30:8
+30:34-30:37  template  'Arr' -> Arr@19:26 in=B1@30:8
+30:51-30:52  type  'T' -> T@29:17 in=B1@30:8
+30:43-30:50  expr  'declval' -> (dependent) in=B1@30:8 def=1+adl
+30:43-30:50  expr  'declval' def=declval@17:24
+30:43-30:50  expr  'declval' -> declval<U>@17:24 found=declval@17:24 key=partial:B1@30:8<U, SI, void> adl-ns= routes=ord(::->declval@17:24)
+30:43-30:50  expr  'declval' -> declval<U>@17:24 found=declval@17:24 key=partial:B1@30:8<U, SV, void> adl-ns= routes=ord(::->declval@17:24) failed
+30:43-30:50  expr  'declval' -> declval<X>@17:24 found=declval@17:24 key=partial:B1@30:8<X, Agg, void> adl-ns= routes=ord(::->declval@17:24) failed
+30:43-30:50  expr  'declval' -> declval<X>@17:24 found=declval@17:24 key=partial:B1@30:8<X, SI, void> adl-ns= routes=ord(::->declval@17:24) failed
+30:43-30:50  expr  'declval' -> declval<X>@17:24 found=declval@17:24 key=partial:B1@30:8<X, SV, void> adl-ns= routes=ord(::->declval@17:24) failed
+30:43-30:50  expr  'declval' -> declval<const char *>@17:24 found=declval@17:24 key=partial:B1@30:8<const char *, Agg, void> adl-ns= routes=ord(::->declval@17:24)
+30:43-30:50  expr  'declval' -> declval<int>@17:24 found=declval@17:24 key=partial:B1@30:8<int, SD, void> adl-ns= routes=ord(::->declval@17:24) failed
+30:43-30:50  expr  'declval' -> declval<int>@17:24 found=declval@17:24 key=partial:B1@30:8<int, SE, void> adl-ns= routes=ord(::->declval@17:24) failed
+30:18-30:24  template  'void_t' -> void_t@18:27 in=B1@30:8
+30:8-30:10  spec-target  'B1' -> B1@28:51 in=B1@30:8
+31:18-31:19  type  'X' -> X@25:12 in=static_assert@31:1
+31:21-31:23  type  'SV' -> SV@20:8 in=static_assert@31:1
+31:15-31:17  nns  'B1' -> B1@28:51 in=static_assert@31:1
+31:26-31:27  expr  'v' -> B1<X, SV>::v@28:77 q=31:15 in=static_assert@31:1
+32:18-32:19  type  'U' -> U@26:6 in=static_assert@32:1
+32:21-32:23  type  'SV' -> SV@20:8 in=static_assert@32:1
+32:15-32:17  nns  'B1' -> B1@28:51 in=static_assert@32:1
+32:26-32:27  expr  'v' -> B1<U, SV>::v@28:77 q=32:15 in=static_assert@32:1
+33:23-33:25  type  'SE' -> SE@21:8 in=static_assert@33:1
+33:15-33:17  nns  'B1' -> B1@28:51 in=static_assert@33:1
+33:28-33:29  expr  'v' -> B1<int, SE>::v@28:77 q=33:15 in=static_assert@33:1
+34:23-34:25  type  'SD' -> SD@22:8 in=static_assert@34:1
+34:15-34:17  nns  'B1' -> B1@28:51 in=static_assert@34:1
+34:28-34:29  expr  'v' -> B1<int, SD>::v@28:77 q=34:15 in=static_assert@34:1
+35:18-35:19  type  'X' -> X@25:12 in=static_assert@35:1
+35:21-35:23  type  'SI' -> SI@23:8 in=static_assert@35:1
+35:15-35:17  nns  'B1' -> B1@28:51 in=static_assert@35:1
+35:26-35:27  expr  'v' -> B1<X, SI>::v@28:77 q=35:15 in=static_assert@35:1
+36:18-36:19  type  'U' -> U@26:6 in=static_assert@36:1
+36:21-36:23  type  'SI' -> SI@23:8 in=static_assert@36:1
+36:15-36:17  nns  'B1' -> B1@28:51 in=static_assert@36:1
+36:26-36:27  expr  'v' -> B1<U, SI>::v@30:84 q=36:15 in=static_assert@36:1
+37:18-37:19  type  'X' -> X@25:12 in=static_assert@37:1
+37:21-37:24  type  'Agg' -> Agg@24:8 in=static_assert@37:1
+37:15-37:17  nns  'B1' -> B1@28:51 in=static_assert@37:1
+37:27-37:28  expr  'v' -> B1<X, Agg>::v@28:77 q=37:15 in=static_assert@37:1
+38:32-38:35  type  'Agg' -> Agg@24:8 in=static_assert@38:1
+38:15-38:17  nns  'B1' -> B1@28:51 in=static_assert@38:1
+38:38-38:39  expr  'v' -> B1<const char *, Agg>::v@30:84 q=38:15 in=static_assert@38:1
+40:34-40:36  type  'Ti' -> Ti@40:17 in=Box::m@40:37
+45:14-45:15  expr  'I' -> I@44:25 in=Build@45:8
+45:17-45:18  type  'T' -> T@44:34 in=Build@45:8
+45:20-45:22  type  'Ti' -> Ti@44:43 in=Build@45:8
+45:44-45:46  type  'Ti' -> Ti@44:43 in=Build@45:8
+45:40-45:43  template  'Box' -> Box@40:28 in=Build@45:8
+45:57-45:58  type  'T' -> T@44:34 in=Build@45:8
+45:49-45:56  expr  'declval' -> (dependent) in=Build@45:8 def=1+adl
+45:49-45:56  expr  'declval' def=declval@17:24
+45:49-45:56  expr  'declval' -> declval<X &&>@17:24 found=declval@17:24 key=partial:Build@45:8<0UL, X &&, SV, void> adl-ns= routes=ord(::->declval@17:24) failed
+45:49-45:56  expr  'declval' -> declval<const char *&&>@17:24 found=declval@17:24 key=partial:Build@45:8<0UL, const char *&&, SV, void> adl-ns= routes=ord(::->declval@17:24)
+45:49-45:56  expr  'declval' -> declval<int &&>@17:24 found=declval@17:24 key=partial:Build@45:8<0UL, int &&, SD, void> adl-ns= routes=ord(::->declval@17:24) failed
+45:49-45:56  expr  'declval' -> declval<int &&>@17:24 found=declval@17:24 key=partial:Build@45:8<0UL, int &&, SE, void> adl-ns= routes=ord(::->declval@17:24) failed
+45:24-45:30  template  'void_t' -> void_t@18:27 in=Build@45:8
+45:8-45:13  spec-target  'Build' -> Build@41:68 in=Build@45:8
+48:24-48:25  type  'X' -> X@25:12 in=static_assert@48:1
+48:30-48:32  type  'SV' -> SV@20:8 in=static_assert@48:1
+48:15-48:20  nns  'Build' -> Build@41:68 in=static_assert@48:1
+48:35-48:36  expr  'v' -> Build<0, X &&, SV>::v@42:24 q=48:15 in=static_assert@48:1
+49:32-49:34  type  'SD' -> SD@22:8 in=static_assert@49:1
+49:15-49:20  nns  'Build' -> Build@41:68 in=static_assert@49:1
+49:37-49:38  expr  'v' -> Build<0, int &&, SD>::v@42:24 q=49:15 in=static_assert@49:1
+50:32-50:34  type  'SE' -> SE@21:8 in=static_assert@50:1
+50:15-50:20  nns  'Build' -> Build@41:68 in=static_assert@50:1
+50:37-50:38  expr  'v' -> Build<0, int &&, SE>::v@42:24 q=50:15 in=static_assert@50:1
+51:40-51:42  type  'SV' -> SV@20:8 in=static_assert@51:1
+51:15-51:20  nns  'Build' -> Build@41:68 in=static_assert@51:1
+51:45-51:46  expr  'v' -> Build<0, const char *&&, SV>::v@46:24 q=51:15 in=static_assert@51:1
+55:11-55:12  type  'T' -> T@54:17 in=B3@55:8
+55:14-55:16  type  'Ti' -> Ti@54:26 in=B3@55:8
+55:34-55:36  type  'Ti' -> Ti@54:26 in=B3@55:8
+55:45-55:46  type  'T' -> T@54:17 in=B3@55:8
+55:37-55:44  expr  'declval' -> (dependent) in=B3@55:8 def=1+adl
+55:37-55:44  expr  'declval' def=declval@17:24
+55:37-55:44  expr  'declval' -> declval<X>@17:24 found=declval@17:24 key=partial:B3@55:8<X, Agg, void> adl-ns= routes=ord(::->declval@17:24) failed
+55:37-55:44  expr  'declval' -> declval<X>@17:24 found=declval@17:24 key=partial:B3@55:8<X, SV, void> adl-ns= routes=ord(::->declval@17:24) failed
+55:37-55:44  expr  'declval' -> declval<int>@17:24 found=declval@17:24 key=partial:B3@55:8<int, SD, void> adl-ns= routes=ord(::->declval@17:24) failed
+55:37-55:44  expr  'declval' -> declval<int>@17:24 found=declval@17:24 key=partial:B3@55:8<int, SE, void> adl-ns= routes=ord(::->declval@17:24)
+55:18-55:24  template  'void_t' -> void_t@18:27 in=B3@55:8
+55:8-55:10  spec-target  'B3' -> B3@53:51 in=B3@55:8
+56:18-56:19  type  'X' -> X@25:12 in=static_assert@56:1
+56:21-56:23  type  'SV' -> SV@20:8 in=static_assert@56:1
+56:15-56:17  nns  'B3' -> B3@53:51 in=static_assert@56:1
+56:26-56:27  expr  'v' -> B3<X, SV>::v@53:77 q=56:15 in=static_assert@56:1
+57:23-57:25  type  'SD' -> SD@22:8 in=static_assert@57:1
+57:15-57:17  nns  'B3' -> B3@53:51 in=static_assert@57:1
+57:28-57:29  expr  'v' -> B3<int, SD>::v@53:77 q=57:15 in=static_assert@57:1
+58:23-58:25  type  'SE' -> SE@21:8 in=static_assert@58:1
+58:15-58:17  nns  'B3' -> B3@53:51 in=static_assert@58:1
+58:28-58:29  expr  'v' -> B3<int, SE>::v@55:77 q=58:15 in=static_assert@58:1
+59:18-59:19  type  'X' -> X@25:12 in=static_assert@59:1
+59:21-59:24  type  'Agg' -> Agg@24:8 in=static_assert@59:1
+59:15-59:17  nns  'B3' -> B3@53:51 in=static_assert@59:1
+59:27-59:28  expr  'v' -> B3<X, Agg>::v@53:77 q=59:15 in=static_assert@59:1
+keys  key=partial:B1@30:8<U, SI, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:B1@30:8<U, SI, void> place=written:nns@36:15
+keys  key=partial:B1@30:8<U, SI, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:8<U, SI, void> root[0]=U
+keys  key=partial:B1@30:8<U, SI, void> root[1]=SI
+keys  key=partial:B1@30:8<U, SI, void> root[2]=void_t<decltype(SI[1]{{declval<U>()}})>
+keys  key=partial:B1@30:8<U, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<U, SV, void> fail=sema_ovl_no_viable_ctor
+keys  key=partial:B1@30:8<U, SV, void> place=written:nns@32:15
+keys  key=partial:B1@30:8<U, SV, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:8<U, SV, void> root[0]=U
+keys  key=partial:B1@30:8<U, SV, void> root[1]=SV
+keys  key=partial:B1@30:8<U, SV, void> root[2]=failed
+keys  key=partial:B1@30:8<X, Agg, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<X, Agg, void> fail=sema_no_viable_conversion
+keys  key=partial:B1@30:8<X, Agg, void> place=written:nns@37:15
+keys  key=partial:B1@30:8<X, Agg, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:8<X, Agg, void> root[0]=X
+keys  key=partial:B1@30:8<X, Agg, void> root[1]=Agg
+keys  key=partial:B1@30:8<X, Agg, void> root[2]=failed
+keys  key=partial:B1@30:8<X, SI, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<X, SI, void> fail=sema_ovl_no_viable_ctor
+keys  key=partial:B1@30:8<X, SI, void> place=written:nns@35:15
+keys  key=partial:B1@30:8<X, SI, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:8<X, SI, void> root[0]=X
+keys  key=partial:B1@30:8<X, SI, void> root[1]=SI
+keys  key=partial:B1@30:8<X, SI, void> root[2]=failed
+keys  key=partial:B1@30:8<X, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<X, SV, void> fail=sema_ovl_no_viable_ctor
+keys  key=partial:B1@30:8<X, SV, void> place=written:nns@31:15
+keys  key=partial:B1@30:8<X, SV, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:8<X, SV, void> root[0]=X
+keys  key=partial:B1@30:8<X, SV, void> root[1]=SV
+keys  key=partial:B1@30:8<X, SV, void> root[2]=failed
+keys  key=partial:B1@30:8<const char *, Agg, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:B1@30:8<const char *, Agg, void> place=written:nns@38:15
+keys  key=partial:B1@30:8<const char *, Agg, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:8<const char *, Agg, void> root[0]=const char *
+keys  key=partial:B1@30:8<const char *, Agg, void> root[1]=Agg
+keys  key=partial:B1@30:8<const char *, Agg, void> root[2]=void_t<decltype(Agg[1]{{declval<const char *>()}})>
+keys  key=partial:B1@30:8<int, SD, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<int, SD, void> fail=sema_call_deleted_ctor
+keys  key=partial:B1@30:8<int, SD, void> place=written:nns@34:15
+keys  key=partial:B1@30:8<int, SD, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:8<int, SD, void> root[0]=int
+keys  key=partial:B1@30:8<int, SD, void> root[1]=SD
+keys  key=partial:B1@30:8<int, SD, void> root[2]=failed
+keys  key=partial:B1@30:8<int, SE, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:8<int, SE, void> fail=sema_ctor_explicit_copy_list
+keys  key=partial:B1@30:8<int, SE, void> place=written:nns@33:15
+keys  key=partial:B1@30:8<int, SE, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:8<int, SE, void> root[0]=int
+keys  key=partial:B1@30:8<int, SE, void> root[1]=SE
+keys  key=partial:B1@30:8<int, SE, void> root[2]=failed
+keys  key=partial:B3@55:8<X, Agg, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B3@55:8<X, Agg, void> fail=sema_no_viable_conversion
+keys  key=partial:B3@55:8<X, Agg, void> place=written:nns@59:15
+keys  key=partial:B3@55:8<X, Agg, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B3@55:8<X, Agg, void> root[0]=X
+keys  key=partial:B3@55:8<X, Agg, void> root[1]=Agg
+keys  key=partial:B3@55:8<X, Agg, void> root[2]=failed
+keys  key=partial:B3@55:8<X, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B3@55:8<X, SV, void> fail=sema_ovl_no_viable_ctor
+keys  key=partial:B3@55:8<X, SV, void> place=written:nns@56:15
+keys  key=partial:B3@55:8<X, SV, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B3@55:8<X, SV, void> root[0]=X
+keys  key=partial:B3@55:8<X, SV, void> root[1]=SV
+keys  key=partial:B3@55:8<X, SV, void> root[2]=failed
+keys  key=partial:B3@55:8<int, SD, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B3@55:8<int, SD, void> fail=sema_call_deleted_ctor
+keys  key=partial:B3@55:8<int, SD, void> place=written:nns@57:15
+keys  key=partial:B3@55:8<int, SD, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B3@55:8<int, SD, void> root[0]=int
+keys  key=partial:B3@55:8<int, SD, void> root[1]=SD
+keys  key=partial:B3@55:8<int, SD, void> root[2]=failed
+keys  key=partial:B3@55:8<int, SE, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:B3@55:8<int, SE, void> place=written:nns@58:15
+keys  key=partial:B3@55:8<int, SE, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:B3@55:8<int, SE, void> root[0]=int
+keys  key=partial:B3@55:8<int, SE, void> root[1]=SE
+keys  key=partial:B3@55:8<int, SE, void> root[2]=void_t<decltype(SE{declval<int>()})>
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> fail=sema_no_viable_conversion
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> place=written:nns@48:15
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[0]=0
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[1]=X &&
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[2]=SV
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[3]=failed
+keys  key=partial:Build@45:8<0UL, X &&, SV, void> root[4]=-
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> place=written:nns@51:15
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[0]=0
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[1]=const char *&&
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[2]=SV
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[3]=void_t<decltype(Box<SV>{{declval<const char *&&>()}})>
+keys  key=partial:Build@45:8<0UL, const char *&&, SV, void> root[4]=-
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> fail=sema_conv_deleted_ctor
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> place=written:nns@49:15
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[0]=0
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[1]=int &&
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[2]=SD
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[3]=failed
+keys  key=partial:Build@45:8<0UL, int &&, SD, void> root[4]=-
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> fail=sema_no_viable_conversion
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> place=written:nns@50:15
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[0]=0
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[1]=int &&
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[2]=SE
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[3]=failed
+keys  key=partial:Build@45:8<0UL, int &&, SE, void> root[4]=-
+token-less  48:21  builtin-conversion -> (builtin) in=static_assert@48:1 how=builtin
+token-less  49:21  builtin-conversion -> (builtin) in=static_assert@49:1 how=builtin
+token-less  50:21  builtin-conversion -> (builtin) in=static_assert@50:1 how=builtin
+token-less  51:21  builtin-conversion -> (builtin) in=static_assert@51:1 how=builtin

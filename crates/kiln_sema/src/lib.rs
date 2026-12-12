@@ -649,10 +649,14 @@ pub struct Sema<'a, 'sm> {
     /// there (`init_dtor.rs`).
     /// The unrecoverable error count when the outermost braced list
     /// being checked started: clang's `InitListChecker::hadError`, which
-    /// suppresses "excess elements" once an element failed (WP-420).
-    pub(crate) agg_error_mark: Option<u32>,
+    /// suppresses "excess elements" once an element failed (WP-420); and
+    /// the instantiation depth it started at (an element failing in a
+    /// SFINAE context fails the list only at that depth, WP-5119).
+    pub(crate) agg_error_mark: Option<(u32, usize)>,
     /// An initializer clause was left over in the outermost braced list
-    /// being checked: the initialization failed (clang's `hadError`).
+    /// being checked, or (despite the name) an element of it failed in a
+    /// SFINAE context, where its error is trapped, not counted: the
+    /// initialization failed (clang's `hadError`).
     pub(crate) agg_excess: std::cell::Cell<bool>,
     pub(crate) agg_list_end: Option<Loc>,
     /// Depth of immediate function contexts ([expr.const]/16) entered
