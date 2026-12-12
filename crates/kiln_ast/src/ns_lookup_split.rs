@@ -1355,31 +1355,38 @@ impl NamespaceLookupAt<'_, '_> {
     /// projection renames, because every opening and segment of it moves,
     /// each with its `UsingDirective` written-reference row, in table order
     /// (WP-5136). Only these can nominate a renamed namespace
-    /// ([`Self::split_directive_renamed`]). They are read from the unit's
-    /// shared index of directive rows and filtered by one lookup each,
+    /// ([`Self::split_directive_renamed`]). They are read from the table's
+    /// shared list of directive rows and filtered by one set lookup each,
     /// without resolving any nomination. Empty when the view is not a split
-    /// projection.
+    /// projection or renames no namespace whole.
     #[must_use]
     pub fn split_renamed_directive_candidates(&self) -> Vec<(WrittenRefId, DeclId)> {
         let Some(split) = &self.split else { return Vec::new() };
+        let renamed: HashSet<DeclId> = split
+            .by_original
+            .keys()
+            .copied()
+            .filter(|&primary| split.renamed_whole(primary).is_some())
+            .collect();
+        if renamed.is_empty() {
+            return Vec::new();
+        }
         let view = &self.view;
         let ast = view.ast;
-        view.with_ref_index(|index| {
-            index
-                .udir_rows
-                .iter()
-                .filter_map(|&id| {
-                    let directive = ast.written_refs.get(id).enclosing?;
-                    view.check_decl(directive).ok()?;
-                    let decl = ast.decls.get(directive);
-                    if decl.kind() != DeclKind::UsingDirective || decl.has(DeclFlags::IMPLICIT) {
-                        return None;
-                    }
-                    let nominee = view.ns_primary(ast.using_target(directive)?);
-                    split.renamed_whole(nominee).map(|_| (id, directive))
-                })
-                .collect()
-        })
+        ast.written_refs
+            .using_directive_rows()
+            .iter()
+            .filter_map(|&id| {
+                let directive = ast.written_refs.get(id).enclosing?;
+                view.check_decl(directive).ok()?;
+                let decl = ast.decls.get(directive);
+                if decl.kind() != DeclKind::UsingDirective || decl.has(DeclFlags::IMPLICIT) {
+                    return None;
+                }
+                let nominee = view.ns_primary(ast.using_target(directive)?);
+                renamed.contains(&nominee).then_some((id, directive))
+            })
+            .collect()
     }
 
     /// The namespace that the nomination `path` (after `::` when `rooted`)

@@ -4182,10 +4182,10 @@ directive dangles when the new root is a macro at the directive. Marking a
 directive dangling can remove another directive's only respelling, so the
 check repeats until no directive is newly marked. The check visits only the
 directives whose original nominee the split renames
-(`split_renamed_directive_candidates`, read from the unit's shared index of
-`UsingDirective` rows) and resolves no other directive's nomination, so a
-session in which no directive nominates a renamed namespace costs what it did
-before. A directive also dangles when
+(`split_renamed_directive_candidates`: the table's `UsingDirective` rows,
+collected once per unit, filtered by nominee) and resolves no other
+directive's nomination, so a session in which no directive nominates a renamed
+namespace costs about what it did before. A directive also dangles when
 it is written in a macro expansion, or when its nominee keeps a part on the
 `Retained` side (that part is then what its text finds). Namespace aliases keep
 resolving by their text.

@@ -1765,6 +1765,10 @@ pub struct WrittenRefs {
     /// checks each entry it takes from it, and builds its own when the
     /// table has grown since. Never carried.
     pub(crate) ns_index: std::sync::OnceLock<crate::ns_lookup::RefIndex>,
+    /// The `UsingDirective` entries in table order, with the table's length
+    /// when they were collected: collected on the first use by a split
+    /// projection's directive check (WP-5136). Never carried.
+    udir_rows: std::sync::OnceLock<(usize, Vec<WrittenRefId>)>,
     /// Source evidence for namespace views. Never carried.
     pub(crate) ns_layout: Option<Box<NsLayout>>,
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
@@ -3874,6 +3878,24 @@ impl WrittenRefs {
     /// Every entry with its id, in recording order.
     pub fn iter(&self) -> impl Iterator<Item = (WrittenRefId, &WrittenRef)> + '_ {
         self.entries.iter().enumerate().map(|(i, r)| (WrittenRefId::from_index(i), r))
+    }
+
+    /// The `UsingDirective` entries, in table order (WP-5136). Collected by
+    /// one pass on first use and shared by later calls; collected again,
+    /// uncached, when the table has grown since.
+    pub(crate) fn using_directive_rows(&self) -> std::borrow::Cow<'_, [WrittenRefId]> {
+        let collect = || {
+            self.iter()
+                .filter(|(_, r)| r.role == RefRole::UsingDirective)
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        let (len, rows) = self.udir_rows.get_or_init(|| (self.len(), collect()));
+        if *len == self.len() {
+            std::borrow::Cow::Borrowed(rows)
+        } else {
+            std::borrow::Cow::Owned(collect())
+        }
     }
 
     /// The redeclaration, specialization, explicit-instantiation directive, or
