@@ -51,8 +51,8 @@ const NONE: u32 = 0;
 const ARGS_EXPR: u32 = u32::MAX;
 /// Marks a tag word of a unique (never-equivalent) expression.
 const UNIQUE: u32 = 0xFF00_0000;
-/// Opens the profile of a template argument bound by address
-/// ([`Ast::profile_expr_by_address`]); no tag word has this high byte.
+/// Distinguishes profiles with the same words and different dependence
+/// ([`Ast::profile_expr_with`]); no tag word has this high byte.
 const BY_ADDRESS: u32 = 0xFE00_0000;
 
 // Declaration encodings (after a node's tag word).
@@ -138,25 +138,19 @@ impl Ast {
         let mut s = std::mem::take(&mut self.types.profile_scratch);
         s.words.clear();
         self.profile_walk(e, &mut s.words, &mut s.stack);
-        let p = self.types.profile(&s.words, e, flags);
-        self.types.profile_scratch = s;
-        p
-    }
-
-    /// The profile of template argument `e` bound by address to a
-    /// reference parameter (or an array or function converted to a
-    /// pointer) and value-dependent for it
-    /// ([`crate::builder::AstBuilder::template_arg_by_address`]): `e`'s
-    /// words after [`BY_ADDRESS`], so it is equal for equivalent such
-    /// arguments and never the profile of `e` used by value, whose flags
-    /// may be interned first.
-    pub fn profile_expr_by_address(&mut self, e: ExprId) -> ProfileId {
-        let flags = deps_type_flags(self.exprs.get(e).deps());
-        let mut s = std::mem::take(&mut self.types.profile_scratch);
-        s.words.clear();
-        s.words.push(BY_ADDRESS);
-        self.profile_walk(e, &mut s.words, &mut s.stack);
-        let p = self.types.profile(&s.words, e, flags);
+        let mut p = self.types.profile(&s.words, e, flags);
+        // The same words with the other dependence: an expression
+        // designating a templated entity is dependent as a by-address
+        // template argument and not otherwise
+        // ([`crate::builder::AstBuilder::template_arg_by_address`]), and
+        // so is every expression built over one. The profile interned
+        // first keeps the words; the other takes them after `BY_ADDRESS`.
+        if self.types.profile_flags(p).contains(TypeFlags::DEPENDENT)
+            != flags.contains(TypeFlags::DEPENDENT)
+        {
+            s.words.insert(0, BY_ADDRESS);
+            p = self.types.profile(&s.words, e, flags);
+        }
         self.types.profile_scratch = s;
         p
     }

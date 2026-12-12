@@ -842,7 +842,12 @@ impl Sema<'_, '_> {
         } else {
             let sugared = self.ast.types.arg_list(&list);
             let canonical = self.ast.types.canonical_args(sugared);
-            self.get_function_spec(tmpl, &ConvertedArgs { sugared, canonical }, loc).ok()?
+            self.get_function_spec(
+                tmpl,
+                &ConvertedArgs { sugared, canonical, by_address: false },
+                loc,
+            )
+            .ok()?
         };
         if *complete {
             self.image_complete_spec(spec, loc, false);

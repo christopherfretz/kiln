@@ -292,6 +292,17 @@ impl Sema<'_, '_> {
     ) -> Result<DeclId, ()> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        self.class_spec_for_converted(tmpl, conv, written, loc)
+    }
+
+    fn class_spec_for_converted(
+        &mut self,
+        tmpl: DeclId,
+        conv: crate::templ::args::ConvertedArgs,
+        written: &[TemplateArg],
+        loc: Loc,
+    ) -> Result<DeclId, ()> {
+        self.assert_specialization_args(tmpl, conv, loc);
         // The constraints of the declaration lookup finds (clang's notes
         // and `[with ...]` name its head), never a friend first
         // declaration's deeper head.
@@ -580,7 +591,16 @@ impl Sema<'_, '_> {
         arg_locs: &[Loc],
         loc: Loc,
     ) -> Result<QualType, ()> {
-        let spec = self.get_class_spec(tmpl, written, arg_locs, loc)?;
+        let tmpl = self.ast.first(tmpl);
+        let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        if conv.by_address {
+            let list = self.ast.types.arg_list(written);
+            let list = self.by_address_written_list(list);
+            let written = self.ast.types.args(list).to_vec();
+            let converted = self.flat_template_args(conv.sugared);
+            return Ok(self.dependent_class_spec_type(name, tmpl, &written, Some(&converted), loc));
+        }
+        let spec = self.class_spec_for_converted(tmpl, conv, written, loc)?;
         self.diagnose_template_id_use(spec, loc);
         // A template-id naming a still-undeclared specialization after
         // the template's `preferred_name` attribute gives it the

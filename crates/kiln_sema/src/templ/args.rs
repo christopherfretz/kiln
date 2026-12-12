@@ -29,6 +29,36 @@ pub struct ConvertedArgs {
     pub sugared: ArgListId,
     /// `types.canonical_args(sugared)`.
     pub canonical: ArgListId,
+    /// A converted non-type argument designates a templated entity. The
+    /// template-id is dependent and does not name a specialization yet.
+    pub(crate) by_address: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CheckedArg {
+    pub(crate) arg: TemplateArg,
+    pub(crate) by_address: bool,
+}
+
+impl CheckedArg {
+    fn ordinary(arg: TemplateArg) -> Self {
+        Self { arg, by_address: false }
+    }
+
+    pub(super) fn for_deduction(self, sema: &Sema<'_, '_>, tmpl: DeclId, loc: Loc) -> TemplateArg {
+        assert!(
+            !self.by_address,
+            "explicit argument {:?} of {} at {loc:?} needs dependent template-id formation",
+            self.arg,
+            sema.decl_name(tmpl),
+        );
+        self.arg
+    }
+
+    fn accumulate(self, by_address: &mut bool) -> TemplateArg {
+        *by_address |= self.by_address;
+        self.arg
+    }
 }
 
 /// What a template parameter level does under substitution (§5.1).
@@ -382,6 +412,7 @@ impl Sema<'_, '_> {
         };
         let mut wi = 0usize;
         let mut open_expansion = false;
+        let mut by_address = false;
         // `out` with each argument kept as written only for its
         // instantiation-dependence converted, once there is one:
         // the canonical list, and the prior arguments a later default is
@@ -403,15 +434,9 @@ impl Sema<'_, '_> {
                     taken += 1;
                     // The first failing argument ends the check (clang's
                     // `CheckTemplateArgumentList`).
-                    elems.push(self.check_expanded_pack_arg(
-                        tmpl,
-                        depth,
-                        p,
-                        written[wi],
-                        at,
-                        &out,
-                        ty,
-                    )?);
+                    let checked =
+                        self.check_expanded_pack_arg(tmpl, depth, p, written[wi], at, &out, ty)?;
+                    elems.push(checked.accumulate(&mut by_address));
                     wi += 1;
                 }
                 open_expansion |= open;
@@ -427,14 +452,9 @@ impl Sema<'_, '_> {
             if pack {
                 let mut elems = Vec::new();
                 while wi < written.len() {
-                    elems.push(self.check_template_arg(
-                        tmpl,
-                        depth,
-                        p,
-                        written[wi],
-                        arg_loc(wi),
-                        &out,
-                    )?);
+                    let checked =
+                        self.check_template_arg(tmpl, depth, p, written[wi], arg_loc(wi), &out)?;
+                    elems.push(checked.accumulate(&mut by_address));
                     wi += 1;
                 }
                 let l = self.ast.types.arg_list(&elems);
@@ -445,12 +465,18 @@ impl Sema<'_, '_> {
                 // An expansion for a non-pack parameter also covers the
                 // later ones: no defaults (clang `PackExpansionIntoNonPack`).
                 open_expansion |= self.is_pack_expansion_arg(written[wi]);
-                let a = self.check_template_arg(tmpl, depth, p, written[wi], arg_loc(wi), &out)?;
+                let checked =
+                    self.check_template_arg(tmpl, depth, p, written[wi], arg_loc(wi), &out)?;
+                let mut a = checked.accumulate(&mut by_address);
                 if let (true, ArgView::Expr { expr, .. }) =
                     (self.inst_dependent_nttp_arg(p, a), a.view())
                 {
                     let c = canon.get_or_insert_with(|| out.clone());
-                    let v = self.convert_nttp_arg(tmpl, depth, p, expr, arg_loc(wi), c)?;
+                    let checked = self.convert_nttp_arg(tmpl, depth, p, expr, arg_loc(wi), c)?;
+                    let v = checked.accumulate(&mut by_address);
+                    if checked.by_address {
+                        a = v;
+                    }
                     c.push(v);
                 } else if let Some(c) = canon.as_mut() {
                     c.push(a);
@@ -469,7 +495,9 @@ impl Sema<'_, '_> {
                 return Err(());
             };
             let prior = canon.as_deref().unwrap_or(&out);
-            let a = self.checked_default_template_arg(tmpl, depth, p, def, loc, r_angle, prior)?;
+            let checked =
+                self.checked_default_template_arg(tmpl, depth, p, def, loc, r_angle, prior)?;
+            let a = checked.accumulate(&mut by_address);
             push_arg(&mut out, &mut canon, a);
         }
         if wi < written.len() {
@@ -479,7 +507,7 @@ impl Sema<'_, '_> {
         let sugared = self.ast.types.arg_list(&out);
         let Some(canon) = canon else {
             let canonical = self.ast.types.canonical_args(sugared);
-            return Ok(ConvertedArgs { sugared, canonical });
+            return Ok(ConvertedArgs { sugared, canonical, by_address });
         };
         // The canonical argument is the value ([temp.arg.nontype]/2; clang
         // converts an argument that is not value-dependent), so
@@ -488,7 +516,7 @@ impl Sema<'_, '_> {
         // re-checks ([temp.deduct.general]/8).
         let canon = self.ast.types.arg_list(&canon);
         let canonical = self.ast.types.canonical_args(canon);
-        Ok(ConvertedArgs { sugared, canonical })
+        Ok(ConvertedArgs { sugared, canonical, by_address })
     }
 
     /// Whether checked argument `a` for parameter `p` is a non-type
@@ -533,10 +561,12 @@ impl Sema<'_, '_> {
         at: Loc,
         prior: &[TemplateArg],
         ty: Option<QualType>,
-    ) -> Result<TemplateArg, ()> {
+    ) -> Result<CheckedArg, ()> {
         let Some(ty) = ty else {
             return match a.view() {
-                ArgView::Expr { expr, .. } if !self.is_err_expr(expr) => Ok(a),
+                ArgView::Expr { expr, .. } if !self.is_err_expr(expr) => {
+                    Ok(CheckedArg::ordinary(a))
+                }
                 _ => self.check_template_arg(tmpl, depth, p, a, at, prior),
             };
         };
@@ -805,9 +835,9 @@ impl Sema<'_, '_> {
             // A non-type argument is converted, a value-dependent one
             // only checked for its conversion (the dependent template-id
             // keeps its arguments as written).
-            (_, ArgView::Type(_) | ArgView::Template(_) | ArgView::Expr { .. }) => {
-                self.check_template_arg(tmpl, depth, p, a, at, prior).map(|a| (false, a))
-            }
+            (_, ArgView::Type(_) | ArgView::Template(_) | ArgView::Expr { .. }) => self
+                .check_template_arg(tmpl, depth, p, a, at, prior)
+                .map(|checked| (false, checked.arg)),
             // A profiled or substituted value is checked when the
             // template-id is.
             _ => Ok((false, a)),
@@ -1180,7 +1210,7 @@ impl Sema<'_, '_> {
         a: TemplateArg,
         at: Loc,
         prior: &[TemplateArg],
-    ) -> Result<TemplateArg, ()> {
+    ) -> Result<CheckedArg, ()> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("check_template_arg");
         match (self.kind_of(p), a.view()) {
@@ -1249,7 +1279,7 @@ impl Sema<'_, '_> {
                 self.check_value_dependent_nttp_arg(tmpl, depth, p, expr, at, prior).map(|()| a)
             }
             (DeclKind::NonTypeTemplateParm, ArgView::Expr { expr, .. }) => {
-                self.convert_nttp_arg(tmpl, depth, p, expr, at, prior)
+                return self.convert_nttp_arg(tmpl, depth, p, expr, at, prior);
             }
             (DeclKind::NonTypeTemplateParm, ArgView::Value { ty, value }) => {
                 self.check_value_nttp_arg(p, ty, value, at, a)
@@ -1261,7 +1291,7 @@ impl Sema<'_, '_> {
                 Err(())
             }
             (DeclKind::TemplateTemplateParm, ArgView::Template(n)) => {
-                let Some(d) = self.arg_template_decl(n) else { return Ok(a) };
+                let Some(d) = self.arg_template_decl(n) else { return Ok(CheckedArg::ordinary(a)) };
                 // [temp.arg.template]/1, /3: the argument's kind is the
                 // parameter's (a variable template or concept for a type
                 // template template parameter is rejected as clang 22
@@ -1304,6 +1334,7 @@ impl Sema<'_, '_> {
             }
             _ => Err(()),
         }
+        .map(CheckedArg::ordinary)
     }
 
     /// The type of non-type parameter `p` given the arguments before it
@@ -1858,7 +1889,8 @@ impl Sema<'_, '_> {
 
     /// `e` converted to the type of non-type parameter `p` as a
     /// converted constant expression ([temp.arg.nontype]/2) and
-    /// evaluated: a `Value` argument.
+    /// evaluated. A value designating a templated entity retains the
+    /// dependent expression for substitution ([temp.dep.temp]/3).
     fn convert_nttp_arg(
         &mut self,
         tmpl: DeclId,
@@ -1867,7 +1899,7 @@ impl Sema<'_, '_> {
         e: ExprId,
         at: Loc,
         prior: &[TemplateArg],
-    ) -> Result<TemplateArg, ()> {
+    ) -> Result<CheckedArg, ()> {
         let mut named = None;
         let r = self.convert_nttp_arg_inner(tmpl, depth, p, e, at, prior, &mut named);
         if r.is_ok()
@@ -1877,7 +1909,191 @@ impl Sema<'_, '_> {
             // definition replays the odr-use.
             self.note_template_arg_use(f, self.eloc(e));
         }
-        r
+        let arg = r?;
+        if let ArgView::Value { value, .. } = arg.view()
+            && self.const_designates_templated(value)
+        {
+            return Ok(CheckedArg {
+                arg: self.builder().template_arg_by_address(e),
+                by_address: true,
+            });
+        }
+        Ok(CheckedArg::ordinary(arg))
+    }
+
+    /// Whether `value` points or refers to a templated entity or one of
+    /// its subobjects, holds a pointer to such a member, or contains one
+    /// of those addresses in an aggregate ([temp.pre]/8).
+    pub(crate) fn const_designates_templated(&self, value: kiln_ast::ids::ConstValueId) -> bool {
+        use kiln_ast::consts::{PtrBase, Scalar};
+        let one = |value| {
+            let decl = match self.ast.consts.scalar(value) {
+                Some(Scalar::Pointer {
+                    base: PtrBase::Decl(decl) | PtrBase::Function(decl),
+                    ..
+                })
+                | Some(Scalar::MemberPtr { member: decl, .. }) => decl,
+                _ => return false,
+            };
+            self.ast.decls.get(decl).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+        };
+        match self.ast.consts.aggregate(value) {
+            Some(image) => image.relocs.iter().any(|reloc| one(reloc.value)),
+            None => one(value),
+        }
+    }
+
+    /// The canonical list is the specialization key: it cannot point to
+    /// a pattern's entity. A newly dependent conversion must take the
+    /// dependent template-id path before getting here.
+    pub(crate) fn assert_specialization_args(&self, tmpl: DeclId, conv: ConvertedArgs, loc: Loc) {
+        assert!(
+            !conv.by_address && !self.args_designate_templated(conv.canonical),
+            "specialization of {} at {loc:?} uses an address from a template pattern",
+            self.decl_name(tmpl),
+        );
+    }
+
+    fn args_designate_templated(&self, args: ArgListId) -> bool {
+        self.ast.types.args(args).iter().any(|arg| match arg.view() {
+            ArgView::Value { value, .. } => self.const_designates_templated(value),
+            ArgView::Pack(pack) => self.args_designate_templated(pack),
+            _ => false,
+        })
+    }
+
+    /// The usual fast path does not trial-convert function template
+    /// arguments. Only a nondependent argument naming a local or a
+    /// member of a templated entity could need that conversion.
+    pub(crate) fn explicit_args_name_templated(&self, args: ArgListId) -> bool {
+        use kiln_ast::expr::ExprDeps;
+        self.ast.types.args(args).iter().any(|arg| {
+            let ArgView::Expr { expr, .. } = arg.view() else { return false };
+            let deps = self.ast.exprs.get(expr).deps();
+            deps.intersects(ExprDeps::LOCAL.with(ExprDeps::INSTANTIATION))
+                && !deps.intersects(
+                    ExprDeps::TYPE
+                        .with(ExprDeps::VALUE)
+                        .with(ExprDeps::ERROR)
+                        .with(ExprDeps::UNEXPANDED_PACK),
+                )
+        })
+    }
+
+    /// Convert explicit arguments against the overload set before
+    /// deciding whether the template-id is dependent ([temp.dep.temp]/3).
+    /// A hit in any candidate suffices. Trap conversion diagnostics and
+    /// discard overload or initializer resolutions from the trial.
+    pub(crate) fn by_address_fn_args(
+        &mut self,
+        decls: &[DeclId],
+        list: ArgListId,
+        loc: Loc,
+    ) -> Option<ArgListId> {
+        if !self.explicit_args_name_templated(list) {
+            return None;
+        }
+        let written = self.ast.types.args(list).to_vec();
+        for &decl in decls {
+            let decl = self.ast.strip_shadow(decl);
+            if !matches!(self.kind_of(decl), DeclKind::FunctionTemplate | DeclKind::VarTemplate) {
+                continue;
+            }
+            let tmpl = self.ast.first(decl);
+            let params = self.template_params(tmpl);
+            let depth = self.template_param_depth(tmpl);
+            let _ = self.in_sfinae(FrameKind::ExplicitArgSubstitution, tmpl, None, loc, |s| {
+                let capture =
+                    crate::templ::NttpCapture::for_args(&s.ast, &written, s.inst.stack.len());
+                s.nttp_resolve.capture.push(capture);
+                let _ = s.trial_explicit_args(tmpl, depth, &params, &written, loc);
+                let _ = s.nttp_resolve.capture.pop();
+            });
+        }
+        let marked = self.by_address_written_list(list);
+        (marked != list).then_some(marked)
+    }
+
+    fn trial_explicit_args(
+        &mut self,
+        tmpl: DeclId,
+        depth: u16,
+        params: &[DeclId],
+        written: &[TemplateArg],
+        loc: Loc,
+    ) -> Result<(), ()> {
+        let mut prior = Vec::new();
+        let mut rest = written;
+        for &parm in params {
+            if rest.is_empty() {
+                break;
+            }
+            let arg = if let Some(types) = self.expanded_pack_types(parm) {
+                let count = types.len().min(rest.len());
+                let (pack, next) = rest.split_at(count);
+                let mut args = Vec::with_capacity(count);
+                for (&arg, ty) in pack.iter().zip(types) {
+                    args.push(
+                        self.check_expanded_pack_arg(
+                            tmpl,
+                            depth,
+                            parm,
+                            arg,
+                            loc,
+                            &prior,
+                            Some(ty),
+                        )?
+                        .arg,
+                    );
+                }
+                rest = next;
+                TemplateArg::pack(self.ast.types.arg_list(&args))
+            } else if self.ast.template_parm(parm).is_some_and(|p| p.pack) {
+                for &arg in rest {
+                    self.check_template_arg(tmpl, depth, parm, arg, loc, &prior)?;
+                }
+                break;
+            } else {
+                let arg = self.check_template_arg(tmpl, depth, parm, rest[0], loc, &prior)?.arg;
+                rest = &rest[1..];
+                arg
+            };
+            prior.push(arg);
+        }
+        Ok(())
+    }
+
+    /// Give every written argument marked during conversion its new
+    /// dependent profile, retaining the spelling and argument order.
+    pub(super) fn by_address_written_list(&mut self, list: ArgListId) -> ArgListId {
+        let args = self.ast.types.args(list);
+        let mut out = None;
+        for i in 0..args.len() {
+            let arg = self.ast.types.args(list)[i];
+            if let ArgView::Expr { expr, .. } = arg.view()
+                && self.expr_is_value_dependent(expr)
+                && !self.ast.types.arg_flags(arg).intersects(TypeFlags::DEPENDENT)
+            {
+                let out = out.get_or_insert_with(|| self.ast.types.args(list).to_vec());
+                out[i] = self.builder().template_arg_expr(expr);
+            }
+        }
+        let list = out.map_or(list, |args| self.ast.types.arg_list(&args));
+        self.resolved_written_arg_list_id(list)
+    }
+
+    /// A converted list has one argument per parameter. A dependent
+    /// class template-id keeps the pack elements at their written depth.
+    pub(super) fn flat_template_args(&self, list: ArgListId) -> Vec<TemplateArg> {
+        let mut result = Vec::new();
+        for &arg in self.ast.types.args(list) {
+            if let ArgView::Pack(elems) = arg.view() {
+                result.extend_from_slice(self.ast.types.args(elems));
+            } else {
+                result.push(arg);
+            }
+        }
+        result
     }
 
     #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -2834,6 +3050,7 @@ impl Sema<'_, '_> {
         // (spec/ast.md §18.14.11, WP-5106).
         self.note_class_template_head_bit(tmpl);
         self.default_template_arg_impl(tmpl, depth, p, def, loc, None, prior)
+            .map(|checked| checked.arg)
     }
 
     /// [`Self::default_template_arg`] with prior arguments that came from
@@ -2873,7 +3090,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         r_angle: Loc,
         prior: &[TemplateArg],
-    ) -> Result<TemplateArg, ()> {
+    ) -> Result<CheckedArg, ()> {
         self.note_conv_default(prior.len());
         self.default_template_arg_impl(tmpl, depth, p, def, loc, Some(r_angle), prior)
     }
@@ -2888,7 +3105,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         checking: Option<Loc>,
         prior: &[TemplateArg],
-    ) -> Result<TemplateArg, ()> {
+    ) -> Result<CheckedArg, ()> {
         self.push_cleanups();
         // Nor are the pending odr-use checks of that full-expression its
         // own: a name the call's arguments use, such as a constexpr local
@@ -2948,7 +3165,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         checking: Option<Loc>,
         prior: &[TemplateArg],
-    ) -> Result<TemplateArg, ()> {
+    ) -> Result<CheckedArg, ()> {
         // Where the prior arguments came from, when no conversion formed
         // them (§18.14.13); nested defaults set their own.
         let prior_rest = self.templ.default_rest.take();
@@ -3132,7 +3349,7 @@ impl Sema<'_, '_> {
                     expected_key,
                     default_deleg,
                     parent_owner,
-                    r,
+                    r.map(|checked| checked.arg),
                     errors_before,
                     trapped,
                     saved_first,
@@ -3230,7 +3447,7 @@ impl Sema<'_, '_> {
             expected_key,
             default_deleg,
             parent_owner,
-            r,
+            r.map(|checked| checked.arg),
             errors_before,
             trapped,
             saved_first,

@@ -19,6 +19,7 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::declspec::{DeclSpec, Declarator};
+use crate::templ::args::ConvertedArgs;
 use crate::templ::spec::SpecDeclaratorId;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
@@ -37,6 +38,17 @@ impl Sema<'_, '_> {
     ) -> Result<DeclId, ()> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        self.var_spec_for_converted(tmpl, conv, written, loc)
+    }
+
+    pub(super) fn var_spec_for_converted(
+        &mut self,
+        tmpl: DeclId,
+        conv: ConvertedArgs,
+        written: &[TemplateArg],
+        loc: Loc,
+    ) -> Result<DeclId, ()> {
+        self.assert_specialization_args(tmpl, conv, loc);
         if self.ensure_template_constraints(tmpl, conv.sugared, 2, loc).is_err() {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
@@ -125,6 +137,7 @@ impl Sema<'_, '_> {
     ) -> Result<DeclId, ()> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        self.assert_specialization_args(tmpl, conv, loc);
         if check_constraints
             && self.ensure_template_constraints(tmpl, conv.sugared, 2, loc).is_err()
         {

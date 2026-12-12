@@ -1894,7 +1894,7 @@ never recomputed (ast.md §5). The rules follow [temp.dep.expr],
 | `DeclRefExpr` to an NTTP | VALUE \| INST (plus TYPE if the parameter's type is dependent; plus UNEXPANDED_PACK if it is a pack) |
 | `DeclRefExpr` to a variable | TYPE if its type is dependent; VALUE if it is a const integral or `constexpr` variable whose initializer is value-dependent (ast.md §16.15); TYPE \| VALUE \| INST if it is a static data member of the current instantiation declared in its class as an array of unknown bound without an initializer there ([temp.dep.expr]/3, `static const Info Ops[];`). `sizeof`/`alignof` of such a type-dependent operand is checked at instantiation, where a (parenthesized) reference to a static data member of a specialization whose type is an array of unknown bound first instantiates the member's definition and names it with the bound its definition gives (clang `completeExprArrayBound`; [temp.inst]/4; WP-730, test `temp.dep.expr/static-member-array-unknown-bound.cpp`; a variable template specialization likewise, §4.11, WP-907) |
 | `this` in a dependent context | TYPE |
-| `&e` designating a templated entity with static storage duration | VALUE \| INST ([temp.dep.constexpr]/5, clang `computeDependence(UnaryOperator)`): e names, through parentheses, base conversions, `.` member access and constant non-dependent subscripts of an array, a function or a variable declared in a dependent context (`DeclFlags::DEPENDENT_CTX`) that is a namespace- or class-scope variable, a static local or a local `extern`: a function template's local static, a static data member of a class template (`AstBuilder::designates_templated_static`). A `thread_local` variable is left out: it is no permitted result of a constant expression ([expr.const]), so `X<&t>` is rejected at definition, as in clang. A template argument written without `&` that designates such an entity the same way is VALUE \| INST when its parameter has reference type, or pointer or placeholder type (`auto`, `decltype(auto)`, also after a type parameter) and the argument is an array or function that decays: the binding needs the entity itself, whatever its type or constness (`R<s>`, `RC<cs>` with `static const int cs`, `RS<m>` with a class template's `static const S m`, `R<arr[1]>`, `R<st.b>`, `X<arr>`, `AV<arr>` and `AV<sf>` for `template<auto>`; `Sema::by_address_template_args` when the template-id is formed, clang's `Declaration` argument with a dependent context). For `TT<s>` with a template template parameter `TT`, `TT`'s own parameters decide, and substituting `TT` forms the specialization again with that specialization's entity. An alias template's argument is decided again where the aliased type names it (`R<r>` for `template<int &r> using AR = R<r>`: the substituted `r` designates `s` through its `SubstNonTypeTemplateParmExpr`), so `AR<s>`, an alias of an alias and an alias with a template template parameter stay dependent. It is substituted, never evaluated in the definition, and gets the by-address profile (`Ast::profile_expr_by_address`), so it never shares the profile, nor the flags, of the same name used by value: `TC<N>` with `static constexpr int N` for an `int` parameter stays the value `TC<3>` in every specialization. So a type naming it (`X<&s>`, `int[&s ? 1 : 2]`, `RC<cs>`) is dependent and every specialization rebuilds it with its own entity (`f<int>` names `_ZZ1fIiEPivE1s`); before, every specialization shared the definition's (WP-5147, `temp.dep.constexpr/address-of-templated-static-run.cpp`, `temp.dep.constexpr/address-of-templated-static-subobject-run.cpp`, `tests/codegen/template_local_static_type_arg*.cpp`). A parameter whose type is a reference once the arguments before it are known counts as a reference (`Sema::address_after_prior_args`; a pointer given an array or function the same way): a type parameter of the same list given a reference type (`D<int &, s>` for `template<class U, U v>`), `decltype(auto)` given a parenthesized name (`DA<(s)>`), and any type that substituting the written arguments before it makes a reference when none of them is dependent (`typename id<U>::type v`, `ref_t<U> v`, `typename pick<I>::type v`; substituted in a SFINAE frame, so a failure is diagnosed where the argument is converted). Only a parameter after a parameter pack is converted in the definition, where the `&` of its referent is evaluated without the dependence and binds the definition's entity. Differences from clang, as in GCC: a function template's explicit argument `idr<s>()` gets one specialization per enclosing specialization (clang shares one); clang and GCC give every specialization one type for a reference to a subobject (`R<arr[1]>`, `R<st.b>`) |
+| `&e` designating a templated entity with static storage duration | VALUE \| INST ([temp.dep.constexpr]/5). The builder recognizes a function, a namespace- or class-scope variable, a local static or a local extern declared in a dependent context, including a subobject reached through parentheses, base conversions, member access or nondependent subscripts. Thread-local variables are excluded, so an invalid constant-expression address is diagnosed in the definition. See below for operands written without `&`. |
 | `sizeof`, `alignof`, `noexcept`, `typeid(type)`, `__is_*` traits, `requires` | the operand's TYPE becomes VALUE (the result type is fixed); `alignof e` naming a variable or member whose `alignas` operand is dependent is VALUE-dependent too (`Builder::names_dependently_aligned_decl`, clang `computeDependence(UnaryExprOrTypeTraitExpr)`; WP-312) |
 | `noexcept(e)` with a can-throw result that is dependent | also VALUE \| INST |
 | `ConceptSpecializationExpr`, `RequiresExpr` | VALUE if any argument is dependent |
@@ -1911,6 +1911,65 @@ INST alone means the expression mentions a template parameter but neither
 its type nor its value depends on it, as in `sizeof(sizeof(T))`. Such an
 expression must still be substituted (it is not shared, §3.3) and it
 counts in [temp.over.link] equivalence.
+
+#### Template arguments that designate templated entities
+
+An explicit `&e` may be value-dependent under [temp.dep.constexpr]/5,
+as in the table. For other non-type arguments, the converted constant
+expression determines whether the argument needs the identity of the
+enclosing specialization's entity ([temp.dep.temp]/3). Conversion checks
+the parameter type and diagnoses invalid arguments in the definition
+when those types and arguments are known. A converted pointer or
+reference to a declaration in a dependent context, a pointer to such a
+member, or a structural value containing any of these addresses keeps
+the expression as a dependent argument. The identity can come from the
+base of a subobject or from the result of substituting prior template
+arguments into the parameter type. An integer value such as the one
+obtained from `TC<N>` for an `int` parameter remains a value.
+
+Class and variable template-ids use the dependent type or expression
+when checking produces this argument. An alias template substitutes its
+converted arguments and carries their dependence into the aliased type.
+A concept with dependent converted arguments delays satisfaction.
+A dependent template name, including a template template parameter,
+keeps the written arguments. Substitution rebuilds an argument
+expression that refers to a local of the enclosing pattern even if its
+profile was nondependent. The rebuilt expression names the local of the
+current specialization before checking converts the argument.
+
+Function template-ids must determine this dependence before deduction.
+A cheap dependence filter limits trial conversions to nondependent
+explicit arguments that could name a templated entity. Formation tests
+the initial set, any candidates found by widening ordinary lookup, a
+member template-id's lookup set, and additional ADL candidates when
+resolving the call. The arguments are checked in parameter order with
+diagnostics trapped. An address-binding conversion for any candidate
+makes the argument dependent. In the ADL case the call keeps the
+ordinary lookup set for instantiation and repeats ADL there.
+
+A dependent expression profile shares spelling with a nondependent
+profile only in its structural words. A discriminator separates the
+profiles, including expressions that inherit the dependence through
+alias substitution. Dependent arguments and their profiles use the
+ordinary PCH and module representation.
+
+A concrete specialization has values as its non-type arguments, and
+those values cannot designate an entity of a template pattern. A
+by-address conversion reaching concrete specialization or explicit
+deduction is an internal error. A specialization that is itself a
+templated entity, such as an explicit specialization of a member
+template declared in the enclosing class template, may still have
+dependent arguments. Emitted bodies cannot contain dependent
+expressions. Each instantiation binds the argument to its own entity.
+
+For a bare explicit function argument such as `f<s>()`, Clang can
+share a specialization while kiln uses one per instantiation. For
+references to subobjects, pointer arithmetic and structural values
+that designate a templated entity, kiln also preserves the
+per-instantiation identity where Clang shares the pattern's entity or
+rejects the argument. A const static member whose initializer is
+written out of class is still missing the value-dependence of
+[temp.dep.constexpr]/2 (WP-1677).
 
 ### 3.3 Checks at definition time (clang's behaviour)
 

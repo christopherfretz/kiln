@@ -3190,21 +3190,14 @@ impl AstBuilder<'_> {
         TemplateArg::expr(e, Some(p))
     }
 
-    /// A template argument for glvalue `e` designating a templated entity
-    /// with static storage duration that a reference parameter binds to
-    /// (or an array or function a pointer parameter takes the address
-    /// of): value-dependent, since each specialization has its own entity
-    /// ([temp.dep.constexpr]/5; clang's `Declaration` argument is
-    /// dependent when the declaration's context is), with the by-address
-    /// profile ([`Ast::profile_expr_by_address`]). The plain profile of
-    /// `e` may already be interned as not dependent (the argument as
-    /// parsed, or a by-value use of the same constant).
+    /// A template argument for `e` whose converted value designates a
+    /// templated entity: value-dependent because each specialization of
+    /// its enclosing template has its own entity ([temp.dep.temp]/3).
     pub fn template_arg_by_address(&mut self, e: ExprId) -> TemplateArg {
         if !self.deps(e).contains(ExprDeps::VALUE) {
             self.ast.exprs.mark_value_dependent(e);
         }
-        let p = self.ast.profile_expr_by_address(e);
-        TemplateArg::expr(e, Some(p))
+        self.template_arg_expr(e)
     }
 
     /// `T::name` / `X<T>::name<args>` / `X<T>::operator()` in an

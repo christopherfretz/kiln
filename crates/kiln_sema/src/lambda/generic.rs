@@ -66,7 +66,11 @@ impl Sema<'_, '_> {
         let Some(l) = self.ast.closure_lambda(closure) else { return true };
         let Some(op) = self.ast.exprs.lambdas.get(l).call_op else { return false };
         let Some(sugared) = self.ast.spec_info(conv).map(|(_, s)| s.args) else { return false };
-        let args = ConvertedArgs { sugared, canonical: self.ast.types.canonical_args(sugared) };
+        let args = ConvertedArgs {
+            sugared,
+            canonical: self.ast.types.canonical_args(sugared),
+            by_address: false,
+        };
         let Some(op_t) = self.ast.described_template(op) else { return false };
         let Ok(op_spec) = self.get_function_spec(op_t, &args, loc) else { return false };
         if self.check_undeduced_use(op_spec, loc) {

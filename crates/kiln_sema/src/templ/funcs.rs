@@ -128,6 +128,7 @@ impl Sema<'_, '_> {
         args: ConvertedArgs,
         loc: Loc,
     ) -> Result<DeclId, ()> {
+        self.assert_specialization_args(tmpl, args, loc);
         let first = self.ast.first(tmpl);
         let canonical = args.canonical;
         let dm = self.dm_fn_begin();
@@ -2837,6 +2838,16 @@ impl Sema<'_, '_> {
     /// `UnresolvedMemberExpr`) formed again, lookup and all, at
     /// instantiation.
     pub fn act_on_member_template_args(&mut self, e: ExprId, targs: ArgListId) -> ExprId {
+        let targs = if self.explicit_args_name_templated(targs)
+            && let Some(member) = self.member_overload(e)
+            && let Some(overload) = self.ovl.members.get(&member)
+        {
+            let decls = overload.decls.clone();
+            let loc = self.eloc(member);
+            self.by_address_fn_args(&decls, targs, loc).unwrap_or(targs)
+        } else {
+            targs
+        };
         let dependent = self
             .ast
             .types
