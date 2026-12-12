@@ -439,6 +439,7 @@ pub(crate) const HEADER_LEN: usize = 12;
 /// identity table, gives the argument for each): they cannot change the
 /// front end's state at the end of the prefix, or they are compared by
 /// their effect in a component of their own ([`identity`]).
+#[expect(clippy::too_many_lines, reason = "one line per excluded field of `Args`")]
 fn excluded(args: &Args) -> Args {
     let d = Args::default();
     Args {
