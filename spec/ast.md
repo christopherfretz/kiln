@@ -14086,7 +14086,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   an earlier read already formed, such as `noexcept` over an exception specification already
   instantiated) charges the extent whether or not it was the first read of its part. A dependent
   operand is walked into, down to its non-dependent operands; what depends on the concept's parameters
-  is substituted and evaluated by the satisfaction key that checks it, and charges nothing here. The
+  is substituted and evaluated by the satisfaction key that checks it, and charges nothing here, nor
+  does an overload set's name (an unresolved lookup or member, the callee of a call whose arguments
+  depend), which reads nothing until that key resolves the call; its object expression is walked. The
   extent's miss puts the concept in `extent_miss`, its bit, which every reader of the concept reads: a
   concept-id names it (a use, above) wherever it is written (an alias template's pattern, a nested
   requirement, a requires-clause, a type-constraint, an abbreviated function template's placeholder,
