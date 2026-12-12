@@ -5,9 +5,11 @@
 //! refused whole, with a named reason, otherwise ([cpp.subst], [cpp.rescan],
 //! [lex.pptoken], [basic.lookup.qual]).
 
-use kiln_driver::{Before, LandingReason, placement_certificate};
+use kiln_driver::{
+    Before, LandingReason, placement_certificate, respell_stringized_argument_admissible,
+};
 use kiln_lex::TokKind;
-use kiln_pp::{Carried, DefIx, Fate, PpRecordScope};
+use kiln_pp::{Carried, DefIx, Fate, MadeKind, Origin, PpRecordScope};
 use kiln_source::Loc;
 
 use super::*;
@@ -245,6 +247,123 @@ fn undelivered_copies_refuse_by_name() {
             assert_eq!(respell_admissible(&session, c, 0, n, false), landing(reason), "{src}");
             let cert = placement_certificate(&session, c, 0, n, false).unwrap();
             assert_eq!(cert.admissible(), Err(RequalReason::Landing(reason)), "{cert:?}");
+        });
+    }
+}
+
+/// [cpp.subst], [cpp.stringize]: the expression landing proves the
+/// argument edit, while the caller checks the new string literal.
+#[test]
+fn stringized_arguments_preserve_separate_expression_and_literal_evidence() {
+    for (macros, invocation, expected_copies) in [
+        ("#define CHECK(c) report((c), #c)\n", "CHECK(legacy::x)", 1),
+        (
+            "#define CHECK2(c) (report((c), #c), report((c), #c))\n#define OUTER(c) CHECK2(c)\n",
+            "OUTER(legacy::x)",
+            2,
+        ),
+    ] {
+        let src = format!(
+            "bool seen; const char *text;\n\
+             void report(bool value, const char *s) {{ seen = value; text = s; }}\n\
+             {macros}namespace legacy {{ inline bool x = true; }}\n\
+             void check() {{ {invocation}; }}\n"
+        );
+        let scratch = Scratch::new();
+        let path = scratch.write("test.cpp", &src);
+        for compat in [19, 22] {
+            let edited = parse_at_compat(&path, &src, compat, |fe, _, _| {
+                let opening = ns(fe.ast, &["legacy"]);
+                let pp = fe.pp.record().unwrap();
+                let acme = fe.ast.symbols().intern("acme");
+                let session =
+                    RequalSession::with_retained_openings(fe.ast, fe.sm, pp, &[opening], acme, &[])
+                        .unwrap();
+                let rows = spelled(fe, find(&src, "legacy::x") + "legacy::".len(), RefRole::Expr);
+                assert_eq!(rows.len(), expected_copies);
+                let row = rows[0];
+                let target = session.projected_ref_owner(row).unwrap();
+                let strict = placement_certificate(&session, row, 1, target, false).unwrap();
+                assert_eq!(
+                    strict.admissible(),
+                    Err(RequalReason::Landing(LandingReason::Stringized))
+                );
+                let (path, cert) =
+                    respell_stringized_argument_admissible(&session, row, 1, target, false)
+                        .unwrap();
+                assert_eq!(path, [acme]);
+                assert_eq!(cert.admissible(), Ok(()));
+                assert_eq!(cert.site, strict.site);
+                let delivered: Vec<_> = cert.landings.iter().filter_map(|l| l.row).collect();
+                assert_eq!(delivered, rows);
+                let mut made: Vec<_> =
+                    cert.landings.iter().filter_map(|l| l.stringized_at).collect();
+                assert_eq!(made.len(), expected_copies);
+                assert!(made.iter().all(|&at| matches!(
+                    pp.origin(fe.sm, at),
+                    Origin::Made { kind: MadeKind::Stringize, .. }
+                )));
+                made.sort_unstable();
+                made.dedup();
+                assert_eq!(made.len(), expected_copies);
+                assert_eq!(
+                    respell_admissible(&session, row, 1, target, false),
+                    landing(LandingReason::Stringized)
+                );
+
+                let extent = cert.site.lo as usize..cert.site.hi as usize;
+                assert_eq!(&src[extent.clone()], "legacy::x");
+                let mut edited = src.clone();
+                edited.replace_range(extent, &format!("{}x", spell(fe.ast, &path, false)));
+                edited.replacen("namespace legacy", "namespace acme", 1)
+            });
+
+            let program = format!(
+                "{edited}\nint main() {{ check(); if (!seen || !text) return 1;\n\
+                 const char *expected = \"acme::x\";\n\
+                 while (*expected && *text == *expected) {{ ++expected; ++text; }}\n\
+                 return *expected != *text; }}\n"
+            );
+            let input = scratch.write("applied.cpp", &program);
+            let exe = input.with_extension("run");
+            let compiler = format!("clang++-{compat}");
+            let output = match std::process::Command::new(&compiler)
+                .arg("-std=c++20")
+                .arg(&input)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+            {
+                Ok(output) => output,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => panic!("{compiler}: {e}"),
+            };
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(std::process::Command::new(&exe).status().unwrap().success(), "{program}");
+        }
+    }
+}
+
+/// [cpp.concat], [cpp.stringize]: opting in for literals does not bypass
+/// a paste of the same argument.
+#[test]
+fn stringized_argument_opt_in_still_refuses_a_pasted_copy() {
+    let src = concat!(
+        "namespace N { struct C { void f(); }; }\n",
+        "#define M(K) const char *s = #K; int K##_v; void K::f() {}\n",
+        "namespace N { M(C) }\n"
+    );
+    let scratch = Scratch::new();
+    let path = scratch.write("test.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let session = session(fe);
+            let target = NsRef::Real(ns(fe.ast, &["N"]));
+            let [row] = spelled(fe, find(src, "M(C)") + 2, RefRole::Nns)[..] else { panic!() };
+            assert_eq!(
+                respell_stringized_argument_admissible(&session, row, 0, target, false),
+                Err(RequalReason::Landing(LandingReason::Pasted))
+            );
         });
     }
 }
