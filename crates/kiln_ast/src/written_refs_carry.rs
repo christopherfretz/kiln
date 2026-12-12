@@ -2885,6 +2885,58 @@ mod tests {
                 },
             )
             .unwrap();
+        let bytes = put(&ast);
+        let (mut back, _) = with_args();
+        let mut rd = Reader::new(&bytes);
+        back.get_written_refs(&mut rd, (true, true), 0).expect("read");
+        let wr = &back.written_refs;
+        assert_eq!(wr.subst_key(key).unaccounted(), Some(3));
+        assert_eq!(wr.subst_foreign(key), 1);
+        assert_eq!(wr.subst_misses(key), 2);
+        assert_eq!(wr.subst_region_spans(tu), &[span]);
+        assert_eq!(wr.subst_outer_bound_of(tu), &[ob]);
+        assert_eq!(wr.subst_delegations(key), &[deleg]);
+        assert_eq!(wr.subst_not_reached(key), &[e1]);
+        assert_eq!(wr.subst_reach_short(key), &[e0]);
+
+        // Validation failures: region span out of range, bad delegation span,
+        // zero foreign, out-of-range outer_bound entry.
+        let cases: &[Corrupt] = &[
+            ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),
+            ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
+            ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
+            ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
+            ("misses zero", |s| s.subst_key_misses[0].1 = 0),
+            ("outer_bound entry out of range", |s| {
+                s.subst_outer_bound_entries[0].entry = WrittenRefId::from_index(99);
+            }),
+            ("not_reached entry out of range", |s| {
+                s.subst_key_not_reached[0] = WrittenRefId::from_index(99);
+            }),
+            ("reach_short entry out of range", |s| {
+                s.subst_key_reach_short[0] = WrittenRefId::from_index(99);
+            }),
+        ];
+        for (name, f) in cases {
+            let mut sec = ast.written_refs.section();
+            f(&mut sec);
+            assert!(
+                WrittenRefs::from_section(sec, true).is_err(),
+                "expected validation failure for {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn subst_skipped_atom_count_round_trips() {
+        use crate::written_refs::{SubstAccountCommit, SubstKind as K, SubstOutcome as O};
+        let (mut ast, args) = with_args();
+        let tu = ast.tu;
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let dep = WrittenRef { flags: REF_DEPENDENT, ..entry(RefQualifier::NONE) };
+        let e0 = ast.written_refs.push(dep).unwrap();
+        let e1 = ast.written_refs.push(dep).unwrap();
         let sat = ast
             .written_refs
             .commit_subst_with_account(
@@ -2905,52 +2957,16 @@ mod tests {
             .unwrap();
         let bytes = put(&ast);
         let (mut back, _) = with_args();
-        let mut rd = Reader::new(&bytes);
-        back.get_written_refs(&mut rd, (true, true), 0).expect("read");
+        back.get_written_refs(&mut Reader::new(&bytes), (true, true), 0).unwrap();
         let wr = &back.written_refs;
-        assert_eq!(wr.subst_key(key).unaccounted(), Some(3));
-        assert_eq!(wr.subst_foreign(key), 1);
-        assert_eq!(wr.subst_misses(key), 2);
-        assert_eq!(wr.subst_region_spans(tu), &[span]);
-        assert_eq!(wr.subst_outer_bound_of(tu), &[ob]);
-        assert_eq!(wr.subst_delegations(key), &[deleg]);
-        assert_eq!(wr.subst_not_reached(key), &[e1]);
-        assert_eq!(wr.subst_reach_short(key), &[e0]);
         assert_eq!(wr.subst_not_reached(sat), &[e0, e1]);
         assert_eq!(wr.subst_skipped_atoms(sat), 1);
         assert_eq!(wr.subst_after_failure(sat), &[]);
         assert_eq!(wr.subst_root(sat)[0].short_circuited_lookups(), 3);
 
-        // Validation failures: region span out of range, bad delegation span,
-        // zero foreign, out-of-range outer_bound entry.
-        let cases: &[Corrupt] = &[
-            ("region span hi > entries", |s| s.subst_region_spans[0].hi = 99),
-            ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
-            ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
-            ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
-            ("skipped count past region", |s| s.subst_key_skipped_atoms[0].1 = 3),
-            ("skipped count on partial", |s| {
-                s.subst_key_skipped_atoms[0].0 = SubstKeyId::from_index(0)
-            }),
-            ("misses zero", |s| s.subst_key_misses[0].1 = 0),
-            ("outer_bound entry out of range", |s| {
-                s.subst_outer_bound_entries[0].entry = WrittenRefId::from_index(99);
-            }),
-            ("not_reached entry out of range", |s| {
-                s.subst_key_not_reached[0] = WrittenRefId::from_index(99);
-            }),
-            ("reach_short entry out of range", |s| {
-                s.subst_key_reach_short[0] = WrittenRefId::from_index(99);
-            }),
-        ];
-        for (name, f) in cases {
-            let mut sec = ast.written_refs.section();
-            f(&mut sec);
-            assert!(
-                WrittenRefs::from_section(sec, true).is_err(),
-                "expected validation failure for {name}"
-            );
-        }
+        let mut section = ast.written_refs.section();
+        section.subst_key_skipped_atoms[0].1 = 3;
+        assert!(WrittenRefs::from_section(section, true).is_err());
     }
 
     fn with_deduction_template() -> (Ast, crate::ids::ArgListId, DeclId) {

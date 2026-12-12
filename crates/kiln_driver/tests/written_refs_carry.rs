@@ -5550,6 +5550,7 @@ fn partial_satisfaction_delegations_survive_pch() {
         assert_eq!(checked, 2);
         let (short, _) = refs.subst_keys().find(|(_, k)| named(k.template, "Short")).unwrap();
         assert_eq!(refs.subst_root(short)[1].short_circuited_lookups(), 2);
+        assert_eq!(refs.subst_skipped_atoms(short), 2);
         for name in ["TypeCaller", "ValueCaller", "Nested"] {
             let (_, owner) = refs.subst_keys().find(|(_, k)| named(k.template, name)).unwrap();
             assert_eq!(owner.unaccounted(), Some(1), "{name}");
