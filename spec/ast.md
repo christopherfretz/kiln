@@ -14429,6 +14429,11 @@ Over-reporting is acceptable; under-reporting is a defect.
     variable's initializer reads.
   - A class specialization instantiated before a partial specialization was declared carries no mark
     and is not charged by that partial specialization (rule O).
+  - Selection facts take part in late charges as the head bits do: a head part that ended clear while
+    it waited on a late charge leaves the bits its miss would set pending on one vertex for its waits
+    (`LateNode::Selection`), a specialization whose pattern was chosen while such a head was pending
+    leaves its mark pending on that head's vertex, and every reader above reads a clear pending fact
+    (`late-charge-selection.cpp`).
 
   The selection bit is not the head bit: reading the head bit for these facts would also charge every
   key that forms a name of the template after one of its explicit specializations missed (11 keys of

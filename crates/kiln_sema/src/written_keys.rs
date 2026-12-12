@@ -4988,7 +4988,7 @@ impl Sema<'_, '_> {
         // defines `spec` and its members. Every completion request reads
         // it, and the bits and marks of the classes enclosing `spec`,
         // whenever the name was formed.
-        if self.templ.extent_miss.contains(&spec) || self.completion_selection_missed(spec) {
+        if self.templ.extent_miss.contains(&spec) || self.completion_selection_missed(spec, false) {
             let deferred = !reads_bases
                 && !being_defined
                 && self.inst.stack.is_empty()
@@ -5010,6 +5010,8 @@ impl Sema<'_, '_> {
             }
         } else if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
             self.late_read(LateNode::Extent(spec));
+            // Rule S's facts take part in late charges as the bit does.
+            let _ = self.completion_selection_missed(spec, true);
         }
         if reads_bases && !being_defined {
             self.note_completion_base_read(spec);
@@ -8614,10 +8616,22 @@ impl Sema<'_, '_> {
     /// belongs to another specialization of it. Returns whether a bit was
     /// set.
     fn insert_enclosing_selection_bits(&mut self, d: DeclId) -> bool {
-        if !self.ast.decls.get(d).has(DeclFlags::HAS_LEXICAL_CTX) {
-            return false;
+        let templates = self.enclosing_selection_templates(d);
+        for &t in &templates {
+            let _ = self.templ.selection_miss.insert(t);
         }
-        let mut any = false;
+        !templates.is_empty()
+    }
+
+    /// The class templates (first declarations) whose selection bits a
+    /// missed head part of out-of-line declaration `d` sets
+    /// ([`Self::insert_enclosing_selection_bits`]): the template of each
+    /// enclosing class that is a specialization of one.
+    fn enclosing_selection_templates(&self, d: DeclId) -> Vec<DeclId> {
+        let mut out = Vec::new();
+        if !self.ast.decls.get(d).has(DeclFlags::HAS_LEXICAL_CTX) {
+            return out;
+        }
         let mut c = self.ast.semantic_parent(d);
         for _ in 0..16 {
             let Some(p) = c else { break };
@@ -8635,38 +8649,38 @@ impl Sema<'_, '_> {
                 .map(|(_, i)| i.template)
                 .or_else(|| self.ast.spec_info(p).map(|(_, i)| i.template));
             if let Some(t) = t {
-                let _ = self.templ.selection_miss.insert(self.ast.first(t));
-                any = true;
+                out.push(self.ast.first(t));
             }
             c = self.ast.semantic_parent(p);
         }
-        any
+        out
     }
 
     /// Rule S, read by a completion request of class `c`: whether the
     /// selection bit of the class template `c` is a specialization of is
     /// set (the template's, or a member template's it was instantiated
     /// from), or what selects the definition of a class enclosing `c`
-    /// missed ([`Self::class_selection_missed`]).
-    fn completion_selection_missed(&self, c: DeclId) -> bool {
-        if self.templ.selection_miss.is_empty() {
+    /// missed ([`Self::class_selection_missed`]). With `late`, each clear
+    /// pending fact it passes is read ([`Self::selection_fact`]).
+    fn completion_selection_missed(&self, c: DeclId, late: bool) -> bool {
+        if self.no_selection_facts() {
             return false;
         }
         if let Some((_, info)) = self.ast.spec_info(c)
-            && self.template_selection_bit(info.template)
+            && self.template_selection_bit(info.template, late)
         {
             return true;
         }
-        self.class_selection_missed(self.ast.semantic_parent(c))
+        self.class_selection_missed(self.ast.semantic_parent(c), late)
     }
 
     /// Whether class template `tmpl`, or a member template it was
     /// instantiated from, has its selection bit set.
-    fn template_selection_bit(&self, tmpl: DeclId) -> bool {
+    fn template_selection_bit(&self, tmpl: DeclId, late: bool) -> bool {
         let mut t = Some(self.ast.first(tmpl));
         for _ in 0..16 {
             let Some(d) = t else { break };
-            if self.templ.selection_miss.contains(&d) {
+            if self.selection_fact(d, late) {
                 return true;
             }
             t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
@@ -8683,8 +8697,8 @@ impl Sema<'_, '_> {
     /// template argument, a function reached through the call closure of a
     /// constant evaluation, a static data member a variable's initializer
     /// reads) and, for the classes enclosing a class, by its completion.
-    fn class_selection_missed(&self, c: Option<DeclId>) -> bool {
-        if self.templ.selection_miss.is_empty() {
+    fn class_selection_missed(&self, c: Option<DeclId>, late: bool) -> bool {
+        if self.no_selection_facts() {
             return false;
         }
         let mut cur = c;
@@ -8698,11 +8712,11 @@ impl Sema<'_, '_> {
             ) {
                 return false;
             }
-            if self.templ.selection_miss.contains(&self.ast.first(p)) {
+            if self.selection_fact(self.ast.first(p), late) {
                 return true;
             }
             if let Some((_, info)) = self.ast.spec_info(p)
-                && self.template_selection_bit(info.template)
+                && self.template_selection_bit(info.template, late)
             {
                 return true;
             }
@@ -8720,13 +8734,26 @@ impl Sema<'_, '_> {
         if waits.is_empty() || !self.late_recording() {
             return;
         }
-        let Some(t) = self.head_bit_target(d) else { return };
+        // Rule S's selection bits take part as the head bits do (WP-5142).
+        let enclosing = self.enclosing_selection_templates(d);
+        let target = self.head_bit_target(d);
+        if target.is_none() && enclosing.is_empty() {
+            return;
+        }
         let Some(v) = self.late_vertex(waits) else { return };
+        for t in enclosing {
+            self.late_publish_vertex(LateNode::Selection(t), v);
+        }
+        let Some(t) = target else { return };
         if self.ast.partial_spec_info(d).is_some() {
             self.late_publish_vertex(LateNode::Extent(self.ast.first(d)), v);
             if self.ast.decls.var(d).is_none() {
                 return;
             }
+        }
+        if self.kind_of(d) != DeclKind::ClassTemplate && self.kind_of(t) == DeclKind::ClassTemplate
+        {
+            self.late_publish_vertex(LateNode::Selection(t), v);
         }
         self.late_publish_vertex(LateNode::Extent(t), v);
     }
@@ -8747,13 +8774,19 @@ impl Sema<'_, '_> {
         }
         let Some((_, info)) = self.ast.spec_info(spec) else { return };
         let mut t = Some(self.ast.first(info.template));
+        // The pending heads read clear: the mark's late twin waits on them.
+        let mut waits = Vec::new();
         for _ in 0..16 {
-            let Some(d) = t else { return };
+            let Some(d) = t else { break };
             let missed = self.ast.templates.partials_of(d).iter().any(|&i| {
-                self.ast
-                    .templates
-                    .partial(i)
-                    .is_some_and(|p| self.extent_bit(self.ast.first(p.partial)))
+                self.ast.templates.partial(i).is_some_and(|p| {
+                    let head = self.ast.first(p.partial);
+                    let set = self.extent_bit(head);
+                    if !set && let Some(e) = self.late_node_edge(LateNode::Extent(head)) {
+                        late::push_edge(&mut waits, e);
+                    }
+                    set
+                })
             });
             if missed {
                 // Rule S: the selection of `spec` read a missed head, so
@@ -8765,6 +8798,9 @@ impl Sema<'_, '_> {
             }
             t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
         }
+        // Read clear while a head waited on late charges: the mark is
+        // pending on them (WP-5121), as the bit of the instantiation is.
+        let _ = self.late_publish(LateNode::Selection(self.ast.first(spec)), &waits);
     }
 
     /// A class instantiated from pattern definition `def` inherits the
@@ -10531,7 +10567,7 @@ impl Sema<'_, '_> {
                     } else if self.var_partial_selection_charges(decl, holder)
                         // Rule S: a static data member reads what selected
                         // its class's definition.
-                        || self.class_selection_missed(self.ast.semantic_parent(decl))
+                        || self.class_selection_missed(self.ast.semantic_parent(decl), true)
                     {
                         charge = Some(ExtentChargeEvent::VarInit);
                     } else {
@@ -10664,7 +10700,7 @@ impl Sema<'_, '_> {
         if !self.kind_of(f).is_function() {
             return false;
         }
-        if self.class_selection_missed(self.ast.semantic_parent(f)) {
+        if self.class_selection_missed(self.ast.semantic_parent(f), true) {
             return true;
         }
         if miss.is_empty() {
@@ -19685,9 +19721,7 @@ impl Sema<'_, '_> {
     /// charges the reader. A class is read through its completion (X3) and
     /// its walk instead.
     pub(crate) fn probe_named_extent(&mut self, d: DeclId) {
-        if (self.no_extent_bits() && self.templ.selection_miss.is_empty())
-            || !self.extent_events_recorded()
-        {
+        if (self.no_extent_bits() && self.no_selection_facts()) || !self.extent_events_recorded() {
             return;
         }
         let k = self.kind_of(d);
@@ -19726,7 +19760,7 @@ impl Sema<'_, '_> {
         // Rule S: a member of a class reads what selected the class's
         // definition.
         if !missed {
-            missed = self.class_selection_missed(self.ast.semantic_parent(d));
+            missed = self.class_selection_missed(self.ast.semantic_parent(d), true);
         }
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);

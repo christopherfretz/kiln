@@ -454,7 +454,8 @@ pub(super) enum LateEdgeRec {
     Vertex(u32),
 }
 
-/// One pending extent bit in an image (spec/ast.md §18.14.11, WP-5121).
+/// One pending extent bit or selection fact in an image (spec/ast.md
+/// §18.14.11, WP-5121; tag 3 is a selection fact, rule S).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct LateNodeRec {
     tag: u8,
@@ -1652,6 +1653,7 @@ impl Writer<'_, '_, '_> {
                 LateNode::Extent(d) => (0, d),
                 LateNode::ExcSpec(d) => (1, d),
                 LateNode::Body(d) => (2, d),
+                LateNode::Selection(d) => (3, d),
                 LateNode::Sat(..) => continue,
             };
             if let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) {
@@ -4105,7 +4107,7 @@ fn keys_ok(
             t.late_vertices.iter().enumerate().all(|(i, edges)| edges_ok(edges, i))
                 && t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
                 && t.late_nodes.iter().all(|n| {
-                    n.tag <= 2
+                    n.tag <= 3
                         && n.decl != LEX_TU
                         && word_ok(n.decl)
                         && (n.vertex as usize) < vertices
@@ -4856,7 +4858,8 @@ impl Sema<'_, '_> {
             let node = match n.tag {
                 0 => LateNode::Extent(d),
                 1 => LateNode::ExcSpec(d),
-                _ => LateNode::Body(d),
+                2 => LateNode::Body(d),
+                _ => LateNode::Selection(d),
             };
             let v = match self.templ.late.nodes.get(&node) {
                 Some(&old) if old != v => {
@@ -7368,6 +7371,31 @@ mod tests {
         table(&mut bad).place_incomplete.clear();
         table(&mut bad).keys.clear();
         check_bad("non-empty selection_miss with keys_on=false", bad);
+    }
+
+    /// WP-5142: a pending selection fact (tag 3) round-trips with the
+    /// late-charge graph, and a tag past it fails the image.
+    #[test]
+    fn late_selection_nodes_round_trip_and_validation() {
+        let mut img = with_attempt_keys();
+        let t = table(&mut img);
+        let key = DelegRec { linked: false, ..t.keys[1].delegations[0].clone() };
+        t.late_vertices = vec![vec![LateEdgeRec::Key(key)]];
+        t.late_nodes = vec![
+            LateNodeRec { tag: 0, decl: 0, vertex: 0 },
+            LateNodeRec { tag: 3, decl: 0, vertex: 0 },
+        ];
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+
+        let mut bad = img.clone();
+        table(&mut bad).late_nodes[1].tag = 4;
+        let bytes = encode(&bad);
+        assert!(decode(&bytes).is_err(), "expected rejection for an unknown late tag");
+        assert!(decode_with(&bytes, false).is_ok(), "skip must still pass");
+
+        let mut bad = img;
+        table(&mut bad).late_nodes.swap(0, 1);
+        assert!(decode(&encode(&bad)).is_err(), "expected rejection for unsorted late nodes");
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of carried instantiations
