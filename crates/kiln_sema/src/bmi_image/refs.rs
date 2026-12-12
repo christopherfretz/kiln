@@ -36,13 +36,14 @@ use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, DeduceRegion, DeduceRegions, DeductionExtra, FailReason, FoundDecl,
     FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
-    REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
-    RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace, SpecMissFrame, SpecRef, SpecRefId,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
+    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
+    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
+    SUBST_NO_ACCOUNT, SelectionPlace, SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit,
+    SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
     TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
     UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
@@ -3283,6 +3284,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     && qual != Q_GLOBAL)
             && (e.extra_flags & REF_WOULD_BE_DEPENDENT == 0
                 || (e.flags & REF_DEPENDENT == 0 && entity != NONE))
+            && (e.extra_flags & REF_CALL_HELD == 0 || e.extra_flags & REF_DEPENDENT_CALL != 0)
+            && (e.extra_flags & REF_DEPENDENT_CALL == 0
+                || (e.flags & REF_DEPENDENT != 0 && entity == NONE))
             && RefLookup::from_u8(e.how).is_some()
     });
     let ne = t.entries.len() as u32;

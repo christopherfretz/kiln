@@ -31,11 +31,11 @@
 41:59-41:66  type  'value_t' -> lib::detector<void, lib::has_f_t, long>::value_t@34:9 key=alias:lib::is_detected@41:7<lib::has_f_t, pack<long>...>
 42:45-42:46  nns  's' -> s@23:11 in=lib::has_f_t@42:26 routes=ord(::->s@23:11)
 42:56-42:57  type  'T' -> T@42:17 in=lib::has_f_t@42:26
-42:48-42:55  expr  'declval' -> (dependent) q=42:45 in=lib::has_f_t@42:26 routes=qual(s@23:11->s::declval@29:24) def=1
+42:48-42:55  expr  'declval' -> (dependent) q=42:45 in=lib::has_f_t@42:26 held routes=qual(s@23:11->s::declval@29:24) def=1
 42:48-42:55  expr  'declval' def=s::declval@29:24
 42:48-42:55  expr  'declval' -> s::declval<long>@29:24 found=s::declval@29:24 spec=lib::has_f_t@42:26 routes=qual(s@23:11->s::declval@29:24)
 42:48-42:55  expr  'declval' -> s::declval<long>@29:24 found=s::declval@29:24 key=alias:lib::has_f_t@42:26<long> routes=qual(s@23:11->s::declval@29:24) failed
-42:61-42:62  member  'f' -> (dependent) in=lib::has_f_t@42:26
+42:61-42:62  member  'f' -> (dependent) in=lib::has_f_t@42:26 held
 42:61-42:62  member  'f' -> (unresolved) key=alias:lib::has_f_t@42:26<long> failed
 44:20-44:21  nns  's' -> s@23:11 in=lib::h@44:72 routes=ord(::->s@23:11)
 44:47-44:54  template  'has_f_t' -> lib::has_f_t@42:26 in=lib::h@44:72

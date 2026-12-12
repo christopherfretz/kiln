@@ -32,7 +32,7 @@
 29:43-29:48  expr  'value' -> BoolBase<true>::value@18:59 spec=HoldConv<Src2>::ok@29:25 naming=ConvBase<Src2>@27:27
 29:43-29:48  expr  'value' -> BoolBase<true>::value@18:59 spec=HoldConv<Src>::ok@29:25 naming=ConvBase<Src>@27:27
 32:11-32:15  type  'Meta' -> Meta@15:8 in=(anonymous)@32:15
-33:47-33:51  expr  'take' -> (dependent) in=pick@33:25 def=1+adl
+33:47-33:51  expr  'take' -> (dependent) in=pick@33:25 held def=1+adl
 33:47-33:51  expr  'take' def=take@32:6
 33:47-33:51  expr  'take' -> take@32:6 spec=pick<Src3>@33:25 how=both adl-ns=:: adl-cls=Src3@22:8 adl-bring=::<-Src3@22:8 routes=ord(::->take@32:6),adl-ns(::->take@32:6)
 33:47-33:51  expr  'take' -> take@32:6 spec=pick<Src4>@33:25 how=both adl-ns=:: adl-cls=Src4@23:8 adl-bring=::<-Src4@23:8 routes=ord(::->take@32:6),adl-ns(::->take@32:6)
@@ -44,7 +44,7 @@
 33:56-33:57  operator  ',' -> (builtin) spec=pick<Src4>@33:25 how=builtin adl-ns=:: adl-cls=BoolBase@18:26 adl-bring=::<-BoolBase@18:26 routes=none search=operator,:unqualified+adl()
 34:20-34:28  template  'BoolBase' -> BoolBase@18:26 in=pick@34:36
 35:52-35:53  type  'T' -> T@35:17 in=PickBase@35:27
-35:47-35:51  expr  'pick' -> (dependent) in=PickBase@35:27 def=2+adl
+35:47-35:51  expr  'pick' -> (dependent) in=PickBase@35:27 held def=2+adl
 35:47-35:51  expr  'pick' def=pick@33:25
 35:47-35:51  expr  'pick' def=pick@34:36
 35:47-35:51  expr  'pick' -> pick<Other>@34:36 found=pick@34:36 spec=PickBase<Other>@35:27 adl-ns= routes=ord(::->pick@34:36)

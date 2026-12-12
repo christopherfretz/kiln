@@ -30,7 +30,7 @@
 //! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
 //! | `subst.deduction_failed_regions` (as `subst_deduction_failed_regions`) | state: the regions the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts a key only when it substituted one of them |
 //! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
-//! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges` | the parse's own counts, not carried (a restore starts at 0) |
+//! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges`, `subst.conserved_certified`, `subst.late_charges` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `last_found`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
@@ -48,14 +48,15 @@ use super::{
     AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion, DeduceRegions,
     DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep, REF_DEPENDENT,
-    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
-    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route,
-    RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss,
-    SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
-    SubstRef, SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId,
-    TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef,
-    WrittenRefId, WrittenRefs,
+    PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
+    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
+    SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -682,6 +683,8 @@ impl WrittenRefs {
             dependent_no_account_commits: 0,
             failed_run_no_remark: 0,
             extent_charges: [0; ExtentChargeEvent::ALL.len()],
+            conserved_certified: FxHashSet::default(),
+            late_charges: 0,
             attempt_keys,
             attempt_limit_hits: 0,
             attempt_limit_override: None,
@@ -859,6 +862,14 @@ impl WrittenRefs {
                     || !matches!(r.qualifier.link(), QualLink::Specifier | QualLink::Entry(_)))
             {
                 return Err("a dependent type member lookup without a dependent qualified name");
+            }
+            if r.extra_flags & REF_CALL_HELD != 0 && r.extra_flags & REF_DEPENDENT_CALL == 0 {
+                return Err("a held written-reference entry that is not a dependent call");
+            }
+            if r.extra_flags & REF_DEPENDENT_CALL != 0
+                && (r.flags & REF_DEPENDENT == 0 || r.entity.is_some())
+            {
+                return Err("a dependent-call flag on a resolved written-reference entry");
             }
             if let QualLink::Entry(q) = r.qualifier.link()
                 && q.index() >= i
@@ -1984,6 +1995,52 @@ mod tests {
             WrittenRef { entity: Some(ast.tu), ..e },
             WrittenRef { qualifier: RefQualifier::NONE, ..e },
             WrittenRef { qualifier: RefQualifier::GLOBAL, ..e },
+        ] {
+            let mut section = ast.written_refs.section();
+            section.entries[0] = bad;
+            assert!(WrittenRefs::from_section(section, true).is_err(), "{bad:?}");
+        }
+    }
+
+    /// spec/ast.md §18.12.8 (WP-5114): the dependent-call record
+    /// (`REF_DEPENDENT_CALL`, `REF_CALL_HELD`) is kept once, round-trips
+    /// through snapshots, is dropped when the entry is resolved, and a held
+    /// bit without the call bit or a call bit on a resolved entry is
+    /// rejected on restore.
+    #[test]
+    fn dependent_call_record_round_trips_and_validates() {
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let dep = WrittenRef { flags: REF_DEPENDENT, ..entry(RefQualifier::NONE) };
+        let held = ast.written_refs.push(dep).unwrap();
+        let free = ast.written_refs.push(dep).unwrap();
+        let plain = ast.written_refs.push(dep).unwrap();
+        ast.written_refs.note_dependent_call(held, true);
+        ast.written_refs.note_dependent_call(free, false);
+        // The first record stands.
+        ast.written_refs.note_dependent_call(free, true);
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), Some(true));
+        assert_eq!(ast.written_refs.get(free).held_by_mangled_type(), Some(false));
+        assert_eq!(ast.written_refs.get(plain).held_by_mangled_type(), None);
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).unwrap();
+        assert_eq!(back.written_refs.get(held).held_by_mangled_type(), Some(true));
+        assert_eq!(back.written_refs.get(free).held_by_mangled_type(), Some(false));
+        assert_eq!(back.written_refs.get(plain).held_by_mangled_type(), None);
+
+        // A resolved entry is no dependent call: no record, and none is made.
+        let tu = ast.tu;
+        ast.written_refs.set_target(held, Some(tu), None, 0);
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), None);
+        ast.written_refs.note_dependent_call(held, false);
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), None);
+
+        let e = WrittenRef { extra_flags: REF_DEPENDENT_CALL, ..dep };
+        for bad in [
+            WrittenRef { extra_flags: REF_CALL_HELD, ..dep },
+            WrittenRef { flags: 0, ..e },
+            WrittenRef { entity: Some(tu), ..e },
         ] {
             let mut section = ast.written_refs.section();
             section.entries[0] = bad;

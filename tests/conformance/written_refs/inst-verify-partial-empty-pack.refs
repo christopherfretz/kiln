@@ -22,13 +22,13 @@
 40:27-40:32  expr  'value' -> is_void<void>::value@19:25 spec=FnRef<void ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@38:3
 40:27-40:32  expr  'value' -> is_void<void>::value@19:25 spec=FnRef<void ()>@35:45
 41:45-41:53  type  'Callable' -> Callable@37:19 in=(anonymous)@42:43
-41:37-41:44  expr  'declval' -> (dependent) in=(anonymous)@42:43 def=1+adl
+41:37-41:44  expr  'declval' -> (dependent) in=(anonymous)@42:43 held def=1+adl
 41:37-41:44  expr  'declval' def=declval@9:24
 41:37-41:44  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@9:24 found=declval@9:24 spec=FnRef<void ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:66:20) &>@38:3 adl-ns= routes=ord(::->declval@9:24)
 41:37-41:44  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@9:24 found=declval@9:24 spec=FnRef<int ()>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@38:3 adl-ns= routes=ord(::->declval@9:24)
 41:37-41:44  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@9:24 found=declval@9:24 spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3 adl-ns= routes=ord(::->declval@9:24)
 41:65-41:71  type  'Params' -> Params@35:31 in=(anonymous)@42:43
-41:57-41:64  expr  'declval' -> (dependent) in=(anonymous)@42:43 def=1+adl
+41:57-41:64  expr  'declval' -> (dependent) in=(anonymous)@42:43 held def=1+adl
 41:57-41:64  expr  'declval' def=declval@9:24
 41:57-41:64  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=FnRef<int (int)>::FnRef<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@38:3 adl-ns= routes=ord(::->declval@9:24)
 41:57-41:64  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=FnRef<int (int)>@35:45 adl-ns= routes=ord(::->declval@9:24)
@@ -59,12 +59,12 @@
 48:3-48:12  template  'pack_list' -> pack_list@24:31 in=PackOps::items@48:49
 52:7-52:15  type  'Callable' -> Callable@50:19 in=(anonymous)@52:18
 53:43-53:51  type  'Callable' -> Callable@50:19 in=(anonymous)@55:24
-53:35-53:42  expr  'declval' -> (dependent) in=(anonymous)@55:24 def=1+adl
+53:35-53:42  expr  'declval' -> (dependent) in=(anonymous)@55:24 held def=1+adl
 53:35-53:42  expr  'declval' def=declval@9:24
 53:35-53:42  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@9:24 found=declval@9:24 spec=PackOps<Traits, void ()>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:67:19) &>@51:8 adl-ns= routes=ord(::->declval@9:24)
 53:35-53:42  expr  'declval' -> declval<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8 adl-ns= routes=ord(::->declval@9:24)
 54:23-54:24  nns  'T' -> T@46:17 in=(anonymous)@55:24
-54:26-54:32  expr  'helper' -> (dependent) q=54:23 in=(anonymous)@55:24 dep-lookup=type-member
+54:26-54:32  expr  'helper' -> (dependent) q=54:23 in=(anonymous)@55:24 dep-lookup=type-member held
 54:26-54:32  expr  'helper' -> Traits::helper@29:14 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8
 54:26-54:32  expr  'helper' -> Traits::helper@29:14 spec=PackOps<Traits, void (int)>@47:8
 54:54-54:55  nns  'T' -> T@46:17 in=(anonymous)@55:24
@@ -72,7 +72,7 @@
 54:57-54:58  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8
 54:57-54:58  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>@47:8
 54:68-54:74  type  'Params' -> Params@46:40 in=(anonymous)@55:24
-54:60-54:67  expr  'declval' -> (dependent) in=(anonymous)@55:24 def=1+adl
+54:60-54:67  expr  'declval' -> (dependent) in=(anonymous)@55:24 held def=1+adl
 54:60-54:67  expr  'declval' def=declval@9:24
 54:60-54:67  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>::call_pack<(lambda at inst-verify-partial-empty-pack.cpp:68:18) &>@51:8 adl-ns= routes=ord(::->declval@9:24)
 54:60-54:67  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>@47:8 adl-ns= routes=ord(::->declval@9:24)
@@ -82,13 +82,13 @@
 53:7-53:18  template  'enable_if_t' -> enable_if_t@14:25 in=(anonymous)@55:24
 59:7-59:8  type  'U' -> U@57:19 in=(anonymous)@59:8
 60:20-60:21  nns  'T' -> T@46:17 in=(anonymous)@62:49
-60:23-60:27  expr  'init' -> (dependent) q=60:20 in=(anonymous)@62:49 dep-lookup=type-member
+60:23-60:27  expr  'init' -> (dependent) q=60:20 in=(anonymous)@62:49 dep-lookup=type-member held
 60:23-60:27  expr  'init' -> Traits::init@31:25 spec=PackOps<Traits, void ()>::fold_pack<int>@58:8
 60:23-60:27  expr  'init' -> Traits::init@31:25 spec=PackOps<Traits, void ()>@47:8
 60:23-60:27  expr  'init' -> Traits::init@31:25 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8
 60:23-60:27  expr  'init' -> Traits::init@31:25 spec=PackOps<Traits, void (int)>@47:8
 61:20-61:21  nns  'T' -> T@46:17 in=(anonymous)@62:49
-61:23-61:25  expr  'ok' -> (dependent) q=61:20 in=(anonymous)@62:49 dep-lookup=type-member
+61:23-61:25  expr  'ok' -> (dependent) q=61:20 in=(anonymous)@62:49 dep-lookup=type-member held
 61:23-61:25  expr  'ok' -> Traits::ok@30:25 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8
 61:23-61:25  expr  'ok' -> Traits::ok@30:25 spec=PackOps<Traits, void (int)>@47:8
 61:54-61:55  nns  'T' -> T@46:17 in=(anonymous)@62:49
@@ -96,7 +96,7 @@
 61:57-61:58  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8
 61:57-61:58  type  'X' -> Traits::X@28:9 spec=PackOps<Traits, void (int)>@47:8
 62:32-62:38  type  'Params' -> Params@46:40 in=(anonymous)@62:49
-62:24-62:31  expr  'declval' -> (dependent) in=(anonymous)@62:49 def=1+adl
+62:24-62:31  expr  'declval' -> (dependent) in=(anonymous)@62:49 held def=1+adl
 62:24-62:31  expr  'declval' def=declval@9:24
 62:24-62:31  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>::fold_pack<int>@58:8 adl-ns= routes=ord(::->declval@9:24)
 62:24-62:31  expr  'declval' -> declval<int>@9:24 found=declval@9:24 spec=PackOps<Traits, void (int)>@47:8 adl-ns= routes=ord(::->declval@9:24)

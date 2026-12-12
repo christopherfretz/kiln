@@ -28,12 +28,12 @@
 21:56-21:57  type  'T' -> T@21:16 in=is_lvalue_reference_v@21:34
 21:34-21:55  spec-target  'is_lvalue_reference_v' -> is_lvalue_reference_v@20:34 in=is_lvalue_reference_v@21:34
 22:84-22:85  type  'F' -> F@22:16 in=invoke_result::type@22:60
-22:76-22:83  expr  'declval' -> (dependent) in=invoke_result::type@22:60 def=1+adl
+22:76-22:83  expr  'declval' -> (dependent) in=invoke_result::type@22:60 held def=1+adl
 22:76-22:83  expr  'declval' def=declval@12:23
 22:76-22:83  expr  'declval' -> declval<Fn>@12:23 found=declval@12:23 spec=invoke_result<Fn, int &&>@22:38 adl-ns= routes=ord(::->declval@12:23)
 22:76-22:83  expr  'declval' -> declval<Fn>@12:23 found=declval@12:23 spec=invoke_result<Fn, int &>@22:38 adl-ns= routes=ord(::->declval@12:23)
 22:97-22:98  type  'A' -> A@22:28 in=invoke_result::type@22:60
-22:89-22:96  expr  'declval' -> (dependent) in=invoke_result::type@22:60 def=1+adl
+22:89-22:96  expr  'declval' -> (dependent) in=invoke_result::type@22:60 held def=1+adl
 22:89-22:96  expr  'declval' def=declval@12:23
 22:89-22:96  expr  'declval' -> declval<int &&>@12:23 found=declval@12:23 spec=invoke_result<Fn, int &&>@22:38 adl-ns= routes=ord(::->declval@12:23)
 22:89-22:96  expr  'declval' -> declval<int &>@12:23 found=declval@12:23 spec=invoke_result<Fn, int &>@22:38 adl-ns= routes=ord(::->declval@12:23)
@@ -56,13 +56,13 @@
 26:70-26:74  type  'type' -> Alt<0, Var<int, double>>::type@35:67 key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>>
 27:19-27:20  type  'T' -> T@27:16 in=as@27:21
 27:24-27:25  type  'T' -> T@27:16 in=(anonymous)@27:25
-28:57-28:59  expr  'as' -> (dependent) in=get_t@30:9 def=1+adl
+28:57-28:59  expr  'as' -> (dependent) in=get_t@30:9 held def=1+adl
 28:57-28:59  expr  'as' def=as@27:21
 28:57-28:59  expr  'as' -> as<Var<int, double>>@27:21 found=as@27:21 spec=get_t@30:9 how=both adl-ns=:: adl-cls=Var@34:29 adl-bring=::<-Var@34:29 routes=ord(::->as@27:21),adl-ns(::->as@27:21)
 28:57-28:59  expr  'as' -> as<Var<int, double>>@27:21 found=as@27:21 key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 how=both adl-ns=:: adl-cls=Var@34:29 adl-bring=::<-Var@34:29 routes=ord(::->as@27:21),adl-ns(::->as@27:21)
 28:57-28:59  expr  'as' -> as<Var<int, double>>@27:21 found=as@27:21 key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 how=both adl-ns=:: adl-cls=Var@34:29 adl-bring=::<-Var@34:29 routes=ord(::->as@27:21),adl-ns(::->as@27:21)
 28:68-28:69  type  'V' -> V@28:33 in=get_t@30:9
-28:60-28:67  expr  'declval' -> (dependent) in=get_t@30:9 def=1+adl
+28:60-28:67  expr  'declval' -> (dependent) in=get_t@30:9 held def=1+adl
 28:60-28:67  expr  'declval' def=declval@12:23
 28:60-28:67  expr  'declval' -> declval<Var<int, double> &>@12:23 found=declval@12:23 spec=get_t@30:9 adl-ns= routes=ord(::->declval@12:23)
 28:60-28:67  expr  'declval' -> declval<Var<int, double>>@12:23 found=declval@12:23 spec=get_t@30:9 adl-ns= routes=ord(::->declval@12:23)

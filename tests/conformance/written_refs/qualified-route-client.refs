@@ -26,7 +26,7 @@
 33:30-33:33  expr  'use' -> use<long>@32:33 found=use@32:33 in=static_assert@33:1 adl-ns= routes=ord(::->use@32:33)
 36:28-36:29  type  'T' -> T@36:16 in=C@36:26
 36:45-36:51  nns  'legacy' -> legacy@15:11 in=C@36:26 routes=ord(::->legacy@28:11)
-36:53-36:59  expr  'select' -> (dependent) q=36:45 in=C@36:26 routes=qual(legacy@15:11,steps=udir:l@29:1->l::select@26:29),qual(legacy@15:11,steps=udir:r@30:1->r::select@27:29) def=2
+36:53-36:59  expr  'select' -> (dependent) q=36:45 in=C@36:26 held routes=qual(legacy@15:11,steps=udir:l@29:1->l::select@26:29),qual(legacy@15:11,steps=udir:r@30:1->r::select@27:29) def=2
 36:53-36:59  expr  'select' def=l::select@26:29 udir=l@29:1
 36:53-36:59  expr  'select' def=r::select@27:29 udir=r@30:1
 36:53-36:59  expr  'select' -> l::select@26:29 key=partial:C@36:26<int, void> udir=l@29:1 routes=qual(legacy@15:11,steps=udir:l@29:1->l::select@26:29),qual(legacy@15:11,steps=udir:r@30:1->r::select@27:29)

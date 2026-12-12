@@ -631,6 +631,16 @@ pub struct Sema<'a, 'sm> {
     pub(crate) func: Option<stmt::FnState>,
     /// Depth of unevaluated operands (`sizeof`, `alignof`).
     pub(crate) unevaluated: u32,
+    /// Depth of the constructs being parsed whose expressions a type that
+    /// can be mangled may hold (spec/ast.md §18.12.8, WP-5114).
+    pub(crate) mangled_types: u32,
+    /// The innermost region being parsed is one no mangled type holds (a
+    /// function body, a default member initializer; spec/ast.md §18.12.8).
+    pub(crate) unmangled_region: bool,
+    /// A region being parsed was entered inside a mangled type (a lambda's
+    /// body in a `decltype` operand): everything in it is held, nested
+    /// regions included (spec/ast.md §18.12.8).
+    pub(crate) held_region: bool,
     /// The id-expression being built is a qualified name that is the
     /// whole operand of unary `&` ([`Sema::act_on_id_expression_in`]).
     pub(crate) address_operand: bool,
@@ -649,10 +659,15 @@ pub struct Sema<'a, 'sm> {
     /// there (`init_dtor.rs`).
     /// The unrecoverable error count when the outermost braced list
     /// being checked started: clang's `InitListChecker::hadError`, which
-    /// suppresses "excess elements" once an element failed (WP-420).
-    pub(crate) agg_error_mark: Option<u32>,
+    /// suppresses "excess elements" once an element failed (WP-420); and
+    /// the instantiation depth it started at. A list checked at another
+    /// depth (by an instantiation an element needed) saves this and
+    /// [`Sema::agg_excess`], starts its own, and restores them (WP-5119).
+    pub(crate) agg_error_mark: Option<(u32, usize)>,
     /// An initializer clause was left over in the outermost braced list
-    /// being checked: the initialization failed (clang's `hadError`).
+    /// being checked at this depth, or (despite the name) an element of
+    /// it failed in a SFINAE context, where its error is trapped, not
+    /// counted: the initialization failed (clang's `hadError`).
     pub(crate) agg_excess: std::cell::Cell<bool>,
     pub(crate) agg_list_end: Option<Loc>,
     /// Depth of immediate function contexts ([expr.const]/16) entered
@@ -1797,6 +1812,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             ctx: tu,
             func: None,
             unevaluated: 0,
+            mangled_types: 0,
+            unmangled_region: false,
+            held_region: false,
             address_operand: false,
             deref_after_amp: false,
             volatile_assigns: Vec::new(),
