@@ -14154,7 +14154,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   and every delegation and attempt edge it records is certified in turn (rule K). A keyed substitution
   relied on with no recording key owner is a pending edge of the innermost extent, resolved when the
   extent ends; a succeeded deduction, which commits nothing, hands its delegations and misses to the
-  holder that ran it. The one exemption is the `BaseClause` key of the extent's own class. A key thus
+  holder that ran it. The one exemption is the `BaseClause` key of the extent's own class. A class's
+  declaration extent is such an extent (WP-5077): an alias key with misses committed or reused in a
+  member typedef of a non-template class (`struct Y { using t = NX<long>; };`) puts the class in
+  `extent_miss`, so a later key over it (`MT<Y>` reading `Y::t`) charges, whichever of the key and the
+  class came first; the class's bit is class-wide, so a sibling member that reads no miss charges too,
+  and a nested class defined in it charges its enclosing class. A nested class defined out of line
+  (`struct Q::In { using t = NX<long>; };`) charges only itself: `MT<Q::In>` and `MI<Q>` (which reads
+  `Q::In::t`) charge, while `MS<Q>` stays certified, since `Q`'s own extent closed before the key. In a
+  class template, a dependent member's miss is its own member extent's, so the instantiation's sibling
+  members stay complete, while a non-dependent member's miss is the pattern's and every instantiation
+  charges as a whole. A key certified when the class commits it and charged late keeps the class's bit
+  (or the dependent member's) pending, and its readers charge before or after the late charge; the bits,
+  pending ones included, are carried by a PCH and a module image (`extent-class-committed-keys.cpp`,
+  `extent-class-committed-keys-pch*.cpp`, `extent-class-committed-keys-module-*.cpp`). A key thus
   relies on other work only through an edge it records, an entity whose bit it reads, or a proved
   part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
@@ -14193,7 +14206,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   template's default template argument, a partial or explicit specialization's template-argument
   list, WP-5106) leaves the head bits its miss would set pending on one vertex for its waits, and the
   readers of a head bit (a specialization name formed, a pattern chosen) read a pending one, so a name
-  that selects an explicit specialization declared with a late-charged argument is charged with it. The waits form a graph of edges, never copied lists: a
+  that selects an explicit specialization declared with a late-charged argument is charged with it. A read of a
+  class's base-specifier choice (rule B) that finds the class's `BaseClause` key certified waits on that key
+  (WP-5151): the key holds the choice's charge, never the class's own bit (D2), so a holder that read the
+  choice before a late charge of the key (a function template specialization whose signature reads
+  `and_<T>::value`, then found in the memo by a consumer) is charged with it, as a key holder that records
+  the delegation to the key is. The waits form a graph of edges, never copied lists: a
   holder keeps one edge per thing it relied on directly, to a certified key it conserved or to the
   *vertex* of a pending bit it read clear (where a set bit would have charged it). A key holder keeps
   its edges with its key when it commits; an extent holder that ends clear publishes its bit as

@@ -8191,12 +8191,35 @@ impl Sema<'_, '_> {
             last = Some(id);
             if r.member || self.base_choice_missed(r.class) {
                 self.apply_base_choice_read(r);
+            } else {
+                self.late_base_choice_read(&r);
             }
         }
         let q = self.key_scopes.base_choice_reads.get_mut();
         if q.is_empty() {
             *q = reads;
         }
+    }
+
+    /// A queued base-choice read `r` found its class's choice certified:
+    /// when a committed `BaseClause` key made it, the holder waits on that
+    /// key (spec/ast.md §18.14.11, WP-5121), as it would have been charged
+    /// had the key been charged before the read. A key charged later in
+    /// the unit (its delegation target `diverged`) then reaches the holder
+    /// at the end of the unit, whatever the holder handed its waits to (an
+    /// extent's bit, read again by a consumer that finds the entity in a
+    /// memo: a function specialization's signature, WP-5151). A read
+    /// accounted through its owner's delegation edge needs no wait.
+    fn late_base_choice_read(&mut self, r: &BaseChoiceRead) {
+        if r.target.suppressed || !self.late_recording() || self.base_choice_read_delegated(r) {
+            return;
+        }
+        let Some((template, args)) = self.base_clause_key_identity(r.class) else { return };
+        let Some(k) = self.ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)
+        else {
+            return;
+        };
+        let _ = self.late_conserve(r.target, k);
     }
 
     fn apply_base_choice_read(&mut self, r: BaseChoiceRead) {
