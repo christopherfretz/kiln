@@ -4076,6 +4076,8 @@ overlapping inline path, or a first opening that would lose its inline
 property refuses the guard with `DirectiveGuard`. The guard uses the
 directive's insertion boundary and checked macro state. Its result travels
 with the nomination, in the same input order as other additions at the site.
+When a written directive loses its only certifiable respelling, the projection
+rechecks added nominations against the updated set of written edges.
 
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for a retained declaration. When `respell_admissible`

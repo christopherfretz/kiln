@@ -166,10 +166,15 @@ pub(super) fn build_split_session<'a, 'c>(
             return Ok(session);
         }
         dangling.extend(found);
-        let lookup =
-            NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives)
-                .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
-                .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
+        let lookup = NamespaceLookupAt::with_split_segments_and_dangling(
+            ast,
+            sm,
+            &lowered,
+            new_root,
+            &directives,
+            dangling.iter().copied(),
+        )
+        .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
         session = RequalSession {
             opening_split: true,
             ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)

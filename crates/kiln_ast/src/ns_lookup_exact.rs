@@ -442,8 +442,25 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<Self, NsViewError> {
+        Self::with_split_segments_and_dangling(ast, sm, segments, new_root, directives, [])
+    }
+
+    /// Projects a split and resolves its additions after marking written
+    /// directives whose nominees have no certifiable respelling.
+    ///
+    /// # Errors
+    /// The segment partition or a directive's insertion site is uncertain.
+    pub fn with_split_segments_and_dangling(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        dangling: impl IntoIterator<Item = DeclId>,
+    ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
         lookup.split = Some(Box::new(OpeningSplit::with_segments(ast, sm, segments, new_root)?));
+        let mut lookup = lookup.with_dangling_directives(dangling);
         lookup.add_split_directives(sm, directives)?;
         Ok(lookup)
     }

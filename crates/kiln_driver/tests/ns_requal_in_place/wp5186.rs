@@ -218,3 +218,67 @@ fn a_guard_opens_absent_ancestors_and_only_reaches_later_sites() {
         );
     }
 }
+
+#[test]
+fn an_added_nomination_cannot_rely_on_a_dangling_written_directive() {
+    const SRC: &str = "
+      namespace legacy { namespace route { inline int moving() { return 7; } } }
+      #ifdef BLOCKED
+      #define mason unavailable
+      #endif
+      using namespace legacy;
+      #undef mason
+      int user() { return route::moving(); }
+    ";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        for blocked in [false, true] {
+            let args = if blocked { &["-std=c++20", "-DBLOCKED"][..] } else { &["-std=c++20"][..] };
+            sources.check_with_args(compat, args, |fe| {
+                let ast = fe.ast;
+                let mason = ast.symbols().intern("mason");
+                let route = ast.symbols().intern("route");
+                let added = AddedUsingDirective {
+                    at: at(fe, SRC, "int user"),
+                    written: &[route],
+                    rooted: false,
+                    target: &[mason, route],
+                    guard: true,
+                    at_boundary: None,
+                };
+                let session = RequalSession::with_retained_openings(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opening(fe, "main.cpp", "legacy")],
+                    mason,
+                    &[added],
+                )
+                .unwrap();
+                if blocked {
+                    assert_eq!(
+                        session.added_directive_nomination(0),
+                        Err(RequalReason::DirectiveNomination)
+                    );
+                } else {
+                    assert!(session.added_directive_nomination(0).is_ok());
+                }
+            });
+        }
+        let guarded = SRC
+            .replace("namespace legacy {", "namespace mason {")
+            .replace("using namespace legacy;", "using namespace ::mason;")
+            .replace(
+                "int user()",
+                "namespace mason { namespace route {} }\nusing namespace route;\nint user()",
+            )
+            + "\nint main() { return user() != 7; }\n";
+        clang(&sources, compat, &guarded, None);
+        clang(
+            &sources,
+            compat,
+            &format!("#define BLOCKED\n{guarded}"),
+            Some("no namespace named 'unavailable'"),
+        );
+    }
+}
