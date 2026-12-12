@@ -4827,7 +4827,10 @@ fn enclosing_namespace_block_scope_local_and_extern() {
 /// before the class specialization is instantiated), of its
 /// member class and of a partial
 /// specialization, member variable templates (of a class template and
-/// of a class, one `constexpr` on its out-of-class definition only), explicit specializations of
+/// of a class, one `constexpr` on its out-of-class definition only;
+/// explicit specializations of one, `constexpr` where the template is not,
+/// in a class and in a class template specialization, and not `constexpr`
+/// where the template is), explicit specializations of
 /// a member, a class-scope explicit specialization of a member variable
 /// template, variable templates (a partial and an explicit
 /// specialization), a non-template class (one member `constexpr` on its
@@ -4883,6 +4886,12 @@ TC2<char> early;\n\
 template <> constexpr int TC2<char>::x = 5;\n\
 template <class T> struct TC3 { static const int x; };\n\
 template <> constexpr int TC3<char>::x = 6;\n\
+struct XS { template <class U> static const int m; };\n\
+template <> constexpr int XS::m<int> = 5;\n\
+template <class T> struct XAS { template <class U> static const int m; };\n\
+template <> template <> constexpr int XAS<int>::m<char> = 5;\n\
+struct XS3 { template <class U> static constexpr int m = 1; };\n\
+template <> const int XS3::m<int> = 2;\n\
 A<int> a;\n\
 A<int>::N an;\n\
 P<char, int> pc;\n\
@@ -4899,7 +4908,8 @@ const INLINE_USES: &str = "int use() {\n\
     + A<int>::N::n + A<int>::N::ni + A<int>::mv<char> + A<int>::mi<char> + P<char, int>::pp\n\
     + P<char, int>::pi + E<int>::e + E<int>::q + E<int>::r + vt<char> + vi<short> + vn<char>\n\
     + vi<long *> + vi<char> + ns_inline + ns_constexpr + S::s + S::t + S::smv<char> + CS<long>::cm<int>\n\
-    + OD<int>::x + NC::y + TC<int>::x + M::m<int> + AM<int>::m<char> + TC2<char>::x + TC3<char>::x;\n\
+    + OD<int>::x + NC::y + TC<int>::x + M::m<int> + AM<int>::m<char> + TC2<char>::x + TC3<char>::x\n\
+    + XS::m<int> + XAS<int>::m<char> + XS3::m<int>;\n\
 }\n";
 
 /// [`INLINE_FORMS`] in mode `std`, with [`INLINE_USES`] when `uses`. The
@@ -5097,6 +5107,11 @@ fn inline_expected(std: Std) -> Vec<&'static str> {
             "S::smv<char>",
             "CS::cm",
             "CS::cm<?>",
+            // Explicit specializations of a variable template, their own
+            // first declarations.
+            "XS::m<?>",
+            "XAS::m<char>",
+            "XS3::m",
         ]);
     }
     v
@@ -5167,6 +5182,12 @@ fn inline_variable_query_forms() {
             "TC2::x (redecl)",
             "TC3::x",
             "TC3::x (redecl)",
+            "XS::m",
+            "XS::m<?>",
+            "XAS::m",
+            "XAS::m<char>",
+            "XS3::m",
+            "XS3::m<?>",
         ];
         if std >= Std::Cxx17 {
             must.extend(["A::lazy", "E::e (redecl)"]);

@@ -73,12 +73,15 @@ impl Ast {
     /// (`struct N { static const int y; }; constexpr int N::y = 2;`) does not
     /// count: clang 19 and 22 and GCC still make that definition inline
     /// (`weak_odr`; the bits follow clang), the query follows the standard.
-    /// The first declaration decides ([`Self::entity_first`]): for a
-    /// specialization of a member variable template, the template's
-    /// in-class declaration; for an explicit specialization of a member of
-    /// a class template, the instantiated in-class declaration, so
-    /// `template <> constexpr int S<char>::x = 5;` after `static const int
-    /// x;` in the class is not inline either.
+    /// The first declaration decides ([`Self::entity_first`]): for an
+    /// instantiation of a member variable template, the template's
+    /// in-class declaration; for an explicit specialization of a variable
+    /// template, the specialization itself (`template <> constexpr int
+    /// M::m<int> = 5;` is inline whatever the template's declaration says);
+    /// for an explicit specialization of a member of a class template, the
+    /// instantiated in-class declaration, so `template <> constexpr int
+    /// S<char>::x = 5;` after `static const int x;` in the class is not
+    /// inline.
     ///
     /// `VarSpec::is_inline` follows clang instead: an implicitly
     /// instantiated static data member or variable template specialization
@@ -135,16 +138,24 @@ impl Ast {
     }
 
     /// The first declaration of the entity variable declaration `d`
-    /// declares, as [dcl.constexpr]/1 reads it: for a variable template
-    /// specialization or the pattern of a variable template, the pattern
-    /// of the template's first declaration (a member variable template's
-    /// in-class declaration; kiln keeps one declaration per specialization,
-    /// with the bits of the definition it was instantiated from); for an
-    /// explicit specialization of a member of a class template, the
-    /// instantiated in-class declaration it redeclares; else `first(d)`.
+    /// declares, as [dcl.constexpr]/1 reads it: for an implicit or explicit
+    /// instantiation of a variable template, or the pattern of one, the
+    /// pattern of the template's first declaration (a member variable
+    /// template's in-class declaration; kiln keeps one declaration per
+    /// specialization, with the bits of the definition it was instantiated
+    /// from); for an explicit specialization of a variable template, the
+    /// specialization itself, an entity of its own; for an explicit
+    /// specialization of a member of a class template, the instantiated
+    /// in-class declaration it redeclares; else `first(d)`.
     fn entity_first(&self, d: DeclId) -> DeclId {
+        use crate::templates::SpecKind;
         let first = self.first(d);
         let template = match self.spec_info(first) {
+            // An explicit specialization of a variable template is an
+            // entity of its own, declared first by itself (clang: no
+            // previous declaration); an implicit instantiation before it
+            // makes it ill-formed ([temp.expl.spec]/7).
+            Some((_, s)) if s.kind == SpecKind::ExplicitSpecialization => None,
             Some((_, s))
                 if crate::templates::is_template_kind(self.decls.get(s.template).kind()) =>
             {
