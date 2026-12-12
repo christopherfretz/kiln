@@ -9,8 +9,9 @@
 //! derived clauses (D1 virtual functions, D2 class allocation functions,
 //! D3 names kept by templates).
 //!
-//! `NotUsed` is sound: it is answered only when recording covered the
-//! whole unit, the entity has no record with an odr kind, no derived
+//! `NotUsed` is sound, except for the one known under-approximation
+//! spec/ast.md §29.6.7 names: it is answered only when recording covered
+//! the whole unit, the entity has no record with an odr kind, no derived
 //! clause applies, the entity is in no `Unknown` class and the unit has
 //! no errors (the fail-closed rule, spec/ast.md §29.6.6). `Used` may
 //! over-approximate; spec/ast.md §29.6.7 lists every case.
@@ -232,7 +233,8 @@ impl OdrUnknown {
 /// The answer of [`Ast::odr_use`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OdrUseState {
-    /// No odr-use in this unit. Sound.
+    /// No odr-use in this unit. Sound, except for the one known
+    /// under-approximation spec/ast.md §29.6.7 names.
     NotUsed,
     /// An odr-use, or one of the over-approximations of spec/ast.md
     /// §29.6.7.
