@@ -923,6 +923,52 @@ fields used by fewer than ~5% of decls of a kind go there.
   which keeps them in `members(opening)` for namespace views while hiding
   them from `-fdump-ast` and preventing variable-directive redeclarations
   from being treated as variable definitions.
+  `members(opening)` also lists two kinds of declaration that an
+  instantiation adds and nobody wrote. Each has no `decl_extents` row,
+  has `lexical_ctx(d) == Some(opening)`, and is listed where clang lists
+  it (spec/ast-dump.md §5):
+  - a variable template specialization, implicit or explicitly
+    instantiated, in the opening of its pattern (`list_implicit_spec`);
+  - the definition of a static data member of a class template
+    specialization, instantiated from the member's out-of-line
+    definition, in the opening of that definition ([temp.inst]/4,
+    [class.static.data]/3; `instantiate_static_member_def`, WP-5090).
+    This covers a member of a member class (`template<class T> int
+    R<T>::In::c = 0;`) and of a member class template's specialization
+    (`template<class T> template<class U> int R<T>::M<U>::k = 1;`).
+
+  Neither kind is `IMPLICIT`. Each is flagged by its instantiation kind and
+  linked by its `TemplLink`. A variable template specialization has its own
+  `SpecInfo`. The static data member definition shares its member's
+  `TemplLink::MemberOfSpecialization`, as the member's explicit
+  instantiation directive redeclarations do
+  (`AstBuilder::share_templ_link`). So `member_spec_info(d)` is the
+  member's record, whose `instantiated_from` is the in-class member of the
+  pattern. `instantiated_from(d)` is still the out-of-line definition `d`
+  was instantiated from, recorded in the sparse map (§8.2). The kind follows
+  the rule for variable template specializations and class template
+  specializations:
+  - An implicit instantiation is `ImplicitInstantiation`.
+  - An explicit instantiation definition of the member (`template int
+    n::R<int>::h;`) or of its class (`template struct n::R<int>;`,
+    [temp.explicit]/10) makes the entry `ExplicitInstantiationDefinition`.
+    One written after an implicit instantiation updates the shared record.
+    The written directive is a separate declaration: the
+    `expl_inst_directive` redeclaration in the opening it is written in,
+    which has its extent.
+  - An explicit instantiation declaration suppresses the definition
+    ([temp.explicit]/12). No entry is added unless the member might be
+    usable in constant expressions; then the entry is
+    `ExplicitInstantiationDeclaration`.
+  - An explicit specialization (`template<> int n::R<int>::h = 1;`) is
+    written. It has its extent and no pattern.
+
+  A member function, member function template, member class or member
+  enumeration defined out of line is instantiated into its class's
+  declaration and adds nothing to the opening. A member variable template
+  specialization is listed in its class. A reader therefore recognizes an
+  instantiated entry by its `TemplLink` and instantiation kind. It does not
+  have to infer "not written" from a missing extent.
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate
@@ -3617,6 +3663,11 @@ certified; the first refused landing, in landing order, is the answer.
 The certificate is lazy and memoized per site, edit and target, so the
 rows of one written site share it. File-text rows never build one.
 Editing a replacement-list token before a parameter use is out of scope.
+The certificate is not a paste check. A paste between namespace members
+is `placement_admissible` ("Namespace paste positions"), which admits a
+member boundary just before an invocation that starts a member or just
+after one that ends it, and gives `InsideMacroInvocation` inside one
+(WP-5137, K-7).
 
 Lookup of the proposed spelling uses the namespace world after the
 supplied edits and only declarations visible at the site. The site uses
@@ -3762,15 +3813,184 @@ reconstruct the original lookup from the written site when the route is
 incomplete (WP-4512).
 
 Dependent names and source forms without sufficient lookup evidence are
-refused. A recorded associated set can affect a call even
+refused, except the qualified callee of a dependent call below. A
+recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
 set.
+
+**Qualifying a call that used argument-dependent lookup (WP-5135).** An
+unqualified, non-dependent call `f(args)` whose overload resolution ran
+argument-dependent lookup (`how` `Adl` or `Both`, or a non-empty
+associated set, §18.7.4) selected `F` from a candidate set `C`: what
+ordinary lookup found plus what argument-dependent lookup found
+([basic.lookup.argdep]/4). `requal_admissible` (or `respell_admissible`
+with zero replaced components) certifies an inserted qualifier `N::`
+(rooted or not) when the qualified lookup set `Q` at the call contains
+`F` and only candidates of `C`. The qualified call suppresses
+argument-dependent lookup ([basic.lookup.argdep]/1), so its candidates
+are exactly `Q` with the same arguments, types and value categories.
+`F` is better than every other viable candidate of `C`
+([over.match.best]/2). That relation compares two candidates against
+the arguments; no third candidate enters it, and each template
+candidate's deduction depends only on itself and the arguments
+([temp.deduct.call], [temp.func.order]). So overload resolution over
+`Q` selects `F` again ([over.match]), even when `Q` drops viable
+candidates that lost. An entry of `Q` is proved to be in `C` when it is
+`F` (compared by entity with the selected function's recorded routes,
+§18.16.4, subject to the default-argument rule below), or when it is a function or
+function template that a namespace in the recorded associated set
+declares, or names in a using-declaration, before the call:
+argument-dependent lookup in an associated namespace is the qualified
+lookup in it without its using-directives, so it found that entry. The
+query refuses with:
+
+- `HiddenEntity` when `F` is a hidden friend (an `AdlFriend` route):
+  qualified lookup cannot find it ([namespace.memdef]/3,
+  [basic.lookup.argdep]/4.2). A hidden friend that lost does not block
+  the edit;
+- `QualifierUnstable` when `Q` lacks `F` (it selects another function,
+  as when `N` is another associated namespace) or holds an entry not
+  proved to be in `C`: a function of a namespace outside the associated
+  set (a using-directive of `N` can reach one, possibly a more
+  specialized template that partial ordering would prefer), or a
+  non-function. Such an entry could beat `F`, so the query does not
+  assume it loses;
+- `HiddenEntity`, as before, for a spelling left unqualified, a callee
+  name received from a macro (a respelling would change every use of
+  the macro, and the certificate covers one call site), an
+  operator-function-id written as a call, a unit that uses modules, and
+  a site whose lookup runs in more than one scope (an in-place split).
+  An operator expression (`a + b`, [over.match.oper]) has no editable
+  name and keeps its refusal.
+
+**Default arguments of a function declared in several scopes (WP-5135
+round 2).** A found set compared by entity does not tell which
+declaration a spelling reaches, and declarations of one function in
+different scopes have distinct default arguments ([dcl.fct.default]/4;
+the example in [over.match.best]/4): a function with C language linkage
+redeclared in another namespace ([dcl.link]/7), or a block-scope
+redeclaration. A using-declaration carries the default arguments of its
+target's scope ([dcl.fct.default]/9). So for every function in the edited
+found set of a use (`Expr`) or using-declarator row whose declarations
+inhabit more than one scope, on the argument-dependent path above and on
+the ordinary found-set comparison alike, the query requires that the
+original lookup reached it through declarations of one scope `S` (its
+recorded routes, which must be complete) and that every declaration of
+it the edited qualified lookup reaches is a declaration of `S` or a
+using-declaration whose target is one; otherwise it refuses with
+`QualifierUnstable`. The found set keeps one declaration per entity, so
+those declarations are enumerated by walking the lookup on the unit's
+tables (WP-5135 round 3): the target namespace with its inline namespace
+set ([namespace.def.general]/7), then, while no namespace of the walk
+declares the function, the namespaces nominated by using-directives,
+transitively ([namespace.qual]/2, the closure walk of §4.3.1). Reaching
+declarations of the function in two scopes, through a namespace and its
+inline namespace or through two nominated namespaces, refuses: a call
+using a default argument would be ill-formed ([over.match.best]/4; g++
+rejects it, clang accepts it). A namespace holding only other
+declarations of the name does not stop the walk, which may then reach
+more than the lookup does and refuse more. The walk runs only when the
+function has namespace-scope declarations in more than one namespace:
+qualified lookup never reaches a block-scope declaration, and a
+using-declaration names namespace-scope ones, so when those all inhabit
+`S` every declaration reached is of `S` (under a counterfactual view, the
+session must also project them all to one namespace,
+`RequalSession::projected_owner`). Otherwise a namespace the view creates
+or any non-empty view refuses such a function, and a spelling with no
+qualifier namespace refuses it in every case, since unqualified lookup
+can reach a block-scope declaration. With
+`namespace a { extern "C" int kf(A, int v = 1); }` and
+`namespace b { extern "C" int kf(a::A, int v = 2); }`, the call `kf(x)`
+that found `a`'s declaration cannot become `::b::kf(x)` (or the name of
+a using-declaration of `b`'s), which would pass 2; `::a::kf(x)` is
+admitted. The rule does not look at the argument count, so it also
+refuses such a respelling of a call that passes every argument
+explicitly, where no default argument is used. A function whose
+declarations all inhabit one scope is unaffected: every spelling sees the
+same default arguments at the same point. A block-scope declaration
+belongs to the function whose body holds it; a friend or out-of-line
+declaration to the namespace it targets.
+
+The certificate covers the respelled call only. A qualified name
+suppresses argument-dependent lookup for that call alone, and other
+calls keep their own lookups and certificates. The recorded routes and
+associated set are the evidence. The query does not rerun overload
+resolution: resolution is internal to sema, and the finished semantic
+state no longer owns the AST that requalification reads. Tests: `crates/kiln_driver/tests/ns_requal/wp5135.rs`, and the
+clang-oracle matrix `requal_diff_adl_call_qualification_matrix` in
+`crates/kiln_driver/tests/requal_diff.rs`.
 An edit gives `NoEvidence` when either spelling relies on unrooted lookup
 inside a reopening with an omitted inline parent, including nested scopes
 in that opening. The written parent can give a different unqualified
 lookup from the semantic parent, as in `namespace A::B` when `B` was
 declared in `A::I` and `I` is inline (WP-4512).
+
+**A dependent call qualified in a non-dependent namespace (WP-5132).**
+`respell_admissible` (with `requal_admissible` and
+`respell_admissible_projected`) admits the `DEPENDENT` callee entry of a
+dependent call such as `sys::swapByteOrder(v)` with a dependent `v`, `::f(t)`,
+`ns::operator+(a, b)` or the parenthesized qualified callee `(sys::f)(v)`, when
+all of the following hold:
+- The callee is a qualified-id: its qualifier is a chain of resolved,
+  non-dependent namespace or namespace-alias components, or a leading `::`.
+  The callee is written in file text and is the callee of a dependent call
+  (`held_by_mangled_type()` is `Some`, §18.12.8).
+- Its found set (§18.12) has at least one element, is closed (no `ADL`,
+  `DEPENDENT_BASE` or `UNRESOLVED_USING`) and has `how == Qualified`. The entry
+  has no associated set. Its complete routes, if any, are all qualified and
+  give the same set. Qualified lookup re-run at the written site under the
+  original view also gives that set.
+
+The rule rests on these points:
+- A qualified name suppresses argument-dependent lookup
+  (`[basic.lookup.argdep]/1`). The lookup applies only when the
+  postfix-expression is an unqualified-id, so a parenthesized qualified callee
+  `(sys::f)(v)` is admitted like `sys::f(v)`.
+- Only an unqualified-id callee is a dependent name (`[temp.dep.general]/2`).
+  The second-phase lookup of `[temp.dep.candidate]` therefore never applies.
+- The callee's name is bound by qualified lookup at the definition
+  (`[temp.res.general]/1`, `[temp.nondep]`, `[basic.lookup.qual]`,
+  `[namespace.qual]`). Every instantiation runs overload resolution over that
+  set, as the found set records (§18.12.2).
+
+The proposed qualifier is certified when lookup through it, at the written
+site under the edited view, finds exactly the definition's set. Each element is
+compared as `(first declaration, using-shadow or first declaration)`, so the
+check sees an added overload, a member that is no longer found, and the same
+entity reached through a different using-declaration or directly. A
+using-directive or inline-namespace path that finds the same elements gives the
+same set.
+
+The lookups are positioned. Neither spelling finds a declaration written, or
+placed by the projection, after the template definition, so such a declaration
+does not refuse. A projected declaration placed before the definition, or one
+whose place is not given, is an extra or unknown member and refuses
+(`QualifierUnstable`, `NoEvidence`).
+
+These forms stay refused, each with `DependentName`:
+- a respelling with no qualifier, since the callee would become a dependent
+  name with argument-dependent lookup at instantiation;
+- a dependent qualifier (`T::f(t)`, `B<T>::f(t)`), which has no found set;
+- an unqualified call, a parenthesized unqualified callee `(f)(t)`, and an
+  unqualified operator-function-id `operator+(a, b)`.
+
+A dependent operator `a + b` has no name token in this query and stays refused.
+
+When the spelling changes, a call held by a type that can be mangled
+(`held_by_mangled_type() == Some(true)`, §18.12.8) refuses with `DependentName`,
+as a mangled signature position does (below, WP-4445). The unresolved name's
+mangling encodes the written qualifier. Keeping the written spelling, or
+writing the same components, still certifies.
+
+For an operator-function-id or literal-operator-id callee, the name is the one
+every element of the set shares, and its tokens stay verbatim.
+`respell_admissible_projected` takes the projected owner of every element's
+`found` and refuses with `QualifierUnstable` when the elements project to more
+than one namespace. The differential matrix
+`crates/kiln_driver/tests/requal_diff/dependent_calls.rs` checks every
+certified edit by Kiln re-elaboration and by running `clang++-19` and
+`clang++-22`.
 
 For an unqualified elaborated type, adding a qualifier gives
 `DeclaresTag` if the written use introduced the tag. When all
@@ -5389,6 +5609,13 @@ struct MemberSpecInfo { instantiated_from: DeclId, kind: SpecKind, point_of_inst
 for decls with a `TemplLink`, and a sparse map for other kinds
 (`Field`, `EnumConstant`, `ParmVar`, `Typedef`, `UsingShadow`, local
 decls), so every instantiated decl reaches its pattern in O(1).
+A static data member definition instantiated from the member's
+out-of-line definition shares the member's `MemberOfSpecialization`
+link and records that out-of-line definition in the sparse map. For a
+redeclaration (not the first declaration) with a `MemberOfSpecialization`
+link, a sparse map entry comes first, so `instantiated_from` of such a
+definition is the out-of-line definition, and `member_spec_info` gives the
+member's record with the in-class member (§4.3, WP-5090).
 A member-template parameter whose default is substituted reaches its
 pattern through the sparse map in either recording mode (WP-4637).
 An unnamed member class (`struct { T x; } m;`, an anonymous struct or
@@ -14125,17 +14352,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
   non-dependent read made while parsing a template pattern at a point that is not itself a
   namespace-scope declaration head. That is: a
-  function-template default argument or requires-clause; a template-head default argument; a concept
-  definition; and a function body under a written return type. The body of a call operator that is
+  function-template default argument or requires-clause; a template-head default argument; and a
+  function body under a written return type. A concept definition is held (concept bits, below,
+  WP-5125). The body of a call operator that is
   specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
-  wherever the lambda is written) is not held by that declaration either, but it is no gap outside a
-  concept definition: every specialization reads its pattern's bit (pattern bits, below), and a
-  constant evaluation that calls it walks its body (WP-4641), so its readers charge in every order.
+  wherever the lambda is written) is not held by that declaration either, but it is no gap: every
+  specialization reads its pattern's bit (pattern bits, below), and a constant evaluation that calls
+  it walks its body (WP-4641), so its readers charge in every order (in a concept definition, through
+  the concept's bit).
   A call through a `constexpr` variable or static data member holding a closure charges whatever the
   body reads (conservative: a clean closure charges too). A constant evaluation that calls a function
   walks its body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
-  lambda in a template-head default argument and a generic lambda's body (other than one in a concept
-  definition) charge the key that evaluates the call, conservatively.
+  lambda in a template-head default argument and a generic lambda's body charge the key that
+  evaluates the call, conservatively.
   **Pattern bits** (WP-5089, the pilot of the mechanism for template patterns). A lambda's body is
   watched from its start to its end on the extent that holds its reads: under a written return type
   the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
@@ -14153,22 +14382,72 @@ Over-reporting is acceptable; under-reporting is a defect.
   by `body_miss` and `extent_miss` (PCH snapshots and module images): no format change. Not covered:
   a body read that raises no charge where it is written (an unproved form over a part an earlier read
   already formed, such as `noexcept` over an exception specification already instantiated) sets no
-  bit; only an evaluation's body closure re-checks it, and so a concept definition's reader of such a
-  body is the concept-definition clause above (as for a non-generic lambda or a plain constraint: the
-  satisfaction key under the reader charges in every order, the reader itself only when the body's
-  read was the first of its part). The bit is read where `body_miss` is read for any function (a
+  bit; only an evaluation's body closure re-checks it (in a concept definition, the definition's own
+  walk does, below). The bit is read where `body_miss` is read for any function (a
   constant evaluation's body closure, a written body's pattern check); a use that does not evaluate
-  the call reads the callers' `extent_miss` bits only. A class template's member declarations are held by
+  the call reads the callers' `extent_miss` bits only.
+  **Concept bits** (WP-5125). A concept definition is the holder of its constraint-expression's
+  non-dependent reads, which are made under the concept's namespace-scope declaration extent. At the
+  end of the constraint-expression a walk reaches every operand of it through a closed visitor (one
+  arm per expression kind, type kind, template-argument kind, nested-name-specifier kind and
+  template-name kind, no catch-all; `kiln_sema` `concept_operands.rs`). For each node it lists the
+  sub-expressions and the expressions written in the node's types (a cast's, `sizeof`'s, `alignof`'s,
+  `typeid`'s, a trait's, a `new`-expression's, a functional or unresolved construction's, a compound
+  literal's, a pseudo-destructor's, a generic selection's, an `offsetof`'s, a conversion function
+  name's) and name (the qualifier and the explicit template arguments of a resolved, unresolved or
+  dependent-scope name or member, a concept-id's arguments, a splice's arguments, a pack's partial
+  substitution); for a requires-expression, its parameters' types and every requirement (a simple or
+  nested requirement's expression, a type requirement's type, a compound requirement's expression and
+  type-constraint); for a lambda-expression, the captures' initializers, the body's statements and
+  local declarations (a variable's written type, an alias's type, a `static_assert`'s operands), the
+  call operator's written type (parameter and return types, the `noexcept` operand), each parameter's
+  type and default argument, the trailing requires-clause and a generic lambda's template head
+  (type-constraints, non-type parameter types, default arguments, requires-clause); for a
+  statement-expression, its body. In a type it lists every bound, width, size, `decltype` and
+  `typeof` operand, pack index, splice, `noexcept` operand and template argument expression, through
+  qualifiers, template names and the types the type is written of; what a name denotes (a typedef's
+  or alias's type, a class, a substituted or deduced type) was formed where it was declared and is not
+  walked. Each non-dependent operand is accounted as the root of a constant evaluation is (the
+  default-deny root walk and its body closure, H5, WP-4641) under the extent, so a read that raises no
+  charge where it is written (an unproved form over a part an earlier read already formed, such as
+  `noexcept` over an exception specification already instantiated) charges the extent whether or not
+  it was the first read of its part. The root walk does not enter types, so the expressions written
+  in the types and names under a non-dependent operand are roots in turn. A dependent operand is
+  walked into, down to its non-dependent operands; what depends on the concept's parameters is
+  substituted and evaluated by the satisfaction key that checks it, and charges nothing here, nor does
+  an overload set's name (an unresolved lookup, the callee of a call whose arguments depend), which
+  reads nothing until that key resolves the call; its explicit template arguments and qualifier are
+  walked. Fail closed: the extent is charged at a part the visitor cannot enumerate (a canonical
+  profile standing for an expression, a dependent or not yet parsed exception specification, an
+  unresolved member access, a dependent default argument or member initializer, a dependent literal
+  operator call or expansion-statement element), at a local declaration other than a variable,
+  structured binding, alias, `static_assert`, using-declaration, using-directive or namespace alias,
+  at a statement form the body closure does not list, and past the closure's node budget. The
+  extent's miss puts the concept in `extent_miss`, its bit, which every reader of the concept reads: a
+  concept-id names it (a use, above) wherever it is written (an alias template's pattern, a nested
+  requirement, a requires-clause, a type-constraint, an abbreviated function template's placeholder,
+  another concept's definition), and every satisfaction key of the concept opens charged (rule P),
+  whether the check runs or its answer comes from the satisfaction cache (rule O). A template whose
+  associated constraints name the concept charges through its own satisfaction key, which checks the
+  concept's atoms. So a concept-id's reader and the satisfaction keys under it charge in every order
+  (an earlier read of the part before or after the definition, an earlier check of the same
+  satisfaction outside every key, a second reader), and through a PCH or a module image, which carry
+  `extent_miss`: no format change. A constraint whose operands are all dependent, or whose
+  non-dependent operands the root walk proves, leaves the bit clear, and its readers keep their
+  certificates. Conservative: an operand that no satisfaction check evaluates (the second operand of a
+  conjunction whose first is false) still sets the bit.
+  A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
   enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
   explicit or partial specialization declared by a missed argument (complete until that argument
   selects it, then charged). Planned: pattern bits for the
-  remaining "not held" clauses (template members and heads, concept definitions). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  remaining "not held" clauses (template members and heads). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
-  template-head default argument, a concept definition), which no bit records. A type trait the walk
+  template-head default argument), which no bit records, or in a concept definition, whose bit is the
+  concept's, not the class's. A type trait the walk
   counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
   `__is_nothrow_constructible`, `__is_nothrow_assignable` or `__is_nothrow_destructible`) and `sizeof`
   or `alignof` over a fixed-layout class whose facts came from a `constexpr` function's or a generic

@@ -3024,6 +3024,9 @@ impl Sema<'_, '_> {
         let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
         let d = self.builder().var(h, ty, spec_bits, Some(v));
         self.ast.templates.dependent_depth = depth;
+        // Not written: flagged and linked as the member's other
+        // redeclarations are (spec/ast.md §4.3, WP-5090).
+        self.builder().share_templ_link(d, first);
         self.ast.templates.set_instantiated_from(d, pdef);
         // clang `InstantiateAttrs`: a `#pragma clang section` of the
         // pattern's definition (WP-1744).

@@ -1,0 +1,149 @@
+//! Qualifying an unqualified call whose overload resolution ran
+//! argument-dependent lookup (WP-5135; spec/ast.md "Namespace qualifier
+//! edits at a written site", [basic.lookup.argdep], [over.match],
+//! [namespace.memdef]/3).
+//!
+//! The written call `f(args)` selected `F` from a candidate set `C`: what
+//! ordinary lookup found plus what argument-dependent lookup found in the
+//! associated namespaces and classes. The qualified spelling `N::f(args)`
+//! suppresses argument-dependent lookup ([basic.lookup.argdep]/1), so its
+//! candidates are exactly the qualified lookup set `Q`, with the same
+//! arguments. `F` is the best viable function of `C`: better than every
+//! other viable candidate ([over.match.best]/2), a relation between two
+//! candidates and the arguments that no third candidate enters. So when
+//! `Q` contains `F` and nothing outside `C`, `F` is still better than
+//! every other viable candidate of `Q`, and overload resolution over `Q`
+//! selects `F` again, with the same conversions and the same deduction
+//! for every template candidate.
+//!
+//! `Q ⊆ C` is proved per entry of `Q`, from what the unit recorded: the
+//! entry is `F` (the selected function's recorded routes), or it is a
+//! function or function template that a namespace in the call's
+//! associated set declares (or names in a using-declaration) before the
+//! call. Argument-dependent lookup in an associated namespace is the
+//! qualified lookup in it without its using-directives
+//! ([basic.lookup.argdep]/4), so it found that entry. Anything else in
+//! `Q` (a candidate reached through a using-directive of the qualifying
+//! namespace, a function of a non-associated namespace, a non-function)
+//! cannot be proved to be in `C` and refuses: it could be better than `F`.
+//! A hidden friend `F` ([namespace.memdef]/3) is invisible to qualified
+//! lookup and refuses with `HiddenEntity`.
+
+use kiln_ast::decl::DeclKind;
+use kiln_ast::exact_map::is_before_in_tu;
+use kiln_ast::lookup::{LookupKind, NsLookupResult};
+use kiln_ast::names::DeclNameKind;
+use kiln_ast::ns_lookup::{NamespaceLookupAt, PositionedLookup};
+use kiln_ast::written_refs::{
+    ROUTES_AMBIGUOUS, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
+};
+use kiln_ast::{Ast, DeclId};
+use kiln_source::Loc;
+
+use super::{RequalReason, RequalSession, WrittenName, found_key, is_function_name};
+
+/// A non-dependent unqualified call, written outside a macro, whose
+/// lookup refused with `HiddenEntity` because argument-dependent lookup
+/// took part in it: the form this module can certify once a qualifier is
+/// added. Operator expressions and operator-function-ids keep the refusal.
+pub(super) fn is_adl_call(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+) -> bool {
+    let ast = session.ast;
+    row.role == RefRole::Expr
+        && original.name.kind() == DeclNameKind::Identifier
+        && !original.rooted
+        && original.qualifier.is_empty()
+        && !original.in_macro
+        && !ast.modules.active
+        && row.entity.is_some_and(|d| is_function_name(ast.decls.get(d).kind()))
+}
+
+/// The selected function's recorded routes, as found-set keys: every
+/// ordinary and argument-dependent route to the winner (spec/ast.md
+/// §18.16.4, C2). A winner reached as a hidden friend refuses.
+pub(super) fn selection_keys(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    id: WrittenRefId,
+) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    if refs.route_state(id) != RouteState::Complete
+        || refs.route_flags(id) & ROUTES_AMBIGUOUS != 0
+        || refs.adl_set(id).is_none()
+    {
+        return Err(R::NoEvidence);
+    }
+    let mut keys = Vec::new();
+    for route in refs.routes(id) {
+        match route.kind {
+            RouteKind::AdlFriend { .. } => return Err(R::HiddenEntity),
+            RouteKind::Ordinary { .. } | RouteKind::AdlNamespace { .. } => {}
+            _ => return Err(R::NoEvidence),
+        }
+        let decl = ast.strip_shadow(route.found);
+        keys.push(
+            found_key(ast, lookup, LookupKind::Ordinary, decl, route.found).ok_or(R::NoEvidence)?,
+        );
+    }
+    if keys.is_empty() {
+        return Err(R::NoEvidence);
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(keys)
+}
+
+/// Checks that the qualified lookup set `after` contains the selected
+/// function and only candidates the unqualified call also had (module
+/// comment).
+pub(super) fn check_qualified_candidates(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (id, call): (WrittenRefId, Loc),
+    after: &PositionedLookup,
+    selected: &[(DeclId, DeclId)],
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let associated = ast.written_refs.adl_set(id).ok_or(R::NoEvidence)?.namespaces();
+    let NsLookupResult::Found(entries) = &after.found else {
+        return Err(R::QualifierUnstable);
+    };
+    let mut keeps_selection = false;
+    for entry in entries {
+        let (decl, _) = found_key(ast, lookup, LookupKind::Ordinary, entry.decl, entry.found)
+            .ok_or(R::NoEvidence)?;
+        if selected.iter().any(|&(winner, _)| winner == decl) {
+            keeps_selection = true;
+            continue;
+        }
+        let candidate =
+            matches!(ast.decls.get(decl).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+                && declaring_namespace(ast, entry.found).is_some_and(|ns| associated.contains(&ns))
+                && is_before_in_tu(session.sm, ast.decls.get(entry.found).loc(), call);
+        if !candidate {
+            return Err(R::QualifierUnstable);
+        }
+    }
+    if keeps_selection { Ok(()) } else { Err(R::QualifierUnstable) }
+}
+
+/// The namespace (primary context) whose lookup table holds `raw`, through
+/// transparent contexts: what argument-dependent lookup searched to find
+/// it. `None` for a declaration in a class or a function.
+fn declaring_namespace(ast: &Ast, raw: DeclId) -> Option<DeclId> {
+    let mut ctx = ast.decls.get(raw).ctx();
+    while let Some(c) = ctx {
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => return Some(ast.first(c)),
+            _ if ast.is_transparent(c) => ctx = ast.decls.get(c).ctx(),
+            _ => return None,
+        }
+    }
+    None
+}

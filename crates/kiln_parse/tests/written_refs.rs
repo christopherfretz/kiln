@@ -40643,11 +40643,13 @@ static_assert(k64::value == {yes});
 /// lambda's body, and of a proved trait or `sizeof` over a class whose fact
 /// such a body formed; a lambda in a default template argument whose body
 /// names a missed alias (`XB16I`..`XB16K`), through its call operator's
-/// pattern bit (WP-5089). A variable whose initializer read a missed class
-/// charges through its own bit (WP-5058) where it is read before its
-/// definition (`XA11`, `XA11S`) or by a template-head default argument
-/// (`XB4`).
-const WP5062_COVERAGE_CHARGED: [&str; 60] = [
+/// pattern bit (WP-5089); and the readers of a concept whose definition's
+/// constraint reads a missed part in a lambda's body (`XB12`, `XB16H`),
+/// through the concept's bit (WP-5125). A variable whose initializer read
+/// a missed class charges through its own bit (WP-5058) where it is read
+/// before its definition (`XA11`, `XA11S`) or by a template-head default
+/// argument (`XB4`).
+const WP5062_COVERAGE_CHARGED: [&str; 62] = [
     "alias:XA10<E9>",
     "alias:Ret<UA1>",
     "alias:Ret<UA2>",
@@ -40693,6 +40695,7 @@ const WP5062_COVERAGE_CHARGED: [&str; 60] = [
     "alias:Ret<UA7>",
     "alias:XB8<int>",
     "alias:XB11<int>",
+    "alias:XB12<int>",
     "alias:XB16A<int>",
     "alias:XB16B<int>",
     "alias:XB16C<int>",
@@ -40700,6 +40703,7 @@ const WP5062_COVERAGE_CHARGED: [&str; 60] = [
     "alias:XB16E<int>",
     "alias:XB16F<int>",
     "alias:XB16G<int>",
+    "alias:XB16H<int>",
     "alias:XB16I<int>",
     "alias:XB16J<int>",
     "alias:XB16K<int>",
@@ -40712,18 +40716,16 @@ const WP5062_COVERAGE_CHARGED: [&str; 60] = [
 /// Its keys complete under both values: the clean twin, a trait the
 /// initialization read scope of the variable that holds it accounts
 /// (`XO3`, WP-5058: proved, not default-denied), and the readers of the
-/// open paths (the rule's two "not held" clauses and the paths outside it,
+/// open paths (the rule's "not held" clauses and the paths outside it,
 /// WP-5111), complete while their values flip.
-const WP5062_COVERAGE_COMPLETE: [&str; 9] = [
+const WP5062_COVERAGE_COMPLETE: [&str; 7] = [
     "alias:Ret<UC1>",
     "alias:XO3<int>",
     "alias:XA12<Meta>",
     "alias:XB4B<int>",
     "alias:XB9<int>",
     "alias:XB10<int>",
-    "alias:XB12<int>",
     "alias:XB13<int>",
-    "alias:XB16H<int>",
 ];
 
 /// WP-5062: the read-coverage rows flip with `W`'s `noexcept` at compat 19
@@ -40811,20 +40813,6 @@ const WP5089_POSITIONS: [(&str, &str); 8] = [
     ("template <class U> concept C16 = ({L})() && sizeof(U) > 0;", "C16<int>"),
 ];
 
-/// WP-5089 (spec/ast.md §18.14.11): a generic lambda's body is read by
-/// every specialization of its call operator, so the reader of a call is
-/// charged whatever came before it: nothing (cold), an earlier read of the
-/// body's part (a primer), an earlier call of the same specialization
-/// outside every key (a reuse), or both. In each of the eight positions,
-/// under a written and a deduced return type, for a body whose read a
-/// constant evaluation re-checks (`noexcept`) and one it does not (a
-/// missed alias named in a nested-name-specifier, which only the call
-/// operator template's pattern bit carries), at compat 19 and 22, with the
-/// value flipping with `W`'s `noexcept`, under the verifier. The clean
-/// twins stay complete. The concept definition's reader of a `noexcept`
-/// body is the concept-definition clause (as a non-generic lambda's or a
-/// plain constraint's, `gB12`): its satisfaction key charges in every
-/// order, the reader itself only cold (pinned).
 /// One WP-5089 source: the prelude in the `size` world (and `GT` when
 /// the declaration names it), then `primer` when given, the declaration `decl`, an earlier
 /// `static_assert` of `call` when `reuse`, and the reader `XB<int>` (of the
@@ -40882,10 +40870,9 @@ template <class T> struct Box {{ T t; using type = T; }};
 /// missed alias named in a nested-name-specifier, which only the call
 /// operator template's pattern bit carries), at compat 19 and 22, with the
 /// value flipping with `W`'s `noexcept`, under the verifier. The clean
-/// twins stay complete. The concept definition's reader of a `noexcept`
-/// body after a primer is the concept-definition clause (as a non-generic
-/// lambda's or a plain constraint's, `gB12`): its satisfaction key charges
-/// in every order, the reader itself only without the primer (pinned).
+/// twins stay complete. The concept definition's reader charges in every
+/// order too, its satisfaction key with it: the definition holds its
+/// constraint's non-dependent reads and sets the concept's bit (WP-5125).
 #[test]
 fn wp5089_generic_lambda_pattern_bits_order_independent() {
     let heads = ["[](auto...) -> bool", "[](auto...)"];
@@ -40910,15 +40897,8 @@ fn wp5089_generic_lambda_pattern_bits_order_independent() {
         }
     }
     for compat in [19, 22] {
-        for &(
-            pos,
-            decl,
-            call,
-            head,
-            (body, primer_decl, gt, clean),
-            (primer, reuse),
-            (size, yes),
-        ) in &cases
+        for &(pos, decl, call, head, (body, primer_decl, _, clean), (primer, reuse), (size, yes)) in
+            &cases
         {
             if clean && size == "long" {
                 continue;
@@ -40942,12 +40922,345 @@ fn wp5089_generic_lambda_pattern_bits_order_independent() {
             let reader = accounts.get("alias:XB<int>").copied().flatten();
             if clean {
                 assert_eq!(reader, Some(0), "{what}:\n{src}\n{dump}");
-            } else if concept && !gt && primer {
-                // The concept-definition clause (WP-5095).
-                assert_eq!(reader, Some(0), "{what}:\n{src}\n{dump}");
-                assert_eq!(accounts.get("sat:C16<int>"), Some(&Some(1)), "{what}:\n{src}\n{dump}");
             } else {
                 assert_eq!(reader, Some(1), "{what}:\n{src}\n{dump}");
+                if concept {
+                    let sat = accounts.get("sat:C16<int>");
+                    assert_eq!(sat, Some(&Some(1)), "{what}:\n{src}\n{dump}");
+                }
+            }
+        }
+    }
+}
+
+/// What a WP-5125 constraint asserts of the readers of `C16<int>`. A
+/// constraint that starts with `sizeof(U) > 100 &&` is never satisfied for
+/// `int`, and no satisfaction check evaluates the rest of it: only the
+/// definition's walk reaches its operands there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wp5125 {
+    /// A non-dependent operand reads `W<long>`'s `noexcept`, and the
+    /// constraint is satisfied for `int` exactly when it is true: every
+    /// reader charges, in every order.
+    Charged,
+    /// The operands that are not dependent read nothing that flips: the
+    /// concept-id readers stay complete.
+    Clean,
+    /// Every operand that reads is dependent, or proved by the root walk:
+    /// the readers stay certified.
+    Dependent,
+    /// A twin whose satisfaction check charges by itself, whatever the
+    /// definition holds (the call of a lambda, a requires-expression whose
+    /// nested requirement the check evaluates), as it did before the
+    /// definition's walk reached these operands: its readers are only
+    /// asserted to be the same with the primer and without it (an earlier
+    /// check outside every key can charge the check of a requires-clause
+    /// by itself, as before). Its `sizeof(U) > 100 &&`
+    /// twin, which no check evaluates, shows the definition's bit clear
+    /// where the check does not interfere.
+    Conservative,
+}
+
+/// The first reader account, certificate and order a WP-5125 check saw.
+type Wp5125Seen = (Option<u16>, Option<bool>, String);
+
+/// WP-5125: the constraints of `wp5125_source`: a non-dependent `noexcept`
+/// read plainly, in a non-generic lambda's body, in a generic lambda's body
+/// under a written and a deduced return type, as the operand of a
+/// dependent atom, and as an operand no satisfaction check of `C16<int>`
+/// evaluates (conservative); then a clean lambda's body and two
+/// constraints whose operands are all dependent, the second through calls
+/// of overload sets (a free function found by argument-dependent lookup
+/// and a member of a constant), whose names read nothing until the
+/// satisfaction check resolves the calls.
+const WP5125_CONSTRAINTS: [(&str, Wp5125); 9] = [
+    ("noexcept(W<long>()) && sizeof(U) > 0", Wp5125::Charged),
+    ("([]() -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("([](auto...) -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("([](auto...) { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("(sizeof(U) > 0) == noexcept(W<long>())", Wp5125::Charged),
+    ("sizeof(U) > 100 && noexcept(W<long>())", Wp5125::Charged),
+    ("([](auto...) -> bool { return sizeof(int) == 4; })() && sizeof(U) > 0", Wp5125::Clean),
+    ("sizeof(U) > 0 && requires(U u) { u + 1; } && true", Wp5125::Dependent),
+    ("sizeof(U) > 0 && sizeof(g(U{})) == sizeof(m.h(U{}))", Wp5125::Dependent),
+];
+
+/// WP-5125 r2: a non-dependent read in a requires-expression, each with its
+/// clean twin (`true` for the read) and its dependent-only twin: a nested
+/// requirement alone, under a dependent conjunction and beside a dependent
+/// one, a compound requirement's type-constraint argument, a type
+/// requirement's template argument, and a parameter's type (a
+/// non-dependent array bound).
+const WP5125_REQUIREMENTS: [(&str, Wp5125); 20] = [
+    ("requires (U u) { requires noexcept(W<long>()); }", Wp5125::Charged),
+    ("requires (U u) { requires true; }", Wp5125::Conservative),
+    ("requires (U u) { requires sizeof(u) > 0; }", Wp5125::Conservative),
+    ("sizeof(U) > 100 && requires (U u) { requires noexcept(W<long>()); }", Wp5125::Charged),
+    ("sizeof(U) > 100 && requires (U u) { requires true; }", Wp5125::Dependent),
+    ("sizeof(U) > 100 && requires (U u) { requires sizeof(u) > 0; }", Wp5125::Dependent),
+    ("requires (U u) { requires noexcept(W<long>()) && sizeof(u) > 0; }", Wp5125::Charged),
+    ("requires (U u) { requires true && sizeof(u) > 0; }", Wp5125::Conservative),
+    ("sizeof(U) > 100 && requires (U u) { requires true && sizeof(u) > 0; }", Wp5125::Dependent),
+    ("requires (U u) { requires noexcept(W<long>()); requires sizeof(u) > 0; }", Wp5125::Charged),
+    ("requires (U u) { { u } -> CB<noexcept(W<long>())>; }", Wp5125::Charged),
+    ("requires (U u) { { u } -> CB<true>; }", Wp5125::Dependent),
+    ("requires (U u) { { u } -> CB<(sizeof(U) > 0)>; }", Wp5125::Dependent),
+    (
+        "requires (U u) { typename EI<noexcept(W<long>()) && (sizeof(U) > 0)>::type; }",
+        Wp5125::Charged,
+    ),
+    ("requires (U u) { typename EI<true && (sizeof(U) > 0)>::type; }", Wp5125::Dependent),
+    ("requires (U u) { typename EI<(sizeof(U) > 0)>::type; }", Wp5125::Dependent),
+    (
+        "requires (U u, char (&a)[noexcept(W<long>()) + 1]) { requires sizeof(a) == 2; }",
+        Wp5125::Charged,
+    ),
+    ("requires (U u, char (&a)[true + 1]) { requires sizeof(a) == 2; }", Wp5125::Conservative),
+    (
+        "sizeof(U) > 100 && requires (U u, char (&a)[true + 1]) { requires sizeof(a) == 2; }",
+        Wp5125::Dependent,
+    ),
+    (
+        "sizeof(U) > 100 && requires (U u, char (&a)[sizeof(U) + 1]) { requires sizeof(a) > 2; }",
+        Wp5125::Dependent,
+    ),
+];
+
+/// WP-5125 r2: a non-dependent read in the other operands a dependent node
+/// holds, each with its clean twin and its dependent-only twin: an
+/// overload set's explicit template argument, a dependent template-id's
+/// argument in a nested-name-specifier, a lambda parameter's default
+/// argument, a generic lambda's default template argument, a fold
+/// expression's operand, a local variable's array bound in a lambda's
+/// body, a lambda's trailing requires-clause, a local class in a lambda's
+/// body (which the walk does not enter: charged, fail closed), a
+/// dependent `sizeof`'s non-dependent array bound, and a
+/// non-dependent `sizeof`'s array bound (a type the root walk does not
+/// enter).
+const WP5125_OPERANDS: [(&str, Wp5125); 24] = [
+    ("h<noexcept(W<long>())>(U{})", Wp5125::Charged),
+    ("h<true>(U{})", Wp5125::Dependent),
+    ("h<(sizeof(U) > 0)>(U{})", Wp5125::Dependent),
+    ("IC<bool, noexcept(W<long>()) && (sizeof(U) > 0)>::value", Wp5125::Charged),
+    ("IC<bool, true && (sizeof(U) > 0)>::value", Wp5125::Dependent),
+    ("IC<bool, (sizeof(U) > 0)>::value", Wp5125::Dependent),
+    ("[](U, bool b = noexcept(W<long>())) { return b; }(U{})", Wp5125::Charged),
+    ("[](U, bool b = true) { return b; }(U{})", Wp5125::Conservative),
+    ("[](U, bool b = sizeof(U) > 0) { return b; }(U{})", Wp5125::Conservative),
+    ("[]<bool B = noexcept(W<long>())>(U) { return B; }(U{})", Wp5125::Charged),
+    ("[]<bool B = (sizeof(U) > 0)>(U) { return B; }(U{})", Wp5125::Conservative),
+    (
+        "[](auto... v) { return (noexcept(W<long>()) && ... && (sizeof(v) > 0)); }(U{})",
+        Wp5125::Charged,
+    ),
+    ("[](auto... v) { return (true && ... && (sizeof(v) > 0)); }(U{})", Wp5125::Conservative),
+    ("[](U) { char a[noexcept(W<long>()) + 1]; return sizeof(a) == 2; }(U{})", Wp5125::Charged),
+    ("[](U) { char a[true + 1]; return sizeof(a) == 2; }(U{})", Wp5125::Conservative),
+    ("[](U) requires (noexcept(W<long>())) { return true; }(U{})", Wp5125::Charged),
+    ("[](U) requires (sizeof(U) > 0) { return true; }(U{})", Wp5125::Conservative),
+    ("[](U) { struct L { bool v = noexcept(W<long>()); }; return L{}.v; }(U{})", Wp5125::Charged),
+    ("sizeof(U[noexcept(W<long>()) + 1]) == 2 * sizeof(U)", Wp5125::Charged),
+    ("sizeof(U[true + 1]) == 2 * sizeof(U)", Wp5125::Dependent),
+    ("sizeof(U[sizeof(U) + 1]) > sizeof(U)", Wp5125::Dependent),
+    ("sizeof(char[noexcept(W<long>()) + 1]) == 2 && sizeof(U) > 0", Wp5125::Charged),
+    ("sizeof(char[true + 1]) == 2 && sizeof(U) > 0", Wp5125::Dependent),
+    ("sizeof(char[sizeof(U) + 1]) == 5 && sizeof(U) > 0", Wp5125::Dependent),
+];
+
+/// WP-5125: the readers of `C16<int>` in `wp5125_source`, as `(use,
+/// reader, whether the reader names the concept-id itself)`: a concept-id
+/// in an alias template's pattern and in a nested requirement, then the
+/// overload `f` constrained by a requires-clause, a trailing
+/// requires-clause, a type-constraint and an abbreviated function
+/// template's placeholder, read through the choice of `f(T{})`.
+const WP5125_USES: [(&str, &str, bool); 6] = [
+    ("template <class T> using XB = IC<bool, C16<T>>;", "{v}::value", true),
+    ("template <class T> using XB = IC<bool, requires { requires C16<T>; }>;", "{v}::value", true),
+    ("template <class T> requires C16<T> Meta f(T);", "__is_same({v}, Meta)", false),
+    ("template <class T> Meta f(T) requires C16<T>;", "__is_same({v}, Meta)", false),
+    ("template <C16 T> Meta f(T);", "__is_same({v}, Meta)", false),
+    ("Meta f(C16 auto);", "__is_same({v}, Meta)", false),
+];
+
+/// One WP-5125 source: the prelude in the `size` world, the concept `C16`
+/// with constraint `constraint`, the primer `noexcept(W<long>())` before
+/// or after it (`primer`: 0 none, 1 before, 2 after), an earlier check of
+/// `C16<int>` outside every key when `warm`, the use `decl` and its reader
+/// `XB<int>`, asserted equal to `want`, and a second concept-id reader
+/// `XB2<int>`.
+fn wp5125_source(
+    size: &str,
+    constraint: &str,
+    primer: u8,
+    warm: bool,
+    (decl, value, id): (&str, &str, bool),
+    want: bool,
+) -> String {
+    use std::fmt::Write as _;
+    let mut src = format!(
+        "\
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
+struct Meta {{ int h(int) const; long h(long) const; }};
+struct Other {{}};
+int g(int);
+long g(long);
+constexpr Meta m{{}};
+template <class U, bool B> concept CB = B && sizeof(U) > 0;
+template <bool B, class X> constexpr bool h(X) {{ return B; }}
+template <bool B> struct EI {{}};
+template <> struct EI<true> {{ using type = int; }};
+"
+    );
+    let primer_decl = "constexpr bool primer = noexcept(W<long>());\n";
+    if primer == 1 {
+        src.push_str(primer_decl);
+    }
+    let _ = writeln!(src, "template <class U> concept C16 = {constraint};");
+    if primer == 2 {
+        src.push_str(primer_decl);
+    }
+    if warm {
+        src.push_str("static_assert(C16<int> || !C16<int>);\n");
+    }
+    src.push_str(decl);
+    src.push('\n');
+    if !id {
+        src.push_str("Other f(...);\ntemplate <class T> using XB = decltype(f(T{}));\n");
+    }
+    let check = value.replace("{v}", "k");
+    let _ = write!(
+        src,
+        "\
+using k = XB<int>;
+static_assert(({check}) == {want});
+template <class T> using XB2 = IC<bool, C16<T>>;
+using k2 = XB2<int>;
+static_assert(k2::value == {want});
+"
+    );
+    src
+}
+
+/// The dump line of key `label` (`alias:XB` for `alias:XB@..<int>`):
+/// whether it is certified.
+fn wp5125_certified(dump: &str, key: &str) -> Option<bool> {
+    dump.lines()
+        .find(|l| {
+            l.strip_prefix("keys  key=")
+                .and_then(|r| r.strip_prefix(key))
+                .is_some_and(|r| r.starts_with('@') && r.contains("<int> rows="))
+        })
+        .map(|l| l.ends_with(" cert=1"))
+}
+
+/// WP-5125 (spec/ast.md §18.14.11, concept bits): a concept definition
+/// holds its constraint's non-dependent reads, so a `noexcept` over an
+/// exception specification an earlier read already instantiated still sets
+/// the concept's bit, and every reader of the concept reads it. For each
+/// constraint and use, at compat 19 and 22, in both values of `W`'s
+/// `noexcept`, under the verifier, the reader's account and certificate
+/// are the same whatever came first: nothing, the primer before or after
+/// the concept's definition, and a check of `C16<int>` outside every key
+/// (its satisfaction-cache entry, which the reader's check hits). A
+/// concept-id reader (`XB` of the first two uses, and `XB2`) and the
+/// satisfaction key `sat:C16<int>` charge; a template constrained by the
+/// concept charges through its satisfaction key `sat:f<int>`. The clean
+/// lambda's concept-id readers stay complete, and the readers of the
+/// constraints whose operands are all dependent stay certified (but the
+/// nested requirement's and the abbreviated template's, which their
+/// requires-expression and invented parameter charge by themselves).
+#[test]
+fn wp5125_concept_definition_bits_order_independent() {
+    wp5125_check(&WP5125_CONSTRAINTS);
+}
+
+/// WP-5125 r2 (spec/ast.md §18.14.11, concept bits): the definition's walk
+/// reaches a requires-expression's requirements and parameters
+/// ([`WP5125_REQUIREMENTS`]), as `wp5125_concept_definition_bits_order_independent`.
+#[test]
+fn wp5125_concept_requirements_order_independent() {
+    wp5125_check(&WP5125_REQUIREMENTS);
+}
+
+/// WP-5125 r2 (spec/ast.md §18.14.11, concept bits): the definition's walk
+/// reaches the operands a dependent node holds outside its
+/// sub-expressions ([`WP5125_OPERANDS`]), as
+/// `wp5125_concept_definition_bits_order_independent`.
+#[test]
+fn wp5125_concept_operands_order_independent() {
+    wp5125_check(&WP5125_OPERANDS);
+}
+
+/// The WP-5125 matrix of `constraints` over [`WP5125_USES`], compat 19
+/// and 22, both values of `W`'s `noexcept`, the primer none, before and
+/// after the definition, cold and warm.
+fn wp5125_check(constraints: &[(&str, Wp5125)]) {
+    for compat in [19, 22] {
+        for &(constraint, kind) in constraints {
+            for (u, &use_) in WP5125_USES.iter().enumerate() {
+                for (size, yes) in [("int", false), ("long", true)] {
+                    let want = !constraint.starts_with("sizeof(U) > 100")
+                        && (kind != Wp5125::Charged || yes);
+                    // The orders compared: all of them, but for a
+                    // conservative twin, whose satisfaction check charges by
+                    // itself after a warm check, the primer's alone.
+                    let mut seen: [Option<Wp5125Seen>; 2] = [None, None];
+                    for primer in [0, 1, 2] {
+                        for warm in [false, true] {
+                            let seen = &mut seen[usize::from(warm && kind == Wp5125::Conservative)];
+                            let src = wp5125_source(size, constraint, primer, warm, use_, want);
+                            let (accounts, dump) = key_accounts("wp5125.cpp", &src, compat);
+                            let what = format!(
+                                "`{constraint}` use {u} primer {primer} warm {warm} sizeof({size}) compat {compat}"
+                            );
+                            let reader = accounts.get("alias:XB<int>").copied().flatten();
+                            let cert = wp5125_certified(&dump, "alias:XB");
+                            let second = accounts.get("alias:XB2<int>").copied().flatten();
+                            let sat = accounts.get("sat:C16<int>").copied().flatten();
+                            if let Some((r, c, first)) = seen {
+                                assert_eq!(
+                                    (reader, cert),
+                                    (*r, *c),
+                                    "order: {what} against {first}:\n{src}\n{dump}"
+                                );
+                            } else {
+                                *seen = Some((reader, cert, what.clone()));
+                            }
+                            let ctx = format!("{what}:\n{src}\n{dump}");
+                            match kind {
+                                Wp5125::Charged => {
+                                    assert_eq!(second, Some(1), "XB2 {ctx}");
+                                    assert!(sat.is_some_and(|n| n >= 1), "sat:C16 {ctx}");
+                                    if use_.2 {
+                                        assert_eq!(reader, Some(1), "{ctx}");
+                                    } else {
+                                        let f = accounts.get("sat:f<int>").copied();
+                                        assert_ne!(f, Some(Some(0)), "sat:f {ctx}");
+                                        assert_eq!(cert, Some(false), "{ctx}");
+                                    }
+                                }
+                                Wp5125::Dependent => {
+                                    assert_eq!(
+                                        wp5125_certified(&dump, "alias:XB2"),
+                                        Some(true),
+                                        "{ctx}"
+                                    );
+                                    if u != 1 && u != 5 {
+                                        assert_eq!(cert, Some(true), "{ctx}");
+                                    }
+                                }
+                                Wp5125::Clean => {
+                                    assert_eq!(second, Some(0), "XB2 {ctx}");
+                                    if u != 1 && u != 5 {
+                                        assert_eq!(reader, Some(0), "{ctx}");
+                                    }
+                                }
+                                Wp5125::Conservative => {}
+                            }
+                        }
+                    }
+                }
             }
         }
     }

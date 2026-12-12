@@ -10,8 +10,9 @@ use common::PREDEFINES;
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std, TokKind};
 use kiln_pp::{
-    Carried, DefIx, ExpIx, Fate, MemoryResolver, Origin, PpOptions, PpRecord, PpRecordScope,
-    Preprocessor, RecordCarry, RecordFlags,
+    Carried, ClangCompat, ClangFeatures, DefIx, DeliveredBefore, ExpIx, Fate, MemoryResolver,
+    Origin, PpOptions, PpRecord, PpRecordScope, PredefConfig, Preprocessor, RecordCarry,
+    RecordFlags, build_predefines,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -82,6 +83,27 @@ impl Run<'_> {
         rest[..len].to_owned()
     }
 
+    /// KM-1 `fates` of body token `tok` of the last definition of `name`,
+    /// at its written place (`body_tokens`).
+    fn body_fates(&self, name: &str, tok: u32) -> Vec<(Option<ExpIx>, Fate)> {
+        let w = self.rec.body_tokens(self.sm, self.def(name), tok, tok).expect("written body");
+        self.rec.fates(self.sm, self.sm.loc(w.file, w.lo)).collect()
+    }
+
+    /// The expansions of the last definition of `name`, in order.
+    fn exps_of(&self, name: &str) -> Vec<ExpIx> {
+        let d = self.def(name);
+        let exps = self.rec.exps().iter().enumerate();
+        exps.filter(|(_, e)| e.def == d).map(|(i, _)| ExpIx::from_index(i)).collect()
+    }
+
+    /// The spelling of the token received just before the one received
+    /// at `at`.
+    fn received_before(&self, at: Loc) -> String {
+        let i = self.seen.iter().position(|&l| l == at).expect("received");
+        self.text(self.seen[i - 1])
+    }
+
     /// C1-C3 and the forward chains hold, nothing is unrecorded.
     fn check(&self, what: &str) {
         let c = self.rec.check_fates(self.sm, self.seen);
@@ -97,16 +119,32 @@ impl Run<'_> {
 }
 
 fn with<R>(src: &str, f: impl FnOnce(&Run<'_>) -> R) -> R {
+    with_compat(src, None, f)
+}
+
+/// [`with`], with the predefines and feature answers of the clang
+/// compatibility level `compat` when given.
+fn with_compat<R>(src: &str, compat: Option<ClangCompat>, f: impl FnOnce(&Run<'_>) -> R) -> R {
     let interner = Interner::new();
     let sm = SourceManager::new();
     let main = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
     let mut opts = PpOptions::new(Std::Cxx26);
-    PREDEFINES.clone_into(&mut opts.predefines);
+    if let Some(compat) = compat {
+        let mut cfg = PredefConfig::new(true);
+        cfg.clang_compat = compat;
+        opts.predefines = build_predefines(PREDEFINES, &cfg, &[]);
+    } else {
+        PREDEFINES.clone_into(&mut opts.predefines);
+    }
     opts.pp_record = true;
     opts.pp_record_scope = PpRecordScope::Full;
     let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
     pp.set_include_resolver(Box::new(MemoryResolver::new()));
+    if let Some(compat) = compat {
+        let features = ClangFeatures::new("aarch64-unknown-linux-gnu", Std::Cxx26, &[]).unwrap();
+        pp.set_feature_queries(Box::new(features.with_compat(compat)));
+    }
     pp.enter_main_file(main);
     let seen = drain(&mut pp);
     let rec = pp.record().expect("recording is on");
@@ -415,4 +453,79 @@ fn pch_prefix_round_trip() {
     let c = rec.check_fates(&sm, &seen);
     assert!(c.mismatches.is_empty() && c.carried.mismatches.is_empty(), "{c:?}");
     assert_eq!((c.unrecorded, c.carried.unrecorded), (0, 0), "{c:?}");
+}
+
+/// K-6 (a refactoring client asked): a replacement-list name that becomes
+/// a namespace-opening name. `NS_BEGIN` is object-like with no `##`
+/// chain, so it has no carried position and `carried` is empty for `llvm`
+/// and `d`. Their fates are KM-1 `fates` of the written body token: one
+/// `Delivered` per expansion of `NS_BEGIN`, in expansion order, each at
+/// its own received location, mid-run after the body's `namespace`. The
+/// record has no syntactic roles: "opens a namespace" is not a fate, and
+/// an object-like name used once after `namespace` and once after `int`
+/// has two `Delivered` fates like any other. A function-like `OPEN(n)`
+/// has the parameter use as a carried position: one `Delivered` per
+/// invocation, each the invocation's own argument token. `check_fates`
+/// is clean at both clang compatibility levels.
+#[test]
+fn namespace_opening_body_names() {
+    let begin = "#define NS_BEGIN namespace llvm { namespace d {\n#define NS_END } }\n";
+    let one = format!("{begin}NS_BEGIN int a; NS_END\n");
+    let three =
+        format!("{begin}NS_BEGIN int a; NS_END\nNS_BEGIN int b; NS_END\nNS_BEGIN int c; NS_END\n");
+    let mixed = "#define NAME d\n#define OPEN(n) namespace n {\nnamespace NAME { int e; }\n\
+struct Q { int NAME; };\nOPEN(d) int f; }\nOPEN(llvm) int g; }\n";
+    for compat in ClangCompat::ALL {
+        for (src, n) in [(&one, 1), (&three, 3)] {
+            with_compat(src, Some(compat), |r| {
+                r.check("NS_BEGIN");
+                let exps: Vec<_> = r.exps_of("NS_BEGIN").into_iter().map(Some).collect();
+                assert_eq!(exps.len(), n);
+                assert!(r.rec.carried_positions(r.def("NS_BEGIN")).is_empty());
+                for (tok, name) in [(1, "llvm"), (4, "d")] {
+                    assert!(r.carried("NS_BEGIN", tok).is_empty(), "{name}: not a position");
+                    let fates = r.body_fates("NS_BEGIN", tok);
+                    assert_eq!(fates.iter().map(|&(e, _)| e).collect::<Vec<_>>(), exps);
+                    let mut ats: Vec<Loc> = fates
+                        .iter()
+                        .map(|&(_, f)| match f {
+                            Fate::Delivered { at } => at,
+                            other => panic!("{name}: {other:?}"),
+                        })
+                        .collect();
+                    for &at in &ats {
+                        assert_eq!(r.text(at), name);
+                        assert_eq!(r.received_before(at), "namespace", "{name}");
+                        assert_eq!(r.rec.delivered_before(r.sm, at), Some(DeliveredBefore::Run));
+                    }
+                    ats.dedup();
+                    assert_eq!(ats.len(), n, "{name}: one received copy per expansion");
+                }
+            });
+        }
+        with_compat(mixed, Some(compat), |r| {
+            r.check("mixed roles");
+            assert!(r.rec.carried_positions(r.def("NAME")).is_empty());
+            let roles: Vec<_> = r
+                .body_fates("NAME", 0)
+                .into_iter()
+                .map(|(_, f)| match f {
+                    Fate::Delivered { at } => (r.text(at), r.received_before(at)),
+                    other => panic!("NAME: {other:?}"),
+                })
+                .collect();
+            let want =
+                [("d", "namespace"), ("d", "int")].map(|(a, b)| (a.to_owned(), b.to_owned()));
+            assert_eq!(roles, want);
+            assert_eq!(r.rec.carried_positions(r.def("OPEN")), [1]);
+            assert_eq!(r.kinds("OPEN", 1), ["delivered d 1", "delivered llvm 1"]);
+            for (_, c) in r.carried("OPEN", 1) {
+                let Carried::Delivered { first, .. } = c else { panic!("{c:?}") };
+                assert_eq!(r.received_before(first), "namespace");
+                let w = r.sm.spelling_loc(first);
+                let fates: Vec<_> = r.rec.fates(r.sm, w).collect();
+                assert_eq!(fates, [(None, Fate::Delivered { at: first })], "argument text");
+            }
+        });
+    }
 }
