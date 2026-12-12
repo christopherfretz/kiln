@@ -15782,7 +15782,10 @@ unmarked, the unit's own trial marked), and
 `discard-mark-module-image.cpp` for a module image (the importer shows
 the unit's partial-match key unmarked; `discard-mark-module-unit.cpp`
 pins the same unit's own dump, where it is marked), until the dead
-subgraph is carried.
+subgraph is carried. An import that replays the unit (a kind-1 module
+file, which has no image) re-forms its trials and marks the key as the
+unit's own dump does, so the image test is a SKIP under `--bmi-kind 1`
+(`requires: bmi-image`, spec/harness.md).
 
 **API.** `subst_discard_marks(key)` (the `(key, root)` pairs, empty when
 not marked), `subst_discard_more(key)` (roots not named),
