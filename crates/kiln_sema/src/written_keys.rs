@@ -11056,7 +11056,10 @@ impl Sema<'_, '_> {
     /// partial specializations, the object type is not dependent, and the
     /// primary initializer is one of the pure forms over the variable
     /// template's own parameters (checked against the specialization's
-    /// own arguments, not the key's). A read spelled outside the atom (an
+    /// own arguments, not the key's): its traits are structural ones, which
+    /// read only the canonical operand types' form and class-key, never a
+    /// definition, so an operand outside the key's arguments is sound too.
+    /// A read spelled outside the atom (an
     /// initializer, a default argument, a body), by a macro, or under any
     /// other holder charges as before.
     fn own_region_trait_read(&self, e: ExprId, holder: ExtentHolder) -> bool {

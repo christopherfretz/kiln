@@ -44581,29 +44581,59 @@ template <class T> struct Opt : Sel<and_v<T>> {};
 
 /// WP-5146 (spec/ast.md §18.14.11, skipped atoms and own-region trait
 /// reads), the conformance case `sat-skipped-atoms.cpp` at both compats.
-/// Certified: the unsatisfied `Clean`, `Or`, `Nested` and `Long` (whose
-/// only lookups are in atoms the check short-circuited), the satisfied
-/// `Sat` (a true disjunction's skipped right operand) and `pick` (its
-/// requires-clause skipped after the failed type-constraint), each deciding
-/// at a `same_v<T, long>`-style read spelled in the checked atom. Charged:
-/// `Flip` (the deciding atom reads an unproved trait), `Earlier` (an
-/// earlier, true atom does), `Partial` (the deciding read's template has a
-/// partial specialization) and `Far` (the deciding read is spelled in a
-/// function body the evaluation walks, not in the atom).
+/// Clean twins certify: their only lookups are in atoms the check
+/// short-circuited (an unsatisfied `&&`, a satisfied `||`, nested, a whole
+/// skipped fold, a requires-clause after a failed type-constraint), and
+/// each decides at a structural trait read spelled in the checked atom
+/// (`Concrete` over a class outside the key's arguments). Flip twins
+/// charge: the deciding atom (`Flip`, `SatFlip`, the folds) or an earlier
+/// one (`Earlier`, `SatEarlier`) reads an unproved trait, a fold's pattern
+/// is substituted whole (`FoldInner`), the deciding read's value rests on
+/// an operand class's definition (`Defn`, `DefnNot`), selects a partial
+/// specialization (`Partial`) or is spelled in a function body (`Far`).
 #[test]
 fn wp5146_skipped_atoms_and_own_region_reads() {
     const SRC: &str = include_str!("../../../tests/conformance/written_refs/sat-skipped-atoms.cpp");
-    let certified = ["Clean", "Or", "Nested", "Sat", "Long", "pick"];
-    let charged = ["Flip", "Earlier", "Partial", "Far"];
+    let certified = [
+        ("Clean", "<int>"),
+        ("Or", "<int>"),
+        ("Nested", "<int>"),
+        ("Sat", "<int>"),
+        ("SatNested", "<int>"),
+        ("Fold", "<pack<int>...>"),
+        ("SatFold", "<pack<int>...>"),
+        ("Concrete", "<int>"),
+        ("Long", "<int>"),
+        ("pick", "<int>"),
+    ];
+    let charged = [
+        ("Flip", "<int>", 1),
+        ("FlipNested", "<int>", 1),
+        ("Earlier", "<int>", 1),
+        ("SatFlip", "<int>", 1),
+        ("SatFlipNested", "<int>", 1),
+        ("SatEarlier", "<int>", 1),
+        ("FoldFlip", "<pack<int>...>", 1),
+        ("SatFoldFlip", "<pack<int>...>", 1),
+        ("FoldInner", "<pack<int>...>", 3),
+        ("Defn", "<int>", 1),
+        ("DefnNot", "<int>", 1),
+        ("Partial", "<int>", 1),
+        ("Far", "<int>", 1),
+    ];
     for compat in [19, 22] {
         let (_, _, dump) = parse_written_refs_checked("sat-skipped-atoms.cpp", SRC, compat, true);
-        for head in certified {
-            let line = wp5139_key(&dump, &format!("sat:{head}"), "<int>");
-            assert!(line.contains("unaccounted=0") && line.ends_with("cert=1"), "{compat}: {line}");
+        for (head, args) in certified {
+            let line = wp5139_key(&dump, &format!("sat:{head}"), args);
+            assert!(
+                line.contains(" unaccounted=0 ") && line.ends_with("cert=1"),
+                "{compat}: {line}"
+            );
         }
-        for head in charged {
-            let line = wp5139_key(&dump, &format!("sat:{head}"), "<int>");
-            assert!(line.contains("unaccounted=1") && line.ends_with("cert=0"), "{compat}: {line}");
+        for (head, args, n) in charged {
+            let line = wp5139_key(&dump, &format!("sat:{head}"), args);
+            let want = format!(" unaccounted={n} ");
+            assert!(line.contains(&want) && line.ends_with("cert=0"), "{compat}: {line}");
         }
         // `Clean`'s second and third atoms were short-circuited.
         let clean = wp5139_key(&dump, "sat:Clean", "<int>");

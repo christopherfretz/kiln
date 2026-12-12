@@ -17022,27 +17022,7 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
             let got = post.get(&k).map(String::as_str);
             assert_eq!(got, Some("3 unaccounted=0"), "{compat} post {k}: {post:?}");
         }
-        // C++20 (WP-5146): `optional<int>`'s constrained converting
-        // constructors are tried too. Their `Satisfaction` keys are
-        // unsatisfied at the first atom; the skipped atoms' lookups need no
-        // account, and the deciding `is_same_v<optional, remove_cvref_t<_Up>>`
-        // read is spelled in that atom (own-region trait read), so every
-        // key certifies and the two sides are symmetric. Compat 22 forms
-        // only the `<M, M>` key on each side.
-        let pre20 = run("pre.cpp", "-std=c++20");
-        let post20 = run("post.cpp", "-std=c++20");
-        let formed: Vec<_> = keys.iter().filter(|k| pre20.contains_key(**k)).collect();
-        assert!(formed.contains(&&keys[0]), "{compat} pre c++20: {pre20:?}");
-        assert!(post20.keys().all(|k| !k.contains("n::M")), "{compat} post c++20: {post20:?}");
-        for k in keys {
-            let got = pre20.get(k).map(String::as_str);
-            let mirrored = keys.map(|k| k.replace("n::M", "b::M"));
-            let twin = &mirrored[keys.iter().position(|x| *x == k).unwrap()];
-            assert_eq!(got, post20.get(twin).map(String::as_str), "{compat} c++20 {k}");
-            if got.is_some() {
-                assert_eq!(got, Some("3 unaccounted=0"), "{compat} pre c++20 {k}: {pre20:?}");
-            }
-        }
+        wp5146_cxx20_symmetry(compat, &keys, &run);
         for f in ["ctl_int.cpp", "ctl_long.cpp"] {
             let ctl = run(f, "-std=c++17");
             for k in keys {
@@ -17071,6 +17051,33 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
         for t in ["int", "long"] {
             let var = corpus.get(&format!("Conv<SelR<{t}>, Meta>"));
             assert_eq!(var, corpus.get(&format!("Conv<SelRaw<{t}>, Meta>")), "{compat} {t}");
+        }
+    }
+}
+
+/// WP-5146 (spec/ast.md §18.14.11), the C++20 account of
+/// [`wp5059_var_template_trait_initializer_reads`]'s pair: `optional<int>`'s
+/// constrained converting constructors are tried too. Their `Satisfaction`
+/// keys are unsatisfied at the first atom; the skipped atoms' lookups need
+/// no account, and the deciding `is_same_v<optional, remove_cvref_t<_Up>>`
+/// read is spelled in that atom (own-region trait read), so every key
+/// certifies and the two sides are symmetric. Compat 22 forms only the
+/// `<M, M>` key on each side.
+fn wp5146_cxx20_symmetry(
+    compat: &str,
+    keys: &[&str; 3],
+    run: &impl Fn(&str, &str) -> std::collections::BTreeMap<String, String>,
+) {
+    let pre = run("pre.cpp", "-std=c++20");
+    let post = run("post.cpp", "-std=c++20");
+    assert!(pre.contains_key(keys[0]), "{compat} pre c++20: {pre:?}");
+    assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post c++20: {post:?}");
+    for k in keys {
+        let got = pre.get(*k).map(String::as_str);
+        let twin = k.replace("n::M", "b::M");
+        assert_eq!(got, post.get(&twin).map(String::as_str), "{compat} c++20 {k}");
+        if got.is_some() {
+            assert_eq!(got, Some("3 unaccounted=0"), "{compat} pre c++20 {k}: {pre:?}");
         }
     }
 }

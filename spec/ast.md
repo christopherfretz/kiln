@@ -14818,27 +14818,52 @@ Over-reporting is acceptable; under-reporting is a defect.
   template has no partial specializations (WP-4629, WP-4712).
   **Own-region trait reads (WP-5146).** In a `Satisfaction` key, a read
   of a variable template specialization that would still charge (no
-  committed `VarInit` key to delegate to, and the exemption above refused
-  because a type operand substitutes to a type that is not one of the
-  key's own arguments, as `is_same_v<optional, remove_cvref_t<_Up>>` does
-  in libstdc++'s constrained `optional<int>` converting constructor) is
-  accounted when it is spelled in the atomic constraint the key is
-  checking: the key's scope is the evaluation's innermost holder and the
-  read expression's range lies inside that atom's direct single-buffer
-  written range. The specialization's identity is then the substitution
-  of that written template-id, whose dependent parts the key's own
-  `Constraint` region and delegations account (an alias argument through
-  its `Alias` key, a filled default through its `DefaultArg` key); its
-  value is a function of that identity when it was implicitly
-  instantiated from the primary template, the template has no partial
-  specializations, the object type is not dependent, and the primary
-  initializer is one of the pure forms above with every type operand a
-  bare non-pack parameter of the variable template (checked against the
-  specialization's own canonical arguments, not the key's). A read
-  reached any other way (spelled in an initializer, a default argument or
-  a function body the evaluation walks, spelled by a macro, or under
-  another holder) charges as before. The exempt
-  traits are
+  committed `VarInit` key to delegate to, no proof by the trait-form
+  evaluation, and the exemption above refused because a type operand
+  substitutes to a type that is not one of the key's own arguments, as
+  `is_same_v<optional, remove_cvref_t<_Up>>` does in libstdc++'s
+  constrained `optional<int>` converting constructor) is accounted when
+  all of these hold:
+  - it is spelled in the atomic constraint the key is checking: the key's
+    scope is the evaluation's innermost holder and the read expression's
+    range lies inside that atom's direct single-buffer written range;
+  - the specialization was implicitly instantiated from the primary
+    template, the template has no partial specializations, and the
+    object type is not dependent;
+  - the primary initializer is one of the pure forms above, with every
+    type operand a bare non-pack type parameter of the variable template
+    (checked against the specialization's own canonical arguments, not
+    the key's); a trait it applies is a structural one (the `Pure` family:
+    `__is_same`, the primary and composite category traits, `__is_const`,
+    `__is_volatile`, `__is_signed`, `__is_unsigned`).
+  The argument: the specialization's identity is the substitution of the
+  template-id written in the atom. Its non-dependent parts were bound
+  where the constraint was written. Its dependent parts are the key's own
+  `Constraint` region entries and delegations (an alias argument through
+  its `Alias` key, a filled default through its `DefaultArg` key), so a
+  program change that substitutes a different type is seen there. With no
+  partial specialization, the identity selects the primary initializer,
+  whose value is then the structural trait applied to the canonical
+  operand types. A structural trait reads only the canonical type's form
+  (builtin kind, cv-qualification, pointer, reference, array, function
+  and member pointer structure, canonical identity) and, for a named
+  class or enumeration, whether it is a class, a union or an enumeration.
+  The class-key of every declaration and specialization of a class must
+  agree with its template's, so that kind is fixed by the type's identity.
+  A structural trait reads no definition: not completeness, bases,
+  members, special members or enumerator values (`__is_signed` and
+  `__is_unsigned` are false for every enumeration). Every fact the value
+  rests on is therefore accounted by the key's region or immutable for
+  the type, whether or not the operand is formed from the key's own
+  arguments. A trait that reads a definition (T1, T2, T3, for example
+  `__is_constructible(T)` over a concrete class whose default constructor
+  flips with its definition) is outside the rule and stays charged by the
+  existing rules. A read reached any other way (spelled in an
+  initializer, a default argument or a function body the evaluation
+  walks, spelled by a macro, or under another holder) charges as before.
+  Known limit, as for the exemption above: an explicit specialization of
+  the variable template declared in another program is not looked for.
+  The structural traits both exemptions accept are
   `__is_same`, `__is_void`, `__is_nullptr`,
   `__is_integral`, `__is_floating_point`, `__is_arithmetic`, `__is_array`,
   `__is_bounded_array`, `__is_unbounded_array`, `__is_pointer`,
