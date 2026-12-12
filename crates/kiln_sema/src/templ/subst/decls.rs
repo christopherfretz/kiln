@@ -3331,6 +3331,9 @@ impl Substituter<'_, '_, '_> {
         self.sema.ast.templates.dependent_depth -= 1;
 
         if heads_match {
+            if depth == 0 && prev_t.is_none() {
+                self.sema.link_instantiated_pattern_friend_class(t_inst, t);
+            }
             let first = self.sema.ast.first(t_inst);
             self.sema.push_friend(first);
         } else {

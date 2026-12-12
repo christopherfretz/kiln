@@ -443,10 +443,18 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (rule S).
 /// Version 321 (WP-5133) adds the odr-use options (`Args::odr_uses`,
 /// `Args::dump_odr_uses`), excluded from the identity.
-/// Version 322 (WP-5141) writes the odr-use records of `Ast::odr_uses`
+/// Version 322 (WP-5134) adds `Sema::pattern_friend_class_firsts`, the
+/// friend class templates of templated classes that are the first
+/// declaration of their entity, which key a later class template,
+/// `TemplState::pattern_friend_fn_defs`, the friend functions of templated
+/// classes declared as definitions, which never key their entity, and the
+/// arena's cold maps `ColdDeclData::pattern_friend_key` and
+/// `pattern_friend_keyed`, the side relation between a friend that declared
+/// an entity first and the declaration it keys.
+/// Version 323 (WP-5141) writes the odr-use records of `Ast::odr_uses`
 /// (spec/ast.md §29.6.11), the links from an instantiation to its pattern
 /// included, and the `odr-use records` identity component.
-pub(crate) const FORMAT_VERSION: u32 = 322;
+pub(crate) const FORMAT_VERSION: u32 = 323;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

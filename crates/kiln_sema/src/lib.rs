@@ -1649,6 +1649,16 @@ pub struct Sema<'a, 'sm> {
     /// (`pattern_friend_prev`): its seq's const rule on postcondition
     /// parameters is checked on the pattern ([dcl.contract.func]/7).
     pub(crate) friend_pattern_prev: kiln_source::fx::FxHashMap<DeclId, DeclId>,
+    /// The friend class templates of templated classes that are the first
+    /// declaration of their entity, by enclosing namespace and name, in
+    /// declaration order: a later declaration of the class template outside
+    /// any templated class is keyed by the first one
+    /// (`link_after_pattern_friend_class`; WP-5134). Such a friend is not
+    /// in its namespace's lookup table ([temp.friend]/1, WP-3781). The key
+    /// is the lookup table's (`Ast::lookup_local`: the namespace's primary
+    /// context), made by `pattern_friend_class_key` and nowhere else.
+    pub(crate) pattern_friend_class_firsts:
+        kiln_source::fx::FxHashMap<(DeclId, kiln_source::symbol::Symbol), Vec<DeclId>>,
     /// The static data member whose out-of-line initializer is being
     /// analysed: its class is the access context ([class.access]/7).
     pub(crate) initializing: Option<DeclId>,
@@ -2080,6 +2090,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             post_param_diagnosed: kiln_source::fx::FxHashSet::default(),
             post_param_pattern_locs: kiln_source::fx::FxHashSet::default(),
             friend_pattern_prev: kiln_source::fx::FxHashMap::default(),
+            pattern_friend_class_firsts: kiln_source::fx::FxHashMap::default(),
             initializing: None,
             inst_enable_if: None,
             templ: templ::TemplState::default(),
