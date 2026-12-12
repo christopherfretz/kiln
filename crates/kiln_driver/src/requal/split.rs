@@ -1284,6 +1284,7 @@ fn validate_no_straddle(
         if decl.kind() == DeclKind::UsingShadow
             || decl.kind() == DeclKind::Namespace
             || decl.has(DeclFlags::IMPLICIT)
+            || ast.is_var_instantiation_backing(d)
         {
             continue;
         }

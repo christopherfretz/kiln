@@ -197,6 +197,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// [`Self::with_split_segments`]. Use [`Self::with_nested_split_segments`]
     /// to rename a nested namespace.
     /// At one insertion offset, directives are written in input order.
+    /// Qualified declarations written outside their namespace follow the
+    /// projected owner of their entity without requiring a separate placement.
     /// Other names in an edited declaration and the remaining edits require
     /// their own checks.
     ///
@@ -234,6 +236,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// optional inserted using-directives. Every opening in `edited_openings`
     /// must be described by `segments` and vice versa; undescribed openings are
     /// treated as wholly `Retained`.
+    /// Qualified declarations written outside the namespace follow their
+    /// entity's projected owner without adding another wrap segment.
     ///
     /// # Errors
     /// Returns a [`SplitSegmentRefusal`] naming the offending segment, opening,
@@ -971,7 +975,7 @@ fn check_row_spelling(
                     return Err(RequalReason::GccPortability);
                 }
             }
-            let member = (!session.cf.is_empty()
+            let member = ((session.opening_split || !session.cf.is_empty())
                 && matches!(row.role, RefRole::Redecl | RefRole::SpecTarget))
             .then(|| session.ast.written_refs.declared(terminal))
             .flatten()
@@ -1114,8 +1118,38 @@ fn check_namespace_spelling_impl(
         rooted,
         check_boundary,
     )?;
+    if session.opening_split
+        && unchanged
+        && qualifier.is_empty()
+        && !rooted
+        && row.role == RefRole::Expr
+        && row.how == RefLookup::Unqualified
+        && refs.route_state(id) == RouteState::Complete
+        && let [route] = refs.routes(id)
+        && session.ast.is_block_scope_extern(route.found)
+    {
+        // The block declaration still controls lookup. Its entity survives
+        // only when the declaration follows the same projected namespace.
+        session.projected_owner(route.found)?;
+        return Ok(path);
+    }
     let name = original.name;
     let original_lookup = session.original_lookup()?;
+    if needs_ownership
+        && member.is_none()
+        && kind == LookupKind::Ordinary
+        && let Some(enclosing) = scopes.single()
+        && certify_friend_only_declarator(
+            session,
+            (id, row),
+            &original,
+            enclosing,
+            (&qualifier, rooted),
+            (&path, suffix.is_empty(), target),
+        )?
+    {
+        return Ok(path);
+    }
     let expected = if adl_call {
         adl_call::selection_keys(session, original_lookup, id)?
     } else {
@@ -1182,6 +1216,70 @@ fn check_namespace_spelling_impl(
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     Ok(path)
+}
+
+/// A qualified function redeclaration can match a namespace member that
+/// was declared by a friend and is absent from ordinary lookup.
+fn certify_friend_only_declarator(
+    session: &RequalSession<'_, '_>,
+    (id, row): (WrittenRefId, &WrittenRef),
+    original: &WrittenName,
+    enclosing: DeclId,
+    (qualifier, rooted): (&[Symbol], bool),
+    target: (&[Symbol], bool, NsRef),
+) -> Result<bool, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    if !session.opening_split || row.role != RefRole::Redecl || original.qualifier.is_empty() {
+        return Ok(false);
+    }
+    let Some(entity) = row.entity.map(|d| ast.first(d)) else { return Ok(false) };
+    if !ast.decls.get(entity).kind().is_function()
+        || ast.decls.get(entity).misc().friend() == kiln_ast::decl::FriendKind::None
+    {
+        return Ok(false);
+    }
+    let kind = LookupKind::Ordinary;
+    let at = original.start;
+    let before = session.original_lookup()?;
+    let Some(written) = before
+        .lookup(at, enclosing, &original.qualifier, original.rooted, original.name, kind)
+        .map_err(lookup_refusal)?
+    else {
+        return Ok(false);
+    };
+    // The resolved declarator records its entity even when ordinary
+    // lookup has no route for it. Require the original qualifier to name
+    // that entity's namespace and replay the earlier friend in the split.
+    let original_owner = NsRef::Real(ast.enclosing_namespace_by_ctx(entity));
+    if !written.found.is_not_found() || written.namespace != Some(original_owner) {
+        return Ok(false);
+    }
+    let spelling = DeclarativeSpelling::OrdinaryFunctionDefinition;
+
+    let edited = session.edited_lookup()?;
+    let after = lookup_edited_namespace(
+        edited,
+        (at, enclosing),
+        qualifier,
+        rooted,
+        (original.name, kind),
+        None,
+        target,
+    )?;
+    if !after.found.is_not_found()
+        || after.namespace.is_none()
+        || edited.projected_owner(entity).map_err(lookup_refusal)? != after.namespace
+        || !edited
+            .owns_at(at, enclosing, after.namespace, entity, kind, spelling)
+            .map_err(lookup_refusal)?
+    {
+        return Err(R::QualifierUnstable);
+    }
+    default_args::check_default_argument_scope(session, (id, row), original.name, &after)?;
+    edited.check_added_conflicts().map_err(lookup_refusal)?;
+    namespace_declarator::check_declarator_own_signature(session, edited, None, id, row)?;
+    Ok(true)
 }
 
 /// KM-3: the lookup of a name received from a macro expansion runs at the
@@ -1447,18 +1545,25 @@ fn check_member_class_placement(
             all_carried &= carried;
             any_carried |= carried;
         }
-        if all_carried {
-            return Err(R::QualifierUnstable);
-        }
-        if any_carried {
+        if any_carried && !all_carried {
             return Err(R::KeptClassRedeclaration);
         }
-        for &d in &record.definitions {
-            if lookup.in_renamed_opening(d).map_err(lookup_refusal)? {
-                return Err(R::QualifierUnstable);
+        // WP-5168 (rule Q): a class whose every declaration moves takes its
+        // out-of-line members along; the declarator's owner is the class's
+        // projected namespace.
+        let namespace = if all_carried {
+            lookup
+                .projected_owner(record.declaration)
+                .map_err(lookup_refusal)?
+                .ok_or(R::QualifierUnstable)?
+        } else {
+            for &d in &record.definitions {
+                if lookup.in_renamed_opening(d).map_err(lookup_refusal)? {
+                    return Err(R::QualifierUnstable);
+                }
             }
-        }
-        let namespace = NsRef::Real(record.namespace);
+            NsRef::Real(record.namespace)
+        };
         let lexical = lexical_opening(session, at)?;
         let edited = lookup.edit_namespace(at, lexical).map_err(lookup_refusal)?;
         return lookup
@@ -1575,10 +1680,8 @@ fn check_edit_site_with_boundary(
     {
         return Err(R::DeclaratorId);
     }
-    let edit_at = session
-        .edited_lookup()?
-        .edit_site(original.start, scopes.first)
-        .map_err(|_| R::NoEvidence)?;
+    let edit_at =
+        session.edited_lookup()?.edit_site(original.start, scopes.first).map_err(lookup_refusal)?;
     if (!rooted && has_redirected_namespace_opening(session, edit_at)?)
         || (!original.rooted
             && (rooted || edit_at != original.start)
@@ -1776,7 +1879,7 @@ fn check_tag_definition_namespace(
     (at, enclosing): (Loc, DeclId),
     written: QualLink,
     proposed: Option<NsRef>,
-    kind: DeclKind,
+    (kind, entity): (DeclKind, DeclId),
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
     let lexical = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
@@ -1791,6 +1894,15 @@ fn check_tag_definition_namespace(
             lookup.namespace(NsRef::Real(entity)).map_err(|_| R::NoEvidence)?
         }
         QualLink::Specifier => return Err(R::NoEvidence),
+    };
+    // WP-5168 (rule Q): a qualified definition of a tag that a split moves
+    // follows the tag; the namespace it names is the tag's projected owner.
+    let written = if lookup.is_split()
+        && written == NsRef::Real(ast.enclosing_namespace_by_ctx(ast.first(entity)))
+    {
+        lookup.projected_owner(ast.first(entity)).map_err(lookup_refusal)?.unwrap_or(written)
+    } else {
+        written
     };
     // Clang can attach the definition to the named namespace even when
     // the previous tag was found through that namespace's inline set.
@@ -1893,7 +2005,14 @@ fn check_declarative_ownership(
         && let Some(tag @ (DeclKind::CXXRecord | DeclKind::ClassTemplate | DeclKind::Enum)) =
             definition
     {
-        check_tag_definition_namespace(ast, lookup, (at, enclosing), written, namespace, tag)?;
+        check_tag_definition_namespace(
+            ast,
+            lookup,
+            (at, enclosing),
+            written,
+            namespace,
+            (tag, entity),
+        )?;
     }
     let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
     let ordinary_function_definition = matches!(
