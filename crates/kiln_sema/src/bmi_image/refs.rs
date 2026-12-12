@@ -410,6 +410,10 @@ pub(super) struct RefsRec {
     /// Carried `TemplState::body_miss` functions (declaration words,
     /// strictly sorted; spec/ast.md §18.14.11).
     body_miss: Vec<u32>,
+    /// Carried `TemplState::selection_miss` selection bits and marks
+    /// (declaration words, strictly sorted; spec/ast.md §18.14.11 rule S,
+    /// WP-5142).
+    selection_miss: Vec<u32>,
     /// Carried `TemplState::extent_miss` members of instantiated classes
     /// that have no declaration word of their own (a member alias template
     /// of a class instantiated in the module): `(class, pattern member)`
@@ -1466,6 +1470,7 @@ impl Writer<'_, '_, '_> {
         out.member_extent_miss = member_extent_miss;
         out.exc_spec_miss = self.decl_set_words(&self.s.templ.exc_spec_miss);
         out.body_miss = self.decl_set_words(&self.s.templ.body_miss);
+        out.selection_miss = self.decl_set_words(&self.s.templ.selection_miss);
     }
 
     /// The image words of a set of first declarations, sorted, with
@@ -2402,6 +2407,10 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     for &w in &t.body_miss {
         b.u32(w);
     }
+    b.len(t.selection_miss.len());
+    for &w in &t.selection_miss {
+        b.u32(w);
+    }
 }
 
 fn encode_made_by(b: &mut Wr, rows: &[MadeByRec]) {
@@ -2874,6 +2883,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(4)? {
         t.body_miss.push(r.u32()?);
+    }
+    for _ in 0..r.count(4)? {
+        t.selection_miss.push(r.u32()?);
     }
     Ok(())
 }
@@ -3369,6 +3381,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_body_miss = (t.keys_on || t.body_miss.is_empty())
         && t.body_miss.windows(2).all(|w| w[0] < w[1])
         && t.body_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
+    let ok_selection_miss = (t.keys_on || t.selection_miss.is_empty())
+        && t.selection_miss.windows(2).all(|w| w[0] < w[1])
+        && t.selection_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
     let ok_member_extent_miss = (t.keys_on || t.member_extent_miss.is_empty())
         && t.member_extent_miss.windows(2).all(|w| w[0] < w[1])
         && t.member_extent_miss
@@ -3403,6 +3418,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_extent_miss
         && ok_exc_spec_miss
         && ok_body_miss
+        && ok_selection_miss
         && ok_member_extent_miss
         && ok_proto_params
     {
@@ -4051,6 +4067,11 @@ impl Sema<'_, '_> {
         for &w in &t.body_miss {
             if let Some(d) = dec(w) {
                 let _ = self.templ.body_miss.insert(self.ast.first(d));
+            }
+        }
+        for &w in &t.selection_miss {
+            if let Some(d) = dec(w) {
+                let _ = self.templ.selection_miss.insert(self.ast.first(d));
             }
         }
         // The class was built again with its members: mark the one
@@ -6697,6 +6718,30 @@ mod tests {
         table(&mut bad).place_incomplete.clear();
         table(&mut bad).keys.clear();
         check_bad("non-empty body_miss with keys_on=false", bad);
+
+        // WP-5142: selection_miss round-trip and validation.
+        let mut with_sel = img.clone();
+        table(&mut with_sel).selection_miss = vec![0];
+        assert_eq!(decode(&encode(&with_sel)), Ok(with_sel.clone()));
+
+        let mut bad = with_sel.clone();
+        table(&mut bad).selection_miss = vec![0, 0];
+        check_bad("duplicate selection_miss", bad);
+
+        let mut bad = with_sel.clone();
+        table(&mut bad).selection_miss = vec![LEX_TU];
+        check_bad("LEX_TU in selection_miss", bad);
+
+        let mut bad = with_sel.clone();
+        table(&mut bad).selection_miss = vec![9999];
+        check_bad("out-of-range selection_miss", bad);
+
+        let mut bad = with_sel;
+        table(&mut bad).keys_on = false;
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        table(&mut bad).keys.clear();
+        check_bad("non-empty selection_miss with keys_on=false", bad);
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of carried instantiations

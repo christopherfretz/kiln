@@ -17980,3 +17980,146 @@ static_assert(AF<int>::value == 2 && AFC<int>::value == 1);
         subst_child_lines(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(consumer_lines(via_replay), want, "module consumer (replay)");
 }
+
+/// The prefix of `wp5142_selection_facts_carry_through_pch_and_bmi`: an
+/// explicit specialization whose argument list misses (`E1`: the selection
+/// bit of `E1`), a specialization instantiated while the head bit of a
+/// partial specialization was set (`E7<char, Meta>`: its selection mark), and
+/// clean twins (`K1`, `K7`).
+const WP5142_CARRY_SHARED: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB { using type = Meta; };
+struct OB { using type = Other; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+template <class X> struct E1 { static constexpr bool f() { return false; } };
+template <> struct E1<SN<long>::type> { static constexpr bool f() { return true; } };
+template <class A, class B> struct E7 { static constexpr bool f() { return false; } };
+template <class U> struct E7<U, SN<long>::type> { static constexpr bool f() { return true; } };
+constexpr int z7 = sizeof(E7<char, Meta>);
+template <class A, class B> struct R1 {};
+template <class U> struct R1<U, Meta> { static const int s; };
+template <class U> struct R1<U, Other> { static const int s; };
+template <class X> struct K1 { static constexpr bool f() { return true; } };
+template <> struct K1<Other> { static constexpr bool f() { return true; } };
+template <class A, class B> struct K7 { static constexpr bool f() { return true; } };
+template <class U> struct K7<U, Other> { static constexpr bool f() { return true; } };
+constexpr int k7z = sizeof(K7<char, Meta>);
+";
+/// The rest of that prefix, outside a module's export block: an out-of-line
+/// member definition whose owner a missed argument chose (the selection bit
+/// of `R1`).
+const WP5142_CARRY_TAIL: &str = "\
+template <class U> constexpr int R1<U, SN<long>::type>::s = 1;
+";
+/// Its consumer: members used without a completion request (`HN1`, `HN7`),
+/// a completion (`HI1`), and the clean twins.
+const WP5142_CARRY_CONSUMER: &str = "\
+template <auto F> using HN1 = IC<bool, F()>;
+using hn1 = HN1<&E1<Meta>::f>;
+template <auto F> using HN7 = IC<bool, F()>;
+using hn7 = HN7<&E7<char, Meta>::f>;
+template <class T> concept CE = requires { typename IC<int, T::s>; };
+template <class U> using HI1 = IC<bool, CE<R1<U, Meta>>>;
+using hi1 = HI1<char>;
+template <auto F> using HK1 = IC<bool, F()>;
+using hk1 = HK1<&K1<Meta>::f>;
+template <auto F> using HK7 = IC<bool, F()>;
+using hk7 = HK7<&K7<char, Meta>::f>;
+static_assert(hn1::value == {m} && hn7::value == {m} && hi1::value == {m});
+static_assert(hk1::value && hk7::value);
+";
+
+/// WP-5142 (spec/ast.md §18.14.11, rule S): the selection bits of class
+/// templates and the selection marks of their specializations live in
+/// `TemplState::selection_miss`, which a PCH and a module (image and
+/// replay) carry. A consumer that uses a member of such a class without a
+/// completion request, or completes a class whose template's bit is set,
+/// gives the accounts of one file in both worlds: charged; the clean twins
+/// stay certified. Without the carry, `HN1`, `HN7` and `HI1` stay certified
+/// in the world where `SN<long>::type` is `Other` (and `HN7` in both).
+#[test]
+fn wp5142_selection_facts_carry_through_pch_and_bmi() {
+    for (size, m) in [("int", "false"), ("long", "true")] {
+        let dir = scratch(&format!("wp5142-selection-carry-{size}"));
+        let shared = WP5142_CARRY_SHARED
+            .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+        let consumer = WP5142_CARRY_CONSUMER.replace("{m}", m);
+        let header = format!("{shared}{WP5142_CARRY_TAIL}");
+        std::fs::write(dir.join("one.cpp"), format!("{header}{consumer}")).unwrap();
+        std::fs::write(dir.join("h.h"), &header).unwrap();
+        std::fs::write(dir.join("use.cpp"), &consumer).unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{shared}}}\n{WP5142_CARRY_TAIL}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+        let run = |args: &[&str]| {
+            let o = Command::new(kilnpp())
+                .args(args)
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let (code, stderr) =
+                (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+            assert_eq!(code, 0, "{args:?}:\n{stderr}");
+            assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        let std = "-std=c++20";
+        let keys = "-fkiln-written-ref-keys";
+        let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let one = wp5142_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+        for k in ["HN1<(bool (*)())&E1<Meta>::f()>", "HN7<(bool (*)())&E7<char, Meta>::f()>"] {
+            let a = one.get(k).map(String::as_str).unwrap_or_default();
+            assert_eq!(a, "1 unaccounted=1 cert=0", "{k} sizeof({size}): {one:?}");
+        }
+        assert_eq!(
+            one.get("HI1<char>").map(String::as_str),
+            Some("0 unaccounted=0 cert=0"),
+            "sizeof({size}): {one:?}"
+        );
+        for k in ["HK1<(bool (*)())&K1<Meta>::f()>", "HK7<(bool (*)())&K7<char, Meta>::f()>"] {
+            let a = one.get(k).map(String::as_str).unwrap_or_default();
+            assert_eq!(a, "1 unaccounted=0 cert=1", "{k} sizeof({size}): {one:?}");
+        }
+        let include = wp5142_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+        assert_eq!(include, one, "-include sizeof({size})");
+        let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch =
+            wp5142_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+        assert_eq!(pch, one, "PCH consumer sizeof({size})");
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_image =
+            wp5142_accounts(&run(
+                &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+            ));
+        assert_eq!(via_image, one, "module consumer (image) sizeof({size})");
+        let via_replay =
+            wp5142_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+        assert_eq!(via_replay, one, "module consumer (replay) sizeof({size})");
+    }
+}
+
+/// The accounts of the consumer keys (`alias:H*`) of a dump, certified
+/// verdict included, by label with the location dropped.
+fn wp5142_accounts(dump: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for l in dump.lines() {
+        let Some(rest) = l.strip_prefix("keys  key=alias:H") else { continue };
+        let Some((head, account)) = rest.split_once(" rows=") else { continue };
+        let Some(at) = head.find('@') else { continue };
+        let Some(args) = head[at..].find('<').map(|i| at + i) else { continue };
+        let _ = out.insert(format!("H{}{}", &head[..at], &head[args..]), account.to_owned());
+    }
+    out
+}

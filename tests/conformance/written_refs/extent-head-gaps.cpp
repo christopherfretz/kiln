@@ -135,19 +135,25 @@ template <> struct OE<SN<long>::type> { static constexpr int val = 1; };
 template <class U> using GO2 = IC<int, OE<U>::val>;
 using go2 = GO2<char>;
 
-// F20. Known gaps of the head bits (spec/ast.md §18.14.11, "Known limits").
-// Each value flips with `W`; the reader stays certified (`cert=1`) in the
-// world where `SN<long>::type` is `Other` and charges in the other. Pinned as
-// gaps, not as the rule. WP-5142 (rule S) closes GT1, GT3 and GT5 (a name
-// formed, and the class completed, before an explicit specialization whose
-// argument list misses: of the class, of a static data member, of a member
-// class) and GN1, GN7 and GN12 (a member used without completing its class in
-// the reader: a member function of an explicit specialization's primary, of
-// a specialization whose pattern a missed partial specialization head chose,
-// and a member alias template of one, passed as template arguments). WP-5143
-// closes GI1s and GI3s (an out-of-line member definition whose owner a missed
-// read chose: a partial specialization, a non-template class named through a
-// missed base choice).
+// F20. Rule S (spec/ast.md §18.14.11, WP-5142), the former known gaps of the
+// head bits (WP-5106 round 4). Each value flips with `W`. Before rule S, GT1,
+// GT5, GN7 and GN12 were certified in both worlds, and GT3, GN1, GI1s and
+// GI3s in the world where `SN<long>::type` is `Other` only. Rule S charges
+// them in both worlds: GT1, GT3 and GT5 (a name formed, and the class
+// completed, before an explicit specialization whose argument list misses:
+// of the class, of a static data member, of a member class) read the
+// template's selection bit where the class is completed; GN1, GN7 and GN12
+// (a member function of an explicit specialization's primary, of a
+// specialization whose pattern a missed partial specialization head chose,
+// and a member alias template of one, passed as template arguments) read the
+// selection bit or mark of the member's class where the member is used;
+// GI1s (an out-of-line member definition whose owner, a partial
+// specialization, a missed argument chose) sets the bit of the partial's
+// primary template, read where `GR1<char, Meta>` is completed. GI3s stays a
+// known limit (WP-5143): its owner is a non-template class named through a
+// missed base choice, and only the class that receives the member in this
+// world is charged, so it is still certified where `SN<long>::type` is
+// `Other`.
 template <class X> struct GE1 { static constexpr bool val = false; };
 using ge1m = GE1<Meta>;
 template <> struct GE1<SN<long>::type> { static constexpr bool val = true; };
@@ -192,3 +198,190 @@ using GMO = Pick<__is_same(SN<long>::type, Meta), GMB, GOB>::type;
 constexpr int GMO::s = 1;
 template <class U> using GI3s = IC<bool, GCE<typename Pick<sizeof(U) == 1, GMB, int>::type>>;
 using gi3s = GI3s<char>;
+
+// F21. More rows of rule S (spec/ast.md §18.14.11, WP-5142), charged in both
+// worlds while each value flips. P: a name formed before an explicit
+// specialization whose argument list misses, the reader receiving the type
+// (ST1b through an alias template, ST4 a member function, ST6 a declared-only
+// class, ST10 a member class template, SF7 a static data member read by a
+// member function's body). N: a member of a class specialization used
+// without a completion request of its class in the reader (SN2 an explicitly
+// specialized static data member, SN3 and SN13 members of an explicit
+// specialization, SN4 a member of a partial specialization defined
+// out of line, SN8, SN9, SN14 and SN15 members of a specialization whose
+// pattern a missed partial specialization head chose, SN16 an explicitly
+// specialized member class template). I: an out-of-line member declaration
+// whose qualifier a missed argument chose (SI1f, SI1c, SI1m of partial
+// specializations, SI2s and SI2f of explicit specializations, SI5 a member
+// template partial specialization). In one world a member function is
+// declared and never defined, which is the point of SI1f and SI2f. ST6's
+// value flips here; clang 19 and 22 treat `SE6<Meta>` as complete in both
+// worlds, so its value is not asserted.
+#pragma clang diagnostic ignored "-Wundefined-inline"
+template <class T, class = void> struct IsC : IC<bool, false> {};
+template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
+template <class T> concept GCF = requires { typename IC<int, T::f()>; };
+template <class X> struct SE1b { static constexpr bool val = false; };
+template <class U> using SE1bA = SE1b<U>;
+using se1bm = SE1bA<Meta>;
+template <> struct SE1b<SN<long>::type> { static constexpr bool val = true; };
+template <class T> using ST1b = IC<bool, T::val>;
+using st1b = ST1b<se1bm>;
+template <class X> struct SE4 { static constexpr bool f() { return false; } };
+using se4m = SE4<Meta>;
+constexpr int se4z = sizeof(SE4<Meta>);
+template <> constexpr bool SE4<SN<long>::type>::f() { return true; }
+template <class T> using ST4 = IC<bool, T::f()>;
+using st4 = ST4<se4m>;
+template <class X> struct SE6 {};
+using se6m = SE6<Meta>;
+template <> struct SE6<SN<long>::type>;
+template <class T> using ST6 = IC<bool, IsC<T>::value>;
+using st6 = ST6<se6m>;
+template <class X> struct SE10 { template <class Y> struct In { static constexpr bool val = false; }; };
+using se10m = SE10<Meta>::In<int>;
+template <> template <class Y> struct SE10<SN<long>::type>::In { static constexpr bool val = true; };
+template <class T> using ST10 = IC<bool, T::val>;
+using st10 = ST10<se10m>;
+template <class X> struct SH7 { static const bool s; static constexpr bool get() { return s; } };
+template <class X> constexpr bool SH7<X>::s = false;
+using sh7m = SH7<Meta>;
+constexpr int sh7z = sizeof(SH7<Meta>);
+template <> constexpr bool SH7<SN<long>::type>::s = true;
+template <class T> using SF7 = IC<bool, T::get()>;
+using sf7 = SF7<sh7m>;
+template <class X> struct SM2 { static const bool s; };
+template <class X> constexpr bool SM2<X>::s = false;
+constexpr int sm2z = sizeof(SM2<Meta>);
+template <> constexpr bool SM2<SN<long>::type>::s = true;
+template <const bool &R> using SN2 = IC<bool, R>;
+using sn2 = SN2<SM2<Meta>::s>;
+template <class X> struct SM3 { static constexpr bool f() { return false; } };
+template <> struct SM3<SN<long>::type> { static constexpr bool f() { return true; } };
+template <auto F> using SN3 = IC<bool, F()>;
+using sn3 = SN3<&SM3<Meta>::f>;
+template <class A, class B> struct SM4 { static constexpr bool f() { return false; } };
+template <class U> struct SM4<U, Meta> { static constexpr bool f(); };
+template <class U> struct SM4<U, Other> { static constexpr bool f(); };
+template <class U> constexpr bool SM4<U, SN<long>::type>::f() { return true; }
+template <class U>
+constexpr bool SM4<U, Pick<__is_same(SN<long>::type, Meta), Other, Meta>::type>::f() {
+  return false;
+}
+template <auto F> using SN4 = IC<bool, F()>;
+using sn4 = SN4<&SM4<char, Meta>::f>;
+template <class A, class B> struct SM8 { struct In { static constexpr bool val = false; }; };
+template <class U> struct SM8<U, SN<long>::type> { struct In { static constexpr bool val = true; }; };
+template <class T> using SN8 = IC<bool, T::val>;
+using sn8 = SN8<SM8<char, Meta>::In>;
+template <class A, class B> struct SM9 { static constexpr bool s = false; };
+template <class U> struct SM9<U, SN<long>::type> { static constexpr bool s = true; };
+template <const bool &R> using SN9 = IC<bool, R>;
+using sn9 = SN9<SM9<char, Meta>::s>;
+template <class A> struct SM13 { template <class> using Al = Other; };
+template <> struct SM13<SN<long>::type> { template <class> using Al = Meta; };
+template <template <class> class TT> using SN13 = IC<bool, __is_same(TT<int>, Meta)>;
+using sn13 = SN13<SM13<Meta>::Al>;
+template <class A, class B> struct SM14 { template <class Y> static constexpr bool f() { return false; } };
+template <class U> struct SM14<U, SN<long>::type> {
+  template <class Y> static constexpr bool f() { return true; }
+};
+template <auto F> using SN14 = IC<bool, F()>;
+using sn14 = SN14<&SM14<char, Meta>::f<int>>;
+template <class A, class B> struct SM15 {
+  template <class> struct In { static constexpr bool val = false; };
+};
+template <class U> struct SM15<U, SN<long>::type> {
+  template <class> struct In { static constexpr bool val = true; };
+};
+template <template <class> class TT> using SN15 = IC<bool, TT<int>::val>;
+using sn15 = SN15<SM15<char, Meta>::In>;
+template <class A> struct SM16 { template <class> struct In { static constexpr bool val = false; }; };
+constexpr int sm16z = sizeof(SM16<Meta>);
+template <> template <class Y> struct SM16<SN<long>::type>::In { static constexpr bool val = true; };
+template <template <class> class TT> using SN16 = IC<bool, TT<int>::val>;
+using sn16 = SN16<SM16<Meta>::In>;
+template <class A, class B> struct SR1 {};
+template <class U> struct SR1<U, Meta> {
+  static constexpr int f();
+  struct In;
+  template <class X> struct MT;
+};
+template <class U> struct SR1<U, Other> {
+  static constexpr int f();
+  struct In;
+  template <class X> struct MT;
+};
+template <class U> constexpr int SR1<U, SN<long>::type>::f() { return 1; }
+template <class U> struct SR1<U, SN<long>::type>::In {};
+template <class U> template <class X> struct SR1<U, SN<long>::type>::MT {};
+template <class U> using SI1f = IC<bool, GCF<SR1<U, Meta>>>;
+using si1f = SI1f<char>;
+template <class U> using SI1c = IC<bool, IsC<typename SR1<U, Meta>::In>::value>;
+using si1c = SI1c<char>;
+template <class U> using SI1m = IC<bool, IsC<typename SR1<U, Meta>::template MT<U>>::value>;
+using si1m = SI1m<char>;
+template <class A> struct SR2 {};
+template <> struct SR2<Meta> { static const int s; static constexpr int f(); };
+template <> struct SR2<Other> { static const int s; static constexpr int f(); };
+constexpr int SR2<SN<long>::type>::s = 1;
+constexpr int SR2<SN<long>::type>::f() { return 1; }
+template <class U> using SI2s = IC<bool, GCE<SR2<typename Pick<sizeof(U) == 1, Meta, int>::type>>>;
+using si2s = SI2s<char>;
+template <class U> using SI2f = IC<bool, GCF<SR2<typename Pick<sizeof(U) == 1, Meta, int>::type>>>;
+using si2f = SI2f<char>;
+template <class A, class B> struct SR5 {};
+template <class U> struct SR5<U, Meta> { template <class X, class Y> struct MT; };
+template <class U> struct SR5<U, Other> { template <class X, class Y> struct MT; };
+template <class U> template <class X> struct SR5<U, SN<long>::type>::MT<X, int> {};
+template <class U> using SI5 = IC<bool, IsC<typename SR5<U, Meta>::template MT<U, int>>::value>;
+using si5 = SI5<char>;
+
+// F22. Twins of rule S, certified in both worlds unless said otherwise.
+// Clean: readers of an explicit specialization (SKC1, SKC1s), a partial
+// specialization (SKC2) and a later explicit specialization (SKA5) whose
+// heads are clean, and of another specialization than one whose body misses
+// (SKA4, SKA4b). Order: a key committed before the explicit specialization
+// that misses (SO1) stays certified, as a use that instantiated the member
+// fixes its answer; one committed after it (SO2) charges, although its
+// argument selects neither specialization (the selection bit covers the
+// template's whole specialization set). SO3 is a second reader of the
+// specialization `ST4` read (the specialization found again, its completion
+// read again): charged.
+template <class X> struct SK1 {
+  static constexpr bool f() { return true; }
+  static const bool s;
+};
+template <class X> constexpr bool SK1<X>::s = true;
+template <> struct SK1<Other> {
+  static constexpr bool f() { return true; }
+  static constexpr bool s = true;
+};
+template <auto F> using SKC1 = IC<bool, F()>;
+using skc1 = SKC1<&SK1<Meta>::f>;
+template <const bool &R> using SKC1s = IC<bool, R>;
+using skc1s = SKC1s<SK1<Meta>::s>;
+template <class A, class B> struct SK2 { static constexpr bool f() { return true; } };
+template <class U> struct SK2<U, Other> { static constexpr bool f() { return true; } };
+template <auto F> using SKC2 = IC<bool, F()>;
+using skc2 = SKC2<&SK2<char, Meta>::f>;
+template <class X> struct SK4 { static constexpr bool val = true; };
+using sk4m = SK4<char>;
+template <> struct SK4<int> { SN<long> m; static constexpr bool val = true; };
+template <class U> using SKA4 = IC<bool, SK4<U>::val>;
+using ska4 = SKA4<char>;
+template <class T> using SKA4b = IC<bool, T::val>;
+using ska4b = SKA4b<sk4m>;
+template <class X> struct SK5 { static constexpr bool val = true; };
+using sk5m = SK5<Meta>;
+template <> struct SK5<Other> { static constexpr bool val = true; };
+template <class T> using SKA5 = IC<bool, T::val>;
+using ska5 = SKA5<sk5m>;
+template <class X> struct SOM { static constexpr bool f() { return false; } };
+template <auto F> using SO1 = IC<bool, F()>;
+using so1 = SO1<&SOM<char>::f>;
+template <> constexpr bool SOM<SN<long>::type>::f() { return true; }
+template <auto F> using SO2 = IC<bool, F()>;
+using so2 = SO2<&SOM<char>::f>;
+template <class T> using SO3 = IC<bool, T::f()>;
+using so3 = SO3<se4m>;
