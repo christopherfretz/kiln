@@ -20938,6 +20938,20 @@ odr kinds: any of them makes the entity used.
   instantiation (a static local of a generic lambda's specialization in a
   function template's specialization).
 
+  The variables an expansion statement declares when it is expanded
+  ([stmt.expand]/5) are not declared from a declaration of the template
+  definition: a template definition keeps the expansion statement
+  unexpanded, and each expansion declares them anew (also in a function
+  that is not a template). So they have no declared-from edge, and need
+  none: no written position can name them, and only code that the
+  expansion builds names them, whose marks are recorded on them
+  directly. The destructuring form's `[__u...]` is answered by its own
+  records (a reference usable in constant expressions is not odr-used by
+  naming it). The iterating form's variables are implicit declarations
+  and are not in the dump. Each element's copy of the
+  for-range-declaration is declared from the template definition's and
+  has its edge.
+
   The function of a `cleanup` attribute is the one kept position that
   can name a member of the current instantiation or of a local class.
   When the attribute is copied to an instantiated variable, the function
