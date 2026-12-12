@@ -60,12 +60,20 @@ struct M { template <class T> struct In { template <class U> friend class Other;
 ";
 
 /// Forms a module's declaration image does not carry (a friend function
-/// template and qualified friends make the unit fall back), for the PCH.
+/// template, qualified friends, and a namespace-scope declaration that
+/// redeclares a friend a specialization instantiated make the unit fall
+/// back), for the PCH.
 const PCH_ONLY: &str = "\
 template <class U> void ft(U);
 template <class T> class B { template <class U> friend void ft(U); };
 namespace ns { void f(); class K; template <class> class CT; }
 template <class T> class Q { friend void ns::f(); friend class ns::K; template <class U> friend class ns::CT; };
+template <class T> class G { template <class U> friend void gfresh(U); };
+template <class U> void gfresh(U);
+template <class T> class C3 { friend void late(int); template <class U> friend class Late; };
+inline C3<int> c3;
+void late(int);
+template <class U> class Late {};
 ";
 
 const USE: &str = "Expected<int> e; A<int> a; C<int> c; P<int, int> p; M::In<int> mi;\n";
@@ -103,6 +111,7 @@ fn answers(cl: &[String]) -> Vec<String> {
                     let (what, e) = match ast.friend_entity(d) {
                         FriendEntity::Redeclares(e) => ("redeclares", Some(e)),
                         FriendEntity::NewFriendOnly(e) => ("new friend-only", Some(e)),
+                        FriendEntity::NamedPerSpecialization(e) => ("per specialization", e),
                         FriendEntity::Type => ("type", None),
                     };
                     let at = e.map(|e| pos(ast, sm, e)).unwrap_or_default();
@@ -138,14 +147,14 @@ fn args(list: &[&str]) -> Vec<String> {
 /// What `BODY` answers from line 2 on, wherever it is parsed: the friends
 /// of lines 2, 5, 10 and 11 key the entity they redeclare; those of line 6
 /// are first declarations of new entities, which the later namespace-scope
-/// declarations (lines 7 and 8) do not redeclare.
+/// declarations (lines 7 and 8) redeclare.
 const BODY_ANSWERS: &[&str] = &[
     "A 5:26: first 5:26",
     "C 6:26: first 6:26",
     "Expected 2:26: first 2:26",
     "Expected 2:69: first 2:26",
     "Fresh 6:62: first 6:62",
-    "Fresh 7:26: first 7:26",
+    "Fresh 7:26: first 6:62",
     "In 11:38: first 11:38",
     "M 11:8: first 11:8",
     "Other 10:70: first 3:24",
@@ -159,7 +168,7 @@ const BODY_ANSWERS: &[&str] = &[
     "fn 4:6: first 4:6",
     "fn 5:81: first 4:6",
     "fresh 6:81: first 6:81",
-    "fresh 8:6: first 8:6",
+    "fresh 8:6: first 6:81",
     "friend 10:64: redeclares 3:24",
     "friend 10:89: redeclares 4:6",
     "friend 11:69: redeclares 3:24",
@@ -171,9 +180,16 @@ const BODY_ANSWERS: &[&str] = &[
     "friend 6:81: new friend-only 6:81",
 ];
 
-/// What `PCH_ONLY` adds, from line 12 on.
+/// What `PCH_ONLY` adds, from line 12 on: the friends of lines 16 and 18
+/// are first declarations; the later namespace-scope declarations of line
+/// 18's redeclare them, also after `C3<int>` instantiated its friends (line
+/// 19), while a function template (line 17) keeps its own.
 const PCH_ONLY_ANSWERS: &[&str] = &[
     "B 13:26: first 13:26",
+    "C3 18:26: first 18:26",
+    "G 16:26: first 16:26",
+    "Late 18:86: first 18:86",
+    "Late 21:26: first 18:86",
     "CT 14:58: first 14:58",
     "K 14:32: first 14:32",
     "Q 15:26: first 15:26",
@@ -183,8 +199,15 @@ const PCH_ONLY_ANSWERS: &[&str] = &[
     "friend 15:46: redeclares 14:21",
     "friend 15:58: type ",
     "friend 15:97: redeclares 14:58",
+    "friend 16:61: new friend-only 16:61",
+    "friend 18:43: new friend-only 18:43",
+    "friend 18:80: new friend-only 18:86",
     "ft 12:25: first 12:25",
     "ft 13:61: first 12:25",
+    "gfresh 16:61: first 16:61",
+    "gfresh 17:25: first 17:25",
+    "late 18:43: first 18:43",
+    "late 20:6: first 18:43",
 ];
 
 fn sorted(lists: &[&[&str]]) -> Vec<String> {
@@ -197,7 +220,7 @@ fn sorted(lists: &[&[&str]]) -> Vec<String> {
 fn pattern_friend_entities_survive_a_snapshot() {
     let dir = scratch("pattern-friend-pch");
     std::fs::write(dir.join("p.h"), format!("#pragma once\n{BODY}{PCH_ONLY}")).unwrap();
-    std::fs::write(dir.join("use.cpp"), format!("{USE}Q<int> q; B<int> b;\n")).unwrap();
+    std::fs::write(dir.join("use.cpp"), format!("{USE}Q<int> q; B<int> b; G<int> g;\n")).unwrap();
     let (header, user) = (dir.join("p.h"), dir.join("use.cpp"));
     let (header, user) = (header.to_str().unwrap(), user.to_str().unwrap());
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {

@@ -2071,14 +2071,78 @@ impl Ast {
         true
     }
 
+    /// Makes `d`, a first declaration of a function or class template
+    /// outside any class, a declaration of the entity `f`,
+    /// a friend of a templated class's pattern, declared first
+    /// (spec/ast.md §4.4 "Friend declarations", WP-5134;
+    /// [namespace.memdef]/3, [temp.friend]/1): `d` joins `f`'s group, so
+    /// `first(d)` is `f`, but `d` keeps no previous declaration and the
+    /// group's latest declaration and definition are `d`'s, so
+    /// [`Ast::redecls_of`] never visits `f` and lookup, instantiation and
+    /// codegen read `d`'s chain as before. A class keeps `d`'s type, which
+    /// `f` takes ([`Ast::tag_type`] reads the first declaration's). A
+    /// template is linked through its pattern. `d` and `f` must each still
+    /// be alone in the group they were created with, and `f` must be a
+    /// friend that is not a definition; returns whether it was linked
+    /// (`false`, changing nothing, otherwise).
+    pub fn link_after_pattern_friend(&mut self, d: DeclId, f: DeclId) -> bool {
+        let pattern =
+            |ast: &Self, x: DeclId| ast.template_info(x).and_then(|t| t.pattern).unwrap_or(x);
+        let (dp, fp) = (pattern(self, d), pattern(self, f));
+        let (Some(own), Some(target)) = (self.decls.redecl(dp), self.decls.redecl(fp)) else {
+            return false;
+        };
+        let (group, fgroup) = (*self.redecls.get(own.group), *self.redecls.get(target.group));
+        if own.group == target.group
+            || own.prev.is_some()
+            || group.first != dp
+            || group.latest != dp
+            || target.prev.is_some()
+            || fgroup.first != fp
+            || fgroup.latest != fp
+            || fgroup.definition.is_some()
+            || self.decls.get(fp).misc().friend() == crate::decl::FriendKind::None
+            || self.decls.get(dp).kind() != self.decls.get(fp).kind()
+        {
+            return false;
+        }
+        // Journals `fp`, no longer its group's latest declaration.
+        self.redecls.push_redecl(target.group, dp);
+        if let Some(def) = group.definition {
+            let _ = self.redecls.set_definition(target.group, def);
+        }
+        self.decls.relink_redecl(dp, Redecl { prev: None, group: target.group });
+        if let Some(t) = self.described_template(dp) {
+            self.decls.unmark_first(t);
+        }
+        if self.decls.get(dp).kind() == DeclKind::CXXRecord
+            && let Some(ty) = self.decls.get(dp).ty()
+        {
+            self.decls.set_ty(fp, ty);
+        }
+        true
+    }
+
     /// Whether `d` (a template through its pattern) is a friend declaration
-    /// [`Ast::link_pattern_friend`] linked: it has a previous declaration
+    /// linked off its entity's chain ([`Ast::link_pattern_friend`],
+    /// [`Ast::link_after_pattern_friend`]): it shares its entity's group
     /// but [`Ast::redecls_of`] its entity does not visit it (WP-5134).
     pub fn is_pattern_friend_link(&self, d: DeclId) -> bool {
         let dp = self.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
         self.decls.get(dp).misc().friend() != crate::decl::FriendKind::None
-            && self.decls.redecl(dp).is_some_and(|r| r.prev.is_some())
+            && self.decls.redecl(dp).is_some()
             && !self.redecls_of(dp).any(|x| x == dp)
+    }
+
+    /// The friend [`Ast::link_after_pattern_friend`] made the first
+    /// declaration of `d`'s entity when `d` (a template through its
+    /// pattern) has no previous declaration of its own (WP-5134): the
+    /// friend's declaration (its template, for a template).
+    pub fn pattern_friend_first(&self, d: DeclId) -> Option<DeclId> {
+        let dp = self.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+        let r = self.decls.redecl(dp).filter(|r| r.prev.is_none())?;
+        let first = self.redecls.get(r.group).first;
+        (first != dp).then(|| self.described_template(first).unwrap_or(first))
     }
 
     /// All declarations of `d`'s entity, latest first.

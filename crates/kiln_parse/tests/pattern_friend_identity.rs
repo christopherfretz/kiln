@@ -186,7 +186,8 @@ P<int, int> p; M::In<int> mi; MT<int>::In<int> mti;
 ";
 
 /// Each written declaration and its key. Before WP-5134 the unqualified
-/// friends of templated classes (lines 1, 3, 6 and 11-13) keyed themselves.
+/// friends of templated classes (lines 1, 3, 6 and 11-13) keyed themselves,
+/// and the namespace declarations of lines 8 and 9 too.
 #[test]
 fn pattern_friends_key_the_entity_they_redeclare() {
     let expected: [(&str, &[(&str, &str)]); 9] = [
@@ -216,9 +217,10 @@ fn pattern_friends_key_the_entity_they_redeclare() {
                 ("16:66", "5:6"),
             ],
         ),
-        // First declarations: `first_declaration_friends_are_new_friend_only_entities`.
-        ("Fresh", &[("7:62", "7:62"), ("8:26", "8:26")]),
-        ("fresh", &[("7:81", "7:81"), ("9:6", "9:6")]),
+        // First declarations, which the later namespace-scope declarations
+        // redeclare: `first_declaration_friends_are_new_friend_only_entities`.
+        ("Fresh", &[("7:62", "7:62"), ("8:26", "7:62")]),
+        ("fresh", &[("7:81", "7:81"), ("9:6", "7:81")]),
         // Qualified friends (keyed before WP-5134): a function declaration
         // of its own, and class (template) friends that declare nothing.
         ("f", &[("14:21", "14:21"), ("15:46", "14:21")]),
@@ -315,11 +317,13 @@ fn a_linked_pattern_friend_stays_off_the_chain() {
 }
 
 /// [namespace.memdef]/3: a friend that is the first declaration declares a
-/// new entity ordinary lookup does not find. In a templated class it stays
-/// a first declaration of its own, and a later namespace-scope declaration
-/// does not link to it (as in clang: a friend of a dependent class is not
-/// made visible); in a non-template class the later declaration links to
-/// the friend, its first declaration.
+/// new entity ordinary lookup does not find. A later namespace-scope
+/// declaration redeclares it, so the friend keys the entity
+/// ([temp.friend]/1). In a templated class the friend stays off the chain of
+/// the later declaration, which keeps no previous declaration: lookup,
+/// instantiation and codegen read that chain as before
+/// (`Ast::link_after_pattern_friend`). In a non-template class the later
+/// declaration links to the friend, its previous declaration.
 #[test]
 fn first_declaration_friends_are_new_friend_only_entities() {
     const PLAIN: &str =
@@ -339,12 +343,29 @@ fn first_declaration_friends_are_new_friend_only_entities() {
                 (FriendBindingStatus::DeferredToInstantiation, false),
                 "{ctx}"
             );
-            assert_eq!((u.ast.first(l), u.ast.prev(l)), (l, None), "{ctx}: pinned, not linked");
+            // One key; the friend stays off the later declaration's chain.
+            assert_eq!((u.ast.first(l), u.ast.prev(l)), (d, None), "{ctx}");
+            assert_eq!(u.ast.pattern_friend_first(l), Some(d), "{ctx}");
+            assert_eq!(u.ast.pattern_friend_first(d), None, "{ctx}");
+            // `C<int>`'s friend, instantiated after `l`, redeclares `l`.
+            let chain: Vec<DeclId> = u.ast.redecls_of(l).collect();
+            assert_eq!(u.ast.redecls_of(d).collect::<Vec<_>>(), chain, "{ctx}");
+            assert_eq!((chain.len(), chain.last()), (2, Some(&l)), "{ctx}");
+            assert_eq!(u.ast.prev(chain[0]), Some(l), "{ctx}");
+            assert!(u.ast.is_pattern_friend_link(d) && !u.ast.is_pattern_friend_link(l), "{ctx}");
+            assert_eq!(u.ast.definition(pattern(&u, d)), u.ast.definition(pattern(&u, l)), "{ctx}");
         }
+        // A class keeps the type of its namespace declaration.
+        let (fr, ns) = (decl_at(&u, "Fresh", "7:62"), decl_at(&u, "Fresh", "8:26"));
+        let ty = u.ast.decls.get(pattern(&u, ns)).ty();
+        assert!(ty.is_some(), "compat {compat}");
+        assert_eq!(u.ast.decls.get(pattern(&u, fr)).ty(), ty, "compat {compat}");
+        assert_eq!(Some(u.ast.tag_type(pattern(&u, ns))), ty, "compat {compat}");
         let v = unit(PLAIN, compat);
         let (z, z2) = (decl_at(&v, "z", "1:23"), decl_at(&v, "z", "2:6"));
         assert_eq!(v.ast.friend_entity(friend_of(&v, z)), FriendEntity::NewFriendOnly(z));
         assert_eq!((v.ast.first(z2), v.ast.prev(z2)), (z, Some(z)));
+        assert_eq!(v.ast.pattern_friend_first(z2), None);
         let (y, y2) = (decl_at(&v, "Y", "1:44"), decl_at(&v, "Y", "3:7"));
         assert_eq!(v.ast.friend_entity(friend_of(&v, y)), FriendEntity::NewFriendOnly(y));
         assert_eq!(v.ast.first(y2), y);
@@ -370,5 +391,251 @@ fn a_pattern_friend_definition_keeps_its_own_first_declaration() {
             let entity = decl_at(&u, name, first);
             assert_eq!(u.ast.friend_entity(friend), FriendEntity::Redeclares(entity), "{name}");
         }
+    }
+}
+
+/// The diagnostics of `src` at error level, at `-fclang-compat=compat`.
+fn errors(src: &str, compat: u32) -> Vec<String> {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let dopts = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+    let opts = ParseOptions { clang_compat: compat, ..ParseOptions::default() };
+    let _ = parse_file(&sm, &interner, file, &engine, Target::for_arch(Arch::X86_64), &opts);
+    sink.take().iter().filter(|d| d.level >= Level::Error).map(|d| d.message.clone()).collect()
+}
+
+/// The friend declarations written on line `line`, or those instantiated
+/// from them (`instantiated`: whose class is a specialization), in order.
+fn friends_on_line(u: &Unit, line: u32, instantiated: bool) -> Vec<DeclId> {
+    u.ast
+        .decls
+        .ids()
+        .filter(|&f| {
+            u.ast.decls.get(f).kind() == DeclKind::Friend
+                && written(&u.ast, f) != instantiated
+                && u.sm.line_col(u.ast.decls.get(f).loc()).is_some_and(|lc| lc.line == line)
+        })
+        .collect()
+}
+
+/// F1 of WP-5134's review, reduced: a qualified friend whose qualifier
+/// depends on the class template's parameters (`friend void W<T>::f();`)
+/// declares no entity of its own; it names a member of each specialization
+/// of `W`, matched in each specialization of `V` ([temp.friend]/1), whose
+/// instantiated friend redeclares that member as a non-template class's
+/// friend does. Before, `friend_entity` called it a new friend-only entity.
+#[test]
+fn dependent_qualified_friends_are_named_per_specialization() {
+    const SRC: &str = "\
+template <class U> void h(U);
+template <class T> struct W { void f(); };
+template <class T> struct V { friend void W<T>::f(); };
+struct Z { friend void W<int>::f(); };
+V<int> v;
+";
+    for compat in [19, 22] {
+        let u = unit(SRC, compat);
+        let ctx = format!("compat {compat}");
+        let [pattern] = friends_on_line(&u, 3, false)[..] else { panic!("{ctx}") };
+        assert_eq!(pos(&u, pattern), "3:49", "{ctx}");
+        assert_eq!(
+            u.ast.friend_entity(pattern),
+            FriendEntity::NamedPerSpecialization(None),
+            "{ctx}"
+        );
+        assert_eq!(
+            u.ast.friend_binding(pattern).status(),
+            FriendBindingStatus::DeferredToInstantiation
+        );
+        let [plain] = friends_on_line(&u, 4, false)[..] else { panic!("{ctx}") };
+        let FriendEntity::Redeclares(member) = u.ast.friend_entity(plain) else { panic!("{ctx}") };
+        let w_f = u.ast.instantiated_from(member).expect("a member of `W<int>`");
+        assert_eq!(
+            (name_of(&u.ast, w_f), pos(&u, w_f)),
+            ("f".to_owned(), "2:36".to_owned()),
+            "{ctx}"
+        );
+        let [inst] = friends_on_line(&u, 3, true)[..] else { panic!("{ctx}") };
+        assert_eq!(u.ast.friend_entity(inst), FriendEntity::Redeclares(member), "{ctx}");
+    }
+}
+
+/// F2 of WP-5134's review, reduced: a friend kept with its type only names
+/// a type only when it is one. A function template specialization friend
+/// redeclares the template's specialization: resolved now when it does not
+/// depend on the class's parameters (`h<int>`, the same specialization a
+/// non-template class's friend and each instantiated friend name), matched
+/// per specialization when it does (`h<>(T)`, the template its lookup found
+/// the candidate). So is a special member of
+/// a dependent class (`friend Z<T>::Z();`, `friend M::M(T);`), whose
+/// candidate is the member of the class template's pattern. Only a type
+/// friend answers `Type`.
+#[test]
+fn function_friends_kept_with_their_type_are_not_types() {
+    const SRC: &str = "\
+template <class U> void h(U);
+struct S2 { friend void h<>(int); };
+template <class T> struct V { friend void h<int>(int); friend void h<>(T); };
+template <class T> struct Z { Z(); ~Z(); };
+template <class T> struct VM { friend Z<T>::Z(); friend Z<T>::~Z(); };
+template <class T> struct N { struct M { M(T); }; friend M::M(T); };
+class K;
+template <class T> struct TY { friend T; friend class K; };
+V<int> v; VM<int> vm; N<int> n; TY<int> ty;
+";
+    for compat in [19, 22] {
+        let u = unit(SRC, compat);
+        let ctx = format!("compat {compat}");
+        let entities = |line, inst| -> Vec<FriendEntity> {
+            friends_on_line(&u, line, inst).into_iter().map(|f| u.ast.friend_entity(f)).collect()
+        };
+        let h = decl_at(&u, "h", "1:25");
+        // `h<int>`, the specialization every one of these friends names.
+        let [FriendEntity::Redeclares(hi)] = entities(2, false)[..] else { panic!("{ctx}") };
+        assert_eq!(u.ast.spec_info(hi).map(|(_, i)| i.template), Some(h), "{ctx}");
+        assert_eq!(
+            entities(3, false),
+            [FriendEntity::Redeclares(hi), FriendEntity::NamedPerSpecialization(Some(h))],
+            "{ctx}"
+        );
+        assert_eq!(entities(3, true), [FriendEntity::Redeclares(hi); 2], "{ctx}");
+        // The pattern's members are the candidates; each specialization's
+        // friend redeclares its own class's member.
+        for line in [5, 6] {
+            for (written, inst) in entities(line, false).into_iter().zip(entities(line, true)) {
+                let FriendEntity::NamedPerSpecialization(Some(c)) = written else {
+                    panic!("{ctx}: line {line}: {written:?}")
+                };
+                let FriendEntity::Redeclares(m) = inst else { panic!("{ctx}: {inst:?}") };
+                assert_eq!(u.ast.instantiated_from(m), Some(c), "{ctx}: line {line}");
+            }
+            assert_eq!(entities(line, false).len(), if line == 5 { 2 } else { 1 }, "{ctx}");
+        }
+        assert_eq!(entities(8, false), [FriendEntity::Type; 2], "{ctx}");
+        assert_eq!(entities(8, true), [FriendEntity::Type; 2], "{ctx}");
+    }
+}
+
+const LATER: &str = "\
+template <class T> class C2 { template <class U> friend void gfresh(U); template <class U> friend struct SF; };
+template <class U> void gfresh(U);
+template <class U> class SF;
+template <class T> class D { friend void fdef(int) {} };
+void fdef(int);
+template <class T> class C3 { friend void late(int); template <class U> friend class Late; };
+C3<int> c3;
+template <class U> void late(U);
+void late(int);
+template <class U> class Late {};
+template <class T> class C5 { friend void other(int); };
+void other(long);
+template <class T> class C6 { friend void two(int); };
+template <class T> class C7 { friend void two(int); };
+void two(int);
+void two(int) {}
+template <class T> class C8 { friend void lk(int); };
+extern \"C++\" { void lk(int); }
+";
+
+/// WP-5134 review F3, every form: a namespace-scope declaration after a
+/// friend of a templated class that is the first declaration of its entity
+/// declares that entity, keyed by the friend: a class template declared
+/// with another class-key, the friends instantiated by a
+/// specialization before the namespace declaration (`C3<int>`), two friends
+/// of different class templates (the second joins the first), and a
+/// declaration in a linkage specification (`extern "C++"`). Not
+/// linked: a friend definition, which keeps a first declaration of its own
+/// (as when it redeclares, `a_pattern_friend_definition_keeps_its_own_first_declaration`),
+/// a declaration of another function (`other(long)`, and the function
+/// template `late` of line 8), and a function template (`gfresh`): its
+/// specializations are made from its first declaration's pattern, which,
+/// a friend's, would be a level deeper than the namespace template's.
+#[test]
+fn later_declarations_join_first_declaration_friends() {
+    let expected: [(&str, &[(&str, &str)]); 8] = [
+        ("gfresh", &[("1:62", "1:62"), ("2:25", "2:25")]),
+        ("SF", &[("1:106", "1:106"), ("3:26", "1:106")]),
+        ("fdef", &[("4:42", "4:42"), ("5:6", "5:6")]),
+        ("late", &[("6:43", "6:43"), ("8:25", "8:25"), ("9:6", "6:43")]),
+        ("Late", &[("6:86", "6:86"), ("10:26", "6:86")]),
+        ("other", &[("11:43", "11:43"), ("12:6", "12:6")]),
+        ("two", &[("13:43", "13:43"), ("14:43", "13:43"), ("15:6", "13:43"), ("16:6", "13:43")]),
+        ("lk", &[("17:43", "17:43"), ("18:21", "17:43")]),
+    ];
+    for compat in [19, 22] {
+        let u = unit(LATER, compat);
+        for (name, rows) in expected {
+            assert_eq!(decls_named(&u, name), owned(rows), "compat {compat}: {name}");
+        }
+        // `C3<int>`'s friends are the first declarations in the namespace:
+        // keyed by the pattern's friend too, and the namespace declarations
+        // redeclare them.
+        for (name, at, later) in [("late", "6:43", "9:6"), ("Late", "6:86", "10:26")] {
+            let ctx = format!("compat {compat}: {name}");
+            let (f, l) = (decl_at(&u, name, at), decl_at(&u, name, later));
+            let chain: Vec<DeclId> = u.ast.redecls_of(l).collect();
+            assert_eq!(chain.len(), 2, "{ctx}");
+            assert!(
+                !written(&u.ast, chain[1])
+                    || u.ast.decls.get(chain[1]).kind() == DeclKind::ClassTemplate,
+                "{ctx}"
+            );
+            assert_eq!((u.ast.first(chain[1]), u.ast.prev(chain[1])), (f, None), "{ctx}");
+            assert_eq!(u.ast.pattern_friend_first(chain[1]), Some(f), "{ctx}");
+            assert_eq!(
+                u.ast.friend_entity(friend_of(&u, f)),
+                FriendEntity::NewFriendOnly(f),
+                "{ctx}"
+            );
+        }
+        // The second friend of `two` redeclares the entity the first keys.
+        let (t1, t2) = (decl_at(&u, "two", "13:43"), decl_at(&u, "two", "14:43"));
+        assert_eq!(u.ast.friend_entity(friend_of(&u, t1)), FriendEntity::NewFriendOnly(t1));
+        assert_eq!(u.ast.friend_entity(friend_of(&u, t2)), FriendEntity::Redeclares(t1));
+        assert_eq!(u.ast.prev(t2), Some(t1));
+        assert!(u.ast.is_pattern_friend_link(t1) && u.ast.is_pattern_friend_link(t2));
+        let (n1, n2) = (decl_at(&u, "two", "15:6"), decl_at(&u, "two", "16:6"));
+        assert_eq!(u.ast.redecls_of(t1).collect::<Vec<_>>(), [n2, n1], "compat {compat}");
+        assert_eq!(u.ast.definition(t1), Some(n2), "compat {compat}");
+    }
+}
+
+/// The friend that is the first declaration stays invisible to ordinary
+/// lookup until the namespace declaration ([namespace.memdef]/3), which a
+/// call after it finds as before; the definition after it is the one called.
+#[test]
+fn a_first_declaration_friend_stays_hidden_from_lookup() {
+    const BEFORE: &str = "\
+template <class T> class C { friend void fresh(int); template <class U> friend class Fresh; };
+void use() { fresh(0); Fresh<int> *p; }
+void fresh(int);
+template <class U> class Fresh;
+";
+    const AFTER: &str = "\
+template <class T> class C { friend void fresh(int); };
+void fresh(int);
+void use() { fresh(0); }
+void fresh(int) {}
+C<int> c;
+";
+    for compat in [19, 22] {
+        let errs = errors(BEFORE, compat);
+        assert_eq!(errs.len(), 2, "compat {compat}: {errs:?}");
+        assert!(errs[0].contains("undeclared identifier 'fresh'"), "compat {compat}: {errs:?}");
+        assert!(errs[1].contains("no template named 'Fresh'"), "compat {compat}: {errs:?}");
+        let u = unit(AFTER, compat);
+        let (f, d, def) = (
+            decl_at(&u, "fresh", "1:42"),
+            decl_at(&u, "fresh", "2:6"),
+            decl_at(&u, "fresh", "4:6"),
+        );
+        assert_eq!(keys(&u, "fresh"), BTreeSet::from(["1:42".to_owned()]), "compat {compat}");
+        assert_eq!(u.ast.prev(def), Some(d), "compat {compat}");
+        assert_eq!(u.ast.definition(f), Some(def), "compat {compat}");
+        assert_eq!(friend_kind(&u, f), FriendKind::Undeclared, "compat {compat}");
+        assert!(!u.ast.redecls_of(def).any(|x| x == f), "compat {compat}");
     }
 }

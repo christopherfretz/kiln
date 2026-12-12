@@ -96,6 +96,15 @@ pub enum FriendEntity {
     /// declares it ([namespace.memdef]/3): the friend's own declaration
     /// (a template, for a friend template).
     NewFriendOnly(DeclId),
+    /// The friend's target depends on the enclosing template's
+    /// parameters, so it names an entity only in each specialization of
+    /// that template, whose instantiated friend answers `Redeclares`
+    /// ([temp.friend]/1): a qualified friend with a dependent qualifier
+    /// (`friend void W<T>::f();`), a dependent function template
+    /// specialization (`friend void h<>(T);`) or a dependent special
+    /// member (`friend Z<T>::Z();`). It holds the candidate the pattern's
+    /// lookup found (its first declaration), when there is one.
+    NamedPerSpecialization(Option<DeclId>),
     /// The friend names a type and declares nothing (`friend T;`, a
     /// qualified `friend class ns::C;`, or a class an earlier declaration
     /// declared).
@@ -128,22 +137,34 @@ impl Ast {
     /// The entity `fd`, a `Friend` declaration, declares (WP-5134): the
     /// entity it redeclares, keyed by [`Ast::first`] (a friend of a
     /// templated class's pattern included, [`Ast::link_pattern_friend`]),
-    /// or a new entity it is the first declaration of. A friend function
-    /// definition in a templated class keeps a first declaration of its
-    /// own (it defines the function only where it is instantiated); its
-    /// binding names the entity it redeclares.
+    /// a new entity it is the first declaration of, the candidate of a
+    /// friend matched per specialization of its templated class, or a
+    /// type. A friend function definition in a templated class keeps a
+    /// first declaration of its own (it defines the function only where
+    /// it is instantiated); its binding names the entity it redeclares.
     ///
     /// # Panics
     /// If `fd` is not a friend declaration.
     pub fn friend_entity(&self, fd: DeclId) -> FriendEntity {
-        let t = match self.decls.friend_target(fd) {
-            FriendTarget::Decl(t) | FriendTarget::Type { owned_tag: Some(t), .. } => t,
-            FriendTarget::Type { owned_tag: None, .. } => return FriendEntity::Type,
-        };
         // A template stands for its pattern, as for `first`.
         let entity = |d: DeclId| {
             let first = self.first(d);
             self.described_template(first).unwrap_or(first)
+        };
+        let binding = self.friend_binding(fd);
+        let t = match self.decls.friend_target(fd) {
+            FriendTarget::Decl(t) | FriendTarget::Type { owned_tag: Some(t), .. } => t,
+            // A function kept with its type only: a function template
+            // specialization, resolved now (to the specialization, as in a
+            // non-template class) unless it is dependent, or a dependent
+            // special member (spec/ast.md §23).
+            FriendTarget::Type { ty, owned_tag: None } if self.types.is_function(ty) => {
+                return match binding.bound {
+                    Some(b) if self.spec_info(b).is_some() => FriendEntity::Redeclares(entity(b)),
+                    b => FriendEntity::NamedPerSpecialization(b.map(entity)),
+                };
+            }
+            FriendTarget::Type { owned_tag: None, .. } => return FriendEntity::Type,
         };
         let own = entity(t);
         // A qualified friend names a declaration outside its class.
@@ -152,7 +173,12 @@ impl Ast {
         {
             return FriendEntity::Redeclares(own);
         }
-        match self.friend_binding(fd).bound.map(entity) {
+        // A qualified friend whose qualifier is dependent: sema declares
+        // it in the class and matches it per specialization.
+        if binding.rule == FriendBindingRule::Qualified {
+            return FriendEntity::NamedPerSpecialization(binding.bound.map(entity));
+        }
+        match binding.bound.map(entity) {
             Some(b) if b != own => FriendEntity::Redeclares(b),
             _ => FriendEntity::NewFriendOnly(own),
         }
