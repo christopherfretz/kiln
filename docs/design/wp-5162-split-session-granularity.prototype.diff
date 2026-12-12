@@ -1,0 +1,1361 @@
+diff --git a/crates/kiln_ast/src/ns_lookup_split.rs b/crates/kiln_ast/src/ns_lookup_split.rs
+index 7e95741e4..e32a82784 100644
+--- a/crates/kiln_ast/src/ns_lookup_split.rs
++++ b/crates/kiln_ast/src/ns_lookup_split.rs
+@@ -485,19 +485,16 @@ impl OpeningSplit {
+         sm: &SourceManager,
+         d: DeclId,
+     ) -> Result<NsRef, NsViewError> {
+-        let mut target = ast.shadow_using(d).unwrap_or(d);
+-        if let Some((_, spec)) = ast.spec_info(target)
+-            && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+-        {
+-            target = spec.template;
+-        }
++        let target = written_pattern(ast, ast.shadow_using(d).unwrap_or(d));
+         let mut member = target;
+         let mut parent = ast.decls.lexical_ctx(member).unwrap_or(ast.tu);
+         while !matches!(
+             ast.decls.get(parent).kind(),
+             DeclKind::Namespace | DeclKind::TranslationUnit
+         ) {
+-            member = parent;
++            // WP-5162: a member of an implicit instantiation (a hidden
++            // friend of `R<int>`) is placed where the template is written.
++            member = written_pattern(ast, parent);
+             let Some(next) = ast.decls.lexical_ctx(member) else {
+                 return Ok(NsRef::Real(ast.tu));
+             };
+@@ -1261,6 +1258,19 @@ fn verify_child_alignment(
+     Ok(())
+ }
+ 
++/// The declaration whose text places `d`: the template of an implicit
++/// instantiation, which writes no text of its own, and `d` otherwise.
++fn written_pattern(ast: &Ast, d: DeclId) -> DeclId {
++    match ast.spec_info(d) {
++        Some((_, spec))
++            if matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared) =>
++        {
++            spec.template
++        }
++        _ => d,
++    }
++}
++
+ fn decl_file_span(ast: &Ast, sm: &SourceManager, d: DeclId) -> Option<(Loc, Loc)> {
+     let ext = ast
+         .decl_extent(d)
+diff --git a/crates/kiln_driver/src/requal.rs b/crates/kiln_driver/src/requal.rs
+index 474f7e91b..952038b3d 100644
+--- a/crates/kiln_driver/src/requal.rs
++++ b/crates/kiln_driver/src/requal.rs
+@@ -977,9 +977,7 @@ fn check_namespace_spelling_impl(
+     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
+     let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
+     let rooted = rooted || (unchanged && original.rooted);
+-    if adl_call && !rooted && path.is_empty() {
+-        return Err(R::HiddenEntity);
+-    }
++    let adl_as_written = adl_call && !rooted && path.is_empty();
+     let definition =
+         if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
+     if rooted && definition.is_some_and(is_tag_definition_kind) {
+@@ -1005,6 +1003,15 @@ fn check_namespace_spelling_impl(
+         rooted,
+         check_boundary,
+     )?;
++    if adl_as_written {
++        // WP-5162: the call keeps its spelling; its candidates are compared.
++        if !scopes.is_only(row.enclosing.unwrap_or(session.ast.tu)) {
++            return Err(R::HiddenEntity);
++        }
++        adl_call::check_unqualified_call(session, (id, row), &original, scopes.first)?;
++        lookup.check_added_conflicts().map_err(lookup_refusal)?;
++        return Ok(path);
++    }
+     let name = original.name;
+     let original_lookup = session.original_lookup()?;
+     let expected = if adl_call {
+diff --git a/crates/kiln_driver/src/requal/adl_call.rs b/crates/kiln_driver/src/requal/adl_call.rs
+index 4bd1b5c75..1d565352e 100644
+--- a/crates/kiln_driver/src/requal/adl_call.rs
++++ b/crates/kiln_driver/src/requal/adl_call.rs
+@@ -33,14 +33,17 @@ use kiln_ast::decl::DeclKind;
+ use kiln_ast::exact_map::is_before_in_tu;
+ use kiln_ast::lookup::{LookupKind, NsLookupResult};
+ use kiln_ast::names::DeclNameKind;
+-use kiln_ast::ns_lookup::{NamespaceLookupAt, PositionedLookup};
++use kiln_ast::ns_lookup::{NamespaceLookupAt, NsRef, PositionedLookup};
+ use kiln_ast::written_refs::{
+     ROUTES_AMBIGUOUS, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
+ };
+ use kiln_ast::{Ast, DeclId};
+ use kiln_source::Loc;
+ 
+-use super::{RequalReason, RequalSession, WrittenName, found_key, is_function_name};
++use super::{
++    RequalReason, RequalSession, WrittenName, default_args, found_key, is_function_name,
++    lookup_refusal,
++};
+ 
+ /// A non-dependent unqualified call, written outside a macro, whose
+ /// lookup refused with `HiddenEntity` because argument-dependent lookup
+@@ -147,3 +150,155 @@ fn declaring_namespace(ast: &Ast, raw: DeclId) -> Option<DeclId> {
+     }
+     None
+ }
++
++/// WP-5162: certifies an argument-dependent call as written in the edited
++/// program. With `X`/`X'` the ordinary unqualified lookup sets at the call
++/// before and after the edit, `A'` the search of each namespace associated
++/// after the edit, and the friends of the associated classes unchanged
++/// (the argument types are the same entities, [basic.lookup.argdep]/3, 4),
++/// the edited call's candidates are `C' = X' + A' + friends`. Every entry
++/// of `X'` and `A'` is proved to be in the written call's candidates `C`,
++/// and the selected function is proved to be in `C'`; the selected function
++/// is better than every other viable candidate of `C`, so it is of `C'`
++/// ([over.match.best]/2).
++///
++/// The namespaces associated after the edit are the projected owners of
++/// the recorded bringers (the associated classes, enumerations and
++/// templates that brought each namespace, at their outermost class). Each
++/// is searched by qualified lookup, which holds the search without
++/// using-directives ([namespace.qual]/2): an over-approximation that only
++/// adds refusals.
++pub(super) fn check_unqualified_call(
++    session: &RequalSession<'_, '_>,
++    (id, row): (WrittenRefId, &WrittenRef),
++    original: &WrittenName,
++    enclosing: DeclId,
++) -> Result<(), RequalReason> {
++    use RequalReason as R;
++    let ast = session.ast;
++    let refs = &ast.written_refs;
++    if refs.route_state(id) != RouteState::Complete
++        || refs.route_flags(id) & ROUTES_AMBIGUOUS != 0
++        || row.enclosing.is_none()
++    {
++        return Err(R::HiddenEntity);
++    }
++    let adl = refs.adl_set(id).ok_or(R::HiddenEntity)?;
++    let before = session.original_lookup()?;
++    let after = session.edited_lookup()?;
++    let (at, name) = (original.start, original.name);
++    let ordinary = |lookup: &NamespaceLookupAt<'_, '_>, qualifier: &[_], rooted| {
++        lookup
++            .lookup(at, enclosing, qualifier, rooted, name, LookupKind::Ordinary)
++            .map_err(lookup_refusal)
++    };
++    let entries = |found: Option<PositionedLookup>| match found.map(|f| f.found) {
++        None | Some(NsLookupResult::NotFound) => Ok(Vec::new()),
++        Some(NsLookupResult::Found(entries)) => Ok(entries),
++        Some(NsLookupResult::Ambiguous(_)) => Err(R::QualifierUnstable),
++    };
++    let key = |lookup, decl, found| {
++        found_key(ast, lookup, LookupKind::Ordinary, decl, found).ok_or(R::NoEvidence)
++    };
++
++    // C, as far as it can be named: X and the declarations of the
++    // associated namespaces before the call.
++    let mut written = Vec::new();
++    for entry in entries(ordinary(before, &[], false)?)? {
++        written.push(key(before, entry.decl, entry.found)?.0);
++    }
++    let in_written = |decl: DeclId, found: DeclId| {
++        written.contains(&decl)
++            || (declaring_namespace(ast, found).is_some_and(|ns| adl.namespaces().contains(&ns))
++                && is_before_in_tu(session.sm, ast.decls.get(found).loc(), at))
++    };
++
++    // The namespaces associated after the edit.
++    let mut associated: Vec<NsRef> = Vec::new();
++    for (_, bringers) in adl.namespaces_with_bringers() {
++        if bringers.is_empty() {
++            return Err(R::HiddenEntity);
++        }
++        for &bringer in bringers {
++            let owner = session.projected_owner(outermost_class(ast, bringer))?;
++            // An inline namespace also associates its enclosing namespace
++            // ([basic.lookup.argdep]/3); that closure is not computed here.
++            if matches!(owner, NsRef::Real(ns) if ast.is_inline_namespace(ns)) {
++                return Err(R::HiddenEntity);
++            }
++            if !associated.contains(&owner) {
++                associated.push(owner);
++            }
++        }
++    }
++
++    // C' = X' + A' (+ the same friends): every entry is a function of C.
++    let mut edited: Vec<(DeclId, Option<NsRef>)> = Vec::new();
++    let mut admit = |decl: DeclId, found: DeclId, ns: Option<NsRef>| {
++        let (decl, _) = key(after, decl, found)?;
++        let function =
++            matches!(ast.decls.get(decl).kind(), DeclKind::Function | DeclKind::FunctionTemplate);
++        if !function || !in_written(decl, found) {
++            return Err(R::QualifierUnstable);
++        }
++        edited.push((decl, ns));
++        Ok(())
++    };
++    let unqualified = ordinary(after, &[], false)?;
++    if let Some(found) = &unqualified {
++        default_args::check_default_argument_scope(session, (id, row), name, found)?;
++    }
++    for entry in entries(unqualified)? {
++        admit(entry.decl, entry.found, None)?;
++    }
++    for &ns in &associated {
++        let path = after.path(ns).map_err(lookup_refusal)?.ok_or(R::HiddenEntity)?;
++        let found = ordinary(after, &path, true)?;
++        if let Some(found) = &found {
++            if found.namespace != Some(ns) {
++                return Err(R::QualifierUnstable);
++            }
++            default_args::check_default_argument_scope(session, (id, row), name, found)?;
++        }
++        for entry in entries(found)? {
++            admit(entry.decl, entry.found, Some(ns))?;
++        }
++    }
++
++    // The selected function is in C': a friend of an associated class, or
++    // found again by X' or in the part of its namespace that declares it.
++    for route in refs.routes(id) {
++        let selected = key(before, ast.strip_shadow(route.found), route.found)?.0;
++        match route.kind {
++            RouteKind::AdlFriend { .. } => {}
++            RouteKind::Ordinary { .. } => {
++                if !edited.iter().any(|&(decl, ns)| decl == selected && ns.is_none()) {
++                    return Err(R::QualifierUnstable);
++                }
++            }
++            RouteKind::AdlNamespace { .. } => {
++                let owner = session.projected_owner(route.found)?;
++                if !edited.iter().any(|&(decl, ns)| decl == selected && ns == Some(owner)) {
++                    return Err(R::QualifierUnstable);
++                }
++            }
++            _ => return Err(R::HiddenEntity),
++        }
++    }
++    if refs.routes(id).is_empty() { Err(R::HiddenEntity) } else { Ok(()) }
++}
++
++/// The outermost class enclosing `d` (or `d`): the declaration whose
++/// innermost enclosing namespace is associated ([basic.lookup.argdep]/3).
++fn outermost_class(ast: &Ast, d: DeclId) -> DeclId {
++    let mut d = d;
++    while let Some(ctx) = ast.decls.get(d).ctx() {
++        if matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
++            || ast.is_transparent(ctx)
++        {
++            break;
++        }
++        d = ctx;
++    }
++    d
++}
+diff --git a/crates/kiln_driver/src/requal/landing.rs b/crates/kiln_driver/src/requal/landing.rs
+index a219422b4..20da6cc15 100644
+--- a/crates/kiln_driver/src/requal/landing.rs
++++ b/crates/kiln_driver/src/requal/landing.rs
+@@ -775,6 +775,57 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
+     out
+ }
+ 
++/// WP-5176: the certificate of renaming the name of a root opening that a
++/// macro delivers. The token is edited once where it is written (a
++/// replacement list or an argument); every copy this unit preprocesses
++/// must be delivered as the name of an opening `renamed` accepts. Returns
++/// the number of copies, or the refusal with the file location of the
++/// copy it is about.
++pub(super) fn certify_header_site(
++    session: &RequalSession<'_, '_>,
++    name: Span,
++    new_root: Symbol,
++    renamed: impl Fn(Loc) -> bool,
++) -> Result<usize, (Option<Loc>, RequalReason)> {
++    use LandingReason as L;
++    use RequalReason as R;
++    let (sm, pp) = (session.sm, session.pp);
++    let whole = |reason| (None, reason);
++    check_record(session).map_err(whole)?;
++    let site = pp.written_range(sm, name).map_err(written_refusal).map_err(whole)?;
++    if site.place == Place::File {
++        return Err(whole(R::InsideMacroInvocation));
++    }
++    let w = sm.spelling_loc(name.lo);
++    if sm.offset_of(w) != Some((site.file, site.lo)) {
++        return Err(whole(R::Landing(L::Unrecorded)));
++    }
++    check_site(session, &site, w, (false, false), &[new_root]).map_err(whole)?;
++    let mut copies = 0;
++    for (_, fate) in pp.fates(sm, w) {
++        let at = fate_end(fate).map_err(|reason| whole(R::Landing(reason)))?;
++        let here = |reason| (Some(sm.expansion_loc(at)), reason);
++        let before = match pp.delivered_before(sm, at) {
++            Some(DeliveredBefore::Run) => Before::Site,
++            Some(DeliveredBefore::Token(prev)) => Before::Token {
++                at: prev,
++                kind: lex_at(session, prev).map_or(TokKind::Unknown, |t| t.kind),
++            },
++            Some(DeliveredBefore::Start) => Before::Start,
++            None => return Err(here(R::Landing(L::Unrecorded))),
++        };
++        check_landing(session, at, before, (false, false), &[new_root]).map_err(here)?;
++        if !renamed(at) {
++            return Err(here(R::Landing(L::LandingDiffers)));
++        }
++        copies += 1;
++    }
++    if copies == 0 {
++        return Err(whole(R::Landing(L::Unrecorded)));
++    }
++    Ok(copies)
++}
++
+ /// A KM-1 fate as a landing (`Delivered`) or the name it is refused by.
+ fn fate_end(fate: Fate) -> Result<Loc, LandingReason> {
+     use LandingReason as L;
+diff --git a/crates/kiln_driver/src/requal/split.rs b/crates/kiln_driver/src/requal/split.rs
+index 879cc4d46..7a9dac731 100644
+--- a/crates/kiln_driver/src/requal/split.rs
++++ b/crates/kiln_driver/src/requal/split.rs
+@@ -109,13 +109,25 @@ pub(super) fn build_split_session<'a, 'c>(
+         collect_and_propagate_segments(ast, sm, opts, segments)?;
+ 
+     // Validate every root opening whose initial segment moves (`namespace old_root` -> `new_root`).
+-    for &op in &order {
++    let renamed_root = |op: DeclId| {
+         let def = ast.namespace_def(op).expect("validated opening");
+-        if skip_cxx_linkage(ast, def.parent) == ast.tu {
++        (skip_cxx_linkage(ast, def.parent) == ast.tu && by_opening[&op][0].side == SplitSide::Moved)
++            .then_some(def)
++    };
++    // WP-5176: where the renamed headers' names are delivered.
++    let renamed: HashSet<Loc> =
++        order.iter().filter_map(|&op| renamed_root(op)?.name).map(|name| name.lo).collect();
++    for &op in &order {
++        if let Some(def) = renamed_root(op) {
+             let seg0 = by_opening[&op][0];
+-            if seg0.side == SplitSide::Moved {
+-                validate_renamed_root_header(&session, def, old_root, new_root, seg0.input_idx)?;
+-            }
++            validate_renamed_root_header(
++                &session,
++                def,
++                old_root,
++                new_root,
++                &renamed,
++                seg0.input_idx,
++            )?;
+         }
+     }
+ 
+@@ -650,19 +662,23 @@ fn validate_opening_tiling(
+     if segs.len() == 1 {
+         return Ok(());
+     }
+-    if def.lbrace.is_macro() {
+-        return Err(err(segs[0].input_idx, Some(def.lbrace), R::InsideMacroInvocation));
+-    }
++    // WP-5176: a brace delivered by a macro bounds the body by its
++    // outermost invocation, so every cut is file text outside it.
+     let rbrace = def.rbrace.expect("validated rbrace");
+-    if rbrace.is_macro() {
+-        return Err(err(
+-            segs.last().and_then(|s| s.input_idx),
+-            Some(rbrace),
+-            R::InsideMacroInvocation,
+-        ));
++    let rbrace = if rbrace.is_macro() { sm.expansion_span(rbrace).lo } else { rbrace };
++    let body_lo = if def.lbrace.is_macro() {
++        sm.expansion_span(def.lbrace).hi
++    } else {
++        kiln_lex::token_end(sm, ast.symbols(), def.lbrace, opts)
++            .ok_or_else(|| err(segs[0].input_idx, None, R::NoEvidence))?
++    };
++    if !body_lo.is_file() || !rbrace.is_file() {
++        return Err(err(segs[0].input_idx, None, R::InsideMacroInvocation));
++    }
++    if body_lo > rbrace {
++        // One invocation delivers both braces: the body has no file text.
++        return Err(err(segs[0].input_idx, Some(rbrace), R::InsideMacroInvocation));
+     }
+-    let body_lo = kiln_lex::token_end(sm, ast.symbols(), def.lbrace, opts)
+-        .ok_or_else(|| err(segs[0].input_idx, None, R::NoEvidence))?;
+     if sm.same_entry_distance(body_lo, rbrace).is_none() {
+         return Err(err(segs[0].input_idx, None, R::UnsupportedForm));
+     }
+@@ -693,6 +709,7 @@ fn validate_renamed_root_header(
+     root: kiln_ast::decl_extents::NamespaceDef,
+     old_root: Symbol,
+     new_root: Symbol,
++    renamed: &HashSet<Loc>,
+     seg_idx: Option<usize>,
+ ) -> Result<(), SplitSegmentRefusal> {
+     use RequalReason as R;
+@@ -705,6 +722,18 @@ fn validate_renamed_root_header(
+             R::UnsupportedForm,
+         ));
+     };
++    if name.lo.is_macro() || name.hi.is_macro() {
++        // WP-5176: the name is one token of a replacement list or of an
++        // argument; the rename is certified there and at every copy.
++        return super::landing::certify_header_site(session, name, new_root, |at| {
++            renamed.contains(&at)
++        })
++        .map(|_| ())
++        .map_err(|(at, reason)| {
++            let at = at.unwrap_or_else(|| session.sm.expansion_loc(name.lo));
++            SplitSegmentRefusal::new(seg_idx, Some(root.decl), Some(at), None, reason)
++        });
++    }
+     let raw = lex_written_name(session, name, name.hi).map_err(|reason| {
+         SplitSegmentRefusal::new(seg_idx, Some(root.decl), Some(name.lo), None, reason)
+     })?;
+@@ -820,22 +849,10 @@ fn validate_reopen_chain(
+         let Some(def) = ast.namespace_def(cur) else {
+             return Err(refuse(Some(cur), R::UnsupportedForm));
+         };
+-        if def.namespace_kw.is_macro()
+-            || def.inline_kw.is_some_and(Loc::is_macro)
+-            || def.name.is_some_and(|s| s.lo.is_macro() || s.hi.is_macro())
+-            || def.lbrace.is_macro()
+-            || def.rbrace.is_some_and(Loc::is_macro)
+-        {
+-            return Err(SplitSegmentRefusal::new(
+-                seg_idx,
+-                Some(def.decl),
+-                Some(b),
+-                Some(def.decl),
+-                R::InsideMacroInvocation,
+-            ));
+-        }
+-        if def.not_spelled
+-            || def.has_attrs
++        // WP-5176: the close and reopen are written in file text from the
++        // names of the declarations, so no header token is read: one
++        // delivered by a macro (`not_spelled`) does not refuse the cut.
++        if def.has_attrs
+             || def.inline_kw.is_some()
+             || ast
+                 .decls
+@@ -1028,6 +1045,9 @@ fn validate_no_straddle(
+         {
+             continue;
+         }
++        if writes_no_text(ast, d) {
++            continue;
++        }
+         if ast.modules.owner(d).unit != 0 {
+             return Err(SplitSegmentRefusal::new(
+                 segs[0].input_idx,
+@@ -1071,6 +1091,18 @@ fn validate_no_straddle(
+     Ok(())
+ }
+ 
++/// WP-5162: a member of a class template specialization that an implicit
++/// instantiation declared (the definition of `R<int>::h` instantiated from
++/// `template<class T> int R<T>::h = 0;`). It is listed in the namespace its
++/// pattern is written in, writes no text of its own and belongs to its
++/// class, so no boundary can cut it.
++fn writes_no_text(ast: &Ast, d: DeclId) -> bool {
++    ast.decl_extents.rows_of(d).next().is_none()
++        && ast
++            .member_spec_info(ast.first(d))
++            .is_some_and(|(_, member)| member.kind != SpecKind::ExplicitSpecialization)
++}
++
+ fn map_view_error(
+     ast: &Ast,
+     sm: &SourceManager,
+diff --git a/crates/kiln_driver/tests/ns_requal/wp5135.rs b/crates/kiln_driver/tests/ns_requal/wp5135.rs
+index 902cd6657..bb4ea0fcd 100644
+--- a/crates/kiln_driver/tests/ns_requal/wp5135.rs
++++ b/crates/kiln_driver/tests/ns_requal/wp5135.rs
+@@ -86,7 +86,8 @@ fn an_unqualified_or_macro_spelled_adl_call_keeps_the_refusal() {
+         let s = session(fe);
+         let r = call(fe, REPRO, "is_separator");
+         let tu = NsRef::Real(fe.ast.tu);
+-        assert_eq!(respell_admissible(&s, r, 0, tu, false), Err(RequalReason::HiddenEntity));
++        // WP-5162: nothing is edited, so the call keeps its candidates.
++        assert_eq!(respell_admissible(&s, r, 0, tu, false), Ok(vec![]));
+     });
+     let src = concat!(
+         "namespace llvm { struct Style {}; bool is_separator(char, Style); }\n",
+diff --git a/crates/kiln_driver/tests/ns_requal_in_place.rs b/crates/kiln_driver/tests/ns_requal_in_place.rs
+index 213bbf650..1ee22d9a6 100644
+--- a/crates/kiln_driver/tests/ns_requal_in_place.rs
++++ b/crates/kiln_driver/tests/ns_requal_in_place.rs
+@@ -307,3 +307,5 @@ mod wp4800;
+ mod wp4984;
+ #[path = "ns_requal_in_place/wp5136.rs"]
+ mod wp5136;
++#[path = "ns_requal_in_place/wp5162.rs"]
++mod wp5162;
+diff --git a/crates/kiln_driver/tests/ns_requal_in_place/wp5162.rs b/crates/kiln_driver/tests/ns_requal_in_place/wp5162.rs
+new file mode 100644
+index 000000000..49501692a
+--- /dev/null
++++ b/crates/kiln_driver/tests/ns_requal_in_place/wp5162.rs
+@@ -0,0 +1,857 @@
++//! WP-5162: a split session refuses per declaration and per spelling.
++//! A member that writes no text needs no placement evidence, a hidden
++//! friend is placed with its class template, and a call that ran
++//! argument-dependent lookup is certified as written by its candidates.
++
++use kiln_ast::ns_lookup::NsRef;
++use kiln_driver::{
++    LandingReason, OpeningWrapSegment, RequalSession, SplitSegmentRefusal, SplitSide,
++    respell_admissible, respell_admissible_projected,
++};
++use kiln_source::Loc;
++use kiln_source::symbol::Symbol;
++
++use super::member::clang;
++use super::*;
++
++use RequalReason as R;
++use SplitSide::{Moved, Retained};
++
++type Plan<'p> = &'p [(usize, &'p [(Option<&'p str>, Option<&'p str>, SplitSide)])];
++
++/// A session over the top-level `legacy` openings of `src`, in source
++/// order, each described by its segments (boundaries given as the text
++/// that starts there); the moved parts form `acme`.
++fn session<'a>(
++    fe: &'a FrontEnd<'_, '_>,
++    src: &str,
++    plan: Plan<'_>,
++) -> Result<RequalSession<'a, 'static>, SplitSegmentRefusal> {
++    let legacy = fe.ast.symbols().intern("legacy");
++    let openings: Vec<_> = fe
++        .ast
++        .namespace_defs()
++        .filter(|n| {
++            n.parent == fe.ast.tu && fe.ast.decls.get(n.decl).name().as_ident() == Some(legacy)
++        })
++        .map(|n| n.decl)
++        .collect();
++    let at = |needle: Option<&str>| {
++        needle
++            .map(|n| fe.sm.loc(fe.main_file.unwrap(), u32::try_from(src.find(n).unwrap()).unwrap()))
++    };
++    let mut edited = Vec::new();
++    let mut segments = Vec::new();
++    for &(idx, segs) in plan {
++        edited.push(openings[idx]);
++        for &(start, end, side) in segs {
++            let opening = openings[idx];
++            segments.push(OpeningWrapSegment { opening, start: at(start), end: at(end), side });
++        }
++    }
++    let acme = fe.ast.symbols().intern("acme");
++    RequalSession::with_split_segments(
++        fe.ast,
++        fe.sm,
++        fe.pp.record().unwrap(),
++        &edited,
++        &segments,
++        acme,
++        &[],
++    )
++}
++
++fn cut_at<'p>(cut: &'p str) -> [(Option<&'p str>, Option<&'p str>, SplitSide); 2] {
++    [(None, Some(cut), Retained), (Some(cut), None, Moved)]
++}
++
++/// The row of role `role` whose name starts where `needle` does.
++fn row_at(fe: &FrontEnd<'_, '_>, src: &str, needle: &str, role: RefRole) -> WrittenRefId {
++    let offset = u32::try_from(src.find(needle).unwrap()).unwrap();
++    let main = fe.main_file.unwrap();
++    fe.ast
++        .written_refs
++        .iter()
++        .find(|(_, r)| r.role == role && fe.sm.offset_of(r.range.lo) == Some((main, offset)))
++        .map_or_else(|| panic!("no {role:?} row at `{needle}`"), |(id, _)| id)
++}
++
++fn names(fe: &FrontEnd<'_, '_>, path: Result<Vec<Symbol>, R>) -> Result<String, R> {
++    path.map(|p| {
++        p.iter().map(|s| fe.ast.symbols().as_str(*s).to_owned()).collect::<Vec<_>>().join("::")
++    })
++}
++
++fn as_written(
++    fe: &FrontEnd<'_, '_>,
++    s: &RequalSession<'_, '_>,
++    id: WrittenRefId,
++) -> Result<String, R> {
++    names(fe, respell_admissible(s, id, 0, NsRef::Real(fe.ast.tu), false))
++}
++
++fn rooted(
++    fe: &FrontEnd<'_, '_>,
++    s: &RequalSession<'_, '_>,
++    id: WrittenRefId,
++    replaced: u8,
++) -> Result<String, R> {
++    names(fe, respell_admissible_projected(s, id, replaced, true))
++}
++
++fn ok(path: &str) -> Result<String, R> {
++    Ok(path.to_owned())
++}
++
++const REPRO: &str = "namespace legacy {
++template<class T> struct R { static int h; int f(); struct I { static int k; }; enum E { e0 }; friend int g(R){return 2;} };
++template<class T> int R<T>::h=0;
++template<class T> int R<T>::f(){return h;}
++template<class T> int R<T>::I::k=0;
++int m(){ R<int> r; return g(r)+R<int>::h+r.f()+R<int>::I::k+R<int>::e0; }
++}
++template struct legacy::R<char>;
++int u(){ return legacy::R<long>::h + legacy::m(); }
++";
++
++const REPRO_EDITED: &str = "namespace legacy {
++template<class T> struct R { static int h; int f(); struct I { static int k; }; enum E { e0 }; friend int g(R){return 2;} };
++template<class T> int R<T>::h=0;
++template<class T> int R<T>::f(){return h;}
++template<class T> int R<T>::I::k=0;
++}
++namespace acme {
++int m(){ ::legacy::R<int> r; return g(r)+::legacy::R<int>::h+r.f()+::legacy::R<int>::I::k+::legacy::R<int>::e0; }
++}
++template struct legacy::R<char>;
++int u(){ return legacy::R<long>::h + ::acme::m(); }
++int main(){ return u() == 2 ? 0 : 1; }
++";
++
++#[test]
++fn a_class_template_with_its_members_stays_while_its_user_moves() {
++    for compat in ["19", "22"] {
++        let sources = Sources::new("", REPRO);
++        sources.check(compat, |fe| {
++            let s = session(fe, REPRO, &[(0, &cut_at("int m()"))])
++                .unwrap_or_else(|e| panic!("{:?} {:?} {:?}", e.reason, e.opening, e.decl));
++            // The retained template is named from the moved function.
++            for (needle, role) in [
++                ("R<int> r", RefRole::Template),
++                ("R<int>::h+", RefRole::Nns),
++                ("R<int>::I::k+", RefRole::Nns),
++                ("R<int>::e0", RefRole::Nns),
++            ] {
++                let id = row_at(fe, REPRO, needle, role);
++                assert_eq!(as_written(fe, &s, id), Err(R::QualifierUnstable), "{needle}");
++                assert_eq!(rooted(fe, &s, id, 0), ok("legacy"), "{needle}");
++            }
++            // The hidden friend is still found through its class.
++            let g = row_at(fe, REPRO, "g(r)", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, g), ok(""));
++            assert_eq!(s.projected_ref_owner(g), Err(R::NotNamespaceMember));
++            assert_eq!(rooted(fe, &s, g, 0), Err(R::NotNamespaceMember));
++            // The member definitions and the explicit instantiation stay.
++            for (needle, role) in [
++                ("R<T>::h=0", RefRole::Nns),
++                ("R<T>::f()", RefRole::Nns),
++                ("R<T>::I::k=0", RefRole::Nns),
++                ("legacy::R<char>", RefRole::Nns),
++                ("R<char>", RefRole::SpecTarget),
++                ("legacy::R<long>", RefRole::Nns),
++            ] {
++                assert_eq!(as_written(fe, &s, row_at(fe, REPRO, needle, role)), ok(""), "{needle}");
++            }
++            let m = row_at(fe, REPRO, "m(); }", RefRole::Expr);
++            assert_eq!(rooted(fe, &s, m, 1), ok("acme"));
++        });
++        clang(&sources, compat, REPRO_EDITED, None);
++        clang(
++            &sources,
++            compat,
++            &REPRO_EDITED.replace("g(r)", "::legacy::g(r)"),
++            Some("no member named 'g' in namespace 'legacy'"),
++        );
++    }
++}
++
++#[test]
++fn instantiated_member_definitions_write_no_text() {
++    let nested = "namespace legacy {
++template<class T> struct R { struct I { static int k; }; };
++template<class T> int R<T>::I::k=0;
++int m(){ return R<int>::I::k; }
++}
++template struct legacy::R<char>;
++";
++    for compat in ["19", "22"] {
++        let sources = Sources::new("", nested);
++        sources.check(compat, |fe| {
++            let s = session(fe, nested, &[(0, &cut_at("int m()"))])
++                .unwrap_or_else(|e| panic!("{:?} {:?} {:?}", e.reason, e.opening, e.decl));
++            let r = row_at(fe, nested, "R<int>::I::k", RefRole::Nns);
++            assert_eq!(rooted(fe, &s, r, 0), ok("legacy"));
++        });
++        clang(
++            &sources,
++            compat,
++            "namespace legacy {
++template<class T> struct R { struct I { static int k; }; };
++template<class T> int R<T>::I::k=0;
++}
++namespace acme {
++int m(){ return ::legacy::R<int>::I::k; }
++}
++template struct legacy::R<char>;
++int main(){ return acme::m(); }
++",
++            None,
++        );
++    }
++}
++
++#[test]
++fn a_declarator_left_behind_by_its_namespace_refuses() {
++    let definition = "namespace legacy {
++template<class T> struct R { static int h; };
++template<class T> int R<T>::h=0;
++int m(){ return R<int>::h; }
++}
++";
++    let instantiation = "namespace legacy {
++template<class T> struct R { int f(){return 1;} };
++template struct R<char>;
++int m(){ R<int> r; return r.f(); }
++}
++";
++    for compat in ["19", "22"] {
++        let sources = Sources::new("", definition);
++        sources.check(compat, |fe| {
++            let s = session(fe, definition, &[(0, &cut_at("template<class T> int R<T>::h"))])
++                .unwrap_or_else(|e| panic!("{:?}", e.reason));
++            let r = row_at(fe, definition, "R<T>::h=0", RefRole::Nns);
++            assert_eq!(as_written(fe, &s, r), Err(R::QualifierUnstable));
++            assert_eq!(rooted(fe, &s, r, 0), Err(R::QualifierUnstable));
++        });
++        clang(
++            &sources,
++            compat,
++            "namespace legacy { template<class T> struct R { static int h; }; }
++namespace acme { template<class T> int ::legacy::R<T>::h=0; }
++int main(){}
++",
++            Some("cannot define or redeclare 'h' here"),
++        );
++        let sources = Sources::new("", instantiation);
++        sources.check(compat, |fe| {
++            let s = session(fe, instantiation, &[(0, &cut_at("template struct R<char>"))])
++                .unwrap_or_else(|e| panic!("{:?}", e.reason));
++            let r = row_at(fe, instantiation, "R<char>", RefRole::SpecTarget);
++            assert_eq!(as_written(fe, &s, r), Err(R::QualifierUnstable));
++            assert_eq!(rooted(fe, &s, r, 0), Err(R::QualifierUnstable));
++        });
++        clang(
++            &sources,
++            compat,
++            "namespace legacy { template<class T> struct R { int f(){return 1;} }; }
++namespace acme { template struct ::legacy::R<char>; }
++int main(){}
++",
++            Some("not in a namespace enclosing 'legacy'"),
++        );
++    }
++}
++
++#[test]
++fn an_argument_dependent_call_is_certified_by_its_candidates() {
++    // The class and its namespace-scope function move with the caller.
++    let together = "namespace legacy {
++int keep();
++struct A {};
++int g(A){ return 2; }
++int m(){ A a; return g(a); }
++}
++";
++    // The class moves, the function it is passed to stays.
++    let apart = "namespace legacy {
++int keep();
++struct A {};
++int g(A){ return 2; }
++int m(){ A a; return g(a); }
++}
++";
++    // A retained overload hid a global function from the written call.
++    let unhidden = "namespace legacy { template<class T> struct R; }
++int g(legacy::R<int>&);
++namespace legacy {
++int g(long);
++template<class T> struct R { friend int g(R){return 2;} };
++int m(){ R<int> r; return g(r); }
++}
++";
++    for compat in ["19", "22"] {
++        let sources = Sources::new("", together);
++        sources.check(compat, |fe| {
++            let s = session(fe, together, &[(0, &cut_at("struct A"))])
++                .unwrap_or_else(|e| panic!("{:?}", e.reason));
++            assert_eq!(as_written(fe, &s, row_at(fe, together, "g(a)", RefRole::Expr)), ok(""));
++        });
++        clang(
++            &sources,
++            compat,
++            "namespace legacy { int keep(); }
++namespace acme { struct A {}; int g(A){ return 2; } int m(){ A a; return g(a); } }
++int main(){ return acme::m() == 2 ? 0 : 1; }
++",
++            None,
++        );
++        let sources = Sources::new("", apart);
++        sources.check(compat, |fe| {
++            let plan: Plan<'_> = &[(
++                0,
++                &[
++                    (None, Some("struct A"), Retained),
++                    (Some("struct A"), Some("int g(A)"), Moved),
++                    (Some("int g(A)"), Some("int m()"), Retained),
++                    (Some("int m()"), None, Moved),
++                ],
++            )];
++            let s = session(fe, apart, plan).unwrap_or_else(|e| panic!("{:?}", e.reason));
++            let g = row_at(fe, apart, "g(a)", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, g), Err(R::QualifierUnstable));
++            assert_eq!(rooted(fe, &s, g, 0), ok("legacy"));
++        });
++        let edited = "namespace legacy { int keep(); }
++namespace acme { struct A {}; }
++namespace legacy { int g(::acme::A){ return 2; } }
++namespace acme { int m(){ A a; return g(a); } }
++int main(){ return acme::m() == 2 ? 0 : 1; }
++";
++        clang(&sources, compat, edited, Some("use of undeclared identifier 'g'"));
++        clang(&sources, compat, &edited.replace("return g(a)", "return ::legacy::g(a)"), None);
++        let sources = Sources::new("", unhidden);
++        sources.check(compat, |fe| {
++            let s = session(fe, unhidden, &[(1, &cut_at("int m()"))])
++                .unwrap_or_else(|e| panic!("{:?}", e.reason));
++            let g = row_at(fe, unhidden, "g(r)", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, g), Err(R::QualifierUnstable));
++        });
++        clang(
++            &sources,
++            compat,
++            "namespace legacy { template<class T> struct R; }
++int g(legacy::R<int>&);
++namespace legacy {
++int g(long);
++template<class T> struct R { friend int g(R){return 2;} };
++}
++namespace acme { int m(){ ::legacy::R<int> r; return g(r); } }
++int main(){ return acme::m() == 2 ? 0 : 1; }
++",
++            Some("call to 'g' is ambiguous"),
++        );
++    }
++}
++
++#[test]
++fn the_example_in_a_macro_opened_namespace() {
++    let one = "#define OPEN namespace legacy {
++#define CLOSE }
++OPEN
++template<class T> struct R { static int h; friend int g(R){return 2;} };
++template<class T> int R<T>::h=0;
++int m(){ R<int> r; return g(r)+R<int>::h; }
++CLOSE
++";
++    let two = "#define OPEN namespace legacy {
++#define CLOSE }
++OPEN
++template<class T> struct R { static int h; friend int g(R){return 2;} };
++template<class T> int R<T>::h=0;
++CLOSE
++namespace legacy {
++int m(){ R<int> r; return g(r)+R<int>::h; }
++}
++";
++    for compat in ["19", "22"] {
++        let sources = Sources::new("", one);
++        sources.check(compat, |fe| {
++            let s = session(fe, one, &[(0, &cut_at("int m()"))])
++                .unwrap_or_else(|e| panic!("{:?}", e.reason));
++            let r = row_at(fe, one, "R<int> r", RefRole::Template);
++            assert_eq!(as_written(fe, &s, r), Err(R::QualifierUnstable));
++            assert_eq!(rooted(fe, &s, r, 0), ok("legacy"));
++            assert_eq!(as_written(fe, &s, row_at(fe, one, "g(r)", RefRole::Expr)), ok(""));
++        });
++        clang(
++            &sources,
++            compat,
++            "#define OPEN namespace legacy {
++#define CLOSE }
++OPEN
++template<class T> struct R { static int h; friend int g(R){return 2;} };
++template<class T> int R<T>::h=0;
++} namespace acme {
++int m(){ ::legacy::R<int> r; return g(r)+::legacy::R<int>::h; }
++CLOSE
++int main(){ return acme::m() == 2 ? 0 : 1; }
++",
++            None,
++        );
++        let sources = Sources::new("", two);
++        sources.check(compat, |fe| {
++            // The macro-opened opening is left out of the plan: it stays.
++            let s = session(fe, two, &[(1, &[(None, None, Moved)])])
++                .unwrap_or_else(|e| panic!("{:?}", e.reason));
++            let r = row_at(fe, two, "R<int> r", RefRole::Template);
++            assert_eq!(rooted(fe, &s, r, 0), ok("legacy"));
++            assert_eq!(as_written(fe, &s, row_at(fe, two, "g(r)", RefRole::Expr)), ok(""));
++        });
++        clang(
++            &sources,
++            compat,
++            "#define OPEN namespace legacy {
++#define CLOSE }
++OPEN
++template<class T> struct R { static int h; friend int g(R){return 2;} };
++template<class T> int R<T>::h=0;
++CLOSE
++namespace acme {
++int m(){ ::legacy::R<int> r; return g(r)+::legacy::R<int>::h; }
++}
++int main(){ return acme::m() == 2 ? 0 : 1; }
++",
++            None,
++        );
++    }
++}
++
++/// WP-5176: the braces of the opening come from macros, the cuts are file
++/// text between members, and the close and reopen are written in file text
++/// from the names of the declarations.
++#[test]
++fn a_macro_opened_namespace_is_cut_in_file_text() {
++    let root = "#define OPEN namespace legacy {
++#define CLOSE }
++OPEN
++int keep = 1;
++int move_me = 2;
++CLOSE
++int u(){ return legacy::keep + legacy::move_me; }
++";
++    let nested = "#define OPEN namespace legacy::sub {
++#define CLOSE }
++OPEN
++int keep = 1;
++int move_me = 2;
++int tail(){ return keep + move_me; }
++CLOSE
++";
++    for compat in ["19", "22"] {
++        let sources = Sources::new("", root);
++        sources.check(compat, |fe| {
++            let plan: Plan<'_> = &[(
++                0,
++                &[
++                    (None, Some("int move_me"), Retained),
++                    (Some("int move_me"), Some("CLOSE\nint u"), Moved),
++                    (Some("CLOSE\nint u"), None, Retained),
++                ],
++            )];
++            let s = session(fe, root, plan)
++                .unwrap_or_else(|e| panic!("{:?} {:?}", e.reason, e.opening));
++            let keep = row_at(fe, root, "keep + legacy", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, keep), ok(""));
++            let moved = row_at(fe, root, "move_me; }", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, moved), Err(R::QualifierUnstable));
++            assert_eq!(rooted(fe, &s, moved, 1), ok("acme"));
++        });
++        clang(
++            &sources,
++            compat,
++            "#define OPEN namespace legacy {
++#define CLOSE }
++OPEN
++int keep = 1;
++} namespace acme {
++int move_me = 2;
++} namespace legacy {
++CLOSE
++int u(){ return legacy::keep + ::acme::move_me; }
++int main(){ return u() == 3 ? 0 : 1; }
++",
++            None,
++        );
++        let sources = Sources::new("", nested);
++        sources.check(compat, |fe| {
++            let defs: Vec<_> = fe.ast.namespace_defs().collect();
++            let at = |n: &str| {
++                let offset = u32::try_from(nested.find(n).unwrap()).unwrap();
++                Some(fe.sm.loc(fe.main_file.unwrap(), offset))
++            };
++            let mut segments = Vec::new();
++            for def in &defs {
++                let seg =
++                    |start, end, side| OpeningWrapSegment { opening: def.decl, start, end, side };
++                segments.push(seg(None, at("int move_me"), Retained));
++                segments.push(seg(at("int move_me"), at("int tail"), Moved));
++                segments.push(seg(at("int tail"), None, Retained));
++            }
++            let acme = fe.ast.symbols().intern("acme");
++            let pp = fe.pp.record().unwrap();
++            let root = defs.iter().find(|d| d.component_index == 0).unwrap().decl;
++            let s = RequalSession::with_split_segments(
++                fe.ast,
++                fe.sm,
++                pp,
++                &[root],
++                &segments,
++                acme,
++                &[],
++            )
++            .unwrap_or_else(|e| panic!("{:?} {:?}", e.reason, e.opening));
++            let keep = row_at(fe, nested, "keep + move_me", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, keep), ok(""));
++            let moved = row_at(fe, nested, "move_me; }", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, moved), Err(R::QualifierUnstable));
++            assert_eq!(rooted(fe, &s, moved, 0), ok("acme::sub"));
++        });
++        let edited = "#define OPEN namespace legacy::sub {
++#define CLOSE }
++OPEN
++int keep = 1;
++} namespace acme::sub {
++int move_me = 2;
++} namespace legacy::sub {
++int tail(){ return keep + ::acme::sub::move_me; }
++CLOSE
++int main(){ return legacy::sub::tail() == 3 ? 0 : 1; }
++";
++        clang(&sources, compat, edited, None);
++        // One brace closes the nested definition: a reopen with two does
++        // not pair with the macro's single `}`.
++        clang(
++            &sources,
++            compat,
++            &edited.replace(
++                "namespace legacy::sub {\nint tail",
++                "namespace legacy { namespace sub {\nint tail",
++            ),
++            Some("expected '}'"),
++        );
++    }
++}
++
++const WHOLE: Plan<'static> = &[(0, &[(None, None, Moved)])];
++
++/// WP-5176: the name of a root opening that a macro delivers is renamed
++/// once, where it is written, when every copy of that token is the name
++/// of an opening whose header the plan renames.
++#[test]
++fn a_macro_held_root_name_is_renamed_where_it_is_written() {
++    let both: Plan<'_> = &[(0, &[(None, None, Moved)]), (1, &[(None, None, Moved)])];
++    let moved_first: Plan<'_> =
++        &[(0, &[(None, Some("int keep"), Moved), (Some("int keep"), None, Retained)])];
++    // (source, plan, the edited source).
++    let certified: &[(&str, Plan<'_>, &str)] = &[
++        (
++            "#define OPEN namespace legacy {\n#define CLOSE }\nOPEN\nint a = 3;\nCLOSE\n",
++            WHOLE,
++            "#define OPEN namespace acme {\n#define CLOSE }\nOPEN\nint a = 3;\nCLOSE\n\
++             int main(){ return acme::a == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define OPEN namespace legacy {\n#define CLOSE }\nOPEN\nint move_me = 2;\n\
++             int keep = 1;\nCLOSE\n",
++            moved_first,
++            "#define OPEN namespace acme {\n#define CLOSE }\nOPEN\nint move_me = 2;\n\
++             } namespace legacy {\nint keep = 1;\nCLOSE\n\
++             int main(){ return legacy::keep + acme::move_me == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define OPEN namespace legacy {\n#define CLOSE }\nOPEN\nint a = 1;\nCLOSE\n\
++             OPEN\nint b = 2;\nCLOSE\n",
++            both,
++            "#define OPEN namespace acme {\n#define CLOSE }\nOPEN\nint a = 1;\nCLOSE\n\
++             OPEN\nint b = 2;\nCLOSE\nint main(){ return acme::a + acme::b == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define BEGIN(n) namespace n {\n#define END }\nBEGIN(legacy)\nint a = 3;\nEND\n",
++            WHOLE,
++            "#define BEGIN(n) namespace n {\n#define END }\nBEGIN(acme)\nint a = 3;\nEND\n\
++             int main(){ return acme::a == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define OPEN namespace legacy::sub {\n#define CLOSE }\nOPEN\nint a = 3;\nCLOSE\n",
++            WHOLE,
++            "#define OPEN namespace acme::sub {\n#define CLOSE }\nOPEN\nint a = 3;\nCLOSE\n\
++             int main(){ return acme::sub::a == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define NAME legacy\nnamespace NAME { int a = 3; }\n",
++            WHOLE,
++            "#define NAME acme\nnamespace NAME { int a = 3; }\n\
++             int main(){ return acme::a == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define IN(...) namespace legacy { __VA_ARGS__ }\nIN(int a = 1; int b = 2;)\n",
++            WHOLE,
++            "#define IN(...) namespace acme { __VA_ARGS__ }\nIN(int a = 1; int b = 2;)\n\
++             int main(){ return acme::a + acme::b == 3 ? 0 : 1; }\n",
++        ),
++    ];
++    let two = "#define OPEN namespace legacy {\n#define CLOSE }\nOPEN\nint a = 1;\nCLOSE\n\
++               OPEN\nint b = 2;\nCLOSE\n";
++    // (source, plan, reason, what clang says of the renamed token).
++    let refused: &[(&str, Plan<'_>, fn(Symbol) -> R, Option<&str>)] = &[
++        // The second opening keeps its header.
++        (two, WHOLE, |_| R::Landing(LandingReason::LandingDiffers), None),
++        (
++            "#define NAME legacy\n#define STR2(x) #x\n#define STR(x) STR2(x)\n\
++             namespace NAME { int a; }\nconst char* tag = STR(NAME);\n",
++            WHOLE,
++            |_| R::Landing(LandingReason::Stringized),
++            None,
++        ),
++        (
++            "#define BEGIN(n) namespace n { const char* tag = #n;\n#define END }\n\
++             BEGIN(legacy)\nint a;\nEND\n",
++            WHOLE,
++            |_| R::Landing(LandingReason::Stringized),
++            None,
++        ),
++        // A copy that is a qualifier needs its own certificate.
++        (
++            "#define NAME legacy\nnamespace NAME { int a; }\nint u(){ return NAME::a; }\n",
++            WHOLE,
++            |_| R::Landing(LandingReason::LandingDiffers),
++            None,
++        ),
++        (
++            "#define OPEN namespace legacy {\n#define CLOSE }\n#define acme 1\nOPEN\nint a;\n\
++             CLOSE\n",
++            WHOLE,
++            R::QualifierIsMacro,
++            Some("expected identifier or '{'"),
++        ),
++        (
++            "#define BEGIN(acme) namespace legacy { int acme;\n#define END }\nBEGIN(x)\n\
++             int a;\nEND\n",
++            WHOLE,
++            |_| R::Landing(LandingReason::QualifierIsParameter),
++            None,
++        ),
++        (
++            "#define OPEN namespace legacy {\n#define OPEN namespace legacy {\n#define CLOSE }\n\
++             OPEN\nint a;\nCLOSE\n",
++            WHOLE,
++            |_| R::Landing(LandingReason::MacroRedefined),
++            None,
++        ),
++    ];
++    for compat in ["19", "22"] {
++        for &(src, plan, edited) in certified {
++            let sources = Sources::new("", src);
++            sources.check(compat, |fe| {
++                session(fe, src, plan).unwrap_or_else(|e| panic!("{src}: {:?}", e.reason));
++            });
++            clang(&sources, compat, edited, None);
++        }
++        for &(src, plan, reason, error) in refused {
++            let sources = Sources::new("", src);
++            sources.check(compat, |fe| {
++                let refusal = session(fe, src, plan).err().unwrap_or_else(|| panic!("{src}"));
++                assert_eq!(refusal.reason, reason(fe.ast.symbols().intern("acme")), "{src}");
++                assert!(refusal.opening.is_some());
++                assert!(refusal.boundary.is_some_and(Loc::is_file), "{src}");
++            });
++            if let Some(error) = error {
++                clang(
++                    &sources,
++                    compat,
++                    &src.replace("namespace legacy", "namespace acme"),
++                    Some(error),
++                );
++            }
++        }
++        // `with_retained_openings` is the same plan: whole openings move.
++        let (src, _, edited) = certified[0];
++        let sources = Sources::new("", src);
++        sources.check(compat, |fe| {
++            let acme = fe.ast.symbols().intern("acme");
++            let pp = fe.pp.record().unwrap();
++            let opening = fe.ast.namespace_defs().next().unwrap().decl;
++            RequalSession::with_retained_openings(fe.ast, fe.sm, pp, &[opening], acme, &[])
++                .unwrap_or_else(|reason| panic!("{reason:?}"));
++        });
++        clang(&sources, compat, edited, None);
++        Sources::new("", two).check(compat, |fe| {
++            let acme = fe.ast.symbols().intern("acme");
++            let pp = fe.pp.record().unwrap();
++            let opening = fe.ast.namespace_defs().next().unwrap().decl;
++            let refusal =
++                RequalSession::with_retained_openings(fe.ast, fe.sm, pp, &[opening], acme, &[])
++                    .err();
++            assert_eq!(refusal, Some(R::Landing(LandingReason::LandingDiffers)));
++        });
++        // The opening that shares the macro with one that stays is moved
++        // without the rename: an empty retained segment keeps the header.
++        let sources = Sources::new("", two);
++        sources.check(compat, |fe| {
++            let refusal = session(fe, two, WHOLE).err().unwrap();
++            let at = u32::try_from(two.rfind("OPEN").unwrap()).unwrap();
++            assert_eq!(fe.sm.offset_of(refusal.boundary.unwrap()).map(|(_, o)| o), Some(at));
++            session(fe, two, &[(0, &cut_at("int a"))]).unwrap_or_else(|e| panic!("{:?}", e.reason));
++        });
++        clang(
++            &sources,
++            compat,
++            "#define OPEN namespace legacy {\n#define CLOSE }\nOPEN\n} namespace acme {\n\
++             int a = 1;\nCLOSE\nOPEN\nint b = 2;\nCLOSE\n\
++             int main(){ return acme::a + legacy::b == 3 ? 0 : 1; }\n",
++            None,
++        );
++    }
++}
++
++/// A session that cuts every opening of `src` at `cut`: retained before
++/// it, moved after it.
++fn cut_all<'a>(
++    fe: &'a FrontEnd<'_, '_>,
++    src: &str,
++    cut: &str,
++) -> Result<RequalSession<'a, 'static>, SplitSegmentRefusal> {
++    let offset = u32::try_from(src.find(cut).unwrap()).unwrap();
++    let at = Some(fe.sm.loc(fe.main_file.unwrap(), offset));
++    let defs: Vec<_> = fe.ast.namespace_defs().collect();
++    let mut segments = Vec::new();
++    for def in &defs {
++        let opening = def.decl;
++        segments.push(OpeningWrapSegment { opening, start: None, end: at, side: Retained });
++        segments.push(OpeningWrapSegment { opening, start: at, end: None, side: Moved });
++    }
++    let roots: Vec<_> = defs.iter().filter(|d| d.parent == fe.ast.tu).map(|d| d.decl).collect();
++    let acme = fe.ast.symbols().intern("acme");
++    let pp = fe.pp.record().unwrap();
++    RequalSession::with_split_segments(fe.ast, fe.sm, pp, &roots, &segments, acme, &[])
++}
++
++/// WP-5176: a cut reads no header text, whichever header token a macro
++/// delivers and whatever stands between the header tokens.
++#[test]
++fn a_cut_reads_no_header_text() {
++    // (source, the edited source).
++    let cases: &[(&str, &str)] = &[
++        (
++            "#define OPEN namespace legacy { namespace d {\n#define CLOSE } }\nOPEN\n\
++             int keep = 1;\nint move_me = 2;\nCLOSE\n",
++            "#define OPEN namespace legacy { namespace d {\n#define CLOSE } }\nOPEN\n\
++             int keep = 1;\n} } namespace acme { namespace d {\nint move_me = 2;\nCLOSE\n\
++             int main(){ return legacy::d::keep + acme::d::move_me == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define NAME legacy\nnamespace NAME {\nint keep = 1;\nint move_me = 2;\n}\n",
++            "#define NAME legacy\nnamespace NAME {\nint keep = 1;\n} namespace acme {\n\
++             int move_me = 2;\n}\n\
++             int main(){ return legacy::keep + acme::move_me == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define NS namespace\nNS legacy {\nint keep = 1;\nint move_me = 2;\n}\n",
++            "#define NS namespace\nNS legacy {\nint keep = 1;\n} namespace acme {\n\
++             int move_me = 2;\n}\n\
++             int main(){ return legacy::keep + acme::move_me == 3 ? 0 : 1; }\n",
++        ),
++        (
++            "#define EMPTY\nnamespace legacy EMPTY {\nint keep = 1;\nint move_me = 2;\n}\n",
++            "#define EMPTY\nnamespace legacy EMPTY {\nint keep = 1;\n} namespace acme {\n\
++             int move_me = 2;\n}\n\
++             int main(){ return legacy::keep + acme::move_me == 3 ? 0 : 1; }\n",
++        ),
++    ];
++    for compat in ["19", "22"] {
++        for &(src, edited) in cases {
++            let sources = Sources::new("", src);
++            sources.check(compat, |fe| {
++                cut_all(fe, src, "int move_me").unwrap_or_else(|e| panic!("{src}: {:?}", e.reason));
++            });
++            clang(&sources, compat, edited, None);
++        }
++        // A boundary before the end of the invocation that opens the
++        // namespace is not in its body.
++        let src = "#define OPEN namespace legacy {\n#define CLOSE }\nOPEN\nint keep;\nCLOSE\n";
++        Sources::new("", src).check(compat, |fe| {
++            let refusal = cut_all(fe, src, "OPEN\nint keep").err().unwrap();
++            assert!(refusal.opening.is_some());
++        });
++    }
++}
++
++/// WP-5176: what a cut refuses does not depend on where the header is
++/// written.
++#[test]
++fn a_macro_opened_namespace_refuses_a_cut_as_file_text_does() {
++    let cut: Plan<'_> = &[(0, &cut_at("int move_me"))];
++    let cases: &[(&str, R)] = &[
++        (
++            "#define OPEN namespace legacy { inline namespace v1 {\n#define CLOSE } }\nOPEN\n\
++             int keep;\nint move_me;\nCLOSE\n",
++            R::UnsupportedForm,
++        ),
++        (
++            "namespace legacy { inline namespace v1 {\nint keep;\nint move_me;\n} }\n",
++            R::UnsupportedForm,
++        ),
++        (
++            "#define OPEN namespace [[deprecated]] legacy {\n#define CLOSE }\nOPEN\nint keep;\n\
++             int move_me;\nCLOSE\n",
++            R::UnsupportedForm,
++        ),
++        ("namespace [[deprecated]] legacy {\nint keep;\nint move_me;\n}\n", R::UnsupportedForm),
++        // One invocation delivers both braces: no cut is file text.
++        (
++            "#define IN(...) namespace legacy { __VA_ARGS__ }\nIN(int keep; int move_me;)\n",
++            R::InsideMacroInvocation,
++        ),
++    ];
++    let with_members = "#define OPEN namespace legacy { int first = 1;\n\
++                        #define CLOSE int last = 8; }\nOPEN\nint keep = 2;\nint move_me = 4;\n\
++                        CLOSE\nint u(){ return legacy::first + legacy::last; }\n";
++    for compat in ["19", "22"] {
++        for &(src, reason) in cases {
++            Sources::new("", src).check(compat, |fe| {
++                let refusal = session(fe, src, cut).err().unwrap_or_else(|| panic!("{src}"));
++                assert_eq!(refusal.reason, reason, "{src}");
++                assert!(refusal.opening.is_some());
++            });
++        }
++        // Members the macros deliver are placed by their invocations.
++        let sources = Sources::new("", with_members);
++        sources.check(compat, |fe| {
++            let s = session(fe, with_members, cut).unwrap_or_else(|e| panic!("{:?}", e.reason));
++            let first = row_at(fe, with_members, "first + legacy", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, first), ok(""));
++            let last = row_at(fe, with_members, "last; }", RefRole::Expr);
++            assert_eq!(as_written(fe, &s, last), Err(R::QualifierUnstable));
++            assert_eq!(rooted(fe, &s, last, 1), ok("acme"));
++        });
++        clang(
++            &sources,
++            compat,
++            "#define OPEN namespace legacy { int first = 1;\n#define CLOSE int last = 8; }\n\
++             OPEN\nint keep = 2;\n} namespace acme {\nint move_me = 4;\nCLOSE\n\
++             int u(){ return legacy::first + ::acme::last; }\n\
++             int main(){ return u() == 9 ? 0 : 1; }\n",
++            None,
++        );
++        // Reopened without `inline`, the moved part is no longer a member
++        // of the enclosing namespace: why an inline chain refuses.
++        clang(
++            &sources,
++            compat,
++            "#define OPEN namespace legacy { inline namespace v1 {\n#define CLOSE } }\nOPEN\n\
++             int keep = 1;\n} } namespace acme { namespace v1 {\nint move_me = 2;\nCLOSE\n\
++             int main(){ return acme::move_me; }\n",
++            Some("no member named 'move_me' in namespace 'acme'"),
++        );
++    }
++}
