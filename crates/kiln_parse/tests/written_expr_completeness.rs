@@ -1022,8 +1022,9 @@ fn regression_gate_written_refs_corpus_orphans() {
     // since extent-head-gaps.cpp's rule S rows: a static data member written
     // as the argument of an alias template's reference template parameter
     // (`SN2<SM2<Meta>::s>`, lines 261, 283 and 366), an extent no walk
-    // reaches.
-    const MAX_EXTENT_ORPHANS: usize = 76;
+    // reaches. 80 since late-charge-selection.cpp: the same form once per
+    // section (`YB1<SB1<IC<long, 0>>::s>` and its three twins).
+    const MAX_EXTENT_ORPHANS: usize = 80;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
