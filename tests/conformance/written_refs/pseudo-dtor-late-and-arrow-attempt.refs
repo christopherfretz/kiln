@@ -13,7 +13,7 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 35:20-35:29  type  'ArrowCirc' -> ArrowCirc@35:8 in=ArrowCirc::operator->@35:30 how=injected
 44:29-44:30  type  'T' -> T@44:17 in=L@44:27
 44:51-44:52  type  'T' -> T@44:17 in=L@44:27
-44:48-44:50  expr  'dv' -> (dependent) in=L@44:27 def=1+adl
+44:48-44:50  expr  'dv' -> (dependent) in=L@44:27 held def=1+adl
 44:48-44:50  expr  'dv' def=dv@21:24
 44:48-44:50  expr  'dv' -> dv<En &>@21:24 found=dv@21:24 key=partial:L@44:27<En, void> adl-ns= routes=ord(::->dv@21:24) failed
 44:48-44:50  expr  'dv' -> dv<Inc &>@21:24 found=dv@21:24 key=partial:L@44:27<Inc, void> adl-ns= routes=ord(::->dv@21:24) failed
@@ -22,7 +22,7 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 44:48-44:50  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:L@44:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
 44:48-44:50  expr  'dv' -> dv<int (&)[2]>@21:24 found=dv@21:24 key=partial:L@44:27<int[2], void> adl-ns= routes=ord(::->dv@21:24) failed
 44:48-44:50  expr  'dv' -> dv<int *&>@21:24 found=dv@21:24 key=partial:L@44:27<int *, void> adl-ns= routes=ord(::->dv@21:24) failed
-44:59-44:60  type  'Q' -> (dependent) tilde=44:58 in=L@44:27
+44:59-44:60  type  'Q' -> (dependent) tilde=44:58 in=L@44:27 held
 44:59-44:60  type  'Q' -> (unresolved) key=partial:L@44:27<En, void> failed
 44:59-44:60  type  'Q' -> (unresolved) key=partial:L@44:27<Inc, void> naming=Inc@38:8 failed
 44:59-44:60  type  'Q' -> (unresolved) key=partial:L@44:27<Z, void> naming=Z@24:8 failed
@@ -52,13 +52,13 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 51:24-51:25  expr  'v' -> L<Inc>::v@43:67 q=51:16 in=static_assert@51:1
 55:30-55:31  type  'T' -> T@55:17 in=LT@55:27
 55:52-55:53  type  'T' -> T@55:17 in=LT@55:27
-55:49-55:51  expr  'dv' -> (dependent) in=LT@55:27 def=1+adl
+55:49-55:51  expr  'dv' -> (dependent) in=LT@55:27 held def=1+adl
 55:49-55:51  expr  'dv' def=dv@21:24
 55:49-55:51  expr  'dv' -> dv<W &>@21:24 found=dv@21:24 key=partial:LT@55:27<W, void> adl-ns= routes=ord(::->dv@21:24)
 55:49-55:51  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=partial:LT@55:27<Z, void> adl-ns= routes=ord(::->dv@21:24) failed
 55:49-55:51  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:LT@55:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
 55:59-55:60  type  'T' -> T@55:17 in=LT@55:27
-55:63-55:64  type  'Q' -> (dependent) tilde=55:62 in=LT@55:27
+55:63-55:64  type  'Q' -> (dependent) tilde=55:62 in=LT@55:27 held
 55:63-55:64  type  'Q' -> (unresolved) key=partial:LT@55:27<Z, void> naming=Z@24:8 failed
 55:63-55:64  type  'Q' -> (unresolved) key=partial:LT@55:27<int, void> failed
 55:63-55:64  type  'Q' -> W::Q@23:18 key=partial:LT@55:27<W, void>
@@ -74,11 +74,11 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 58:25-58:26  expr  'v' -> LT<int>::v@54:68 q=58:16 in=static_assert@58:1
 62:30-62:31  type  'T' -> T@62:17 in=LC@62:27
 62:52-62:53  type  'T' -> T@62:17 in=LC@62:27
-62:49-62:51  expr  'dv' -> (dependent) in=LC@62:27 def=1+adl
+62:49-62:51  expr  'dv' -> (dependent) in=LC@62:27 held def=1+adl
 62:49-62:51  expr  'dv' def=dv@21:24
 62:49-62:51  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=partial:LC@62:27<Z, void> adl-ns= routes=ord(::->dv@21:24) failed
 62:49-62:51  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:LC@62:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
-62:60-62:61  type  'C' -> (dependent) tilde=62:59 in=LC@62:27
+62:60-62:61  type  'C' -> (dependent) tilde=62:59 in=LC@62:27 held
 62:60-62:61  type  'C' -> (unresolved) key=partial:LC@62:27<Z, void> naming=Z@24:8 failed
 62:60-62:61  type  'C' -> (unresolved) key=partial:LC@62:27<int, void> failed
 62:33-62:39  template  'void_t' -> void_t@20:27 in=LC@62:27
@@ -90,7 +90,7 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 64:23-64:24  expr  'v' -> LC<Z>::v@61:68 q=64:16 in=static_assert@64:1
 71:29-71:30  type  'T' -> T@71:17 in=E@71:27
 71:51-71:52  type  'T' -> T@71:17 in=E@71:27
-71:48-71:50  expr  'dv' -> (dependent) in=E@71:27 def=1+adl
+71:48-71:50  expr  'dv' -> (dependent) in=E@71:27 held def=1+adl
 71:48-71:50  expr  'dv' def=dv@21:24
 71:48-71:50  expr  'dv' -> dv<Arrow2HopBad &>@21:24 found=dv@21:24 key=partial:E@71:27<Arrow2HopBad, void> adl-ns= routes=ord(::->dv@21:24) failed
 71:48-71:50  expr  'dv' -> dv<Arrow2HopPtr &>@21:24 found=dv@21:24 key=partial:E@71:27<Arrow2HopPtr, void> adl-ns= routes=ord(::->dv@21:24) failed
@@ -151,13 +151,13 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 83:24-83:25  expr  'v' -> E<int>::v@70:67 q=83:16 in=static_assert@83:1
 88:30-88:31  type  'T' -> T@88:17 in=EL@88:27
 88:52-88:53  type  'T' -> T@88:17 in=EL@88:27
-88:49-88:51  expr  'dv' -> (dependent) in=EL@88:27 def=1+adl
+88:49-88:51  expr  'dv' -> (dependent) in=EL@88:27 held def=1+adl
 88:49-88:51  expr  'dv' def=dv@21:24
 88:49-88:51  expr  'dv' -> dv<PInt &>@21:24 found=dv@21:24 key=partial:EL@88:27<PInt, void> adl-ns= routes=ord(::->dv@21:24) failed
 88:49-88:51  expr  'dv' -> dv<W &>@21:24 found=dv@21:24 key=partial:EL@88:27<W, void> adl-ns= routes=ord(::->dv@21:24) failed
 88:49-88:51  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=partial:EL@88:27<Z, void> adl-ns= routes=ord(::->dv@21:24) failed
 88:49-88:51  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=partial:EL@88:27<int, void> adl-ns= routes=ord(::->dv@21:24) failed
-88:61-88:62  type  'Q' -> (dependent) tilde=88:60 in=EL@88:27
+88:61-88:62  type  'Q' -> (dependent) tilde=88:60 in=EL@88:27 held
 88:61-88:62  type  'Q' -> (unresolved) key=partial:EL@88:27<PInt, void> failed
 88:61-88:62  type  'Q' -> (unresolved) key=partial:EL@88:27<Z, void> naming=Z@24:8 failed
 88:61-88:62  type  'Q' -> (unresolved) key=partial:EL@88:27<int, void> failed
@@ -180,10 +180,10 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 92:25-92:26  expr  'v' -> EL<int>::v@87:68 q=92:16 in=static_assert@92:1
 96:30-96:31  type  'T' -> T@96:17 in=EC@96:27
 96:52-96:53  type  'T' -> T@96:17 in=EC@96:27
-96:49-96:51  expr  'dv' -> (dependent) in=EC@96:27 def=1+adl
+96:49-96:51  expr  'dv' -> (dependent) in=EC@96:27 held def=1+adl
 96:49-96:51  expr  'dv' def=dv@21:24
 96:49-96:51  expr  'dv' -> dv<PInt &>@21:24 found=dv@21:24 key=partial:EC@96:27<PInt, void> adl-ns= routes=ord(::->dv@21:24) failed
-96:61-96:62  type  'C' -> (dependent) tilde=96:60 in=EC@96:27
+96:61-96:62  type  'C' -> (dependent) tilde=96:60 in=EC@96:27 held
 96:61-96:62  type  'C' -> (unresolved) key=partial:EC@96:27<PInt, void> failed
 96:58-96:60  operator  '->' -> (dependent) in=EC@96:27 search=operator->:per-instantiation(member)
 96:58-96:60  operator  '->' -> PInt::operator->@36:20 key=partial:EC@96:27<PInt, void> how=member routes=none failed
@@ -193,14 +193,14 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 97:16-97:18  nns  'EC' -> EC@95:41 in=static_assert@97:1
 97:26-97:27  expr  'v' -> EC<PInt>::v@95:68 q=97:16 in=static_assert@97:1
 100:48-100:49  type  'T' -> T@100:17 in=fl@100:25
-100:45-100:47  expr  'dv' -> (dependent) in=fl@100:25 def=1+adl
+100:45-100:47  expr  'dv' -> (dependent) in=fl@100:25 held def=1+adl
 100:45-100:47  expr  'dv' def=dv@21:24
 100:45-100:47  expr  'dv' -> dv<int &>@21:24 found=dv@21:24 key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
-100:56-100:57  type  'Q' -> (dependent) tilde=100:55 in=fl@100:25
+100:56-100:57  type  'Q' -> (dependent) tilde=100:55 in=fl@100:25 held
 100:56-100:57  type  'Q' -> (unresolved) key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 failed
 100:59-100:60  operator  ',' -> (dependent) in=fl@100:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 102:48-102:49  type  'T' -> T@102:17 in=fe@102:25
-102:45-102:47  expr  'dv' -> (dependent) in=fe@102:25 def=1+adl
+102:45-102:47  expr  'dv' -> (dependent) in=fe@102:25 held def=1+adl
 102:45-102:47  expr  'dv' def=dv@21:24
 102:45-102:47  expr  'dv' -> dv<ArrowToY &>@21:24 found=dv@21:24 key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed
 102:45-102:47  expr  'dv' -> dv<Z &>@21:24 found=dv@21:24 key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 adl-ns= routes=ord(::->dv@21:24) failed

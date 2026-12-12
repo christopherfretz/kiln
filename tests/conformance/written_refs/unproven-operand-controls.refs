@@ -39,7 +39,7 @@
 17:87-17:89  base  'IC' -> IC@9:32 in=D4@17:82
 19:39-19:40  type  'T' -> T@19:17 in=D5@19:74
 19:36-19:38  nns  'Mk' -> Mk@13:27 in=D5@19:74
-19:43-19:47  expr  'make' -> (dependent) q=19:36 in=D5@19:74 dep-lookup=type-member
+19:43-19:47  expr  'make' -> (dependent) q=19:36 in=D5@19:74 dep-lookup=type-member held
 19:43-19:47  expr  'make' -> Mk<char>::make@13:41 spec=D5@19:74
 19:43-19:47  expr  'make' -> Mk<int>::make@13:41 spec=D5@19:74
 19:43-19:47  expr  'make' -> Mk<char>::make@13:41 key=default:D5@19:74<char>#1

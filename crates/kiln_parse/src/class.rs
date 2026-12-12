@@ -697,6 +697,12 @@ impl Parser<'_, '_> {
         final_loc: Option<Loc>,
         in_type_id: bool,
     ) {
+        // The member-specification and the replayed members start their
+        // own region (spec/ast.md §18.12.8).
+        self.in_mangle_region(false, |p| p.parse_record_body_in(r, final_loc, in_type_id));
+    }
+
+    fn parse_record_body_in(&mut self, r: DeclId, final_loc: Option<Loc>, in_type_id: bool) {
         // `-ftime-trace` (spec/driver.md "Time trace"): clang's
         // `ParseClass`, the late-parsed member bodies included.
         let _trace = trace::Scope::with_detail("ParseClass", || self.decl_name(r));
@@ -1066,7 +1072,9 @@ impl Parser<'_, '_> {
         let typos = self.begin_typo_correction();
         // A read scope (spec/ast.md §18.14.11, WP-5078): the field's bit.
         let reads = self.s.begin_part_reads(kiln_sema::PartRead::MemberInit, false);
-        let init = self.parse_member_initializer(false);
+        // No mangled type holds a default member initializer (spec/ast.md
+        // §18.12.8).
+        let init = self.in_mangle_region(true, |p| p.parse_member_initializer(false));
         self.correct_typos(typos, init.is_some());
         if let Some(init) = init {
             self.trace(|p| format!("field_init({})", p.decl_name(field)));
@@ -1149,7 +1157,8 @@ impl Parser<'_, '_> {
         self.s.act_on_start_body_extent(f);
         let templated = self.s.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX);
         let reads = self.s.begin_part_reads(kiln_sema::PartRead::Body, templated);
-        self.parse_function_definition_body(f, ctor);
+        // No mangled type holds a function body (spec/ast.md §18.12.8).
+        self.in_mangle_region(true, |p| p.parse_function_definition_body(f, ctor));
         self.s.end_part_reads(reads, kiln_sema::PartRead::Body, Some(f));
         self.s.act_on_finish_body_extent(f);
         self.s.act_on_finish_definition_body(suspended);

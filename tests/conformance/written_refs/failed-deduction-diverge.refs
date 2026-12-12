@@ -1,9 +1,9 @@
 spec-miss  12:60 spec=probe@12:24 frame=committed-repeat
 12:30-12:31  type  'T' -> T@12:16 in=t@12:32
-12:47-12:55  expr  'first_fn' -> (dependent) in=probe@12:24 def=0+adl
+12:47-12:55  expr  'first_fn' -> (dependent) in=probe@12:24 held def=0+adl
 12:47-12:55  expr  'first_fn' -> (unresolved) key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , second_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 how=adl adl-ns=ns@8:11 adl-cls=ns::Tag@9:8 adl-bring=ns@8:11<-ns::Tag@9:8 routes=none failed
 12:56-12:57  expr  't' -> t@12:32 in=probe@12:24
-12:60-12:69  expr  'second_fn' -> (dependent) in=probe@12:24 def=0+adl
+12:60-12:69  expr  'second_fn' -> (dependent) in=probe@12:24 held def=0+adl
 12:70-12:71  expr  't' -> t@12:32 in=probe@12:24
 12:58-12:59  operator  ',' -> (dependent) in=probe@12:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 12:72-12:73  operator  ',' -> (dependent) in=probe@12:24 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl

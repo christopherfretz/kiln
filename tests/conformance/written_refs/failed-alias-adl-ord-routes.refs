@@ -1,17 +1,17 @@
 14:19-14:20  type  'T' -> T@14:16 in=arg@14:22
-15:38-15:45  expr  'resolve' -> (dependent) in=R@15:25 def=1+adl
+15:38-15:45  expr  'resolve' -> (dependent) in=R@15:25 held def=1+adl
 15:38-15:45  expr  'resolve' def=resolve@7:5
 15:38-15:45  expr  'resolve' -> (unresolved) key=alias:R@15:25<legacy::S> how=adl adl-ns=legacy@8:11 adl-cls=legacy::S@9:8 adl-bring=legacy@8:11<-legacy::S@9:8 routes=ord(::->resolve@7:5) failed
 15:50-15:51  type  'T' -> T@15:16 in=R@15:25
-15:46-15:49  expr  'arg' -> (dependent) in=R@15:25 def=1+adl
+15:46-15:49  expr  'arg' -> (dependent) in=R@15:25 held def=1+adl
 15:46-15:49  expr  'arg' def=arg@14:22
 15:46-15:49  expr  'arg' -> arg<legacy::S>@14:22 found=arg@14:22 spec=R@15:25 adl-ns= routes=ord(::->arg@14:22)
 15:46-15:49  expr  'arg' -> arg<legacy::S>@14:22 found=arg@14:22 key=alias:R@15:25<legacy::S> adl-ns= routes=ord(::->arg@14:22) failed
-16:38-16:42  expr  'pick' -> (dependent) in=P@16:25 def=1+adl
+16:38-16:42  expr  'pick' -> (dependent) in=P@16:25 held def=1+adl
 16:38-16:42  expr  'pick' def=pick@13:5
 16:38-16:42  expr  'pick' -> (unresolved) key=alias:P@16:25<legacy::W> how=adl adl-ns=legacy@8:11 adl-cls=legacy::W@10:8 adl-bring=legacy@8:11<-legacy::W@10:8 routes=ord(::->pick@13:5),adl-ns(legacy@8:11->legacy::pick@11:5) failed
 16:47-16:48  type  'T' -> T@16:16 in=P@16:25
-16:43-16:46  expr  'arg' -> (dependent) in=P@16:25 def=1+adl
+16:43-16:46  expr  'arg' -> (dependent) in=P@16:25 held def=1+adl
 16:43-16:46  expr  'arg' def=arg@14:22
 16:43-16:46  expr  'arg' -> arg<legacy::W>@14:22 found=arg@14:22 spec=P@16:25 adl-ns= routes=ord(::->arg@14:22)
 16:43-16:46  expr  'arg' -> arg<legacy::W>@14:22 found=arg@14:22 key=alias:P@16:25<legacy::W> adl-ns= routes=ord(::->arg@14:22) failed

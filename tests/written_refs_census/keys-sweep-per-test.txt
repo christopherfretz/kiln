@@ -663,6 +663,10 @@ tests/conformance/written_refs/failed-deduction-reused-instantiation.cpp unrecor
 tests/conformance/written_refs/failed-member-alias-friend-adl-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-subst-oper-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-substitution-lookups.cpp unrecorded-selection=8
+tests/conformance/written_refs/holder-charges-entity.cpp unrecorded-selection=19
+tests/conformance/written_refs/holder-charges-forms.cpp unrecorded-selection=29
+tests/conformance/written_refs/holder-charges-keyless.cpp unrecorded-selection=2
+tests/conformance/written_refs/holder-charges-memo.cpp unrecorded-selection=5
 tests/conformance/written_refs/inst-explicit-bool.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-member-template-head.cpp unrecorded-selection=1
 tests/conformance/written_refs/inst-template-head.cpp unrecorded-selection=1

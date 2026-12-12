@@ -22,7 +22,7 @@ failed-partial-conversion.cpp:49:62-49:63  nns  'T' -> T@failed-partial-conversi
 failed-partial-conversion.cpp:49:65-49:69  type  'conv' -> (dependent) q=failed-partial-conversion.cpp:49:62 in=PMemDot@failed-partial-conversion.cpp:49:8 dep-lookup=type-member
 failed-partial-conversion.cpp:49:65-49:69  type  'conv' -> TypedefOnly::conv@failed-partial-conversion.cpp:28:9 key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void>
 failed-partial-conversion.cpp:49:65-49:69  type  'conv' -> X::conv@failed-partial-conversion.cpp:19:9 key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void>
-failed-partial-conversion.cpp:49:44-49:69  member  'operator typename T::conv' -> (dependent) in=PMemDot@failed-partial-conversion.cpp:49:8
+failed-partial-conversion.cpp:49:44-49:69  member  'operator typename T::conv' -> (dependent) in=PMemDot@failed-partial-conversion.cpp:49:8 held
 failed-partial-conversion.cpp:49:44-49:69  member  'operator typename T::conv' -> TypedefOnly::operator int@failed-partial-conversion.cpp:30:3 key=partial:PMemDot@failed-partial-conversion.cpp:49:8<TypedefOnly, void>
 failed-partial-conversion.cpp:49:44-49:69  member  'operator typename T::conv' -> X::operator int@failed-partial-conversion.cpp:21:3 key=partial:PMemDot@failed-partial-conversion.cpp:49:8<X, void>
 failed-partial-conversion.cpp:49:19-49:25  template  'void_t' -> void_t@failed-partial-conversion.cpp:9:26 in=PMemDot@failed-partial-conversion.cpp:49:8
@@ -33,7 +33,7 @@ failed-partial-conversion.cpp:56:64-56:65  nns  'T' -> T@failed-partial-conversi
 failed-partial-conversion.cpp:56:67-56:71  type  'conv' -> (dependent) q=failed-partial-conversion.cpp:56:64 in=PMemArrow@failed-partial-conversion.cpp:56:8 dep-lookup=type-member
 failed-partial-conversion.cpp:56:67-56:71  type  'conv' -> TypedefOnly::conv@failed-partial-conversion.cpp:28:9 key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void>
 failed-partial-conversion.cpp:56:67-56:71  type  'conv' -> X::conv@failed-partial-conversion.cpp:19:9 key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void>
-failed-partial-conversion.cpp:56:46-56:71  member  'operator typename T::conv' -> (dependent) in=PMemArrow@failed-partial-conversion.cpp:56:8
+failed-partial-conversion.cpp:56:46-56:71  member  'operator typename T::conv' -> (dependent) in=PMemArrow@failed-partial-conversion.cpp:56:8 held
 failed-partial-conversion.cpp:56:46-56:71  member  'operator typename T::conv' -> TypedefOnly::operator int@failed-partial-conversion.cpp:30:3 key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void>
 failed-partial-conversion.cpp:56:46-56:71  member  'operator typename T::conv' -> X::operator int@failed-partial-conversion.cpp:21:3 key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<X, void>
 failed-partial-conversion.cpp:56:21-56:27  template  'void_t' -> void_t@failed-partial-conversion.cpp:9:26 in=PMemArrow@failed-partial-conversion.cpp:56:8
@@ -45,7 +45,7 @@ failed-partial-conversion.cpp:63:45-63:49  nns  'Base' -> Base@failed-partial-co
 failed-partial-conversion.cpp:63:72-63:73  nns  'T' -> T@failed-partial-conversion.cpp:62:16 in=PMemQual@failed-partial-conversion.cpp:63:8
 failed-partial-conversion.cpp:63:75-63:79  type  'conv' -> (dependent) q=failed-partial-conversion.cpp:63:72 in=PMemQual@failed-partial-conversion.cpp:63:8 dep-lookup=type-member
 failed-partial-conversion.cpp:63:75-63:79  type  'conv' -> X::conv@failed-partial-conversion.cpp:19:9 key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void>
-failed-partial-conversion.cpp:63:54-63:79  member  'operator typename T::conv' -> (dependent) q=failed-partial-conversion.cpp:63:45 in=PMemQual@failed-partial-conversion.cpp:63:8 dep-lookup=type-member
+failed-partial-conversion.cpp:63:54-63:79  member  'operator typename T::conv' -> (dependent) q=failed-partial-conversion.cpp:63:45 in=PMemQual@failed-partial-conversion.cpp:63:8 dep-lookup=type-member held
 failed-partial-conversion.cpp:63:54-63:79  member  'operator typename T::conv' -> Base<X>::operator int@failed-partial-conversion.cpp:11:33 key=partial:PMemQual@failed-partial-conversion.cpp:63:8<X, void>
 failed-partial-conversion.cpp:63:20-63:26  template  'void_t' -> void_t@failed-partial-conversion.cpp:9:26 in=PMemQual@failed-partial-conversion.cpp:63:8
 failed-partial-conversion.cpp:63:8-63:16  spec-target  'PMemQual' -> PMemQual@failed-partial-conversion.cpp:61:40 in=PMemQual@failed-partial-conversion.cpp:63:8

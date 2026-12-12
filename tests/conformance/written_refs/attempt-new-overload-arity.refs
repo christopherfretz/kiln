@@ -2,7 +2,7 @@
 33:40-33:41  type  'T' -> T@33:20 in=(anonymous)@33:43
 34:8-34:11  redecl  'Val' -> a::Val@31:8 in=a::Val@34:8
 35:13-35:16  type  'Val' -> a::Val@31:8 in=(anonymous)@35:18 how=injected
-37:45-37:51  expr  'toJSON' -> (dependent) in=a::Val::Val@37:75 def=1+adl
+37:45-37:51  expr  'toJSON' -> (dependent) in=a::Val::Val@37:75 held def=1+adl
 37:45-37:51  expr  'toJSON' def=a::toJSON@33:27
 37:45-37:51  expr  'toJSON' -> (unresolved) key=deduce:a::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e0 how=adl adl-ns=a@30:11 adl-cls=a::K@32:8 adl-bring=a@30:11<-a::K@32:8 routes=ord(a@30:11->a::toJSON@33:27),adl-ns(a@30:11->a::toJSON@33:27) failed
 37:60-37:61  type  'T' -> T@37:22 in=a::Val::Val@37:75
@@ -16,7 +16,7 @@
 41:25-41:28  type  'Val' -> a::Val@31:8 in=a::c@41:29
 41:31-41:32  expr  'k' -> k@41:20 in=a::c@41:29
 47:13-47:14  type  'W' -> bn::W@46:8 in=(anonymous)@47:16
-49:37-49:38  expr  'g' -> (dependent) in=b@49:77 def=0+adl
+49:37-49:38  expr  'g' -> (dependent) in=b@49:77 held def=0+adl
 49:37-49:38  expr  'g' -> (unresolved) key=deduce:b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><bn::K>#default1/e1 how=adl adl-ns=bn@44:11 adl-cls=bn::K@45:8 adl-bring=bn@44:11<-bn::K@45:8 routes=adl-ns(bn@44:11->bn::g@47:5) failed
 49:47-49:48  type  'T' -> T@49:17 in=b@49:77
 51:13-51:15  nns  'bn' -> bn@44:11 in=b1@51:6 routes=ord(::->bn@44:11)
@@ -27,7 +27,7 @@
 53:17-53:18  type  'K' -> bn::K@45:8 q=53:13 in=b2@53:6 routes=qual(bn@44:11->bn::K@45:8)
 53:11-53:12  expr  'b' -> b<bn::K>@50:35 found=b@50:35 in=b2@53:6 adl-ns= routes=ord(::->b@50:35)
 58:13-58:14  type  'W' -> cn::W@57:8 in=(anonymous)@58:16
-60:37-60:38  expr  'g' -> (dependent) in=c@60:80 def=0+adl
+60:37-60:38  expr  'g' -> (dependent) in=c@60:80 held def=0+adl
 60:37-60:38  expr  'g' -> (unresolved) key=deduce:c(int) -> bool template<type-parameter-0-0, type-parameter-0-1><cn::K>#default1/e1 how=adl adl-ns=cn@55:11 adl-cls=cn::K@56:8 adl-bring=cn@55:11<-cn::K@56:8 routes=adl-ns(cn@55:11->cn::g@58:5) failed
 60:47-60:48  type  'T' -> T@60:17 in=c@60:80
 62:13-62:15  nns  'cn' -> cn@55:11 in=c1@62:6 routes=ord(::->cn@55:11)
@@ -38,7 +38,7 @@
 64:17-64:18  type  'K' -> cn::K@56:8 q=64:13 in=c2@64:6 routes=qual(cn@55:11->cn::K@56:8)
 64:11-64:12  expr  'c' -> c<cn::K>@61:35 found=c@61:35 in=c2@64:6 adl-ns= routes=ord(::->c@61:35)
 69:13-69:14  type  'W' -> dn::W@68:8 in=(anonymous)@69:16
-71:37-71:38  expr  'g' -> (dependent) in=d@71:80 def=0+adl
+71:37-71:38  expr  'g' -> (dependent) in=d@71:80 held def=0+adl
 71:37-71:38  expr  'g' -> (unresolved) key=deduce:d(int) -> bool template<type-parameter-0-0, type-parameter-0-1><dn::K>#default1/e1 how=adl adl-ns=dn@66:11 adl-cls=dn::K@67:8 adl-bring=dn@66:11<-dn::K@67:8 routes=adl-ns(dn@66:11->dn::g@69:5) failed
 71:47-71:48  type  'T' -> T@71:17 in=d@71:80
 73:13-73:15  nns  'dn' -> dn@66:11 in=d1@73:6 routes=ord(::->dn@66:11)
@@ -49,7 +49,7 @@
 75:17-75:18  type  'K' -> dn::K@67:8 q=75:13 in=d2@75:6 routes=qual(dn@66:11->dn::K@67:8)
 75:11-75:12  expr  'd' -> d<dn::K>@72:35 found=d@72:35 in=d2@75:6 adl-ns= routes=ord(::->d@72:35)
 80:13-80:14  type  'W' -> en::W@79:8 in=(anonymous)@80:16
-82:37-82:38  expr  'g' -> (dependent) in=e@82:80 def=0+adl
+82:37-82:38  expr  'g' -> (dependent) in=e@82:80 held def=0+adl
 82:37-82:38  expr  'g' -> (unresolved) key=deduce:e(int) -> bool template<type-parameter-0-0, type-parameter-0-1><en::K>#default1/e1 how=adl adl-ns=en@77:11 adl-cls=en::K@78:8 adl-bring=en@77:11<-en::K@78:8 routes=adl-ns(en@77:11->en::g@80:5) failed
 82:47-82:48  type  'T' -> T@82:17 in=e@82:80
 84:13-84:15  nns  'en' -> en@77:11 in=e1@84:6 routes=ord(::->en@77:11)
@@ -62,7 +62,7 @@
 89:11-89:12  expr  'e' -> e<en::K>@83:35 found=e@83:35 in=e2@89:6 adl-ns= routes=ord(::->e@83:35)
 91:47-91:48  type  'T' -> T@91:32 in=(anonymous)@91:50
 95:13-95:14  type  'W' -> fn::W@94:8 in=(anonymous)@95:16
-97:37-97:38  expr  'g' -> (dependent) in=f@97:77 def=0+adl
+97:37-97:38  expr  'g' -> (dependent) in=f@97:77 held def=0+adl
 97:37-97:38  expr  'g' -> (unresolved) key=deduce:f(int) -> bool template<type-parameter-0-0, type-parameter-0-1><fn::K>#default1/e1 how=adl adl-ns=fn@92:11 adl-cls=fn::K@93:8 adl-bring=fn@92:11<-fn::K@93:8 routes=adl-ns(fn@92:11->fn::g@95:5) failed
 97:47-97:48  type  'T' -> T@97:17 in=f@97:77
 99:13-99:15  nns  'fn' -> fn@92:11 in=f1@99:6 routes=ord(::->fn@92:11)

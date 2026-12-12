@@ -1,0 +1,32 @@
+21:31-21:32  type  'C' -> C@21:17 in=c@21:34
+21:47-21:48  type  'C' -> C@21:17 in=(anonymous)@21:50
+21:55-21:56  expr  'f' -> f@21:44 in=Apply@21:25
+21:57-21:58  expr  'c' -> c@21:34 in=Apply@21:25
+25:8-25:9  type  'A' -> A@22:8 in=(anonymous)@25:11
+26:30-26:31  type  'T' -> T@26:17 in=t@26:33
+26:38-26:43  expr  'Apply' -> (dependent) in=tmpl@26:25 def=1+adl
+26:38-26:43  expr  'Apply' def=Apply@21:25
+26:38-26:43  expr  'Apply' -> (unresolved) spec=tmpl<E>@26:25 adl-ns=:: adl-cls=E@24:8,A@22:8 adl-bring=::<-E@24:8,A@22:8 routes=ord(::->Apply@21:25),adl-ns(::->Apply@21:25)
+26:44-26:45  expr  't' -> t@26:33 in=tmpl@26:25
+26:47-26:48  expr  'g' -> g@25:6 in=tmpl@26:25 routes=ord(::->g@25:6)
+27:8-27:9  type  'A' -> A@22:8 in=(anonymous)@27:11
+28:8-28:9  type  'D' -> D@23:8 in=(anonymous)@28:11
+29:31-29:32  type  'T' -> T@29:17 in=t@29:34
+29:39-29:44  expr  'Apply' -> (dependent) in=tmpl2@29:25 def=1+adl
+29:39-29:44  expr  'Apply' def=Apply@21:25
+29:39-29:44  expr  'Apply' -> (unresolved) spec=tmpl2<E>@29:25 adl-ns=:: adl-cls=E@24:8,D@23:8,A@22:8 adl-bring=::<-E@24:8,D@23:8,A@22:8 routes=ord(::->Apply@21:25),adl-ns(::->Apply@21:25)
+29:45-29:46  expr  't' -> t@29:34 in=tmpl2@29:25
+29:48-29:49  expr  'h' -> (dependent) in=tmpl2@29:25 def=2
+29:48-29:49  expr  'h' def=h@27:6
+29:48-29:49  expr  'h' def=h@28:6
+29:62-29:63  type  'T' -> T@29:17 in=(anonymous)@29:65
+29:69-29:70  expr  'h' -> (dependent) in=p@29:59 def=2
+29:69-29:70  expr  'h' def=h@27:6
+29:69-29:70  expr  'h' def=h@28:6
+30:8-30:9  type  'E' -> E@24:8 in=(anonymous)@30:11
+31:8-31:9  type  'E' -> E@24:8 in=(anonymous)@31:11
+32:8-32:9  type  'E' -> E@24:8 in=e@32:11
+32:16-32:20  expr  'tmpl' -> tmpl<E>@26:25 found=tmpl@26:25 in=i@32:6 how=both adl-ns=:: adl-cls=E@24:8 adl-bring=::<-E@24:8 routes=ord(::->tmpl@26:25),adl-ns(::->tmpl@26:25)
+32:21-32:22  expr  'e' -> e@32:11 in=i@32:6
+32:25-32:30  expr  'tmpl2' -> tmpl2<E>@29:25 found=tmpl2@29:25 in=i@32:6 how=both adl-ns=:: adl-cls=E@24:8 adl-bring=::<-E@24:8 routes=ord(::->tmpl2@29:25),adl-ns(::->tmpl2@29:25)
+32:31-32:32  expr  'e' -> e@32:11 in=i@32:6
