@@ -233,9 +233,8 @@ namespace legacy { namespace v2 { namespace deep { constexpr int moved() { retur
             );
             clang(&sources, compat, &program, None);
 
-            let wrapped = [sym("outer"), sym("renamed")];
-            let cf =
-                NsCounterfactual { rename_ns: &[(legacy, &wrapped)], ..NsCounterfactual::NONE };
+            let path = [sym("outer"), sym("renamed")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &path)], ..NsCounterfactual::NONE };
             let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
             let renamed = session.projected_namespace(NsRef::Real(legacy)).unwrap();
             assert_eq!(renamed.name, Some(sym("renamed")));
