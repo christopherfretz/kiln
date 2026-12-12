@@ -7216,12 +7216,7 @@ impl Sema<'_, '_> {
     /// missed class (`body_miss`, [`Self::end_part_reads`], WP-5078). Only
     /// the written pattern is consulted.
     fn body_read_missed(&self, pattern: DeclId) -> bool {
-        let first = self.ast.first(pattern);
-        let set = !self.templ.body_miss.is_empty() && self.templ.body_miss.contains(&first);
-        if !set {
-            self.late_read(LateNode::Body(first));
-        }
-        set
+        self.body_bit(self.ast.first(pattern))
     }
 
     /// Whether the value of enumerator `d`, or of the pattern enumerator
@@ -10527,18 +10522,20 @@ impl Sema<'_, '_> {
 
     /// Whether the parsed body of function `f`, or of the pattern it was
     /// instantiated from, missed in its body extent (spec/ast.md §18.14.11,
-    /// [`Self::act_on_start_body_extent`]).
+    /// [`Self::act_on_start_body_extent`]). Each body bit found clear is
+    /// read as a pending one ([`Self::body_bit`]), as every reader of a
+    /// body bit does: a body that ended clear while it waited on a late
+    /// charge charges its readers when that charge arrives (WP-5121).
     fn body_missed(&self, f: DeclId) -> bool {
-        let miss = &self.templ.body_miss;
-        if miss.is_empty() || !self.kind_of(f).is_function() {
+        if self.no_body_bits() || !self.kind_of(f).is_function() {
             return false;
         }
-        if miss.contains(&self.ast.first(f)) {
+        if self.body_bit(self.ast.first(f)) {
             return true;
         }
         let mut pattern = self.ast.function_pattern(f);
         for _ in 0..8 {
-            if miss.contains(&self.ast.first(pattern)) {
+            if self.body_bit(self.ast.first(pattern)) {
                 return true;
             }
             match self.written_tl_patterns.get(&pattern) {

@@ -14634,6 +14634,28 @@ Over-reporting is acceptable; under-reporting is a defect.
   work. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  **Body bits are late-read on every path** (WP-5131). A body that ends
+  clear while it waited on a late charge (it conserved a certified key, a
+  failed deduction in a call above all, or read a pending bit) leaves its
+  bit pending (WP-5121, below), and every reader of a body bit reads a
+  pending one through one accessor: the root walk and its body closure at
+  each function they name or reach (the function's own bit and its
+  patterns'), a variable initializer's constructor run, the static proof
+  of an on-demand body, and a `ConstexprBody` key's close (its pattern's
+  bit). A memoized computation that read one keeps the edge for its later
+  readers (a cached satisfaction, a trait-form re-evaluation). A body that
+  relied on a failed deduction that a later attempt marks diverged thus
+  charges every key that evaluates it, directly or through a nested call,
+  a lambda called in a body, a member function, a variable it initialized
+  or a cached satisfaction, whether the key reads it before or after the
+  late charge; a body whose own failed run commits a key already marked
+  diverged sets its bit at once. A body defined after the divergence makes
+  a deduction that succeeds there, relies on no failed key, and its
+  readers stay certified, as the readers of a variable initialized there
+  do. Before WP-5131 the root walk and the body closure read only a set
+  bit, so a body that relied on a late-charged key left every key that
+  evaluated it certified (`late-charge-constexpr-body.cpp`; the module
+  twins carry the pending bit through a declaration image).
   Not covered: a lambda's call operator defined outside every `constexpr`
   body (a namespace-scope lambda) has no body extent (its body's own miss
   is the pattern bit above, WP-5089), and a namespace-scope variable's

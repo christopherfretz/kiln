@@ -219,6 +219,28 @@ impl Sema<'_, '_> {
         set
     }
 
+    /// Whether no body bit is set and none is pending: a reader of the
+    /// body bits has nothing to read.
+    #[inline]
+    pub(crate) fn no_body_bits(&self) -> bool {
+        self.templ.body_miss.is_empty() && self.templ.late.nodes.is_empty()
+    }
+
+    /// Whether function `f`'s body bit (`f` a first declaration) is set;
+    /// a clear pending one is read ([`Self::late_read`]). Every reader of
+    /// a body bit that charges the innermost holder goes through here
+    /// (spec/ast.md §18.14.11, WP-5131); a `ConstexprBody` key scope,
+    /// charged directly, takes the edge itself
+    /// ([`Sema::close_constexpr_body_scope`]).
+    #[inline]
+    pub(crate) fn body_bit(&self, f: DeclId) -> bool {
+        let set = !self.templ.body_miss.is_empty() && self.templ.body_miss.contains(&f);
+        if !set {
+            self.late_read(LateNode::Body(f));
+        }
+        set
+    }
+
     /// [`Self::extent_bit`] for a key scope `s` charged directly (not
     /// through the holder walk): it takes the edge itself.
     pub(super) fn extent_bit_for(&self, s: &mut super::KeyScope, d: DeclId) -> bool {
