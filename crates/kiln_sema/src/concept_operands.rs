@@ -79,13 +79,17 @@ impl Sema<'_, '_> {
             | ExprKind::NoInitExpr
             | ExprKind::ArrayInitIndexExpr
             | ExprKind::AddrLabelExpr
-            | ExprKind::CXXInheritedCtorInitExpr => {}
+            | ExprKind::CXXInheritedCtorInitExpr
             // A name: its qualifier and explicit template arguments (the
             // generic slots below). An overload set's name reads nothing by
             // itself: the call's resolution is the satisfaction key's.
-            ExprKind::DeclRefExpr
+            | ExprKind::DeclRefExpr
             | ExprKind::UnresolvedLookupExpr
-            | ExprKind::DependentScopeDeclRefExpr => {}
+            | ExprKind::DependentScopeDeclRefExpr
+            // The pack and its partial substitution (the generic slots).
+            | ExprKind::SizeOfPackExpr
+            // Its arguments as written (the generic slots).
+            | ExprKind::ConceptSpecializationExpr => {}
             // The object expression; the destructor's written type.
             ExprKind::MemberExpr => {
                 children(kids);
@@ -94,12 +98,9 @@ impl Sema<'_, '_> {
                 }
             }
             // The object expression (`a`).
-            ExprKind::CXXDependentScopeMemberExpr => children(kids),
-            // Never built (an overloaded member access is a `MemberExpr` of
-            // overload type): nothing to enumerate it by.
-            ExprKind::UnresolvedMemberExpr => ok = false,
+            ExprKind::CXXDependentScopeMemberExpr
             // The one operand (`a`) of each.
-            ExprKind::SubstNonTypeTemplateParmExpr
+            | ExprKind::SubstNonTypeTemplateParmExpr
             | ExprKind::PredefinedExpr
             | ExprKind::ImaginaryLiteral
             | ExprKind::UnaryOperator
@@ -116,13 +117,13 @@ impl Sema<'_, '_> {
             | ExprKind::CXXDeleteExpr
             | ExprKind::PackExpansionExpr
             | ExprKind::IntegerPackExpr
-            | ExprKind::DependentCoawaitExpr => children(kids),
+            | ExprKind::DependentCoawaitExpr
             // Two or more operands, all sub-expressions: both sides, the
             // condition and arms, the callee and arguments, a list's
             // elements and filler, a designator's indices and initializer,
             // the fold's operands, the coroutine parts, the recovery's
             // operands.
-            ExprKind::BinaryOperator
+            | ExprKind::BinaryOperator
             | ExprKind::CompoundAssignOperator
             | ExprKind::ConditionalOperator
             | ExprKind::BinaryConditionalOperator
@@ -143,7 +144,14 @@ impl Sema<'_, '_> {
             | ExprKind::AtomicExpr
             | ExprKind::ShuffleVectorExpr
             | ExprKind::PseudoObjectExpr
-            | ExprKind::RecoveryExpr => children(kids),
+            | ExprKind::RecoveryExpr
+            // An implicit conversion's operand (nothing written).
+            | ExprKind::ImplicitCastExpr
+            // The operand (and its template arguments, generic slots).
+            | ExprKind::CXXSpliceExpr => children(kids),
+            // Never built (an overloaded member access is a `MemberExpr` of
+            // overload type): nothing to enumerate it by.
+            ExprKind::UnresolvedMemberExpr => ok = false,
             // The written operator form's operands, and the rewritten form.
             ExprKind::CXXRewrittenBinaryOperator => {
                 children(kids);
@@ -157,8 +165,7 @@ impl Sema<'_, '_> {
             }
             // A bound value's source (its binder lists it too).
             ExprKind::OpaqueValueExpr => kids.extend(ex.opaque_source(e)),
-            // The operand and the written type of each cast.
-            ExprKind::ImplicitCastExpr => children(kids),
+            // The operand and the written type of each written cast.
             ExprKind::CStyleCastExpr
             | ExprKind::CXXFunctionalCastExpr
             | ExprKind::CXXStaticCastExpr
@@ -239,8 +246,6 @@ impl Sema<'_, '_> {
                     }
                 }
             }
-            // The pack and its partial substitution (the generic slots).
-            ExprKind::SizeOfPackExpr => {}
             // The pack and the index.
             ExprKind::PackIndexingExpr => {
                 kids.extend(ExprId::try_new(x.a()));
@@ -266,8 +271,6 @@ impl Sema<'_, '_> {
                     }
                 }
             }
-            // Its arguments as written (the generic slots).
-            ExprKind::ConceptSpecializationExpr => {}
             ExprKind::LambdaExpr => ok &= self.lambda_operands(e, kids, held, stmts),
             ExprKind::StmtExpr => stmts.push(ex.stmt_expr_body(e)),
             // The controlling expression or type, every association's type
@@ -292,18 +295,16 @@ impl Sema<'_, '_> {
                     ok &= self.type_operands(t, held, 0);
                 }
             }
-            // The operand (and its template arguments, generic slots).
-            ExprKind::CXXSpliceExpr => children(kids),
             // Shared with the declaration they come from: the root walk
             // accounts them through that declaration's proof where they are
             // not dependent; a dependent one has nothing written here to
             // walk.
-            ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr => ok = !dependent,
+            ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr
             // A literal operator call (literal operands; never dependent),
             // and an expansion statement's element (only in an expansion
             // statement's body, which a constraint's lambda reaches only
             // expanded).
-            ExprKind::UserDefinedLiteral | ExprKind::CXXExpansionSelectExpr => ok = !dependent,
+            | ExprKind::UserDefinedLiteral | ExprKind::CXXExpansionSelectExpr => ok = !dependent,
         }
         // The generic written slots: the qualifier and explicit template
         // arguments of a name, a concept-id's arguments, a splice's

@@ -40655,6 +40655,9 @@ enum Wp5125 {
     Conservative,
 }
 
+/// The first reader account, certificate and order a WP-5125 check saw.
+type Wp5125Seen = (Option<u16>, Option<bool>, String);
+
 /// WP-5125: the constraints of `wp5125_source`: a non-dependent `noexcept`
 /// read plainly, in a non-generic lambda's body, in a generic lambda's body
 /// under a written and a deduced return type, as the operand of a
@@ -40896,7 +40899,7 @@ fn wp5125_check(constraints: &[(&str, Wp5125)]) {
                     // The orders compared: all of them, but for a
                     // conservative twin, whose satisfaction check charges by
                     // itself after a warm check, the primer's alone.
-                    let mut seen: [Option<(Option<u16>, Option<bool>, String)>; 2] = [None, None];
+                    let mut seen: [Option<Wp5125Seen>; 2] = [None, None];
                     for primer in [0, 1, 2] {
                         for warm in [false, true] {
                             let seen = &mut seen[usize::from(warm && kind == Wp5125::Conservative)];
