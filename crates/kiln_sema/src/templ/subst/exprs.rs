@@ -214,6 +214,7 @@ impl Substituter<'_, '_, '_> {
             crate::written_specs::CarryLookupMark::default()
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
+        let saved_callee_noted = self.callee_noted.take();
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -281,11 +282,16 @@ impl Substituter<'_, '_, '_> {
             self.sema.ast.exprs.fp_env_scope = fp_env;
         }
         self.sema.subst_expr_depth -= 1;
+        // `callee` noted this node's rebuild already (an uncalled name that
+        // stayed an overload set): one substitution is one reach (WP-5126).
+        let noted = std::mem::replace(&mut self.callee_noted, saved_callee_noted);
         if let Some(errors) = written {
             if let Ok(r) = r {
-                let kept_expr = self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
+                let dup = noted == Some((e, r));
+                let kept_expr =
+                    !dup && self.sema.note_written_spec_expr(e, r, expr_nns, carry_mark);
                 let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
-                let kept_oper = self.sema.note_written_spec_oper(e, r, ops, carry_mark);
+                let kept_oper = !dup && self.sema.note_written_spec_oper(e, r, ops, carry_mark);
                 let mut leftover = self.sema.take_expr_attempts(r);
                 // A `->` chain re-formed for a non-dependent access (no
                 // operator pattern node took it above).
@@ -4601,6 +4607,7 @@ impl Substituter<'_, '_, '_> {
                 let kept_expr = self.sema.note_written_spec_expr(c, r, None, carry_mark);
                 let kept_oper = self.sema.note_written_spec_oper(c, r, None, carry_mark);
                 self.sema.finish_carry_node(carry_mark, kept_expr || kept_oper);
+                self.callee_noted = Some((c, r));
             } else {
                 self.sema.note_written_spec_failed(c, errors);
                 self.sema.finish_carry_node(carry_mark, false);

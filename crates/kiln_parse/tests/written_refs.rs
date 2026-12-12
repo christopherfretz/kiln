@@ -42831,42 +42831,84 @@ fn constexpr_bodies_value_flip_twins() {
     }
 }
 
-/// WP-5126: the address of a function template specialization whose return
-/// type is deduced from its body (`auto`), taken in an alias template and
-/// deduced through a target type `R (*)(A)` ([temp.deduct.funcaddr]),
-/// reduced from real code. `PS<T, Tag>` selects its partial specialization
-/// through `Cw`, whose check reads `Hold`, a class with an unrecorded base
-/// (`noexcept(W<long>())`): the body's value depends on a missed part.
-/// Pinned failing: the verifier reports the alias key's `&x_addr_auto_f<T>`
-/// row as uncovered without an alias mark at compat 19 and 22.
+/// The keys of `addr-deduced-return.cpp` that certify in its clean twin:
+/// the address of a specialization with a written return type.
+const ADDR_WRITTEN_RETURN: [&str; 5] = [
+    "alias:x_addr_A<int>",
+    "alias:x_addr_ovtp_A<int>",
+    "alias:x_addr_ntp_A<int>",
+    "alias:x_addr_msp_A<int>",
+    "alias:x_addr_mfp_A<int>",
+];
+
+/// The keys of `addr-deduced-return.cpp` charged in both twins: the
+/// address of a specialization whose return type is deduced from its body,
+/// an on-demand part (a known limit, WP-5105, as for a call).
+const ADDR_DEDUCED_RETURN: [&str; 10] = [
+    "alias:x_addr_auto_A<int>",
+    "alias:x_addr_dauto_A<int>",
+    "alias:x_addr_warm_A<int>",
+    "alias:x_addr_ovt_A<int>",
+    "alias:x_addr_ovn_A<int>",
+    "alias:x_addr_nt_A<int>",
+    "alias:x_addr_ms_A<int>",
+    "alias:x_addr_mf_A<int>",
+    "alias:x_addr_mcs_A<int>",
+    "alias:x_addr_mc_A<int>",
+];
+
+/// The compiler's own certification verdict per key label of a dump (as
+/// [`key_closures`] labels them: the header without its location).
+fn key_certs(dump: &str) -> std::collections::BTreeMap<String, bool> {
+    dump.lines()
+        .filter_map(|l| l.strip_prefix("keys  key="))
+        .filter(|l| l.contains(" rows="))
+        .filter_map(|l| {
+            let (header, rest) = l.split_once(' ')?;
+            let cert = rest.split(' ').find_map(|t| t.strip_prefix("cert="))?;
+            let (name, tail) = header.split_once('@')?;
+            let args = &tail[tail.find('<')?..];
+            Some((format!("{name}{args}"), cert == "1"))
+        })
+        .collect()
+}
+
+/// WP-5126: the address of a function template specialization taken in an
+/// alias template, through a target type ([temp.deduct.funcaddr]) and
+/// without one (`addr-deduced-return.cpp`, reduced from real code). A
+/// deduced return type (`auto`, `decltype(auto)`) keeps `&f<T>` an overload
+/// set after substitution; the verifier failed its alias key ("uncovered
+/// row without a alias mark") because the substitution noted the entry
+/// twice and the set's resolution credited it once. Under the verifier at
+/// compat 19 and 22: with `Hold = D6` (its base reads a missed `noexcept`)
+/// every key is charged and not certified; in the clean twin (`D6C`) the
+/// written-return forms certify with a zero account and the deduced-return
+/// forms stay charged (fail closed). No key of the file reports a short
+/// reach.
 #[test]
-#[should_panic(expected = "uncovered row without a alias mark")]
-fn addr_deduced_return_type_alias_key_verifies() {
-    const SRC: &str = r"
-template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
-template <bool B, class A, class B2> struct Pick { using type = A; };
-template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
-template <class T, T V> struct IC { static constexpr T value = V; };
-struct Meta {};
-struct Other {};
-template <bool B, class T> struct EI {};
-template <class T> struct EI<true, T> { using type = T; };
-struct D6 : Pick<noexcept(W<long>()), Meta, Other>::type {};
-using Hold = D6;
-template <class U> struct Wrap { using type = Hold; };
-template <class U> concept Cw = __is_base_of(Meta, typename U::type);
-constexpr int want = __is_base_of(Meta, Hold) ? 1 : 2;
-template <class T, class Tag, class = void> struct PS { static constexpr int value = 2; };
-template <class T, class Tag> struct PS<T, Tag, typename EI<Cw<Wrap<T>>, void>::type> {
-  static constexpr int value = 1;
-};
-struct x_addr_auto;
-template <class T> auto x_addr_auto_f(T) { return IC<int, PS<T, x_addr_auto>::value>(); }
-template <class R, class A> R x_addr_auto_ret(R (*)(A));
-template <class T> using x_addr_auto_A = IC<int, decltype(x_addr_auto_ret(&x_addr_auto_f<T>))::value + 0>;
-static_assert(x_addr_auto_A<int>::value == want);
-";
+fn addr_deduced_return_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/addr-deduced-return.cpp");
+    let clean = src.replace("using Hold = D6;", "using Hold = D6C;");
+    assert!(clean != src, "the twin switch is missing");
     for compat in [19, 22] {
-        let _ = parse_written_refs_checked("addr_deduced_return.cpp", SRC, compat, true);
+        for (world, twin) in [("charged", src), ("clean", &clean[..])] {
+            let (keys, dump) = key_closures("addr_deduced_return.cpp", twin, compat);
+            let certs = key_certs(&dump);
+            let at = |label: &str| format!("{label} {world} compat {compat}:\n{dump}");
+            assert!(!dump.contains("unaccounted-reach-short="), "{}", at("reach-short"));
+            for label in ADDR_WRITTEN_RETURN {
+                if world == "clean" {
+                    assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
+                    assert_eq!(certs.get(label), Some(&true), "{}", at(label));
+                } else {
+                    assert!(keys.get(label).is_some_and(|&(_, c)| c), "{}", at(label));
+                    assert_eq!(certs.get(label), Some(&false), "{}", at(label));
+                }
+            }
+            for label in ADDR_DEDUCED_RETURN {
+                assert!(keys.get(label).is_some_and(|&(_, c)| c), "{}", at(label));
+                assert_eq!(certs.get(label), Some(&false), "{}", at(label));
+            }
+        }
     }
 }
