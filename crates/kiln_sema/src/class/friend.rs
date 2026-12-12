@@ -330,6 +330,38 @@ impl Sema<'_, '_> {
         cs.iter().any(|&c| self.expr_names_enclosing(c, max_depth, &enclosing_records, 0))
     }
 
+    /// Whether the template head of `t`, a friend template of a templated
+    /// class, names the enclosing class's template parameters
+    /// (`template <V v> friend struct Y;`): it is then checked against the
+    /// template it redeclares only in each specialization ([temp.friend]/1).
+    pub(crate) fn friend_head_names_enclosing(&self, t: DeclId) -> bool {
+        let Some(info) = self.ast.template_info(t).copied() else { return false };
+        let l = *self.ast.templates.param_list(info.params);
+        if l.depth == 0 {
+            return false;
+        }
+        let mut enclosing_records = Vec::new();
+        let mut cur = info.pattern.and_then(|p| self.ast.decls.lexical_ctx(p));
+        while let Some(c) = cur {
+            match self.kind_of(c) {
+                DeclKind::CXXRecord | DeclKind::ClassTemplatePartialSpecialization => {
+                    if self.in_templated_class(Some(c)) {
+                        enclosing_records.push(self.ast.first(c));
+                    }
+                }
+                DeclKind::TranslationUnit | DeclKind::Namespace => break,
+                _ => {}
+            }
+            cur = self.ast.decls.get(c).ctx();
+        }
+        self.template_param_list_names_enclosing(
+            info.params,
+            u32::from(l.depth),
+            &enclosing_records,
+            0,
+        )
+    }
+
     fn parm_names_enclosing(&self, p: DeclId, max_depth: u32) -> bool {
         self.ast.template_parm(p).is_some_and(|i| u32::from(i.depth) < max_depth)
     }
@@ -1574,6 +1606,29 @@ impl Sema<'_, '_> {
                 deferred_to_instantiation: deferred && bound.is_none() && !self.is_invalid_decl(f),
             },
         );
+        // An unqualified friend of a templated class redeclares the function
+        // (template) it is bound to once instantiated: it stays off that
+        // entity's chain, but its entity is that one from now on
+        // (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134). Bound to
+        // none, a non-template friend redeclares the entity an earlier such
+        // friend of a templated class declared first. A friend definition
+        // (a body, `= delete` or `= default`) keeps an entity of its own: it
+        // defines the function only in the specializations that instantiate
+        // it. A friend of a non-templated class, an instantiated one
+        // included, declares the function in its namespace now, as a
+        // declaration outside any class does (`link_after_pattern_friend_fn`).
+        let linkable = d.qualifier.is_none() && !self.is_invalid_decl(f);
+        if deferred && def {
+            let _ = self.templ.pattern_friend_fn_defs.insert(f);
+        } else if deferred && linkable {
+            let prev = bound
+                .or_else(|| if head.is_none() { self.earlier_pattern_friend_fn(f) } else { None });
+            if let Some(p) = prev {
+                self.ast.link_pattern_friend(target, p);
+            }
+        } else if !deferred && !local && linkable {
+            self.link_after_pattern_friend_fn(target);
+        }
         Some(fd)
     }
 
