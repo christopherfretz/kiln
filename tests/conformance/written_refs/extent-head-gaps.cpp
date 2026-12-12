@@ -216,7 +216,10 @@ using gi3s = GI3s<char>;
 // template partial specialization). In one world a member function is
 // declared and never defined, which is the point of SI1f and SI2f. ST6's
 // value flips here; clang 19 and 22 treat `SE6<Meta>` as complete in both
-// worlds, so its value is not asserted.
+// worlds, so its value is not asserted. SN16's argument is spelled
+// `SM16<Meta>::template In`: without `template`, no reference is recorded
+// for the qualifier of a template template argument naming an explicitly
+// specialized member template.
 #pragma clang diagnostic ignored "-Wundefined-inline"
 template <class T, class = void> struct IsC : IC<bool, false> {};
 template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
@@ -300,7 +303,7 @@ template <class A> struct SM16 { template <class> struct In { static constexpr b
 constexpr int sm16z = sizeof(SM16<Meta>);
 template <> template <class Y> struct SM16<SN<long>::type>::In { static constexpr bool val = true; };
 template <template <class> class TT> using SN16 = IC<bool, TT<int>::val>;
-using sn16 = SN16<SM16<Meta>::In>;
+using sn16 = SN16<SM16<Meta>::template In>;
 template <class A, class B> struct SR1 {};
 template <class U> struct SR1<U, Meta> {
   static constexpr int f();

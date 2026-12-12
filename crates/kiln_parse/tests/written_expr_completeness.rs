@@ -1018,8 +1018,12 @@ fn regression_gate_written_refs_corpus_orphans() {
     // 72 since extent-trait-reads.cpp: 16 unreachable nodes of the
     // synthesized body of a defaulted `operator==` (line 67). 73 since
     // extent-head-rule-h.cpp: the `__is_same` in the qualifier of a template
-    // template parameter's default (line 73), which no walk reaches.
-    const MAX_EXTENT_ORPHANS: usize = 73;
+    // template parameter's default (line 73), which no walk reaches. 76
+    // since extent-head-gaps.cpp's rule S rows: a static data member written
+    // as the argument of an alias template's reference template parameter
+    // (`SN2<SM2<Meta>::s>`, lines 261, 283 and 366), an extent no walk
+    // reaches.
+    const MAX_EXTENT_ORPHANS: usize = 76;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/written_refs");
     let files = cpp_files(&root);
     let mut standalone = 0usize;
