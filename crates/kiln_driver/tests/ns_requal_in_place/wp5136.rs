@@ -6,7 +6,8 @@
 //!   or moving a member keeps PP1/PP2 (`NotPlainText`, `MacroStateDiffers`).
 //! - A written `using namespace detail;` whose nominee the split renames
 //!   keeps nominating the renamed namespace: its respelling is certified when
-//!   it nominates that namespace, and lookups through it keep their answer.
+//!   it nominates that namespace, and lookups through it keep their answer
+//!   only while some respelling of it certifies (`[namespace.udir]/2`).
 
 use kiln_ast::ns_lookup::NewNs;
 use kiln_ast::written_refs::RefRole;
@@ -258,8 +259,9 @@ fn moving_detail_or_its_members_still_requires_movable_text() {
 const UDIR: &str = "namespace llvm { namespace detail { void c(); } using namespace detail; \
 namespace other { void o(); } using namespace other; void u() { c(); o(); } }\n";
 
-/// The directive contract: a written `using namespace detail;` whose
-/// nominee the split renames keeps nominating `acme::detail`. Its spelling
+/// `[namespace.udir]/2`, `[basic.lookup.unqual]/2`: the directive contract.
+/// A written `using namespace detail;` whose nominee the split renames
+/// keeps nominating `acme::detail`, so `c()` keeps finding `detail::c`. Its spelling
 /// as written refuses; a respelling that nominates `acme::detail` is
 /// certified; one that nominates no namespace refuses. A directive the
 /// split does not touch keeps its answers.
@@ -321,8 +323,9 @@ fn renamed_nominee_directive_keeps_nominating_the_renamed_namespace() {
     }
 }
 
-/// Twin: from `llvm`, `acme::detail` binds `llvm::acme::detail`, a
-/// different namespace, so only the rooted respelling is certified.
+/// Twin (`[namespace.udir]/2`, `[basic.lookup.qual]`): from `llvm`,
+/// `acme::detail` binds `llvm::acme::detail`, a different namespace, so
+/// only the rooted respelling is certified.
 #[test]
 fn directive_respelling_that_binds_a_different_namespace_refuses() {
     let src = "namespace llvm { namespace acme { namespace detail { } } \
@@ -342,6 +345,215 @@ namespace detail { void c(); } using namespace detail; void u() { c(); } }\n";
                 Ok(syms(fe, &["acme"])),
                 "c{compat}"
             );
+        });
+    }
+}
+
+/// The directive row of the only using-directive written in `needle`.
+fn directive_in(fe: &FrontEnd<'_, '_>, src: &str, needle: &str) -> WrittenRefId {
+    (0..needle.len())
+        .find_map(|plus| {
+            let loc = at(fe, src, needle, plus);
+            fe.ast.written_refs.iter().find_map(|(id, r)| {
+                (r.role == RefRole::UsingDirective && r.range.lo == loc).then_some(id)
+            })
+        })
+        .unwrap_or_else(|| panic!("missing directive row in {needle}"))
+}
+
+/// The split's old root moves as a whole, under both session builders.
+fn whole_root_sessions<'a>(
+    fe: &'a FrontEnd<'_, '_>,
+) -> [(&'static str, RequalSession<'a, 'static>); 2] {
+    let (ast, pp) = (fe.ast, fe.pp.record().unwrap());
+    let llvm = opening(fe, "main.cpp", "llvm");
+    let acme = ast.symbols().intern("acme");
+    let segment =
+        OpeningWrapSegment { opening: llvm, start: None, end: None, side: SplitSide::Moved };
+    [
+        (
+            "retained openings",
+            RequalSession::with_retained_openings(ast, fe.sm, pp, &[llvm], acme, &[]).unwrap(),
+        ),
+        (
+            "split segments",
+            RequalSession::with_split_segments(ast, fe.sm, pp, &[llvm], &[segment], acme, &[])
+                .unwrap(),
+        ),
+    ]
+}
+
+const OLD_ROOT: &str = "namespace llvm { namespace detail { void c(); } }\nusing namespace llvm;\nvoid u() { detail::c(); }\n";
+
+/// (d) `[namespace.udir]/2`, `[basic.lookup.qual]`: the nominee is the
+/// split's old root, so its name changes (`llvm` becomes `acme`). The
+/// respelling replaces the whole nomination: `replaced` is one past the
+/// qualifier and the target is the renamed nominee, giving
+/// `using namespace acme;`. That respelling certifies, so `detail::c()`
+/// keeps finding `c` through the directive.
+#[test]
+fn old_root_nominee_directive_respells_to_the_renamed_root() {
+    let sources = Sources::new("", OLD_ROOT);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let tu = NsRef::Real(fe.ast.tu);
+            let dir = directive_in(fe, OLD_ROOT, "llvm;");
+            let call = row_at(fe, OLD_ROOT, "detail::c()", "detail::".len(), RefRole::Expr);
+            for (label, session) in whole_root_sessions(fe) {
+                let ctx = format!("c{compat}, {label}");
+                assert_eq!(
+                    respell_admissible(&session, dir, 0, tu, false),
+                    Err(R::QualifierUnstable),
+                    "{ctx}"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, dir, 0, false),
+                    Err(R::QualifierUnstable),
+                    "{ctx}"
+                );
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible_projected(&session, dir, 1, rooted),
+                        Ok(syms(fe, &["acme"])),
+                        "{ctx}, rooted={rooted}"
+                    );
+                }
+                assert_eq!(
+                    respell_admissible(&session, dir, 2, tu, false),
+                    Err(R::UnsupportedForm),
+                    "{ctx}"
+                );
+                // The whole nomination replaced by a namespace that is not the nominee.
+                assert_eq!(
+                    respell_admissible(&session, dir, 1, tu, false),
+                    Err(R::UnsupportedForm),
+                    "{ctx}"
+                );
+                assert_eq!(respell_admissible(&session, call, 0, tu, false), Ok(vec![]), "{ctx}");
+            }
+        });
+        Sources::new("", &OLD_ROOT.replace("llvm", "acme")).check(compat, |_| {});
+    }
+}
+
+/// `[namespace.udir]/2`: no respelling of the directive certifies when the
+/// renamed root is a macro at the directive. The directive dangles, so the
+/// lookup through it refuses as before the projection kept renamed
+/// nominees.
+#[test]
+fn directive_without_a_certifiable_respelling_dangles() {
+    let src =
+        OLD_ROOT.replace("using namespace llvm;", "#define acme hidden\nusing namespace llvm;");
+    let sources = Sources::new("", &src);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let tu = NsRef::Real(fe.ast.tu);
+            let dir = directive_in(fe, &src, "llvm;");
+            let call = row_at(fe, &src, "detail::c()", "detail::".len(), RefRole::Expr);
+            for (label, session) in whole_root_sessions(fe) {
+                let ctx = format!("c{compat}, {label}");
+                // The dangling directive's row answers as before the
+                // projection kept renamed nominees.
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible_projected(&session, dir, 1, rooted),
+                        Err(R::QualifierUnstable),
+                        "{ctx}, rooted={rooted}"
+                    );
+                }
+                assert_eq!(
+                    respell_admissible(&session, call, 0, tu, false),
+                    Err(R::NoEvidence),
+                    "{ctx}"
+                );
+            }
+        });
+    }
+}
+
+/// (a) `[namespace.udir]/2`, `[basic.lookup.unqual]/2`: a directive written
+/// by a macro is not respelled, so it dangles and `c()` refuses.
+#[test]
+fn macro_written_directive_still_dangles() {
+    let src = "#define USE_DETAIL using namespace detail;\n\
+namespace llvm { namespace detail { void c(); } USE_DETAIL void u() { c(); } }\n";
+    let sources = Sources::new("", src);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let tu = NsRef::Real(fe.ast.tu);
+            let split = split_at(fe, src, "namespace detail {", "void c(); }").unwrap();
+            let call = row_at(fe, src, "c(); } }", 0, RefRole::Expr);
+            assert_eq!(
+                respell_admissible(&split, call, 0, tu, false),
+                Err(R::NoEvidence),
+                "c{compat}"
+            );
+        });
+    }
+}
+
+/// (b) `[namespace.udir]/2`, `[basic.lookup.qual]`: a qualified directive
+/// `using namespace llvm::detail;` respells its qualifier (`replaced = 1`).
+#[test]
+fn qualified_directive_respells_its_qualifier() {
+    let src = "namespace llvm { namespace detail { void c(); } void k(); }\n\
+using namespace llvm::detail;\nvoid u() { c(); }\n";
+    let sources = Sources::new("", src);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let tu = NsRef::Real(fe.ast.tu);
+            let split = split_detail(fe, src, "void c(); }").unwrap();
+            let dir = directive_in(fe, src, "llvm::detail;");
+            assert_eq!(
+                respell_admissible_projected(&split, dir, 1, false),
+                Ok(syms(fe, &["acme"])),
+                "c{compat}"
+            );
+            assert_eq!(
+                respell_admissible(&split, dir, 0, tu, false),
+                Err(R::QualifierUnstable),
+                "c{compat}"
+            );
+            let call = row_at(fe, src, "c(); }\n", 0, RefRole::Expr);
+            assert_eq!(respell_admissible(&split, call, 0, tu, false), Ok(vec![]), "c{compat}");
+        });
+        let edited = src
+            .replacen(
+                "namespace llvm { namespace detail { void c(); }",
+                "namespace acme { namespace detail { void c(); } } namespace llvm {",
+                1,
+            )
+            .replacen("llvm::detail;", "acme::detail;", 1);
+        Sources::new("", &edited).check(compat, |_| {});
+    }
+}
+
+/// (c) `[namespace.udir]/2`, `[basic.lookup.unqual]/2`: after the move, the
+/// directive's text finds the global `::detail` instead, a different
+/// namespace, so the spelling as written refuses. The rooted respelling
+/// nominates `acme::detail`, and `c()` keeps finding the moved `c`.
+#[test]
+fn directive_text_shadowed_by_a_global_namespace_refuses_as_written() {
+    let src = "namespace detail { void c(int); }\n\
+namespace llvm { namespace detail { void c(); } using namespace detail; void u() { c(); } }\n";
+    let sources = Sources::new("", src);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let tu = NsRef::Real(fe.ast.tu);
+            let split = split_at(fe, src, "namespace detail { void c()", "void c(); }").unwrap();
+            let dir = directive_in(fe, src, "detail; void u");
+            assert_eq!(
+                respell_admissible(&split, dir, 0, tu, false),
+                Err(R::QualifierUnstable),
+                "c{compat}"
+            );
+            assert_eq!(
+                respell_admissible_projected(&split, dir, 0, true),
+                Ok(syms(fe, &["acme"])),
+                "c{compat}"
+            );
+            let call = row_at(fe, src, "c(); } }", 0, RefRole::Expr);
+            assert_eq!(respell_admissible(&split, call, 0, tu, false), Ok(vec![]), "c{compat}");
         });
     }
 }

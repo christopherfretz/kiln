@@ -643,7 +643,15 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    let target = session.projected_ref_owner(row)?;
+    let whole = if session.opening_split {
+        split::whole_nomination_target(session, row, replaced)?
+    } else {
+        None
+    };
+    let target = match whole {
+        Some(nominee) => nominee,
+        None => session.projected_ref_owner(row)?,
+    };
     respell_admissible(session, row, replaced, target, rooted)
 }
 

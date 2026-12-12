@@ -8,9 +8,10 @@ use kiln_ast::written_refs::RefRole;
 use kiln_driver::{
     AddedUsingDirective, BoundarySide, LanguageLinkage, LinkageLang, MemberDeclaratorForm,
     OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal, SplitSide,
-    UnchangedDeclarator, respell_admissible, respell_member_declarator_admissible,
-    respell_namespace_declarator_admissible,
+    UnchangedDeclarator, respell_admissible, respell_admissible_projected,
+    respell_member_declarator_admissible, respell_namespace_declarator_admissible,
 };
+use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
 
 use super::member::clang;
@@ -302,6 +303,26 @@ fn downstream_vfs_repro_exact_offsets_and_whole_opening_contrast() {
     }
 }
 
+/// `using namespace legacy;` with every part of `legacy` moved to `mason`
+/// certifies the respelling `using namespace mason;` (`[namespace.udir]/2`),
+/// so it keeps nominating the renamed namespace (WP-5136) instead of dangling.
+fn assert_legacy_directive_respells_to_mason(
+    fe: &FrontEnd<'_, '_>,
+    session: &RequalSession<'_, '_>,
+    mason: Symbol,
+) {
+    let main = loc_in(fe, fe.main_file.unwrap(), 36);
+    let legacy_dir = fe
+        .ast
+        .written_refs
+        .iter()
+        .find_map(|(id, r)| (r.role == RefRole::UsingDirective && r.range.lo == main).then_some(id))
+        .expect("`using namespace legacy;` row");
+    for rooted in [false, true] {
+        assert_eq!(respell_admissible_projected(session, legacy_dir, 1, rooted), Ok(vec![mason]));
+    }
+}
+
 #[test]
 fn vfs_whole_opening_regressions_and_edited_openings_completeness() {
     let sources = Sources::new(VFS_HEADER, VFS_MAIN);
@@ -355,10 +376,10 @@ fn vfs_whole_opening_regressions_and_edited_openings_completeness() {
                 &[added],
             )
             .unwrap();
-            // `legacy` moves wholly: `using namespace legacy;` keeps
-            // nominating the renamed namespace (WP-5136) instead of
-            // dangling, so `vfs` finds the moved namespace and the stale
-            // targets refuse as unstable rather than for lack of evidence.
+            // `legacy` moves wholly to `mason`, and its directive keeps
+            // nominating it, so `vfs` finds the moved namespace and the
+            // stale targets refuse as unstable rather than for lack of evidence.
+            assert_legacy_directive_respells_to_mason(fe, &both_whole, mason);
             assert_eq!(respell_admissible(&both_whole, f, 0, tu, false), Err(R::QualifierUnstable));
             assert_eq!(
                 respell_admissible(&both_whole, f, 1, old_view, true),

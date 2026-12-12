@@ -163,6 +163,12 @@ pub(super) struct OpeningSplit {
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
+    /// Written using-directives whose renamed nominee the caller found no
+    /// certifiable respelling for: they resolve by their text (WP-5136).
+    dangling: HashSet<DeclId>,
+    /// Written using-directives that nominate their renamed nominee although
+    /// their text no longer finds it (WP-5136).
+    renamed: RefCell<HashSet<DeclId>>,
 }
 
 impl OpeningSplit {
@@ -199,6 +205,8 @@ impl OpeningSplit {
             inline: HashMap::new(),
             directives: HashMap::new(),
             written_targets: RefCell::new(HashMap::new()),
+            dangling: HashSet::new(),
+            renamed: RefCell::new(HashSet::new()),
         };
 
         let mut affected = HashSet::new();
@@ -1075,15 +1083,18 @@ impl OpeningSplit {
             return Ok(target);
         }
         // WP-5136: a using-directive whose nominee the split renames keeps
-        // nominating that namespace. The client respells it (certified on
-        // its row), so its text need not find the renamed namespace; some
-        // spelling must, the rooted path at the directive's position.
+        // nominating that namespace. The client respells it, so its text
+        // need not find the renamed namespace. Some respelling must certify
+        // on its row: the caller marks the directives it found none for as
+        // dangling, and the rooted path must nominate it here in any case.
         if !alias
             && at.is_file()
+            && !self.dangling.contains(&decl)
             && let Some(renamed) = self.renamed_whole(original)
         {
             let full = lookup.path(renamed)?.ok_or(refuse)?;
             if lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(renamed) {
+                self.renamed.borrow_mut().insert(decl);
                 return Ok(renamed);
             }
         }
@@ -1310,18 +1321,33 @@ fn lexical_namespace(ast: &Ast, mut d: DeclId) -> DeclId {
 
 impl NamespaceLookupAt<'_, '_> {
     /// The namespace that written using-directive `directive` nominates in
-    /// this split projection. A directive whose nominee the split renames
-    /// nominates the renamed namespace (WP-5136): the client respells it,
-    /// and [`Self::split_directive_respelling`] checks the spelling.
+    /// this split projection: by its text, or the renamed namespace when the
+    /// split renames its nominee and its text no longer finds it (WP-5136).
     ///
     /// # Errors
     /// The view is not a split projection, `directive` is not a written
-    /// using-directive, or no spelling at its position nominates its
-    /// nominee.
+    /// using-directive, or its nomination is unanswerable.
     pub fn split_directive_nominee(&self, directive: DeclId) -> Result<NsRef, NsViewError> {
         let split = self.split_directive(directive)?;
         self.view.take_fail();
         split.written_target(self, directive)
+    }
+
+    /// The renamed namespace that written using-directive `directive`
+    /// nominates in this split projection although its text no longer finds
+    /// it (WP-5136), or `None` when its text finds its nominee. The client
+    /// respells such a directive, and [`Self::split_directive_respelling`]
+    /// checks the spelling.
+    ///
+    /// # Errors
+    /// The view is not a split projection, `directive` is not a written
+    /// using-directive, or its nomination is unanswerable (its text finds no
+    /// namespace and it nominates no renamed one).
+    pub fn split_directive_renamed(&self, directive: DeclId) -> Result<Option<NsRef>, NsViewError> {
+        let split = self.split_directive(directive)?;
+        self.view.take_fail();
+        let nominee = split.written_target(self, directive)?;
+        Ok(split.renamed.borrow().contains(&directive).then_some(nominee))
     }
 
     /// The namespace that the nomination `path` (after `::` when `rooted`)
@@ -1345,6 +1371,22 @@ impl NamespaceLookupAt<'_, '_> {
         let at = ast.decl_extent(directive).ok_or(refuse)?.name.lo;
         self.view.take_fail();
         self.resolve_split_nomination(scope, at, false, path, rooted)
+    }
+
+    /// Marks written using-directives as dangling in this split projection:
+    /// each resolves by its text even when the split renames its nominee
+    /// (WP-5136), because the caller found no certifiable respelling for it.
+    /// Call this on a freshly built projection, before any query: answers
+    /// already given are not revisited.
+    #[must_use]
+    pub fn with_dangling_directives(
+        mut self,
+        directives: impl IntoIterator<Item = DeclId>,
+    ) -> Self {
+        if let Some(split) = &mut self.split {
+            split.dangling.extend(directives);
+        }
+        self
     }
 
     fn split_directive(&self, directive: DeclId) -> Result<&OpeningSplit, NsViewError> {
