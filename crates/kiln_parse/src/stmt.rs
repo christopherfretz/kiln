@@ -1201,7 +1201,11 @@ impl Parser<'_, '_> {
             let collecting = ds_place.is_none() && self.s.push_attempt_collector();
             let v =
                 self.s.with_selection_place(ds_place, |s| s.act_on_exception_decl(&ds, base, &d));
-            let exc_attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+            let exc_attempts = if collecting {
+                self.s.pop_attempt_collector()
+            } else {
+                kiln_sema::AttemptBuf::new()
+            };
             if let Some(vd) = v {
                 self.s.note_decl_type_place(vd, ds_place);
             }

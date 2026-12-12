@@ -197,7 +197,11 @@ impl Sema<'_, '_> {
         self.lmarks.suspend(true);
         let step = self.overloaded_arrow_set(base, loc);
         self.lmarks.suspend(false);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !attempts.is_empty() {
             match step {
                 Step::Call(e, _) => self.stash_expr_attempts(e, attempts),

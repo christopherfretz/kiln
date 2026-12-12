@@ -266,7 +266,8 @@ impl Sema<'_, '_> {
         if let Some(r) = reads {
             self.end_trait_reads(r, loc);
         }
-        let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let mut attempts =
+            if collecting { self.pop_attempt_collector() } else { AttemptBuf::new() };
         if collecting {
             self.drain_expr_attempts_since(expr_mark, &mut attempts);
         }

@@ -439,6 +439,7 @@ pub(crate) const HEADER_LEN: usize = 12;
 /// identity table, gives the argument for each): they cannot change the
 /// front end's state at the end of the prefix, or they are compared by
 /// their effect in a component of their own ([`identity`]).
+#[allow(clippy::too_many_lines, reason = "one line per excluded `Args` field")]
 fn excluded(args: &Args) -> Args {
     let d = Args::default();
     Args {
@@ -475,6 +476,9 @@ fn excluded(args: &Args) -> Args {
         written_refs: d.written_refs,
         written_ref_keys: d.written_ref_keys,
         written_ref_marks: d.written_ref_marks,
+        // The use graph of the discarded-only marks is the consumer's own
+        // (spec/ast.md §18.14.13): a prefix carries none of it yet.
+        discard_check: d.discard_check,
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,

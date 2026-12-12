@@ -166,7 +166,7 @@ impl Sema<'_, '_> {
         let expr_mark = self.ast.exprs.len();
         let r = self.builtin_invoke_expr(callee, args, rparen);
         if self.ast.written_refs.subst_keys_on() {
-            let mut attempts = Vec::new();
+            let mut attempts = crate::written_keys::AttemptBuf::new();
             self.drain_expr_attempts_since(expr_mark, &mut attempts);
             if !attempts.is_empty() {
                 self.attach_selection_attempts(Performer::unswept(SiteKind::Hook), attempts);

@@ -398,6 +398,7 @@ impl SyntaxJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
             fn_names_verify: crate::env::fn_names_verify(&a.env),

@@ -826,7 +826,11 @@ impl Sema<'_, '_> {
                 && self.with_selection_place(base_place, |sema| {
                     sema.require_complete_no_base_read(s.ty, s.loc)
                 });
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if !attempts.is_empty() {
                 let place = base_place.unwrap_or(crate::performer::Performer::unswept(
                     crate::performer::SiteKind::TypeHead,

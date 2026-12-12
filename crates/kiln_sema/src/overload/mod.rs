@@ -350,6 +350,10 @@ pub(crate) struct OverloadCandidateSet {
     /// The template candidates not yet deduced, in the order they were
     /// added (they are appended to `cands` in that order).
     pub deferred: Vec<defer::Deferred>,
+    /// Debug builds only: the candidates of trials the use graph recorded
+    /// as discarded (spec/ast.md §18.14.13), none of which may be viable
+    /// at selection.
+    pub dm_discarded: Vec<u32>,
 }
 
 impl Default for OverloadCandidateSet {
@@ -372,6 +376,7 @@ impl Default for OverloadCandidateSet {
             two_phase: false,
             no_perfect: false,
             deferred: Vec::new(),
+            dm_discarded: Vec::new(),
         }
     }
 }
@@ -396,6 +401,7 @@ impl OverloadCandidateSet {
         self.two_phase = false;
         self.no_perfect = false;
         self.deferred.clear();
+        self.dm_discarded.clear();
     }
 
     /// Adds `cand` as a non-viable candidate failing with `failure`.

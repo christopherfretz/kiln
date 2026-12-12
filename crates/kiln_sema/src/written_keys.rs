@@ -1028,6 +1028,10 @@ pub(crate) struct KeyScope {
     open_collector: Option<usize>,
     /// For `Skip` scopes of an already-committed key, that committed key id.
     existing_key: Option<SubstKeyId>,
+    /// Prototype (WP-5127): the scope's use-graph node + 1 (0: live).
+    pub(crate) dm_node: u32,
+    /// Prototype (WP-5127): the scope repeats an existing key.
+    pub(crate) dm_skip: bool,
     /// The instantiated entities whose caller events
     /// ([`WrittenRefs::inst_caller_events`]) this scope already visited or
     /// queued for lazy materialization (§18.9.3, WP-4987, WP-4999, WP-5039).
@@ -1117,13 +1121,108 @@ impl NotedAttempt {
     }
 }
 
-/// Buffer of stamped selection attempts (WP-4790 D6).
-pub type AttemptBuf = Vec<NotedAttempt>;
+/// A discarded overload trial (spec/ast.md §18.14.13) carrying the home in
+/// which it ended: it travels with the attempts of that home to their
+/// selection place, which becomes the trial's place. Created only by
+/// `stamp_trial` or a keyless key-scope close (`rehome_trial`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotedTrial {
+    trial: u32,
+    home: NotedHome,
+}
+
+/// Buffer of stamped selection attempts (WP-4790 D6). It dereferences to
+/// the attempts alone; the discarded trials of §18.14.13 ride beside them
+/// and never change what a site decides from the attempts. A trial a
+/// buffer drops on the way has no place, which leaves its keys unmarked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AttemptBuf {
+    attempts: Vec<NotedAttempt>,
+    trials: Vec<NotedTrial>,
+}
+
+impl AttemptBuf {
+    /// An empty buffer.
+    #[inline]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { attempts: Vec::new(), trials: Vec::new() }
+    }
+
+    /// Empties the attempts and the trials (shadows `Vec::clear`, so a
+    /// recycled buffer never carries a trial into another home).
+    #[inline]
+    pub fn clear(&mut self) {
+        self.attempts.clear();
+        self.trials.clear();
+    }
+
+    /// Whether the buffer holds neither attempts nor trials.
+    #[inline]
+    #[must_use]
+    pub fn is_unused(&self) -> bool {
+        self.attempts.is_empty() && self.trials.is_empty()
+    }
+
+    /// Moves `src`'s trials into `self`.
+    #[inline]
+    fn take_trials_from(&mut self, src: &mut Self) {
+        for t in src.trials.drain(..) {
+            push_trial(self, t);
+        }
+    }
+}
+
+impl std::ops::Deref for AttemptBuf {
+    type Target = Vec<NotedAttempt>;
+    #[inline]
+    fn deref(&self) -> &Vec<NotedAttempt> {
+        &self.attempts
+    }
+}
+
+impl std::ops::DerefMut for AttemptBuf {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Vec<NotedAttempt> {
+        &mut self.attempts
+    }
+}
+
+impl<'a> IntoIterator for &'a AttemptBuf {
+    type Item = &'a NotedAttempt;
+    type IntoIter = std::slice::Iter<'a, NotedAttempt>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.attempts.iter()
+    }
+}
+
+impl IntoIterator for AttemptBuf {
+    type Item = NotedAttempt;
+    type IntoIter = std::vec::IntoIter<NotedAttempt>;
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.attempts.into_iter()
+    }
+}
+
+impl FromIterator<NotedAttempt> for AttemptBuf {
+    fn from_iter<I: IntoIterator<Item = NotedAttempt>>(iter: I) -> Self {
+        Self { attempts: iter.into_iter().collect(), trials: Vec::new() }
+    }
+}
 
 #[inline]
 fn push_attempt(dst: &mut AttemptBuf, a: NotedAttempt) {
     if !dst.contains(&a) {
         dst.push(a);
+    }
+}
+
+#[inline]
+fn push_trial(dst: &mut AttemptBuf, t: NotedTrial) {
+    if !dst.trials.contains(&t) {
+        dst.trials.push(t);
     }
 }
 
@@ -1427,6 +1526,8 @@ fn bump_inst_event_work() {
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
+    /// Prototype (WP-5127): the discarded-candidate use graph.
+    pub(crate) dm: crate::discard_marks::UseGraph,
     /// Whether a completed instantiation's caller events reach a `Miss`,
     /// directly or through its `Inst` links (WP-5039): memoized, since a
     /// completed instantiation's caller events no longer change.
@@ -1625,7 +1726,7 @@ pub(crate) struct KeyScopes {
     declared_places: Vec<DeclaredPlace>,
     /// `(frames.len(), synth.len())` stamps pushed by `lend_oven` for D3
     /// constant-evaluation-outside-frame exemption.
-    const_eval_stamps: Vec<(usize, usize)>,
+    pub(crate) const_eval_stamps: Vec<(usize, usize)>,
     /// Transient non-template expression-row places (`!self.in_template()`),
     /// cleared once the enclosing non-template function or instantiation finishes
     /// so concrete expressions never bloat carried `WrittenRefs::spec_nodes`.
@@ -2379,7 +2480,11 @@ impl Sema<'_, '_> {
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        let (dm_node, dm_skip) =
+            if self.dm_on() { self.dm_scope_open(kind, existing_key) } else { (0, false) };
         self.key_scopes.scopes.push(KeyScope {
+            dm_node,
+            dm_skip,
             kind,
             template,
             region_decl,
@@ -2469,7 +2574,11 @@ impl Sema<'_, '_> {
         let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
+        let (dm_node, dm_skip) =
+            if self.dm_on() { self.dm_scope_open(SubstKind::Deduction, None) } else { (0, false) };
         self.key_scopes.scopes.push(KeyScope {
+            dm_node,
+            dm_skip,
             kind: SubstKind::Deduction,
             template,
             region_decl,
@@ -2681,6 +2790,21 @@ impl Sema<'_, '_> {
         reason = "closes attempt-capable key scopes, forwards withheld VarInit/ConstexprBody attempt edges, and finishes attempt links"
     )]
     pub(crate) fn close_attempt_key_with_omission(
+        &mut self,
+        id: KeyScopeId,
+        close: CloseKind<'_>,
+    ) -> (Option<SubstKeyId>, bool) {
+        let dm = self.key_scopes.scopes.get(id.0 as usize).map(|s| (s.dm_node, s.dm_skip));
+        let before = self.ast.written_refs.subst_key_len();
+        let r = self.close_attempt_key_inner(id, close);
+        if let Some((n, skip)) = dm {
+            self.dm_scope_closed(n, skip, r.0, before, false);
+        }
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the close body, split from its use-graph hook")]
+    fn close_attempt_key_inner(
         &mut self,
         id: KeyScopeId,
         close: CloseKind<'_>,
@@ -3357,6 +3481,7 @@ impl Sema<'_, '_> {
     /// current `selection_home()`, or flags `PLACE_INCOMPLETE(reason)` and
     /// returns `None` in an exempt home.
     fn stamp_attempt(&mut self, key: SubstKeyId) -> Option<NotedAttempt> {
+        self.dm_use_key(key);
         match self.selection_home() {
             SelectionHome::Exempt(reason) => {
                 self.ast.written_refs.note_place_incomplete(key, reason);
@@ -3494,6 +3619,169 @@ impl Sema<'_, '_> {
         self.sink_link(place, a.key, owner);
     }
 
+    /// The use graph's sink for a discarded trial (spec/ast.md §18.14.13):
+    /// stamps it with the current home and routes it like an attempt, so
+    /// its place is the selection place its set's attempts reach.
+    pub(crate) fn note_discarded_trial(&mut self, trial: u32) {
+        if let Some(t) = self.stamp_trial(trial) {
+            self.route_trial(t);
+        }
+    }
+
+    /// The only constructor of a [`NotedTrial`] from the current home; an
+    /// exempt home leaves the trial without a place.
+    fn stamp_trial(&self, trial: u32) -> Option<NotedTrial> {
+        self.current_noted_home().map(|home| NotedTrial { trial, home })
+    }
+
+    /// [`Self::rehome`] for a trial: a keyless close restamps a trial noted
+    /// in the closing scope; any other trial is left without a place.
+    fn rehome_trial(
+        &self,
+        t: NotedTrial,
+        closing_scope: KeyScopeId,
+        closing_serial: u32,
+    ) -> Option<NotedTrial> {
+        if t.home != (NotedHome::Key { scope: closing_scope, serial: closing_serial }) {
+            return None;
+        }
+        self.stamp_trial(t.trial)
+    }
+
+    /// [`Self::route_attempt`] for a trial, routed as an attempt key would
+    /// be. Where an attempt would be refused or left unplaced, the trial is
+    /// dropped: it has no place, so its keys stay unmarked.
+    fn route_trial(&mut self, t: NotedTrial) {
+        let open_collector = self
+            .key_scopes
+            .attempt_collectors
+            .last()
+            .is_some_and(|c| !self.has_boundary_since(c.stamp));
+        match self.selection_home() {
+            SelectionHome::Exempt(_) => {}
+            SelectionHome::Key(scope_id) => {
+                if open_collector {
+                    push_trial(&mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf, t);
+                } else {
+                    push_trial(&mut self.key_scopes.scopes[scope_id.0 as usize].attempt_keys, t);
+                }
+            }
+            SelectionHome::Unit | SelectionHome::Entity { .. } => {
+                if open_collector {
+                    push_trial(&mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf, t);
+                } else if let Some(performer) = self.current_declared_performer()
+                    && !self.refuses_held_home(self.held_conversion_place(performer), t.home)
+                {
+                    self.sink_trial(performer, t);
+                }
+            }
+        }
+    }
+
+    /// [`Self::sink_attempt`] for a trial: routes by `t.home` alone, and
+    /// gives the trial `performer`'s place when the place is live, headed
+    /// at the performer and accepted by the home's owner check. The first
+    /// place a trial gets is kept.
+    fn sink_trial(&mut self, performer: Performer, t: NotedTrial) {
+        let place = performer.place();
+        let owner = match t.home {
+            NotedHome::Unit => AttemptOwner::Unit,
+            NotedHome::Entity { entity, synth_class } => {
+                AttemptOwner::Entity { entity, synth_class }
+            }
+            NotedHome::Key { scope, serial } => {
+                let Some(s) = self.key_scopes.scopes.get(scope.0 as usize) else { return };
+                if s.serial != serial {
+                    return;
+                }
+                let (spec_mark, tl_mark) = (s.spec_mark, s.tl_mark);
+                let is_fresh_row = match place {
+                    Some(p @ SelectionPlace::Spec(sid)) => {
+                        sid.index() >= spec_mark && self.ast.written_refs.is_selection_place_live(p)
+                    }
+                    Some(p @ SelectionPlace::TokenLess(tl)) => {
+                        tl.index() >= tl_mark && self.ast.written_refs.is_selection_place_live(p)
+                    }
+                    _ => false,
+                };
+                if is_fresh_row {
+                    push_trial(
+                        &mut self.key_scopes.scopes[scope.0 as usize].sfinae_attempt_keys,
+                        t,
+                    );
+                    AttemptOwner::Key { key: None, spec_mark, tl_mark }
+                } else {
+                    push_trial(&mut self.key_scopes.scopes[scope.0 as usize].attempt_keys, t);
+                    return;
+                }
+            }
+        };
+        let Some(place) = place else { return };
+        if !self.ast.written_refs.is_selection_place_live(place)
+            || self
+                .ast
+                .written_refs
+                .selection_place_head_mismatch(place, performer.head())
+                .is_some()
+            || !self.ast.attempt_place_matches_owner(place, owner)
+        {
+            return;
+        }
+        self.dm_place_trial(t.trial, place);
+    }
+
+    /// [`Self::finish_scope_attempt_keys`] for the trials of a closing key
+    /// scope: a commit places them at `Subst(owner)` (a trial already
+    /// placed at a row the scope recorded keeps that place); a keyless
+    /// close restamps them to the enclosing home.
+    #[allow(clippy::too_many_arguments, reason = "finish_scope_attempt_keys's")]
+    fn finish_scope_trials(
+        &mut self,
+        closing_scope: KeyScopeId,
+        closing_serial: u32,
+        owner_key: Option<SubstKeyId>,
+        open_collector: Option<usize>,
+        (spec_mark, tl_mark): (usize, usize),
+        trials: &[NotedTrial],
+        sfinae_trials: &[NotedTrial],
+    ) {
+        if trials.is_empty() && sfinae_trials.is_empty() {
+            return;
+        }
+        let expected_home = NotedHome::Key { scope: closing_scope, serial: closing_serial };
+        if let Some(owner) = owner_key {
+            let place = SelectionPlace::Subst(owner);
+            let owner_info = AttemptOwner::Key { key: Some(owner), spec_mark, tl_mark };
+            if !self.ast.attempt_place_matches_owner(place, owner_info) {
+                return;
+            }
+            for t in trials.iter().chain(sfinae_trials) {
+                if t.home == expected_home && !self.dm_trial_placed(t.trial) {
+                    self.dm_place_trial(t.trial, place);
+                }
+            }
+            return;
+        }
+        let target_collector = open_collector.filter(|&idx| {
+            self.key_scopes
+                .attempt_collectors
+                .get(idx)
+                .is_some_and(|c| !self.has_boundary_since(c.stamp))
+        });
+        for &t in trials.iter().chain(sfinae_trials) {
+            if self.dm_trial_placed(t.trial) {
+                continue;
+            }
+            if let Some(restamped) = self.rehome_trial(t, closing_scope, closing_serial) {
+                if let Some(idx) = target_collector {
+                    push_trial(&mut self.key_scopes.attempt_collectors[idx].buf, restamped);
+                } else {
+                    self.route_trial(restamped);
+                }
+            }
+        }
+    }
+
     /// Index of the innermost open collector in the current home (if any).
     fn innermost_collector_index(&self) -> Option<usize> {
         let last_idx = self.key_scopes.attempt_collectors.len().checked_sub(1)?;
@@ -3527,7 +3815,7 @@ impl Sema<'_, '_> {
     /// Pops the innermost selection-place attempt collector frame (R2).
     #[inline]
     pub fn pop_attempt_collector(&mut self) -> AttemptBuf {
-        self.key_scopes.attempt_collectors.pop().map_or_else(Vec::new, |c| c.buf)
+        self.key_scopes.attempt_collectors.pop().map_or_else(AttemptBuf::new, |c| c.buf)
     }
 
     /// Returns a cleared attempt buffer to the pool (bounded so an outlier
@@ -3543,10 +3831,11 @@ impl Sema<'_, '_> {
     /// Merges stamped attempts from `src` into `dst` (preserving note-time
     /// stamps) and recycles `src` (WP-4790 D6).
     #[inline]
-    pub(crate) fn merge_attempts(&mut self, dst: &mut AttemptBuf, src: AttemptBuf) {
+    pub(crate) fn merge_attempts(&mut self, dst: &mut AttemptBuf, mut src: AttemptBuf) {
         for &a in &src {
             push_attempt(dst, a);
         }
+        dst.take_trials_from(&mut src);
         self.recycle_attempt_vec(src);
     }
 
@@ -3748,6 +4037,9 @@ impl Sema<'_, '_> {
         for &a in &attempts {
             self.sink_attempt(performer, a);
         }
+        for &t in &attempts.trials {
+            self.sink_trial(performer, t);
+        }
         self.recycle_attempt_vec(attempts);
     }
 
@@ -3776,6 +4068,11 @@ impl Sema<'_, '_> {
             };
             self.sink_attempt(to, a);
         }
+        for &t in &attempts.trials {
+            if !self.refuses_held_home(held, t.home) {
+                self.sink_trial(performer, t);
+            }
+        }
         self.recycle_attempt_vec(attempts);
     }
 
@@ -3802,10 +4099,15 @@ impl Sema<'_, '_> {
     /// because `a`'s `Unit`/`Entity` home cannot own it (the sink's own owner
     /// check). Key-homed attempts are never refused here.
     fn refuses_held(&self, held: Option<SelectionPlace>, a: NotedAttempt) -> bool {
+        self.refuses_held_home(held, a.home)
+    }
+
+    /// [`Self::refuses_held`] for anything noted in `home`.
+    fn refuses_held_home(&self, held: Option<SelectionPlace>, home: NotedHome) -> bool {
         let Some(p) = held else {
             return false;
         };
-        let owner = match a.home {
+        let owner = match home {
             NotedHome::Unit => AttemptOwner::Unit,
             NotedHome::Entity { entity, synth_class } => {
                 AttemptOwner::Entity { entity, synth_class }
@@ -3828,7 +4130,7 @@ impl Sema<'_, '_> {
         let r = f(self);
         if collecting {
             let attempts = self.pop_attempt_collector();
-            if !attempts.is_empty() {
+            if !attempts.is_unused() {
                 self.attach_selection_attempts(performer.unwrap(), attempts);
             }
         }
@@ -3842,7 +4144,7 @@ impl Sema<'_, '_> {
         performers: &[Performer],
         attempts: AttemptBuf,
     ) {
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -3854,6 +4156,9 @@ impl Sema<'_, '_> {
             for &a in &attempts {
                 self.sink_attempt(performer, a);
             }
+            for &t in &attempts.trials {
+                self.sink_trial(performer, t);
+            }
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -3864,6 +4169,9 @@ impl Sema<'_, '_> {
     pub fn propagate_selection_attempts(&mut self, attempts: AttemptBuf) {
         for &a in &attempts {
             self.route_attempt(a);
+        }
+        for &t in &attempts.trials {
+            self.route_trial(t);
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -3879,8 +4187,8 @@ impl Sema<'_, '_> {
 
     /// Stashes collected stamped attempts for expression `expr` as a hand-over
     /// within the same full-expression (R4; verified empty when its home ends).
-    pub fn stash_expr_attempts(&mut self, expr: ExprId, attempts: AttemptBuf) {
-        if attempts.is_empty() {
+    pub fn stash_expr_attempts(&mut self, expr: ExprId, mut attempts: AttemptBuf) {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -3895,6 +4203,7 @@ impl Sema<'_, '_> {
                 for &a in &attempts {
                     push_attempt(dst, a);
                 }
+                dst.take_trials_from(&mut attempts);
                 self.recycle_attempt_vec(attempts);
             }
         }
@@ -3904,9 +4213,9 @@ impl Sema<'_, '_> {
     #[inline]
     pub(crate) fn take_expr_attempts(&mut self, expr: ExprId) -> AttemptBuf {
         if self.key_scopes.expr_attempts.is_empty() {
-            return Vec::new();
+            return AttemptBuf::new();
         }
-        self.key_scopes.expr_attempts.remove(&expr).map_or_else(Vec::new, |(_, _, v)| v)
+        self.key_scopes.expr_attempts.remove(&expr).map_or_else(AttemptBuf::new, |(_, _, v)| v)
     }
 
     /// Drains any stashed expression attempts for synthetic expressions built
@@ -4033,6 +4342,15 @@ impl Sema<'_, '_> {
         sfinae_attempt_keys: AttemptBuf,
     ) {
         let expected_home = NotedHome::Key { scope: closing_scope, serial: closing_serial };
+        self.finish_scope_trials(
+            closing_scope,
+            closing_serial,
+            owner_key,
+            open_collector,
+            (spec_mark, tl_mark),
+            &attempt_keys.trials,
+            &sfinae_attempt_keys.trials,
+        );
         if let Some(owner) = owner_key {
             let place = SelectionPlace::Subst(owner);
             let owner_info = AttemptOwner::Key { key: Some(owner), spec_mark, tl_mark };
@@ -4452,6 +4770,7 @@ impl Sema<'_, '_> {
         // G4 (spec/ast.md §18.14.11, WP-5055): a requested completion is
         // read.
         self.note_class_read(spec);
+        self.dm_use_class(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
         // An open extent of a variable `spec` takes its misses (A4). A
@@ -4610,6 +4929,22 @@ impl Sema<'_, '_> {
 
     /// Closes a function template `Deduction` key scope (§18.14.12).
     pub(crate) fn close_deduction_key(
+        &mut self,
+        id: KeyScopeId,
+        close: DeductionClose<'_>,
+    ) -> Option<SubstKeyId> {
+        let dm = self.key_scopes.scopes.get(id.0 as usize).map(|s| (s.dm_node, s.dm_skip));
+        let before = self.ast.written_refs.subst_key_len();
+        let conduit = !matches!(close, DeductionClose::Aborted);
+        let r = self.close_deduction_key_inner(id, close);
+        if let Some((n, skip)) = dm {
+            self.dm_scope_closed(n, skip, r, before, conduit);
+        }
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "the close body, split from its use-graph hook")]
+    fn close_deduction_key_inner(
         &mut self,
         id: KeyScopeId,
         close: DeductionClose<'_>,

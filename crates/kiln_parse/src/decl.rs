@@ -3907,7 +3907,8 @@ impl Parser<'_, '_> {
             kw_loc,
             (arg_lo, arg_hi),
         );
-        let tag_attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+        let tag_attempts =
+            if collecting { self.s.pop_attempt_collector() } else { kiln_sema::AttemptBuf::new() };
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
         let named = instantiation.or_else(|| r.as_ref().ok().and_then(|(d, _)| *d));
@@ -6791,8 +6792,11 @@ impl Parser<'_, '_> {
                 .or(ds_place);
             let collecting = decl_place.is_none() && self.s.push_attempt_collector();
             let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
-            let decl_attempts =
-                if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+            let decl_attempts = if collecting {
+                self.s.pop_attempt_collector()
+            } else {
+                kiln_sema::AttemptBuf::new()
+            };
             if let Some(vd) = v
                 && ds_place.is_some()
                 && (self.s.in_template()

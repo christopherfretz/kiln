@@ -232,7 +232,11 @@ impl Sema<'_, '_> {
             }
             s.act_on_full_expr(e)
         });
-        let ret_attempts = if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let ret_attempts = if ret_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !ret_attempts.is_empty() {
             if let Some(place) = self.udc_performer_of_new_expr(e) {
                 self.attach_selection_attempts_held(place, ret_attempts);

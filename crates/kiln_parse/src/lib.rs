@@ -172,6 +172,10 @@ pub struct ParseOptions {
     /// (`-fkiln-written-ref-marks`; spec/ast.md §18.17): off by default,
     /// effective only with `written_refs`.
     pub written_ref_marks: bool,
+    /// What the use graph of the discarded-only marks does
+    /// (spec/ast.md §18.14.13): marks by default; the hidden driver
+    /// switches turn it off or run a pass of the two-pass check.
+    pub discard_check: kiln_sema::DiscardCheck,
     /// Record the static-initialization facts (`-fkiln-static-init-facts`;
     /// spec/ast.md §25): off by default.
     pub static_init_facts: bool,
@@ -304,6 +308,7 @@ impl Default for ParseOptions {
             written_refs: false,
             written_ref_keys: false,
             written_ref_marks: false,
+            discard_check: kiln_sema::DiscardCheck::Marks,
             static_init_facts: false,
             fn_names: false,
             fn_names_verify: false,
@@ -560,6 +565,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     s.set_fault_no_boundary(opts.fault_no_boundary);
     s.set_written_ref_marks(opts.written_ref_marks);
+    s.set_discard_check(opts.discard_check.clone());
     s.ast.static_init_facts = opts.static_init_facts;
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
@@ -779,6 +785,9 @@ fn finish_tu<'a, 'sm>(
     s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
     s.flush_subst_failed();
+    // No instantiation follows: the discarded-only marks are decided
+    // (spec/ast.md §18.14.13), before the verifier reads them.
+    s.finalize_discard_marks();
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
     }
@@ -974,6 +983,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     p.s.set_fault_no_boundary(opts.fault_no_boundary);
     p.s.set_written_ref_marks(opts.written_ref_marks);
+    p.s.set_discard_check(opts.discard_check.clone());
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;
     // The consumer's target decides availability (spec/sema.md

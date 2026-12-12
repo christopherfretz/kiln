@@ -81,7 +81,11 @@ impl Sema<'_, '_> {
             Ics::Ambiguous { .. } => Some(Err(self.ambiguous_conversion(&a, to, opts))),
             _ => None,
         };
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !attempts.is_empty() {
             let perf = out
                 .as_ref()

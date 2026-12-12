@@ -639,6 +639,13 @@ impl WrittenRefs {
         )
         .unwrap_or(u32::MAX);
         Ok(SubstTable {
+            // Discarded-only marks are not carried yet (§18.14.13): a
+            // carried key has no use-graph node, which reads as live.
+            discard_trials: Vec::new(),
+            discard_marks: Vec::new(),
+            discard_more: Vec::new(),
+            discard_unplaced: 0,
+            discard_rollback: None,
             on: s.keys_on,
             account_epoch: 0,
             keys: std::mem::take(&mut s.subst_keys),

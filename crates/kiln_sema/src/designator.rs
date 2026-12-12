@@ -254,7 +254,11 @@ impl Sema<'_, '_> {
                     result.push(first);
                 }
             }
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             self.propagate_selection_attempts(attempts);
         } else if !clause
             && matches!(kind, DeclKind::ClassTemplate | DeclKind::VarTemplate)

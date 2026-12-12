@@ -1847,6 +1847,21 @@ impl<T: Copy + Eq> SmallIds<T> {
 /// The keyed table of spec/ast.md §18.14, part of [`WrittenRefs`].
 #[derive(Clone, Debug, Default)]
 struct SubstTable {
+    /// The named roots of the discarded-only marks (§18.14.13, WP-5127),
+    /// set once at the end of the unit; empty before.
+    discard_trials: Vec<DiscardTrial>,
+    /// `(key, root)` for every named root of a marked key, sorted.
+    discard_marks: Vec<(SubstKeyId, DiscardTrialId)>,
+    /// `(key, n)` for a marked key with `n` roots beyond the named ones,
+    /// sorted by key.
+    discard_more: Vec<(SubstKeyId, u32)>,
+    /// Roots dropped, with the marks of every key they root, because
+    /// their place never resolved (fail closed).
+    discard_unplaced: u32,
+    /// The lowest key index and the table position a rollback dropped
+    /// since the use graph last read it (§18.14.13: the graph forgets by
+    /// going live).
+    discard_rollback: Option<(u32, RefMark)>,
     /// The sub-switch (`-fkiln-written-ref-keys`); effective only while
     /// the table is on.
     on: bool,
@@ -2591,6 +2606,58 @@ impl PlaceIncomplete {
             Self::ParentOmitted => Some("parent-omitted"),
         }
     }
+}
+
+/// The id of a named root of a discarded-only mark (spec/ast.md §18.14.13,
+/// WP-5127): an index into [`WrittenRefs::discard_trial`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DiscardTrialId(u32);
+
+impl DiscardTrialId {
+    /// The root's index.
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// The id of index `i`.
+    #[inline]
+    #[must_use]
+    pub fn from_index(i: usize) -> Self {
+        DiscardTrialId(u32::try_from(i).expect("discard trial table exhausted"))
+    }
+}
+
+/// A root of a discarded-only mark (spec/ast.md §18.14.13, WP-5127): one
+/// trial of a candidate that overload resolution removed from the viable
+/// set, with no live context above it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiscardTrial {
+    /// The candidate's first declaration: a function or a function
+    /// template. A consumer compares it across images by the designator a
+    /// function key prints ([`WrittenRefs::discard_candidate_designator`]).
+    pub candidate: DeclId,
+    /// The selection place of the candidate set, the same record the set's
+    /// attempts are linked at (§18.14.12).
+    pub place: SelectionPlace,
+    /// The candidate set's location (the call, the operator, the
+    /// initializer).
+    pub at: Loc,
+}
+
+/// The discarded-only marks of a unit as the use graph decides them at the
+/// end of the unit (spec/ast.md §18.14.13), for
+/// [`WrittenRefs::set_discard_marks`].
+#[derive(Clone, Debug, Default)]
+pub struct DiscardMarks {
+    /// The named roots.
+    pub trials: Vec<DiscardTrial>,
+    /// `(key, root)` per named root of a marked key.
+    pub marks: Vec<(SubstKeyId, DiscardTrialId)>,
+    /// `(key, n)` per marked key with `n` roots beyond the named ones.
+    pub more: Vec<(SubstKeyId, u32)>,
+    /// Roots dropped for a place that never resolved.
+    pub unplaced: u32,
 }
 
 /// The home owner checked by [`WrittenRefs::link_attempt`] (§18.14.12, WP-4790).
