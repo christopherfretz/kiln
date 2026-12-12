@@ -369,6 +369,80 @@ fn an_invalid_redeclaration_never_certifies() {
 }
 
 #[test]
+fn changed_part_shape_and_friend_declaration_refuse() {
+    let dir = scratch("selection-coverage-open-parts");
+    let cases = [
+        (
+            "alias.cpp",
+            "template<class T> using Id = T;\n\
+             template<class T> struct C { Id<typename T::result> f(); };\n\
+             template<class T> typename T::result C<T>::f() { return 0; }\n\
+             struct X { using result = int; };\n\
+             int use() { return C<X>{}.f(); }\n",
+            "open-group(shape)",
+        ),
+        (
+            "friend.cpp",
+            "template<class T> struct S {\n\
+             template<class U> friend typename U::result f(U);\n\
+             };\n",
+            "uncovered(friend-template-decl)",
+        ),
+    ];
+    for (file, source, reason) in cases {
+        std::fs::write(dir.join(file), source).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out =
+                kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", file]);
+            assert!(
+                out.status.success(),
+                "{compat} {file}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let dump = String::from_utf8(out.stdout).unwrap();
+            for site in positions(source, "::result") {
+                let (line, col) = site.split_once(':').unwrap();
+                let position = format!("{line}:{}", col.parse::<usize>().unwrap() + 2);
+                let expected = format!("incomplete({reason})");
+                assert!(
+                    section(&dump, &position).iter().any(|l| l.starts_with(&expected)),
+                    "{compat} {file} {position}\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn written_contract_predicates_pair() {
+    let dir = scratch("selection-coverage-contracts");
+    let source = "template<class T> void f() pre(T::valid);\n\
+                  template<class T> void f() pre(T::valid) {}\n";
+    std::fs::write(dir.join("contracts.cpp"), source).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[
+                compat,
+                "-std=c++26",
+                "-fsyntax-only",
+                "-fkiln-dump-selection-coverage",
+                "contracts.cpp",
+            ],
+        );
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for (site, twin) in [("1:35", "2:35"), ("2:35", "1:35")] {
+            assert_eq!(
+                section(&dump, site),
+                [format!("complete part=Contract[0] twins={twin} rows=0")],
+                "{compat}\n{dump}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_entity_miss_covers_other_sites_and_its_holder() {
     use kiln_ast::written_refs::{CoverageGap, REF_DEPENDENT, SelectionCoverage};
     use kiln_driver::front_end::{FrontEndOptions, run_front_end};
