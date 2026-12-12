@@ -25,12 +25,12 @@ const GROUPS: &[(&str, usize)] = &[
     ("implicit", 75),
     ("coroutines", 16),
     ("templated", 21),
-    ("instantiated", 49),
+    ("instantiated", 54),
     ("recursion", 9),
 ];
 
 /// The totals at compat 22: exact, over-approximate, unknown.
-const EXPECTED: [usize; 3] = [256, 11, 1];
+const EXPECTED: [usize; 3] = [261, 11, 1];
 
 /// One annotated row: its group, tag and the entity's key (as the dump
 /// prints it, escapes included).
@@ -111,7 +111,11 @@ fn parse_at(
     let mut by_key = BTreeMap::new();
     for d in ast.decls.ids() {
         if ast.first(d) == d {
-            by_key.insert(names.decl_key(d), ast.odr_use(d));
+            // A template and its pattern share a key: keep the entity.
+            let slot = by_key.entry(names.decl_key(d)).or_insert(None);
+            if slot.is_none() {
+                *slot = ast.odr_use(d);
+            }
         }
     }
     (by_key, kiln_ast::odr_uses::dump(&ast, &sm, Some(file)), errors)
@@ -169,7 +173,7 @@ fn probe_table_has_no_under_approximation() {
     for &(g, n) in GROUPS {
         assert_eq!(sizes.get(g).copied().unwrap_or(0), n, "rows in group {g}");
     }
-    assert_eq!(rows.len(), 268);
+    assert_eq!(rows.len(), 273);
     let mut problems = Vec::new();
     let mut table = String::new();
     for version in [19, 22] {
@@ -245,4 +249,144 @@ fn probe_table_has_no_under_approximation() {
     }
     eprint!("{table}");
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// The answer for `key` in `src` at `version` (the unit must parse
+/// without errors).
+fn answer_of(src: &str, version: u32, key: &str) -> OdrUse {
+    let (by_key, _, errors) = parse_at(src, version, true);
+    assert_eq!(errors, 0, "kiln {version}: errors in\n{src}");
+    by_key
+        .get(key)
+        .unwrap_or_else(|| panic!("kiln {version}: no entity {key}"))
+        .unwrap_or_else(|| panic!("kiln {version}: {key} is no entity"))
+}
+
+fn assert_used_with(src: &str, keys: &[&str], kind: OdrUseKind) {
+    for version in [19, 22] {
+        for key in keys {
+            let a = answer_of(src, version, key);
+            assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {key}: {a:?}");
+            assert!(a.kinds.contains(kind), "kiln {version}: {key} lacks {kind:?}: {a:?}");
+        }
+    }
+}
+
+/// A D3 witness on a specialization rolls up to the templated entity the
+/// source wrote, as D1 and D2 do (spec/ast.md §29.6.5).
+#[test]
+fn d3_rolls_up_to_the_template() {
+    let src = "template<class T> void clean(int*) {}\n\
+               template<class U> void f() { int c __attribute__((cleanup(clean<int>))) = 0; (void)c; }\n\
+               void u() { f<char>(); }\n\
+               template<class T> T vt{};\n\
+               template<int*> struct X {};\n\
+               template<class U> void g() { X<&vt<int>> x; (void)x; }\n\
+               void u2() { g<char>(); }\n\
+               template<class T> struct Q { static int s; };\n\
+               template<class T> int Q<T>::s;\n\
+               template<class U> void h() { X<&Q<int>::s> x; (void)x; }\n\
+               void u3() { h<char>(); }\n";
+    assert_used_with(src, &["clean(int *)", "vt", "Q::s"], OdrUseKind::ViaSpecialization);
+}
+
+/// The call operator of a closure an instantiation rebuilt rolls up to
+/// the pattern closure's (spec/ast.md §29.6.5).
+#[test]
+fn closure_members_roll_up() {
+    let src = "template<class T> int g() { auto l = [] { return 1; }; return l(); }\n\
+               int ug = g<int>();\n\
+               template<class T> struct S { int m() { return []{ return 1; }(); } };\n\
+               int us = S<int>().m();\n";
+    for version in [19, 22] {
+        let (by_key, _, errors) = parse_at(src, version, true);
+        assert_eq!(errors, 0);
+        let mut seen = 0;
+        for prefix in ["g()::(lambda", "S::m()::(lambda"] {
+            for (key, a) in &by_key {
+                if key.starts_with(prefix) && key.ends_with("::operator()() const") {
+                    let a = a.expect("an entity");
+                    assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {key}: {a:?}");
+                    assert!(a.kinds.contains(OdrUseKind::ViaSpecialization), "{key}: {a:?}");
+                    seen += 1;
+                }
+            }
+        }
+        assert_eq!(seen, 2, "kiln {version}: the two pattern call operators");
+    }
+}
+
+/// A block-scope variable of a function that is not a template, named
+/// in a D3 position of a generic lambda in it, has its own answer.
+#[test]
+fn d3_witness_of_a_local_of_a_non_template() {
+    let src = "template<int*> struct X {};\n\
+               void f() { static int s; auto l = [](auto) { X<&s> x; (void)x; }; l(1); }\n\
+               void g() { static int t; auto l = [](auto) { int a[&t != nullptr ? 2 : 1]; (void)a; }; l(1); }\n\
+               void h() { static int w; auto l = [](auto) { return &w; }; l(1); }\n";
+    assert_used_with(src, &["f()::s", "g()::t"], OdrUseKind::PatternUnheld);
+    assert_used_with(src, &["h()::w"], OdrUseKind::Named);
+}
+
+/// Uses sema builds and the source does not write are `Implicit`
+/// (spec/ast.md §29.6.4).
+#[test]
+fn protocol_uses_are_implicit() {
+    let src = "struct S { operator bool() const; };\n\
+               bool b(S s) { return !s; }\n\
+               struct C { operator bool() const; };\n\
+               void c(C x) { if (x) {} }\n\
+               struct F { using P = void (*)(int); operator P() const; };\n\
+               void sur(F f) { f(1); }\n\
+               struct R { int *begin(); int *end(); };\n\
+               namespace q { struct Q {}; int *begin(Q &); int *end(Q &); }\n\
+               unsigned long long operator\"\"_k(unsigned long long v);\n\
+               void r(R &rr, q::Q &qq) { for (int i : rr) (void)i; for (int i : qq) (void)i; (void)3_k; }\n";
+    let keys = [
+        "S::operator bool() const",
+        "C::operator bool() const",
+        "F::operator void (*)(int)() const",
+        "R::begin()",
+        "R::end()",
+        "q::begin(q::Q &)",
+        "q::end(q::Q &)",
+        "operator\"\"_k(unsigned long long)",
+    ];
+    for version in [19, 22] {
+        for key in keys {
+            let a = answer_of(src, version, key);
+            assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {key}: {a:?}");
+            assert_eq!(a.witness.map(|w| w.kind), Some(OdrUseKind::Implicit), "{key}: {a:?}");
+            assert!(!a.kinds.contains(OdrUseKind::Named), "kiln {version}: {key}: {a:?}");
+        }
+        let n = answer_of(src, version, "b(S)");
+        assert_eq!(n.state, OdrUseState::NotUsed);
+    }
+}
+
+/// D2's witness is a constructor definition of the class or of a class
+/// derived from it, not the first of the unit (spec/ast.md §29.6.5).
+#[test]
+fn d2_witness_is_per_class() {
+    let src = "typedef decltype(sizeof 0) size_t;\n\
+               struct C { int x; static void* operator new(size_t); };\n\
+               void use() { C c; }\n\
+               struct E { int x; static void* operator new(size_t); };\n\
+               void use2(E* p) { E e = *p; (void)e; }\n";
+    for version in [19, 22] {
+        for (key, line) in
+            [("C::operator new(unsigned long)", 2), ("E::operator new(unsigned long)", 4)]
+        {
+            let (_, dump, errors) = parse_at(src, version, true);
+            assert_eq!(errors, 0);
+            let row = dump
+                .lines()
+                .find(|l| l.contains(&format!("\"{key}\"")))
+                .unwrap_or_else(|| panic!("no row for {key}\n{dump}"));
+            assert!(
+                row.contains("used class-allocation") && row.contains(&format!("witness {line}:")),
+                "kiln {version}: {row}"
+            );
+        }
+    }
 }

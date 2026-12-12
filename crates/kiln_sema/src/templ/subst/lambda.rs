@@ -186,6 +186,10 @@ impl Substituter<'_, '_, '_> {
         self.locals.insert(call_op, DeclOrPack::Decl(new_op));
         self.sema.note_written_tl_pattern(new_op, call_op);
         self.sema.note_verified_inst_pattern(new_op, call_op);
+        if self.sema.ast.odr_uses.is_on() {
+            let (i, p) = (self.sema.ast.first(new_op), self.sema.ast.first(call_op));
+            self.sema.ast.odr_uses.note_closure_pattern(i, p);
+        }
         // The pattern call operator's attributes (`always_inline`,
         // `noinline`, `flatten`, `cold`, ...), as for any instantiated
         // function (clang `TransformLambdaExpr` → `InstantiateAttrs`): the

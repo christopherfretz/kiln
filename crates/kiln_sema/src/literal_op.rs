@@ -368,8 +368,12 @@ impl Sema<'_, '_> {
         prov: Option<crate::lookup::WalkProvenance>,
     ) -> ExprId {
         let collecting = self.push_attempt_collector();
-        let callee = self.act_on_call_name_dn(DeclName::literal_operator(sfx), ud_loc);
-        let call = self.act_on_call(callee, args, loc, loc);
+        // A literal operator is a use the source does not write
+        // (spec/ast.md §29.6.4).
+        let call = self.odr_implicit(|s| {
+            let callee = s.act_on_call_name_dn(DeclName::literal_operator(sfx), ud_loc);
+            s.act_on_call(callee, args, loc, loc)
+        });
         let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
         if !attempts.is_empty() {
             self.stash_expr_attempts(call, attempts);
@@ -395,7 +399,7 @@ impl Sema<'_, '_> {
         let name = DeclName::literal_operator(sfx);
         let ule =
             self.builder().unresolved_lookup(name, templates, false, None, Some(list), ud_loc);
-        let call = self.act_on_call(ule, &[], loc, loc);
+        let call = self.odr_implicit(|s| s.act_on_call(ule, &[], loc, loc));
         self.record_udl_prov(call, sfx, forms, prov);
         call
     }
