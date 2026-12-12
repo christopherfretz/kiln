@@ -8,9 +8,12 @@
 // every key (the `static_assert`), through a concept-id, a requires-clause,
 // a type-constraint, an abbreviated template and a nested requirement. The
 // clean lambda's concept (`CC`) leaves its readers complete; the concept
-// whose operands are all dependent (`CD`) leaves them certified. The prefix
-// is included as text; extent-concept-definitions-pch.cpp has the same
-// golden through a PCH.
+// whose operands are all dependent (`CD`) leaves them certified. `C5`..`C7`
+// read it in a nested requirement, an overload set's explicit template
+// argument and a lambda parameter's default argument (charged); `CE`'s
+// operands there are all dependent (certified). The prefix is included as
+// text; extent-concept-definitions-pch.cpp has the same golden through a
+// PCH.
 //@ std: c++20
 //@ args: -fclang-compat=22 -fkiln-written-ref-keys
 //@ written-refs: extent-concept-definitions-pch.refs
@@ -51,3 +54,14 @@ using qd = FD<int>;
 static_assert(!r0::value && !r1::value && !r2::value && !r3::value && !r4::value);
 static_assert(__is_same(q1, Other) && __is_same(q2, Other) && __is_same(q3, Other) && !n4::value);
 static_assert(rc::value && rd::value && __is_same(qd, Meta));
+template <class T> using R5 = IC<bool, C5<T>>;
+using r5 = R5<int>;
+template <class T> using R6 = IC<bool, C6<T>>;
+using r6 = R6<int>;
+template <class T> requires C7<T> Meta f7(T);
+Other f7(...);
+template <class T> using F7 = decltype(f7(T{}));
+using q7 = F7<int>;
+template <class T> using RE = IC<bool, CE<T>>;
+using re = RE<int>;
+static_assert(!r5::value && !r6::value && __is_same(q7, Other) && re::value);

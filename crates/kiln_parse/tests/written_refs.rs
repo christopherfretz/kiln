@@ -40627,25 +40627,135 @@ fn wp5089_generic_lambda_pattern_bits_order_independent() {
     }
 }
 
-/// WP-5125: the constraints of `wp5125_source`, as `(constraint, clean)`:
-/// a non-dependent `noexcept` read plainly, in a non-generic lambda's body,
-/// in a generic lambda's body under a written and a deduced return type,
-/// as the operand of a dependent atom, and as an operand no satisfaction
-/// check of `C16<int>` evaluates (conservative); then a clean lambda's body
-/// and two constraints whose operands are all dependent, the second
-/// through calls of overload sets (a free function found by
-/// argument-dependent lookup and a member of a constant), whose names read
-/// nothing until the satisfaction check resolves the calls.
-const WP5125_CONSTRAINTS: [(&str, bool); 9] = [
-    ("noexcept(W<long>()) && sizeof(U) > 0", false),
-    ("([]() -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", false),
-    ("([](auto...) -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", false),
-    ("([](auto...) { return noexcept(W<long>()); })() && sizeof(U) > 0", false),
-    ("(sizeof(U) > 0) == noexcept(W<long>())", false),
-    ("sizeof(U) > 100 && noexcept(W<long>())", false),
-    ("([](auto...) -> bool { return sizeof(int) == 4; })() && sizeof(U) > 0", true),
-    ("sizeof(U) > 0 && requires(U u) { u + 1; } && true", true),
-    ("sizeof(U) > 0 && sizeof(g(U{})) == sizeof(m.h(U{}))", true),
+/// What a WP-5125 constraint asserts of the readers of `C16<int>`. A
+/// constraint that starts with `sizeof(U) > 100 &&` is never satisfied for
+/// `int`, and no satisfaction check evaluates the rest of it: only the
+/// definition's walk reaches its operands there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wp5125 {
+    /// A non-dependent operand reads `W<long>`'s `noexcept`, and the
+    /// constraint is satisfied for `int` exactly when it is true: every
+    /// reader charges, in every order.
+    Charged,
+    /// The operands that are not dependent read nothing that flips: the
+    /// concept-id readers stay complete.
+    Clean,
+    /// Every operand that reads is dependent, or proved by the root walk:
+    /// the readers stay certified.
+    Dependent,
+    /// A twin whose satisfaction check charges by itself, whatever the
+    /// definition holds (the call of a lambda, a requires-expression whose
+    /// nested requirement the check evaluates), as it did before the
+    /// definition's walk reached these operands: its readers are only
+    /// asserted to be the same with the primer and without it (an earlier
+    /// check outside every key can charge the check of a requires-clause
+    /// by itself, as before). Its `sizeof(U) > 100 &&`
+    /// twin, which no check evaluates, shows the definition's bit clear
+    /// where the check does not interfere.
+    Conservative,
+}
+
+/// WP-5125: the constraints of `wp5125_source`: a non-dependent `noexcept`
+/// read plainly, in a non-generic lambda's body, in a generic lambda's body
+/// under a written and a deduced return type, as the operand of a
+/// dependent atom, and as an operand no satisfaction check of `C16<int>`
+/// evaluates (conservative); then a clean lambda's body and two
+/// constraints whose operands are all dependent, the second through calls
+/// of overload sets (a free function found by argument-dependent lookup
+/// and a member of a constant), whose names read nothing until the
+/// satisfaction check resolves the calls.
+const WP5125_CONSTRAINTS: [(&str, Wp5125); 9] = [
+    ("noexcept(W<long>()) && sizeof(U) > 0", Wp5125::Charged),
+    ("([]() -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("([](auto...) -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("([](auto...) { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("(sizeof(U) > 0) == noexcept(W<long>())", Wp5125::Charged),
+    ("sizeof(U) > 100 && noexcept(W<long>())", Wp5125::Charged),
+    ("([](auto...) -> bool { return sizeof(int) == 4; })() && sizeof(U) > 0", Wp5125::Clean),
+    ("sizeof(U) > 0 && requires(U u) { u + 1; } && true", Wp5125::Dependent),
+    ("sizeof(U) > 0 && sizeof(g(U{})) == sizeof(m.h(U{}))", Wp5125::Dependent),
+];
+
+/// WP-5125 r2: a non-dependent read in a requires-expression, each with its
+/// clean twin (`true` for the read) and its dependent-only twin: a nested
+/// requirement alone, under a dependent conjunction and beside a dependent
+/// one, a compound requirement's type-constraint argument, a type
+/// requirement's template argument, and a parameter's type (a
+/// non-dependent array bound).
+const WP5125_REQUIREMENTS: [(&str, Wp5125); 20] = [
+    ("requires (U u) { requires noexcept(W<long>()); }", Wp5125::Charged),
+    ("requires (U u) { requires true; }", Wp5125::Conservative),
+    ("requires (U u) { requires sizeof(u) > 0; }", Wp5125::Conservative),
+    ("sizeof(U) > 100 && requires (U u) { requires noexcept(W<long>()); }", Wp5125::Charged),
+    ("sizeof(U) > 100 && requires (U u) { requires true; }", Wp5125::Dependent),
+    ("sizeof(U) > 100 && requires (U u) { requires sizeof(u) > 0; }", Wp5125::Dependent),
+    ("requires (U u) { requires noexcept(W<long>()) && sizeof(u) > 0; }", Wp5125::Charged),
+    ("requires (U u) { requires true && sizeof(u) > 0; }", Wp5125::Conservative),
+    ("sizeof(U) > 100 && requires (U u) { requires true && sizeof(u) > 0; }", Wp5125::Dependent),
+    ("requires (U u) { requires noexcept(W<long>()); requires sizeof(u) > 0; }", Wp5125::Charged),
+    ("requires (U u) { { u } -> CB<noexcept(W<long>())>; }", Wp5125::Charged),
+    ("requires (U u) { { u } -> CB<true>; }", Wp5125::Dependent),
+    ("requires (U u) { { u } -> CB<(sizeof(U) > 0)>; }", Wp5125::Dependent),
+    (
+        "requires (U u) { typename EI<noexcept(W<long>()) && (sizeof(U) > 0)>::type; }",
+        Wp5125::Charged,
+    ),
+    ("requires (U u) { typename EI<true && (sizeof(U) > 0)>::type; }", Wp5125::Dependent),
+    ("requires (U u) { typename EI<(sizeof(U) > 0)>::type; }", Wp5125::Dependent),
+    (
+        "requires (U u, char (&a)[noexcept(W<long>()) + 1]) { requires sizeof(a) == 2; }",
+        Wp5125::Charged,
+    ),
+    ("requires (U u, char (&a)[true + 1]) { requires sizeof(a) == 2; }", Wp5125::Conservative),
+    (
+        "sizeof(U) > 100 && requires (U u, char (&a)[true + 1]) { requires sizeof(a) == 2; }",
+        Wp5125::Dependent,
+    ),
+    (
+        "sizeof(U) > 100 && requires (U u, char (&a)[sizeof(U) + 1]) { requires sizeof(a) > 2; }",
+        Wp5125::Dependent,
+    ),
+];
+
+/// WP-5125 r2: a non-dependent read in the other operands a dependent node
+/// holds, each with its clean twin and its dependent-only twin: an
+/// overload set's explicit template argument, a dependent template-id's
+/// argument in a nested-name-specifier, a lambda parameter's default
+/// argument, a generic lambda's default template argument, a fold
+/// expression's operand, a local variable's array bound in a lambda's
+/// body, a lambda's trailing requires-clause, a local class in a lambda's
+/// body (which the walk does not enter: charged, fail closed), a
+/// dependent `sizeof`'s non-dependent array bound, and a
+/// non-dependent `sizeof`'s array bound (a type the root walk does not
+/// enter).
+const WP5125_OPERANDS: [(&str, Wp5125); 24] = [
+    ("h<noexcept(W<long>())>(U{})", Wp5125::Charged),
+    ("h<true>(U{})", Wp5125::Dependent),
+    ("h<(sizeof(U) > 0)>(U{})", Wp5125::Dependent),
+    ("IC<bool, noexcept(W<long>()) && (sizeof(U) > 0)>::value", Wp5125::Charged),
+    ("IC<bool, true && (sizeof(U) > 0)>::value", Wp5125::Dependent),
+    ("IC<bool, (sizeof(U) > 0)>::value", Wp5125::Dependent),
+    ("[](U, bool b = noexcept(W<long>())) { return b; }(U{})", Wp5125::Charged),
+    ("[](U, bool b = true) { return b; }(U{})", Wp5125::Conservative),
+    ("[](U, bool b = sizeof(U) > 0) { return b; }(U{})", Wp5125::Conservative),
+    ("[]<bool B = noexcept(W<long>())>(U) { return B; }(U{})", Wp5125::Charged),
+    ("[]<bool B = (sizeof(U) > 0)>(U) { return B; }(U{})", Wp5125::Conservative),
+    (
+        "[](auto... v) { return (noexcept(W<long>()) && ... && (sizeof(v) > 0)); }(U{})",
+        Wp5125::Charged,
+    ),
+    ("[](auto... v) { return (true && ... && (sizeof(v) > 0)); }(U{})", Wp5125::Conservative),
+    ("[](U) { char a[noexcept(W<long>()) + 1]; return sizeof(a) == 2; }(U{})", Wp5125::Charged),
+    ("[](U) { char a[true + 1]; return sizeof(a) == 2; }(U{})", Wp5125::Conservative),
+    ("[](U) requires (noexcept(W<long>())) { return true; }(U{})", Wp5125::Charged),
+    ("[](U) requires (sizeof(U) > 0) { return true; }(U{})", Wp5125::Conservative),
+    ("[](U) { struct L { bool v = noexcept(W<long>()); }; return L{}.v; }(U{})", Wp5125::Charged),
+    ("sizeof(U[noexcept(W<long>()) + 1]) == 2 * sizeof(U)", Wp5125::Charged),
+    ("sizeof(U[true + 1]) == 2 * sizeof(U)", Wp5125::Dependent),
+    ("sizeof(U[sizeof(U) + 1]) > sizeof(U)", Wp5125::Dependent),
+    ("sizeof(char[noexcept(W<long>()) + 1]) == 2 && sizeof(U) > 0", Wp5125::Charged),
+    ("sizeof(char[true + 1]) == 2 && sizeof(U) > 0", Wp5125::Dependent),
+    ("sizeof(char[sizeof(U) + 1]) == 5 && sizeof(U) > 0", Wp5125::Dependent),
 ];
 
 /// WP-5125: the readers of `C16<int>` in `wp5125_source`, as `(use,
@@ -40687,6 +40797,10 @@ struct Other {{}};
 int g(int);
 long g(long);
 constexpr Meta m{{}};
+template <class U, bool B> concept CB = B && sizeof(U) > 0;
+template <bool B, class X> constexpr bool h(X) {{ return B; }}
+template <bool B> struct EI {{}};
+template <> struct EI<true> {{ using type = int; }};
 "
     );
     let primer_decl = "constexpr bool primer = noexcept(W<long>());\n";
@@ -40749,18 +40863,43 @@ fn wp5125_certified(dump: &str, key: &str) -> Option<bool> {
 /// requires-expression and invented parameter charge by themselves).
 #[test]
 fn wp5125_concept_definition_bits_order_independent() {
+    wp5125_check(&WP5125_CONSTRAINTS);
+}
+
+/// WP-5125 r2 (spec/ast.md §18.14.11, concept bits): the definition's walk
+/// reaches a requires-expression's requirements and parameters
+/// ([`WP5125_REQUIREMENTS`]), as `wp5125_concept_definition_bits_order_independent`.
+#[test]
+fn wp5125_concept_requirements_order_independent() {
+    wp5125_check(&WP5125_REQUIREMENTS);
+}
+
+/// WP-5125 r2 (spec/ast.md §18.14.11, concept bits): the definition's walk
+/// reaches the operands a dependent node holds outside its
+/// sub-expressions ([`WP5125_OPERANDS`]), as
+/// `wp5125_concept_definition_bits_order_independent`.
+#[test]
+fn wp5125_concept_operands_order_independent() {
+    wp5125_check(&WP5125_OPERANDS);
+}
+
+/// The WP-5125 matrix of `constraints` over [`WP5125_USES`], compat 19
+/// and 22, both values of `W`'s `noexcept`, the primer none, before and
+/// after the definition, cold and warm.
+fn wp5125_check(constraints: &[(&str, Wp5125)]) {
     for compat in [19, 22] {
-        for (constraint, clean) in WP5125_CONSTRAINTS {
+        for &(constraint, kind) in constraints {
             for (u, &use_) in WP5125_USES.iter().enumerate() {
                 for (size, yes) in [("int", false), ("long", true)] {
-                    let want = if constraint.starts_with("sizeof(U) > 100") {
-                        false
-                    } else {
-                        clean || yes
-                    };
-                    let mut seen: Option<(Option<u16>, Option<bool>, String)> = None;
+                    let want = !constraint.starts_with("sizeof(U) > 100")
+                        && (kind != Wp5125::Charged || yes);
+                    // The orders compared: all of them, but for a
+                    // conservative twin, whose satisfaction check charges by
+                    // itself after a warm check, the primer's alone.
+                    let mut seen: [Option<(Option<u16>, Option<bool>, String)>; 2] = [None, None];
                     for primer in [0, 1, 2] {
                         for warm in [false, true] {
+                            let seen = &mut seen[usize::from(warm && kind == Wp5125::Conservative)];
                             let src = wp5125_source(size, constraint, primer, warm, use_, want);
                             let (accounts, dump) = key_accounts("wp5125.cpp", &src, compat);
                             let what = format!(
@@ -40770,40 +40909,45 @@ fn wp5125_concept_definition_bits_order_independent() {
                             let cert = wp5125_certified(&dump, "alias:XB");
                             let second = accounts.get("alias:XB2<int>").copied().flatten();
                             let sat = accounts.get("sat:C16<int>").copied().flatten();
-                            if let Some((r, c, first)) = &seen {
+                            if let Some((r, c, first)) = seen {
                                 assert_eq!(
                                     (reader, cert),
                                     (*r, *c),
                                     "order: {what} against {first}:\n{src}\n{dump}"
                                 );
                             } else {
-                                seen = Some((reader, cert, what.clone()));
+                                *seen = Some((reader, cert, what.clone()));
                             }
                             let ctx = format!("{what}:\n{src}\n{dump}");
-                            if !clean {
-                                assert_eq!(second, Some(1), "XB2 {ctx}");
-                                assert_eq!(sat, Some(1), "sat:C16 {ctx}");
-                                if use_.2 {
-                                    assert_eq!(reader, Some(1), "{ctx}");
-                                } else {
-                                    let f = accounts.get("sat:f<int>").copied();
-                                    assert_ne!(f, Some(Some(0)), "sat:f {ctx}");
-                                    assert_eq!(cert, Some(false), "{ctx}");
+                            match kind {
+                                Wp5125::Charged => {
+                                    assert_eq!(second, Some(1), "XB2 {ctx}");
+                                    assert!(sat.is_some_and(|n| n >= 1), "sat:C16 {ctx}");
+                                    if use_.2 {
+                                        assert_eq!(reader, Some(1), "{ctx}");
+                                    } else {
+                                        let f = accounts.get("sat:f<int>").copied();
+                                        assert_ne!(f, Some(Some(0)), "sat:f {ctx}");
+                                        assert_eq!(cert, Some(false), "{ctx}");
+                                    }
                                 }
-                            } else if constraint.starts_with("sizeof(U) > 0 &&") {
-                                assert_eq!(
-                                    wp5125_certified(&dump, "alias:XB2"),
-                                    Some(true),
-                                    "{ctx}"
-                                );
-                                if u != 1 && u != 5 {
-                                    assert_eq!(cert, Some(true), "{ctx}");
+                                Wp5125::Dependent => {
+                                    assert_eq!(
+                                        wp5125_certified(&dump, "alias:XB2"),
+                                        Some(true),
+                                        "{ctx}"
+                                    );
+                                    if u != 1 && u != 5 {
+                                        assert_eq!(cert, Some(true), "{ctx}");
+                                    }
                                 }
-                            } else {
-                                assert_eq!(second, Some(0), "XB2 {ctx}");
-                                if u != 1 && u != 5 {
-                                    assert_eq!(reader, Some(0), "{ctx}");
+                                Wp5125::Clean => {
+                                    assert_eq!(second, Some(0), "XB2 {ctx}");
+                                    if u != 1 && u != 5 {
+                                        assert_eq!(reader, Some(0), "{ctx}");
+                                    }
                                 }
+                                Wp5125::Conservative => {}
                             }
                         }
                     }
