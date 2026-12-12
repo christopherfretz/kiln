@@ -34,6 +34,170 @@ fn section(output: &str, position: &str) -> Vec<String> {
     output.lines().filter_map(|line| line.strip_prefix(&header).map(str::to_owned)).collect()
 }
 
+fn positions(source: &str, name: &str) -> Vec<String> {
+    source
+        .lines()
+        .enumerate()
+        .flat_map(|(line, text)| {
+            text.match_indices(name).map(move |(col, _)| format!("{}:{}", line + 1, col + 1))
+        })
+        .collect()
+}
+
+const PARTS: &[(&str, &str, &str, &str)] = &[
+    (
+        "head",
+        "template<class T> requires (T::enabled) void f();\n\
+         template<class T> requires (T::enabled) void f() {}\n",
+        "enabled",
+        "Constraint[0]",
+    ),
+    (
+        "type_constraint",
+        "template<class T, class U> concept C = true;\n\
+         template<class T, C<typename T::associated> U> void f();\n\
+         template<class T, C<typename T::associated> U> void f() {}\n",
+        "associated",
+        "Constraint[0]",
+    ),
+    (
+        "nttp_type",
+        "template<class T, typename T::associated N> void f();\n\
+         template<class T, typename T::associated N> void f() {}\n",
+        "associated",
+        "NttpType[1]",
+    ),
+    (
+        "signature_return",
+        "template<class T> auto f(T) -> typename T::returned;\n\
+         template<class T> auto f(T) -> typename T::returned { return {}; }\n",
+        "returned",
+        "ReturnType[0]",
+    ),
+    (
+        "signature_parameter",
+        "template<class T> void f(typename T::parameter x);\n\
+         template<class T> void f(typename T::parameter y) {}\n",
+        "parameter",
+        "ParamType[0]",
+    ),
+    (
+        "member_template_head",
+        "template<class T> struct X {\n\
+           template<class U> requires (U::enabled) void f();\n\
+         };\n\
+         template<class T> template<class U> requires (U::enabled) void X<T>::f() {}\n",
+        "enabled",
+        "Constraint[0]",
+    ),
+    (
+        "class_head",
+        "struct Yes { static constexpr bool ready = true; };\n\
+         template<class T> requires (T::ready) struct C;\n\
+         C<Yes>* before;\n\
+         template<class T> requires (T::ready) struct C {};\n\
+         C<Yes> after;\n",
+        "ready)",
+        "Constraint[0]",
+    ),
+    (
+        "declared_only",
+        "struct T { using result = int; };\n\
+         template<class U> typename U::result f(U);\n\
+         template<class U> typename U::result f(U);\n\
+         static_assert(sizeof(f(T{})) == sizeof(int));\n",
+        "result f",
+        "ReturnType[0]",
+    ),
+    (
+        "signature_noexcept",
+        "template<class T> void f() noexcept(T::safe);\n\
+         template<class T> void f() noexcept(T::safe) {}\n",
+        "safe",
+        "Noexcept[0]",
+    ),
+    (
+        "member_noexcept",
+        "template<class T> struct X { void f() noexcept(T::safe); };\n\
+         template<class T> void X<T>::f() noexcept(T::safe) {}\n",
+        "safe",
+        "Noexcept[0]",
+    ),
+    (
+        "member_constraint",
+        "template<class T> struct X { void f() requires (T::enabled); };\n\
+         template<class T> void X<T>::f() requires (T::enabled) {}\n",
+        "enabled",
+        "Constraint[0]",
+    ),
+    (
+        "member_parameter",
+        "template<class T> struct X { void f(typename T::parameter p); };\n\
+         template<class T> void X<T>::f(typename T::parameter q) {}\n",
+        "parameter",
+        "ParamType[0]",
+    ),
+    (
+        "declared_type",
+        "template<class T> extern typename T::valuetype v;\n\
+         template<class T> typename T::valuetype v{};\n",
+        "valuetype",
+        "DeclType[0]",
+    ),
+    (
+        "enum_base",
+        "template<class T> struct E { enum class Z : typename T::base; };\n\
+         template<class T> enum class E<T>::Z : typename T::base { e };\n",
+        "base",
+        "EnumBase[0]",
+    ),
+    (
+        "partial_arguments",
+        "template<class T, class U> struct P {};\n\
+         template<class T> struct P<T, typename T::associated>;\n\
+         template<class T> struct P<T, typename T::associated> { void f(); };\n\
+         template<class T> void P<T, typename T::associated>::f() {}\n",
+        "associated",
+        "Args[0]",
+    ),
+];
+
+#[test]
+fn written_parts_pair_by_their_individual_roots() {
+    let dir = scratch("selection-coverage-parts");
+    for &(case, source, name, part) in PARTS {
+        let file = format!("{case}.cpp");
+        std::fs::write(dir.join(&file), source).unwrap();
+        let sites = positions(source, name);
+        assert!(sites.len() >= 2);
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out =
+                kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", &file]);
+            assert!(
+                out.status.success(),
+                "{compat} {case}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let dump = String::from_utf8(out.stdout).unwrap();
+            for site in &sites {
+                let lines = section(&dump, site);
+                let expected = format!("complete part={part} twins=");
+                let [line] = lines.as_slice() else { panic!("{compat} {case} {site}\n{dump}") };
+                let (twins, _) = line
+                    .strip_prefix(&expected)
+                    .and_then(|l| l.split_once(" rows="))
+                    .unwrap_or_else(|| panic!("{compat} {case} {site}\n{dump}"));
+                let mut actual: Vec<_> = twins.split(',').collect();
+                actual.sort_unstable();
+                let mut expected: Vec<_> =
+                    sites.iter().filter(|s| *s != site).map(String::as_str).collect();
+                expected.sort_unstable();
+                assert_eq!(actual, expected, "{compat} {case} {site}\n{dump}");
+            }
+        }
+    }
+}
+
 #[test]
 fn requires_clause_twins_share_satisfaction_rows() {
     let dir = scratch("selection-coverage-twins");
