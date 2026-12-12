@@ -219,7 +219,11 @@ impl Sema<'_, '_> {
     ) -> Result<DeclId, ()> {
         let collecting = self.push_attempt_collector();
         let matched = self.match_partial_args(tmpl, args, tmpl, poi);
-        let partial_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let partial_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         // A specialization of an instantiated member template is
         // instantiated from the member template's pattern ([temp.mem]);
         // it is listed with the instantiated one.

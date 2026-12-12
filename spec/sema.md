@@ -12908,8 +12908,16 @@ evaluated and emitted to nearest.
     the begin location of the first excess clause (`{1, 1 + 2}` at the
     `1`). The outermost list's initialization is then an `ExprError`
     (`is_expr_error`): its full-expression is not checked for implicit
-    conversions and the variable has no constant initializer. Test:
-    `tests/conformance/dcl.init.aggr/element-init-failure.cpp`.
+    conversions and the variable has no constant initializer. A list
+    checked at another instantiation depth while the outermost one is
+    being checked (by an instantiation one of its elements needs, such as
+    a constructor template's default template argument) is a separate
+    initialization: it saves the outer mark and excess flag, starts its
+    own, and restores them, so it fails on its own errors as clang's
+    separate `InitListChecker` does; its diagnosed errors still count
+    against the outer mark (WP-5119). Test:
+    `tests/conformance/dcl.init.aggr/element-init-failure.cpp`,
+    `tests/conformance/written_refs/failed-partial-braced-element-nested-hard.cpp`.
   - copy- and direct-initialization of scalars, through the implicit
     conversion sequence, with narrowing enforced for list-init
     ([dcl.init.list]/7); a list element (`init_element`, an array or

@@ -33,6 +33,8 @@ mod marks;
 mod ns_layout;
 #[path = "written_refs_search.rs"]
 mod search;
+#[path = "written_refs_spelling.rs"]
+mod spelling;
 #[path = "written_refs_subst.rs"]
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
@@ -47,6 +49,9 @@ pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
+};
+pub use spelling::{
+    CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
 
 /// The id of a table entry (index + 1).
@@ -345,9 +350,23 @@ pub const REF_WOULD_BE_DEPENDENT: u8 = 1;
 pub const REF_PACK_INDEX_QUALIFIER: u8 = 2;
 /// [`WrittenRef::extra_flags`]: member lookup through a dependent type qualifier.
 pub const REF_DEPENDENT_TYPE_MEMBER: u8 = 4;
+/// [`WrittenRef::extra_flags`]: the callee name of a dependent call (an
+/// unresolved name, with or without argument-dependent lookup, or a
+/// dependent member or qualified name) whose position was recorded:
+/// [`WrittenRef::held_by_mangled_type`] answers (spec/ast.md §18.12.8,
+/// WP-5114).
+pub const REF_DEPENDENT_CALL: u8 = 8;
+/// [`WrittenRef::extra_flags`]: with [`REF_DEPENDENT_CALL`], a type that can
+/// be mangled may hold the call (a `decltype`, template argument,
+/// noexcept-specifier or declarator type), or its position is not known to
+/// be unmangled (fail closed; spec/ast.md §18.12.8). Dumped `held`.
+pub const REF_CALL_HELD: u8 = 16;
 /// All valid bits of [`WrittenRef::extra_flags`].
-pub const REF_EXTRA_MASK: u8 =
-    REF_WOULD_BE_DEPENDENT | REF_PACK_INDEX_QUALIFIER | REF_DEPENDENT_TYPE_MEMBER;
+pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT
+    | REF_PACK_INDEX_QUALIFIER
+    | REF_DEPENDENT_TYPE_MEMBER
+    | REF_DEPENDENT_CALL
+    | REF_CALL_HELD;
 
 /// A lookup deferred until instantiation of a written template pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1040,7 +1059,8 @@ pub struct WrittenRef {
     /// [`REF_INEXACT`].
     pub flags: u8,
     /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`],
-    /// [`REF_DEPENDENT_TYPE_MEMBER`]; spec/ast.md §§18.4, 18.9.1).
+    /// [`REF_DEPENDENT_TYPE_MEMBER`], [`REF_DEPENDENT_CALL`],
+    /// [`REF_CALL_HELD`]; spec/ast.md §§18.4, 18.9.1, 18.12.8).
     /// Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
     pub extra_flags: u8,
     /// How lookup found the name (§18.7.2).
@@ -1130,6 +1150,23 @@ impl WrittenRef {
             Some(DependentLookupKind::TypeMember)
         } else {
             None
+        }
+    }
+
+    /// Whether a type that can be mangled holds this dependent call
+    /// (spec/ast.md §18.12.8, WP-5114): `None` when the entry is not the
+    /// callee name of a dependent call; `Some(false)` when the call is in a
+    /// position no mangled type holds (a function body, a default member
+    /// initializer); `Some(true)` when it is inside a `decltype`, a template
+    /// argument, a noexcept-specifier, a declarator or template head, or a
+    /// position not known to be unmangled. A client respells the operands
+    /// of the call only on `Some(false)`.
+    #[inline]
+    pub const fn held_by_mangled_type(&self) -> Option<bool> {
+        if self.extra_flags & REF_DEPENDENT_CALL == 0 {
+            None
+        } else {
+            Some(self.extra_flags & REF_CALL_HELD != 0)
         }
     }
 
@@ -1815,9 +1852,27 @@ impl<T: Copy + Eq> SmallIds<T> {
 /// The keyed table of spec/ast.md §18.14, part of [`WrittenRefs`].
 #[derive(Clone, Debug, Default)]
 struct SubstTable {
+    /// The named roots of the discarded-only marks (§18.14.14, WP-5127),
+    /// set once at the end of the unit; empty before.
+    discard_trials: Vec<DiscardTrial>,
+    /// `(key, root)` for every named root of a marked key, sorted.
+    discard_marks: Vec<(SubstKeyId, DiscardTrialId)>,
+    /// `(key, n)` for a marked key with `n` roots beyond the named ones,
+    /// sorted by key.
+    discard_more: Vec<(SubstKeyId, u32)>,
+    /// Roots dropped, with the marks of every key they root, because
+    /// their place never resolved (fail closed).
+    discard_unplaced: u32,
+    /// The lowest key index and the table position a rollback dropped
+    /// since the use graph last read it (§18.14.14: the graph forgets by
+    /// going live).
+    discard_rollback: Option<(u32, RefMark)>,
     /// The sub-switch (`-fkiln-written-ref-keys`); effective only while
     /// the table is on.
     on: bool,
+    /// The dump prints each key's spelling lines (§18.14.13,
+    /// `-fkiln-dump-written-ref-spellings`). Never carried.
+    spelling_dump: bool,
     /// Bumped whenever a committed key's account grows or a key gains an
     /// attempt edge: a memo of certification verdicts
     /// ([`WrittenRefs::subst_certified`]) taken at another epoch is stale.
@@ -1854,6 +1909,9 @@ struct SubstTable {
     /// Sparse map for keys whose matched written/member declaration differs
     /// from `key.template` (e.g. a redeclaration of a partial specialization).
     key_region_decl: HashMap<SubstKeyId, DeclId>,
+    /// Sparse spelling records of the keys whose opening site converted a
+    /// template-id (§18.14.13, WP-5118). Empty when keys are off.
+    key_spelling: FxHashMap<SubstKeyId, KeySpelling>,
     /// Sparse count of foreign rows (outside region spans, not `expanded`)
     /// per key, stored only when non-zero.
     key_foreign: HashMap<SubstKeyId, u16>,
@@ -1894,6 +1952,12 @@ struct SubstTable {
     /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
     /// counter, WP-5026).
     extent_charges: [u64; ExtentChargeEvent::ALL.len()],
+    /// The identities of the keys some extent conserved as certified (rule
+    /// K, §18.14.11; parse-local, never carried), and how many of them were
+    /// marked `diverged` afterwards: a late charge the extent's settled bit
+    /// does not see (census counter, WP-5107).
+    conserved_certified: FxHashSet<SubstIdentity>,
+    late_charges: u64,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -2553,6 +2617,58 @@ impl PlaceIncomplete {
             Self::ParentOmitted => Some("parent-omitted"),
         }
     }
+}
+
+/// The id of a named root of a discarded-only mark (spec/ast.md §18.14.14,
+/// WP-5127): an index into [`WrittenRefs::discard_trial`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DiscardTrialId(u32);
+
+impl DiscardTrialId {
+    /// The root's index.
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// The id of index `i`.
+    #[inline]
+    #[must_use]
+    pub fn from_index(i: usize) -> Self {
+        DiscardTrialId(u32::try_from(i).expect("discard trial table exhausted"))
+    }
+}
+
+/// A root of a discarded-only mark (spec/ast.md §18.14.14, WP-5127): one
+/// trial of a candidate that overload resolution removed from the viable
+/// set, with no live context above it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiscardTrial {
+    /// The candidate's first declaration: a function or a function
+    /// template. A consumer compares it across images by the designator a
+    /// function key prints ([`WrittenRefs::discard_candidate_designator`]).
+    pub candidate: DeclId,
+    /// The selection place of the candidate set, the same record the set's
+    /// attempts are linked at (§18.14.12).
+    pub place: SelectionPlace,
+    /// The candidate set's location (the call, the operator, the
+    /// initializer).
+    pub at: Loc,
+}
+
+/// The discarded-only marks of a unit as the use graph decides them at the
+/// end of the unit (spec/ast.md §18.14.14), for
+/// [`WrittenRefs::set_discard_marks`].
+#[derive(Clone, Debug, Default)]
+pub struct DiscardMarks {
+    /// The named roots.
+    pub trials: Vec<DiscardTrial>,
+    /// `(key, root)` per named root of a marked key.
+    pub marks: Vec<(SubstKeyId, DiscardTrialId)>,
+    /// `(key, n)` per marked key with `n` roots beyond the named ones.
+    pub more: Vec<(SubstKeyId, u32)>,
+    /// Roots dropped for a place that never resolved.
+    pub unplaced: u32,
 }
 
 /// The home owner checked by [`WrittenRefs::link_attempt`] (§18.14.12, WP-4790).
@@ -3627,6 +3743,12 @@ impl WrittenRefs {
         self.raw_dump = raw;
     }
 
+    /// Makes [`dump`](Self::dump) print each key's spelling lines
+    /// (§18.14.13, `-fkiln-dump-written-ref-spellings`).
+    pub fn set_spelling_dump(&mut self, on: bool) {
+        self.subst.spelling_dump = on;
+    }
+
     /// The sources this table has no entries for although it is on
     /// (§18.10.3): empty when every name the compilation saw was recorded.
     pub fn unrecorded(&self) -> &[Unrecorded] {
@@ -4348,7 +4470,7 @@ impl WrittenRefs {
         r.found = found;
         r.flags = flags;
         if flags & REF_DEPENDENT == 0 || entity.is_some() {
-            r.extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
+            r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD);
         }
         if flags & REF_DEPENDENT == 0 {
             self.drop_found(id);
@@ -4369,7 +4491,7 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         r.flags &= !(REF_DEPENDENT | REF_UNRESOLVED);
-        r.extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
+        r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD);
         // A callee recorded before its arguments, resolved at the
         // definition: no longer dependent, so no found set (§18.12).
         self.drop_found(id);
@@ -4414,6 +4536,25 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         Some(id)
+    }
+
+    /// Records that entry `id`, a `DEPENDENT` name without an entity, is the
+    /// callee name of a dependent call, and whether a type that can be
+    /// mangled holds the call (`held`, fail closed; spec/ast.md §18.12.8,
+    /// WP-5114). The first record stands: a node rebuilt later is the same
+    /// call.
+    pub fn note_dependent_call(&mut self, id: WrittenRefId, held: bool) {
+        let Some(r) = self.entries.get_mut(id.index()) else { return };
+        if r.flags & REF_DEPENDENT == 0
+            || r.entity.is_some()
+            || r.extra_flags & REF_DEPENDENT_CALL != 0
+        {
+            return;
+        }
+        r.extra_flags |= REF_DEPENDENT_CALL;
+        if held {
+            r.extra_flags |= REF_CALL_HELD;
+        }
     }
 
     /// Marks an existing entry as `REF_DEPENDENT` (clearing `REF_WOULD_BE_DEPENDENT`),
@@ -7021,6 +7162,10 @@ impl WrittenRefs {
             }
             if r.dependent_lookup_kind() == Some(DependentLookupKind::TypeMember) {
                 out.push_str(" dep-lookup=type-member");
+            }
+            // A dependent call a mangled type may hold (§18.12.8).
+            if r.held_by_mangled_type() == Some(true) {
+                out.push_str(" held");
             }
             dump_rewrite_flags(r.flags, &mut out);
             if r.flags & REF_INEXACT != 0 {

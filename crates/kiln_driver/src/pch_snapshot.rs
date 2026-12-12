@@ -427,7 +427,15 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// functions whose parsed body read an unproved part.
 /// Version 314 (WP-5062) adds `Sema::nns_shadowed_typedef`, the typedef or
 /// alias a nested-name-specifier component found through a using-declaration.
-pub(crate) const FORMAT_VERSION: u32 = 314;
+/// Version 315 (WP-5114) adds the transient `Sema::mangled_types` and
+/// `Sema::unmangled_region`, and the dependent-call record of written
+/// references (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
+/// Version 317 (WP-5118) carries the substitution keys' spelling records
+/// (`subst_key_spelling`) in written references.
+/// Version 318 (WP-5127) adds `OverloadCandidateSet::dm_discarded`, the
+/// debug check that no candidate of a discarded trial is viable at
+/// selection (spec/ast.md §18.14.14).
+pub(crate) const FORMAT_VERSION: u32 = 318;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -436,6 +444,7 @@ pub(crate) const HEADER_LEN: usize = 12;
 /// identity table, gives the argument for each): they cannot change the
 /// front end's state at the end of the prefix, or they are compared by
 /// their effect in a component of their own ([`identity`]).
+#[allow(clippy::too_many_lines, reason = "one line per field of Args")]
 fn excluded(args: &Args) -> Args {
     let d = Args::default();
     Args {
@@ -466,12 +475,16 @@ fn excluded(args: &Args) -> Args {
         dump_used_but_undefined: d.dump_used_but_undefined,
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
+        dump_written_ref_spellings: d.dump_written_ref_spellings,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
         written_refs: d.written_refs,
         written_ref_keys: d.written_ref_keys,
         written_ref_marks: d.written_ref_marks,
+        // The use graph of the discarded-only marks is the consumer's own
+        // (spec/ast.md §18.14.14): a prefix carries none of it yet.
+        discard_check: d.discard_check,
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,

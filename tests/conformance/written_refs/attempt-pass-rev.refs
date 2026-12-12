@@ -1,5 +1,5 @@
 9:46-9:47  type  'K' -> s1::K@9:23 in=(anonymous)@9:49
-10:37-10:43  expr  'toJSON' -> (dependent) in=r1@10:85 def=0+adl
+10:37-10:43  expr  'toJSON' -> (dependent) in=r1@10:85 held def=0+adl
 10:37-10:43  expr  'toJSON' -> s1::toJSON@9:33 spec=r1<s1::K, int>@10:85 how=adl adl-ns=s1@9:11 adl-cls=s1::K@9:23 adl-bring=s1@9:11<-s1::K@9:23 routes=adl-ns(s1@9:11->s1::toJSON@9:33)
 10:37-10:43  expr  'toJSON' -> (unresolved) key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 how=adl adl-ns=s1@9:11 adl-cls=s1::K@9:23 adl-bring=s1@9:11<-s1::K@9:23 routes=adl-ns(s1@9:11->s1::toJSON@9:33),adl-ns(s1@9:11->s1::toJSON@31:5) failed
 10:52-10:53  type  'T' -> T@10:17 in=r1@10:85
@@ -9,7 +9,7 @@
 13:46-13:47  type  'K' -> s2::K@13:23 in=(anonymous)@13:49
 14:33-14:35  nns  's2' -> s2@13:11 in=(anonymous)@14:40 routes=ord(::->s2@13:11)
 14:37-14:38  type  'K' -> s2::K@13:23 q=14:33 in=(anonymous)@14:40 routes=qual(s2@13:11->s2::K@13:23)
-15:37-15:43  expr  'toJSON' -> (dependent) in=r2@15:85 def=0+adl
+15:37-15:43  expr  'toJSON' -> (dependent) in=r2@15:85 held def=0+adl
 15:37-15:43  expr  'toJSON' -> s2::toJSON@13:33 spec=r2<s2::K, int>@15:85 how=adl adl-ns=s2@13:11 adl-cls=s2::K@13:23 adl-bring=s2@13:11<-s2::K@13:23 routes=adl-ns(s2@13:11->s2::toJSON@13:33)
 15:37-15:43  expr  'toJSON' -> (unresolved) key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 how=adl adl-ns=s2@13:11 adl-cls=s2::K@13:23 adl-bring=s2@13:11<-s2::K@13:23 routes=adl-ns(s2@13:11->s2::toJSON@13:33),adl-ns(s2@13:11->s2::toJSON@39:11) failed
 15:52-15:53  type  'T' -> T@15:17 in=r2@15:85
@@ -17,7 +17,7 @@
 17:22-17:23  type  'K' -> s2::K@13:23 q=17:18 in=static_assert@17:1 routes=qual(s2@13:11->s2::K@13:23)
 17:15-17:17  expr  'r2' -> r2<s2::K, decltype(toJSON(*(const s2::K *)nullptr, 0))>@15:85 found=r2@15:85 in=static_assert@17:1 adl-ns= routes=ord(::->r2@15:85)
 18:46-18:47  type  'K' -> s4::K@18:23 in=(anonymous)@18:49
-19:37-19:43  expr  'toJSON' -> (dependent) in=r4@19:85 def=0+adl
+19:37-19:43  expr  'toJSON' -> (dependent) in=r4@19:85 held def=0+adl
 19:37-19:43  expr  'toJSON' -> s4::toJSON@18:33 spec=r4<s4::K, int>@19:85 how=adl adl-ns=s4@18:11 adl-cls=s4::K@18:23 adl-bring=s4@18:11<-s4::K@18:23 routes=adl-ns(s4@18:11->s4::toJSON@18:33)
 19:52-19:53  type  'T' -> T@19:17 in=r4@19:85
 21:18-21:20  nns  's4' -> s4@18:11 in=static_assert@21:1 routes=ord(::->s4@18:11)
@@ -39,9 +39,11 @@
 keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 fail=sema_ovl_ambiguous_call at=10:37
 keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 place=written:expr@33:16
+keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 discarded-only=candidate:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@10:85 for=written:expr@33:16@33:16
 keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 fail=sema_ovl_ambiguous_call at=15:37
 keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 place=written:expr@41:16
+keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 discarded-only=candidate:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:85 for=written:expr@41:16@41:16
 token-less  10:56  builtin-conversion -> (builtin) in=r1@10:85 spec=r1<s1::K, int>@10:85 how=builtin
 token-less  10:65  builtin-conversion -> (builtin) in=r1@10:85 spec=r1<s1::K, int>@10:85 how=builtin
 token-less  15:56  builtin-conversion -> (builtin) in=r2@15:85 spec=r2<s2::K, int>@15:85 how=builtin

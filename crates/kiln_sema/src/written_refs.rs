@@ -1837,6 +1837,9 @@ impl Sema<'_, '_> {
         self.report_unrowed_instantiated_dependent_type_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
+            for msg in self.ast.written_refs.subst_spelling_faults(&self.ast.types) {
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
             self.verify_written_made_by();
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]
@@ -1845,6 +1848,10 @@ impl Sema<'_, '_> {
             let open = self.open_extent_count();
             if open != 0 {
                 let msg = format!("{open} entity extent(s) open at the end of the unit");
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
+            // The discarded-only marks (spec/ast.md §18.14.14).
+            for msg in self.ast.written_refs.discard_mark_faults(self.ast.decls.len()) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
             }
         }
@@ -3678,12 +3685,68 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Enters a construct whose expressions a type that can be mangled may
+    /// hold (spec/ast.md §18.12.8, WP-5114): a decl-specifier-seq, a
+    /// declarator, a type-id, a `decltype` or `typeof` operand, a template
+    /// argument list, a template head, a noexcept-specifier, a
+    /// requires-clause. Paired with [`Sema::leave_mangled_type`].
+    pub fn enter_mangled_type(&mut self) {
+        self.mangled_types += 1;
+    }
+
+    /// Leaves the construct [`Sema::enter_mangled_type`] entered.
+    pub fn leave_mangled_type(&mut self) {
+        self.mangled_types = self.mangled_types.saturating_sub(1);
+    }
+
+    /// Enters a region that starts the position record again (spec/ast.md
+    /// §18.12.8): `unmangled` for a function body with its
+    /// ctor-initializer, or a default member initializer, whose positions no
+    /// mangled type holds; else a class's member-specification, whose
+    /// positions are not known to be unmangled (fail closed). A function
+    /// body inside a mangled type (a lambda in a `decltype` operand) is a
+    /// held region, sticky through every region nested in it (a local
+    /// class's member-specification and member bodies there). Returns what
+    /// [`Sema::leave_mangle_region`] restores.
+    pub fn enter_mangle_region(&mut self, unmangled: bool) -> (u32, bool, bool) {
+        let saved = (self.mangled_types, self.unmangled_region, self.held_region);
+        if unmangled && self.mangled_types != 0 {
+            self.held_region = true;
+        } else {
+            self.mangled_types = 0;
+            self.unmangled_region = unmangled;
+        }
+        saved
+    }
+
+    /// Leaves the region [`Sema::enter_mangle_region`] entered.
+    pub fn leave_mangle_region(&mut self, saved: (u32, bool, bool)) {
+        (self.mangled_types, self.unmangled_region, self.held_region) = saved;
+    }
+
+    /// Records, for the dependent call of `callee` just formed at parse
+    /// time, whether a type that can be mangled holds it (spec/ast.md
+    /// §18.12.8, WP-5114): held unless the parser is in a region no
+    /// mangled type holds and outside every construct one may hold.
+    fn note_written_dependent_call(&mut self, callee: ExprId) {
+        if !self.inst.stack.is_empty() {
+            return;
+        }
+        let c = self.written_target_peeled(self.addr_operand(callee));
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(c)) else {
+            return;
+        };
+        let held = self.held_region || self.mangled_types != 0 || !self.unmangled_region;
+        self.ast.written_refs.note_dependent_call(w, held);
+    }
+
     /// Computes and interns the route set for a direct (non-overloaded)
     /// unqualified call (`act_on_call`, WP-3885, WP-4789) when recording is on.
     pub(crate) fn note_written_direct_call(&mut self, callee: ExprId) {
         if !self.records_written_refs() {
             return;
         }
+        self.note_written_dependent_call(callee);
         if !self.inst.stack.is_empty() {
             let c = self.written_target_peeled(callee);
             let n = *self.ast.exprs.get(c);

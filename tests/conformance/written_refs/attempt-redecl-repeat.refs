@@ -1,5 +1,5 @@
 17:54-17:56  type  'It' -> n::It@17:27 in=(anonymous)@17:58 how=injected
-19:48-19:54  expr  'toJSON' -> (dependent) in=n::V::V@19:78 def=0+adl
+19:48-19:54  expr  'toJSON' -> (dependent) in=n::V::V@19:78 held def=0+adl
 19:48-19:54  expr  'toJSON' -> (unresolved) key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 how=adl adl-ns=n@16:11 adl-cls=n::It@17:27,n::K@21:8 adl-bring=n@16:11<-n::It@17:27,n::K@21:8 routes=adl-ns(n@16:11->n::toJSON@22:22) failed
 19:63-19:64  type  'T' -> T@19:28 in=n::V::V@19:78
 19:86-19:87  type  'T' -> T@19:28 in=(anonymous)@19:89
@@ -30,3 +30,5 @@ keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-param
 keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 fail=sema_ovl_no_viable_function_in_call at=19:48
 keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 place=written:operator@23:44
 keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 place=written:operator@28:44
+keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 discarded-only=candidate:n::operator!=(const n::V &, const n::V &)@20:6 for=written:operator@23:44@23:44
+keys  key=deduce:n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n::It<n::K>>#default1/e0 discarded-only=candidate:n::operator!=(const n::V &, const n::V &)@20:6 for=written:operator@28:44@28:44

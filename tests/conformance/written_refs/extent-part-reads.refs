@@ -40,7 +40,7 @@
 64:73-64:74  member  'v' -> X::v@53:7 in=M1::g@64:53
 65:42-65:43  type  'T' -> T@65:17 in=P1@65:26
 65:39-65:41  nns  'M1' -> M1@64:27 in=P1@65:26
-65:46-65:47  expr  'g' -> (dependent) q=65:39 in=P1@65:26 dep-lookup=type-member
+65:46-65:47  expr  'g' -> (dependent) q=65:39 in=P1@65:26 dep-lookup=type-member held
 65:46-65:47  expr  'g' -> M1<int>::g@64:53 spec=P1@65:26
 65:46-65:47  expr  'g' -> M1<int>::g@64:53 key=alias:P1@65:26<int>
 65:31-65:33  template  'IC' -> IC@41:32 in=P1@65:26
@@ -62,7 +62,7 @@
 74:63-74:64  member  'v' -> X::v@53:7 in=M3::g@74:36
 76:42-76:43  type  'T' -> T@76:17 in=P3@76:26
 76:39-76:41  template  'M3' -> M3@73:27 in=P3@76:26
-76:47-76:48  member  'g' -> (dependent) in=P3@76:26
+76:47-76:48  member  'g' -> (dependent) in=P3@76:26 held
 76:47-76:48  member  'g' -> M3<int>::g<int>@74:36 found=M3<int>::g@74:36 spec=P3@76:26
 76:47-76:48  member  'g' -> M3<int>::g<int>@74:36 found=M3<int>::g@74:36 key=alias:P3@76:26<int>
 76:31-76:33  template  'IC' -> IC@41:32 in=P3@76:26
@@ -73,7 +73,7 @@
 78:82-78:83  expr  'x' -> x@78:59 in=M4::g@78:53
 79:42-79:43  type  'T' -> T@79:17 in=P4@79:26
 79:39-79:41  nns  'M4' -> M4@78:27 in=P4@79:26
-79:46-79:47  expr  'g' -> (dependent) q=79:39 in=P4@79:26 dep-lookup=type-member
+79:46-79:47  expr  'g' -> (dependent) q=79:39 in=P4@79:26 dep-lookup=type-member held
 79:46-79:47  expr  'g' -> M4<int>::g@78:53 spec=P4@79:26
 79:46-79:47  expr  'g' -> M4<int>::g@78:53 key=alias:P4@79:26<int>
 79:31-79:33  template  'IC' -> IC@41:32 in=P4@79:26
@@ -194,7 +194,7 @@
 128:39-128:47  template  'SameDecl' -> SameDecl@61:32 in=(anonymous)@128:61
 130:49-130:50  type  'T' -> T@126:17 in=Has18::value@130:21
 130:42-130:48  template  'Prov18' -> Prov18@124:27 in=Has18::value@130:21
-130:37-130:41  expr  'test' -> (dependent) in=Has18::value@130:21 def=2
+130:37-130:41  expr  'test' -> (dependent) in=Has18::value@130:21 held def=2
 130:37-130:41  expr  'test' def=Has18::test@128:34
 130:37-130:41  expr  'test' def=Has18::test@129:36
 130:37-130:41  expr  'test' -> Has18<int>::test<Prov18<int>>@129:36 found=Has18<int>::test@129:36 spec=Has18<int>@126:27 routes=none
@@ -212,7 +212,7 @@
 136:31-136:32  expr  'g' -> M19<int>::g@135:54 q=136:21 in=w19@136:15
 137:44-137:45  type  'T' -> T@137:17 in=P19@137:26
 137:40-137:43  nns  'M19' -> M19@135:27 in=P19@137:26
-137:48-137:49  expr  'g' -> (dependent) q=137:40 in=P19@137:26 dep-lookup=type-member
+137:48-137:49  expr  'g' -> (dependent) q=137:40 in=P19@137:26 dep-lookup=type-member held
 137:48-137:49  expr  'g' -> M19<int>::g@135:54 spec=P19@137:26
 137:48-137:49  expr  'g' -> M19<int>::g@135:54 key=alias:P19@137:26<int>
 137:32-137:34  template  'IC' -> IC@41:32 in=P19@137:26
@@ -359,7 +359,7 @@
 209:75-209:76  member  'v' -> X::v@53:7 in=CM1::g@209:54
 210:44-210:45  type  'T' -> T@210:17 in=CP1@210:26
 210:40-210:43  nns  'CM1' -> CM1@209:27 in=CP1@210:26
-210:48-210:49  expr  'g' -> (dependent) q=210:40 in=CP1@210:26 dep-lookup=type-member
+210:48-210:49  expr  'g' -> (dependent) q=210:40 in=CP1@210:26 dep-lookup=type-member held
 210:48-210:49  expr  'g' -> CM1<int>::g@209:54 spec=CP1@210:26
 210:48-210:49  expr  'g' -> CM1<int>::g@209:54 key=alias:CP1@210:26<int>
 210:32-210:34  template  'IC' -> IC@41:32 in=CP1@210:26
@@ -381,7 +381,7 @@
 219:64-219:65  member  'v' -> X::v@53:7 in=CM3::g@219:36
 221:44-221:45  type  'T' -> T@221:17 in=CP3@221:26
 221:40-221:43  template  'CM3' -> CM3@218:27 in=CP3@221:26
-221:49-221:50  member  'g' -> (dependent) in=CP3@221:26
+221:49-221:50  member  'g' -> (dependent) in=CP3@221:26 held
 221:49-221:50  member  'g' -> CM3<int>::g<int>@219:36 found=CM3<int>::g@219:36 spec=CP3@221:26
 221:49-221:50  member  'g' -> CM3<int>::g<int>@219:36 found=CM3<int>::g@219:36 key=alias:CP3@221:26<int>
 221:32-221:34  template  'IC' -> IC@41:32 in=CP3@221:26
@@ -392,7 +392,7 @@
 223:84-223:85  expr  'x' -> x@223:60 in=CM4::g@223:54
 224:44-224:45  type  'T' -> T@224:17 in=CP4@224:26
 224:40-224:43  nns  'CM4' -> CM4@223:27 in=CP4@224:26
-224:48-224:49  expr  'g' -> (dependent) q=224:40 in=CP4@224:26 dep-lookup=type-member
+224:48-224:49  expr  'g' -> (dependent) q=224:40 in=CP4@224:26 dep-lookup=type-member held
 224:48-224:49  expr  'g' -> CM4<int>::g@223:54 spec=CP4@224:26
 224:48-224:49  expr  'g' -> CM4<int>::g@223:54 key=alias:CP4@224:26<int>
 224:32-224:34  template  'IC' -> IC@41:32 in=CP4@224:26
@@ -513,7 +513,7 @@
 273:39-273:47  template  'SameDecl' -> SameDecl@61:32 in=(anonymous)@273:61
 275:50-275:51  type  'T' -> T@271:17 in=CHas18::value@275:21
 275:42-275:49  template  'CProv18' -> CProv18@269:27 in=CHas18::value@275:21
-275:37-275:41  expr  'test' -> (dependent) in=CHas18::value@275:21 def=2
+275:37-275:41  expr  'test' -> (dependent) in=CHas18::value@275:21 held def=2
 275:37-275:41  expr  'test' def=CHas18::test@273:34
 275:37-275:41  expr  'test' def=CHas18::test@274:36
 275:37-275:41  expr  'test' -> CHas18<int>::test<CProv18<int>>@273:34 found=CHas18<int>::test@273:34 spec=CHas18<int>@271:27 routes=none
@@ -532,7 +532,7 @@
 280:33-280:34  expr  'g' -> CM19<int>::g@279:55 q=280:22 in=cw19@280:15
 281:46-281:47  type  'T' -> T@281:17 in=CP19@281:26
 281:41-281:45  nns  'CM19' -> CM19@279:27 in=CP19@281:26
-281:50-281:51  expr  'g' -> (dependent) q=281:41 in=CP19@281:26 dep-lookup=type-member
+281:50-281:51  expr  'g' -> (dependent) q=281:41 in=CP19@281:26 dep-lookup=type-member held
 281:50-281:51  expr  'g' -> CM19<int>::g@279:55 spec=CP19@281:26
 281:50-281:51  expr  'g' -> CM19<int>::g@279:55 key=alias:CP19@281:26<int>
 281:33-281:35  template  'IC' -> IC@41:32 in=CP19@281:26
@@ -668,14 +668,14 @@
 335:14-335:18  template  'CP35' -> CP35@334:26 in=cp35@335:7
 341:58-341:59  type  'T' -> T@341:17 in=O1@341:26
 341:55-341:57  nns  'M1' -> M1@64:27 in=O1@341:26
-341:62-341:63  expr  'g' -> (dependent) q=341:55 in=O1@341:26 dep-lookup=type-member
+341:62-341:63  expr  'g' -> (dependent) q=341:55 in=O1@341:26 dep-lookup=type-member held
 341:62-341:63  expr  'g' -> M1<int>::g@64:53 spec=O1@341:26
 341:62-341:63  expr  'g' -> M1<int>::g@64:53 key=alias:O1@341:26<int>
 341:31-341:33  template  'IC' -> IC@41:32 in=O1@341:26
 342:12-342:14  template  'O1' -> O1@341:26 in=o1@342:7
 343:42-343:43  type  'T' -> T@343:17 in=O2@343:26
 343:39-343:41  nns  'M4' -> M4@78:27 in=O2@343:26
-343:46-343:47  expr  'g' -> (dependent) q=343:39 in=O2@343:26 dep-lookup=type-member
+343:46-343:47  expr  'g' -> (dependent) q=343:39 in=O2@343:26 dep-lookup=type-member held
 343:46-343:47  expr  'g' -> M4<int>::g@78:53 spec=O2@343:26
 343:46-343:47  expr  'g' -> M4<int>::g@78:53 key=alias:O2@343:26<int>
 343:31-343:33  template  'IC' -> IC@41:32 in=O2@343:26
@@ -721,7 +721,7 @@
 364:44-364:45  member  'v' -> X::v@53:7 in=M25::g@364:24
 367:43-367:44  type  'T' -> T@367:17 in=O7@367:26
 367:39-367:42  nns  'M25' -> M25@363:27 in=O7@367:26
-367:47-367:48  expr  'h' -> (dependent) q=367:39 in=O7@367:26 dep-lookup=type-member
+367:47-367:48  expr  'h' -> (dependent) q=367:39 in=O7@367:26 dep-lookup=type-member held
 367:47-367:48  expr  'h' -> M25<int>::h@365:24 spec=O7@367:26
 367:47-367:48  expr  'h' -> M25<int>::h@365:24 key=alias:O7@367:26<int>
 367:31-367:33  template  'IC' -> IC@41:32 in=O7@367:26
@@ -1175,6 +1175,7 @@ keys  key=alias:P9@95:26<int> unaccounted-misses=1
 keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 place=spec:expr@130:37 in=Has18<int>@126:27
+keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 discarded-only=candidate:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0>@128:34 for=spec:expr@130:37 in=Has18<int>@126:27@130:37
 keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 unaccounted-misses=1
 keys  key=partial:Pick@40:37<false, A8, A16> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@40:37<false, A8, A16> place=written:nns@154:15

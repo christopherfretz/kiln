@@ -1,6 +1,6 @@
 10:11-10:14  type  'Hit' -> adl::Hit@9:8 in=(anonymous)@10:14
 13:31-13:32  type  'T' -> T@13:16 in=t@13:33
-13:48-13:53  expr  'probe' -> (dependent) in=select@13:24 def=0+adl
+13:48-13:53  expr  'probe' -> (dependent) in=select@13:24 held def=0+adl
 13:48-13:53  expr  'probe' -> adl::probe@10:5 spec=select<adl::Hit>@13:24 how=adl adl-ns=adl@7:11 adl-cls=adl::Hit@9:8 adl-bring=adl@7:11<-adl::Hit@9:8 routes=adl-ns(adl@7:11->adl::probe@10:5)
 13:48-13:53  expr  'probe' -> (unresolved) key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 how=adl adl-ns=adl@7:11 adl-cls=adl::Miss@8:8 adl-bring=adl@7:11<-adl::Miss@8:8 routes=adl-ns(adl@7:11->adl::probe@10:5) failed
 13:54-13:55  expr  't' -> t@13:33 in=select@13:24
@@ -23,6 +23,8 @@ keys  key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter
 keys  key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 fail=sema_ovl_no_viable_function_in_call at=13:48
 keys  key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 place=written:expr@16:20
 keys  key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 place=written:expr@17:34
+keys  key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 discarded-only=candidate:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0>@13:24 for=written:expr@16:20@16:20
+keys  key=deduce:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><adl::Miss>#signature/e0 discarded-only=candidate:select(type-parameter-0-0) -> decltype(probe(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0>@13:24 for=written:expr@17:34@17:34
 token-less  14:27  builtin-conversion -> (builtin) in=select@14:6 how=builtin
 token-less  16:40  builtin-conversion -> (builtin) in=use@16:5 how=builtin
 token-less  16:48  builtin-conversion -> (builtin) in=use@16:5 how=builtin

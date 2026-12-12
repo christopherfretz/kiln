@@ -279,15 +279,73 @@ impl Sema<'_, '_> {
         } else {
             Vec::new()
         };
+        let conv = self.enter_conv_spelling(tmpl, arg_locs.is_empty());
         let arg_locs = if arg_locs.is_empty() { &substituted[..] } else { arg_locs };
         // The head's bit (spec/ast.md §18.14.11, WP-5106).
         self.note_class_template_head_bit(tmpl);
         let r = self.check_template_args_at(tmpl, written, arg_locs, loc);
+        self.templ.conv_done = std::mem::replace(&mut self.templ.conv_spelling, conv);
+        if let (Ok(c), Some(d)) = (&r, self.templ.conv_done.as_mut()) {
+            d.args = c.sugared;
+        }
         self.inst.template_id_loc = saved;
         if r.is_err() {
             self.discard_resolved_nttp_exprs(written);
         }
         r
+    }
+
+    /// Starts the spelling context of converting `tmpl`'s template-id
+    /// (spec/ast.md §18.14.13, WP-5118); returns the enclosing one, which
+    /// the caller restores.
+    pub(crate) fn enter_conv_spelling(
+        &mut self,
+        tmpl: DeclId,
+        formed: bool,
+    ) -> Option<crate::templ::ConvSpelling> {
+        let template = self.ast.first(tmpl);
+        let c = crate::templ::ConvSpelling {
+            template,
+            written: usize::MAX,
+            formed,
+            args: ArgListId::EMPTY,
+        };
+        self.templ.conv_spelling.replace(c)
+    }
+
+    /// Runs `f` as the conversion of an argument list of `tmpl` that is
+    /// not a template-id's own conversion (a function template's
+    /// explicitly specified arguments, a concept-id a normalized
+    /// constraint maps): the `NttpType` keys it opens spell their prior
+    /// arguments as written (or `formed`), up to a default taken
+    /// ([`Self::note_conv_default`]), §18.14.13.
+    pub(crate) fn with_conv_spelling<T>(
+        &mut self,
+        tmpl: DeclId,
+        formed: bool,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = self.enter_conv_spelling(tmpl, formed);
+        let r = f(self);
+        self.templ.conv_spelling = saved;
+        r
+    }
+
+    /// The conversion takes a default at converted position `at`: the
+    /// positions from there on were not written.
+    pub(crate) fn note_conv_default(&mut self, at: usize) {
+        if let Some(c) = self.templ.conv_spelling.as_mut() {
+            c.written = c.written.min(at);
+        }
+    }
+
+    /// The spelling of a `DefaultArg` or `NttpType` key of `tmpl` opened
+    /// with prior arguments `prior` by the innermost conversion
+    /// (§18.14.13): how many of them were written, and whether the
+    /// template-id was formed. `None` outside a conversion of `tmpl`.
+    pub(crate) fn conv_prior_spelling(&self, tmpl: DeclId, prior: usize) -> Option<(usize, bool)> {
+        let c = self.templ.conv_spelling?;
+        (c.template == self.ast.first(tmpl)).then_some((c.written.min(prior), c.formed))
     }
 
     /// Where a template argument with no recorded location starts: an
@@ -547,7 +605,9 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> Result<Option<Vec<TemplateArg>>, ()> {
         let saved = self.inst.template_id_loc.replace(loc);
+        let conv = self.enter_conv_spelling(tmpl, locs.is_empty());
         let r = self.check_dependent_template_args_in(tmpl, args, locs, loc);
+        self.templ.conv_done = std::mem::replace(&mut self.templ.conv_spelling, conv);
         self.inst.template_id_loc = saved;
         // Dependent template-ids keep their arguments as written; discard any
         // resolved-expr entries noted while checking non-dependent NTTP args.
@@ -1486,6 +1546,17 @@ impl Sema<'_, '_> {
                     );
                     if let Some(key) = nttp_key {
                         self.key_scope_defer_parent(key, parent);
+                        if let Some((written, formed)) =
+                            self.conv_prior_spelling(tmpl, self.ast.types.args(prior_list).len())
+                        {
+                            self.key_scope_set_spelling(
+                                key,
+                                prior_list,
+                                written,
+                                formed,
+                                kiln_ast::written_refs::SpellingRest::Default,
+                            );
+                        }
                     }
                 }
             }
@@ -1536,11 +1607,17 @@ impl Sema<'_, '_> {
                     };
                     if let Some(root_ty) = root {
                         self.key_scope_set_root(key, &[RootSlot::ty(root_ty)]);
+                        if dependent_args {
+                            self.key_scope_set_spelling_root(key, t);
+                        }
                     } else {
                         self.key_scope_poison_missing_root(key);
                     }
                 } else {
                     self.check_skip_root_type(key, t);
+                    let dependent =
+                        nttp_deleg.is_some_and(|d| self.default_arg_prior_is_dependent(d.args));
+                    self.key_scope_check_spelling_root(key, t, dependent);
                 }
             }
             self.pop_inst_frame();
@@ -2759,6 +2836,27 @@ impl Sema<'_, '_> {
         self.default_template_arg_impl(tmpl, depth, p, def, loc, None, prior)
     }
 
+    /// [`Self::default_template_arg`] with prior arguments that came from
+    /// `rest` (a specialization's, or a deduction's) rather than from a
+    /// template-id's conversion: the spelling of the default's key
+    /// (spec/ast.md §18.14.13).
+    #[allow(clippy::too_many_arguments, reason = "mirrors default_template_arg")]
+    pub(crate) fn default_template_arg_from(
+        &mut self,
+        rest: kiln_ast::written_refs::SpellingRest,
+        tmpl: DeclId,
+        depth: u16,
+        p: DeclId,
+        def: TemplateArg,
+        loc: Loc,
+        prior: &[TemplateArg],
+    ) -> Result<TemplateArg, ()> {
+        let saved = self.templ.default_rest.replace(rest);
+        let r = self.default_template_arg(tmpl, depth, p, def, loc, prior);
+        self.templ.default_rest = saved;
+        r
+    }
+
     /// [`Self::default_template_arg`] for a template-id's argument list
     /// (clang `CheckTemplateArgumentList`): the substituted default is
     /// checked under a "while checking a default template argument used
@@ -2776,6 +2874,7 @@ impl Sema<'_, '_> {
         r_angle: Loc,
         prior: &[TemplateArg],
     ) -> Result<TemplateArg, ()> {
+        self.note_conv_default(prior.len());
         self.default_template_arg_impl(tmpl, depth, p, def, loc, Some(r_angle), prior)
     }
 
@@ -2850,6 +2949,9 @@ impl Sema<'_, '_> {
         checking: Option<Loc>,
         prior: &[TemplateArg],
     ) -> Result<TemplateArg, ()> {
+        // Where the prior arguments came from, when no conversion formed
+        // them (§18.14.13); nested defaults set their own.
+        let prior_rest = self.templ.default_rest.take();
         let param_dep = self.default_param_is_dependent(tmpl, p);
         let (dependent, retargetable_default) = self.default_arg_substitution_with(def, param_dep);
         let subst_default = dependent || retargetable_default;
@@ -2911,6 +3013,22 @@ impl Sema<'_, '_> {
                     );
                     if let Some(key) = default_key {
                         self.key_scope_defer_parent(key, parent);
+                        if checking.is_some()
+                            && let Some((written, formed)) =
+                                self.conv_prior_spelling(tmpl, prior.len())
+                        {
+                            self.key_scope_set_spelling(
+                                key,
+                                so_far,
+                                written,
+                                formed,
+                                kiln_ast::written_refs::SpellingRest::Default,
+                            );
+                        } else if checking.is_none()
+                            && let Some(rest) = prior_rest
+                        {
+                            self.key_scope_set_spelling(key, so_far, 0, false, rest);
+                        }
                     }
                 }
             }

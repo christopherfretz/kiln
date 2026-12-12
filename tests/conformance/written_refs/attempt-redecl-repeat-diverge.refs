@@ -6,10 +6,10 @@ spec-miss  74:61 spec=q4@74:104 frame=committed-repeat
 spec-miss  87:37 spec=q5@87:80 frame=committed-repeat
 spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 42:13-42:14  type  'K' -> q1n::K@41:8 in=(anonymous)@42:16
-44:37-44:38  expr  'g' -> (dependent) in=q1@44:104 def=0+adl
+44:37-44:38  expr  'g' -> (dependent) in=q1@44:104 held def=0+adl
 44:37-44:38  expr  'g' -> (unresolved) key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 how=adl adl-ns=q1n@40:11 adl-cls=q1n::K@41:8 adl-bring=q1n@40:11<-q1n::K@41:8 routes=adl-ns(q1n@40:11->q1n::g@42:5) failed
 44:47-44:48  type  'T' -> T@44:17 in=q1@44:104
-44:61-44:65  expr  'fail' -> (dependent) in=q1@44:104 def=0+adl
+44:61-44:65  expr  'fail' -> (dependent) in=q1@44:104 held def=0+adl
 44:74-44:75  type  'T' -> T@44:17 in=q1@44:104
 44:59-44:60  operator  ',' -> (dependent) in=q1@44:104 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 46:14-46:17  nns  'q1n' -> q1n@40:11 in=a1@46:6 routes=ord(::->q1n@40:11)
@@ -21,10 +21,10 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 48:19-48:20  type  'K' -> q1n::K@41:8 q=48:14 in=a2@48:6 routes=qual(q1n@40:11->q1n::K@41:8)
 48:11-48:13  expr  'q1' -> q1<q1n::K>@45:35 found=q1@45:35 in=a2@48:6 adl-ns= routes=ord(::->q1@45:35)
 52:41-52:42  type  'T' -> T@52:17 in=(anonymous)@52:44
-54:37-54:38  expr  'g' -> (dependent) in=q2@54:104 def=0+adl
+54:37-54:38  expr  'g' -> (dependent) in=q2@54:104 held def=0+adl
 54:37-54:38  expr  'g' -> (unresolved) key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 how=adl adl-ns=q2n@50:11 adl-cls=q2n::K@51:8 adl-bring=q2n@50:11<-q2n::K@51:8 routes=adl-ns(q2n@50:11->q2n::g@52:33) failed
 54:47-54:48  type  'T' -> T@54:17 in=q2@54:104
-54:61-54:65  expr  'fail' -> (dependent) in=q2@54:104 def=0+adl
+54:61-54:65  expr  'fail' -> (dependent) in=q2@54:104 held def=0+adl
 54:74-54:75  type  'T' -> T@54:17 in=q2@54:104
 54:59-54:60  operator  ',' -> (dependent) in=q2@54:104 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 56:14-56:17  nns  'q2n' -> q2n@50:11 in=b1@56:6 routes=ord(::->q2n@50:11)
@@ -36,10 +36,10 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 58:19-58:20  type  'K' -> q2n::K@51:8 q=58:14 in=b2@58:6 routes=qual(q2n@50:11->q2n::K@51:8)
 58:11-58:13  expr  'q2' -> q2<q2n::K>@55:35 found=q2@55:35 in=b2@58:6 adl-ns= routes=ord(::->q2@55:35)
 62:14-62:15  type  'K' -> q3n::K@61:8 in=(anonymous)@62:17
-64:37-64:38  expr  'r' -> (dependent) in=q3@64:104 def=0+adl
+64:37-64:38  expr  'r' -> (dependent) in=q3@64:104 held def=0+adl
 64:37-64:38  expr  'r' -> q3n::r@62:6 key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 how=adl adl-ns=q3n@60:11 adl-cls=q3n::K@61:8 adl-bring=q3n@60:11<-q3n::K@61:8 routes=adl-ns(q3n@60:11->q3n::r@62:6) failed
 64:47-64:48  type  'T' -> T@64:17 in=q3@64:104
-64:61-64:65  expr  'fail' -> (dependent) in=q3@64:104 def=0+adl
+64:61-64:65  expr  'fail' -> (dependent) in=q3@64:104 held def=0+adl
 64:74-64:75  type  'T' -> T@64:17 in=q3@64:104
 64:59-64:60  operator  ',' -> (dependent) in=q3@64:104 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 66:14-66:17  nns  'q3n' -> q3n@60:11 in=c1@66:6 routes=ord(::->q3n@60:11)
@@ -51,10 +51,10 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 68:19-68:20  type  'K' -> q3n::K@61:8 q=68:14 in=c2@68:6 routes=qual(q3n@60:11->q3n::K@61:8)
 68:11-68:13  expr  'q3' -> q3<q3n::K>@65:35 found=q3@65:35 in=c2@68:6 adl-ns= routes=ord(::->q3@65:35)
 72:33-72:34  type  'T' -> T@72:17 in=(anonymous)@72:36
-74:37-74:38  expr  'r' -> (dependent) in=q4@74:104 def=0+adl
+74:37-74:38  expr  'r' -> (dependent) in=q4@74:104 held def=0+adl
 74:37-74:38  expr  'r' -> q4n::r<q4n::K>@77:41 found=q4n::r@72:25 key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 how=adl adl-ns=q4n@70:11 adl-cls=q4n::K@71:8 adl-bring=q4n@70:11<-q4n::K@71:8 routes=adl-ns(q4n@70:11->q4n::r@72:25) failed
 74:47-74:48  type  'T' -> T@74:17 in=q4@74:104
-74:61-74:65  expr  'fail' -> (dependent) in=q4@74:104 def=0+adl
+74:61-74:65  expr  'fail' -> (dependent) in=q4@74:104 held def=0+adl
 74:74-74:75  type  'T' -> T@74:17 in=q4@74:104
 74:59-74:60  operator  ',' -> (dependent) in=q4@74:104 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 76:14-76:17  nns  'q4n' -> q4n@70:11 in=d1@76:6 routes=ord(::->q4n@70:11)
@@ -67,8 +67,8 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 78:11-78:13  expr  'q4' -> q4<q4n::K>@75:35 found=q4@75:35 in=d2@78:6 adl-ns= routes=ord(::->q4@75:35)
 84:7-84:8  type  'A' -> q5n::A@82:8 in=(anonymous)@84:8
 85:14-85:15  type  'K' -> q5n::K@81:8 in=(anonymous)@85:17
-87:37-87:38  expr  's' -> (dependent) in=q5@87:80 def=0+adl
-87:39-87:40  expr  'r' -> (dependent) in=q5@87:80 def=0+adl
+87:37-87:38  expr  's' -> (dependent) in=q5@87:80 held def=0+adl
+87:39-87:40  expr  'r' -> (dependent) in=q5@87:80 held def=0+adl
 87:39-87:40  expr  'r' -> q5n::r@85:6 key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 how=adl adl-ns=q5n@80:11 adl-cls=q5n::K@81:8 adl-bring=q5n@80:11<-q5n::K@81:8 routes=adl-ns(q5n@80:11->q5n::r@85:6) failed
 87:49-87:50  type  'T' -> T@87:17 in=q5@87:80
 89:14-89:17  nns  'q5n' -> q5n@80:11 in=e1@89:6 routes=ord(::->q5n@80:11)
@@ -81,10 +81,10 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 91:19-91:20  type  'K' -> q5n::K@81:8 q=91:14 in=e2@91:6 routes=qual(q5n@80:11->q5n::K@81:8)
 91:11-91:13  expr  'q5' -> q5<q5n::K>@88:35 found=q5@88:35 in=e2@91:6 adl-ns= routes=ord(::->q5@88:35)
 94:54-94:56  type  'It' -> q6n::It@94:27 in=(anonymous)@94:58 how=injected
-96:48-96:54  expr  'toJSON' -> (dependent) in=q6n::V::V@96:105 def=0+adl
+96:48-96:54  expr  'toJSON' -> (dependent) in=q6n::V::V@96:105 held def=0+adl
 96:48-96:54  expr  'toJSON' -> (unresolved) key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 how=adl adl-ns=q6n@93:11 adl-cls=q6n::It@94:27,q6n::K@98:8 adl-bring=q6n@93:11<-q6n::It@94:27,q6n::K@98:8 routes=adl-ns(q6n@93:11->q6n::toJSON@99:22) failed
 96:63-96:64  type  'T' -> T@96:28 in=q6n::V::V@96:105
-96:77-96:81  expr  'fail' -> (dependent) in=q6n::V::V@96:105 def=0+adl
+96:77-96:81  expr  'fail' -> (dependent) in=q6n::V::V@96:105 held def=0+adl
 96:90-96:91  type  'T' -> T@96:28 in=q6n::V::V@96:105
 96:75-96:76  operator  ',' -> (dependent) in=q6n::V::V@96:105 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 96:113-96:114  type  'T' -> T@96:28 in=(anonymous)@96:116
@@ -111,11 +111,11 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 102:48-102:49  expr  'y' -> y@102:31 in=q6n::f2@102:13
 102:45-102:47  operator  '!=' -> q6n::It<q6n::K>::operator!=@94:37 in=q6n::f2@102:13 how=member adl-ns=q6n@93:11 adl-cls=q6n::It@94:27,q6n::K@98:8 adl-bring=q6n@93:11<-q6n::It@94:27,q6n::K@98:8 routes=none search=operator!=:member+unqualified+adl(q6n::operator!=@97:6)
 107:23-107:24  type  'K' -> q7n::K@106:8 in=(anonymous)@107:26
-110:39-110:40  expr  'c' -> (dependent) in=q7@110:77 def=0+adl
+110:39-110:40  expr  'c' -> (dependent) in=q7@110:77 held def=0+adl
 110:39-110:40  expr  'c' -> q7n::c@107:15 key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 how=adl adl-ns=q7n@105:11 adl-cls=q7n::K@106:8 adl-bring=q7n@105:11<-q7n::K@106:8 routes=adl-ns(q7n@105:11->q7n::c@107:15) failed
 110:41-110:42  type  'T' -> T@110:17 in=q7@110:77
 110:37-110:38  template  'I' -> I@109:23 in=q7@110:77
-110:50-110:54  expr  'fail' -> (dependent) in=q7@110:77 def=0+adl
+110:50-110:54  expr  'fail' -> (dependent) in=q7@110:77 held def=0+adl
 110:55-110:56  type  'T' -> T@110:17 in=q7@110:77
 110:48-110:49  operator  ',' -> (dependent) in=q7@110:77 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 112:14-112:17  nns  'q7n' -> q7n@105:11 in=g1@112:6 routes=ord(::->q7n@105:11)
@@ -128,10 +128,10 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 114:11-114:13  expr  'q7' -> q7<q7n::K>@111:35 found=q7@111:35 in=g2@114:6 adl-ns= routes=ord(::->q7@111:35)
 116:48-116:49  type  'T' -> T@116:33 in=(anonymous)@116:51
 120:13-120:14  type  'W' -> q8n::W@119:8 in=(anonymous)@120:16
-122:37-122:38  expr  'g' -> (dependent) in=q8@122:104 def=0+adl
+122:37-122:38  expr  'g' -> (dependent) in=q8@122:104 held def=0+adl
 122:37-122:38  expr  'g' -> (unresolved) key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 how=adl adl-ns=q8n@117:11 adl-cls=q8n::K@118:8 adl-bring=q8n@117:11<-q8n::K@118:8 routes=adl-ns(q8n@117:11->q8n::g@120:5) failed
 122:47-122:48  type  'T' -> T@122:17 in=q8@122:104
-122:61-122:65  expr  'fail' -> (dependent) in=q8@122:104 def=0+adl
+122:61-122:65  expr  'fail' -> (dependent) in=q8@122:104 held def=0+adl
 122:74-122:75  type  'T' -> T@122:17 in=q8@122:104
 122:59-122:60  operator  ',' -> (dependent) in=q8@122:104 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 124:14-124:17  nns  'q8n' -> q8n@117:11 in=h1@124:6 routes=ord(::->q8n@117:11)
@@ -144,7 +144,7 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 126:11-126:13  expr  'q8' -> q8<q8n::K>@123:35 found=q8@123:35 in=h2@126:6 adl-ns= routes=ord(::->q8@123:35)
 130:31-130:32  type  'W' -> q9n::W@130:8 in=(anonymous)@130:34 how=injected
 130:42-130:43  type  'K' -> q9n::K@129:8 in=(anonymous)@130:45
-132:37-132:38  expr  'h' -> (dependent) in=q9@132:108 def=0+adl
+132:37-132:38  expr  'h' -> (dependent) in=q9@132:108 held def=0+adl
 132:37-132:38  expr  'h' -> (unresolved) key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 how=adl adl-ns=q9n@128:11 adl-cls=q9n::W@130:8,q9n::K@129:8 adl-bring=q9n@128:11<-q9n::W@130:8,q9n::K@129:8 routes=adl-friend(q9n::W@130:8->q9n::h@130:23) failed
 132:47-132:50  nns  'q9n' -> q9n@128:11 in=q9@132:108 routes=ord(::->q9n@128:11)
 132:52-132:53  type  'W' -> q9n::W@130:8 q=132:47 in=q9@132:108 routes=qual(q9n@128:11->q9n::W@130:8)
@@ -159,7 +159,7 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 136:19-136:20  type  'K' -> q9n::K@129:8 q=136:14 in=i2@136:6 routes=qual(q9n@128:11->q9n::K@129:8)
 136:11-136:13  expr  'q9' -> q9<q9n::K>@133:35 found=q9@133:35 in=i2@136:6 adl-ns= routes=ord(::->q9@133:35)
 138:43-138:44  type  'W' -> q10m::W@138:25 in=(anonymous)@138:46
-140:37-140:38  expr  'v' -> (dependent) in=q10@140:77 def=0+adl
+140:37-140:38  expr  'v' -> (dependent) in=q10@140:77 held def=0+adl
 140:37-140:38  expr  'v' -> (unresolved) key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 how=adl adl-ns=q10n@139:11 adl-cls=q10n::K@139:25 adl-bring=q10n@139:11<-q10n::K@139:25 routes=adl-ns(q10n@139:11->q10n::v@142:30) failed
 140:47-140:48  type  'T' -> T@140:17 in=q10@140:77
 142:24-142:28  nns  'q10m' -> q10m@138:11 in=q10n::v@142:30 routes=ord(::->q10m@138:11)
@@ -173,7 +173,7 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 145:21-145:22  type  'K' -> q10n::K@139:25 q=145:15 in=j2@145:6 routes=qual(q10n@139:11->q10n::K@139:25)
 145:11-145:14  expr  'q10' -> q10<q10n::K>@141:35 found=q10@141:35 in=j2@145:6 adl-ns= routes=ord(::->q10@141:35)
 147:44-147:45  type  'K' -> q11n::K@147:25 in=(anonymous)@147:47
-148:37-148:38  expr  'f' -> (dependent) in=q11@148:77 def=0+adl
+148:37-148:38  expr  'f' -> (dependent) in=q11@148:77 held def=0+adl
 148:37-148:38  expr  'f' -> (unresolved) key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 how=adl adl-ns=q11n@147:11 adl-cls=q11n::K@147:25 adl-bring=q11n@147:11<-q11n::K@147:25 routes=adl-ns(q11n@147:11->q11n::f@147:36) failed
 148:47-148:48  type  'T' -> T@148:17 in=q11@148:77
 150:15-150:19  nns  'q11n' -> q11n@147:11 in=k1@150:6 routes=ord(::->q11n@147:11)
@@ -186,7 +186,7 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 152:11-152:14  expr  'q11' -> q11<q11n::K>@149:35 found=q11@149:35 in=k2@152:6 adl-ns= routes=ord(::->q11@149:35)
 155:43-155:47  type  'q12K' -> q12K@154:8 in=(anonymous)@155:49
 156:37-156:38  nns  'T' -> T@156:17 in=q12@156:67
-156:40-156:41  expr  'k' -> (dependent) q=156:37 in=q12@156:67 dep-lookup=type-member
+156:40-156:41  expr  'k' -> (dependent) q=156:37 in=q12@156:67 dep-lookup=type-member held
 156:40-156:41  expr  'k' -> q12W::k@155:35 key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 failed
 156:42-156:46  type  'q12K' -> q12K@154:8 in=q12@156:67
 158:15-158:19  type  'q12W' -> q12W@155:8 in=l1@158:6
@@ -197,7 +197,7 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 160:15-160:19  type  'q12W' -> q12W@155:8 in=l2@160:6
 160:11-160:14  expr  'q12' -> q12<q12W>@157:35 found=q12@157:35 in=l2@160:6 adl-ns= routes=ord(::->q12@157:35)
 164:13-164:14  type  'K' -> q13n::K@163:8 in=(anonymous)@164:16
-166:37-166:38  expr  'k' -> (dependent) in=q13@166:77 def=0+adl
+166:37-166:38  expr  'k' -> (dependent) in=q13@166:77 held def=0+adl
 166:37-166:38  expr  'k' -> (unresolved) key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 how=adl adl-ns=q13n@162:11 adl-cls=q13n::K@163:8 adl-bring=q13n@162:11<-q13n::K@163:8 routes=adl-ns(q13n@162:11->q13n::k@164:5) failed
 166:47-166:48  type  'T' -> T@166:17 in=q13@166:77
 168:15-168:19  nns  'q13n' -> q13n@162:11 in=m1@168:6 routes=ord(::->q13n@162:11)
@@ -209,10 +209,10 @@ spec-miss  96:77 spec=q6n::V::V@96:105 frame=committed-repeat
 170:21-170:22  type  'K' -> q13n::K@163:8 q=170:15 in=m2@170:6 routes=qual(q13n@162:11->q13n::K@163:8)
 170:11-170:14  expr  'q13' -> q13<q13n::K>@167:35 found=q13@167:35 in=m2@170:6 adl-ns= routes=ord(::->q13@167:35)
 172:43-172:44  type  'K' -> q14n::K@172:25 in=(anonymous)@172:46
-173:37-173:38  expr  'g' -> (dependent) in=q14@173:104 def=0+adl
+173:37-173:38  expr  'g' -> (dependent) in=q14@173:104 held def=0+adl
 173:37-173:38  expr  'g' -> q14n::g@172:35 key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 how=adl adl-ns=q14n@172:11 adl-cls=q14n::K@172:25 adl-bring=q14n@172:11<-q14n::K@172:25 routes=adl-ns(q14n@172:11->q14n::g@172:35) failed
 173:47-173:48  type  'T' -> T@173:17 in=q14@173:104
-173:61-173:65  expr  'fail' -> (dependent) in=q14@173:104 def=0+adl
+173:61-173:65  expr  'fail' -> (dependent) in=q14@173:104 held def=0+adl
 173:61-173:65  expr  'fail' -> (unresolved) key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 how=adl adl-ns=q14n@172:11 adl-cls=q14n::K@172:25 adl-bring=q14n@172:11<-q14n::K@172:25 routes=none failed
 173:74-173:75  type  'T' -> T@173:17 in=q14@173:104
 173:59-173:60  operator  ',' -> (dependent) in=q14@173:104 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
@@ -228,57 +228,85 @@ keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=44:37
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 place=written:expr@46:11
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 place=written:expr@48:11
+keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 discarded-only=candidate:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@44:104 for=written:expr@46:11@46:11
+keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q1n::K>#default1/e1 discarded-only=candidate:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@44:104 for=written:expr@48:11@48:11
 keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=140:37
 keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 place=written:expr@143:11
 keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 place=written:expr@145:11
+keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 discarded-only=candidate:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@140:77 for=written:expr@143:11@143:11
+keys  key=deduce:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q10n::K>#default1/e1 discarded-only=candidate:q10(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@140:77 for=written:expr@145:11@145:11
 keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=148:37
 keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 place=written:expr@150:11
 keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 place=written:expr@152:11
+keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 discarded-only=candidate:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@148:77 for=written:expr@150:11@150:11
+keys  key=deduce:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q11n::K>#default1/e1 discarded-only=candidate:q11(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@148:77 for=written:expr@152:11@152:11
 keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 fail=sema_access_member at=156:40
 keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 place=written:expr@158:11
 keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 place=written:expr@160:11
+keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 discarded-only=candidate:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@156:67 for=written:expr@158:11@158:11
+keys  key=deduce:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q12W>#default1/e1 discarded-only=candidate:q12(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@156:67 for=written:expr@160:11@160:11
 keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=166:37
 keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 place=written:expr@168:11
 keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 place=written:expr@170:11
+keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 discarded-only=candidate:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@166:77 for=written:expr@168:11@168:11
+keys  key=deduce:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q13n::K>#default1/e1 discarded-only=candidate:q13(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@166:77 for=written:expr@170:11@170:11
 keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 rows=2 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 fail=sema_undeclared_var_use at=173:61
 keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 place=written:expr@175:11
 keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 place=written:expr@177:11
+keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 discarded-only=candidate:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@173:104 for=written:expr@175:11@175:11
+keys  key=deduce:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q14n::K>#default1/e1 discarded-only=candidate:q14(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@173:104 for=written:expr@177:11@177:11
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=54:37
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 place=written:expr@56:11
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 place=written:expr@58:11
+keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 discarded-only=candidate:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@54:104 for=written:expr@56:11@56:11
+keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q2n::K>#default1/e1 discarded-only=candidate:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@54:104 for=written:expr@58:11@58:11
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=64:37
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 place=written:expr@66:11
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 place=written:expr@68:11
+keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 discarded-only=candidate:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@64:104 for=written:expr@66:11@66:11
+keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q3n::K>#default1/e1 discarded-only=candidate:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@64:104 for=written:expr@68:11@68:11
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=74:37
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 place=written:expr@76:11
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 place=written:expr@78:11
+keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 discarded-only=candidate:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@74:104 for=written:expr@76:11@76:11
+keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q4n::K>#default1/e1 discarded-only=candidate:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@74:104 for=written:expr@78:11@78:11
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 rows=1 unaccounted=2 diverged failed cert=0
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=87:39
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 place=written:expr@89:11
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 place=written:expr@91:11
+keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 discarded-only=candidate:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@87:80 for=written:expr@89:11@89:11
+keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 discarded-only=candidate:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@87:80 for=written:expr@91:11@91:11
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q5n::K>#default1/e1 unaccounted-reach-short=87:37 expr 's'
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 fail=sema_ovl_no_viable_function_in_call at=96:48
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 place=written:operator@100:45
 keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 place=written:operator@102:45
+keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 discarded-only=candidate:q6n::operator!=(const q6n::V &, const q6n::V &)@97:6 for=written:operator@100:45@100:45
+keys  key=deduce:q6n::V::V(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><q6n::It<q6n::K>>#default1/e0 discarded-only=candidate:q6n::operator!=(const q6n::V &, const q6n::V &)@97:6 for=written:operator@102:45@102:45
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 fail=sema_expr_not_cce
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 place=written:expr@112:11
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 place=written:expr@114:11
+keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 discarded-only=candidate:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@110:77 for=written:expr@112:11@112:11
+keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q7n::K>#default1/e1 discarded-only=candidate:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@110:77 for=written:expr@114:11@114:11
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=122:37
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 place=written:expr@124:11
 keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 place=written:expr@126:11
+keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 discarded-only=candidate:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@122:104 for=written:expr@124:11@124:11
+keys  key=deduce:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q8n::K>#default1/e1 discarded-only=candidate:q8(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@122:104 for=written:expr@126:11@126:11
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=132:37
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 place=written:expr@134:11
 keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 place=written:expr@136:11
+keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 discarded-only=candidate:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@132:108 for=written:expr@134:11@134:11
+keys  key=deduce:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1><q9n::K>#default1/e1 discarded-only=candidate:q9(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@132:108 for=written:expr@136:11@136:11
 token-less  132:56  builtin-conversion -> (builtin) in=q9@132:108 how=builtin

@@ -272,6 +272,19 @@ impl HeadBuild {
     }
 }
 
+/// The template-id an argument conversion converts (spec/ast.md
+/// §18.14.13, WP-5118): its template, how many leading converted
+/// positions came from its arguments (`usize::MAX` until a default is
+/// taken), and whether the compiler formed it (no argument locations).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConvSpelling {
+    pub(crate) template: DeclId,
+    pub(crate) written: usize,
+    pub(crate) formed: bool,
+    /// The converted arguments, sugared, once the conversion succeeded.
+    pub(crate) args: ArgListId,
+}
+
 /// The template state of [`Sema`] (spec/sema-templates.md §11.2; the
 /// engine's `InstState` is WP-070's).
 #[derive(Clone, Debug, Default, kiln_snap::Snap)]
@@ -325,6 +338,27 @@ pub struct TemplState {
     /// transient, `None` at a snapshot point.
     #[snap(skip)]
     pub(crate) dependent_subst_frame: Option<usize>,
+    /// The template-id whose arguments the innermost argument conversion
+    /// converts, for the spelling of a `DefaultArg` or `NttpType` key it
+    /// opens (spec/ast.md §18.14.13, WP-5118). Not in a snapshot:
+    /// transient, `None` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) conv_spelling: Option<ConvSpelling>,
+    /// The spelling context of the last finished argument conversion,
+    /// read by the alias template-id that ran it (§18.14.13). Not in a
+    /// snapshot: transient.
+    #[snap(skip)]
+    pub(crate) conv_done: Option<ConvSpelling>,
+    /// The spelling of the arguments the next satisfaction check's key
+    /// is opened with, set by its caller (§18.14.13). Not in a snapshot:
+    /// transient.
+    #[snap(skip)]
+    pub(crate) sat_spelling: Option<kiln_ast::written_refs::KeySpelling>,
+    /// Where the prior arguments of the next default template argument
+    /// came from, when no conversion formed them (§18.14.13). Not in a
+    /// snapshot: transient.
+    #[snap(skip)]
+    pub(crate) default_rest: Option<kiln_ast::written_refs::SpellingRest>,
     /// The head consumed by the declaration being built: its pattern is
     /// wrapped in a template decl by [`Sema::finish_template_pattern`].
     pub(crate) cur: Option<TemplateParamListId>,

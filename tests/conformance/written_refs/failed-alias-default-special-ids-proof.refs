@@ -11,7 +11,7 @@ failed-alias-default-special-ids.cpp:55:29-55:37  base  'AmbBase2' -> AmbBase2@f
 failed-alias-default-special-ids.cpp:57:13-57:21  type  'AmbBases' -> AmbBases@failed-alias-default-special-ids.cpp:55:8 in=AmbBases::Q@failed-alias-default-special-ids.cpp:57:9 how=injected
 failed-alias-default-special-ids.cpp:63:29-63:38  type  'WrongTmpl' -> WrongTmpl@failed-alias-default-special-ids.cpp:61:8 in=WrongTmpl::M@failed-alias-default-special-ids.cpp:63:25 how=injected
 failed-alias-default-special-ids.cpp:70:45-70:46  type  'T' -> T@failed-alias-default-special-ids.cpp:70:16 in=ADtor@failed-alias-default-special-ids.cpp:70:25
-failed-alias-default-special-ids.cpp:70:52-70:53  type  'Q' -> (dependent) tilde=failed-alias-default-special-ids.cpp:70:51 in=ADtor@failed-alias-default-special-ids.cpp:70:25
+failed-alias-default-special-ids.cpp:70:52-70:53  type  'Q' -> (dependent) tilde=failed-alias-default-special-ids.cpp:70:51 in=ADtor@failed-alias-default-special-ids.cpp:70:25 held
 failed-alias-default-special-ids.cpp:70:52-70:53  type  'Q' -> AmbBases::Q@failed-alias-default-special-ids.cpp:57:9 spec=ADtor@failed-alias-default-special-ids.cpp:70:25
 failed-alias-default-special-ids.cpp:70:52-70:53  type  'Q' -> Missing::Q@failed-alias-default-special-ids.cpp:15:9 spec=ADtor@failed-alias-default-special-ids.cpp:70:25
 failed-alias-default-special-ids.cpp:70:52-70:53  type  'Q' -> NonType::Q@failed-alias-default-special-ids.cpp:31:9 spec=ADtor@failed-alias-default-special-ids.cpp:70:25
@@ -23,7 +23,7 @@ failed-alias-default-special-ids.cpp:70:52-70:53  type  'Q' -> NonType::Q@failed
 failed-alias-default-special-ids.cpp:70:52-70:53  type  'Q' -> SameBases::Q@failed-alias-default-special-ids.cpp:45:9 key=alias:ADtor@failed-alias-default-special-ids.cpp:70:25<SameBases>
 failed-alias-default-special-ids.cpp:70:52-70:53  type  'Q' -> WrongType::Q@failed-alias-default-special-ids.cpp:23:9 key=alias:ADtor@failed-alias-default-special-ids.cpp:70:25<WrongType>
 failed-alias-default-special-ids.cpp:71:41-71:42  type  'T' -> T@failed-alias-default-special-ids.cpp:71:16 in=WDtor@failed-alias-default-special-ids.cpp:71:61
-failed-alias-default-special-ids.cpp:71:48-71:49  type  'Q' -> (dependent) tilde=failed-alias-default-special-ids.cpp:71:47 in=WDtor@failed-alias-default-special-ids.cpp:71:61
+failed-alias-default-special-ids.cpp:71:48-71:49  type  'Q' -> (dependent) tilde=failed-alias-default-special-ids.cpp:71:47 in=WDtor@failed-alias-default-special-ids.cpp:71:61 held
 failed-alias-default-special-ids.cpp:71:48-71:49  type  'Q' -> AmbBases::Q@failed-alias-default-special-ids.cpp:57:9 spec=WDtor@failed-alias-default-special-ids.cpp:71:61
 failed-alias-default-special-ids.cpp:71:48-71:49  type  'Q' -> Missing::Q@failed-alias-default-special-ids.cpp:15:9 spec=WDtor@failed-alias-default-special-ids.cpp:71:61
 failed-alias-default-special-ids.cpp:71:48-71:49  type  'Q' -> SameBases::Q@failed-alias-default-special-ids.cpp:45:9 spec=WDtor@failed-alias-default-special-ids.cpp:71:61
@@ -34,7 +34,7 @@ failed-alias-default-special-ids.cpp:71:48-71:49  type  'Q' -> SameBases::Q@fail
 failed-alias-default-special-ids.cpp:71:48-71:49  type  'Q' -> WrongType::Q@failed-alias-default-special-ids.cpp:23:9 key=default:WDtor@failed-alias-default-special-ids.cpp:71:61<WrongType>#1
 failed-alias-default-special-ids.cpp:75:32-75:33  type  'T' -> T@failed-alias-default-special-ids.cpp:75:16 in=PDtor@failed-alias-default-special-ids.cpp:75:26
 failed-alias-default-special-ids.cpp:75:54-75:55  type  'T' -> T@failed-alias-default-special-ids.cpp:75:16 in=PDtor@failed-alias-default-special-ids.cpp:75:26
-failed-alias-default-special-ids.cpp:75:61-75:62  type  'Q' -> (dependent) tilde=failed-alias-default-special-ids.cpp:75:60 in=PDtor@failed-alias-default-special-ids.cpp:75:26
+failed-alias-default-special-ids.cpp:75:61-75:62  type  'Q' -> (dependent) tilde=failed-alias-default-special-ids.cpp:75:60 in=PDtor@failed-alias-default-special-ids.cpp:75:26 held
 failed-alias-default-special-ids.cpp:75:61-75:62  type  'Q' -> AmbBases::Q@failed-alias-default-special-ids.cpp:57:9 key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<AmbBases, void>
 failed-alias-default-special-ids.cpp:75:61-75:62  type  'Q' -> Missing::Q@failed-alias-default-special-ids.cpp:15:9 key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<Missing, void>
 failed-alias-default-special-ids.cpp:75:61-75:62  type  'Q' -> SameBases::Q@failed-alias-default-special-ids.cpp:45:9 key=partial:PDtor@failed-alias-default-special-ids.cpp:75:26<SameBases, void>
@@ -42,7 +42,7 @@ failed-alias-default-special-ids.cpp:75:61-75:62  type  'Q' -> WrongType::Q@fail
 failed-alias-default-special-ids.cpp:75:35-75:41  template  'void_t' -> void_t@failed-alias-default-special-ids.cpp:8:26 in=PDtor@failed-alias-default-special-ids.cpp:75:26
 failed-alias-default-special-ids.cpp:75:26-75:31  spec-target  'PDtor' -> PDtor@failed-alias-default-special-ids.cpp:72:40 in=PDtor@failed-alias-default-special-ids.cpp:75:26
 failed-alias-default-special-ids.cpp:78:49-78:50  type  'T' -> T@failed-alias-default-special-ids.cpp:78:16 in=ADtorTmpl@failed-alias-default-special-ids.cpp:78:25
-failed-alias-default-special-ids.cpp:78:56-78:57  type  'M' -> (dependent) tilde=failed-alias-default-special-ids.cpp:78:55 in=ADtorTmpl@failed-alias-default-special-ids.cpp:78:25
+failed-alias-default-special-ids.cpp:78:56-78:57  type  'M' -> (dependent) tilde=failed-alias-default-special-ids.cpp:78:55 in=ADtorTmpl@failed-alias-default-special-ids.cpp:78:25 held
 failed-alias-default-special-ids.cpp:78:56-78:57  type  'M' -> WrongTmpl::M@failed-alias-default-special-ids.cpp:63:25 spec=ADtorTmpl@failed-alias-default-special-ids.cpp:78:25
 failed-alias-default-special-ids.cpp:78:56-78:57  type  'M' -> WrongTmpl::M@failed-alias-default-special-ids.cpp:63:25 key=alias:ADtorTmpl@failed-alias-default-special-ids.cpp:78:25<WrongTmpl>
 failed-alias-default-special-ids.cpp:81:48-81:49  type  'T' -> T@failed-alias-default-special-ids.cpp:81:16 in=AMemConv@failed-alias-default-special-ids.cpp:81:25
@@ -52,7 +52,7 @@ failed-alias-default-special-ids.cpp:81:81-81:82  nns  'T' -> T@failed-alias-def
 failed-alias-default-special-ids.cpp:81:84-81:85  type  'R' -> (dependent) q=failed-alias-default-special-ids.cpp:81:81 in=AMemConv@failed-alias-default-special-ids.cpp:81:25 dep-lookup=type-member
 failed-alias-default-special-ids.cpp:81:84-81:85  type  'R' -> Missing::R@failed-alias-default-special-ids.cpp:16:9 spec=AMemConv@failed-alias-default-special-ids.cpp:81:25
 failed-alias-default-special-ids.cpp:81:84-81:85  type  'R' -> Missing::R@failed-alias-default-special-ids.cpp:16:9 key=alias:AMemConv@failed-alias-default-special-ids.cpp:81:25<Missing>
-failed-alias-default-special-ids.cpp:81:63-81:85  member  'operator typename T::R' -> (dependent) q=failed-alias-default-special-ids.cpp:81:54 in=AMemConv@failed-alias-default-special-ids.cpp:81:25 dep-lookup=type-member
+failed-alias-default-special-ids.cpp:81:63-81:85  member  'operator typename T::R' -> (dependent) q=failed-alias-default-special-ids.cpp:81:54 in=AMemConv@failed-alias-default-special-ids.cpp:81:25 dep-lookup=type-member held
 failed-alias-default-special-ids.cpp:81:63-81:85  member  'operator typename T::R' -> Base<Missing>::operator int@failed-alias-default-special-ids.cpp:10:3 spec=AMemConv@failed-alias-default-special-ids.cpp:81:25
 failed-alias-default-special-ids.cpp:81:63-81:85  member  'operator typename T::R' -> Base<Missing>::operator int@failed-alias-default-special-ids.cpp:10:3 key=alias:AMemConv@failed-alias-default-special-ids.cpp:81:25<Missing>
 failed-alias-default-special-ids.cpp:82:41-82:42  type  'T' -> T@failed-alias-default-special-ids.cpp:82:16 in=WMemConv@failed-alias-default-special-ids.cpp:83:8
@@ -62,7 +62,7 @@ failed-alias-default-special-ids.cpp:82:74-82:75  nns  'T' -> T@failed-alias-def
 failed-alias-default-special-ids.cpp:82:77-82:78  type  'R' -> (dependent) q=failed-alias-default-special-ids.cpp:82:74 in=WMemConv@failed-alias-default-special-ids.cpp:83:8 dep-lookup=type-member
 failed-alias-default-special-ids.cpp:82:77-82:78  type  'R' -> Missing::R@failed-alias-default-special-ids.cpp:16:9 spec=WMemConv@failed-alias-default-special-ids.cpp:83:8
 failed-alias-default-special-ids.cpp:82:77-82:78  type  'R' -> Missing::R@failed-alias-default-special-ids.cpp:16:9 key=default:WMemConv@failed-alias-default-special-ids.cpp:83:8<Missing>#1
-failed-alias-default-special-ids.cpp:82:56-82:78  member  'operator typename T::R' -> (dependent) q=failed-alias-default-special-ids.cpp:82:47 in=WMemConv@failed-alias-default-special-ids.cpp:83:8 dep-lookup=type-member
+failed-alias-default-special-ids.cpp:82:56-82:78  member  'operator typename T::R' -> (dependent) q=failed-alias-default-special-ids.cpp:82:47 in=WMemConv@failed-alias-default-special-ids.cpp:83:8 dep-lookup=type-member held
 failed-alias-default-special-ids.cpp:82:56-82:78  member  'operator typename T::R' -> Base<Missing>::operator int@failed-alias-default-special-ids.cpp:10:3 spec=WMemConv@failed-alias-default-special-ids.cpp:83:8
 failed-alias-default-special-ids.cpp:82:56-82:78  member  'operator typename T::R' -> Base<Missing>::operator int@failed-alias-default-special-ids.cpp:10:3 key=default:WMemConv@failed-alias-default-special-ids.cpp:83:8<Missing>#1
 failed-alias-default-special-ids.cpp:86:47-86:48  nns  'T' -> T@failed-alias-default-special-ids.cpp:86:16 in=AQualConv@failed-alias-default-special-ids.cpp:86:25

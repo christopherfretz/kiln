@@ -684,7 +684,11 @@ impl Substituter<'_, '_, '_> {
         }
         let collecting = ds_place.is_none() && self.sema.push_attempt_collector();
         let v = self.sema.with_selection_place(ds_place, |s| s.act_on_exception_decl(&ds, ty, &dr));
-        let exc_attempts = if collecting { self.sema.pop_attempt_collector() } else { Vec::new() };
+        let exc_attempts = if collecting {
+            self.sema.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if let Some(vd) = v {
             self.sema.note_decl_type_place(vd, ds_place);
         }
