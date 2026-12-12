@@ -1,8 +1,8 @@
 odr-use used pattern-instantiated,pattern "b1()" witness 20:39 pattern 20:39
 odr-use used pattern-instantiated,pattern "t1()" witness 21:37 pattern 21:37
 odr-use used pattern-instantiated,pattern "c1(int *)" witness 22:62 pattern 22:62
-odr-use used pattern-unheld,pattern "dt1()" witness 23:28 pattern 23:28
-odr-use used pattern-unheld,pattern "nx1()" witness 24:40 pattern 24:40
+odr-use used named,pattern-unheld,pattern "dt1()" witness 23:28 in "user()" pattern 23:28
+odr-use used named,pattern-unheld,pattern "nx1()" witness 24:40 in "user()" pattern 24:40
 odr-use used named,pattern-unheld,pattern "cn1()" witness 25:30 pattern 25:30
 odr-use used named,pattern-instantiated,pattern "body1()" witness 26:33 in "bod<int>()" pattern 26:33
 odr-use used named,pattern-instantiated,pattern "lt1()" witness 27:55 in "loc<int>()::L::m()" pattern 27:55
@@ -25,11 +25,11 @@ odr-use used via-specialization "bod()" witness 41:3 in "user()"
 odr-use used via-specialization "loc()" witness 42:3 in "user()"
 odr-use used via-specialization "loc()::L::m()" witness 27:71 in "loc<int>()"
 odr-use used via-specialization "lam()" witness 43:3 in "user()"
-odr-use not-used - "lam()::(lambda at m18-d3-used.cpp:28:33)::operator()() const"
+odr-use used via-specialization "lam()::(lambda at m18-d3-used.cpp:28:33)::operator()() const" witness 28:33 in "lam<int>()"
 odr-use not-used - "lam()::(lambda at m18-d3-used.cpp:28:33)::operator auto (*)()() const"
 odr-use not-used - "lam()::(lambda at m18-d3-used.cpp:28:33)::__invoke()"
 odr-use used via-specialization "glam()" witness 44:3 in "user()"
-odr-use not-used - "glam()::(lambda at m18-d3-used.cpp:29:34)::operator()(type-parameter-1-0) const"
+odr-use used via-specialization "glam()::(lambda at m18-d3-used.cpp:29:34)::operator()(type-parameter-1-0) const" witness 29:34 in "glam<int>()"
 odr-use not-used - "glam()::(lambda at m18-d3-used.cpp:29:34)::operator auto (*)(type-parameter-1-0)() const"
 odr-use not-used - "glam()::(lambda at m18-d3-used.cpp:29:34)::__invoke(type-parameter-1-0)"
 odr-use used via-specialization "MC::g()" witness 45:13 in "user()"
@@ -58,7 +58,7 @@ odr-use used implicit "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator()
 odr-use not-used - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator void (*)()() const"
 odr-use not-used - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::__invoke()"
 odr-use unknown(trivial-destructor) - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::~(lambda at m18-d3-used.cpp:28:33)()"
-odr-use used via-specialization "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator()(type-parameter-0-0) const" witness 29:34 in "glam<int>()"
+odr-use not-used - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator()(type-parameter-0-0) const"
 odr-use not-used - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator auto (*)(type-parameter-0-0)() const"
 odr-use not-used - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::__invoke(type-parameter-0-0)"
 odr-use unknown(trivial-destructor) - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::~(lambda at m18-d3-used.cpp:29:34)()"
