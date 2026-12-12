@@ -4840,6 +4840,7 @@ fn enclosing_namespace_block_scope_local_and_extern() {
 const INLINE_FORMS: &str = "char t_char;\n\
 long t_long;\n\
 int *t_intp;\n\
+long *t_longp;\n\
 namespace legacy {\n\
 template <class T> struct B { static constexpr bool P = false; };\n\
 template <class T> struct I : B<T> { using B<T>::P; };\n\
@@ -4881,6 +4882,12 @@ struct M { template <class U> static const int m; };\n\
 template <class U> constexpr int M::m = 1;\n\
 template <class T> struct AM { template <class U> static const int m; };\n\
 template <class T> template <class U> constexpr int AM<T>::m = 1;\n\
+struct MR2 { template <class U> static constexpr int m = 1; template <class U> static const int m<U *>; };\n\
+template <class U> constexpr int MR2::m<U *> = 2;\n\
+template <class T> struct AR2 { template <class U> static constexpr int m = 1; template <class U> static const int m<U *>; };\n\
+template <class T> template <class U> constexpr int AR2<T>::m<U *> = 2;\n\
+using MR2Decl = decltype(MR2::m<long *>);\n\
+using AR2Decl = decltype(AR2<long>::m<long *>);\n\
 template <class T> struct TC2 { static const int x; };\n\
 TC2<char> early;\n\
 template <> constexpr int TC2<char>::x = 5;\n\
@@ -4909,7 +4916,7 @@ const INLINE_USES: &str = "int use() {\n\
     + P<char, int>::pi + E<int>::e + E<int>::q + E<int>::r + vt<char> + vi<short> + vn<char>\n\
     + vi<long *> + vi<char> + ns_inline + ns_constexpr + S::s + S::t + S::smv<char> + CS<long>::cm<int>\n\
     + OD<int>::x + NC::y + TC<int>::x + M::m<int> + AM<int>::m<char> + TC2<char>::x + TC3<char>::x\n\
-    + XS::m<int> + XAS<int>::m<char> + XS3::m<int>;\n\
+    + XS::m<int> + XAS<int>::m<char> + XS3::m<int> + MR2::m<int *> + AR2<int>::m<int *>;\n\
 }\n";
 
 /// [`INLINE_FORMS`] in mode `std`, with [`INLINE_USES`] when `uses`. The
@@ -4980,7 +4987,7 @@ impl Unit {
             let arg = self.ast.types.args(info.args).first().and_then(|a| match a.view() {
                 ArgView::Type(t) => {
                     let t = self.ast.types.canonical(t);
-                    ["t_char", "t_long", "t_intp"]
+                    ["t_char", "t_long", "t_intp", "t_longp"]
                         .into_iter()
                         .find(|n| self.ast.types.canonical(self.var_type(n)) == t)
                         .map(|n| n.trim_start_matches("t_").to_owned())
@@ -5083,6 +5090,7 @@ fn inline_expected(std: Std) -> Vec<&'static str> {
         "::vi<long>",
         "::vn<long>",
         "::vi<intp>",
+        "::vi<longp>",
         "::vi<?>",
         "::vn<char>",
         "::ns_inline",
@@ -5105,6 +5113,8 @@ fn inline_expected(std: Std) -> Vec<&'static str> {
             "S::smv",
             "S::smv<long>",
             "S::smv<char>",
+            "MR2::m",
+            "AR2::m",
             "CS::cm",
             "CS::cm<?>",
             // Explicit specializations of a variable template, their own
@@ -5178,6 +5188,8 @@ fn inline_variable_query_forms() {
             "M::m<long>",
             "AM::m",
             "AM::m<char>",
+            "MR2::m<longp>",
+            "AR2::m<longp>",
             "TC2::x",
             "TC2::x (redecl)",
             "TC3::x",
@@ -5198,10 +5210,13 @@ fn inline_variable_query_forms() {
                 "A::mv<char>",
                 "::vt<char>",
                 "::vi<?>",
+                "::vi<longp>",
                 "::vn<char>",
                 "OD::x (redecl)",
                 "TC::x (redecl)",
                 "M::m<?>",
+                "MR2::m<intp>",
+                "AR2::m<intp>",
             ]);
         }
         for m in must {
@@ -5313,12 +5328,25 @@ fn inline_variable_query_matches_bits() {
     let mut differ = 0;
     let mut out_of_class = 0;
     let mut cwg2531 = 0;
+    let mut partial_specialization = 0;
     let mut explicit_spec = 0;
     for (std, compat, uses) in inline_configs() {
         let u = parse_mode(&inline_source(std, uses), std, compat);
         for r in u.inline_rows() {
             let at = format!("{std:?} compat {compat} uses {uses}: {}", r.label);
             let pattern = u.in_template_pattern(r.decl);
+            if matches!(
+                r.label.as_str(),
+                "MR2::m<intp>" | "MR2::m<longp>" | "AR2::m<intp>" | "AR2::m<longp>"
+            ) {
+                let (_, spec) = u.ast.spec_info(r.decl).expect("variable specialization");
+                assert!(u.ast.partial_spec_info(spec.from).is_some(), "{at}: selected partial");
+                let cxx17 = std >= Std::Cxx17;
+                assert!(!r.query && r.bits == cxx17, "{at}: first declaration of the partial");
+                assert_eq!(r.init, r.label.ends_with("<intp>"), "{at}: initializer");
+                partial_specialization += usize::from(cxx17);
+                continue;
+            }
             let later = matches!(
                 r.label.as_str(),
                 "NC::y (redecl)" | "M::m (redecl)" | "M::m<long>" | "M::m<?>" | "AM::m<char>"
@@ -5363,6 +5391,9 @@ fn inline_variable_query_matches_bits() {
     // pattern definitions of TC and AM (16), M::m<long> and AM<int>::m<char>
     // (8), M::m<int> where read (2).
     assert_eq!(cwg2531, 26);
+    // Two selected partial specializations named in every C++17 unit, plus
+    // two more with instantiated initializers in the units that read them.
+    assert_eq!(partial_specialization, 12);
     // TC2<char>::x and TC3<char>::x in every C++17 unit.
     assert_eq!(explicit_spec, 8);
 }

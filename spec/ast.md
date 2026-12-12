@@ -21749,14 +21749,18 @@ in its class and defined `constexpr int N::y = 2;` is not inline, nor is
 x;` in its class, nor any instantiation of it.
 
 The first declaration decides. For an implicit or explicit instantiation
-of a variable template and for a variable template's pattern, it is the
-pattern of the template's first declaration: a member variable
+of a variable template, use the first declaration of the selected partial
+specialization when there is one. Otherwise, and for a variable template's
+pattern, use the pattern of the primary template's first declaration.
+A member variable
 template declared `template <class U> static const int m;` in its class
 and defined `template <class U> constexpr int M::m = 1;` is not inline,
-nor is any specialization `M::m<int>`, used or named only in `decltype`
-(kiln keeps one declaration per specialization, carrying the bits of the
-definition it was instantiated from, so the specialization's own first
-declaration cannot decide). An explicit specialization of a variable
+nor is any specialization `M::m<int>`, used or named only in `decltype`.
+The rule also holds when a member variable template partial specialization
+is first declared `static const` and later defined `constexpr`, even if
+the primary was declared `constexpr`. A variable template instantiation
+carries the bits of the definition it was instantiated from.
+An explicit specialization of a variable
 template is an entity of its own and its own first declaration (clang
 gives it no previous declaration; an implicit instantiation before it
 makes it ill-formed, [temp.expl.spec]/7): `template <> constexpr int

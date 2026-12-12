@@ -74,7 +74,8 @@ impl Ast {
     /// count: clang 19 and 22 and GCC still make that definition inline
     /// (`weak_odr`; the bits follow clang), the query follows the standard.
     /// The first declaration decides ([`Self::entity_first`]): for an
-    /// instantiation of a member variable template, the template's
+    /// instantiation of a member variable template, the first declaration
+    /// of the selected partial specialization or the primary template's
     /// in-class declaration; for an explicit specialization of a variable
     /// template, the specialization itself (`template <> constexpr int
     /// M::m<int> = 5;` is inline whatever the template's declaration says);
@@ -140,11 +141,10 @@ impl Ast {
     /// The first declaration of the entity variable declaration `d`
     /// declares, as [dcl.constexpr]/1 reads it: for an implicit or explicit
     /// instantiation of a variable template, or the pattern of one, the
-    /// pattern of the template's first declaration (a member variable
-    /// template's in-class declaration; kiln keeps one declaration per
-    /// specialization, with the bits of the definition it was instantiated
-    /// from); for an explicit specialization of a variable template, the
-    /// specialization itself, an entity of its own; for an explicit
+    /// first declaration of the selected partial specialization or the
+    /// pattern of the primary template's first declaration. A variable
+    /// template's explicit specialization is an entity of its own, so the
+    /// specialization is the first declaration. For an explicit
     /// specialization of a member of a class template, the instantiated
     /// in-class declaration it redeclares; else `first(d)`.
     fn entity_first(&self, d: DeclId) -> DeclId {
@@ -156,6 +156,9 @@ impl Ast {
             // previous declaration); an implicit instantiation before it
             // makes it ill-formed ([temp.expl.spec]/7).
             Some((_, s)) if s.kind == SpecKind::ExplicitSpecialization => None,
+            Some((_, s)) if self.partial_spec_info(s.from).is_some() => {
+                return self.first(s.from);
+            }
             Some((_, s))
                 if crate::templates::is_template_kind(self.decls.get(s.template).kind()) =>
             {
