@@ -90,7 +90,7 @@ pub(super) fn build_split_session<'a, 'c>(
     edited_openings: &[DeclId],
     segments: &[OpeningWrapSegment],
     new_root: Symbol,
-    added: &[AddedUsingDirective<'_>],
+    (added, kept): (&[AddedUsingDirective<'_>], &[DeclId]),
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
 
@@ -148,11 +148,19 @@ pub(super) fn build_split_session<'a, 'c>(
         .iter()
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
-    let lookup = NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives);
-    if let Err(err) = lookup {
-        return Err(map_view_error(ast, sm, err, &effective, &directive_meta));
-    }
-    session.edited.set(lookup).expect("new requalification session");
+    let build_lookup = || {
+        NamespaceLookupAt::with_split_segments_and_kept_directives(
+            ast,
+            sm,
+            &lowered,
+            new_root,
+            &directives,
+            kept,
+        )
+        .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))
+    };
+    let lookup = build_lookup()?;
+    session.edited.set(Ok(lookup)).expect("new requalification session");
 
     // WP-5136: a lookup through a written directive whose nominee the split
     // renames certifies only if some respelling of that directive certifies
@@ -166,10 +174,7 @@ pub(super) fn build_split_session<'a, 'c>(
             return Ok(session);
         }
         dangling.extend(found);
-        let lookup =
-            NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives)
-                .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
-                .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
+        let lookup = build_lookup()?.with_dangling_directives(dangling.iter().copied());
         session = RequalSession {
             opening_split: true,
             ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
@@ -199,6 +204,10 @@ fn renamed_directive(
         return Ok(None);
     };
     let lookup = session.edited_lookup()?;
+    if lookup.split_directive_is_kept(directive) {
+        lookup.split_directive_nominee(directive).map_err(lookup_refusal)?;
+        return Ok(None);
+    }
     let nominee =
         lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)));
     Ok(nominee.map(|nominee| (directive, nominee)))
@@ -1083,6 +1092,9 @@ fn map_view_error(
         NsViewError::InvalidAddedDirective(at) => {
             let (seg, op) = directive_meta.get(&at).map_or((None, None), |&(s, o)| (s, Some(o)));
             SplitSegmentRefusal::new(seg, op, Some(at), None, reason)
+        }
+        NsViewError::KeptDirectiveNomination(d) => {
+            SplitSegmentRefusal::new(None, None, None, Some(d), reason)
         }
         NsViewError::SplitRedeclaration(d)
         | NsViewError::InlineNamespaceCollision(d)

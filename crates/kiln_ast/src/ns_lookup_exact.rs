@@ -440,8 +440,27 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<Self, NsViewError> {
+        Self::with_split_segments_and_kept_directives(ast, sm, segments, new_root, directives, &[])
+    }
+
+    /// Like [`Self::with_split_segments`], with written using-directives
+    /// whose text the edit keeps unchanged. They nominate what their text
+    /// finds in the projection, including when resolving inserted directives.
+    ///
+    /// # Errors
+    /// The segment partition or a directive's namespace binding is
+    /// uncertain, or a kept declaration is not a written using-directive.
+    pub fn with_split_segments_and_kept_directives(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        kept: &[DeclId],
+    ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
         lookup.split = Some(Box::new(OpeningSplit::with_segments(ast, sm, segments, new_root)?));
+        lookup.set_kept_split_directives(kept)?;
         lookup.add_split_directives(sm, directives)?;
         Ok(lookup)
     }

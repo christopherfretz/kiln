@@ -207,6 +207,34 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, RequalReason> {
+        Self::with_retained_openings_and_kept_directives(
+            ast,
+            sm,
+            pp,
+            openings,
+            new_root,
+            added,
+            &[],
+        )
+    }
+
+    /// Like [`Self::with_retained_openings`], with the declarations of
+    /// written using-directives whose nominations the edit leaves unchanged.
+    /// They resolve by their text in the projected unit, including when
+    /// their original nominee is renamed.
+    ///
+    /// # Errors
+    /// An opening rename, insertion boundary, or directive binding is
+    /// uncertain, or a kept declaration is not a written using-directive.
+    pub fn with_retained_openings_and_kept_directives(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: &[DeclId],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        kept: &[DeclId],
+    ) -> Result<Self, RequalReason> {
         let mut seen = HashSet::new();
         let mut edited = Vec::with_capacity(openings.len());
         let mut segments = Vec::with_capacity(openings.len());
@@ -222,8 +250,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 });
             }
         }
-        Self::with_split_segments(ast, sm, pp, &edited, &segments, new_root, added)
-            .map_err(|refusal| refusal.reason)
+        Self::with_split_segments_and_kept_directives(
+            ast, sm, pp, &edited, &segments, new_root, added, kept,
+        )
+        .map_err(|refusal| refusal.reason)
     }
 
     /// Checks declarations against an in-place namespace split partitioned into
@@ -246,7 +276,37 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
-        split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
+        Self::with_split_segments_and_kept_directives(
+            ast,
+            sm,
+            pp,
+            edited_openings,
+            segments,
+            new_root,
+            added,
+            &[],
+        )
+    }
+
+    /// Like [`Self::with_split_segments`], with the declarations of
+    /// written using-directives whose nominations the edit leaves unchanged.
+    /// They resolve by their text at each directive's projected site.
+    ///
+    /// # Errors
+    /// A segment or insertion boundary, directive binding, or kept
+    /// declaration cannot be certified.
+    #[expect(clippy::too_many_arguments, reason = "the split plan includes two directive edits")]
+    pub fn with_split_segments_and_kept_directives(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        edited_openings: &[DeclId],
+        segments: &[OpeningWrapSegment],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        kept: &[DeclId],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, (added, kept))
     }
 
     /// Gives the tag-specific refusal at a file-spelled name location.
@@ -582,6 +642,8 @@ pub enum RequalReason {
     DirectiveSite,
     /// An added using-directive cannot name its intended projected namespace.
     DirectiveNomination,
+    /// The written using-directive kept by the edit has no provable nominee.
+    KeptDirectiveNomination(DeclId),
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
 }
@@ -592,6 +654,7 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
             RequalReason::QualifierUnstable
         }
         NsViewError::InvalidAddedDirective(_) => RequalReason::DirectiveNomination,
+        NsViewError::KeptDirectiveNomination(d) => RequalReason::KeptDirectiveNomination(d),
         _ => RequalReason::NoEvidence,
     }
 }

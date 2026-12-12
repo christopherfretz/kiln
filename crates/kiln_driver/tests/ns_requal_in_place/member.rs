@@ -66,19 +66,35 @@ fn apply(
 }
 
 pub(super) fn clang(sources: &Sources, compat: &str, program: &str, error: Option<&str>) {
+    clang_units(sources, compat, program, &[], error);
+}
+
+pub(super) fn clang_units(
+    sources: &Sources,
+    compat: &str,
+    program: &str,
+    other_units: &[&str],
+    error: Option<&str>,
+) {
     let path = sources.0.join("edited.cpp");
     std::fs::write(&path, program).unwrap();
     let exe = path.with_extension("run");
     let compiler = format!("clang++-{compat}");
-    let output =
-        match Command::new(&compiler).arg("-std=c++2c").arg(&path).arg("-o").arg(&exe).output() {
-            Ok(output) => output,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!("skipping oracle {compiler}: {err}");
-                return;
-            }
-            Err(err) => panic!("could not run {compiler}: {err}"),
-        };
+    let output = match Command::new(&compiler)
+        .arg("-std=c++2c")
+        .arg(&path)
+        .args(other_units.iter().map(|unit| sources.0.join(unit)))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+    {
+        Ok(output) => output,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping oracle {compiler}: {err}");
+            return;
+        }
+        Err(err) => panic!("could not run {compiler}: {err}"),
+    };
     let diagnostics = String::from_utf8_lossy(&output.stderr);
     if let Some(reason) = error {
         assert!(

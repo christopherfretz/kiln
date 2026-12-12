@@ -4211,11 +4211,30 @@ it is written in a macro expansion, or when its nominee keeps a part on the
 `Retained` side (that part is then what its text finds). Namespace aliases keep
 resolving by their text.
 
+An edit that keeps a written using-directive unchanged supplies its
+declaration id to `RequalSession::with_retained_openings_and_kept_directives`
+or `with_split_segments_and_kept_directives` (WP-5188). A kept directive
+resolves its written nomination at its projected declaration site, with
+earlier written and inserted directives in effect
+([namespace.udir], [basic.lookup.unqual], [basic.lookup.qual]). The
+result is the namespace it actually finds, which can be different from
+its original nominee. A kept directive never receives an implicit
+respelling, even when an edit renames its nominee whole. A lookup
+that needs a kept directive with no provable nominee refuses with
+`KeptDirectiveNomination` and identifies the directive. The replay
+covers namespace-scope directives. If the directive
+finds a different namespace, later uses still compare their projected
+bindings with their original bindings. Added directives also see these
+nomination results, so an insertion that relies on an unreadable kept
+directive cannot certify. These are per-lookup checks. The caller checks
+the kept directives themselves as part of validating the edited unit.
+
 `NamespaceLookupAt::split_directive_nominee` returns the namespace a written
 directive nominates in the projection. `split_directive_renamed` returns the
 renamed nominee only when the directive's text no longer finds it.
 `split_renamed_directive_candidates` lists the written directives, with their
-rows, whose original nominee the split renames: the only ones
+rows, whose original nominee the split renames and whose text the edit
+does not keep. These are the only ones
 `split_directive_renamed` can answer for.
 `split_directive_respelling` returns the namespace a proposed nomination would
 find in its place. `with_dangling_directives` marks directives as dangling on

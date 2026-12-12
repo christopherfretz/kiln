@@ -164,6 +164,8 @@ pub(super) struct OpeningSplit {
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
+    /// Written using-directives that the client's edit leaves unchanged.
+    kept_directives: HashSet<DeclId>,
     /// Written using-directives whose renamed nominee the caller found no
     /// certifiable respelling for: they resolve by their text (WP-5136).
     dangling: HashSet<DeclId>,
@@ -206,6 +208,7 @@ impl OpeningSplit {
             inline: HashMap::new(),
             directives: HashMap::new(),
             written_targets: RefCell::new(HashMap::new()),
+            kept_directives: HashSet::new(),
             dangling: HashSet::new(),
             renamed: RefCell::new(HashSet::new()),
         };
@@ -1045,9 +1048,14 @@ impl OpeningSplit {
         }
         // Re-entering the same declaration is a proof failure, even if
         // malformed source locations suggest that it precedes itself.
-        let refuse = NsViewError::Unanswerable(decl);
+        let kept = self.kept_directives.contains(&decl);
+        let refuse = if kept {
+            NsViewError::KeptDirectiveNomination(decl)
+        } else {
+            NsViewError::Unanswerable(decl)
+        };
         self.written_targets.borrow_mut().insert(decl, Err(refuse));
-        let target = self.resolve_written_target(lookup, decl);
+        let target = self.resolve_written_target(lookup, decl, kept, refuse);
         self.written_targets.borrow_mut().insert(decl, target);
         target
     }
@@ -1056,12 +1064,25 @@ impl OpeningSplit {
         &self,
         lookup: &NamespaceLookupAt<'_, '_>,
         decl: DeclId,
+        kept: bool,
+        refuse: NsViewError,
     ) -> Result<NsRef, NsViewError> {
         let view = &lookup.view;
         let ast = view.ast;
-        let refuse = NsViewError::Unanswerable(decl);
+        // This replay uses namespace lookup. A block's local lookup needs
+        // evidence that the projected lexical namespace alone cannot supply.
+        if kept
+            && !ast.decls.lexical_ctx(decl).is_some_and(|parent| {
+                matches!(
+                    ast.decls.get(skip_cxx_linkage(ast, parent)).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                )
+            })
+        {
+            return Err(refuse);
+        }
         let exact = view.exact.as_ref().ok_or(refuse)?;
-        let scope = self.decl_scope(ast, exact.sm, decl)?;
+        let scope = self.decl_scope(ast, exact.sm, decl).map_err(|_| refuse)?;
         let alias = ast.decls.get(decl).kind() == DeclKind::NamespaceAlias;
         let (written, original) = if alias {
             (view.alias_written(decl), view.ns_primary(decl))
@@ -1078,7 +1099,17 @@ impl OpeningSplit {
             .collect::<Option<_>>()
             .ok_or(refuse)?;
         let at = ast.decl_extent(decl).ok_or(refuse)?.name.lo;
-        if let Some(target) = lookup.resolve_split_nomination(scope, at, false, &path, global)?
+        let written = lookup.resolve_split_nomination(scope, at, false, &path, global);
+        if kept {
+            // A kept directive can find a different namespace. Later
+            // lookups compare what they find there with their original bindings.
+            return match written {
+                Ok(Some(actual)) => Ok(actual),
+                Err(error @ NsViewError::KeptDirectiveNomination(_)) => Err(error),
+                _ => Err(refuse),
+            };
+        }
+        if let Some(target) = written?
             && self.original(target) == original
         {
             return Ok(target);
@@ -1321,9 +1352,16 @@ fn lexical_namespace(ast: &Ast, mut d: DeclId) -> DeclId {
 }
 
 impl NamespaceLookupAt<'_, '_> {
+    /// Whether this split's plan keeps the written nomination of `directive`.
+    #[must_use]
+    pub fn split_directive_is_kept(&self, directive: DeclId) -> bool {
+        self.split.as_ref().is_some_and(|split| split.kept_directives.contains(&directive))
+    }
+
     /// The namespace that written using-directive `directive` nominates in
     /// this split projection: by its text, or the renamed namespace when the
     /// split renames its nominee and its text no longer finds it (WP-5136).
+    /// A directive kept as written only nominates what its text finds.
     ///
     /// # Errors
     /// The view is not a split projection, `directive` is not a written
@@ -1354,7 +1392,8 @@ impl NamespaceLookupAt<'_, '_> {
     /// The written using-directives whose original nominee this split
     /// projection renames, because every opening and segment of it moves,
     /// each with its `UsingDirective` written-reference row, in table order
-    /// (WP-5136). Only these can nominate a renamed namespace
+    /// (WP-5136), excluding directives the edit keeps as written.
+    /// Only these can nominate a renamed namespace by respelling
     /// ([`Self::split_directive_renamed`]). They are read from the table's
     /// shared list of directive rows and filtered by one set lookup each,
     /// without resolving any nomination. Empty when the view is not a split
@@ -1380,7 +1419,10 @@ impl NamespaceLookupAt<'_, '_> {
                 let directive = ast.written_refs.get(id).enclosing?;
                 view.check_decl(directive).ok()?;
                 let decl = ast.decls.get(directive);
-                if decl.kind() != DeclKind::UsingDirective || decl.has(DeclFlags::IMPLICIT) {
+                if decl.kind() != DeclKind::UsingDirective
+                    || decl.has(DeclFlags::IMPLICIT)
+                    || split.kept_directives.contains(&directive)
+                {
                     return None;
                 }
                 let nominee = view.ns_primary(ast.using_target(directive)?);
@@ -1439,6 +1481,15 @@ impl NamespaceLookupAt<'_, '_> {
             }
             _ => Err(NsViewError::Unanswerable(directive)),
         }
+    }
+
+    pub(super) fn set_kept_split_directives(&mut self, kept: &[DeclId]) -> Result<(), NsViewError> {
+        for &directive in kept {
+            self.split_directive(directive)
+                .map_err(|_| NsViewError::KeptDirectiveNomination(directive))?;
+        }
+        self.split.as_mut().expect("split lookup").kept_directives.extend(kept.iter().copied());
+        Ok(())
     }
 
     pub(super) fn add_split_directives(

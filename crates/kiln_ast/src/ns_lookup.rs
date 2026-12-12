@@ -686,6 +686,8 @@ pub enum NsViewError {
     SplitRedeclaration(DeclId),
     /// An inserted using-directive cannot nominate its specified namespace.
     InvalidAddedDirective(Loc),
+    /// A using-directive kept as written has no provable projected nominee.
+    KeptDirectiveNomination(DeclId),
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
     /// using-declaration or a namespace alias whose written name the view
@@ -775,6 +777,9 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::InvalidAddedDirective(at) => {
                 write!(f, "using-directive at {at:?} does not name its intended namespace")
+            }
+            NsViewError::KeptDirectiveNomination(d) => {
+                write!(f, "kept using-directive {} has no provable nominee", d.index())
             }
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
