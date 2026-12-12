@@ -104,7 +104,7 @@ impl Sema<'_, '_> {
     }
 
     /// The mutation of the verifier's test (feature
-    /// `odr-verify-mutation`, which only kiln_parse's and kiln_codegen's
+    /// `odr-verify-mutation`, which only `kiln_parse`'s and `kiln_codegen`'s
     /// tests enable): an entity named `odr_verify_dropped_mark` loses
     /// every record, as if its mark site were missing, and
     /// `KILN_VERIFY_ODR_USES` must report it (spec/ast.md §29.6.10).

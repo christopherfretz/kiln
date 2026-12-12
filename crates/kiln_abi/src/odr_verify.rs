@@ -198,7 +198,7 @@ impl Verifier<'_> {
         // pointer to member; a member access names it qualified only
         // with a written nested-name-specifier.
         ast.exprs.get(e).kind() == E::DeclRefExpr
-            || !ast.exprs.decl_ref_extra(e).is_some_and(|x| x.qualifier.is_some())
+            || ast.exprs.decl_ref_extra(e).is_none_or(|x| x.qualifier.is_none())
     }
 
     fn children(&mut self, e: ExprId) {
@@ -215,7 +215,11 @@ impl Verifier<'_> {
         }
     }
 
-    #[allow(clippy::too_many_lines, reason = "one arm per expression kind")]
+    #[allow(
+        clippy::too_many_lines,
+        clippy::match_same_arms,
+        reason = "one arm per expression kind, grouped by why it is walked or skipped"
+    )]
     fn expr(&mut self, e: ExprId) {
         let ast = self.ast;
         let x = &ast.exprs;
@@ -370,6 +374,11 @@ impl Verifier<'_> {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        clippy::match_same_arms,
+        reason = "one arm per statement kind, grouped by why it is walked or skipped"
+    )]
     fn stmt(&mut self, s: StmtId) {
         let ast = self.ast;
         let st = &ast.stmts;

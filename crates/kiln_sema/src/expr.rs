@@ -860,6 +860,18 @@ impl Sema<'_, '_> {
         self.act_on_full_expr_in(e, cc, false)
     }
 
+    /// The checks of full-expression `e` once its cleanups are attached:
+    /// misaligned member references, and the pattern variables whose
+    /// odr-use the full-expression decides (spec/sema.md §5.2).
+    fn check_finished_full_expr(&mut self, e: ExprId) {
+        if !self.misaligned.is_empty() {
+            self.diagnose_misaligned_members(e);
+        }
+        if !self.odr_pattern_vars.is_empty() {
+            self.decide_odr_pattern_vars(e);
+        }
+    }
+
     /// [`Sema::act_on_full_expr_at`]; when `deferred_ret_l2r` is true, `e`
     /// is the operand of a `return` whose dependent non-reference return
     /// type deferred return-value conversion, so potential results of `e`
@@ -906,12 +918,7 @@ impl Sema<'_, '_> {
         // [intro.execution]/5: the temporaries of the full-expression are
         // destroyed at its end (spec/sema-class.md §5.3).
         let e = self.finish_cleanups(e);
-        if !self.misaligned.is_empty() {
-            self.diagnose_misaligned_members(e);
-        }
-        if !self.odr_pattern_vars.is_empty() {
-            self.decide_odr_pattern_vars(e);
-        }
+        self.check_finished_full_expr(e);
         if self.pending_odr.is_empty() && self.potential_caps.is_empty() {
             return e;
         }
