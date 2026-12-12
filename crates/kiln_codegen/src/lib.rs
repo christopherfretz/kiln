@@ -57,6 +57,7 @@ mod multiversion;
 mod neon;
 mod new_delete;
 mod null_init;
+mod odr_verify;
 mod outline;
 mod pragma_section;
 mod psabi;
@@ -401,6 +402,12 @@ pub struct CodegenOptions {
     /// (spec/codegen.md "Link-time metadata (`.mason.meta`)"); `None`
     /// (the default) writes none.
     pub mason_meta: Option<MasonMetaOptions>,
+    /// Check the odr-use records against the module (V2 of
+    /// `KILN_VERIFY_ODR_USES`, spec/ast.md §29.6.10): every function or
+    /// variable the module declares without defining, or defines because
+    /// it was used, must not answer `NotUsed`. Each fault is an error
+    /// `drv_verify_odr_uses`.
+    pub verify_odr_uses: bool,
 }
 
 /// The kind of LTO a module is compiled for (clang
@@ -884,6 +891,7 @@ impl Default for CodegenOptions {
             lto: None,
             lto_module_flags: true,
             mason_meta: None,
+            verify_odr_uses: false,
         }
     }
 }

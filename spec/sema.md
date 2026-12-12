@@ -8187,6 +8187,7 @@ bit, diagnostic and IR is the same.
 | the variable decision at the end of a full-expression (`act_on_full_expr_in`, after the potential results) | `Named` |
 | either of the two rows above, for a name resolved inside `Sema::odr_implicit` at its instantiation depth: a range-based `for`'s `begin`/`end` (`build_for_range`), an iterating expansion statement's `begin`/`end` (`expansion_begin_end`, and the probe `expansion_iterable` that chooses the form, whose marks stay), a structured binding's `get` (`decompose_tuple_binding`), the coroutine protocol (the parameter moves, the promise, its calls and the awaiter's, the suspends, `operator new` and `delete`, the body's statements), a conversion function call (`conversion_function_call`: contextual and surrogate-call conversions included) and a literal operator call (`udl_call`, `udl_template_call`) | `Implicit` |
 | the replay of a default argument's deferred marks (`queue_default_arg_uses`) | `DefaultArg` |
+| what a non-dependent default template argument that a specialization uses names (`default_template_arg_in`), and what the `noexcept(expr)` of a specialization names when its specification is resolved (`instantiate_exception_spec`; one copied with the declaration is marked at the first resolution, `mark_copied_exc_spec`): both through `mark_shared_expr_referenced` with the unevaluated depth cleared, as clang rebuilds them in a constant-evaluated context (WP-5141) | `Named` or `Implicit`, as the expression names it |
 | reflection (`meta/value.rs`, `meta/mod.rs`; `use_reflected_var` records only) | `Reflection` |
 | a library function called through its builtin; the copy helper and parameter of a defaulted member; a `cleanup` function; a defaulted comparison's members; labels and the range variable of a range-based `for` (these two are not entities) | `Implicit` |
 | explicit instantiation definitions of variables (`templ/var.rs`), a synthesized comparison, a deduction guide | `DefinitionOnly` |
@@ -8205,8 +8206,21 @@ bit, diagnostic and IR is the same.
   function: for a variable that is `Sema::mark_var_named`, the only
   caller of `queue_var_odr_use` (`xtask` `odr_use_lint`). No branch
   records in an unevaluated operand or a statement already known to be
-  discarded. The witness's unit is the outermost function that encloses
-  the naming. A witness made with kind `Implicit` is remembered by
+  discarded. A variable's witness is queued (`queue_odr_pattern_var`)
+  and decided at the end of its full-expression: a constant usable in
+  constant expressions that is only read there, or such a reference,
+  leaves none. The witness's unit is the outermost function that
+  encloses the naming: a member of a local class and the call operator
+  of a closure count with the function that contains them, whose
+  instantiation instantiates them. A naming outside a function body (a
+  template-head, class scope, a default argument, an initializer) has no
+  unit, nor has one in the body of a lambda that is not generic written
+  there (`odr_closure_outside_body`): its call operator is instantiated
+  with the expression that holds it. When the body of a function
+  instantiated from a pattern is instantiated (`note_odr_instantiated`,
+  `templ/class.rs`), the end of
+  its chain (`odr_uses::pattern_end`) is recorded as an instantiated
+  unit (WP-5141). A witness made with kind `Implicit` is remembered by
   entity and location, for the instantiation walk. There is no separate
   witness for a variable local to the template being defined.
 - The copy of a `cleanup` attribute to an instantiated variable records
@@ -8216,9 +8230,12 @@ bit, diagnostic and IR is the same.
   `ConstEvalDefinition`: `define_constexpr_special_in_template` and the
   discarded-statement branch.
 
-**Holder.** `Sema::func` gives the holder. Otherwise it is the variable
-whose initializer is being checked (`depr_init`, then
-`member_depr_init`), else none (spec/ast.md §29.6.3).
+**Holder.** `Sema::odr_holder_fn` gives the holder first: the destructor
+whose body was just finished, while `act_on_finish_function_body` marks
+the base and member destructors it uses (WP-5141). Otherwise
+`Sema::func` gives it, then the variable whose initializer is being
+checked (`depr_init`, then `member_depr_init`), else none (spec/ast.md
+§29.6.3).
 
 **Roll-up.** A record with an odr kind is also made, as
 `ViaSpecialization`, on every templated entity of the entity's chain
@@ -8236,9 +8253,25 @@ whose initializer is being checked (`depr_init`, then
 
 The query also rolls up a record made before its chain was linked.
 
-**Default member initializers.** A mark made in a default member
-initializer is recorded like any other. kiln sets `USED` when it checks
-the initializer, so the answer over-approximates (spec/ast.md §29.6.7).
+**Default member initializers (WP-5141).** The initializer of a field is
+bracketed (`begin_odr_dmi`, `end_odr_dmi`, the shape of
+`begin_default_arg_uses`). A mark with an odr kind made directly in it
+(not in the body of a lambda written there, not in an instantiation it
+triggers: `odr_dmi_field` compares the function and the instantiation
+depth) is kept per field instead of recorded (`OdrUses::note_dmi`).
+`Builder::default_init`, which builds the `CXXDefaultInitExpr` of an
+initialization that uses the initializer (aggregate and designated
+initialization, an implicit or defaulted constructor, a constructor
+without a mem-initializer for the field), notes the field consumed
+(`note_odr_dmi_consumed`). The query counts a kept mark as
+`DefaultMemberInit` once its field is consumed, and as the non-odr
+`UnconsumedDefault` otherwise (spec/ast.md §29.6.5). kiln still sets
+`USED` when it checks the initializer, as clang does.
+
+**Verification.** `KILN_VERIFY_ODR_USES=1` (and `-fkiln-dump-odr-uses`)
+checks the records at the end of the unit (`report_odr_use_faults`, V1)
+and, in a compile to code, against the module (V2). A fault is the error
+`drv_verify_odr_uses` (spec/ast.md §29.6.10).
 
 **Invalid units.** At the end of the translation unit, an error marks the
 records invalid. An entity without a record then answers
