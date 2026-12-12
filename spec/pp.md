@@ -274,6 +274,19 @@ that the list does not search (`dropped`, WP-3275, below):
   `EmbedDir { index }` (found in `embed_dirs[index]`, WP-2829); `Absolute`
   (found at an absolute name, below).
 
+When `PpOptions::pp_record_resolve_skipped` is enabled (WP-3865, WP-5181),
+`HeaderSearch::probe_skipped` also records each probed skipped-group
+`HeaderName` directive (`#include`, `#include_next`, `#import`, `#embed`) in
+`LookupLog` under the same `Lookup` key and `Found` result representation
+(using identify-only `stat` queries without opening the target file or adding
+it to content inputs). Because `LookupLog` captures both hits and misses (and
+the search-directory chain via `LookupLog::tried`), a digest or replay of
+`LookupLog` changes if and only if a probe's resolution changes (a target
+appearing, disappearing, or being shadowed by an earlier directory), while
+remaining unchanged when unrelated files are added or removed. When
+`pp_record_resolve_skipped` is off, skipped groups perform no probes and add
+no entries to `LookupLog`.
+
 `LookupLog::tried(lookup)` names the directories a lookup searched
 without finding its name, in order, up to its result (everything it
 would search when it found nothing), as derived from the key and the
@@ -1476,12 +1489,20 @@ never perturbs preprocessor or driver state:
    resolved file.
 3. No diagnostics are emitted (missing files, `#include_next` in the main
    file, malformed operands, etc. stay silent).
-4. No `LookupLog`, `HeaderSearch::characteristic` (`dir_info`), live
+4. No `HeaderSearch::characteristic` (`dir_info`), live
    `HeaderSearch::lookups` (`LookupFileCache`), include-guard, macro,
    header-map, or module-map side effects occur. The source manager
    identifies the skipped file with zero content reads and zero file
-   location space. PCH snapshots store zero content bytes for it.
-   Probing populates the shared filesystem path
+   location space (`FileOrigin::Identified`, `!SourceManager::is_loaded`),
+   so an unopened skipped target stays out of content inputs, and PCH
+   snapshots store zero content bytes for it. When lookup logging
+   (`HeaderSearch::record_lookups` / `FrontEndOptions::record_lookups`) is
+   also enabled, `HeaderSearch::probe_skipped` records each probe in
+   `LookupLog` (spelling, angled/quoted, `#include_next` continuation
+   directory, includer directory, search state, and `Found` outcome,
+   without opening the file, WP-5181) so `LookupLog` digests and PCH
+   search-path replays reflect skipped-target appearance, removal, and
+   shadowing. Probing populates the shared filesystem path
    (`Missing`/`Identified`), directory-existence (`is_dir`), and
    miss-triggered directory-listing (`list_dir`) caches, which cannot
    change lookup results unless the filesystem changes mid-TU.
