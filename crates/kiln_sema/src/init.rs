@@ -2161,15 +2161,28 @@ impl Sema<'_, '_> {
         l: &InitList,
         entity: Option<Loc>,
     ) -> ExprId {
+        // A list nested in the one being checked at the same instantiation
+        // depth (a sub-aggregate's or an element's braces) shares its
+        // state, as it shares clang's `InitListChecker`. A list checked at
+        // another depth, by an instantiation one of its elements needed
+        // (the partial match a constructor template's default template
+        // argument instantiates), is a separate initialization with its own
+        // `hadError`: it gets its own mark and excess flag, and the outer
+        // list's are restored afterwards, so a failure inside the inner
+        // list, trapped in a SFINAE context or not, fails the inner list
+        // (WP-5119). An error the inner list diagnoses still raises the
+        // count past the outer mark, as it did before.
         let outer = self.agg_error_mark;
-        if outer.is_some() {
+        let depth = self.inst.stack.len();
+        if outer.is_some_and(|(_, d)| d == depth) {
             return self.init_from_list_in(ty, l, entity);
         }
+        let outer_excess = self.agg_excess.replace(false);
         let mark = self.diags.unrecoverable_error_count();
-        self.agg_error_mark = Some((mark, self.inst.stack.len()));
+        self.agg_error_mark = Some((mark, depth));
         let e = self.init_from_list_in(ty, l, entity);
-        self.agg_error_mark = None;
-        if self.agg_excess.replace(false) || self.diags.unrecoverable_error_count() > mark {
+        self.agg_error_mark = outer;
+        if self.agg_excess.replace(outer_excess) || self.diags.unrecoverable_error_count() > mark {
             // clang's failed `InitListChecker` (`hadError`): the
             // initialization is an `ExprError`, so no full-expression
             // warning looks into it and the variable is not usable in
@@ -2275,7 +2288,15 @@ impl Sema<'_, '_> {
                 // (`InitListChecker` `CheckScalarType`, VerifyOnly):
                 // a function template-id is resolved for it too.
                 self.rerun_template_id_resolution(*e, ty);
-                inits.push(self.convert_for_init(*e, ty, ConvCtx::Initialization));
+                let x = self.convert_for_init(*e, ty, ConvCtx::Initialization);
+                // A scalar's element that fails to convert in a SFINAE
+                // context (a scoped enumeration to an integer or another
+                // enumeration) fails the list, as an aggregate's element
+                // does (`init_element`, WP-5119).
+                if self.failed_in_sfinae(x) {
+                    self.agg_excess.set(true);
+                }
+                inits.push(x);
             }
             Some(InitItem { value: InitValue::List(inner), designator })
                 if designator.is_empty() =>
@@ -2738,9 +2759,9 @@ impl Sema<'_, '_> {
         // list, as clang's `hadError` does, though its trapped error is
         // not counted: the list is an error expression, so no expression
         // is built over the recovered element for a partial match's root
-        // to hold (WP-5119, as a call argument's). Only at the outermost
-        // list's own depth: a list checked by an instantiation an element
-        // needed (a deduction's partial match) is not this list's element.
+        // to hold (WP-5119, as a call argument's). The flag is the list
+        // being checked at this instantiation depth: a list an element's
+        // instantiation checks has its own (`init_from_list_at`).
         if self.agg_error_mark.is_some_and(|(_, depth)| depth == self.inst.stack.len())
             && self.failed_in_sfinae(r)
         {

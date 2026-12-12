@@ -4538,8 +4538,14 @@ fn partial_match_scoped_enum_converting_ctor_fails_cleanly() {
 /// deleted constructor, an aggregate element, a non-array list `B3`). The
 /// failed key has the element's failure as its reason, a `Failed` slot for
 /// that argument and the rest not reached; no root of any match holds a
-/// recovery node; the matches clang takes still substitute. At clang 19
-/// and 22.
+/// recovery node; the matches clang takes still substitute. The same when
+/// `B1` is first matched while another braced list is checked (`N1`-`N12`:
+/// an array element or aggregate member, two deep, an initializer_list
+/// element, an NSDMI, a default argument or default template argument, a
+/// lambda in a list, warm, at the end of the translation unit): that list
+/// has its own error state. `B1<N13, Q>` matches over the failed inner
+/// list. A scalar element (`int` from a scoped enumeration) fails too. At
+/// clang 19 and 22.
 #[test]
 fn partial_match_braced_element_converting_ctor_fails_cleanly() {
     use kiln_ast::expr::ExprKind;
@@ -4566,12 +4572,30 @@ fn partial_match_braced_element_converting_ctor_fails_cleanly() {
         ("B3<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
         ("B3<int, SD, void>", DiagId::sema_call_deleted_ctor),
         ("B3<X, Agg, void>", DiagId::sema_no_viable_conversion),
+        ("B1<N1, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N2, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N3, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N4, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N5, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N6, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N7, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N8, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N9, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N10, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N11, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N12, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<N13, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<X, int, void>", DiagId::sema_init_conversion_failed),
+        ("B3<X, int, void>", DiagId::sema_init_conversion_failed),
     ];
     let substituted = [
         "B1<U, SI, void>",
         "B1<const char *, Agg, void>",
         "Build<N, const char *&&, SV, void>",
         "B3<int, SE, void>",
+        "B1<N13, Q, void>",
+        "B1<int, int, void>",
+        "B3<int, int, void>",
     ];
     for clang_compat in [19, 22] {
         with_keys_in_compat(src, clang_compat, |ast, sm| {

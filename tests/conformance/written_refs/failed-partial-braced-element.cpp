@@ -57,3 +57,66 @@ static_assert(B3<X, SV>::v == 0);
 static_assert(B3<int, SD>::v == 0);
 static_assert(B3<int, SE>::v == 1);
 static_assert(B3<X, Agg>::v == 0);
+
+// The same failed list checked while another braced list is being
+// initialized: B1's match is instantiated by the default template argument
+// of Q's constructor template, which an element of that outer list needs.
+// The inner list has its own error state (clang's per-list hadError), so
+// it fails its match as it does at the top level, and the outer list,
+// whose element Q(T) is still viable, is not affected. One enumeration
+// per shape, so each match is first instantiated there; N11 is matched
+// first at the top level, N12 in a function body instantiated at the end
+// of the translation unit.
+struct Q { template <class T, int = B1<T, SV>::v> Q(T); };
+enum class N1 { a };
+enum class N2 { a };
+enum class N3 { a };
+enum class N4 { a };
+enum class N5 { a };
+enum class N6 { a };
+enum class N7 { a };
+enum class N8 { a };
+enum class N9 { a };
+enum class N10 { a };
+enum class N11 { a };
+enum class N12 { a };
+enum class N13 { a };
+namespace std {
+template <class E> class initializer_list {
+  const E *b;
+  decltype(sizeof 0) n;
+};
+} // namespace std
+struct QS { Q m; };
+struct QT { QS s; };
+struct QL { QL(std::initializer_list<Q>); };
+struct QN { Q m[1] = {N7::a}; };
+Q q1[] = {N1::a};
+Q q2 = N2::a;
+QS q3{N3::a};
+QT q4{{N4::a}};
+QS q5[] = {{N5::a}};
+QL q6{N6::a};
+QN q7;
+void fd(const Q (&)[1] = {N8::a});
+void use_fd() { fd(); }
+template <class En, int = sizeof(decltype(Arr<Q>{En::a}))> struct DT { static constexpr int v = 1; };
+static_assert(DT<N9>::v == 1);
+int q10[] = {[] { Q q[] = {N10::a}; return 0; }()};
+static_assert(B1<N11, SV>::v == 0);
+Q q11[] = {N11::a};
+template <class En> int fq() { Q q[] = {En::a}; return 0; }
+int q12 = fq<N12>();
+// A list in a match whose element's deduction checks the failing list:
+// Q(N13) stays viable, so B1<N13, Q> matches.
+static_assert(B1<N13, Q>::v == 1);
+static_assert(B1<N1, SV>::v == 0 && B1<N3, SV>::v == 0 && B1<N4, SV>::v == 0);
+static_assert(B1<N5, SV>::v == 0 && B1<N6, SV>::v == 0 && B1<N7, SV>::v == 0);
+static_assert(B1<N8, SV>::v == 0 && B1<N9, SV>::v == 0 && B1<N10, SV>::v == 0);
+static_assert(B1<N2, SV>::v == 0 && B1<N13, SV>::v == 0);
+
+// A scalar element: a scoped enumeration does not convert to int, from a
+// nested list or as a scalar's braced list.
+static_assert(B1<X, int>::v == 0);
+static_assert(B3<X, int>::v == 0);
+static_assert(B1<int, int>::v == 1 && B3<int, int>::v == 1);

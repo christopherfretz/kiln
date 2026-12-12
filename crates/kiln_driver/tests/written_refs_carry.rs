@@ -7093,8 +7093,11 @@ fn libstdcxx_type_traits_default_arg_keys_have_zero_misses() {
 /// from the enumeration in a braced list. No converting constructor of
 /// `std::string` accepts it, so the match fails in the immediate context:
 /// its root holds a `Failed` slot for the written `void_t<...>` and the
-/// rest not reached, not a list built over a recovered element. At clang
-/// 19 and 22, when libstdc++'s `<variant>` is available.
+/// rest not reached, not a list built over a recovered element. The same
+/// when the match is first instantiated while another braced list is
+/// checked (the variant is an array element, `F`, or an aggregate member,
+/// `G`): that list has its own error state. At clang 19 and 22, when
+/// libstdc++'s `<variant>` is available.
 #[test]
 fn wp5119_libstdcxx_variant_build_fun_braced_element_fails_cleanly() {
     use kiln_ast::types::{ArgView, PrintOptions, print_type};
@@ -7113,6 +7116,11 @@ fn wp5119_libstdcxx_variant_build_fun_braced_element_fails_cleanly() {
          int libstdcxx_variant_present = 1;\n\
          enum class E { a };\n\
          static_assert(!std::is_constructible_v<std::variant<std::string>, E>);\n\
+         enum class F { a };\n\
+         std::variant<std::string, F> vs[] = {F::a};\n\
+         enum class G { a };\n\
+         struct S { std::variant<std::string, G> m; };\n\
+         S s{G::a};\n\
          #endif\n#endif\n",
     )
     .unwrap();
@@ -7133,7 +7141,7 @@ fn wp5119_libstdcxx_variant_build_fun_braced_element_fails_cleanly() {
                 return;
             }
             let refs = &ast.written_refs;
-            let mut found = 0;
+            let mut found = std::collections::BTreeMap::new();
             for (id, key) in refs.subst_keys() {
                 if key.kind != SubstKind::PartialMatch || name(key.template) != Some("_Build_FUN") {
                     continue;
@@ -7149,10 +7157,18 @@ fn wp5119_libstdcxx_variant_build_fun_braced_element_fails_cleanly() {
                         _ => None,
                     })
                     .collect();
-                if printed.first().map(String::as_str) != Some("E &&") {
+                // An enumeration (`E &&`, or `F` / `F &&` for the
+                // converting constructor) against the `std::string`
+                // alternative.
+                let Some(e) = printed.first().map(|t| t.trim_end_matches(" &&")) else {
+                    continue;
+                };
+                if !["E", "F", "G"].contains(&e)
+                    || !printed.get(1).is_some_and(|t| t.contains("string"))
+                {
                     continue;
                 }
-                found += 1;
+                *found.entry(e.to_owned()).or_insert(0) += 1;
                 assert_eq!(key.outcome, SubstOutcome::Failed, "{compat}: {printed:?}");
                 let tags: Vec<_> = refs.subst_root(id).iter().map(|s| s.tag).collect();
                 assert_eq!(tags[..4], [Args, Args, Args, Failed], "{compat}: {printed:?}");
@@ -7164,7 +7180,8 @@ fn wp5119_libstdcxx_variant_build_fun_braced_element_fails_cleanly() {
                     "{compat}: {printed:?}"
                 );
             }
-            assert_eq!(found, 1, "{compat}: one _Build_FUN match for E &&");
+            let want = ["E", "F", "G"];
+            assert!(want.iter().all(|e| found.contains_key(*e)), "{compat}: {found:?}");
         })
         .unwrap();
         assert_eq!((result.errors, result.value), (0, Some(())), "{:?}", result.first_error);
