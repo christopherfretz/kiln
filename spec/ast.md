@@ -700,7 +700,8 @@ is instantiated ([temp.inst]/4), not when its declaration is, so before
 then a C++17 `constexpr` or `inline` member of a class template
 specialization has neither. `Ast::is_inline_variable` (§29.7) answers as
 the standard does ([dcl.inline]/1, [dcl.constexpr]/1) for such a
-declaration too, reading its pattern; elsewhere it equals the bit.
+declaration too, reading its pattern; elsewhere it equals the bit, but for
+the two differences §29.7 names.
 
 **Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
 - **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
@@ -21345,9 +21346,22 @@ passes. A module built in process for an importer records nothing.
 
 `Ast::is_inline_variable(v) -> bool` (`crates/kiln_ast/src/var_def.rs`)
 answers as the standard does, for any variable declaration: one declared
-`inline` ([dcl.inline]/1), or, from C++17, a static data member declared
-`constexpr` ([dcl.constexpr]/1). It is false for a declaration that is not
-a variable.
+`inline` ([dcl.inline]/1), or, from C++17, a static data member "declared
+with the `constexpr` or `consteval` specifier on its first declaration"
+([dcl.constexpr]/1 as amended by CWG 2531, a defect report). It is false
+for a declaration that is not a variable.
+
+`inline` implied by `constexpr` counts only when the entity's first
+declaration is `constexpr`; `inline` written on any declaration of the
+entity counts ([dcl.inline]). So a member declared `static const int y;`
+in its class and defined `constexpr int N::y = 2;` is not inline, nor is
+`template <class T> constexpr int S<T>::x = 1;` after `static const int
+x;` in its class, nor any instantiation of it. clang 19 and 22 and GCC
+still make such a definition inline (`weak_odr` in a comdat for the
+non-template, the AST printing `inline constexpr`), and kiln's bits follow
+clang (`inline` with `inline_implied` from C++17); the query follows the
+standard, and false is the safe answer for a client, which then never
+relies on a definition in every unit.
 
 The specifier bits (`VarSpec::is_inline`, `is_inline_implied`, §4) follow
 clang instead: an implicitly instantiated static data member (of a class
@@ -21381,7 +21395,10 @@ final, and the query says what they say). PCH snapshots and module
 declaration images carry every input (the bits, the template links and
 tables), so the query needs no format change. Wherever the initializer was
 instantiated, or the declaration was written rather than instantiated, the
-query equals `VarSpec::is_inline`, with one known exception: the
+query equals `VarSpec::is_inline`, with two differences. The first is the
+deliberate one above: a definition made `constexpr` after a first
+declaration that is not, inline in the bits from C++17 and not by the
+query. The second is a known gap in the bits: the
 instantiated out-of-class definition of a member written `inline` only
 there (`template <class T> struct S { static const int x; }; template
 <class T> inline const int S<T>::x = 1;`). clang 19 and 22 give that
@@ -21400,7 +21417,8 @@ member named only by a derived class's using-declaration, reduced from
 real code, and an initializer ill-formed if instantiated: inline, the
 initializer not instantiated; the control that reads the value; C++14),
 `inline_variable_query_matches_bits` (the sweep of every variable
-declaration of those units against the bits, the exception above pinned);
+declaration of those units against the bits, both differences above
+pinned);
 `crates/kiln_driver/tests/inline_variable_carry.rs` (the member read in a
 module importer, module file kinds 1 and 2, the latter replayed and from a
 declaration image).

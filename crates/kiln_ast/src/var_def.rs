@@ -65,9 +65,14 @@ impl Ast {
     }
 
     /// Whether variable declaration `v` declares an inline variable, as
-    /// the standard has it ([dcl.inline]/1; [dcl.constexpr]/1 from C++17:
-    /// a `constexpr` static data member is implicitly inline). False for a
-    /// declaration that is not a variable.
+    /// the standard has it: declared `inline` ([dcl.inline]/1), or, from
+    /// C++17, a static data member "declared with the `constexpr` or
+    /// `consteval` specifier on its first declaration" ([dcl.constexpr]/1
+    /// as amended by CWG 2531, a DR). False for a declaration that is not a
+    /// variable. `inline` implied by `constexpr` on a later declaration only
+    /// (`struct N { static const int y; }; constexpr int N::y = 2;`) does not
+    /// count: clang 19 and 22 and GCC still make that definition inline
+    /// (the bits follow clang), the query follows the standard.
     ///
     /// `VarSpec::is_inline` follows clang instead: an implicitly
     /// instantiated static data member or variable template specialization
@@ -82,17 +87,18 @@ impl Ast {
     /// answer reads only the finished unit, and the language mode is in
     /// the patterns' own bits (a C++14 `constexpr` member is not inline).
     /// Wherever the initializer was instantiated, or the declaration is
-    /// not an instantiation, it equals `VarSpec::is_inline`, except on the
-    /// instantiated out-of-class definition of a member written `inline`
-    /// only there, which the bits miss and clang marks (spec/ast.md §29.7,
-    /// WP-5175).
+    /// not an instantiation, it equals `VarSpec::is_inline`, except on a
+    /// definition made `constexpr` after a first declaration that is not
+    /// (above), and on the instantiated out-of-class definition of a
+    /// member written `inline` only there, which the bits miss and clang
+    /// marks (spec/ast.md §29.7, WP-5175).
     pub fn is_inline_variable(&self, v: DeclId) -> bool {
         let mut d = v;
         // A chain of instantiations is as deep as the nesting of
         // templates; the bound only guards a malformed link cycle.
         for _ in 0..64 {
             let Some(x) = self.decls.var(d) else { return false };
-            if x.spec.is_inline() {
+            if x.spec.is_inline() && self.inline_counts(d, x.spec) {
                 return true;
             }
             match self.inline_pattern(d) {
@@ -101,6 +107,21 @@ impl Ast {
             }
         }
         false
+    }
+
+    /// Whether `inline` in declaration `d`'s bits `spec` makes it an inline
+    /// variable ([`Self::is_inline_variable`]): written on `d`, inherited
+    /// from a declaration of the entity that wrote it, or implied by
+    /// `constexpr` on the entity's first declaration ([dcl.constexpr]/1,
+    /// CWG 2531). Implied by `constexpr` on `d` alone, when the first
+    /// declaration is not `constexpr`, it does not.
+    fn inline_counts(&self, d: DeclId, spec: crate::decl::VarSpec) -> bool {
+        let written = |e: DeclId| {
+            self.decls.var(e).is_some_and(|x| x.spec.is_inline() && !x.spec.is_inline_implied())
+        };
+        !spec.is_inline_implied()
+            || self.decls.var(self.first(d)).is_some_and(|x| x.spec.is_constexpr())
+            || self.redecls_of(d).any(written)
     }
 
     /// The declaration implicit instantiation `v` takes `inline` from when

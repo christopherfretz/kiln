@@ -4821,12 +4821,14 @@ fn enclosing_namespace_block_scope_local_and_extern() {
 /// `constexpr` member named only by a derived class's using-declaration),
 /// static data members of a class template (`constexpr`, `inline`, both,
 /// neither, an initializer that is ill-formed if instantiated, an
-/// out-of-class definition, one written `inline` out of class), of its
+/// out-of-class definition, one written `inline` out of class, one
+/// written `constexpr` out of class only), of its
 /// member class and of a partial
 /// specialization, member variable templates, explicit specializations of
 /// a member, a class-scope explicit specialization of a member variable
 /// template, variable templates (a partial and an explicit
-/// specialization), a non-template class and namespace-scope variables.
+/// specialization), a non-template class (one member `constexpr` on its
+/// out-of-class definition only) and namespace-scope variables.
 /// `@LAZY@` and `@ESPEC@` stand for the C++17-only forms
 /// ([`inline_source`]); the `t_*` variables name the template arguments.
 const INLINE_FORMS: &str = "char t_char;\n\
@@ -4865,12 +4867,17 @@ template <class T> struct CS { template <class U> static constexpr int cm = 1; t
 struct S { static constexpr int s = 1; static const int t = 2; template <class U> static constexpr int smv = 3; };\n\
 template <class T> struct OD { static const int x; };\n\
 template <class T> inline const int OD<T>::x = 1;\n\
+struct NC { static const int y; };\n\
+constexpr int NC::y = 2;\n\
+template <class T> struct TC { static const int x; };\n\
+template <class T> constexpr int TC<T>::x = 1;\n\
 A<int> a;\n\
 A<int>::N an;\n\
 P<char, int> pc;\n\
 E<int> ei;\n\
 CS<char> cs;\n\
 OD<int> od;\n\
+TC<int> tc;\n\
 using Decl = decltype(vt<long> + vi<long> + vn<long> + vi<int *> + A<int>::mv<long> + A<int>::mi<long> + S::smv<long>);\n";
 
 /// [`INLINE_FORMS`]'s initializers instantiated: every member and
@@ -4880,7 +4887,7 @@ const INLINE_USES: &str = "int use() {\n\
     + A<int>::N::n + A<int>::N::ni + A<int>::mv<char> + A<int>::mi<char> + P<char, int>::pp\n\
     + P<char, int>::pi + E<int>::e + E<int>::q + E<int>::r + vt<char> + vi<short> + vn<char>\n\
     + vi<long *> + vi<char> + ns_inline + ns_constexpr + S::s + S::t + S::smv<char> + CS<long>::cm<int>\n\
-    + OD<int>::x;\n\
+    + OD<int>::x + NC::y + TC<int>::x;\n\
 }\n";
 
 /// [`INLINE_FORMS`] in mode `std`, with [`INLINE_USES`] when `uses`. The
@@ -5035,7 +5042,9 @@ impl Unit {
 /// The declarations outside template patterns that are inline variables
 /// in mode `std` ([dcl.inline]/1, [dcl.constexpr]/1 from C++17): written
 /// `inline`, or `constexpr` static data members from C++17, in every
-/// form of [`INLINE_FORMS`]. Every other declaration of its rows is not.
+/// form of [`INLINE_FORMS`]. Every other declaration of its rows is not;
+/// among them `NC::y` and `TC::x`, whose first declaration is not
+/// `constexpr` (CWG 2531).
 fn inline_expected(std: Std) -> Vec<&'static str> {
     let mut v = vec![
         // Written `inline` (a C++17 extension in C++14).
@@ -5133,6 +5142,9 @@ fn inline_variable_query_forms() {
             "CS::cm",
             "CS::cm<?>",
             "OD::x",
+            "NC::y",
+            "NC::y (redecl)",
+            "TC::x",
         ];
         if std >= Std::Cxx17 {
             must.extend(["A::lazy", "E::e (redecl)"]);
@@ -5145,6 +5157,7 @@ fn inline_variable_query_forms() {
                 "::vi<?>",
                 "::vn<char>",
                 "OD::x (redecl)",
+                "TC::x (redecl)",
             ]);
         }
         for m in must {
@@ -5238,14 +5251,33 @@ L<int> l;\n";
 /// it, while the query answers as clang and the standard do. Code
 /// generation is not affected (the specialization is `linkonce_odr` either
 /// way). When the bits are fixed, the exception goes.
+///
+/// And one deliberate difference, pinned: a member `constexpr` on its
+/// out-of-class definition only (`NC::y`, `TC`'s pattern definition). From
+/// C++17 the bits make that definition inline, as clang 19 and 22 and GCC
+/// do; the standard does not, since the first declaration is not
+/// `constexpr` ([dcl.constexpr]/1, CWG 2531), and the query follows the
+/// standard. `TC<int>`'s instantiated definition takes the in-class
+/// declaration's bits (not inline), so it agrees.
 #[test]
 fn inline_variable_query_matches_bits() {
     let mut differ = 0;
     let mut out_of_class = 0;
+    let mut cwg2531 = 0;
     for (std, compat, uses) in inline_configs() {
         let u = parse_mode(&inline_source(std, uses), std, compat);
         for r in u.inline_rows() {
             let at = format!("{std:?} compat {compat} uses {uses}: {}", r.label);
+            if r.label == "NC::y (redecl)"
+                || (r.label == "TC::x (redecl)" && u.in_template_pattern(r.decl))
+            {
+                // `constexpr` only on the definition: inline in clang's
+                // bits from C++17, not by the standard (CWG 2531).
+                let cxx17 = std >= Std::Cxx17;
+                assert!(r.init && !r.query && r.bits == cxx17, "{at}: CWG 2531 moved");
+                cwg2531 += usize::from(cxx17);
+                continue;
+            }
             assert!(!r.bits || r.query, "{at}: inline bits, query false");
             if r.label == "OD::x (redecl)" && !u.in_template_pattern(r.decl) {
                 assert!(r.init && r.query && !r.bits, "{at}: the known exception moved");
@@ -5267,4 +5299,6 @@ fn inline_variable_query_matches_bits() {
     // exception in each unit that reads `OD<int>::x`.
     assert!(differ > 0);
     assert_eq!(out_of_class, 4);
+    // NC::y's definition and TC's pattern definition in every C++17 unit.
+    assert_eq!(cwg2531, 8);
 }
