@@ -119,6 +119,7 @@ mod nonnull;
 mod null_compare;
 mod null_deref;
 mod nullability;
+mod odr_uses;
 mod oven_bridge;
 pub mod overload;
 mod packed;
@@ -697,6 +698,16 @@ pub struct Sema<'a, 'sm> {
     /// odr-uses ([basic.def.odr]/4): resolved at the end of the
     /// full-expression (spec/sema.md §5.2).
     pub(crate) pending_odr: Vec<ExprId>,
+    /// While sema builds a use the source does not write (a protocol
+    /// call, a conversion function call, a literal operator call;
+    /// [`Sema::odr_implicit`]): the instantiation depth it builds at. A
+    /// name resolved at that depth is recorded `Implicit`, not `Named`
+    /// (spec/ast.md §29.6.4).
+    pub(crate) odr_implicit_at: Option<usize>,
+    /// The `DeclRefExpr`s of [`Sema::pending_odr`] built under
+    /// [`Sema::odr_implicit_at`], recorded `Implicit` at the end of the
+    /// full-expression (only while recording).
+    pub(crate) odr_implicit_refs: kiln_source::fx::FxHashSet<ExprId>,
     /// The `DeclRefExpr`s of [`Sema::pending_odr`] naming a variable of
     /// reference type whose initializer that very naming instantiated (a
     /// variable template specialization or a static data member of a class
@@ -1841,6 +1852,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             discarding_init: false,
             std: kiln_lex::Std::Cxx26,
             pending_odr: Vec::new(),
+            odr_implicit_at: None,
+            odr_implicit_refs: kiln_source::fx::FxHashSet::default(),
             ref_odr_at_build: kiln_source::fx::FxHashSet::default(),
             potential_caps: Vec::new(),
             misaligned: Vec::new(),
