@@ -2009,7 +2009,7 @@ impl Sema<'_, '_> {
     /// Adds conversion function `f` (found as `found`) for converting the
     /// set's only argument to `to` ([over.match.copy], [over.match.conv],
     /// [over.match.ref]).
-    pub(crate) fn add_conversion_candidate(
+    pub(crate) fn add_conversion_candidate_body(
         &mut self,
         set: &mut super::OverloadCandidateSet,
         f: DeclId,
@@ -2158,7 +2158,7 @@ impl Sema<'_, '_> {
     /// candidate keeping the deduction failure for its note. A template
     /// whose pattern is explicit is not a candidate where explicit
     /// conversions are not allowed (clang `isNonDependentlyExplicit`).
-    pub(crate) fn add_conversion_template_candidate(
+    pub(crate) fn add_conversion_template_candidate_body(
         &mut self,
         set: &mut super::OverloadCandidateSet,
         ft: DeclId,

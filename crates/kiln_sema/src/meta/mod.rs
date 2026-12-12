@@ -271,6 +271,12 @@ impl Sema<'_, '_> {
             },
             _ => return,
         };
+        // Recorded as a use (record only): the value or address the
+        // operation takes reaches the constant it produces.
+        if self.kind_of(d) == DeclKind::Var && self.ast.odr_uses.is_on() {
+            let f = self.ast.first(d);
+            self.note_odr_use(f, Some(loc), kiln_ast::odr_uses::OdrUseKind::Reflection);
+        }
         // Only a template's specialization or member has a definition
         // left to instantiate.
         if self.kind_of(d) != DeclKind::Var

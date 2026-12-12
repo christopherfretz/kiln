@@ -8,10 +8,12 @@
 // pattern at a point that is not itself a namespace-scope declaration
 // head, and the body of a call operator specialized after the declaration
 // containing its lambda-expression has ended. Those, and the other open
-// paths below, are `g` rows. The ones still open (`gA10`..`gA13`, `gB4`,
-// `gB4b`, `gB9`, `gB10`, `gB12`, `gB13`, `gB16h`) are `unaccounted=0` on
-// the reader while the value flips with `W`'s `noexcept`; the others charge
-// through member extents (WP-5068) or the body closure (WP-4641) and keep
+// paths below, are `g` rows. The ones still open (`gB9`, `gB13`) are
+// `unaccounted=0` on the reader while the value flips with `W`'s
+// `noexcept`; the other `g` rows were open here and now charge through a
+// class template's member extents (WP-5068), the body closure (WP-4641), a
+// variable's initialization bit (WP-5058), an enum-base's extent (WP-5078),
+// a template's head bit (WP-5106) or a concept's bit (WP-5125), and keep
 // their names; generic lambdas' rows are `k` rows (WP-5089, at the end).
 // `o` rows are conservative charges (no flip); `c` rows are clean and
 // complete.
@@ -72,11 +74,13 @@ using cA1 = Ret<UC1>;
 
 // Open paths outside the rule's two clauses (follow-ups): an enumeration
 // passed as a template argument (`E9`'s enum-base reads the unproved
-// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`), an explicit or partial specialization
-// declared by a missed argument (the variable template's and the class
-// template's forms charge once the missed argument selects them, under
-// `long`). A variable named before its definition charges through the
-// bit its initialization's read scope sets (WP-5058).
+// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`). An explicit
+// specialization declared by a missed argument sets its primary template's
+// head bit, and a partial specialization's own bit is read by every
+// instantiation of its primary (WP-5106), so `XA12`, `XA12V` and `XA13`
+// charge whichever specialization the argument selects. A variable named before
+// its definition charges through the bit its initialization's read scope
+// sets (WP-5058).
 enum E9 : Pick<noexcept(W<long>()), char, int>::type {};
 template <class U> using XA10 = IC<unsigned long, sizeof(U)>;
 using gA10 = XA10<E9>;
@@ -103,15 +107,15 @@ using gA13 = XA13<int>;
 
 // Not held: non-dependent reads while parsing a template pattern (a
 // function template's default argument or requires-clause, a template-head
-// default argument, a concept definition). In `gB9`, `gB12`, `gB13` (and
-// `gB16h`) the satisfaction key under the reader is charged; the reader
-// itself is complete. A class template's members (`gB1`-`gB3`, `gB5`-`gB7`)
-// are held by their member extents (WP-5068) and charge; so do a
-// `constexpr` function template's default argument (`gB8`) and a lambda in
-// a template-head default argument (`gB11`), through the body closure of
-// the evaluation that calls them (WP-4641). A template-head default
-// argument naming a variable whose initializer missed (`gB4`) charges
-// through the variable's bit (WP-5058).
+// default argument). In `gB9` and `gB13` the satisfaction key under the
+// reader is charged; the reader itself is complete. A concept definition's
+// reads charge through its bit (`gB12`, `gB16h`, WP-5125). A class template's
+// members (`gB1`-`gB3`, `gB5`-`gB7`) are held by their member extents
+// (WP-5068) and charge; so do a `constexpr` function template's default
+// argument (`gB8`) and a lambda in a template-head default argument (`gB11`),
+// through the body closure of the evaluation that calls them (WP-4641). A
+// template-head default argument naming a variable whose initializer missed
+// (`gB4`) charges through the variable's bit (WP-5058).
 template <class T> struct K1 { static constexpr bool k = vb; };
 template <class T> using XB1 = IC<bool, K1<T>::k>;
 using gB1 = XB1<int>;
@@ -167,9 +171,9 @@ using gB13 = XB13<int>;
 // data member's closure type, a member alias, a namespace-scope alias of
 // the closure type, a closure returned from an inline function, a default
 // template argument and a concept definition. A constant evaluation that
-// calls the operator walks its body (WP-4641), so all but the concept
-// definition's (`gB16h`, the concept-definition clause) charge in every
-// order. A call through a `constexpr` variable or static data member
+// calls the operator walks its body (WP-4641), so all charge in every
+// order; the concept definition's (`gB16h`) through the concept's bit
+// (WP-5125). A call through a `constexpr` variable or static data member
 // holding the closure charges (`kSG`, `kLC`); a clean one too (`oLCC`).
 inline auto l16 = [](auto...) -> bool { return noexcept(W<long>()); };
 template <class T> using XB16A = IC<bool, l16() && sizeof(T)>;

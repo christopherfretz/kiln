@@ -2,7 +2,7 @@
 //! (spec/sema.md §5.2 "Odr-use records (WP-5133)"; the query is
 //! `Ast::odr_use`, spec/ast.md §29.6).
 
-use kiln_ast::decl::DeclFlags;
+use kiln_ast::decl::{DeclFlags, VarStorage};
 use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::odr_uses::{self, OdrUseKind};
 use kiln_ast::{DeclId, ExprId};
@@ -180,23 +180,29 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Links `inst`, declared by an instantiation from the pattern's
-    /// declaration `pattern` (the substituter's map of locals), for the
-    /// roll-up and D3 (`OdrUses::note_local_link`): only a variable local
-    /// to a function, the one entity that map declares without an
-    /// `instantiated_from` link.
+    /// Records that the block-scope declaration `inst` of an instantiation
+    /// was declared from the template definition's declaration `pattern`
+    /// (the substituter's map of locals), for D3 and the roll-up
+    /// (`OdrUses::note_decl_edge`, spec/ast.md §29.6.5). The edge is
+    /// between the entities, whatever they are: the instantiation's own
+    /// (a block-scope variable definition) or one with linkage that the
+    /// declaration redeclares (an `extern` variable, a function), which
+    /// several templates may declare. No edge when both declarations
+    /// declare the same entity: a witness on it is its own.
     pub(crate) fn note_odr_local_link(&mut self, inst: DeclId, pattern: DeclId) {
-        if !self.ast.odr_uses.is_on() || inst == pattern {
+        if !self.ast.odr_uses.is_on() || inst == pattern || !self.ast.is_function_local(inst) {
             return;
         }
         let (i, p) = (self.ast.first(inst), self.ast.first(pattern));
-        if self.ast.decls.get(i).kind().payload() == kiln_ast::decl::PayloadClass::Var
-            && odr_uses::is_entity(&self.ast, i)
-            && self.ast.is_function_local(i)
-            && self.ast.instantiated_from(i).is_none()
-        {
-            self.ast.odr_uses.note_local_link(i, p);
+        if i == p || !odr_uses::is_entity(&self.ast, i) || !odr_uses::is_entity(&self.ast, p) {
+            return;
         }
+        // Declared by this one declaration: a variable local to the
+        // function, not redeclarable (no `extern`), with no link of its own.
+        let own = self.ast.is_function_local(i)
+            && self.ast.instantiated_from(i).is_none()
+            && self.ast.decls.var(i).is_some_and(|v| v.spec.storage() != VarStorage::Extern);
+        self.ast.odr_uses.note_decl_edge(i, p, own);
     }
 
     /// Records that the body of `f`, a function instantiated from a
@@ -263,18 +269,6 @@ impl Sema<'_, '_> {
         self.ast.odr_uses.note(f, loc, holder, unit, OdrUseKind::Pattern);
     }
 
-    /// Records a pattern witness at `loc` on `d`, a variable local to the
-    /// template being defined (spec/sema.md §5.2 "Pattern witnesses"):
-    /// the instantiation keeps the node that names it, so each copy of
-    /// `d` an instantiation declares is used (D3).
-    fn note_odr_local_pattern(&mut self, d: DeclId, loc: Loc, holder: Option<DeclId>) {
-        let f = self.ast.first(d);
-        if !odr_uses::is_entity(&self.ast, f) {
-            return;
-        }
-        self.ast.odr_uses.note_local_pattern(f, loc, holder);
-    }
-
     /// The kind of the mark of `d` at `loc` an instantiation makes again
     /// for a node it keeps from the template definition: `Implicit` when
     /// the definition's mark was ([`Sema::note_odr_pattern`]), else the
@@ -290,30 +284,24 @@ impl Sema<'_, '_> {
     /// A variable named by `e` at `loc` in a template definition: its
     /// pattern witness is decided at the end of the full-expression,
     /// where a constant that is only read leaves none ([basic.def.odr]/5,
-    /// as for a full-expression outside a template). A variable local to
-    /// the template being defined (`local`) gets the witness of
-    /// [`Sema::note_odr_local_pattern`], reaching its copies in the
-    /// instantiations; `kind` is as for [`Sema::note_odr_pattern`].
+    /// as for a full-expression outside a template). The witness is on
+    /// the entity the variable declares, whatever its scope (D3); `kind`
+    /// is as for [`Sema::note_odr_pattern`].
     #[cold]
     pub(crate) fn queue_odr_pattern_var(
         &mut self,
         e: ExprId,
         d: DeclId,
         loc: Loc,
-        local: bool,
         kind: OdrUseKind,
     ) {
         let (holder, unit) = self.odr_pattern_context();
-        self.odr_pattern_vars.push(PatternVar { e, d, loc, holder, unit, local, kind });
+        self.odr_pattern_vars.push(PatternVar { e, d, loc, holder, unit, kind });
     }
 
     /// Records the witness of a queued variable ([`Sema::queue_odr_pattern_var`]).
     fn note_odr_pattern_var(&mut self, q: PatternVar) {
-        if q.local {
-            self.note_odr_local_pattern(q.d, q.loc, q.holder);
-        } else {
-            self.note_odr_pattern_in(q.d, q.loc, q.kind, q.holder, q.unit);
-        }
+        self.note_odr_pattern_in(q.d, q.loc, q.kind, q.holder, q.unit);
     }
 
     /// Decides the queued variable pattern witnesses at the end of
@@ -370,6 +358,5 @@ pub(crate) struct PatternVar {
     loc: Loc,
     holder: Option<DeclId>,
     unit: Option<DeclId>,
-    local: bool,
     kind: OdrUseKind,
 }

@@ -1,0 +1,28 @@
+odr-use used pattern-instantiated,pattern "cl(int *)" witness 14:32 pattern 14:32
+odr-use used via-specialization "f7()" witness 17:10 in "u7"
+odr-use used via-specialization,pattern-instantiated,pattern "f7()::cl2(int *)" witness 13:32 pattern 13:32
+odr-use used via-specialization,pattern-instantiated,pattern "f7()::v" witness 15:10 in "f7<int>()" pattern 15:10
+odr-use used via-specialization,pattern-instantiated,pattern "f7()::w" witness 15:14 in "f7<int>()" pattern 15:14
+odr-use not-used - "u7"
+odr-use used named "f7<int>()" witness 17:10 in "u7"
+odr-use used implicit,pattern-instantiated "cl2(int *)" witness 13:32 in "f7<int>()"
+odr-use used via-specialization,pattern-instantiated,pattern "C::sf(int *)" witness 21:42 in "C<int>::g()" pattern 21:42
+odr-use used via-specialization "C::g()" witness 23:19 in "u8"
+odr-use used via-specialization,pattern-instantiated,pattern "C::g()::v" witness 21:60 in "C<int>::g()" pattern 21:60
+odr-use not-used - "u8"
+odr-use used implicit "C<int>::sf(int *)" witness 21:42 in "C<int>::g()"
+odr-use used named "C<int>::g()" witness 23:19 in "u8"
+odr-use not-used - "C<int>::C()"
+odr-use used via-specialization "f9()" witness 31:10 in "u9"
+odr-use used via-specialization,pattern-instantiated,pattern "f9()::L::lf(int *)" witness 27:44 in "f9<int>()::L::m()" pattern 27:44
+odr-use used via-specialization "f9()::L::m()" witness 29:14 in "f9<int>()"
+odr-use used via-specialization,pattern-instantiated,pattern "f9()::L::m()::v" witness 27:62 in "f9<int>()::L::m()" pattern 27:62
+odr-use not-used - "u9"
+odr-use used named "f9<int>()" witness 31:10 in "u9"
+odr-use used named,pattern-instantiated "f7<int>()::v" witness 15:10 in "f7<int>()"
+odr-use used named,pattern-instantiated "f7<int>()::w" witness 15:14 in "f7<int>()"
+odr-use used named,pattern-instantiated "C<int>::g()::v" witness 21:60 in "C<int>::g()"
+odr-use used implicit "f9<int>()::L::lf(int *)" witness 27:44 in "f9<int>()::L::m()"
+odr-use used named "f9<int>()::L::m()" witness 29:14 in "f9<int>()"
+odr-use used named,pattern-instantiated "f9<int>()::L::m()::v" witness 27:62 in "f9<int>()::L::m()"
+odr-use not-used - "f9<int>()::L::L()"

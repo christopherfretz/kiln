@@ -214,6 +214,14 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// call's callee: a template-id there is not resolved to its one
     /// specialization (the call deduces). Taken by that node.
     pub(crate) as_callee: bool,
+    /// The pattern `UnresolvedLookupExpr` and its rebuild that
+    /// [`Substituter::callee`] has just noted as a per-specialization row
+    /// (spec/ast.md §18.9.4), when `Substituter::expr` reached it as an
+    /// uncalled name (`&f<T>`, `&f`) and it stayed an overload set: the
+    /// enclosing `expr` does not note the same rebuild again, which would
+    /// count a second reach of the entry that the set's one resolution
+    /// credits once (WP-5126). Scoped to one `expr` call.
+    pub(crate) callee_noted: Option<(kiln_ast::ExprId, kiln_ast::ExprId)>,
     /// The type about to be substituted is the destroyed type
     /// `S::template Q<args>` of `p->S::F::~Q<args>()`, written without
     /// `template`: a non-template `Q` is clang's "'Q' does not refer to a
@@ -364,6 +372,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             own_fn_failed: None,
             skip_param_abis: false,
             as_callee: false,
+            callee_noted: None,
             dtor_template_name: false,
             written_scope: None,
             in_partial_head: false,
@@ -3000,6 +3009,34 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             self.sema.note_sibling_named(x);
         }
         Ok(x)
+    }
+
+    /// The declaration this instantiation already declared from pattern
+    /// declaration `d`, found by lookup alone: a local of the pattern, a
+    /// mapped context, or a member of either. Unlike
+    /// [`Self::find_instantiated_decl`] it declares, completes and notes
+    /// nothing, for a caller that only records (the odr-use record of a
+    /// copied `cleanup` attribute). `None` when the instantiation has not
+    /// declared it.
+    fn declared_instantiation_of(&self, d: DeclId) -> Option<DeclId> {
+        match self.locals.get(&d) {
+            Some(&DeclOrPack::Decl(x)) => return Some(x),
+            Some(DeclOrPack::Pack(_)) => return None,
+            None => {}
+        }
+        if let Some(&(_, i)) = self.pairs.iter().rev().find(|p| p.0 == d) {
+            return Some(i);
+        }
+        let node = self.sema.ast.decls.get(d);
+        if !node.has(DeclFlags::DEPENDENT_CTX) {
+            return Some(d);
+        }
+        let parent = node.ctx()?;
+        let inst_parent = self.declared_instantiation_of(parent)?;
+        if inst_parent == parent {
+            return None;
+        }
+        self.find_member_of(inst_parent, d)
     }
 
     #[allow(

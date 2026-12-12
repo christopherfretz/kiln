@@ -31,8 +31,9 @@
 use super::body::PARAM;
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
+use crate::written_keys::{LateEdge, LateNode};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
-use kiln_ast::types::{TemplateArg, TemplateName};
+use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, DeduceRegion, DeduceRegions, DeductionExtra, FailReason, FoundDecl,
     FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
@@ -81,6 +82,8 @@ const GROUP_BYTES: usize = 1 + 2 * 4;
 const KEY_BYTES: usize = 3 + 2 + 2 + 2 + 4 + 4 + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 4;
 const KEY_DIVERGED: u8 = 1;
 const KEY_FAILED: u8 = 2;
+/// The key carries its spelling record (spec/ast.md §18.14.13).
+const KEY_SPELLING: u8 = 4;
 const KEYS_ON: u8 = 1;
 const KEYS_DIAG_SCHEMA: u8 = 2;
 const DELEG_LINKED: u8 = 0x80;
@@ -426,6 +429,40 @@ pub(super) struct RefsRec {
     /// left out of the image sets `unkeyed`), `keys` strictly sorted key
     /// indices; strictly sorted by `(row_tag, row_idx)`.
     made_by: Vec<MadeByRec>,
+    /// The late-charge graph's vertices the pending bits and the waiting
+    /// keys reach (`TemplState::late`, spec/ast.md §18.14.11, WP-5121), in
+    /// the producer's order: each has at least one edge, and a vertex edge
+    /// names an earlier vertex.
+    late_vertices: Vec<Vec<LateEdgeRec>>,
+    /// The pending extent bits: `(tag, decl, vertex)` with `tag`
+    /// `0=Extent, 1=ExcSpec, 2=Body`, strictly sorted by `(tag, decl)`.
+    late_nodes: Vec<LateNodeRec>,
+    /// The keys that wait on a late charge, each with its edges (at least
+    /// one), in the producer's identity order.
+    late_keys: Vec<LateKeyRec>,
+}
+
+/// One edge of the late-charge graph in an image (spec/ast.md §18.14.11,
+/// WP-5121): a key, or an index into `late_vertices`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum LateEdgeRec {
+    Key(DelegRec),
+    Vertex(u32),
+}
+
+/// One pending extent bit in an image (spec/ast.md §18.14.11, WP-5121).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct LateNodeRec {
+    tag: u8,
+    decl: u32,
+    vertex: u32,
+}
+
+/// One key waiting on a late charge in an image (WP-5121).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct LateKeyRec {
+    key: DelegRec,
+    edges: Vec<LateEdgeRec>,
 }
 
 /// One template-keyed row's made-by links in an image (§18.14.12).
@@ -495,6 +532,25 @@ pub(super) struct KeyRec {
     not_reached: Vec<u32>,
     reach_short: Vec<u32>,
     failure: Option<FailureRec>,
+    spelling: Option<SpellRec>,
+}
+
+/// A key's spelling record (spec/ast.md §18.14.13, WP-5118): written
+/// positions, formed flag, where the rest came from, the sugared
+/// converted arguments (as a root slot's, an expression argument as its
+/// expression) and the root type as built. A spelling the producer cannot
+/// encode is left out alone; the key is carried without it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct SpellRec {
+    written: u16,
+    formed: bool,
+    rest: u8,
+    args: Vec<ArgRec>,
+    root: Option<QRef>,
+    /// The image index of the first key the key's run committed (the
+    /// image keys from here up to the key itself are its run's).
+    run_start: u32,
+    order_dependent: bool,
 }
 
 /// Failure point with image entry index, child delegation index and the
@@ -1047,6 +1103,7 @@ impl Writer<'_, '_, '_> {
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
+        self.ref_late(&mut out);
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
@@ -1573,6 +1630,100 @@ impl Writer<'_, '_, '_> {
         drop_dangling_inst_caller_recs(&mut out.inst_caller_events);
     }
 
+    /// Carries the late-charge graph (spec/ast.md §18.14.11, WP-5121):
+    /// the pending extent bits, the keys waiting on a late charge, and the
+    /// vertices they reach, renumbered in order. A key the image cannot
+    /// name is left out, and so is a vertex, bit or key left with no
+    /// edge. The satisfaction bits stay out, as the satisfaction cache
+    /// does.
+    fn ref_late(&mut self, out: &mut RefsRec) {
+        if !out.keys_on || self.s.templ.late.nodes.is_empty() && self.s.templ.late.keys.is_empty() {
+            return;
+        }
+        let late = self.s.templ.late.clone();
+        let mut nodes = Vec::new();
+        for (n, &v) in &late.nodes {
+            let (tag, d) = match *n {
+                LateNode::Extent(d) => (0, d),
+                LateNode::ExcSpec(d) => (1, d),
+                LateNode::Body(d) => (2, d),
+                LateNode::Sat(..) => continue,
+            };
+            if let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) {
+                nodes.push((tag, decl, v));
+            }
+        }
+        nodes.sort_unstable();
+        let mut keys = Vec::new();
+        let mut sorted: Vec<_> = late.keys.iter().collect();
+        sorted.sort_unstable_by_key(|(k, _)| **k);
+        for (&k, edges) in sorted {
+            if let Some(key) = self.deleg_rec(k, false) {
+                let mut edges = edges.clone();
+                edges.sort_unstable();
+                edges.dedup();
+                keys.push((key, edges));
+            }
+        }
+        // The vertices the bits and the keys reach.
+        let mut reached = vec![false; late.vertex_len()];
+        let mut stack: Vec<u32> = nodes.iter().map(|&(_, _, v)| v).collect();
+        for (_, edges) in &keys {
+            stack.extend(edges.iter().filter_map(|e| match *e {
+                LateEdge::Vertex(v) => Some(v),
+                LateEdge::Key(_) => None,
+            }));
+        }
+        while let Some(v) = stack.pop() {
+            if std::mem::replace(&mut reached[v as usize], true) {
+                continue;
+            }
+            for e in late.vertex(v) {
+                if let LateEdge::Vertex(w) = *e
+                    && !reached[w as usize]
+                {
+                    stack.push(w);
+                }
+            }
+        }
+        // Edges name older vertices only: one pass in order renumbers them.
+        let mut renumber = vec![NONE; late.vertex_len()];
+        for (v, _) in reached.iter().enumerate().filter(|(_, r)| **r) {
+            let edges = self.late_edge_recs(late.vertex(v as u32), &renumber);
+            if !edges.is_empty() {
+                renumber[v] = out.late_vertices.len() as u32;
+                out.late_vertices.push(edges);
+            }
+        }
+        for (tag, decl, v) in nodes {
+            let vertex = renumber[v as usize];
+            if vertex != NONE {
+                out.late_nodes.push(LateNodeRec { tag, decl, vertex });
+            }
+        }
+        out.late_nodes.dedup_by_key(|n| (n.tag, n.decl));
+        for (key, edges) in keys {
+            let edges = self.late_edge_recs(&edges, &renumber);
+            if !edges.is_empty() {
+                out.late_keys.push(LateKeyRec { key, edges });
+            }
+        }
+    }
+
+    /// The image form of late-charge edges `edges`, a vertex by its new
+    /// number (`renumber`); an edge the image cannot name is left out.
+    fn late_edge_recs(&mut self, edges: &[LateEdge], renumber: &[u32]) -> Vec<LateEdgeRec> {
+        edges
+            .iter()
+            .filter_map(|e| match *e {
+                LateEdge::Key(d) => self.deleg_rec(d, false).map(LateEdgeRec::Key),
+                LateEdge::Vertex(w) => {
+                    Some(renumber[w as usize]).filter(|&w| w != NONE).map(LateEdgeRec::Vertex)
+                }
+            })
+            .collect()
+    }
+
     /// The image form of delegation `d` (WP-4245 D1a).
     fn deleg_rec(&mut self, d: SubstDelegation, linked: bool) -> Option<DelegRec> {
         let extra = match d.kind {
@@ -1608,7 +1759,11 @@ impl Writer<'_, '_, '_> {
         if !out.keys_on {
             return key_map;
         }
+        // Per producer key, the image index the next carried key takes: a
+        // spelling's run start in image indices.
+        let mut image_index_at: Vec<u32> = Vec::with_capacity(t.subst_key_len());
         for (id, k) in t.subst_keys() {
+            image_index_at.push(out.keys.len() as u32);
             let rows = t.subst_rows(id);
             let rec = (|| {
                 let mut recs = Vec::with_capacity(rows.len());
@@ -1711,6 +1866,25 @@ impl Writer<'_, '_, '_> {
                     }
                     None => None,
                 };
+                let spelling = t.subst_spelling(id).and_then(|sp| {
+                    Some(SpellRec {
+                        written: sp.written,
+                        formed: sp.formed,
+                        rest: sp.rest as u8,
+                        args: self
+                            .spelling_arg_recs(
+                                sp.args,
+                                matches!(k.kind, SubstKind::Satisfaction | SubstKind::NttpType),
+                            )
+                            .ok()?,
+                        root: match sp.root {
+                            Some(q) => Some(self.qref(q).ok()?),
+                            None => None,
+                        },
+                        run_start: *image_index_at.get(sp.run_start as usize)?,
+                        order_dependent: sp.order_dependent,
+                    })
+                });
                 let key = KeyRec {
                     kind: k.kind as u8,
                     outcome: k.outcome as u8,
@@ -1734,6 +1908,7 @@ impl Writer<'_, '_, '_> {
                     not_reached,
                     reach_short,
                     failure,
+                    spelling,
                 };
                 Some((key, recs))
             })();
@@ -2403,6 +2578,95 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     for &w in &t.body_miss {
         b.u32(w);
     }
+    encode_late(b, t);
+}
+
+/// The late-charge graph: vertices, pending bits, waiting keys (WP-5121).
+fn encode_late(b: &mut Wr, t: &RefsRec) {
+    b.len(t.late_vertices.len());
+    for edges in &t.late_vertices {
+        encode_late_edges(b, edges);
+    }
+    b.len(t.late_nodes.len());
+    for n in &t.late_nodes {
+        b.u8(n.tag);
+        b.u32(n.decl);
+        b.u32(n.vertex);
+    }
+    b.len(t.late_keys.len());
+    for k in &t.late_keys {
+        encode_late_deleg(b, &k.key);
+        encode_late_edges(b, &k.edges);
+    }
+}
+
+fn encode_late_deleg(b: &mut Wr, d: &DelegRec) {
+    b.u8(d.kind);
+    b.u32(d.template);
+    b.args(&d.args);
+    b.u32(d.extra);
+}
+
+fn encode_late_edges(b: &mut Wr, edges: &[LateEdgeRec]) {
+    b.len(edges.len());
+    for e in edges {
+        match e {
+            LateEdgeRec::Key(d) => {
+                b.u8(0);
+                encode_late_deleg(b, d);
+            }
+            LateEdgeRec::Vertex(v) => {
+                b.u8(1);
+                b.u32(*v);
+            }
+        }
+    }
+}
+
+fn decode_late_deleg(r: &mut Rd) -> Res<DelegRec> {
+    let kind = r.u8()?;
+    Ok(DelegRec {
+        kind,
+        linked: false,
+        template: r.u32()?,
+        args: r.args_with_holes(matches!(
+            SubstKind::from_u8(kind),
+            Some(SubstKind::Satisfaction | SubstKind::NttpType)
+        ))?,
+        extra: r.u32()?,
+    })
+}
+
+/// The importer's form of carried late-charge edges `recs`: a key mapped
+/// by `key`, a vertex by its number here (`renumber`); sorted, and an edge
+/// that does not map is left out.
+fn image_late_edges(
+    recs: &[LateEdgeRec],
+    renumber: &[Option<u32>],
+    mut key: impl FnMut(&DelegRec) -> Option<SubstDelegation>,
+) -> Vec<LateEdge> {
+    let mut edges: Vec<LateEdge> = recs
+        .iter()
+        .filter_map(|e| match e {
+            LateEdgeRec::Key(d) => key(d).map(LateEdge::Key),
+            LateEdgeRec::Vertex(w) => renumber[*w as usize].map(LateEdge::Vertex),
+        })
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    edges
+}
+
+fn decode_late_edges(r: &mut Rd) -> Res<Vec<LateEdgeRec>> {
+    let mut edges = Vec::new();
+    for _ in 0..r.count(1 + 4)? {
+        edges.push(match r.u8()? {
+            0 => LateEdgeRec::Key(decode_late_deleg(r)?),
+            1 => LateEdgeRec::Vertex(r.u32()?),
+            _ => return bad("late-charge edge tag"),
+        });
+    }
+    Ok(edges)
 }
 
 fn encode_made_by(b: &mut Wr, rows: &[MadeByRec]) {
@@ -2499,7 +2763,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.u8(k.outcome);
         let diverged = if k.diverged { KEY_DIVERGED } else { 0 };
         let failed = if k.failure.is_some() { KEY_FAILED } else { 0 };
-        b.u8(diverged | failed);
+        let spelled = if k.spelling.is_some() { KEY_SPELLING } else { 0 };
+        b.u8(diverged | failed | spelled);
         b.u16(k.unaccounted);
         b.u16(k.foreign);
         b.u16(k.misses);
@@ -2558,6 +2823,19 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u16(failure.child);
             b.u16(failure.reason);
             b.u32(failure.after_failure);
+        }
+        if let Some(sp) = &k.spelling {
+            b.u16(sp.written);
+            b.u8(u8::from(sp.formed) | u8::from(sp.order_dependent) << 1 | sp.rest << 2);
+            b.u32(sp.run_start);
+            b.args(&sp.args);
+            match sp.root {
+                None => b.u8(0),
+                Some(q) => {
+                    b.u8(1);
+                    b.q(q);
+                }
+            }
         }
     }
     b.len(t.key_rows.len());
@@ -2876,6 +3154,24 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(4)? {
         t.body_miss.push(r.u32()?);
     }
+    decode_late(r, t)
+}
+
+/// Inverse of [`encode_late`].
+fn decode_late(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
+    for _ in 0..r.count(4)? {
+        let edges = decode_late_edges(r)?;
+        t.late_vertices.push(edges);
+    }
+    for _ in 0..r.count(1 + 4 + 4)? {
+        let (tag, decl, vertex) = (r.u8()?, r.u32()?, r.u32()?);
+        t.late_nodes.push(LateNodeRec { tag, decl, vertex });
+    }
+    for _ in 0..r.count(1 + 4 + 1 + 4 + 4)? {
+        let key = decode_late_deleg(r)?;
+        let edges = decode_late_edges(r)?;
+        t.late_keys.push(LateKeyRec { key, edges });
+    }
     Ok(())
 }
 
@@ -2896,7 +3192,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(KEY_BYTES)? {
         let (kind, outcome) = (r.u8()?, r.u8()?);
         let flags = r.u8()?;
-        if flags & !(KEY_DIVERGED | KEY_FAILED) != 0 {
+        if flags & !(KEY_DIVERGED | KEY_FAILED | KEY_SPELLING) != 0 {
             return bad("bad written-reference key flags");
         }
         let (unaccounted, foreign, misses) = (r.u16()?, r.u16()?, r.u16()?);
@@ -2959,6 +3255,31 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         } else {
             None
         };
+        let spelling = if flags & KEY_SPELLING != 0 {
+            let written = r.u16()?;
+            let bits = r.u8()?;
+            let run_start = r.u32()?;
+            let args = r.args_with_holes(matches!(
+                SubstKind::from_u8(kind),
+                Some(SubstKind::Satisfaction | SubstKind::NttpType)
+            ))?;
+            let root = match r.u8()? {
+                0 => None,
+                1 => Some(r.q()?),
+                _ => return bad("bad written-reference key spelling"),
+            };
+            Some(SpellRec {
+                written,
+                formed: bits & 1 != 0,
+                order_dependent: bits & 2 != 0,
+                rest: bits >> 2,
+                args,
+                root,
+                run_start,
+            })
+        } else {
+            None
+        };
         t.keys.push(KeyRec {
             kind,
             outcome,
@@ -2977,6 +3298,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             not_reached,
             reach_short,
             failure,
+            spelling,
         });
     }
     for _ in 0..r.count(KEY_ROW_BYTES)? {
@@ -3658,6 +3980,23 @@ fn keys_ok(
             })
             && k.not_reached.iter().all(|&e| e < ne)
             && k.reach_short.iter().all(|&e| e < ne)
+            && k.spelling.as_ref().is_none_or(|sp| {
+                // The sugared arguments line up with the key's: a pack of
+                // as many elements, a hole, where the key has one.
+                sp.args.len() == k.args.len()
+                    && usize::from(sp.written) <= sp.args.len()
+                    && kiln_ast::written_refs::SpellingRest::from_u8(sp.rest).is_some()
+                    && sp.args.iter().zip(&k.args).all(|(a, b)| match (a, b) {
+                        (ArgRec::Pack(x), ArgRec::Pack(y)) => x == y,
+                        (ArgRec::Hole, ArgRec::Hole) => true,
+                        (ArgRec::Pack(_) | ArgRec::Hole, _)
+                        | (_, ArgRec::Pack(_) | ArgRec::Hole) => false,
+                        (a, _) => slot_arg_ok(a),
+                    })
+                    && sp.root.is_none_or(|q| {
+                        qref_ok(q) && matches!(k.root.as_slice(), [SlotRec::Type(_)])
+                    })
+            })
     }) && t.keys.iter().map(|k| u64::from(k.rows)).sum::<u64>() == t.key_rows.len() as u64
         && t.key_rows.iter().all(|r| {
             let [entry, entity, found, adl, udir, naming, routes] = r.words;
@@ -3732,6 +4071,34 @@ fn keys_ok(
                     }
                 })
         })
+        && {
+            // The pending extent bits and the waiting keys (WP-5121).
+            let deleg_ok = |d: &DelegRec| {
+                let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
+                !d.linked
+                    && word_ok(d.template)
+                    && list_ok(&d.args, matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType))
+                    && key_extra_ok(img, dk, d.template, d.extra, word_ok)
+            };
+            // Each vertex edge names an earlier vertex.
+            let edges_ok = |edges: &[LateEdgeRec], below: usize| {
+                !edges.is_empty()
+                    && edges.iter().all(|e| match e {
+                        LateEdgeRec::Key(d) => deleg_ok(d),
+                        LateEdgeRec::Vertex(v) => (*v as usize) < below,
+                    })
+            };
+            let vertices = t.late_vertices.len();
+            t.late_vertices.iter().enumerate().all(|(i, edges)| edges_ok(edges, i))
+                && t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
+                && t.late_nodes.iter().all(|n| {
+                    n.tag <= 2
+                        && n.decl != LEX_TU
+                        && word_ok(n.decl)
+                        && (n.vertex as usize) < vertices
+                })
+                && t.late_keys.iter().all(|k| deleg_ok(&k.key) && edges_ok(&k.edges, vertices))
+        }
         && (t.keys_on
             || (t.keys.is_empty()
                 && t.keys_left_out == [0, 0]
@@ -3739,7 +4106,10 @@ fn keys_ok(
                 && t.key_outer_bounds.is_empty()
                 && t.key_passes.is_empty()
                 && t.key_fail_regions.is_empty()
-                && t.inst_caller_events.is_empty()))
+                && t.inst_caller_events.is_empty()
+                && t.late_vertices.is_empty()
+                && t.late_nodes.is_empty()
+                && t.late_keys.is_empty()))
 }
 
 /// The section's locations, for the decoder's offset check.
@@ -4057,6 +4427,9 @@ impl Sema<'_, '_> {
                 let _ = self.templ.body_miss.insert(self.ast.first(d));
             }
         }
+        if t.keys_on {
+            self.image_late(img, tys, cx, t, &dec);
+        }
         // The class was built again with its members: mark the one
         // instantiated from the pattern member.
         for &(c, m) in &t.member_extent_miss {
@@ -4103,7 +4476,7 @@ impl Sema<'_, '_> {
             NodeRec::Decl { entry, decl } => {
                 let d = dec(decl)?;
                 if self.kind_of(d) == kiln_ast::decl::DeclKind::NonTypeTemplateParm
-                    && let Some(kiln_ast::types::ArgView::Expr { expr, .. }) =
+                    && let Some(ArgView::Expr { expr, .. }) =
                         self.ast.templates.defaults.get(d).map(TemplateArg::view)
                 {
                     (entry, PatternNode::Expr(self.addr_operand(expr)), None)
@@ -4421,6 +4794,74 @@ impl Sema<'_, '_> {
         ids
     }
 
+    /// Gives this unit the carried late-charge graph (spec/ast.md
+    /// §18.14.11, WP-5121): its vertices, after this unit's own, the
+    /// pending extent bits and the keys waiting on a late charge, so a late
+    /// charge in the importer reaches them as it would in one unit. A key
+    /// the importer cannot map is dropped, and so is a vertex, bit or key
+    /// left with no edge. A bit already pending here waits on both
+    /// vertices.
+    fn image_late(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        cx: &RefsCtx<'_>,
+        t: &RefsRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) {
+        let mut map = |this: &mut Self, d: &DelegRec| -> Option<SubstDelegation> {
+            let kind = SubstKind::from_u8(d.kind)?;
+            let args = this.image_key_args(
+                img,
+                tys,
+                cx.ids,
+                &d.args,
+                matches!(kind, SubstKind::Satisfaction | SubstKind::NttpType),
+            )?;
+            let extra = match kind {
+                SubstKind::DefaultArg | SubstKind::NttpType => dec(d.extra)?.raw(),
+                SubstKind::Deduction => d.extra,
+                _ => 0,
+            };
+            let template = this.ast.first(dec(d.template)?);
+            Some(SubstDelegation { kind, template, args, extra })
+        };
+        let mut renumber: Vec<Option<u32>> = Vec::with_capacity(t.late_vertices.len());
+        for recs in &t.late_vertices {
+            let edges = image_late_edges(recs, &renumber, |d| map(self, d));
+            let v = (!edges.is_empty()).then(|| self.templ.late.add_vertex(&edges));
+            renumber.push(v);
+        }
+        for n in &t.late_nodes {
+            let (Some(d), Some(v)) = (dec(n.decl), renumber[n.vertex as usize]) else { continue };
+            let d = self.ast.first(d);
+            let node = match n.tag {
+                0 => LateNode::Extent(d),
+                1 => LateNode::ExcSpec(d),
+                _ => LateNode::Body(d),
+            };
+            let v = match self.templ.late.nodes.get(&node) {
+                Some(&old) if old != v => {
+                    let mut both = [LateEdge::Vertex(old), LateEdge::Vertex(v)];
+                    both.sort_unstable();
+                    self.templ.late.add_vertex(&both)
+                }
+                _ => v,
+            };
+            let _ = self.templ.late.nodes.insert(node, v);
+        }
+        for k in &t.late_keys {
+            let Some(key) = map(self, &k.key) else { continue };
+            let edges = image_late_edges(&k.edges, &renumber, |d| map(self, d));
+            if !edges.is_empty() {
+                let entry = self.templ.late.keys.entry(key).or_default();
+                for e in edges {
+                    crate::written_keys::push_late_edge(entry, e);
+                }
+            }
+        }
+    }
+
     /// Gives this table the caller events of the unit's carried
     /// instantiations (§18.9.3, WP-4987, WP-4999), so a reuse of one gives its
     /// caller what the unit's own reuse would. An instantiation with an
@@ -4579,7 +5020,8 @@ impl Sema<'_, '_> {
         let mut at = 0usize;
         let mut rows = Vec::new();
         let mut imported_delegations = Vec::new();
-        let mut key_ids = Vec::with_capacity(t.keys.len());
+        let mut key_ids: Vec<Option<SubstKeyId>> = Vec::with_capacity(t.keys.len());
+        let keys_before = self.ast.written_refs.subst_key_len();
         for k in &t.keys {
             let recs = &t.key_rows[at..at + k.rows as usize];
             at += k.rows as usize;
@@ -4701,6 +5143,15 @@ impl Sema<'_, '_> {
                         reach_short: &reach_short,
                     },
                 );
+                if let (Some(id), Some(sp)) = (id, &k.spelling) {
+                    // The run's first key the importer committed from
+                    // this image: its own keys, and the image's keys it
+                    // had already, are no record this run made.
+                    let first = (sp.run_start as usize..key_ids.len())
+                        .find_map(|i| key_ids[i].filter(|&k| k.index() >= keys_before));
+                    let run_start = first.map_or(id.index(), SubstKeyId::index);
+                    self.image_key_spelling(img, tys, cx.ids, id, sp, run_start);
+                }
                 if let Some(id) = id
                     && k.unaccounted != SUBST_NO_ACCOUNT
                     && !k.delegations.is_empty()
@@ -4709,6 +5160,11 @@ impl Sema<'_, '_> {
                 }
                 let mapped =
                     id.or_else(|| self.ast.written_refs.subst_key_of(kind, template, args, extra));
+                if let (None, Some(had), Some(sp)) = (id, mapped, &k.spelling) {
+                    // A key the importer had: the image's run is a later
+                    // run of it (§18.14.13).
+                    self.image_key_spelling(img, tys, cx.ids, had, sp, had.index());
+                }
                 Some(mapped)
             })();
             if let Some(mapped) = ok {
@@ -4801,6 +5257,65 @@ impl Sema<'_, '_> {
     ) -> Option<ArgListId> {
         let args = self.image_args_with_packs(img, tys, ids, recs, allow_holes)?;
         Some(self.ast.types.canonical_args(args))
+    }
+
+    /// Key `id`'s spelling from its record (spec/ast.md §18.14.13), its
+    /// run starting at key `run_start`: nothing when an argument or the
+    /// root does not rebuild, or the arguments are not the key's. A key
+    /// that has a record keeps it; the image's is another run of the key,
+    /// which marks the record order-dependent when the sugar differs or
+    /// the image's record was.
+    fn image_key_spelling(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        ids: &[DeclId],
+        id: SubstKeyId,
+        sp: &SpellRec,
+        run_start: usize,
+    ) {
+        let error = TemplateArg::ty(QualType::ERROR);
+        let holes = sp.args.contains(&ArgRec::Hole);
+        let Some(args) = self.image_args_with_packs(img, tys, ids, &sp.args, holes) else {
+            return;
+        };
+        let has_error = |l: ArgListId| self.ast.types.args(l).contains(&error);
+        if has_error(args)
+            || self.ast.types.args(args).iter().any(|a| match a.view() {
+                ArgView::Pack(l) => has_error(l),
+                _ => false,
+            })
+        {
+            return;
+        }
+        let root = match sp.root {
+            Some(q) => {
+                let q = self.image_ty(img, tys, ids, q);
+                if q == QualType::ERROR {
+                    return;
+                }
+                Some(q)
+            }
+            None => None,
+        };
+        let Some(rest) = kiln_ast::written_refs::SpellingRest::from_u8(sp.rest) else { return };
+        if self.ast.types.canonical_args(args) != self.ast.written_refs.subst_key(id).args {
+            return;
+        }
+        let rec = kiln_ast::written_refs::KeySpelling {
+            args,
+            written: sp.written,
+            rest,
+            formed: sp.formed,
+            root,
+            run_start: u32::try_from(run_start).unwrap_or(u32::MAX),
+            order_dependent: sp.order_dependent,
+        };
+        if self.ast.written_refs.subst_spelling(id).is_none() {
+            self.ast.written_refs.set_subst_spelling(id, rec);
+        } else if self.ast.written_refs.subst_spelling_differs(&self.ast, id, &rec) {
+            self.ast.written_refs.mark_subst_spelling_order_dependent(id);
+        }
     }
 
     /// Root slot `x` of a carried key (spec/ast.md §18.14.10): an
@@ -5023,6 +5538,7 @@ mod tests {
                 not_reached: Vec::new(),
                 reach_short: Vec::new(),
                 failure: None,
+                spelling: None,
             },
             KeyRec {
                 kind: SubstKind::DefaultArg as u8,
@@ -5042,6 +5558,7 @@ mod tests {
                 not_reached: Vec::new(),
                 reach_short: Vec::new(),
                 failure: None,
+                spelling: None,
             },
             KeyRec {
                 kind: SubstKind::PartialMatch as u8,
@@ -5071,6 +5588,7 @@ mod tests {
                 not_reached: vec![1],
                 reach_short: Vec::new(),
                 failure: None,
+                spelling: None,
             },
         ]
     }
@@ -5724,6 +6242,113 @@ mod tests {
         assert_eq!(t.subst_key(full_id).outcome, SubstOutcome::Failed);
         assert_eq!(t.subst_root(holed_id), &root);
         assert_eq!(t.subst_delegation_key(t.subst_delegations(full_id)[0]), Some(holed_id));
+    }
+
+    /// spec/ast.md §18.14.13: a key's spelling record survives the image
+    /// with a pack among its sugared arguments (a `decltype` element, kept
+    /// as written) and a root type as built, and the importer classifies
+    /// the pack's elements as written.
+    #[test]
+    fn key_spellings_with_packs_round_trip() {
+        use kiln_abi::Target;
+        use kiln_ast::types::{ArgView, TemplateArg, TypeView};
+        use kiln_ast::written_refs::{
+            KeySpelling, RootSlot, Spelling, SpellingForm, SpellingRest, SpellingSite, SubstKind,
+            SubstOutcome,
+        };
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("spelling.cppm", "  true  ".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let tu = producer.ast.tu;
+        let kind = SubstKind::Alias;
+        let e = producer.builder().bool_literal(QualType::BOOL, true, sm.loc(main, 2));
+        let dt = producer.ast.types.decltype_type(e, QualType::BOOL, None);
+        let int = TemplateArg::ty(QualType::INT);
+        let canon_pack = producer.ast.types.arg_list(&[TemplateArg::ty(QualType::BOOL), int]);
+        let canon = producer.ast.types.arg_list(&[int, TemplateArg::pack(canon_pack)]);
+        let sugar_pack = producer.ast.types.arg_list(&[TemplateArg::ty(dt), int]);
+        let sugared = producer.ast.types.arg_list(&[int, TemplateArg::pack(sugar_pack)]);
+        let built = producer.ast.types.pointer_to(dt);
+        let root = [RootSlot::ty(producer.ast.types.pointer_to(QualType::BOOL))];
+        let one = producer.ast.types.arg_list(&[int]);
+        let t = &mut producer.ast.written_refs;
+        // A key the next key's run committed, whose record a later run
+        // found order-dependent.
+        let d = t.commit_subst(kind, SubstOutcome::Substituted, tu, one, 0, &[], &root).unwrap();
+        let inner = KeySpelling {
+            args: one,
+            written: 1,
+            rest: SpellingRest::Default,
+            formed: true,
+            root: None,
+            run_start: 0,
+            order_dependent: true,
+        };
+        t.set_subst_spelling(d, inner);
+        let id = t.commit_subst(kind, SubstOutcome::Substituted, tu, canon, 0, &[], &root).unwrap();
+        let spelling = KeySpelling {
+            args: sugared,
+            written: 2,
+            rest: SpellingRest::Default,
+            formed: false,
+            root: Some(built),
+            run_start: 0,
+            order_dependent: false,
+        };
+        t.set_subst_spelling(id, spelling);
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        let mut refs = RefsRec::default();
+        writer.ref_keys(&[], &mut RefMemos::default(), &mut refs);
+        assert_eq!(refs.keys_left_out, [0, 0]);
+        let sp = refs.keys[1].spelling.as_ref().expect("the pack's spelling is carried");
+        assert!(matches!(sp.args.as_slice(), [ArgRec::Type(_), ArgRec::Pack(2), _, _]));
+        assert_eq!((sp.run_start, sp.order_dependent), (0, false));
+        writer.img.refs = Refs::Table(Box::new(refs));
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+
+        let bytes = encode(&writer.img);
+        let mut consumer = sema();
+        consumer.load_module_image("spelling.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        let types = &consumer.ast.types;
+        let t = &consumer.ast.written_refs;
+        assert_eq!(t.subst_key_len(), 2);
+        let (d, _) = t.subst_keys().next().unwrap();
+        let (id, _) = t.subst_keys().nth(1).unwrap();
+        let inner = *t.subst_spelling(d).expect("the inner key's spelling");
+        assert_eq!((inner.formed, inner.order_dependent, inner.run_start), (true, true, 0));
+        let sp = *t.subst_spelling(id).expect("the importer rebuilds the spelling");
+        assert_eq!((sp.written, sp.rest, sp.formed), (2, SpellingRest::Default, false));
+        // The run that made the inner key's record is the outer key's.
+        assert_eq!((sp.run_start, sp.order_dependent), (d.index() as u32, false));
+        let [_, pack] = types.args(sp.args) else { panic!("two arguments") };
+        let ArgView::Pack(elems) = pack.view() else { panic!("a pack") };
+        let ArgView::Type(first) = types.args(elems)[0].view() else { panic!("a type") };
+        assert!(matches!(types.view(first.ty()), TypeView::Decltype { .. }));
+        let root = sp.root.expect("the root as built");
+        assert!(matches!(types.view(root.ty()), TypeView::Pointer(_)));
+        assert_eq!(Some(types.canonical(root)), t.subst_root(id)[0].as_type());
+        let items = t.subst_spellings(&consumer.ast, id);
+        let site = SpellingSite::Arg { index: 1, elem: Some(0) };
+        assert!(
+            items.contains(&(site, Spelling::Written(SpellingForm::Arg(TemplateArg::ty(first))))),
+            "{items:?}"
+        );
     }
 
     #[test]

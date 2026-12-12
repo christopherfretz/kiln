@@ -19,20 +19,22 @@ use kiln_source::symbol::Interner;
 const SOURCE: &str = include_str!("odr_uses/probes.cpp");
 
 /// The design's group sizes (docs/design/wp-5133-odr-use-contract.md §4),
-/// grown by the rows of later reviews (closure members and the statics of
-/// templated functions in `templated`).
+/// grown by the rows of later reviews (closure members, the statics of
+/// templated functions, and a block-scope `extern`, a `cleanup` function
+/// and a static data member named by a class member access in
+/// `templated`).
 const GROUPS: &[(&str, usize)] = &[
     ("variables", 36),
     ("functions", 62),
     ("implicit", 75),
     ("coroutines", 16),
-    ("templated", 66),
+    ("templated", 70),
     ("instantiated", 54),
     ("recursion", 9),
 ];
 
 /// The totals at compat 22: exact, over-approximate, unknown.
-const EXPECTED: [usize; 3] = [312, 5, 1];
+const EXPECTED: [usize; 3] = [316, 5, 1];
 
 /// One annotated row: its group, tag and the entity's key (as the dump
 /// prints it, escapes included).
@@ -183,7 +185,7 @@ fn probe_table_has_no_under_approximation() {
     for &(g, n) in GROUPS {
         assert_eq!(sizes.get(g).copied().unwrap_or(0), n, "rows in group {g}");
     }
-    assert_eq!(rows.len(), 318);
+    assert_eq!(rows.len(), 322);
     let mut problems = Vec::new();
     let mut table = String::new();
     for version in [19, 22] {
@@ -433,9 +435,10 @@ fn closure_members_roll_up() {
 
 /// A static or `thread_local` local of a templated function, named where
 /// the instantiation keeps the definition's node (a template argument, an
-/// array bound): each copy is used with kind `PatternUnheld`, and the
-/// pattern's variable through them (D3, spec/ast.md §29.6.5). Unevaluated
-/// operands stay `NotUsed`.
+/// array bound): the pattern's variable and each copy are used with kind
+/// `PatternInstantiated`, the pattern's variable also through the copies
+/// (D3, spec/ast.md §29.6.5). A template no instantiation uses and
+/// unevaluated operands leave them `NotUsed`.
 #[test]
 fn d3_witness_of_a_local_of_a_template() {
     let src = "template<int*> struct X {};\n\
@@ -456,10 +459,12 @@ fn d3_witness_of_a_local_of_a_template() {
                template<class T> int z() { static int s; X<&s> x; (void)x; return 0; }\n";
     let specs =
         ["g3<int>()::s", "g4<int>()::s", "g6<int>()::s", "Outer::g7<int>()::s", "C<int>::m()::s"];
-    assert_used_with(src, &specs, OdrUseKind::PatternUnheld);
+    assert_used_with(src, &specs, OdrUseKind::PatternInstantiated);
     let patterns = ["g3()::s", "g4()::s", "g6()::s", "Outer::g7()::s", "C::m()::s", "g5()::s"];
     assert_used_with(src, &patterns, OdrUseKind::ViaSpecialization);
     assert_used_with(src, &["g5<int>()::s"], OdrUseKind::Named);
+    // Named by a template no instantiation uses: the witness's unit was
+    // never instantiated, so it gives nothing ([temp.inst]/11).
     for version in [19, 22] {
         for key in ["u()::s", "u<int>()::s", "z()::s"] {
             let a = answer_of(src, version, key);
@@ -619,4 +624,99 @@ fn subobject_destructors_are_held_by_the_destructor() {
         let row = dump.lines().find(|l| l.contains("\"M::~M()\"")).expect("a row");
         assert!(row.ends_with("in \"A1::~A1()\""), "kiln {version}: {row}");
     }
+}
+
+/// A pattern witness is a use of the entity it names and of every entity
+/// an instantiation declares from it, whatever scope declares either
+/// (spec/ast.md §29.6.5): a block-scope `extern` names the namespace-scope
+/// variable, before or after that variable's own declaration.
+#[test]
+fn d3_witness_reaches_the_entity_an_instantiation_declares() {
+    let src = "template<int*> struct X {};\n\
+               int ge; int gc; int gd;\n\
+               template<class T> int f1() { extern int ge; X<&ge> x; (void)x; return 0; }\n\
+               int u1 = f1<int>();\n\
+               template<class T> int f3() { extern int gc; int a[&gc != nullptr ? 2 : 1]; return (int)sizeof a; }\n\
+               int u3 = f3<int>();\n\
+               template<class T> int f4() { extern int gd; return [](auto) { X<&gd> x; (void)x; return 0; }(1); }\n\
+               int u4 = f4<int>();\n\
+               template<class T> int h1() { extern int ha; X<&ha> x; (void)x; return 0; }\n\
+               int v1 = h1<int>();\n\
+               int ha;\n\
+               namespace N { template<class T> int h2() { extern int hb; X<&hb> x; (void)x; return 0; } int hb; }\n\
+               int v2 = N::h2<int>();\n\
+               template<class T> int h3() { extern int hc; return [](auto) { X<&hc> x; (void)x; return 0; }(1); }\n\
+               int v3 = h3<int>();\n\
+               int hc;\n\
+               template<class T> int h4() { extern int hd; X<&hd> x; (void)x; return 0; }\n\
+               int hd;\n\
+               template<class T> int h5() { extern int he; X<&he> x; (void)x; return 0; }\n\
+               int v5 = h5<int>() + h5<long>();\n\
+               int he;\n\
+               template<class T> struct A { int m() { extern int hf; X<&hf> x; (void)x; return 0; } };\n\
+               int v6 = A<int>().m();\n\
+               int hf;\n";
+    let vars = ["ge", "gc", "gd", "ha", "N::hb", "hc", "he", "hf"];
+    assert_used_with(src, &vars, OdrUseKind::PatternInstantiated);
+    for version in [19, 22] {
+        // No instantiation declares `hd` from the template's declaration.
+        let a = answer_of(src, version, "hd");
+        assert_eq!(a.state, OdrUseState::NotUsed, "kiln {version}: hd: {a:?}");
+    }
+    // A `cleanup` function the instantiation declares from the one the
+    // definition names: a block-scope function declaration, a member of
+    // the current instantiation, a member of a local class.
+    let src = "template<class T> int c1() { void cl(int*); int v __attribute__((cleanup(cl))) = 0; return v; }\n\
+               int w1 = c1<int>();\n\
+               void cl(int*) {}\n\
+               template<class T> struct C {\n\
+                 static void sf(int*) {}\n\
+                 int m() { int v __attribute__((cleanup(sf))) = 0; return v; }\n\
+               };\n\
+               int w2 = C<int>().m();\n\
+               template<class T> int c3() {\n\
+                 struct L { static void lf(int*) {} };\n\
+                 int v __attribute__((cleanup(L::lf))) = 0; return v;\n\
+               }\n\
+               int w3 = c3<int>();\n";
+    let fns = ["cl(int *)", "C<int>::sf(int *)", "c3<int>()::L::lf(int *)"];
+    assert_used_with(src, &fns, OdrUseKind::Implicit);
+    // A static data member named by a class member access.
+    let src = "template<int*> struct X {};\n\
+               struct S { static int sc; static int sd; template<class U> static int svt; };\n\
+               S gs;\n\
+               template<class T> int m1(S s) { X<&s.sc> x; (void)x; return 0; }\n\
+               int w3 = m1<int>(S());\n\
+               template<class T> int m2() { int a[&gs.sd != nullptr ? 2 : 1]; return (int)sizeof a; }\n\
+               int w4 = m2<int>();\n\
+               template<class T> int m3() { X<&gs.svt<long>> x; (void)x; return 0; }\n\
+               int w5 = m3<int>();\n";
+    assert_used_with(src, &["S::sc", "S::sd", "S::svt<long>"], OdrUseKind::PatternInstantiated);
+}
+
+/// The kinds of a derived answer are the union over every clause that
+/// applies, in no order of discovery: the same at every clang level
+/// (spec/ast.md §29.6.5).
+#[test]
+fn derived_kinds_do_not_depend_on_the_clang_level() {
+    let src = "template<int*> struct X {};\n\
+               template<class T> int b1() { auto l = [](auto) { static int s; X<&s> x; (void)x; return 0; }; return l(1); }\n\
+               int ub1 = b1<int>();\n\
+               template<class T> int b6(T) { static int s; X<&s> x; (void)x; return [](auto) { static thread_local int t; int a[&t ? 1 : 2]; return (int)sizeof a; }(1); }\n\
+               int ub6 = b6(1);\n";
+    let (a, da, ea) = parse_at(src, 19, true);
+    let (b, db, eb) = parse_at(src, 22, true);
+    assert_eq!((ea, eb), (0, 0));
+    let mut both = 0;
+    for (key, x) in &a {
+        let y = b.get(key).unwrap_or_else(|| panic!("kiln 22: no entity {key}"));
+        let (Some(x), Some(y)) = (x, y) else { continue };
+        assert_eq!((x.state, x.kinds), (y.state, y.kinds), "{key}\n{da}\n{db}");
+        if x.kinds.contains(OdrUseKind::PatternInstantiated)
+            && x.kinds.contains(OdrUseKind::ViaSpecialization)
+        {
+            both += 1;
+        }
+    }
+    assert!(both > 0, "a copy that is itself templated has both kinds\n{da}");
 }

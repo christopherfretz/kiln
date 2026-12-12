@@ -200,7 +200,11 @@ impl Sema<'_, '_> {
         );
         let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor_ex(class, args, style, actual);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if sel == Selected::Missing
             && style == InitStyle::Direct
             && !args.is_empty()
@@ -496,7 +500,11 @@ impl Sema<'_, '_> {
         };
         let collecting = self.push_attempt_collector();
         let c = self.construct_class(to, &[e], InitStyle::Copy, site);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let Some(c) = c else {
             if !attempts.is_empty() {
                 self.propagate_selection_attempts(attempts);

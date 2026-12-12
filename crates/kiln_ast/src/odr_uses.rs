@@ -305,12 +305,27 @@ struct DmiMark {
     kind: OdrUseKind,
 }
 
+/// What the derived clauses add to one entity: the union of their kinds
+/// and one witness. The witness is chosen by a fixed rule, so the answer
+/// does not depend on hash order (spec/ast.md §29.6.5, "Kinds and the
+/// witness of a derived answer"): a clause of the entity's own (a consumed
+/// default member initializer, D3, D1, then D2) goes before a roll-up
+/// (`ViaSpecialization`); within each,
+/// the first in the order of [`Derived::compute`], which iterates
+/// witnesses and edges in the order they were made and declarations in
+/// declaration order.
+#[derive(Clone, Copy, Debug)]
+struct DerivedUse {
+    kinds: OdrUseKinds,
+    kind: OdrUseKind,
+    loc: Loc,
+}
+
 /// What the derived clauses add, computed once on the first query.
 #[derive(Debug, Default)]
 struct Derived {
-    /// First declaration -> the kind of the derived clause that makes it
-    /// used and its witness location.
-    used: FxHashMap<DeclId, (OdrUseKind, Loc)>,
+    /// First declaration -> what the derived clauses give it.
+    used: FxHashMap<DeclId, DerivedUse>,
     /// The entities named by a default member initializer that no
     /// initialization consumed (`UnconsumedDefault`).
     unconsumed: FxHashSet<DeclId>,
@@ -339,15 +354,21 @@ pub struct OdrUses {
     /// The fields (first declarations) whose default member initializer
     /// an initialization consumed (`Builder::default_init`).
     dmi_consumed: FxHashSet<DeclId>,
-    /// Pattern witnesses on a variable local to the template being
-    /// defined: the variable (first declaration) and the first witness's
-    /// location. D3 reaches its copies in the instantiations
-    /// ([`OdrUses::note_local_link`]).
-    local_patterns: FxHashMap<DeclId, Loc>,
-    /// A variable local to a function an instantiation defined (first
-    /// declaration) -> the pattern's variable it was declared from: the
-    /// substituter's map of locals, which `instantiated_from` does not
-    /// record, followed by the roll-up and by D3.
+    /// The declared-from edges of block-scope declarations, in the order
+    /// they were made: (the entity a declaration of an instantiation
+    /// declares, the entity the template definition's declaration it was
+    /// declared from declares), both first declarations and distinct. D3
+    /// follows them from a witnessed entity to every entity declared
+    /// from it; the roll-up follows them the other way.
+    decl_edges: Vec<(DeclId, DeclId)>,
+    decl_edge_seen: FxHashSet<(DeclId, DeclId)>,
+    /// The edge of an entity that only one declaration declares (a
+    /// variable local to a function an instantiation defined): the
+    /// pattern's variable, a step of [`pattern_chain`], which
+    /// `instantiated_from` does not record. An entity with linkage (a
+    /// block-scope `extern` or function declaration names a
+    /// namespace-scope entity) may be declared from several templates
+    /// and has no entry here.
     local_links: FxHashMap<DeclId, DeclId>,
     /// A closure type an instantiation rebuilt (first declaration) -> the
     /// pattern closure type. Each member of the rebuilt closure continues
@@ -488,32 +509,23 @@ impl OdrUses {
         }
     }
 
-    /// Links the variable `inst`, local to a function an instantiation
-    /// defined, to the pattern's variable `pattern` it was declared from
-    /// (both first declarations): the roll-up continues to `pattern`, and
-    /// a pattern witness on `pattern` reaches `inst` (D3).
-    pub fn note_local_link(&mut self, inst: DeclId, pattern: DeclId) {
-        if self.on && inst != pattern {
-            self.local_links.insert(inst, pattern);
+    /// Records that the entity `inst` is declared by a block-scope
+    /// declaration an instantiation made from the template definition's
+    /// declaration of the entity `pattern` (both first declarations).
+    /// `own` says that `inst` is declared by that one declaration only (a
+    /// block-scope variable definition): the roll-up then continues from
+    /// `inst` to `pattern` as a step of [`pattern_chain`].
+    pub fn note_decl_edge(&mut self, inst: DeclId, pattern: DeclId, own: bool) {
+        if !self.on || inst == pattern {
+            return;
+        }
+        if self.decl_edge_seen.insert((inst, pattern)) {
+            self.decl_edges.push((inst, pattern));
             self.forget_derived();
         }
-    }
-
-    /// Records a pattern witness at `loc` on `first`, a variable local to
-    /// the template being defined (spec/ast.md §29.6.5, D3): the variable
-    /// gets `pattern` and the kind `Pattern`, and each copy of it in an
-    /// instantiation ([`OdrUses::note_local_link`]) is used.
-    pub fn note_local_pattern(&mut self, first: DeclId, loc: Loc, holder: Option<DeclId>) {
-        self.forget_derived();
-        self.marks += 1;
-        let row = self.rows.entry(first).or_insert(Row {
-            kinds: OdrUseKinds::EMPTY,
-            witness: None,
-            pattern: None,
-        });
-        row.kinds.insert(OdrUseKind::Pattern);
-        row.pattern.get_or_insert(OdrWitness { loc, holder, kind: OdrUseKind::Pattern });
-        self.local_patterns.entry(first).or_insert(loc);
+        if own {
+            self.local_links.insert(inst, pattern);
+        }
     }
 
     /// Records that the pattern witness of `first` at `loc` was made for a
@@ -540,72 +552,20 @@ impl OdrUses {
 }
 
 impl Derived {
-    /// D3 (spec/ast.md §29.6.5): the pattern witnesses, the copies of a
-    /// template's locals, and the roll-up of records made before their
-    /// chain was linked.
-    fn d3(ast: &Ast, rec: &OdrUses, used: &mut FxHashMap<DeclId, (OdrUseKind, Loc)>) {
-        // A pattern witness makes its entity used when its instantiation
-        // unit was instantiated in this unit (`PatternInstantiated`), or
-        // when it has no tracked unit (`PatternUnheld`, fail-closed). A
-        // unit that is not itself templated (a generic lambda in an
-        // ordinary function) counts as instantiated. Every templated
-        // entity of the entity's chain is used too (`ViaSpecialization`),
-        // as for D1 and D2.
-        for p in &rec.patterns {
-            let kind = match p.unit {
-                None => OdrUseKind::PatternUnheld,
-                Some(u) => {
-                    let pe = pattern_end(ast, u);
-                    if rec.instantiated.contains(&pe) || !templated_unit(ast, pe) {
-                        OdrUseKind::PatternInstantiated
-                    } else {
-                        continue;
-                    }
-                }
-            };
-            put_derived(ast, used, p.entity, kind, p.loc);
-        }
-        // D3 on a local of a template: the instantiation keeps the
-        // pattern's node, which names the pattern's variable, so each copy
-        // of the variable an instantiation declared is used, through every
-        // level of instantiation (a generic lambda's specialization in a
-        // function template's).
-        if !rec.local_patterns.is_empty() {
-            for &inst in rec.local_links.keys() {
-                let hit = pattern_chain(ast, inst)
-                    .into_iter()
-                    .find_map(|p| rec.local_patterns.get(&p).copied());
-                if let Some(at) = hit {
-                    put_derived(ast, used, inst, OdrUseKind::PatternUnheld, at);
-                }
-            }
-        }
-        // The roll-up of a record made before its chain was linked: the
-        // eager roll-up at the mark (`Sema::note_odr_use`) covers the rest.
-        for (&e, row) in &rec.rows {
-            if let Some(w) = row.witness {
-                for p in pattern_chain(ast, e) {
-                    if rec.rows.get(&p).is_none_or(|r| r.witness.is_none()) {
-                        used.entry(p).or_insert((OdrUseKind::ViaSpecialization, w.loc));
-                    }
-                }
-            }
-        }
-    }
-
     fn compute(ast: &Ast, rec: &OdrUses) -> Derived {
-        let mut used: FxHashMap<DeclId, (OdrUseKind, Loc)> = FxHashMap::default();
+        let mut map: FxHashMap<DeclId, DerivedUse> = FxHashMap::default();
+        let used = &mut map;
         // Default member initializers (spec/ast.md §29.6.5): a mark made
         // in one counts when an initialization consumed it.
         let mut unconsumed: FxHashSet<DeclId> = FxHashSet::default();
         for m in &rec.dmi {
             if rec.dmi_consumed.contains(&m.field) {
-                put_derived(ast, &mut used, m.entity, OdrUseKind::DefaultMemberInit, m.loc);
+                put_derived(ast, used, m.entity, OdrUseKind::DefaultMemberInit, m.loc);
             } else if m.kind.is_odr() {
                 unconsumed.insert(m.entity);
             }
         }
-        Derived::d3(ast, rec, &mut used);
+        Self::d3(ast, rec, used);
         // D2: the classes a constructor (destructor) definition of this
         // unit uses the allocation (deallocation) functions of: its own
         // class and, closed over the bases, every base. Each class keeps
@@ -659,7 +619,7 @@ impl Derived {
             if templated(ast, f) {
                 continue;
             }
-            put_derived(ast, &mut used, f, OdrUseKind::Virtual, ast.decls.get(f).loc());
+            put_derived(ast, used, f, OdrUseKind::Virtual, ast.decls.get(f).loc());
         }
         for f in alloc {
             if templated(ast, f) {
@@ -683,10 +643,124 @@ impl Derived {
                 None
             };
             if let Some(at) = hit {
-                put_derived(ast, &mut used, f, OdrUseKind::ClassAllocation, at);
+                put_derived(ast, used, f, OdrUseKind::ClassAllocation, at);
             }
         }
-        Derived { used, unconsumed }
+        Self::roll_up_edges(ast, rec, used);
+        Derived { used: map, unconsumed }
+    }
+
+    /// D3 and the roll-up of the recorded uses (spec/ast.md §29.6.5).
+    fn d3(ast: &Ast, rec: &OdrUses, used: &mut FxHashMap<DeclId, DerivedUse>) {
+        // D3 (spec/ast.md §29.6.5): a pattern witness makes its entity
+        // used, whatever it is, when its instantiation unit was
+        // instantiated in this unit (`PatternInstantiated`) or when it has
+        // no tracked unit (`PatternUnheld`, fail-closed). A unit that is
+        // not itself templated (a generic lambda in an ordinary function)
+        // counts as instantiated. One entry per entity and kind, in record
+        // order.
+        let mut d3: Vec<(DeclId, Loc, OdrUseKind)> = Vec::new();
+        let mut d3_seen: FxHashSet<(DeclId, OdrUseKind)> = FxHashSet::default();
+        for p in &rec.patterns {
+            let kind = match p.unit {
+                None => OdrUseKind::PatternUnheld,
+                Some(u) => {
+                    let pe = pattern_end(ast, u);
+                    if rec.instantiated.contains(&pe) || !templated_unit(ast, pe) {
+                        OdrUseKind::PatternInstantiated
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            if d3_seen.insert((p.entity, kind)) {
+                d3.push((p.entity, p.loc, kind));
+            }
+        }
+        // D3 across instantiation: the position an instantiation keeps
+        // names the declaration of the template definition, and the
+        // instantiation uses the entity its own declaration declares. So
+        // every entity declared from a witnessed one, through every level
+        // of instantiation, is used as well, with the kind and witness of
+        // the entry it is first reached from (breadth first, edges in the
+        // order they were made).
+        if !rec.decl_edges.is_empty() && !d3.is_empty() {
+            let mut from: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
+            for &(inst, pattern) in &rec.decl_edges {
+                from.entry(pattern).or_default().push(inst);
+            }
+            let mut i = 0;
+            while i < d3.len() {
+                let (p, at, kind) = d3[i];
+                i += 1;
+                if let Some(insts) = from.get(&p) {
+                    for &e in insts {
+                        if d3_seen.insert((e, kind)) {
+                            d3.push((e, at, kind));
+                        }
+                    }
+                }
+            }
+        }
+        for &(e, at, kind) in &d3 {
+            put_derived(ast, used, e, kind, at);
+        }
+        // The roll-up of the recorded uses, in declaration order: the
+        // eager roll-up at the mark (`Sema::note_odr_use`) misses a record
+        // made before its chain was linked. Every entity of the chain
+        // takes the kind, so the kinds do not depend on which came first.
+        let mut recorded: Vec<(DeclId, Loc)> =
+            rec.rows.iter().filter_map(|(&e, r)| r.witness.map(|w| (e, w.loc))).collect();
+        recorded.sort_unstable_by_key(|&(e, _)| e);
+        for &(e, at) in &recorded {
+            for p in pattern_chain(ast, e) {
+                roll_up(used, p, at);
+            }
+        }
+    }
+
+    /// The roll-up along the declared-from edges (spec/ast.md §29.6.5).
+    fn roll_up_edges(ast: &Ast, rec: &OdrUses, used: &mut FxHashMap<DeclId, DerivedUse>) {
+        // The roll-up along every declared-from edge, which `pattern_chain`
+        // follows only for an entity one declaration declares (an entity
+        // with linkage is declared from each template that declares it at
+        // block scope): breadth first from the used entities, edges in the
+        // order they were made, through every level of instantiation.
+        if !rec.decl_edges.is_empty() {
+            let mut to: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
+            for &(inst, pattern) in &rec.decl_edges {
+                to.entry(inst).or_default().push(pattern);
+            }
+            let use_at = |used: &FxHashMap<DeclId, DerivedUse>, e: DeclId| match rec
+                .rows
+                .get(&e)
+                .and_then(|r| r.witness)
+            {
+                Some(w) => Some(w.loc),
+                None => used.get(&e).map(|u| u.loc),
+            };
+            let mut work: Vec<DeclId> = Vec::new();
+            let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+            for &(inst, _) in &rec.decl_edges {
+                if use_at(used, inst).is_some() && seen.insert(inst) {
+                    work.push(inst);
+                }
+            }
+            let mut i = 0;
+            while i < work.len() {
+                let e = work[i];
+                i += 1;
+                let Some(at) = use_at(used, e) else { continue };
+                for &pattern in to.get(&e).map_or(&[][..], Vec::as_slice) {
+                    for p in std::iter::once(pattern).chain(pattern_chain(ast, pattern)) {
+                        roll_up(used, p, at);
+                        if to.contains_key(&p) && seen.insert(p) {
+                            work.push(p);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -694,21 +768,42 @@ impl Derived {
 /// every templated entity of its chain ([`pattern_chain`]).
 fn put_derived(
     ast: &Ast,
-    used: &mut FxHashMap<DeclId, (OdrUseKind, Loc)>,
+    used: &mut FxHashMap<DeclId, DerivedUse>,
     f: DeclId,
     kind: OdrUseKind,
     at: Loc,
 ) {
-    used.entry(f).or_insert((kind, at));
-    for p in pattern_chain(ast, f) {
-        used.entry(p).or_insert((OdrUseKind::ViaSpecialization, at));
+    match used.get_mut(&f) {
+        Some(u) => {
+            // A clause of the entity's own goes before a roll-up.
+            if u.kind == OdrUseKind::ViaSpecialization {
+                (u.kind, u.loc) = (kind, at);
+            }
+            u.kinds.insert(kind);
+        }
+        None => {
+            used.insert(f, DerivedUse { kinds: OdrUseKinds::of(kind), kind, loc: at });
+        }
     }
+    for p in pattern_chain(ast, f) {
+        roll_up(used, p, at);
+    }
+}
+
+/// Records the roll-up (`ViaSpecialization`) of a use at `at` on `p`.
+fn roll_up(used: &mut FxHashMap<DeclId, DerivedUse>, p: DeclId, at: Loc) {
+    let k = OdrUseKind::ViaSpecialization;
+    used.entry(p).and_modify(|u| u.kinds.insert(k)).or_insert(DerivedUse {
+        kinds: OdrUseKinds::of(k),
+        kind: k,
+        loc: at,
+    });
 }
 
 /// The declaration first declaration `p` was instantiated or rebuilt
 /// from, as a first declaration: its `instantiated_from`, else the
 /// pattern's variable of a local an instantiation declared
-/// ([`OdrUses::note_local_link`]), else the member of the same role of the
+/// ([`OdrUses::note_decl_edge`]), else the member of the same role of the
 /// pattern closure of a closure type an instantiation rebuilt
 /// ([`OdrUses::note_closure_pattern`]).
 fn pattern_step(ast: &Ast, p: DeclId) -> Option<DeclId> {
@@ -907,15 +1002,15 @@ impl Ast {
                 pattern,
             });
         }
+        let derived = rec.derived(self).used.get(&first).copied();
+        if let Some(u) = derived {
+            kinds = OdrUseKinds(kinds.0 | u.kinds.0);
+        }
         if let Some(w) = row.and_then(|r| r.witness) {
-            if let Some(&(k, _)) = rec.derived(self).used.get(&first) {
-                kinds.insert(k);
-            }
             return Some(OdrUse { state: OdrUseState::Used, kinds, witness: Some(w), pattern });
         }
-        if let Some(&(kind, loc)) = rec.derived(self).used.get(&first) {
-            kinds.insert(kind);
-            let w = OdrWitness { loc, holder: None, kind };
+        if let Some(u) = derived {
+            let w = OdrWitness { loc: u.loc, holder: None, kind: u.kind };
             return Some(OdrUse { state: OdrUseState::Used, kinds, witness: Some(w), pattern });
         }
         if rec.derived(self).unconsumed.contains(&first) {
@@ -1009,9 +1104,9 @@ mod tests {
     /// The records survive a snapshot round trip (spec/ast.md §29.6.11):
     /// a restored PCH prefix keeps its marks, pattern witnesses and
     /// instantiated units, its default member initializer marks, and the
-    /// links from an instantiation to its pattern (closure links, local
-    /// links, local pattern witnesses, implicit sites). Only the query
-    /// cache is left out.
+    /// links from an instantiation to its pattern (closure links,
+    /// declared-from edges and local links, implicit sites). Only the
+    /// query cache is left out.
     #[test]
     fn records_survive_a_snapshot_round_trip() {
         let id = DeclId::new;
@@ -1024,8 +1119,8 @@ mod tests {
         r.note_dmi(id(5), id(6), at(12), OdrUseKind::Named);
         r.note_dmi_consumed(id(5));
         r.note_closure_pattern(id(7), id(8));
-        r.note_local_link(id(9), id(10));
-        r.note_local_pattern(id(10), at(13), Some(id(4)));
+        r.note_decl_edge(id(9), id(10), true);
+        r.note_decl_edge(id(11), id(10), false);
         r.note_implicit_site(id(3), at(11));
         let bytes = kiln_snap::to_bytes(&r);
         let back: OdrUses = kiln_snap::from_bytes(&bytes).expect("restore");
@@ -1036,7 +1131,9 @@ mod tests {
         assert!(back.dmi.len() == 1 && back.dmi_consumed.contains(&id(5)));
         assert_eq!(back.closure_links.get(&id(7)), Some(&id(8)));
         assert_eq!(back.local_links.get(&id(9)), Some(&id(10)));
-        assert_eq!(back.local_patterns.get(&id(10)), Some(&at(13)));
+        assert_eq!(back.decl_edges, [(id(9), id(10)), (id(11), id(10))]);
+        assert!(back.decl_edge_seen.contains(&(id(11), id(10))));
+        assert!(!back.local_links.contains_key(&id(11)));
         assert!(back.is_implicit_site(id(3), at(11)));
     }
 

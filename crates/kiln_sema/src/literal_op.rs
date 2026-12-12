@@ -374,7 +374,11 @@ impl Sema<'_, '_> {
             let callee = s.act_on_call_name_dn(DeclName::literal_operator(sfx), ud_loc);
             s.act_on_call(callee, args, loc, loc)
         });
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !attempts.is_empty() {
             self.stash_expr_attempts(call, attempts);
         }

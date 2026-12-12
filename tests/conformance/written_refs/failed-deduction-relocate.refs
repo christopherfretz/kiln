@@ -22,10 +22,14 @@ keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::
 keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=11:31
 keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@20:26
 keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@21:40
+keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0>@11:36 for=written:expr@20:26@20:20
+keys  key=deduce:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:from::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0>@11:36 for=written:expr@21:40@21:34
 keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=16:31
 keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@20:46
 keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@22:38
+keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0>@16:36 for=written:expr@20:46@20:42
+keys  key=deduce:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:to::pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0>@16:36 for=written:expr@22:38@22:34
 token-less  12:25  builtin-conversion -> (builtin) in=from::pick@12:6 how=builtin
 token-less  17:25  builtin-conversion -> (builtin) in=to::pick@17:6 how=builtin
 token-less  20:40  builtin-conversion -> (builtin) in=use@20:5 how=builtin

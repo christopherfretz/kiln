@@ -216,6 +216,7 @@ impl Substituter<'_, '_, '_> {
         if nodes.is_empty() {
             return;
         }
+        self.note_instantiated_cleanup_uses(&nodes);
         let mut out = self.subst_attr_nodes(spec, def, &nodes);
         self.instantiated_pure_const(spec, &mut out);
         self.sema.builder().append_attrs(spec, &out);
@@ -443,9 +444,36 @@ impl Substituter<'_, '_, '_> {
         if nodes.is_empty() || ast.attrs.of_decl(spec) != kiln_ast::ids::ListId::EMPTY {
             return;
         }
+        self.note_instantiated_cleanup_uses(&nodes);
         let mut out = self.subst_attr_nodes(spec, def, &nodes);
         self.instantiated_pure_const(spec, &mut out);
         let _ = self.sema.builder().attach_attrs(spec, &out);
+    }
+
+    /// Records the odr-use an instantiated variable's `cleanup` attribute
+    /// makes (spec/ast.md §29.6.5, D3): the copied attribute keeps the
+    /// function the template definition names, and the instantiation
+    /// calls the one it declared from it (a block-scope function
+    /// declaration, a member of the current instantiation or of a local
+    /// class), which is recorded `Implicit` when it is another entity. A
+    /// record only: `USED` is unchanged, and the lookup declares nothing.
+    fn note_instantiated_cleanup_uses(&mut self, nodes: &[(AttrId, AttrNode)]) {
+        if !self.sema.ast.odr_uses.is_on() {
+            return;
+        }
+        for &(_, node) in nodes {
+            // A checked node's `a` is the function (`AttrNode::CHECKED`).
+            if node.kind != AttrKind::CLEANUP || !node.is_checked() {
+                continue;
+            }
+            let Some(f) = DeclId::from_raw(node.a) else { continue };
+            let Some(x) = self.declared_instantiation_of(f) else { continue };
+            let (x, f) = (self.sema.ast.first(x), self.sema.ast.first(f));
+            if x != f {
+                let loc = kiln_source::Loc::from_raw(node.b);
+                self.sema.note_odr_use(x, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
+            }
+        }
     }
 
     /// The attributes of pattern parameter `p` for its instantiation
