@@ -1,0 +1,819 @@
+diff --git a/crates/kiln_ast/src/ns_lookup_split.rs b/crates/kiln_ast/src/ns_lookup_split.rs
+index 7e95741e4..d14fbe506 100644
+--- a/crates/kiln_ast/src/ns_lookup_split.rs
++++ b/crates/kiln_ast/src/ns_lookup_split.rs
+@@ -1099,9 +1099,36 @@ impl OpeningSplit {
+                 return Ok(renamed);
+             }
+         }
++        // WP-5160: a using-directive whose nominee keeps a part on the
++        // retained side, and whose text no longer nominates a part of it,
++        // keeps nominating the retained part. The client respells it; the
++        // moved part is nominated only by a directive the client adds. The
++        // rooted path must nominate the retained part here, and the caller
++        // marks the directives without a certifiable respelling as dangling.
++        if !alias
++            && at.is_file()
++            && !self.dangling.contains(&decl)
++            && let Some(kept) = self.retained_part(original)
++        {
++            let full = lookup.path(kept)?.ok_or(refuse)?;
++            if lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(kept) {
++                self.renamed.borrow_mut().insert(decl);
++                return Ok(kept);
++            }
++        }
+         Err(refuse)
+     }
+ 
++    /// The part of namespace `primary` that stays on the retained side, when
++    /// the split affects the namespace and some opening or segment of it
++    /// stays.
++    fn retained_part(&self, primary: DeclId) -> Option<NsRef> {
++        let kept = NsRef::Real(primary);
++        (self.affected_primaries.contains(&primary)
++            && self.ns_starts.get(&kept).is_some_and(|starts| !starts.is_empty()))
++        .then_some(kept)
++    }
++
+     /// The destination of namespace `primary` when the split moves every
+     /// opening and segment of it, so no part stays on the retained side.
+     fn renamed_whole(&self, primary: DeclId) -> Option<NsRef> {
+@@ -1334,6 +1361,17 @@ impl NamespaceLookupAt<'_, '_> {
+         split.written_target(self, directive)
+     }
+ 
++    /// The projected namespace that encloses the namespace written
++    /// using-directive `directive` nominates in this split projection
++    /// (WP-5160): the target that respells the directive's qualifier.
++    ///
++    /// # Errors
++    /// As [`Self::split_directive_nominee`].
++    pub fn split_directive_owner(&self, directive: DeclId) -> Result<NsRef, NsViewError> {
++        let nominee = self.split_directive_nominee(directive)?;
++        self.parent(nominee).ok_or(NsViewError::Unanswerable(directive))
++    }
++
+     /// The renamed namespace that written using-directive `directive`
+     /// nominates in this split projection although its text no longer finds
+     /// it (WP-5136), or `None` when its text finds its nominee. The client
+@@ -1362,11 +1400,14 @@ impl NamespaceLookupAt<'_, '_> {
+     #[must_use]
+     pub fn split_renamed_directive_candidates(&self) -> Vec<(WrittenRefId, DeclId)> {
+         let Some(split) = &self.split else { return Vec::new() };
++        // WP-5160: a nominee that keeps a retained part is a candidate too.
+         let renamed: HashSet<DeclId> = split
+-            .by_original
+-            .keys()
++            .affected_primaries
++            .iter()
+             .copied()
+-            .filter(|&primary| split.renamed_whole(primary).is_some())
++            .filter(|&primary| {
++                split.renamed_whole(primary).is_some() || split.retained_part(primary).is_some()
++            })
+             .collect();
+         if renamed.is_empty() {
+             return Vec::new();
+diff --git a/crates/kiln_driver/src/requal.rs b/crates/kiln_driver/src/requal.rs
+index 474f7e91b..9cd6f9ded 100644
+--- a/crates/kiln_driver/src/requal.rs
++++ b/crates/kiln_driver/src/requal.rs
+@@ -280,6 +280,29 @@ impl<'a, 'c> RequalSession<'a, 'c> {
+             .ok_or(RequalReason::NotNamespaceMember)
+     }
+ 
++    /// The `UsingDirective` rows of the written using-directives this session
++    /// reads by a respelling (WP-5136, WP-5160): the directive's text no
++    /// longer nominates a part of its nominee, and the session answers every
++    /// other query as if the client had respelled it. The client must respell
++    /// each of them with a spelling certified on its row; a plan that leaves
++    /// one as written is not certified. Empty for a session that is not a
++    /// split session.
++    #[must_use]
++    pub fn respelled_directives(&self) -> Vec<WrittenRefId> {
++        if !self.opening_split {
++            return Vec::new();
++        }
++        let Ok(lookup) = self.edited_lookup() else { return Vec::new() };
++        lookup
++            .split_renamed_directive_candidates()
++            .into_iter()
++            .filter(|&(_, directive)| {
++                matches!(lookup.split_directive_renamed(directive), Ok(Some(_)))
++            })
++            .map(|(row, _)| row)
++            .collect()
++    }
++
+     /// Returns the projected semantic namespace of the entity denoted by written
+     /// reference `row` in this session's edited program, failing closed when the
+     /// reference is invalid, dependent, unresolved, ambiguous, non-namespace, or
+@@ -643,11 +666,8 @@ pub fn respell_admissible_projected(
+     replaced: u8,
+     rooted: bool,
+ ) -> Result<Vec<Symbol>, RequalReason> {
+-    let whole = if session.opening_split {
+-        split::whole_nomination_target(session, row, replaced)?
+-    } else {
+-        None
+-    };
++    let whole =
++        if session.opening_split { split::directive_target(session, row, replaced)? } else { None };
+     let target = match whole {
+         Some(nominee) => nominee,
+         None => session.projected_ref_owner(row)?,
+diff --git a/crates/kiln_driver/src/requal/split.rs b/crates/kiln_driver/src/requal/split.rs
+index 879cc4d46..a339df9fe 100644
+--- a/crates/kiln_driver/src/requal/split.rs
++++ b/crates/kiln_driver/src/requal/split.rs
+@@ -199,11 +199,47 @@ fn renamed_directive(
+         return Ok(None);
+     };
+     let lookup = session.edited_lookup()?;
+-    let nominee =
+-        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)));
++    // WP-5160: a directive the projection reads by its respelling to the
++    // retained part of its nominee is checked the same way.
++    let respelled = lookup.split_directive_renamed(directive).ok().flatten();
++    let nominee = respelled.or_else(|| {
++        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)))
++    });
+     Ok(nominee.map(|nominee| (directive, nominee)))
+ }
+ 
++/// WP-5160: the target `respell_admissible_projected` uses on the row of a
++/// written using-directive in a split session. One more than the named
++/// qualifier components replaces the whole nomination by the nominee the
++/// projection gives the directive (WP-5136); up to that number, the
++/// qualifier is replaced by the namespace that encloses that nominee, so a
++/// nominee the split divides is respelled to the part the directive
++/// nominates. `None` for any other row.
++pub(super) fn directive_target(
++    session: &RequalSession<'_, '_>,
++    id: WrittenRefId,
++    replaced: u8,
++) -> Result<Option<NsRef>, RequalReason> {
++    if let Some(whole) = whole_nomination_target(session, id, replaced)? {
++        return Ok(Some(whole));
++    }
++    let ast = session.ast;
++    let refs = &ast.written_refs;
++    if id.index() >= refs.len() {
++        return Ok(None);
++    }
++    let row = refs.get(id);
++    if row.role != RefRole::UsingDirective {
++        return Ok(None);
++    }
++    let Some(directive) =
++        row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
++    else {
++        return Ok(None);
++    };
++    Ok(session.edited_lookup()?.split_directive_owner(directive).ok())
++}
++
+ /// WP-5136: the target that replaces the whole nomination of a directive
+ /// whose nominee the split renames: `replaced` is one more than its named
+ /// qualifier components, so the nominee's name goes too, and the target is
+diff --git a/crates/kiln_driver/tests/ns_requal_in_place.rs b/crates/kiln_driver/tests/ns_requal_in_place.rs
+index 213bbf650..32546f5e2 100644
+--- a/crates/kiln_driver/tests/ns_requal_in_place.rs
++++ b/crates/kiln_driver/tests/ns_requal_in_place.rs
+@@ -307,3 +307,5 @@ mod wp4800;
+ mod wp4984;
+ #[path = "ns_requal_in_place/wp5136.rs"]
+ mod wp5136;
++#[path = "ns_requal_in_place/wp5160.rs"]
++mod wp5160;
+diff --git a/crates/kiln_driver/tests/ns_requal_in_place/wp5136.rs b/crates/kiln_driver/tests/ns_requal_in_place/wp5136.rs
+index 91a62a3d2..14e03c37c 100644
+--- a/crates/kiln_driver/tests/ns_requal_in_place/wp5136.rs
++++ b/crates/kiln_driver/tests/ns_requal_in_place/wp5136.rs
+@@ -559,15 +559,18 @@ namespace llvm { namespace detail { void c(); } using namespace detail; void u()
+ }
+ 
+ /// Regression guard for the session check's cost: only directives whose
+-/// original nominee the split renames are candidates, so a session in which
+-/// no directive nominates a renamed namespace resolves no directive's
+-/// nomination. A nominee that keeps a part on the retained side, or that
+-/// the split does not move, is not a candidate.
++/// original nominee is a namespace of a split opening's tree are candidates
++/// (WP-5160: the split renames such a nominee or can divide it), so a session
++/// in which no directive nominates into that tree resolves no directive's
++/// nomination. A directive that nominates a namespace outside the tree is
++/// not a candidate.
+ #[test]
+-fn only_directives_with_a_renamed_nominee_are_candidates() {
++fn only_directives_that_nominate_into_the_split_tree_are_candidates() {
+     use kiln_ast::ns_lookup::SplitSegment;
+     use std::collections::HashSet;
+-    let sources = Sources::new("", UDIR);
++    // The appended directive nominates a namespace outside `llvm`.
++    let outside = format!("{UDIR}namespace out {{ }}\nusing namespace out;\n");
++    let sources = Sources::new("", &outside);
+     for compat in ["19", "22"] {
+         sources.check(compat, |fe| {
+             let ast = fe.ast;
+@@ -593,12 +596,13 @@ fn only_directives_with_a_renamed_nominee_are_candidates() {
+                     .split_renamed_directive_candidates()
+             };
+             let ctx = format!("c{compat}");
+-            // `llvm::detail` moves whole; `llvm::other` stays.
+-            assert_eq!(candidates(&segments("namespace detail", "void c(); }")), [detail], "{ctx}");
++            // `llvm::detail` moves whole; `llvm::other` stays in the tree.
++            let both = [detail, other];
++            assert_eq!(candidates(&segments("namespace detail", "void c(); }")), both, "{ctx}");
+             // Only `llvm::other` moves.
+-            assert_eq!(candidates(&segments("namespace other", "void o(); }")), [other], "{ctx}");
+-            // Neither nominee moves.
+-            assert!(candidates(&segments("void u()", "c(); o(); }")).is_empty(), "{ctx}");
++            assert_eq!(candidates(&segments("namespace other", "void o(); }")), both, "{ctx}");
++            // Neither nominee moves, but both are in the divided tree.
++            assert_eq!(candidates(&segments("void u()", "c(); o(); }")), both, "{ctx}");
+             // The whole opening moves: both nominees are renamed.
+             let whole = NamespaceLookupAt::with_opening_split(
+                 ast,
+diff --git a/crates/kiln_driver/tests/ns_requal_in_place/wp5160.rs b/crates/kiln_driver/tests/ns_requal_in_place/wp5160.rs
+new file mode 100644
+index 000000000..db82ef47f
+--- /dev/null
++++ b/crates/kiln_driver/tests/ns_requal_in_place/wp5160.rs
+@@ -0,0 +1,576 @@
++//! WP-5160: a written using-directive whose nominee the split divides keeps
++//! nominating the retained part of that nominee, and the client respells it.
++//! The moved part is nominated only by a directive the client adds.
++
++use kiln_driver::{
++    AddedUsingDirective, OpeningWrapSegment, SplitSide, respell_admissible,
++    respell_admissible_projected,
++};
++use kiln_source::Loc;
++use kiln_source::symbol::Symbol;
++
++use super::*;
++
++/// Skips a column of [`Row`].
++const ANY: &str = "";
++
++/// A queried row: the needle in `main.cpp` that starts it, then the answers
++/// for the spelling as written, for the qualifier replaced by the projected
++/// owner (unrooted, rooted), and for the whole nomination replaced (rooted).
++type Row<'a> = (&'a str, [&'a str; 4]);
++
++struct Case<'a> {
++    label: &'a str,
++    files: &'a [(&'a str, &'a str)],
++    /// The moved openings: file, namespace name, index among the openings of
++    /// that name in the file.
++    moved: &'a [(&'a str, &'a str, usize)],
++    /// The added directives: needle in `main.cpp`, rooted nominee path.
++    added: &'a [(&'a str, &'a [&'a str])],
++    rows: &'a [Row<'a>],
++}
++
++fn files(list: &[(&str, &str)]) -> Sources {
++    let sources = Sources::new("", "");
++    for (name, text) in list {
++        let path = sources.0.join(name);
++        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
++        std::fs::write(path, text).unwrap();
++    }
++    sources
++}
++
++fn at(fe: &FrontEnd<'_, '_>, src: &str, needle: &str) -> Loc {
++    let offset = src.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
++    fe.sm.loc(fe.main_file.unwrap(), u32::try_from(offset).unwrap())
++}
++
++fn nth_opening(fe: &FrontEnd<'_, '_>, file: &str, name: &str, nth: usize) -> DeclId {
++    let ast = fe.ast;
++    ast.namespace_defs()
++        .filter(|n| {
++            let Some((id, _)) = fe.sm.offset_of(n.namespace_kw) else { return false };
++            Path::new(fe.sm.file_name(id)).file_name().is_some_and(|f| f == file)
++                && ast
++                    .decls
++                    .get(n.decl)
++                    .name()
++                    .as_ident()
++                    .is_some_and(|s| ast.symbols().as_str(s) == name)
++        })
++        .nth(nth)
++        .unwrap_or_else(|| panic!("missing {name} opening {nth} in {file}"))
++        .decl
++}
++
++fn show(fe: &FrontEnd<'_, '_>, answer: Result<Vec<Symbol>, RequalReason>) -> String {
++    match answer {
++        Ok(path) => {
++            let names: Vec<_> = path.iter().map(|s| s.as_str(fe.ast.symbols())).collect();
++            format!("Ok({})", names.join("::"))
++        }
++        Err(reason) => format!("{reason:?}"),
++    }
++}
++
++/// Checks `rows` against `session`: each needle starts exactly one row.
++fn check_rows(
++    fe: &FrontEnd<'_, '_>,
++    session: &RequalSession<'_, '_>,
++    main: &str,
++    rows: &[Row<'_>],
++    ctx: &str,
++) {
++    let refs = &fe.ast.written_refs;
++    for (needle, expected) in rows {
++        let here = at(fe, main, needle);
++        let found: Vec<_> = refs.iter().filter(|(_, r)| r.range.lo == here).collect();
++        let [(id, _)] = found[..] else { panic!("{ctx}: `{needle}` starts {} rows", found.len()) };
++        let mut quals = 0u8;
++        let mut link = refs.get(id).qualifier.link();
++        while let kiln_ast::written_refs::QualLink::Entry(prev) = link {
++            quals += 1;
++            link = refs.get(prev).qualifier.link();
++        }
++        let answers = [
++            respell_admissible(session, id, 0, NsRef::Real(fe.ast.tu), false),
++            respell_admissible_projected(session, id, quals, false),
++            respell_admissible_projected(session, id, quals, true),
++            respell_admissible_projected(session, id, quals + 1, true),
++        ];
++        for (column, (answer, want)) in answers.into_iter().zip(expected).enumerate() {
++            if *want != ANY {
++                assert_eq!(show(fe, answer), *want, "{ctx}: `{needle}` column {column}");
++            }
++        }
++    }
++}
++
++fn run(case: &Case<'_>) {
++    let main = case.files.iter().find(|(name, _)| *name == "main.cpp").unwrap().1;
++    with_session(case, |fe, session, ctx| check_rows(fe, session, main, case.rows, ctx));
++}
++
++/// Builds `case`'s retained-openings session at both compat levels.
++fn with_session(
++    case: &Case<'_>,
++    check: impl Fn(&FrontEnd<'_, '_>, &RequalSession<'_, '_>, &str) + Sync,
++) {
++    let sources = files(case.files);
++    let main = case.files.iter().find(|(name, _)| *name == "main.cpp").unwrap().1;
++    for compat in ["19", "22"] {
++        sources.check(compat, |fe| {
++            let ast = fe.ast;
++            let sym = |name: &str| ast.symbols().intern(name);
++            let openings: Vec<_> = case
++                .moved
++                .iter()
++                .map(|&(file, name, nth)| nth_opening(fe, file, name, nth))
++                .collect();
++            let paths: Vec<Vec<_>> =
++                case.added.iter().map(|(_, path)| path.iter().map(|c| sym(c)).collect()).collect();
++            let added: Vec<_> = case
++                .added
++                .iter()
++                .zip(&paths)
++                .map(|((needle, _), path)| AddedUsingDirective {
++                    at: at(fe, main, needle),
++                    written: path,
++                    rooted: true,
++                    target: path,
++                    at_boundary: None,
++                })
++                .collect();
++            let ctx = format!("{} c{compat}", case.label);
++            let session = RequalSession::with_retained_openings(
++                ast,
++                fe.sm,
++                fe.pp.record().unwrap(),
++                &openings,
++                sym("acme"),
++                &added,
++            )
++            .unwrap_or_else(|refusal| panic!("{ctx}: session refused: {refusal:?}"));
++            check(fe, &session, &ctx);
++        });
++    }
++}
++
++/// The only row that starts at `needle` in `main`.
++fn row(fe: &FrontEnd<'_, '_>, main: &str, needle: &str) -> WrittenRefId {
++    let here = at(fe, main, needle);
++    let found: Vec<_> = fe.ast.written_refs.iter().filter(|(_, r)| r.range.lo == here).collect();
++    let [(id, _)] = found[..] else { panic!("`{needle}` starts {} rows", found.len()) };
++    id
++}
++
++/// A single file whose `moved`-th openings of `legacy` move.
++fn one(label: &str, main: &str, moved: &[usize], added: &[(&str, &[&str])], rows: &[Row<'_>]) {
++    let files = [("main.cpp", main)];
++    let moved: Vec<_> = moved.iter().map(|&nth| ("main.cpp", "legacy", nth)).collect();
++    run(&Case { label, files: &files, moved: &moved, added, rows });
++}
++
++const KEEP_H: &str = "namespace legacy { int dep_anchor(); namespace sys { int stays_sys(); } }\n";
++const OWN_H: &str = "#include \"dep/keep.h\"
++namespace legacy { int owned_fn(); namespace sys { int moving_sys(); } }
++";
++const USER: &str = "#include \"own.h\"
++using namespace legacy;
++using namespace sys;
++namespace legacy { int owned_fn(){return 1;} namespace sys { int moving_sys(){return 2;} } }
++int user(){ return owned_fn()+dep_anchor()+stays_sys()+moving_sys(); }
++";
++const USER_FILES: [(&str, &str); 3] =
++    [("dep/keep.h", KEEP_H), ("own.h", OWN_H), ("main.cpp", USER)];
++const USER_MOVED: [(&str, &str, usize); 2] = [("own.h", "legacy", 0), ("main.cpp", "legacy", 0)];
++
++/// The headline: `using namespace sys;` after `using namespace legacy;`, with
++/// `legacy::sys` divided. Once `::acme` is nominated before it, the written
++/// `sys` is ambiguous; the rooted retained part is certified, and with the
++/// moved part added every name written after it keeps its spelling.
++#[test]
++fn divided_nominee_respells_to_its_retained_part() {
++    let certified: Row<'_> =
++        ("sys;", ["QualifierUnstable", "Ok(legacy)", "Ok(legacy)", "Ok(legacy::sys)"]);
++    let rows = [
++        ("legacy;", ["Ok()", "Ok()", "Ok()", ANY]),
++        certified,
++        ("owned_fn()+", ["Ok()", ANY, "Ok(acme)", ANY]),
++        ("dep_anchor()", ["Ok()", ANY, "Ok(legacy)", ANY]),
++        ("stays_sys()+", ["Ok()", ANY, "Ok(legacy::sys)", ANY]),
++        ("moving_sys(); }", ["Ok()", ANY, "Ok(acme::sys)", ANY]),
++    ];
++    // The moved part is nominated right after the written directive, or
++    // right before it: the added directives resolve by their rooted paths.
++    for (label, second) in [("after", "namespace legacy {"), ("before", "using namespace sys")] {
++        run(&Case {
++            label,
++            files: &USER_FILES,
++            moved: &USER_MOVED,
++            added: &[("using namespace sys", &["acme"]), (second, &["acme", "sys"])],
++            rows: &rows,
++        });
++    }
++}
++
++/// The refused twins. Without a directive that nominates the moved part, a
++/// name of that part refuses as written; without any added directive, the
++/// written `sys` still finds only the retained part and stays as written.
++#[test]
++fn moved_part_names_need_the_added_directive() {
++    run(&Case {
++        label: "only the new root added",
++        files: &USER_FILES,
++        moved: &USER_MOVED,
++        added: &[("using namespace sys", &["acme"])],
++        rows: &[
++            ("sys;", ["QualifierUnstable", "Ok(legacy)", "Ok(legacy)", "Ok(legacy::sys)"]),
++            ("owned_fn()+", ["Ok()", ANY, ANY, ANY]),
++            ("stays_sys()+", ["Ok()", ANY, ANY, ANY]),
++            ("moving_sys(); }", ["QualifierUnstable", ANY, "Ok(acme::sys)", ANY]),
++        ],
++    });
++    run(&Case {
++        label: "nothing added",
++        files: &USER_FILES,
++        moved: &USER_MOVED,
++        added: &[],
++        rows: &[
++            ("sys;", ["Ok()", "Ok(legacy)", "Ok(legacy)", "UnsupportedForm"]),
++            ("owned_fn()+", ["QualifierUnstable", ANY, "Ok(acme)", ANY]),
++            ("stays_sys()+", ["Ok()", ANY, ANY, ANY]),
++            ("moving_sys(); }", ["QualifierUnstable", ANY, "Ok(acme::sys)", ANY]),
++        ],
++    });
++}
++
++/// The row of a written directive certifies only a spelling that nominates
++/// the part the session reads the directive as nominating, so the rows
++/// certified through the directive and the directive's own text agree.
++#[test]
++fn directive_row_certifies_only_the_part_the_session_reads() {
++    let unstable = Err(RequalReason::QualifierUnstable);
++    // Read as the retained part: by its text, then by its respelling.
++    for added in [&[][..], &[("using namespace sys", &["acme"][..])][..]] {
++        let case =
++            Case { label: "retained", files: &USER_FILES, moved: &USER_MOVED, added, rows: &[] };
++        with_session(&case, |fe, session, ctx| {
++            let acme = session.projected_ref_owner(row(fe, USER, "owned_fn()+")).unwrap();
++            let legacy = session.projected_ref_owner(row(fe, USER, "dep_anchor()")).unwrap();
++            let sys = row(fe, USER, "sys;");
++            // The session lists the directive only when it reads it by its
++            // respelling: the client must then respell it.
++            let listed = if added.is_empty() { vec![] } else { vec![sys] };
++            assert_eq!(session.respelled_directives(), listed, "{ctx}");
++            assert_eq!(respell_admissible(session, sys, 0, acme, true), unstable, "{ctx}");
++            assert!(respell_admissible(session, sys, 0, legacy, true).is_ok(), "{ctx}");
++        });
++    }
++    // Read as the moved part: the directive is written in a moved scope,
++    // where its text finds only the moved part.
++    let keep = "namespace legacy { int anchor(); namespace sys { int stays_sys(); } }\n";
++    let main = "#include \"dep/keep.h\"
++namespace legacy { namespace sys { int moving_sys(); } using namespace sys; int user() { return anchor() + moving_sys(); } }
++";
++    let case = Case {
++        label: "moved",
++        files: &[("dep/keep.h", keep), ("main.cpp", main)],
++        moved: &[("main.cpp", "legacy", 0)],
++        added: &[],
++        rows: &[("sys; int user", ["Ok()", "Ok(acme)", "Ok(acme)", "Ok(acme::sys)"])],
++    };
++    run(&case);
++    with_session(&case, |fe, session, ctx| {
++        let legacy = session.projected_ref_owner(row(fe, main, "anchor() +")).unwrap();
++        let sys = row(fe, main, "sys; int user");
++        assert_eq!(respell_admissible(session, sys, 0, legacy, true), unstable, "{ctx}");
++    });
++}
++
++/// A directive inside the old root's tree. The added directive makes the
++/// moved part's names visible in the global namespace, not in `legacy`
++/// ([namespace.udir]/2), so a name that hid a global one refuses as written.
++#[test]
++fn directive_inside_the_tree_keeps_the_per_name_check() {
++    let main = "constexpr int v(long) { return 1; }
++namespace legacy { namespace sys { constexpr int keep() { return 3; } } }
++namespace legacy { namespace sys { constexpr int v(double) { return 2; } } }
++namespace legacy { namespace other { using namespace sys; constexpr int g() { return v(0L) * 10 + keep(); } } }
++";
++    let rows = [
++        ("sys; constexpr int g", ["Ok()", "Ok(legacy)", "Ok(legacy)", ANY]),
++        ("v(0L)", ["QualifierUnstable", ANY, "Ok(acme::sys)", ANY]),
++        ("keep(); }", ["Ok()", ANY, ANY, ANY]),
++    ];
++    one("no directive added", main, &[1], &[], &rows);
++    one("moved part added", main, &[1], &[("constexpr int g", &["acme", "sys"])], &rows);
++}
++
++/// Transitive nomination: the divided nominee is nominated inside `hub`, and
++/// `hub` at the use. The moved part is added next to the written directive.
++#[test]
++fn transitive_nomination_through_another_namespace() {
++    let main = "namespace legacy { namespace sys { constexpr int keep() { return 3; } } }
++namespace legacy { namespace sys { constexpr int mv() { return 2; } } }
++namespace hub { using namespace legacy::sys; /*end*/ }
++using namespace hub;
++static_assert(keep() + mv() == 5);
++";
++    let directive: Row<'_> = ("sys; /*end*/", ["Ok()", "Ok(legacy)", "Ok(legacy)", ANY]);
++    one(
++        "moved part added in hub",
++        main,
++        &[1],
++        &[("}\nusing namespace hub", &["acme", "sys"])],
++        &[
++            directive,
++            ("keep() + mv", ["Ok()", ANY, ANY, ANY]),
++            ("mv() == 5", ["Ok()", ANY, ANY, ANY]),
++        ],
++    );
++    one(
++        "nothing added",
++        main,
++        &[1],
++        &[],
++        &[
++            directive,
++            ("keep() + mv", ["Ok()", ANY, ANY, ANY]),
++            ("mv() == 5", ["QualifierUnstable", ANY, "Ok(acme::sys)", ANY]),
++        ],
++    );
++}
++
++/// An inline namespace on the nominee's path: the respelling names it.
++#[test]
++fn inline_namespace_on_the_path() {
++    let main = "namespace legacy { inline namespace v1 { namespace sys { constexpr int keep() { return 3; } } } }
++namespace legacy { inline namespace v1 { namespace sys { constexpr int mv() { return 2; } } } }
++using namespace legacy;
++using namespace sys;
++static_assert(keep() + mv() == 5);
++";
++    one(
++        "inline",
++        main,
++        &[1],
++        &[("using namespace sys", &["acme"]), ("static_assert", &["acme", "v1", "sys"])],
++        &[
++            (
++                "sys;",
++                ["QualifierUnstable", "Ok(legacy::v1)", "Ok(legacy::v1)", "Ok(legacy::v1::sys)"],
++            ),
++            ("keep() + mv", ["Ok()", ANY, ANY, ANY]),
++            ("mv() == 5", ["Ok()", ANY, ANY, ANY]),
++        ],
++    );
++}
++
++/// A nominee that stays whole but is named through a divided namespace is
++/// respelled the same way, and a later qualified name through the divided
++/// namespace is ambiguous as written.
++#[test]
++fn names_through_the_divided_namespace() {
++    let nested = "namespace legacy { namespace sys { namespace deep { constexpr int keep() { return 3; } } } }
++namespace legacy { namespace sys { constexpr int mv() { return 2; } } }
++using namespace legacy;
++using namespace sys::deep;
++static_assert(keep() == 3);
++";
++    one(
++        "nominee below the divided namespace",
++        nested,
++        &[1],
++        &[("using namespace sys", &["acme"])],
++        &[
++            (
++                "deep;",
++                [
++                    "QualifierUnstable",
++                    "Ok(legacy::sys)",
++                    "Ok(legacy::sys)",
++                    "Ok(legacy::sys::deep)",
++                ],
++            ),
++            ("keep() == 3", ["Ok()", ANY, ANY, ANY]),
++        ],
++    );
++    let later = "namespace legacy { namespace sys { constexpr int keep() { return 3; } } }
++namespace legacy { namespace sys { constexpr int mv() { return 2; } } }
++using namespace legacy;
++using namespace sys;
++static_assert(sys::keep() + sys::mv() == 5);
++";
++    one(
++        "later qualified names",
++        later,
++        &[1],
++        &[("using namespace sys", &["acme"]), ("static_assert", &["acme", "sys"])],
++        &[
++            ("sys;", ["QualifierUnstable", "Ok(legacy)", "Ok(legacy)", "Ok(legacy::sys)"]),
++            ("sys::keep", ["QualifierUnstable", ANY, ANY, ANY]),
++            ("keep() + sys", ["QualifierUnstable", "Ok(legacy::sys)", "Ok(legacy::sys)", ANY]),
++            ("mv() == 5", ["QualifierUnstable", "Ok(acme::sys)", "Ok(acme::sys)", ANY]),
++        ],
++    );
++}
++
++/// The retained part must exist at the directive. When only the moved part
++/// is open there, the written text finds the moved part and the directive
++/// nominates it, so the retained part's names refuse as written.
++#[test]
++fn retained_part_that_opens_later_is_not_nominated() {
++    let main = "namespace legacy { }
++namespace legacy { namespace sys { constexpr int mv() { return 2; } } }
++using namespace legacy;
++using namespace sys;
++namespace legacy { namespace sys { constexpr int keep() { return 3; } } }
++static_assert(keep() + mv() == 5);
++";
++    one(
++        "later",
++        main,
++        &[1],
++        &[("using namespace sys", &["acme"])],
++        &[
++            ("sys;", ["Ok()", "Ok(acme)", "Ok(acme)", "Ok(acme::sys)"]),
++            ("keep() + mv", ["QualifierUnstable", ANY, "Ok(legacy::sys)", ANY]),
++            ("mv() == 5", ["Ok()", ANY, ANY, ANY]),
++        ],
++    );
++}
++
++/// No respelling certifies when a component of the retained path is a macro
++/// at the directive: the directive dangles and a lookup through it refuses.
++#[test]
++fn directive_without_a_certifiable_respelling_dangles() {
++    let main = "namespace legacy { namespace sys { constexpr int keep() { return 3; } } }
++namespace legacy { namespace sys { constexpr int mv() { return 2; } } }
++using namespace legacy;
++#define legacy hidden
++using namespace sys;
++#undef legacy
++static_assert(keep() + mv() == 5);
++";
++    let refused = ["QualifierUnstable"; 4];
++    one(
++        "macro",
++        main,
++        &[1],
++        &[("#define legacy", &["acme"])],
++        &[("sys;", refused), ("keep() + mv", ["NoEvidence", ANY, "Ok(legacy::sys)", ANY])],
++    );
++}
++
++/// The unrooted respelling refuses where it binds another namespace.
++#[test]
++fn unrooted_respelling_that_binds_elsewhere_refuses() {
++    let main = "namespace legacy { namespace sys { constexpr int keep() { return 3; } } }
++namespace legacy { namespace sys { constexpr int mv() { return 2; } } }
++namespace outer { namespace legacy { namespace sys { constexpr int keep() { return 7; } } }
++using namespace ::legacy;
++using namespace sys;
++constexpr int g() { return mv(); } }
++";
++    one(
++        "outer",
++        main,
++        &[1],
++        &[("using namespace sys", &["acme"])],
++        &[("sys;", ["QualifierUnstable", "QualifierUnstable", "Ok(legacy)", "Ok(legacy::sys)"])],
++    );
++}
++
++/// Wrap segments, and a divided nominee two directives deep. Before WP-5160
++/// the written `using namespace msgpack;` was unreadable once `::acme` was
++/// nominated before it, and every unqualified lookup after it refused
++/// `NoEvidence`. Each row now has a definite answer.
++#[test]
++fn segment_session_answers_each_row() {
++    use SplitSide::{Moved, Retained};
++    let e = "namespace legacy { enum class endianness { big, little }; namespace support { namespace endian { template <typename V, endianness E> V read(const void *p){ return *(const V*)p; } inline int other(){ return 0; } }}}\n";
++    let r = "#include \"e.h\"\nnamespace legacy { namespace msgpack { constexpr endianness Endianness = endianness::big; struct Reader { const char *Current; int read(); }; }}\n";
++    let main = "#include \"r.h\"
++using namespace legacy;
++using namespace legacy::support;
++using namespace msgpack;
++int Reader::read(){ return endian::other() + (int)endian::read<char, Endianness>(Current); }
++";
++    let sources = files(&[("e.h", e), ("r.h", r), ("main.cpp", main)]);
++    for compat in ["19", "22"] {
++        sources.check(compat, |fe| {
++            let ast = fe.ast;
++            let sym = |name: &str| ast.symbols().intern(name);
++            // The location of `needle` in the header that holds `opening`.
++            let cut = |opening: DeclId, text: &str, needle: &str| {
++                let kw = ast.namespace_def(opening).unwrap().namespace_kw;
++                let (_, offset) = fe.sm.offset_of(kw).unwrap();
++                let start = Loc::from_raw(kw.to_raw() - offset);
++                start.with_offset(u32::try_from(text.find(needle).unwrap()).unwrap())
++            };
++            let [e_legacy, e_support, e_endian] =
++                ["legacy", "support", "endian"].map(|name| opening(fe, "e.h", name));
++            let [r_legacy, r_msgpack] = ["legacy", "msgpack"].map(|name| opening(fe, "r.h", name));
++            let seg = |opening, start, end, side| OpeningWrapSegment { opening, start, end, side };
++            let support = cut(e_legacy, e, "namespace support");
++            let other = cut(e_legacy, e, "inline int other");
++            let reader = cut(r_legacy, r, "struct Reader");
++            let segments = [
++                seg(e_legacy, None, Some(support), Moved),
++                seg(e_legacy, Some(support), Some(other), Retained),
++                seg(e_legacy, Some(other), None, Moved),
++                seg(e_support, None, Some(other), Retained),
++                seg(e_support, Some(other), None, Moved),
++                seg(e_endian, None, Some(other), Retained),
++                seg(e_endian, Some(other), None, Moved),
++                seg(r_legacy, None, Some(reader), Moved),
++                seg(r_legacy, Some(reader), None, Retained),
++                seg(r_msgpack, None, Some(reader), Moved),
++                seg(r_msgpack, Some(reader), None, Retained),
++            ];
++            let paths = [
++                vec![sym("acme")],
++                vec![sym("acme"), sym("support")],
++                vec![sym("acme"), sym("msgpack")],
++            ];
++            let add = |needle: &str, path: usize| AddedUsingDirective {
++                at: at(fe, main, needle),
++                written: &paths[path],
++                rooted: true,
++                target: &paths[path],
++                at_boundary: None,
++            };
++            let added = [
++                add("using namespace legacy::support", 0),
++                add("using namespace msgpack", 1),
++                add("int Reader::read", 2),
++            ];
++            let session = RequalSession::with_split_segments(
++                ast,
++                fe.sm,
++                fe.pp.record().unwrap(),
++                &[e_legacy, r_legacy],
++                &segments,
++                sym("acme"),
++                &added,
++            )
++            .unwrap();
++            let rows = [
++                ("support;", ["Ok()", "Ok(legacy)", "Ok(legacy)", ANY]),
++                (
++                    "msgpack;",
++                    ["QualifierUnstable", "Ok(legacy)", "Ok(legacy)", "Ok(legacy::msgpack)"],
++                ),
++                ("Reader::read", ["Ok()", "Ok(legacy::msgpack)", "Ok(legacy::msgpack)", ANY]),
++                // `endian` is divided and both parts are nominated.
++                ("endian::other", ["QualifierUnstable", ANY, ANY, ANY]),
++                ("other() +", ["QualifierUnstable", "Ok(acme::support::endian)", ANY, ANY]),
++                ("endian::read", ["QualifierUnstable", ANY, ANY, ANY]),
++                ("read<char", ["QualifierUnstable", "Ok(legacy::support::endian)", ANY, ANY]),
++                ("Endianness>", ["Ok()", ANY, "Ok(acme::msgpack)", ANY]),
++            ];
++            check_rows(fe, &session, main, &rows, &format!("c{compat}"));
++        });
++    }
++}
