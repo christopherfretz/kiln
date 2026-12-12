@@ -83,7 +83,7 @@
 //! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
-//! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
+//! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
 //! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
 //! | `vararg_copying` | transient | the variadic argument being copied (`Sema::check_variadic_args`) |
@@ -234,7 +234,7 @@ macro_rules! sema_fields {
     ($mac:ident) => {
         $mac! {
             entity: [layout_cache, consteval_only_pattern, consteval_only_inits,
-                immediate_vars, early_odr_uses, default_leaves, redecl_index, explicit_memo,
+                immediate_vars, early_odr_uses, odr_pattern_vars, default_leaves, redecl_index, explicit_memo,
                 inferred_noreturn, gsl_inferred_pointers, scopes, volatile_assigns, imm,
                 invalid_defining, local_externs, c_param_tags, dropped_qualified_locals,
                 missing_typename_fns, extern_c, global_ops, braced_args, unowned_params,
@@ -277,7 +277,7 @@ macro_rules! sema_fields {
             // a namespace or `extern "C" {`); then the construct stacks.
             transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, synth, fn_saved,
                 suspended_classes, lambda_base, prototype_params, declarator_records,
-                requires_param_scopes, concept_uses, nsdmi_this, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
+                requires_param_scopes, concept_uses, nsdmi_this, odr_dmi, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
                 pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,

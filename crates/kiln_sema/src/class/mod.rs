@@ -822,6 +822,7 @@ impl Sema<'_, '_> {
         if self.nsdmi_this.last().is_some_and(|&(f, _)| f == field) {
             self.nsdmi_this.pop();
         }
+        self.end_odr_dmi(field);
     }
 
     /// Ends a failed default member initializer. Later constructor and
@@ -830,6 +831,7 @@ impl Sema<'_, '_> {
         if self.nsdmi_this.last().is_some_and(|&(f, _)| f == field) {
             self.nsdmi_this.pop();
         }
+        self.end_odr_dmi(field);
         self.invalidate(field);
     }
 
@@ -842,6 +844,7 @@ impl Sema<'_, '_> {
         let t = self.this_class_type(class);
         let p = self.ast.types.pointer_to(t);
         self.nsdmi_this.push((field, p));
+        self.begin_odr_dmi(field);
     }
 
     /// After the outermost class `r` (not nested in a class being defined)

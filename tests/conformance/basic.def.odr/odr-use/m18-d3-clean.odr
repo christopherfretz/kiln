@@ -1,0 +1,35 @@
+odr-use not-used pattern "b1()" pattern 17:39
+odr-use not-used pattern "t1()" pattern 18:37
+odr-use not-used pattern "c1(int *)" pattern 19:62
+odr-use not-used pattern "body1()" pattern 20:33
+odr-use not-used pattern "lt1()" pattern 21:55
+odr-use not-used pattern "lm1()" pattern 22:38
+odr-use not-used pattern "gl1()" pattern 23:45
+odr-use not-used pattern "mt1()" pattern 25:33
+odr-use not-used pattern "fr1()" pattern 26:24
+odr-use not-used - "arr()"
+odr-use not-used - "arr()::a"
+odr-use not-used - "targ()"
+odr-use not-used - "targ()::x"
+odr-use not-used pattern,const-eval-definition "TA<1>::TA()" pattern 18:43
+odr-use unknown(trivial-destructor) - "TA<1>::~TA()"
+odr-use not-used - "cln()"
+odr-use not-used - "cln()::c"
+odr-use not-used - "bod()"
+odr-use not-used - "loc()"
+odr-use not-used - "loc()::L::m()"
+odr-use not-used - "lam()"
+odr-use not-used - "lam()::(lambda at m18-d3-clean.cpp:22:33)::operator()() const"
+odr-use not-used - "lam()::(lambda at m18-d3-clean.cpp:22:33)::operator auto (*)()() const"
+odr-use not-used - "lam()::(lambda at m18-d3-clean.cpp:22:33)::__invoke()"
+odr-use not-used - "glam()"
+odr-use not-used - "glam()::(lambda at m18-d3-clean.cpp:23:34)::operator()(type-parameter-1-0) const"
+odr-use not-used - "glam()::(lambda at m18-d3-clean.cpp:23:34)::operator auto (*)(type-parameter-1-0)() const"
+odr-use not-used - "glam()::(lambda at m18-d3-clean.cpp:23:34)::__invoke(type-parameter-1-0)"
+odr-use not-used - "MC::g()"
+odr-use not-used - "fr(MC<type-parameter-0-0>)"
+odr-use not-used - "mc"
+odr-use not-used - "MC<int>::g()"
+odr-use not-used - "fr(MC<int>)"
+odr-use used implicit "MC<int>::MC()" witness 28:9 in "mc"
+odr-use unknown(trivial-destructor) - "MC<int>::~MC()"

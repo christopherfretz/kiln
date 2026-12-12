@@ -1,0 +1,65 @@
+odr-use used pattern-instantiated,pattern "b1()" witness 20:39 pattern 20:39
+odr-use used pattern-instantiated,pattern "t1()" witness 21:37 pattern 21:37
+odr-use used pattern-instantiated,pattern "c1(int *)" witness 22:62 pattern 22:62
+odr-use used pattern-unheld,pattern "dt1()" witness 23:28 pattern 23:28
+odr-use used pattern-unheld,pattern "nx1()" witness 24:40 pattern 24:40
+odr-use used named,pattern-unheld,pattern "cn1()" witness 25:30 pattern 25:30
+odr-use used named,pattern-instantiated,pattern "body1()" witness 26:33 in "bod<int>()" pattern 26:33
+odr-use used named,pattern-instantiated,pattern "lt1()" witness 27:55 in "loc<int>()::L::m()" pattern 27:55
+odr-use used named,pattern-instantiated,pattern "lm1()" witness 28:38 in "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator()() const" pattern 28:38
+odr-use used named,pattern-instantiated,pattern "gl1()" witness 29:45 in "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator()<int>(int) const" pattern 29:45
+odr-use used named,pattern-instantiated,pattern "mt1()" witness 31:33 in "MC<int>::g<long>()" pattern 31:33
+odr-use used named,pattern-instantiated,pattern "fr1()" witness 32:24 in "fr(MC<int>)" pattern 32:24
+odr-use used via-specialization "arr()" witness 35:3 in "user()"
+odr-use not-used - "arr()::a"
+odr-use used via-specialization "targ()" witness 36:3 in "user()"
+odr-use not-used - "targ()::x"
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TA<1>::TA()" witness 21:43 in "targ<int>()" pattern 21:43
+odr-use unknown(trivial-destructor) - "TA<1>::~TA()"
+odr-use used via-specialization "cln()" witness 37:3 in "user()"
+odr-use not-used - "cln()::c"
+odr-use used via-specialization "dta()" witness 38:3 in "user()"
+odr-use used via-specialization "nxs()" witness 39:3 in "user()"
+odr-use used via-specialization "cons()" witness 40:3 in "user()"
+odr-use used via-specialization "bod()" witness 41:3 in "user()"
+odr-use used via-specialization "loc()" witness 42:3 in "user()"
+odr-use used via-specialization "loc()::L::m()" witness 27:71 in "loc<int>()"
+odr-use used via-specialization "lam()" witness 43:3 in "user()"
+odr-use not-used - "lam()::(lambda at m18-d3-used.cpp:28:33)::operator()() const"
+odr-use not-used - "lam()::(lambda at m18-d3-used.cpp:28:33)::operator auto (*)()() const"
+odr-use not-used - "lam()::(lambda at m18-d3-used.cpp:28:33)::__invoke()"
+odr-use used via-specialization "glam()" witness 44:3 in "user()"
+odr-use not-used - "glam()::(lambda at m18-d3-used.cpp:29:34)::operator()(type-parameter-1-0) const"
+odr-use not-used - "glam()::(lambda at m18-d3-used.cpp:29:34)::operator auto (*)(type-parameter-1-0)() const"
+odr-use not-used - "glam()::(lambda at m18-d3-used.cpp:29:34)::__invoke(type-parameter-1-0)"
+odr-use used via-specialization "MC::g()" witness 45:13 in "user()"
+odr-use used via-specialization "fr(MC<type-parameter-0-0>)" witness 46:3 in "user()"
+odr-use not-used - "user()"
+odr-use used named "arr<int>()" witness 35:3 in "user()"
+odr-use used named "targ<int>()" witness 36:3 in "user()"
+odr-use used named "cln<int>()" witness 37:3 in "user()"
+odr-use used named "dta<int, 3>()" witness 38:3 in "user()"
+odr-use used named "nxs<int>()" witness 39:3 in "user()"
+odr-use used named "cons<int>()" witness 40:3 in "user()"
+odr-use used named "bod<int>()" witness 41:3 in "user()"
+odr-use used named "loc<int>()" witness 42:3 in "user()"
+odr-use used named "lam<int>()" witness 43:3 in "user()"
+odr-use used named "glam<int>()" witness 44:3 in "user()"
+odr-use not-used - "MC<int>::g()"
+odr-use used named "fr(MC<int>)" witness 46:3 in "user()"
+odr-use not-used - "MC<int>::MC()"
+odr-use used named "MC<int>::g<long>()" witness 45:13 in "user()"
+odr-use used named "arr<int>()::a" witness 20:52 in "arr<int>()"
+odr-use used named "targ<int>()::x" witness 21:52 in "targ<int>()"
+odr-use not-used - "cln<int>()::c"
+odr-use used named "loc<int>()::L::m()" witness 27:71 in "loc<int>()"
+odr-use not-used - "loc<int>()::L::L()"
+odr-use used implicit "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator()() const" witness 28:33 in "lam<int>()"
+odr-use not-used - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator void (*)()() const"
+odr-use not-used - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::__invoke()"
+odr-use unknown(trivial-destructor) - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::~(lambda at m18-d3-used.cpp:28:33)()"
+odr-use used via-specialization "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator()(type-parameter-0-0) const" witness 29:34 in "glam<int>()"
+odr-use not-used - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator auto (*)(type-parameter-0-0)() const"
+odr-use not-used - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::__invoke(type-parameter-0-0)"
+odr-use unknown(trivial-destructor) - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::~(lambda at m18-d3-used.cpp:29:34)()"
+odr-use used implicit "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator()<int>(int) const" witness 29:34 in "glam<int>()"

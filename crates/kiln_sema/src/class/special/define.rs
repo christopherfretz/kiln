@@ -863,6 +863,7 @@ impl Sema<'_, '_> {
             _ => (conv::strip_cv(self, fty), ValueCategory::PRValue),
         };
         let e = self.builder().default_init(field, ctor, ty, vk, loc);
+        self.note_odr_dmi_consumed(field);
         self.note_default_init_use(e, field, loc, ctor);
         Some(e)
     }

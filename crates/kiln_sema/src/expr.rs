@@ -909,6 +909,9 @@ impl Sema<'_, '_> {
         if !self.misaligned.is_empty() {
             self.diagnose_misaligned_members(e);
         }
+        if !self.odr_pattern_vars.is_empty() {
+            self.decide_odr_pattern_vars(e);
+        }
         if self.pending_odr.is_empty() && self.potential_caps.is_empty() {
             return e;
         }
@@ -3398,7 +3401,7 @@ impl Sema<'_, '_> {
                 && !self.in_discarded_statement()
             {
                 let at = self.eloc(e);
-                self.note_odr_pattern(d, at);
+                self.queue_odr_pattern_var(e, d, at);
             }
             self.note_potential_capture(e, d);
         }

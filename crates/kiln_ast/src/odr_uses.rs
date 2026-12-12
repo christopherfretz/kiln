@@ -294,12 +294,26 @@ struct PatternRec {
     loc: Loc,
 }
 
+/// A mark made directly in the default member initializer of `field`
+/// (spec/sema.md §5.2 "Default member initializers"): it counts only
+/// when an initialization consumes the initializer.
+#[derive(Clone, Copy, Debug)]
+struct DmiMark {
+    field: DeclId,
+    entity: DeclId,
+    loc: Loc,
+    kind: OdrUseKind,
+}
+
 /// What the derived clauses add, computed once on the first query.
 #[derive(Debug, Default)]
 struct Derived {
     /// First declaration -> the kind of the derived clause that makes it
     /// used and its witness location.
     used: FxHashMap<DeclId, (OdrUseKind, Loc)>,
+    /// The entities named by a default member initializer that no
+    /// initialization consumed (`UnconsumedDefault`).
+    unconsumed: FxHashSet<DeclId>,
 }
 
 /// The odr-use records of a unit (`Ast::odr_uses`). Off by default; one
@@ -314,6 +328,15 @@ pub struct OdrUses {
     rows: FxHashMap<DeclId, Row>,
     patterns: Vec<PatternRec>,
     pattern_seen: FxHashSet<(DeclId, Option<DeclId>)>,
+    /// The instantiation units (pattern functions, as first
+    /// declarations at the end of their `instantiated_from` chain) whose
+    /// body was instantiated in this unit.
+    instantiated: FxHashSet<DeclId>,
+    /// Marks made directly in a default member initializer.
+    dmi: Vec<DmiMark>,
+    /// The fields (first declarations) whose default member initializer
+    /// an initialization consumed (`Builder::default_init`).
+    dmi_consumed: FxHashSet<DeclId>,
     /// Records made, a measurement.
     marks: u64,
     derived: OnceLock<Derived>,
@@ -404,6 +427,34 @@ impl OdrUses {
         row.kinds.insert(kind);
     }
 
+    /// Records that the body of `unit` (a pattern function, as the
+    /// first declaration at the end of its `instantiated_from` chain) was
+    /// instantiated: its pattern witnesses are held (D3).
+    pub fn note_instantiated(&mut self, unit: DeclId) {
+        if self.instantiated.insert(unit) && self.derived.get().is_some() {
+            self.derived = OnceLock::new();
+        }
+    }
+
+    /// Records a mark of `first` made directly in the default member
+    /// initializer of `field` (a first declaration): it counts as a
+    /// `DefaultMemberInit` use once the initializer is consumed.
+    pub fn note_dmi(&mut self, field: DeclId, first: DeclId, loc: Loc, kind: OdrUseKind) {
+        if self.derived.get().is_some() {
+            self.derived = OnceLock::new();
+        }
+        self.marks += 1;
+        self.dmi.push(DmiMark { field, entity: first, loc, kind });
+    }
+
+    /// Records that an initialization consumed the default member
+    /// initializer of `field` (a first declaration).
+    pub fn note_dmi_consumed(&mut self, field: DeclId) {
+        if self.dmi_consumed.insert(field) && self.derived.get().is_some() {
+            self.derived = OnceLock::new();
+        }
+    }
+
     fn derived(&self, ast: &Ast) -> &Derived {
         self.derived.get_or_init(|| Derived::compute(ast, self))
     }
@@ -412,12 +463,35 @@ impl OdrUses {
 impl Derived {
     fn compute(ast: &Ast, rec: &OdrUses) -> Derived {
         let mut used: FxHashMap<DeclId, (OdrUseKind, Loc)> = FxHashMap::default();
+        // Default member initializers (spec/ast.md §29.6.5): a mark made
+        // in one counts when an initialization consumed it.
+        let mut unconsumed: FxHashSet<DeclId> = FxHashSet::default();
+        for m in &rec.dmi {
+            if rec.dmi_consumed.contains(&m.field) {
+                put_derived(ast, &mut used, m.entity, OdrUseKind::DefaultMemberInit, m.loc);
+            } else if m.kind.is_odr() {
+                unconsumed.insert(m.entity);
+            }
+        }
         // D3 (spec/ast.md §29.6.5): a pattern witness makes its entity
-        // used. Instantiation units are not tracked yet, so every one is
-        // held fail-closed (`PatternUnheld`).
+        // used when its instantiation unit was instantiated in this unit
+        // (`PatternInstantiated`), or when it has no tracked unit
+        // (`PatternUnheld`, fail-closed). A unit that is not itself
+        // templated (a generic lambda in an ordinary function) counts as
+        // instantiated.
         for p in &rec.patterns {
-            let _ = p.unit;
-            used.entry(p.entity).or_insert((OdrUseKind::PatternUnheld, p.loc));
+            let kind = match p.unit {
+                None => OdrUseKind::PatternUnheld,
+                Some(u) => {
+                    let pe = pattern_end(ast, u);
+                    if rec.instantiated.contains(&pe) || !templated_unit(ast, pe) {
+                        OdrUseKind::PatternInstantiated
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            put_derived(ast, &mut used, p.entity, kind, p.loc);
         }
         // D2: the classes a constructor (destructor) definition of this
         // unit uses the allocation (deallocation) functions of: its own
@@ -496,7 +570,7 @@ impl Derived {
                 put_derived(ast, &mut used, f, OdrUseKind::ClassAllocation, at);
             }
         }
-        Derived { used }
+        Derived { used, unconsumed }
     }
 }
 
@@ -535,6 +609,15 @@ pub fn pattern_end(ast: &Ast, f: DeclId) -> DeclId {
 /// declaration is answered through its instantiations.
 fn templated(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+}
+
+/// Whether instantiation unit `u` (a pattern function, at the end of its
+/// `instantiated_from` chain) is templated: a function template's pattern
+/// or a function declared in a dependent context. Only such a unit's
+/// body can be left uninstantiated.
+fn templated_unit(ast: &Ast, u: DeclId) -> bool {
+    templated(ast, u)
+        || ast.redecls_of(u).any(|r| ast.described_template(r).is_some() || templated(ast, r))
 }
 
 /// Adds class `c` and every base of it, transitively, to `set`.
@@ -611,6 +694,9 @@ impl Ast {
             kinds.insert(kind);
             let w = OdrWitness { loc, holder: None, kind };
             return Some(OdrUse { state: OdrUseState::Used, kinds, witness: Some(w), pattern });
+        }
+        if rec.derived(self).unconsumed.contains(&first) {
+            kinds.insert(OdrUseKind::UnconsumedDefault);
         }
         let state = if self.decls.get(first).kind() == DeclKind::CXXDestructor
             && self.decls.function(first).is_some_and(|f| f.spec.is_trivial())

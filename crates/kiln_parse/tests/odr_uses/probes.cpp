@@ -4,8 +4,6 @@
 //   Y   odr-used: the contract must answer used (or unknown, see Y?)
 //   N   not odr-used: the contract must answer not-used
 //   N+  not odr-used: the contract over-approximates (spec/ast.md §29.6.7)
-//   N~  not odr-used: the full plan answers not-used, this stage
-//       over-approximates (default member initializers, template units)
 //   Y?  odr-used: the contract answers unknown (a trivial destructor)
 // `@LINE` in a key is the annotation's own line. A `//# group <name>` line starts a group. The test fails on any
 // under-approximation (a Y row answered not-used) and on any row whose
@@ -68,13 +66,13 @@ constexpr int v_targ = 3;              // @N "v_targ"
 template <int> struct VTA {};
 int v_sz;                              // @N "v_sz"
 int v_dt;                              // @N "v_dt"
-int v_dmi_f1();                        // @N~ "v_dmi_f1()"
-int v_dmi_var;                         // @N~ "v_dmi_var"
+int v_dmi_f1();                         // @N "v_dmi_f1()"
+int v_dmi_var;                          // @N "v_dmi_var"
 struct VD1 { int x = v_dmi_f1(); int y = v_dmi_var; }; // never constructed
-int v_dmi_f3();                        // @N~ "v_dmi_f3()"
+int v_dmi_f3();                         // @N "v_dmi_f3()"
 struct VD3 { int x = v_dmi_f3(); VD3() : x(1) {} };
 VD3 v_d3;
-int v_dmi_f4();                        // @N~ "v_dmi_f4()"
+int v_dmi_f4();                         // @N "v_dmi_f4()"
 struct VD4 { int x = v_dmi_f4(); int y; };
 VD4 v_d4{1, 2};
 int v_dmi_f5();                        // @Y "v_dmi_f5()"
@@ -225,8 +223,8 @@ namespace fu { void f_u(); }           // @Y "fu::f_u()"
 using fu::f_u;
 int f_nest_outer();                    // @N "f_nest_outer()"
 void f_nest_in();                      // @Y "f_nest_in()"
-void f_pat1();                         // @N~ "f_pat1()"
-int f_pat2;                            // @N~ "f_pat2"
+void f_pat1();                          // @N "f_pat1()"
+int f_pat2;                             // @N "f_pat2"
 template <class T> void f_never(T) {
   f_pat1();
   f_pat2 = 1;
@@ -519,7 +517,7 @@ void n_call();                                  // @Y "n_call()"
 void n_addr();                                  // @Y "n_addr()"
 int n_var;                                      // @Y "n_var"
 int n_write;                                    // @Y "n_write"
-const int n_const = 3;                          // @N~ "n_const"
+const int n_const = 3;                           // @N "n_const"
 int n_ref;                                      // @Y "n_ref"
 struct NS { NS(); ~NS(); };                     // @Y "NS::NS()" @Y "NS::~NS()"
 struct NT { NT(int); ~NT(); };                  // @Y "NT::NT(int)" @Y "NT::~NT()"

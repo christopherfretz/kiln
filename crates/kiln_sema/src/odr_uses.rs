@@ -2,8 +2,9 @@
 //! (spec/sema.md §5.2 "Odr-use records (WP-5133)"; the query is
 //! `Ast::odr_use`, spec/ast.md §29.6).
 
-use kiln_ast::DeclId;
 use kiln_ast::decl::DeclFlags;
+use kiln_ast::expr::{CastKind, ExprKind};
+use kiln_ast::{DeclId, ExprId};
 use kiln_ast::odr_uses::{self, OdrUseKind};
 use kiln_source::Loc;
 
@@ -51,6 +52,15 @@ impl Sema<'_, '_> {
             return;
         }
         let loc = loc.unwrap_or_else(|| self.ast.decls.get(f).loc());
+        if kind.is_odr()
+            && let Some(field) = self.odr_dmi_field()
+        {
+            // Made directly in a default member initializer: it counts
+            // once an initialization consumes the initializer
+            // (spec/sema.md §5.2 "Default member initializers").
+            self.ast.odr_uses.note_dmi(field, f, loc, kind);
+            return;
+        }
         let holder = self.odr_holder();
         self.ast.odr_uses.note(f, loc, holder, None, kind);
         if !kind.is_odr() {
@@ -62,19 +72,58 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records a pattern witness: `d` is named at `loc` in a
-    /// potentially-evaluated position of a template definition, outside a
-    /// statement known to be discarded (spec/sema.md §5.2 "Pattern
-    /// witnesses"). The instantiation unit is the outermost function
-    /// enclosing the naming (a local class member or a closure's call
-    /// operator counts with the function that contains it); `None` in a
-    /// template-head or at class scope.
-    #[cold]
-    pub(crate) fn note_odr_pattern(&mut self, d: DeclId, loc: Loc) {
-        let f = self.ast.first(d);
-        if !odr_uses::is_entity(&self.ast, f) {
-            return;
+    /// The field whose default member initializer is being analysed,
+    /// when a mark made now is made directly in it: not in the body of a
+    /// lambda written there and not in an instantiation it triggers.
+    fn odr_dmi_field(&self) -> Option<DeclId> {
+        let &(field, func, depth) = self.odr_dmi.last()?;
+        (self.func.as_ref().map(|s| s.decl) == func && self.inst.stack.len() == depth)
+            .then_some(field)
+    }
+
+    /// Starts the default member initializer of `field` (while
+    /// recording): its direct marks are kept per field.
+    pub(crate) fn begin_odr_dmi(&mut self, field: DeclId) {
+        if self.ast.odr_uses.is_on() {
+            let f = self.ast.first(field);
+            let func = self.func.as_ref().map(|s| s.decl);
+            self.odr_dmi.push((f, func, self.inst.stack.len()));
         }
+    }
+
+    /// Ends the default member initializer of `field`.
+    pub(crate) fn end_odr_dmi(&mut self, field: DeclId) {
+        let f = self.ast.first(field);
+        if self.odr_dmi.last().is_some_and(|&(x, _, _)| x == f) {
+            self.odr_dmi.pop();
+        }
+    }
+
+    /// An initialization consumes the default member initializer of
+    /// `field` (`Builder::default_init`).
+    pub(crate) fn note_odr_dmi_consumed(&mut self, field: DeclId) {
+        if self.ast.odr_uses.is_on() {
+            let f = self.ast.first(field);
+            self.ast.odr_uses.note_dmi_consumed(f);
+        }
+    }
+
+    /// Records that the body of `f`, a function instantiated from a
+    /// pattern, is being instantiated: the pattern witnesses whose unit
+    /// is the end of its `instantiated_from` chain are held (D3).
+    #[cold]
+    pub(crate) fn note_odr_instantiated(&mut self, f: DeclId) {
+        let p = odr_uses::pattern_end(&self.ast, self.ast.first(f));
+        self.ast.odr_uses.note_instantiated(p);
+    }
+
+    /// The holder and the instantiation unit of a pattern witness formed
+    /// now. The unit is the outermost function enclosing the naming (a
+    /// local class member or a closure's call operator counts with the
+    /// function that contains it, whose instantiation instantiates it);
+    /// `None` outside a function body: a template-head, class scope, a
+    /// default argument, an initializer.
+    fn odr_pattern_context(&self) -> (Option<DeclId>, Option<DeclId>) {
         let holder = self.odr_holder();
         let mut unit = self.func.as_ref().map(|s| s.decl);
         if let Some(h) = unit {
@@ -87,7 +136,99 @@ impl Sema<'_, '_> {
                 c = self.ast.decls.get(x).ctx();
             }
         }
-        let unit = unit.map(|u| self.ast.first(u));
+        (holder, unit.map(|u| self.ast.first(u)))
+    }
+
+    /// Records a pattern witness: `d` is named at `loc` in a
+    /// potentially-evaluated position of a template definition, outside a
+    /// statement known to be discarded (spec/sema.md §5.2 "Pattern
+    /// witnesses").
+    #[cold]
+    pub(crate) fn note_odr_pattern(&mut self, d: DeclId, loc: Loc) {
+        let (holder, unit) = self.odr_pattern_context();
+        self.note_odr_pattern_in(d, loc, holder, unit);
+    }
+
+    fn note_odr_pattern_in(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        holder: Option<DeclId>,
+        unit: Option<DeclId>,
+    ) {
+        let f = self.ast.first(d);
+        if !odr_uses::is_entity(&self.ast, f) {
+            return;
+        }
         self.ast.odr_uses.note(f, loc, holder, unit, OdrUseKind::Pattern);
     }
+
+    /// A variable named by `e` at `loc` in a template definition: its
+    /// pattern witness is decided at the end of the full-expression,
+    /// where a constant that is only read leaves none ([basic.def.odr]/5,
+    /// as for a full-expression outside a template).
+    #[cold]
+    pub(crate) fn queue_odr_pattern_var(&mut self, e: ExprId, d: DeclId, loc: Loc) {
+        let (holder, unit) = self.odr_pattern_context();
+        self.odr_pattern_vars.push(PatternVar { e, d, loc, holder, unit });
+    }
+
+    /// Decides the queued variable pattern witnesses at the end of
+    /// full-expression `full`: a reference usable in constant
+    /// expressions, or a constant usable in constant expressions that is
+    /// a potential result of an lvalue-to-rvalue conversion in `full`,
+    /// leaves no witness. Every other one, and one queued in an enclosing
+    /// full-expression, is recorded (fail-closed).
+    #[cold]
+    pub(crate) fn decide_odr_pattern_vars(&mut self, full: ExprId) {
+        let queued = std::mem::take(&mut self.odr_pattern_vars);
+        let mut constant = Vec::new();
+        let mut stack = vec![full];
+        let mut seen = 0usize;
+        while let Some(x) = stack.pop() {
+            seen += 1;
+            if seen > 1_000_000 {
+                constant.clear();
+                break;
+            }
+            let n = *self.ast.exprs.get(x);
+            if n.kind() == ExprKind::ImplicitCastExpr
+                && self.ast.exprs.cast_kind(x) == CastKind::LValueToRValue
+            {
+                self.l2r_potential_results(self.ast.exprs.operand(x), &mut constant);
+            }
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+        }
+        for q in queued {
+            let is_ref = self
+                .ast
+                .decls
+                .get(q.d)
+                .ty()
+                .is_some_and(|t| self.ast.types.is_reference(t));
+            if (is_ref || constant.contains(&q.e)) && self.usable_in_constant_expressions(q.d) {
+                continue;
+            }
+            self.note_odr_pattern_in(q.d, q.loc, q.holder, q.unit);
+        }
+    }
+
+    /// Records every variable pattern witness still queued (at the end
+    /// of the unit): fail-closed.
+    pub(crate) fn flush_odr_pattern_vars(&mut self) {
+        for q in std::mem::take(&mut self.odr_pattern_vars) {
+            self.note_odr_pattern_in(q.d, q.loc, q.holder, q.unit);
+        }
+    }
+}
+
+/// A variable pattern witness waiting for the end of its full-expression
+/// ([`Sema::queue_odr_pattern_var`]).
+#[derive(Clone, Copy, Debug, kiln_snap::Snap)]
+pub(crate) struct PatternVar {
+    e: ExprId,
+    d: DeclId,
+    loc: Loc,
+    holder: Option<DeclId>,
+    unit: Option<DeclId>,
 }

@@ -30,7 +30,7 @@ const GROUPS: &[(&str, usize)] = &[
 ];
 
 /// The totals at compat 22: exact, over-approximate, unknown.
-const EXPECTED: [usize; 3] = [256, 11, 1];
+const EXPECTED: [usize; 3] = [263, 4, 1];
 
 /// One annotated row: its group, tag and the entity's key (as the dump
 /// prints it, escapes included).
@@ -52,7 +52,7 @@ fn rows() -> Vec<Row<'static>> {
         while let Some(k) = rest.find(" @") {
             rest = &rest[k + 2..];
             let Some((tag, after)) = rest.split_once(" \"") else { break };
-            if !matches!(tag, "Y" | "N" | "N+" | "N~" | "Y?") {
+            if !matches!(tag, "Y" | "N" | "N+" | "Y?") {
                 continue;
             }
             let mut end = 0;
@@ -196,7 +196,7 @@ fn probe_table_has_no_under_approximation() {
             let want_ok = match r.tag {
                 "Y" => used,
                 "N" => state == "not-used",
-                "N+" | "N~" => used || unknown,
+                "N+" => used || unknown,
                 "Y?" => unknown,
                 _ => false,
             };
@@ -237,9 +237,7 @@ fn probe_table_has_no_under_approximation() {
                 all[2]
             );
             // The design's numbers (§4): 263 exact, 4 over and 1 unknown
-            // with the full plan. Until default member initializers and
-            // template units are tracked, the seven `N~` rows
-            // over-approximate as well.
+            // with the full plan, none under.
             assert_eq!(all, EXPECTED, "exact, over, unknown at compat 22\n{table}");
         }
     }

@@ -374,6 +374,14 @@ pub struct Sema<'a, 'sm> {
     /// reported if the definition makes the variable an immediate object
     /// (P4101R1 [expr.const.const]/3, the odr-use sentence).
     pub(crate) early_odr_uses: kiln_source::fx::FxHashMap<DeclId, Vec<Loc>>,
+    /// Variable pattern witnesses waiting for the end of their
+    /// full-expression (spec/sema.md §5.2 "Pattern witnesses",
+    /// [`Sema::queue_odr_pattern_var`]); only while recording.
+    pub(crate) odr_pattern_vars: Vec<odr_uses::PatternVar>,
+    /// The default member initializers being analysed while recording:
+    /// (field, the function whose body was open, the instantiation
+    /// depth), innermost last ([`Sema::begin_odr_dmi`]).
+    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize)>,
     /// The consteval-only leaf of each default argument and default
     /// member initializer walked so far (`consteval_only.rs`).
     pub(crate) default_leaves: kiln_source::fx::FxHashMap<DeclId, Option<ExprId>>,
@@ -1748,6 +1756,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             consteval_only_inits: kiln_source::fx::FxHashSet::default(),
             immediate_vars: kiln_source::fx::FxHashMap::default(),
             early_odr_uses: kiln_source::fx::FxHashMap::default(),
+            odr_pattern_vars: Vec::new(),
+            odr_dmi: Vec::new(),
             default_leaves: kiln_source::fx::FxHashMap::default(),
             subst_expr_depth: 0,
             call_recovery: None,
