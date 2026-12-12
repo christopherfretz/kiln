@@ -3776,8 +3776,9 @@ declared in `A::I` and `I` is inline (WP-4512).
 **A dependent call qualified in a non-dependent namespace (WP-5132).**
 `respell_admissible` (with `requal_admissible` and
 `respell_admissible_projected`) admits the `DEPENDENT` callee entry of a
-dependent call such as `sys::swapByteOrder(v)` with a dependent `v`, `::f(t)`
-or `ns::operator+(a, b)`, when all of the following hold:
+dependent call such as `sys::swapByteOrder(v)` with a dependent `v`, `::f(t)`,
+`ns::operator+(a, b)` or the parenthesized qualified callee `(sys::f)(v)`, when
+all of the following hold:
 - The callee is a qualified-id: its qualifier is a chain of resolved,
   non-dependent namespace or namespace-alias components, or a leading `::`.
   The callee is written in file text and is the callee of a dependent call
@@ -3790,7 +3791,9 @@ or `ns::operator+(a, b)`, when all of the following hold:
 
 The rule rests on these points:
 - A qualified name suppresses argument-dependent lookup
-  (`[basic.lookup.argdep]/1`).
+  (`[basic.lookup.argdep]/1`). The lookup applies only when the
+  postfix-expression is an unqualified-id, so a parenthesized qualified callee
+  `(sys::f)(v)` is admitted like `sys::f(v)`.
 - Only an unqualified-id callee is a dependent name (`[temp.dep.general]/2`).
   The second-phase lookup of `[temp.dep.candidate]` therefore never applies.
 - The callee's name is bound by qualified lookup at the definition

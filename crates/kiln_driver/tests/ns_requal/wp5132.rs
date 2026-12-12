@@ -18,7 +18,7 @@ use kiln_driver::{
     respell_admissible_projected,
 };
 
-use super::{ns, parse, row, spell};
+use super::{Scratch, ns, parse, parse_at_compat, row, spell};
 
 /// Reduced from real code (public LLVM): a byte-order helper called
 /// through `sys::` under `using namespace llvm;`.
@@ -446,4 +446,54 @@ namespace llvm { namespace sys { void swapByteOrder(int&); using other::swapByte
         let session = RequalSession::new(ast, fe.sm, pp, &cf);
         assert!(respell_admissible(&session, call, 1, sys, true).is_err());
     });
+}
+
+/// A parenthesized qualified callee `(sys::f)(v)`: the postfix-expression
+/// is not an unqualified-id, so argument-dependent lookup does not apply
+/// ([basic.lookup.argdep]/1) and the callee is admitted like `sys::f(v)`.
+/// Its held twin in a trailing return type keeps its spelling.
+#[test]
+fn a_parenthesized_qualified_callee_is_admitted() {
+    let src = "namespace llvm { namespace sys { template<class T> int f(T&); } }
+using namespace llvm;
+template<class T> void par(T v) { (sys::f)(v); }
+template<class T> auto h(T v) -> decltype((sys::f)(v));
+";
+    let scratch = Scratch::new();
+    for compat in [19u8, 22] {
+        let file = scratch.write(&format!("wp5132-paren-{compat}.cpp"), src);
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let session = plain(fe);
+            let tu = NsRef::Real(ast.tu);
+            let sys = NsRef::Real(ns(ast, &["llvm", "sys"]));
+            let body = callee(fe, src, "(sys::f)(v); }", "f)", 0);
+            assert_eq!(ast.written_refs.get(body).held_by_mangled_type(), Some(false), "c{compat}");
+            assert_eq!(respell_admissible(&session, body, 0, tu, false), Ok(vec![]), "c{compat}");
+            let verdict =
+                |rooted| spelled(fe, respell_admissible(&session, body, 1, sys, rooted), rooted);
+            assert_eq!(verdict(false).as_deref(), Ok("llvm::sys::"), "c{compat}");
+            assert_eq!(verdict(true).as_deref(), Ok("::llvm::sys::"), "c{compat}");
+            assert_eq!(
+                spelled(fe, respell_admissible_projected(&session, body, 1, true), true).as_deref(),
+                Ok("::llvm::sys::"),
+                "c{compat}"
+            );
+            assert_eq!(
+                respell_admissible(&session, body, 1, tu, false),
+                Err(RequalReason::DependentName),
+                "c{compat}"
+            );
+            let held = callee(fe, src, "(sys::f)(v));", "f)", 0);
+            assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), Some(true), "c{compat}");
+            assert_eq!(respell_admissible(&session, held, 0, tu, false), Ok(vec![]), "c{compat}");
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, held, 1, sys, rooted),
+                    Err(RequalReason::DependentName),
+                    "c{compat} rooted={rooted}"
+                );
+            }
+        });
+    }
 }

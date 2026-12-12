@@ -28,7 +28,9 @@
 //! change, gives a program that Kiln re-elaborates with no error at compat
 //! 19 and 22, and that `clang++-19` and `clang++-22` compile, link and run
 //! with exit 0, where `main` checks that the template (not the later
-//! overload, not an extra one) ran. Pinned refusals: the unqualified
+//! overload, not an extra one) ran. A pinned parenthesized qualified callee
+//! `(sys::swapByteOrder)(v)` certifies under the same oracle
+//! ([basic.lookup.argdep]/1). Pinned refusals: the unqualified
 //! respelling (`DependentName`), a call held by a mangled type whose
 //! spelling changes (`DependentName`), and a qualifier that finds an extra
 //! overload (`QualifierUnstable`), whose edit, applied anyway, fails the
@@ -243,6 +245,41 @@ fn requal_diff_dependent_qualified_call_matrix() {
     }
     let jobs: Vec<_> = jobs.into_iter().enumerate().map(|(i, (s, l))| (i, l, s)).collect();
     run_clang_batch(&scratch, "dc", &jobs, true);
+
+    // A parenthesized qualified callee `(sys::f)(v)` is not an
+    // unqualified-id, so no argument-dependent lookup ([basic.lookup.argdep]/1):
+    // certified, and its edit passes the same oracle.
+    let paren = source(Layout::Direct, true, true, "sys::", false)
+        .replace("/*CALL*/sys::swapByteOrder(v)", "(/*CALL*/sys::swapByteOrder)(v)");
+    let file = scratch.write("paren.cpp", &paren);
+    let args = ["-std=c++20".to_owned(), "-fsyntax-only".to_owned(), file.display().to_string()];
+    let rep = run_front_end("kiln++", &args, fe_options(), |fe| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let sys = NsRef::Real(ns_decl(fe.ast, &["llvm", "sys"]));
+        let call = callee(fe, &paren);
+        assert_eq!(fe.ast.written_refs.get(call).held_by_mangled_type(), Some(false));
+        [false, true].map(|rooted| {
+            respell_admissible(&session, call, 1, sys, rooted)
+                .map(|path| spell_prefix(fe.ast, &path, rooted))
+        })
+    })
+    .unwrap();
+    let paren_jobs: Vec<_> = rep
+        .value
+        .unwrap()
+        .into_iter()
+        .enumerate()
+        .map(|(i, verdict)| {
+            let spelling =
+                verdict.unwrap_or_else(|e| panic!("UNEXPECTED REFUSAL: paren {i}: {e:?}"));
+            let edited = respelled(&paren, "sys::", &spelling);
+            assert!(edited.contains(&format!("(/*CALL*/{spelling}swapByteOrder)(v)")), "{edited}");
+            reelaborate(&scratch, &format!("paren_{i}"), &edited);
+            (i, format!("paren_{i}"), edited)
+        })
+        .collect();
+    run_clang_batch(&scratch, "dcparen", &paren_jobs, true);
 
     // Pinned refusals. An extra overload: `sys::v1::` finds the template
     // only, `llvm::sys::` also finds the better `swapByteOrder(long&)`.
