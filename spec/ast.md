@@ -14506,7 +14506,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   would have matched: a class specialization instantiated before a partial or explicit
   specialization that would have matched it makes the program ill-formed, no diagnostic required. A
   name only formed, or a class whose members were not instantiated yet, fixes nothing: an explicit
-  specialization of the class or of one of its members may still follow (known limits, below). A
+  specialization of the class or of one of its members may still follow (rule S, below). A
   nested-name-specifier in a
   namespace-scope declaration that names a class in `extent_miss` is held, not read, until the part
   that wrote it is accounted, and is then excused when the class encloses the entity that part
@@ -14523,16 +14523,65 @@ Over-reporting is acceptable; under-reporting is a defect.
   the class's members, of a member function or member function template) does not read what that
   default argument read, so its reader is not charged by a missed base choice it found.
 
-  **Known limits of the head bits (WP-5106).** Not charged yet, while the value flips: a name formed
-  (or a class completed) before an explicit specialization whose head missed, of the class or of one
-  of its members (a static data member, a member function, a member class), and a member of a class
-  specialization used without completing the class in the reader (a member function or member alias
-  template passed as a template argument), including one of a specialization whose pattern a missed
-  partial specialization head chose. WP-5142 (rule S: selection facts read at completion and at such
-  a member use) closes them. An out-of-line member definition whose owner is chosen by a missed read
-  (a partial specialization's, or a non-template class named through a missed choice) charges only
-  the owner it reached in this world, not one a reader of the other owner uses: WP-5143.
-  `extent-head-gaps.cpp` (F20) pins each as a gap.
+  **Rule O, narrowed.** Only a use that caused an implicit instantiation fixes an answer. A class
+  specialization instantiated before a partial specialization was declared keeps its certificate: a
+  later partial specialization that would have matched it makes the program ill-formed, no diagnostic
+  required. A name that was only formed, and a class whose member definitions are not instantiated
+  yet, fix nothing: an explicit specialization of the class, or of one of its members, may still
+  follow.
+
+  **Rule S (selection facts, WP-5142).** Apart from its head bit (default arguments, read where a
+  specialization name is formed), a class template has a *selection bit*, and each of its
+  specializations a *selection mark*, both kept in `TemplState::selection_miss` under the first
+  declaration (a template and a specialization never share a key), which a PCH and a module image
+  carry.
+
+  - A declaration whose head part missed sets the selection bit of class template T when it declares
+    an explicit specialization of T; an explicit specialization of a member (class, function, static
+    data member, enumeration or member template) of a specialization of T; or, outside its class, a
+    member of a specialization of T, whether explicit, partial or implicit (which specialization
+    receives the member was read from the missed part). The same holds for each class template an
+    enclosing class is a specialization of. These declarations set the head bit too, as before.
+  - A specialization whose pattern was chosen while the head bit of a partial specialization of its
+    template was set (`Sema::note_partial_head_bits` charging) is marked.
+  - A completion request for class C (`link_completion`, so the first completion and every cached
+    reuse of the class specialization alike) reads the selection bit of C's template (and of the
+    member template it was instantiated from), and the selection bit and mark of every class
+    enclosing C, whenever C's name was formed. A qualifier at namespace scope is held and excused as
+    for a class in `extent_miss` (above).
+  - A use of a member of class C reads the selection bit and mark of C and of every class enclosing
+    it, so a use that requests no completion of C in the reader (a member passed as a template
+    argument) reads them too: every use that names a member other than a class or class template
+    (those are read through their completion; `Sema::probe_named_extent`: a member function or
+    function template, a static data member or variable template, a typedef or alias member, a member
+    alias template, a member enumeration, or an enumerator of a member enumeration), a function
+    reached through the call closure of a constant evaluation, and a static data member or an
+    enumerator of a member enumeration that a variable's initializer reads. A member enumeration's
+    definition is not instantiated with its class ([temp.inst]/3; an explicit specialization of it
+    may follow the class's instantiation), so the reader of one of its enumerators steps over the
+    enumeration to its class (`Sema::class_selection_missed`).
+  - A class specialization instantiated before a partial specialization was declared carries no mark
+    and is not charged by that partial specialization (rule O).
+  - Selection facts take part in late charges as the head bits do: a head part that ended clear while
+    it waited on a late charge leaves the bits its miss would set pending on one vertex for its waits
+    (`LateNode::Selection`), a specialization whose pattern was chosen while such a head was pending
+    leaves its mark pending on that head's vertex, and every reader above reads a clear pending fact
+    (`late-charge-selection.cpp`).
+
+  The selection bit is not the head bit: reading the head bit for these facts would also charge every
+  key that forms a name of the template after one of its explicit specializations missed (11 keys of
+  the conformance suite's alias census), while the selection bit is read only where the class is
+  completed or one of its members used. `extent-head-gaps.cpp` (F20 to F22) pins the readers, charged
+  in both worlds (the enumerator readers of F21: an explicit specialization of a scoped member
+  enumeration defined in or out of its class or in a member class, and a scoped or unscoped member
+  enumeration of a specialization a missed partial specialization head chose), and their clean and
+  order twins.
+
+  **Known limits of rule S (WP-5143).** An out-of-line member declaration whose qualifier is chosen by
+  a missed read among classes that are not specializations of one class template (non-template classes
+  named through an alias, as F20's `GI3s`, or specializations of different templates) charges only the
+  class that receives the member in this world: a reader of the other class stays certified while the
+  value flips.
 
   A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
