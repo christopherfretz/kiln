@@ -704,7 +704,9 @@ fn module_name(src: &str) -> &str {
 /// the `-fmodule-file=` arguments that import them.
 fn precompile(dir: &Path, units: &[(&str, &str)], flags: &[&str], case: &str) -> Vec<String> {
     let mut mods: Vec<String> = Vec::new();
-    for &(file, src) in units.iter().filter(|(f, _)| f.ends_with(".cppm")) {
+    for &(file, src) in
+        units.iter().filter(|(f, _)| Path::new(f).extension().is_some_and(|e| e == "cppm"))
+    {
         let pcm = file.replace(".cppm", ".pcm");
         let mods_ref: Vec<&str> = mods.iter().map(String::as_str).collect();
         let (code, err) =

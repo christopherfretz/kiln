@@ -662,19 +662,21 @@ fn shape_src(src: &str) -> String {
 /// specialization, or a class nested in one. (A qualified friend is an
 /// ordinary redeclaration of the entity it names.)
 fn in_pattern(u: &Unit, d: DeclId) -> bool {
-    let p = pattern(u, d);
-    if u.ast.decls.get(p).misc().friend() == FriendKind::None || u.ast.decl_qualifier(p).is_some() {
+    let pat = pattern(u, d);
+    if u.ast.decls.get(pat).misc().friend() == FriendKind::None
+        || u.ast.decl_qualifier(pat).is_some()
+    {
         return false;
     }
-    let mut c = u.ast.decls.lexical_ctx(p);
-    while let Some(x) = c {
-        let n = u.ast.decls.get(x);
-        if n.kind() == DeclKind::ClassTemplatePartialSpecialization
-            || (n.kind() == DeclKind::CXXRecord && u.ast.described_template(x).is_some())
+    let mut ctx = u.ast.decls.lexical_ctx(pat);
+    while let Some(c) = ctx {
+        let kind = u.ast.decls.get(c).kind();
+        if kind == DeclKind::ClassTemplatePartialSpecialization
+            || (kind == DeclKind::CXXRecord && u.ast.described_template(c).is_some())
         {
             return true;
         }
-        c = u.ast.decls.lexical_ctx(x);
+        ctx = u.ast.decls.lexical_ctx(c);
     }
     false
 }
