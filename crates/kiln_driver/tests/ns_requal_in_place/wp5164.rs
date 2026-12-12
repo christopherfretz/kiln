@@ -171,6 +171,35 @@ fn ask(
 
 type Query<'q> = (&'q str, RefRole, u8, &'q str, &'q str);
 
+#[test]
+fn rejects_invalid_nested_roots_before_projecting_openings() {
+    let src = "namespace outer { inline namespace v {} namespace {} }\n";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let new_name = fe.ast.symbols().intern("replacement");
+            for root in [
+                namespace(fe, &["outer", "v"]),
+                namespace(fe, &["outer", ""]),
+                fe.ast.decls.next_id(),
+            ] {
+                let refusal = RequalSession::with_nested_split_segments(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    root,
+                    &[],
+                    &[],
+                    new_name,
+                    &[],
+                )
+                .unwrap_err();
+                assert_eq!(refusal.reason, RequalReason::UnsupportedForm);
+                assert_eq!(refusal.decl, Some(root));
+            }
+        });
+    }
+}
+
 /// Runs `queries` (`(spelled, role, replaced, spelling, expected)`) in the
 /// session `build` gives, for both dialect baselines.
 fn check(

@@ -192,8 +192,8 @@ impl OpeningSplit {
         Self::with_segments(ast, sm, None, &segments, new_root)
     }
 
-    /// `root` is the renamed namespace (any opening of it). `None` takes the
-    /// outermost namespace of the segments' openings.
+    /// `root` names an opening of the renamed, non-inline namespace. `None`
+    /// takes the outermost namespace of the segments' openings.
     pub(super) fn with_segments(
         ast: &Ast,
         sm: &SourceManager,
@@ -203,7 +203,12 @@ impl OpeningSplit {
     ) -> Result<Self, NsViewError> {
         let root = match root {
             Some(root) => {
-                if ast.decls.get(root).kind() != DeclKind::Namespace {
+                if root.index() >= ast.decls.next_id().index() {
+                    return Err(NsViewError::NoSuchDecl(root));
+                }
+                if ast.decls.namespace(root).is_none_or(|ns| {
+                    ns.flags & (NamespaceData::INLINE | NamespaceData::ANONYMOUS) != 0
+                }) {
                     return Err(NsViewError::Unanswerable(root));
                 }
                 Some(ast.primary_context(root))

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 pub use kiln_ast::decl::LinkageLang;
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget, NamespaceData};
 use kiln_ast::exact_map::is_before_in_tu;
 pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
@@ -256,9 +256,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// [`Self::with_split_segments`] for a rename of namespace `root` at any
     /// depth (WP-5164). `root` is any opening of the renamed namespace; its
-    /// lexical openings are the root openings of the plan, and `new_name`
-    /// must be new in the namespace that encloses `root`. The destination is
-    /// a member of that same namespace: only the name of `root` changes.
+    /// lexical openings are the root openings of the plan. The namespace must
+    /// be named and non-inline. The destination is a new member of its
+    /// enclosing namespace, and only the name of `root` changes.
     ///
     /// # Errors
     /// As [`Self::with_split_segments`], with root openings in place of
@@ -274,7 +274,12 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_name: Symbol,
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
-        if ast.decls.get(root).kind() != DeclKind::Namespace {
+        if root.index() >= ast.decls.next_id().index()
+            || ast
+                .decls
+                .namespace(root)
+                .is_none_or(|ns| ns.flags & (NamespaceData::INLINE | NamespaceData::ANONYMOUS) != 0)
+        {
             return Err(SplitSegmentRefusal {
                 segment: None,
                 opening: Some(root),
