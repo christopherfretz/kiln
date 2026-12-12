@@ -24,10 +24,10 @@
 // definition parts record their reads the same way (WP-5078): the
 // non-dependent parts of a function template's body, a default argument, a
 // default member initializer and an enumerator charge, their clean twins
-// stay complete (extent-part-reads.cpp has the other shapes). Known gaps
-// (`unaccounted=0` while the value flips): a non-template constexpr
-// function or constructor body called by a variable template's
-// initializer.
+// stay complete (extent-part-reads.cpp has the other shapes). Known gap
+// (`unaccounted=0` while the value flips): a non-template constexpr function
+// body called by a variable template's initializer (a constructor's run is
+// walked, WP-5115: `G16` charges, its clean twin `CG16` stays complete).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-reads.refs
@@ -194,8 +194,8 @@ template <class T> struct CE14 { enum { v = X(SC{}).v }; };
 template <class T> using CG14 = IC<int, CE14<T>::v>;
 using cg14 = CG14<int>;
 
-// 4. Known gaps (`unaccounted=0` while the value flips): a non-template
-//    constexpr function's or constructor's body.
+// 4. Known gap (`unaccounted=0` while the value flips): a non-template
+//    constexpr function's body (`G15`); a constructor's (`G16`) charges.
 constexpr int fx() { return X(S{}).v; }
 template <class T> constexpr T v15 = fx();
 template <class T> using G15 = IC<T, v15<T>>;
@@ -209,3 +209,12 @@ template <class T> using G16 = IC<T, v16<T>>;
 using g16 = G16<int>;
 template <class T> using G17 = IC<int, fx() + 0 * sizeof(T)>;
 using g17 = G17<int>;
+
+// The clean twin of `G16` (WP-5115).
+struct CX2 {
+  int v;
+  constexpr CX2(int) : v(X(SC{}).v) {}
+};
+template <class T> constexpr T cv16 = CX2(0).v;
+template <class T> using CG16 = IC<T, cv16<T>>;
+using cg16 = CG16<int>;

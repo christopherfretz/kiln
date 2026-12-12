@@ -4456,6 +4456,210 @@ fn assert_root_resolved(ast: &kiln_ast::Ast, slot: kiln_ast::written_refs::RootS
     }
 }
 
+/// WP-5119 ([temp.deduct.general]/8, [over.match.copy]/1): a scoped
+/// enumeration no converting constructor accepts, passed by value to a
+/// class parameter in a partial's written argument, fails the match in
+/// the immediate context. The failed key has the conversion as its reason,
+/// a `Failed` slot for that argument and the rest not reached; no root of
+/// either match holds a recovery node; the next printer matches. The same
+/// for a deleted and an inaccessible converting constructor, at clang 19
+/// and 22.
+#[test]
+fn partial_match_scoped_enum_converting_ctor_fails_cleanly() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::{ArgView, TypeView};
+    use kiln_ast::written_refs::{
+        RootTag::{Args, Failed, NotReached},
+        SubstKind, SubstOutcome,
+    };
+    use kiln_diag::DiagId;
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/failed-partial-converting-ctor.cpp");
+    for clang_compat in [19, 22] {
+        with_keys_in_compat(src, clang_compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let partial = ast.first(decl_at(ast, sm, (20, 8)));
+            let [p2, p1, p3, p4] = [24, 26, 32, 37].map(|line| decl_at(ast, sm, (line, 8)));
+            // The `F` matches, by printer (the third argument).
+            let keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|(_, k)| k.kind == SubstKind::PartialMatch && k.template == partial)
+                .map(|(id, k)| {
+                    let printer = match ast.types.args(k.args)[2].view() {
+                        ArgView::Type(q) => match ast.types.view(q.ty()) {
+                            TypeView::Record(d) => d,
+                            v => panic!("a class: {v:?}"),
+                        },
+                        v => panic!("a type: {v:?}"),
+                    };
+                    (id, k, printer)
+                })
+                .collect();
+            assert_eq!(keys.len(), 4, "P1, P3, P4 and P2 at compat {clang_compat}");
+            for &(id, k, printer) in &keys {
+                let root = refs.subst_root(id);
+                let tags: Vec<_> = root.iter().map(|s| s.tag).collect();
+                if printer == p2 {
+                    assert_eq!(k.outcome, SubstOutcome::Substituted, "compat {clang_compat}");
+                    assert_eq!(tags, [Args; 4], "compat {clang_compat}");
+                    for &slot in root {
+                        assert_root_resolved(ast, slot);
+                        for e in root_exprs(ast, slot) {
+                            assert_ne!(ast.exprs.get(e).kind(), ExprKind::RecoveryExpr);
+                        }
+                    }
+                    continue;
+                }
+                let want = if printer == p1 {
+                    DiagId::sema_no_viable_conversion
+                } else if printer == p3 {
+                    DiagId::sema_conv_deleted_ctor
+                } else {
+                    assert_eq!(printer, p4);
+                    DiagId::sema_access_ctor
+                };
+                assert_eq!(k.outcome, SubstOutcome::Failed, "compat {clang_compat}");
+                assert_eq!(tags, [Args, Failed, NotReached, NotReached], "compat {clang_compat}");
+                let fail = refs.subst_fail(id).expect("a failure point");
+                assert_eq!(fail.reason.diag(), Some(want), "compat {clang_compat}");
+            }
+        });
+    }
+}
+
+/// WP-5119 ([temp.deduct.general]/8, [dcl.init.aggr]/4.2): a partial's
+/// written argument that copy-initializes an array element from a braced
+/// list fails the match in the immediate context when the element's
+/// initialization fails: a scoped enumeration no converting constructor
+/// accepts, from a nested list (`B1`, `Arr<Ti>{{declval<T>()}}`) or a
+/// brace-elided array member (libstdc++'s `<variant>` `_Build_FUN` shape,
+/// `Build`), and the twins (an unscoped enumeration, an explicit or a
+/// deleted constructor, an aggregate element, a non-array list `B3`). The
+/// failed key has the element's failure as its reason, a `Failed` slot for
+/// that argument and the rest not reached; no root of any match holds a
+/// recovery node; the matches clang takes still substitute. The same when
+/// `B1` is first matched while another braced list is checked (`N1`-`N12`:
+/// an array element or aggregate member, two deep, an `initializer_list`
+/// element, an NSDMI, a default argument or default template argument, a
+/// lambda in a list, warm, at the end of the translation unit): that list
+/// has its own error state. `B1<N13, Q>` matches over the failed inner
+/// list. A scalar element (`int` from a scoped enumeration) fails too. At
+/// clang 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn partial_match_braced_element_converting_ctor_fails_cleanly() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    use kiln_ast::written_refs::{
+        RootTag::{Args, Failed, NotReached},
+        SubstKind, SubstOutcome,
+    };
+    use kiln_diag::DiagId;
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/failed-partial-braced-element.cpp");
+    // The failed matches with their reason; every other match substitutes.
+    // `N1`-`N13` (the nested shapes) fail as `B1<X, SV, void>` does.
+    let nested = (1..=13).map(|n| (format!("B1<N{n}, SV, void>"), DiagId::sema_ovl_no_viable_ctor));
+    let failed: Vec<(String, DiagId)> = [
+        ("B1<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<U, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<int, SE, void>", DiagId::sema_ctor_explicit_copy_list),
+        ("B1<int, SD, void>", DiagId::sema_call_deleted_ctor),
+        ("B1<X, SI, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<X, Agg, void>", DiagId::sema_no_viable_conversion),
+        ("Build<N, X &&, SV, void>", DiagId::sema_no_viable_conversion),
+        ("Build<N, int &&, SD, void>", DiagId::sema_conv_deleted_ctor),
+        ("Build<N, int &&, SE, void>", DiagId::sema_no_viable_conversion),
+        ("B3<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B3<int, SD, void>", DiagId::sema_call_deleted_ctor),
+        ("B3<X, Agg, void>", DiagId::sema_no_viable_conversion),
+        ("B1<X, int, void>", DiagId::sema_init_conversion_failed),
+        ("B3<X, int, void>", DiagId::sema_init_conversion_failed),
+    ]
+    .map(|(l, d)| (l.to_owned(), d))
+    .into_iter()
+    .chain(nested)
+    .collect();
+    let substituted = [
+        "B1<U, SI, void>",
+        "B1<const char *, Agg, void>",
+        "Build<N, const char *&&, SV, void>",
+        "B3<int, SE, void>",
+        "B1<N13, Q, void>",
+        "B1<int, int, void>",
+        "B3<int, int, void>",
+    ];
+    for clang_compat in [19, 22] {
+        with_keys_in_compat(src, clang_compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let partials = [(30, 8), (45, 8), (55, 8)].map(|at| ast.first(decl_at(ast, sm, at)));
+            let mut seen = Vec::new();
+            for (id, k) in refs.subst_keys() {
+                if k.kind != SubstKind::PartialMatch || !partials.contains(&k.template) {
+                    continue;
+                }
+                let name = ast.decls.get(k.template).name().as_ident().expect("a name");
+                let args: Vec<String> = ast
+                    .types
+                    .args(k.args)
+                    .iter()
+                    .map(|a| match a.view() {
+                        ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+                        // `Build`'s index, always 0 here.
+                        ArgView::Value { .. } => "N".to_owned(),
+                        v => panic!("a type or a value: {v:?}"),
+                    })
+                    .collect();
+                let label = format!("{}<{}>", ast.symbols().as_str(name), args.join(", "));
+                let root = refs.subst_root(id);
+                let tags: Vec<_> = root.iter().map(|s| s.tag).collect();
+                for &slot in root.iter().filter(|s| s.tag == Args) {
+                    for e in root_exprs(ast, slot) {
+                        assert_ne!(
+                            ast.exprs.get(e).kind(),
+                            ExprKind::RecoveryExpr,
+                            "{label} at compat {clang_compat}"
+                        );
+                    }
+                }
+                // The written `void_t<...>` is the last written argument;
+                // `Build`'s non-type parameter adds a type slot after it.
+                let written = args.len();
+                if let Some(&(_, want)) = failed.iter().find(|(l, _)| *l == label) {
+                    assert_eq!(k.outcome, SubstOutcome::Failed, "{label} at compat {clang_compat}");
+                    let mut want_tags = vec![Args; written - 1];
+                    want_tags.push(Failed);
+                    want_tags.resize(tags.len(), NotReached);
+                    assert_eq!(tags, want_tags, "{label} at compat {clang_compat}");
+                    let fail = refs.subst_fail(id).expect("a failure point");
+                    assert_eq!(fail.reason.diag(), Some(want), "{label} at compat {clang_compat}");
+                } else {
+                    assert!(
+                        substituted.contains(&label.as_str()),
+                        "{label} at compat {clang_compat}"
+                    );
+                    assert_eq!(k.outcome, SubstOutcome::Substituted, "{label}");
+                    assert!(tags[..written].iter().all(|&t| t == Args), "{label}: {tags:?}");
+                    for &slot in &root[..written] {
+                        assert_root_resolved(ast, slot);
+                    }
+                }
+                seen.push(label);
+            }
+            seen.sort();
+            let mut want: Vec<_> = failed
+                .iter()
+                .map(|(l, _)| l.clone())
+                .chain(substituted.map(str::to_owned))
+                .collect();
+            want.sort();
+            assert_eq!(seen, want, "compat {clang_compat}");
+        });
+    }
+}
+
 /// WP-4246 ([temp.spec.partial.match]/2): the type slots preserve the bound
 /// declarations in a substituted NTTP type, in order after written arguments.
 #[test]
@@ -39491,13 +39695,22 @@ const WP5058_VAR_COMPLETE: [&str; 14] = [
     "alias:CA19<int>",
     "alias:CA20<int>",
 ];
-const WP5058_VAR_GAPS_CLOSED: [&str; 5] =
-    ["alias:G11<int>", "alias:G12<int>", "alias:G13<int>", "alias:G14<int>", "alias:G17<int>"];
-const WP5058_VAR_GAPS: [&str; 2] = ["alias:G15<int>", "alias:G16<int>"];
+/// The former gaps: closed by the template definition parts' read scopes
+/// (WP-5078) and, for a non-template constructor's body (`G16`), by the
+/// walk of a construction's constructor run (WP-5115).
+const WP5058_VAR_GAPS_CLOSED: [&str; 6] = [
+    "alias:G11<int>",
+    "alias:G12<int>",
+    "alias:G13<int>",
+    "alias:G14<int>",
+    "alias:G16<int>",
+    "alias:G17<int>",
+];
+const WP5058_VAR_GAPS: [&str; 1] = ["alias:G15<int>"];
 /// The clean twins of the former gaps a template definition part's read
-/// scope closes (WP-5078).
-const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 4] =
-    ["alias:CG11<int>", "alias:CG12<int>", "alias:CG13<int>", "alias:CG14<int>"];
+/// scope (WP-5078) or a constructor run's walk (WP-5115) closes.
+const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
+    ["alias:CG11<int>", "alias:CG12<int>", "alias:CG13<int>", "alias:CG14<int>", "alias:CG16<int>"];
 
 /// WP-5058 (spec/ast.md §18.14.11): a variable's initialization records the
 /// classes it reads where it is written and where it is instantiated, so a
@@ -39556,6 +39769,7 @@ static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *)
 static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
 static_assert(cg11::value == 1 && cg12::value == 1 && cg13::value == 1 && cg14::value == 1);
 static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
+static_assert(cg16::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("var_init_flip.cpp", &twin, compat);
@@ -39681,6 +39895,98 @@ fn wp5058_var_init_structured_binding_size_charges() {
             ("alias:CS2<int>", 0),
         ] {
             assert_eq!(accounts.get(label), Some(&Some(want)), "{label} sizeof({size}):\n{dump}");
+        }
+    }
+}
+
+/// WP-5115 (spec/ast.md §18.14.11): a variable's initialization follows a
+/// construction into the run of its constexpr constructor, as the key
+/// path's body closure does, and charges a `noexcept` operator in it
+/// whatever the variable's type. With `W`'s `noexcept` over `sizeof(int)`
+/// and over `sizeof(long)` (computed first by `pre`), the `int` variable
+/// template over a class template's constructor (`E1`, complete before),
+/// through a base class (`E2`) and a member subobject (`E3`), flips its
+/// value and charges like the variable of type `T` (`T1`) and the key
+/// reading the construction directly (`K1`); so do a static data member
+/// (`E4`) and an aggregate's default member initializer (`E5`). The twin
+/// over a clean exception specification charges too (conservative, `CE1`);
+/// the twins whose default member initializer reads nothing or a clean
+/// constant keep their value and stay complete (`CE2`, `CE3`).
+///
+/// r2 (all complete before): the default argument of the constructor an
+/// implicit base or member initialization runs (`EA2`, `EA4`); a default
+/// member initializer calling a lambda (`EL`), a function template
+/// specialization (`EM1`), a constexpr function (`EM2`) or a static member
+/// function (`EM3`); a written mem-initializer (`EQ1`); a virtual override
+/// called through a base reference (`EV`), which the construction's virtual
+/// members reach. Each variable row agrees with the key reading the same
+/// construction directly (`KA2`, `KL`, `KQ1`, `KV`), and so does each clean
+/// twin (`CA2`/`CKA2`, `CL`/`CKL`, `CM1`/`CKM1`, `CQ1`/`CKQ1`, `CEV`/`CKV`;
+/// the lambda is conservative on both paths).
+/// At both compat levels, under the verifier.
+#[test]
+fn wp5115_var_init_nsdmi_noexcept_charges() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-nsdmi.cpp");
+    let charged = [
+        "E1", "T1", "K1", "E2", "E3", "E4", "E5", "CE1", "EA2", "EA4", "KA2", "EL", "KL", "EM1",
+        "EM2", "EM3", "EQ1", "KQ1", "CL", "CKL", "EV", "KV",
+    ];
+    let complete = [
+        "CE2", "CE3", "CA2", "CA4", "CKA2", "CM1", "CKM1", "CM2", "CM3", "CQ1", "CKQ1", "CEV",
+        "CKV",
+    ];
+    // A variable row and the key reading the same construction directly.
+    let agree = [
+        ("EA2", "KA2"),
+        ("EA4", "KA2"),
+        ("EL", "KL"),
+        ("EQ1", "KQ1"),
+        ("CA2", "CKA2"),
+        ("CA4", "CKA2"),
+        ("CL", "CKL"),
+        ("CM1", "CKM1"),
+        ("CQ1", "CKQ1"),
+        ("EV", "KV"),
+        ("CEV", "CKV"),
+    ];
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(e1::value == {v} && tt1::value == {v} && k1::value == {v});
+static_assert(e2::value == {v} && e3::value == {v} && e4::value == {v} && e5::value == {v});
+static_assert(ce1::value == 1 && ce2::value == 1 && ce3::value == 1);
+static_assert(ea2::value == {v} && ea4::value == {v} && ka2::value == {v});
+static_assert(el::value == {v} && kl::value == {v} && em1::value == {v});
+static_assert(em2::value == {v} && em3::value == {v} && eq1::value == {v} && kq1::value == {v});
+static_assert(ca2::value == 2 && ca4::value == 2 && cka2::value == 2 && cl::value == 1);
+static_assert(ckl::value == 1 && cm1::value == 1 && ckm1::value == 1 && cm2::value == 1);
+static_assert(cm3::value == 1 && cq1::value == 1 && ckq1::value == 1);
+static_assert(ev::value == {v} && kv::value == {v} && cev::value == 1 && ckv::value == 1);
+"
+            );
+            let (accounts, dump) = key_accounts("var_init_nsdmi.cpp", &twin, compat);
+            let at = |name: &str| format!("alias:{name}<int>");
+            let rows =
+                charged.iter().map(|n| (at(n), 1)).chain(complete.iter().map(|n| (at(n), 0)));
+            for (label, want) in rows {
+                assert_eq!(
+                    accounts.get(&label),
+                    Some(&Some(want)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (var, key) in agree {
+                assert_eq!(
+                    accounts.get(&at(var)),
+                    accounts.get(&at(key)),
+                    "{var} vs {key} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
         }
     }
 }

@@ -1,0 +1,104 @@
+14:20-14:21  type  'T' -> T@14:17 in=declval@14:24
+16:40-16:41  type  'A' -> A@16:17 in=same@16:35
+16:43-16:44  type  'A' -> A@16:17 in=same@16:35
+16:35-16:39  spec-target  'same' -> same@15:44 in=same@16:35
+18:64-18:65  type  'T' -> T@18:17 in=F@18:58
+18:67-18:68  type  'E' -> E@18:26 in=F@18:58
+18:70-18:72  type  'Ps' -> Ps@18:47 in=F@18:58
+18:62-18:63  base  'F' -> F@18:58 in=F@18:58 how=injected
+20:10-20:11  type  'T' -> T@19:17 in=F@20:8
+20:22-20:23  nns  'P' -> P@19:26 in=F@20:8
+20:25-20:35  expr  'PrintValue' -> (dependent) q=20:22 in=F@20:8 dep-lookup=type-member held
+20:25-20:35  expr  'PrintValue' -> P1::PrintValue@26:25 key=partial:F@20:8<X, void, P1, pack<P2>...> failed
+20:25-20:35  expr  'PrintValue' -> P2::PrintValue<X>@24:44 found=P2::PrintValue@24:44 key=partial:F@20:8<X, void, P2, pack<>...>
+20:25-20:35  expr  'PrintValue' -> P3::PrintValue@32:25 key=partial:F@20:8<X, void, P3, pack<P2>...> failed
+20:25-20:35  expr  'PrintValue' -> P4::PrintValue@37:25 key=partial:F@20:8<X, void, P4, pack<P2>...> failed
+20:50-20:51  type  'T' -> T@19:17 in=F@20:8
+20:36-20:43  expr  'declval' -> (dependent) in=F@20:8 held def=1+adl
+20:36-20:43  expr  'declval' def=declval@14:24
+20:36-20:43  expr  'declval' -> declval<const X &>@14:24 found=declval@14:24 key=partial:F@20:8<X, void, P1, pack<P2>...> adl-ns= routes=ord(::->declval@14:24) failed
+20:36-20:43  expr  'declval' -> declval<const X &>@14:24 found=declval@14:24 key=partial:F@20:8<X, void, P2, pack<>...> adl-ns= routes=ord(::->declval@14:24)
+20:36-20:43  expr  'declval' -> declval<const X &>@14:24 found=declval@14:24 key=partial:F@20:8<X, void, P3, pack<P2>...> adl-ns= routes=ord(::->declval@14:24) failed
+20:36-20:43  expr  'declval' -> declval<const X &>@14:24 found=declval@14:24 key=partial:F@20:8<X, void, P4, pack<P2>...> adl-ns= routes=ord(::->declval@14:24) failed
+20:69-20:70  type  'P' -> P@19:26 in=F@20:8
+20:72-20:74  type  'Ps' -> Ps@19:38 in=F@20:8
+20:8-20:9  spec-target  'F' -> F@18:58 in=F@20:8
+21:16-21:17  type  'P' -> P@19:26 in=F::type@21:9
+24:61-24:62  type  'T' -> T@24:29 in=(anonymous)@24:64
+26:36-26:38  type  'SV' -> SV@25:8 in=(anonymous)@26:38
+28:13-28:14  type  'X' -> X@27:12 in=R@28:7
+28:22-28:24  type  'P1' -> P1@26:8 in=R@28:7
+28:26-28:28  type  'P2' -> P2@24:8 in=R@28:7
+28:11-28:12  nns  'F' -> F@18:58 in=R@28:7
+28:31-28:35  type  'type' -> F<X, void, P2>::type@21:9 q=28:11 in=R@28:7
+29:20-29:21  type  'R' -> R@28:7 in=static_assert@29:1
+29:23-29:25  type  'P2' -> P2@24:8 in=static_assert@29:1
+29:15-29:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@29:1
+31:16-31:17  type  'X' -> X@27:12 in=(anonymous)@31:17
+32:36-32:38  type  'DV' -> DV@31:8 in=(anonymous)@32:38
+33:13-33:14  type  'X' -> X@27:12 in=D@33:7
+33:22-33:24  type  'P3' -> P3@32:8 in=D@33:7
+33:26-33:28  type  'P2' -> P2@24:8 in=D@33:7
+33:11-33:12  nns  'F' -> F@18:58 in=D@33:7
+33:31-33:35  type  'type' -> F<X, void, P2>::type@21:9 q=33:11 in=D@33:7
+34:20-34:21  type  'D' -> D@33:7 in=static_assert@34:1
+34:23-34:25  type  'P2' -> P2@24:8 in=static_assert@34:1
+34:15-34:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@34:1
+36:15-36:16  type  'X' -> X@27:12 in=(anonymous)@36:16
+37:36-37:38  type  'PV' -> PV@36:7 in=(anonymous)@37:38
+38:13-38:14  type  'X' -> X@27:12 in=A@38:7
+38:22-38:24  type  'P4' -> P4@37:8 in=A@38:7
+38:26-38:28  type  'P2' -> P2@24:8 in=A@38:7
+38:11-38:12  nns  'F' -> F@18:58 in=A@38:7
+38:31-38:35  type  'type' -> F<X, void, P2>::type@21:9 q=38:11 in=A@38:7
+39:20-39:21  type  'A' -> A@38:7 in=static_assert@39:1
+39:23-39:25  type  'P2' -> P2@24:8 in=static_assert@39:1
+39:15-39:19  expr  'same' -> same@16:35 found=same@15:44 in=static_assert@39:1
+keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> place=unplaced reason=class-definition
+keys  key=base-clause:F@18:58<X, void, P1, pack<P2>...> root[0]=F<X, void, P2>
+keys  key=base-clause:F@18:58<X, void, P3, pack<P2>...> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:F@18:58<X, void, P3, pack<P2>...> place=unplaced reason=class-definition
+keys  key=base-clause:F@18:58<X, void, P3, pack<P2>...> root[0]=F<X, void, P2>
+keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> place=unplaced reason=class-definition
+keys  key=base-clause:F@18:58<X, void, P4, pack<P2>...> root[0]=F<X, void, P2>
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> fail=sema_no_viable_conversion at=20:25
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> place=written:nns@28:11
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> root[0]=X
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> root[1]=failed
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> root[2]=-
+keys  key=partial:F@20:8<X, void, P1, pack<P2>...> root[3]=-
+keys  key=partial:F@20:8<X, void, P2, pack<>...> rows=2 unaccounted=0 cert=1
+keys  key=partial:F@20:8<X, void, P2, pack<>...> place=spec-entry:base@18:62 in=F<X, void, P1, P2>@18:58
+keys  key=partial:F@20:8<X, void, P2, pack<>...> place=spec-entry:base@18:62 in=F<X, void, P3, P2>@18:58
+keys  key=partial:F@20:8<X, void, P2, pack<>...> place=spec-entry:base@18:62 in=F<X, void, P4, P2>@18:58
+keys  key=partial:F@20:8<X, void, P2, pack<>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:F@20:8<X, void, P2, pack<>...> root[0]=X
+keys  key=partial:F@20:8<X, void, P2, pack<>...> root[1]=decltype(P2::PrintValue(declval<const X &>(), nullptr))
+keys  key=partial:F@20:8<X, void, P2, pack<>...> root[2]=P2
+keys  key=partial:F@20:8<X, void, P2, pack<>...> root[3]=<empty>
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> fail=sema_conv_deleted_ctor at=20:25
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> place=written:nns@33:11
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> root[0]=X
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> root[1]=failed
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> root[2]=-
+keys  key=partial:F@20:8<X, void, P3, pack<P2>...> root[3]=-
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> rows=2 unaccounted=0 failed cert=1
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> fail=sema_access_ctor at=20:25
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> place=written:nns@38:11
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> place=unplaced reason=unrecorded-selection
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> root[0]=X
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> root[1]=failed
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> root[2]=-
+keys  key=partial:F@20:8<X, void, P4, pack<P2>...> root[3]=-
+keys  key=partial:same@16:35<P2, P2> rows=0 unaccounted=0 cert=1
+keys  key=partial:same@16:35<P2, P2> place=written:expr@29:15
+keys  key=partial:same@16:35<P2, P2> place=written:expr@34:15
+keys  key=partial:same@16:35<P2, P2> place=written:expr@39:15
+keys  key=partial:same@16:35<P2, P2> root[0]=P2
+keys  key=partial:same@16:35<P2, P2> root[1]=P2
