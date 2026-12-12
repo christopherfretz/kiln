@@ -1223,6 +1223,7 @@ impl Substituter<'_, '_, '_> {
             None => (Vec::new(), self.ty(t, loc)?, kiln_ast::types::ExcSpec::None),
         };
         let lazy_exc = matches!(exc, kiln_ast::types::ExcSpec::Deferred(x) if x == d);
+        let copied_exc = exc;
         let mut ds = self.pattern_declspec(d, ret);
         // `explicit(expr)`: substituted, so the declaration resolves it
         // when it no longer depends on these levels ([dcl.fct.spec]/3,
@@ -1532,6 +1533,8 @@ impl Substituter<'_, '_, '_> {
                 self.sema.instantiate_exception_spec(f, loc);
                 self.sema.check_delayed_exc_equiv(f);
             }
+        } else {
+            self.sema.note_copied_exc_spec(f, d, copied_exc);
         }
         if requires.is_some() {
             let args = self.args.clone();
@@ -1923,6 +1926,7 @@ impl Substituter<'_, '_, '_> {
                 return Err(e);
             }
         };
+        self.sema.note_copied_exc_spec(spec, pat, exc);
         let mut ptys = Vec::with_capacity(params.len());
         let mut ids = Vec::with_capacity(params.len());
         for pi in &params {
