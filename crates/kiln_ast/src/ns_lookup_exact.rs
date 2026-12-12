@@ -491,6 +491,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.edit_scope(at, enclosing).map(|(namespace, _)| namespace)
     }
 
+    /// Whether this view projects a split of namespace openings.
+    #[must_use]
+    pub const fn is_split(&self) -> bool {
+        self.split.is_some()
+    }
+
     /// Whether a declaration is lexically within a renamed opening or moved segment.
     ///
     /// # Errors
@@ -697,17 +703,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 }
             }
             _ => {
-                let entity = if let Some((_, spec)) = ast.spec_info(decl)
-                    && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
-                {
-                    spec.template
-                } else {
-                    ast.described_template(decl).unwrap_or(decl)
-                };
-                let primary_template = ast
-                    .spec_info(entity)
-                    .map(|(_, info)| info.template)
-                    .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template));
+                let (entity, primary_template) = projected_entity_decl(ast, decl);
                 match &self.split {
                     Some(split) => split.projected_entity_owner(self, entity, primary_template),
                     None => self.projected_entity_owner_view(entity, primary_template),
@@ -1286,19 +1282,17 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             Some(ns) => self.namespace(ns)?,
             None => scope,
         };
-        if self.split.is_some() && matches!(owner, NsRef::New(_)) {
-            return Ok(Unowned);
-        }
         let enclosed = matches!(
             spelling,
             DeclarativeSpelling::Friend | DeclarativeSpelling::FriendFunctionTemplate
         ) || self.encloses(scope, owner);
         if !enclosed
-            && !matches!(
-                spelling,
-                DeclarativeSpelling::QualifiedSpecialization { .. }
-                    | DeclarativeSpelling::QualifiedInstantiation
-            )
+            && (self.split.is_some()
+                || !matches!(
+                    spelling,
+                    DeclarativeSpelling::QualifiedSpecialization { .. }
+                        | DeclarativeSpelling::QualifiedInstantiation
+                ))
         {
             return Ok(Unowned);
         }
@@ -1326,6 +1320,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 let d = ast.first(raw);
                 ast.shadow_using(raw).is_none() && (d == entity || Some(d) == template)
             });
+            if !owns {
+                (owns, direct) = split.prior_friend_membership(
+                    self,
+                    owner,
+                    template.unwrap_or(entity),
+                    limit,
+                    inline,
+                )?;
+            }
         } else {
             view.own_set(
                 owner,
@@ -1763,7 +1766,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         if let Some(split) = &self.split {
             return Ok((
-                split.site_scope(view.ast, exact.sm, enclosing, at)?,
+                split.entity_site_scope(self, enclosing, at)?,
                 ExactSite {
                     at,
                     written: at,
@@ -2782,6 +2785,23 @@ impl View<'_, '_> {
         }
         true
     }
+}
+
+/// The entity whose owning declarations project `decl`, and its primary
+/// template for a specialization that follows the primary.
+fn projected_entity_decl(ast: &Ast, decl: DeclId) -> (DeclId, Option<DeclId>) {
+    let entity = if let Some((_, spec)) = ast.spec_info(decl)
+        && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+    {
+        spec.template
+    } else {
+        ast.described_template(decl).unwrap_or(decl)
+    };
+    let primary = ast
+        .spec_info(entity)
+        .map(|(_, info)| info.template)
+        .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template));
+    (entity, primary)
 }
 
 enum ExternEncloserStep {

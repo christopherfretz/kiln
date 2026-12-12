@@ -7,7 +7,7 @@ use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
 use crate::lookup::{LookupFlags, LookupKind};
 use crate::names::DeclName;
-use crate::ns_lookup::{NsRef, NsViewError, semantic_namespace};
+use crate::ns_lookup::{CHAIN_BOUND, NsRef, NsViewError, semantic_namespace};
 use crate::templates::SpecKind;
 use crate::written_refs::WrittenRefId;
 use crate::{Ast, DeclId};
@@ -152,6 +152,8 @@ struct Directive {
     target: NsRef,
 }
 
+type EntityOwner = Result<Option<NsRef>, NsViewError>;
+
 pub(super) struct OpeningSplit {
     /// Resolved segments for every lexical opening in the affected `old_root` tree.
     openings: HashMap<DeclId, OpeningPlan>,
@@ -164,6 +166,11 @@ pub(super) struct OpeningSplit {
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
+    /// The projected owner of a member, including its attached declarations.
+    entity_owners: RefCell<HashMap<DeclId, EntityOwner>>,
+    /// The owner used to place a block-scope declaration inside a followed
+    /// definition, computed independently of other block-scope declarations.
+    owning_scopes: RefCell<HashMap<DeclId, EntityOwner>>,
     /// Written using-directives whose renamed nominee the caller found no
     /// certifiable respelling for: they resolve by their text (WP-5136).
     dangling: HashSet<DeclId>,
@@ -206,6 +213,8 @@ impl OpeningSplit {
             inline: HashMap::new(),
             directives: HashMap::new(),
             written_targets: RefCell::new(HashMap::new()),
+            entity_owners: RefCell::new(HashMap::new()),
+            owning_scopes: RefCell::new(HashMap::new()),
             dangling: HashSet::new(),
             renamed: RefCell::new(HashSet::new()),
         };
@@ -553,11 +562,40 @@ impl OpeningSplit {
         lookup: &NamespaceLookupAt<'_, '_>,
         entity: DeclId,
         primary_template: Option<DeclId>,
-    ) -> Result<Option<NsRef>, NsViewError> {
+    ) -> EntityOwner {
+        self.entity_owner(lookup, entity, primary_template, true)
+    }
+
+    fn entity_owner(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        entity: DeclId,
+        primary_template: Option<DeclId>,
+        include_externs: bool,
+    ) -> EntityOwner {
+        let memo = if include_externs { &self.entity_owners } else { &self.owning_scopes };
+        let entity = lookup.view.ast.first(entity);
+        if let Some(owner) = memo.borrow().get(&entity) {
+            return *owner;
+        }
+        let owner = self.compute_entity_owner(lookup, entity, primary_template, include_externs);
+        memo.borrow_mut().insert(entity, owner);
+        owner
+    }
+
+    fn compute_entity_owner(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        entity: DeclId,
+        primary_template: Option<DeclId>,
+        include_externs: bool,
+    ) -> EntityOwner {
         let ast = lookup.view.ast;
         let exact = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
         if let Some(template) = primary_template {
-            let Some(template_owner) = self.projected_entity_owner(lookup, template, None)? else {
+            let Some(template_owner) =
+                self.entity_owner(lookup, template, None, include_externs)?
+            else {
                 return Ok(None);
             };
             self.check_spec_redecls_owner(ast, exact.sm, entity, template_owner)?;
@@ -573,21 +611,14 @@ impl OpeningSplit {
                 continue;
             }
             if ast.is_block_scope_extern(r) {
-                // A block-scope function or `extern` variable declaration has
-                // the enclosing function as its semantic context and binds in
-                // the innermost enclosing namespace ([basic.link]/6,
-                // [dcl.meaning.general]/3.5). Record its lexical side when it
-                // is written in the same original namespace, and otherwise
-                // conservatively fall back to `Real(r_home)` (refusing with
-                // `SplitRedeclaration` / `QualifierUnstable` if the ordinary
-                // declarations move while a block-scope `extern` sits inside
-                // an out-of-line qualified definition in another lexical
-                // namespace; spec/ast.md §4.3.1).
-                let r_home = ast.enclosing_namespace_by_ctx(r);
-                let lexical = self.decl_scope(ast, exact.sm, r)?;
-                let scope =
-                    if self.original(lexical) == r_home { lexical } else { NsRef::Real(r_home) };
-                attached.push((r, scope));
+                if include_externs {
+                    let member = namespace_member(ast, r)?.ok_or(NsViewError::Unanswerable(r))?;
+                    // The block declaration attaches to the namespace of its
+                    // function. Determining that scope does not itself need
+                    // to visit block-scope redeclarations.
+                    let scope = self.followed_scope(lookup, member, false)?;
+                    attached.push((r, scope));
+                }
                 continue;
             }
             let r_home = semantic_namespace(ast, r);
@@ -598,20 +629,8 @@ impl OpeningSplit {
                 return Ok(None);
             }
             if is_friend_decl(ast, r) {
-                // An unqualified friend inside the same original namespace
-                // attaches to its lexical side; reject if it disagrees with
-                // the ordinary declarations' projected side.
-                let extent = ast.decl_extent(r).or_else(|| {
-                    ast.template_info(r)
-                        .and_then(|info| info.pattern)
-                        .and_then(|p| ast.decl_extent(p))
-                });
-                let qualified = extent.is_some_and(|e| e.qual.is_valid());
-                if !qualified {
-                    let scope = self.decl_scope(ast, exact.sm, r)?;
-                    if self.original(scope) == r_home {
-                        attached.push((r, scope));
-                    }
+                if let Some(scope) = self.attached_friend_scope(ast, exact.sm, r)? {
+                    attached.push((r, scope));
                 }
             } else {
                 saw_ordinary = true;
@@ -627,8 +646,22 @@ impl OpeningSplit {
         if !saw_ordinary {
             return Ok(None);
         }
-        let Some(owner) = owner else {
-            return Err(NsViewError::Unanswerable(entity));
+        let owner = if let Some(owner) = owner {
+            owner
+        } else {
+            // WP-5168: an entity whose only declarations written in its
+            // namespace are friends (and whose ordinary declarations
+            // are qualified, written elsewhere) is owned by the side of
+            // those friends ([namespace.memdef]/3).
+            let mut friends =
+                attached.iter().filter(|&&(r, _)| is_friend_decl(ast, r)).map(|&(_, s)| s);
+            let Some(first) = friends.next() else {
+                return Err(NsViewError::Unanswerable(entity));
+            };
+            if friends.any(|s| s != first) {
+                return Err(NsViewError::SplitRedeclaration(entity));
+            }
+            first
         };
         for (r, scope) in attached {
             if scope != owner {
@@ -645,6 +678,56 @@ impl OpeningSplit {
             self.check_template_specs_owner(ast, exact.sm, ast.first(entity), owner)?;
         }
         Ok(Some(owner))
+    }
+
+    /// An unqualified friend attaches to the side of its enclosing class.
+    /// A qualified friend names an existing entity without owning it.
+    fn attached_friend_scope(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        decl: DeclId,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let extent = ast.decl_extent(decl).or_else(|| {
+            ast.template_info(decl).and_then(|info| info.pattern).and_then(|p| ast.decl_extent(p))
+        });
+        if extent.is_some_and(|e| e.qual.is_valid()) {
+            return Ok(None);
+        }
+        let scope = self.decl_scope(ast, sm, decl)?;
+        Ok((self.original(scope) == semantic_namespace(ast, decl)).then_some(scope))
+    }
+
+    /// A friend declaration participates in declarative ownership even when
+    /// ordinary namespace lookup does not expose it.
+    pub(super) fn prior_friend_membership(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        owner: NsRef,
+        entity: DeclId,
+        limit: LookupLimit,
+        inline: bool,
+    ) -> Result<(bool, bool), NsViewError> {
+        let view = &lookup.view;
+        let ast = view.ast;
+        let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+        let mut indirect = false;
+        for decl in ast.redecls_of(entity) {
+            if !is_friend_decl(ast, decl)
+                || ast.decls.get(decl).has(DeclFlags::INVALID)
+                || ast.module_visible_redecl(decl, lookup.module_visibility()) != Some(decl)
+                || !view.before_limit(decl, limit)
+            {
+                continue;
+            }
+            if let Some(scope) = self.attached_friend_scope(ast, exact.sm, decl)? {
+                if scope == owner {
+                    return Ok((true, true));
+                }
+                indirect |= inline && self.inline_set(ast, owner).contains(&scope);
+            }
+        }
+        Ok((indirect, false))
     }
 
     fn check_spec_redecls_owner(
@@ -747,6 +830,48 @@ impl OpeningSplit {
         let semantic = ast.enclosing_namespace_by_ctx(d);
         let lexical = self.decl_scope(ast, sm, d)?;
         Ok(if self.original(lexical) == semantic { lexical } else { NsRef::Real(semantic) })
+    }
+
+    /// WP-5168 (rule Q): the namespace scope of a site in a declaration
+    /// written outside its semantic namespace (a qualified redeclaration,
+    /// or a declaration nested in one) is the projected owner of the
+    /// namespace member it belongs to: the definition follows its entity.
+    pub(super) fn entity_site_scope(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        d: DeclId,
+        at: Loc,
+    ) -> Result<NsRef, NsViewError> {
+        let ast = lookup.view.ast;
+        let exact = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(d))?;
+        if let Some(member) = namespace_member(ast, d)? {
+            let home = ast.enclosing_namespace_by_ctx(member);
+            if self.affected_primaries.contains(&home) {
+                return self.followed_scope(lookup, member, true);
+            }
+        }
+        self.site_scope(ast, exact.sm, d, at)
+    }
+
+    fn followed_scope(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        member: DeclId,
+        include_externs: bool,
+    ) -> Result<NsRef, NsViewError> {
+        let ast = lookup.view.ast;
+        let exact = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(member))?;
+        let home = ast.enclosing_namespace_by_ctx(member);
+        let lexical = self.decl_scope(ast, exact.sm, member)?;
+        if self.original(lexical) == home {
+            return Ok(lexical);
+        }
+        if !self.affected_primaries.contains(&home) {
+            return Ok(NsRef::Real(home));
+        }
+        let (entity, primary) = super::projected_entity_decl(ast, member);
+        self.entity_owner(lookup, entity, primary, include_externs)?
+            .ok_or(NsViewError::Unanswerable(member))
     }
 
     pub(super) fn inline_set(&self, ast: &Ast, ns: NsRef) -> Vec<NsRef> {
@@ -1130,6 +1255,39 @@ impl OpeningSplit {
             }
         }
     }
+}
+
+/// The namespace member that supplies the semantic context of `d`'s
+/// declaration or body. Follow the source owner of a closure, since its
+/// semantic context alone can omit the variable that owns its initializer.
+fn namespace_member(ast: &Ast, mut d: DeclId) -> Result<Option<DeclId>, NsViewError> {
+    let mut member = None;
+    for _ in 0..CHAIN_BOUND {
+        let kind = ast.decls.get(d).kind();
+        if matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return Ok(member);
+        }
+        let next = if let Some(owner) = ast.closure_owner(d) {
+            member = None;
+            Some(owner)
+        } else if is_friend_decl(ast, d) || ast.is_block_scope_extern(d) {
+            ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx())
+        } else {
+            if !matches!(
+                kind,
+                DeclKind::LinkageSpec | DeclKind::Export | DeclKind::RequiresExprBody
+            ) {
+                member = Some(d);
+            }
+            ast.decls.get(d).ctx().or_else(|| ast.decls.lexical_ctx(d))
+        };
+        let Some(next) = next else { return Err(NsViewError::Unanswerable(d)) };
+        if next == d {
+            break;
+        }
+        d = next;
+    }
+    Err(NsViewError::Unanswerable(d))
 }
 
 fn collect_explicit_segments(
