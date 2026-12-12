@@ -426,7 +426,9 @@ impl Sema<'_, '_> {
         let tl = self.token_less_rollback_mark();
         let expr_mark = self.ast.exprs.len();
         let mut range_attempts = crate::written_keys::AttemptBuf::new();
-        let res = self.build_for_range_inner(parts, &mut range_attempts);
+        // The functions are uses the source does not write (spec/ast.md
+        // §29.6.4).
+        let res = self.odr_implicit(|s| s.build_for_range_inner(parts, &mut range_attempts));
         if res.is_none() {
             self.rollback_token_less(tl);
             let mut drained = range_attempts;
@@ -475,7 +477,7 @@ impl Sema<'_, '_> {
             // The range is implicitly used as a placeholder; the loop
             // variable's `auto` or class-template placeholder is deduced
             // at instantiation ([stmt.ranged]/1, [temp.dep.type]/7, WP-3916).
-            self.ast.decls.set_flags(range_var, DeclFlags::USED);
+            self.mark_used_as(range_var, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
             let n = *self.ast.decls.get(loop_var);
             if !n.has(DeclFlags::INVALID)
                 && let Some(t) = n.ty()
@@ -817,11 +819,16 @@ impl Sema<'_, '_> {
             }
         }
         let tl = self.token_less_rollback_mark();
+        // The marks of the probe stay (a speculative over-approximation,
+        // spec/ast.md §29.6.7), as uses the source does not write
+        // (spec/sema.md §5.2).
         let ((b, e), _) = self.discarding_pending_uses(|s| {
             s.capturing(|s| {
-                let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
-                let e = s.begin_end_call(Bef::End, false, range, colon).0;
-                (b, e)
+                s.odr_implicit(|s| {
+                    let b = s.begin_end_call(Bef::Begin, false, range, colon).0;
+                    let e = s.begin_end_call(Bef::End, false, range, colon).0;
+                    (b, e)
+                })
             })
         });
         self.rollback_token_less(tl);

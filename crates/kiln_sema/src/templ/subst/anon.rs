@@ -138,6 +138,7 @@ impl Substituter<'_, '_, '_> {
         let obj = self.sema.act_on_decl_spec_only(&ds).ok_or(SubstFail)?;
         self.copy_local_index(obj, v);
         self.locals.insert(v, super::DeclOrPack::Decl(obj));
+        self.sema.note_odr_local_link(obj, v);
         Ok(obj)
     }
 
@@ -650,13 +651,14 @@ impl Substituter<'_, '_, '_> {
                 // template definition's; a namespace-scope function is
                 // itself. The scope's exit calls it, so it is referenced
                 // and used, as at the check (`cleanup_function`): a
-                // specialization's member is instantiated. When no mapping
-                // is found the copy keeps the definition's function.
+                // specialization's member is instantiated, and the use is
+                // recorded `Implicit` (spec/ast.md §29.6.5, D3). When no
+                // mapping is found the copy keeps the definition's function.
                 let at = kiln_source::Loc::from_raw(node.b);
                 let x = self.instantiated_cleanup_fn(f, at).unwrap_or(f);
                 if x != f {
                     self.sema.mark_function_referenced(x, at);
-                    self.sema.mark_used_at(x, at);
+                    self.sema.mark_used_at(x, at, kiln_ast::odr_uses::OdrUseKind::Implicit);
                 }
                 out.push(self.sema.ast.attrs.push(AttrNode { a: x.raw(), ..node }));
                 continue;

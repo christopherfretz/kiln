@@ -1,0 +1,5 @@
+odr-use used virtual "V::f()" witness 8:16
+odr-use used virtual "V::g()" witness 9:16
+odr-use not-used - "V::operator=(const V &)"
+odr-use not-used - "V::operator=(V &&)"
+odr-use unknown(trivial-destructor) - "V::~V()"
