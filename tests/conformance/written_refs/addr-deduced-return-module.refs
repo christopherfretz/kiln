@@ -1,0 +1,299 @@
+addr_deduced_return_mod.cppm:7:51-7:52  type  'T' -> T@addr_deduced_return_mod.cppm:7:17 in=am::W::W<T>@addr_deduced_return_mod.cppm:7:31
+addr_deduced_return_mod.cppm:8:65-8:66  type  'A' -> A@addr_deduced_return_mod.cppm:8:25 in=am::Pick::type@addr_deduced_return_mod.cppm:8:58
+addr_deduced_return_mod.cppm:9:49-9:50  type  'A' -> A@addr_deduced_return_mod.cppm:9:17 in=am::Pick@addr_deduced_return_mod.cppm:9:37
+addr_deduced_return_mod.cppm:9:52-9:54  type  'B2' -> B2@addr_deduced_return_mod.cppm:9:26 in=am::Pick@addr_deduced_return_mod.cppm:9:37
+addr_deduced_return_mod.cppm:9:37-9:41  spec-target  'Pick' -> am::Pick@addr_deduced_return_mod.cppm:8:45 in=am::Pick@addr_deduced_return_mod.cppm:9:37
+addr_deduced_return_mod.cppm:9:71-9:73  type  'B2' -> B2@addr_deduced_return_mod.cppm:9:26 in=am::Pick::type@addr_deduced_return_mod.cppm:9:64
+addr_deduced_return_mod.cppm:10:20-10:21  type  'T' -> T@addr_deduced_return_mod.cppm:10:17 in=am::IC@addr_deduced_return_mod.cppm:10:32
+addr_deduced_return_mod.cppm:10:54-10:55  type  'T' -> T@addr_deduced_return_mod.cppm:10:17 in=am::IC::value@addr_deduced_return_mod.cppm:10:56
+addr_deduced_return_mod.cppm:10:64-10:65  expr  'V' -> V@addr_deduced_return_mod.cppm:10:22 in=am::IC::value@addr_deduced_return_mod.cppm:10:56
+addr_deduced_return_mod.cppm:14:36-14:37  type  'T' -> T@addr_deduced_return_mod.cppm:14:17 in=am::EI@addr_deduced_return_mod.cppm:14:27
+addr_deduced_return_mod.cppm:14:27-14:29  spec-target  'EI' -> am::EI@addr_deduced_return_mod.cppm:13:35 in=am::EI@addr_deduced_return_mod.cppm:14:27
+addr_deduced_return_mod.cppm:14:54-14:55  type  'T' -> T@addr_deduced_return_mod.cppm:14:17 in=am::EI::type@addr_deduced_return_mod.cppm:14:47
+addr_deduced_return_mod.cppm:15:27-15:28  template  'W' -> am::W@addr_deduced_return_mod.cppm:7:27 in=am::D6@addr_deduced_return_mod.cppm:15:8
+addr_deduced_return_mod.cppm:15:39-15:43  type  'Meta' -> am::Meta@addr_deduced_return_mod.cppm:11:8 in=am::D6@addr_deduced_return_mod.cppm:15:8
+addr_deduced_return_mod.cppm:15:45-15:50  type  'Other' -> am::Other@addr_deduced_return_mod.cppm:12:8 in=am::D6@addr_deduced_return_mod.cppm:15:8
+addr_deduced_return_mod.cppm:15:13-15:17  nns  'Pick' -> am::Pick@addr_deduced_return_mod.cppm:8:45 in=am::D6@addr_deduced_return_mod.cppm:15:8
+addr_deduced_return_mod.cppm:15:53-15:57  base  'type' -> am::Pick<false, am::Meta, am::Other>::type@addr_deduced_return_mod.cppm:9:64 q=addr_deduced_return_mod.cppm:15:13 in=am::D6@addr_deduced_return_mod.cppm:15:8
+addr_deduced_return_mod.cppm:16:14-16:16  type  'D6' -> am::D6@addr_deduced_return_mod.cppm:15:8 in=am::Hold@addr_deduced_return_mod.cppm:16:7
+addr_deduced_return_mod.cppm:17:47-17:51  type  'Hold' -> am::Hold@addr_deduced_return_mod.cppm:16:7 in=am::Wrap::type@addr_deduced_return_mod.cppm:17:40
+addr_deduced_return_mod.cppm:18:46-18:50  type  'Meta' -> am::Meta@addr_deduced_return_mod.cppm:11:8 in=am::Cw@addr_deduced_return_mod.cppm:18:28
+addr_deduced_return_mod.cppm:18:61-18:62  nns  'U' -> U@addr_deduced_return_mod.cppm:18:17 in=am::Cw@addr_deduced_return_mod.cppm:18:28
+addr_deduced_return_mod.cppm:18:64-18:68  type  'type' -> (dependent) q=addr_deduced_return_mod.cppm:18:61 in=am::Cw@addr_deduced_return_mod.cppm:18:28 dep-lookup=type-member
+addr_deduced_return_mod.cppm:18:64-18:68  type  'type' -> am::Wrap<int>::type@addr_deduced_return_mod.cppm:17:40 spec=am::Cw@addr_deduced_return_mod.cppm:18:28
+addr_deduced_return_mod.cppm:18:64-18:68  type  'type' -> am::Wrap<long>::type@addr_deduced_return_mod.cppm:17:40 spec=am::Cw@addr_deduced_return_mod.cppm:18:28
+addr_deduced_return_mod.cppm:18:64-18:68  type  'type' -> am::Wrap<int>::type@addr_deduced_return_mod.cppm:17:40 key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> unsatisfied
+addr_deduced_return_mod.cppm:18:64-18:68  type  'type' -> am::Wrap<long>::type@addr_deduced_return_mod.cppm:17:40 key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> unsatisfied
+addr_deduced_return_mod.cppm:20:41-20:42  type  'T' -> T@addr_deduced_return_mod.cppm:20:17 in=am::PS@addr_deduced_return_mod.cppm:20:38
+addr_deduced_return_mod.cppm:20:44-20:47  type  'Tag' -> Tag@addr_deduced_return_mod.cppm:20:26 in=am::PS@addr_deduced_return_mod.cppm:20:38
+addr_deduced_return_mod.cppm:20:69-20:70  type  'T' -> T@addr_deduced_return_mod.cppm:20:17 in=am::PS@addr_deduced_return_mod.cppm:20:38
+addr_deduced_return_mod.cppm:20:64-20:68  template  'Wrap' -> am::Wrap@addr_deduced_return_mod.cppm:17:27 in=am::PS@addr_deduced_return_mod.cppm:20:38
+addr_deduced_return_mod.cppm:20:61-20:63  concept  'Cw' -> am::Cw@addr_deduced_return_mod.cppm:18:28 in=am::PS@addr_deduced_return_mod.cppm:20:38
+addr_deduced_return_mod.cppm:20:58-20:60  nns  'EI' -> am::EI@addr_deduced_return_mod.cppm:13:35 in=am::PS@addr_deduced_return_mod.cppm:20:38
+addr_deduced_return_mod.cppm:20:81-20:85  type  'type' -> (dependent) q=addr_deduced_return_mod.cppm:20:58 in=am::PS@addr_deduced_return_mod.cppm:20:38 dep-lookup=type-member
+addr_deduced_return_mod.cppm:20:81-20:85  type  'type' -> (unresolved) key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> naming=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 failed
+addr_deduced_return_mod.cppm:20:81-20:85  type  'type' -> (unresolved) key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> naming=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 failed
+addr_deduced_return_mod.cppm:20:81-20:85  type  'type' -> (unresolved) key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> naming=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 failed
+addr_deduced_return_mod.cppm:20:81-20:85  type  'type' -> (unresolved) key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> naming=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 failed
+addr_deduced_return_mod.cppm:20:81-20:85  type  'type' -> (unresolved) key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> naming=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 failed
+addr_deduced_return_mod.cppm:20:81-20:85  type  'type' -> (unresolved) key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> naming=am::EI<false, void>@addr_deduced_return_mod.cppm:13:35 failed
+addr_deduced_return_mod.cppm:20:38-20:40  spec-target  'PS' -> am::PS@addr_deduced_return_mod.cppm:19:52 in=am::PS@addr_deduced_return_mod.cppm:20:38
+addr_deduced_return_mod.cppm:23:29-23:30  type  'R' -> R@addr_deduced_return_mod.cppm:23:17 in=am::ret@addr_deduced_return_mod.cppm:23:31
+addr_deduced_return_mod.cppm:23:35-23:36  type  'R' -> R@addr_deduced_return_mod.cppm:23:17 in=(anonymous)@addr_deduced_return_mod.cppm:23:39
+addr_deduced_return_mod.cppm:23:41-23:42  type  'A' -> A@addr_deduced_return_mod.cppm:23:26 in=(anonymous)@addr_deduced_return_mod.cppm:23:42
+addr_deduced_return_mod.cppm:24:38-24:39  type  'R' -> R@addr_deduced_return_mod.cppm:24:17 in=am::mret@addr_deduced_return_mod.cppm:24:40
+addr_deduced_return_mod.cppm:24:45-24:46  type  'R' -> R@addr_deduced_return_mod.cppm:24:17 in=(anonymous)@addr_deduced_return_mod.cppm:24:52
+addr_deduced_return_mod.cppm:24:48-24:49  nns  'C' -> C@addr_deduced_return_mod.cppm:24:26 in=(anonymous)@addr_deduced_return_mod.cppm:24:52
+addr_deduced_return_mod.cppm:24:54-24:55  type  'A' -> A@addr_deduced_return_mod.cppm:24:35 in=(anonymous)@addr_deduced_return_mod.cppm:24:55
+addr_deduced_return_mod.cppm:26:31-26:32  type  'T' -> T@addr_deduced_return_mod.cppm:26:17 in=am::x_addr_f@addr_deduced_return_mod.cppm:26:50
+addr_deduced_return_mod.cppm:26:34-26:40  type  'x_addr' -> am::x_addr@addr_deduced_return_mod.cppm:25:8 in=am::x_addr_f@addr_deduced_return_mod.cppm:26:50
+addr_deduced_return_mod.cppm:26:28-26:30  nns  'PS' -> am::PS@addr_deduced_return_mod.cppm:19:52 in=am::x_addr_f@addr_deduced_return_mod.cppm:26:50
+addr_deduced_return_mod.cppm:26:43-26:48  expr  'value' -> (dependent) q=addr_deduced_return_mod.cppm:26:28 in=am::x_addr_f@addr_deduced_return_mod.cppm:26:50 dep-lookup=type-member
+addr_deduced_return_mod.cppm:26:43-26:48  expr  'value' -> am::PS<int, am::x_addr>::value@addr_deduced_return_mod.cppm:19:78 spec=am::x_addr_f<int>@addr_deduced_return_mod.cppm:26:50
+addr_deduced_return_mod.cppm:26:43-26:48  expr  'value' -> am::PS<long, am::x_addr>::value@addr_deduced_return_mod.cppm:19:78 spec=am::x_addr_f<long>@addr_deduced_return_mod.cppm:26:50
+addr_deduced_return_mod.cppm:26:20-26:22  template  'IC' -> am::IC@addr_deduced_return_mod.cppm:10:32 in=am::x_addr_f@addr_deduced_return_mod.cppm:26:50
+addr_deduced_return_mod.cppm:26:59-26:60  type  'T' -> T@addr_deduced_return_mod.cppm:26:17 in=(anonymous)@addr_deduced_return_mod.cppm:26:60
+addr_deduced_return_mod.cppm:27:54-27:57  expr  'ret' -> (dependent) in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 def=1+adl
+addr_deduced_return_mod.cppm:27:54-27:57  expr  'ret' def=am::ret@addr_deduced_return_mod.cppm:23:31
+addr_deduced_return_mod.cppm:27:54-27:57  expr  'ret' -> am::ret<am::IC<int, 2>, int>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=both adl-ns=am@addr_deduced_return_mod.cppm:6:18 adl-cls=am::IC@addr_deduced_return_mod.cppm:10:32 adl-bring=am@addr_deduced_return_mod.cppm:6:18<-am::IC@addr_deduced_return_mod.cppm:10:32 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31),adl-ns(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+addr_deduced_return_mod.cppm:27:54-27:57  expr  'ret' -> am::ret<am::IC<int, 2>, long>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=both adl-ns=am@addr_deduced_return_mod.cppm:6:18 adl-cls=am::IC@addr_deduced_return_mod.cppm:10:32 adl-bring=am@addr_deduced_return_mod.cppm:6:18<-am::IC@addr_deduced_return_mod.cppm:10:32 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31),adl-ns(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+addr_deduced_return_mod.cppm:27:54-27:57  expr  'ret' -> am::ret<am::IC<int, 2>, int>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> how=both adl-ns=am@addr_deduced_return_mod.cppm:6:18 adl-cls=am::IC@addr_deduced_return_mod.cppm:10:32 adl-bring=am@addr_deduced_return_mod.cppm:6:18<-am::IC@addr_deduced_return_mod.cppm:10:32 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31),adl-ns(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+addr_deduced_return_mod.cppm:27:54-27:57  expr  'ret' -> am::ret<am::IC<int, 2>, long>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> how=both adl-ns=am@addr_deduced_return_mod.cppm:6:18 adl-cls=am::IC@addr_deduced_return_mod.cppm:10:32 adl-bring=am@addr_deduced_return_mod.cppm:6:18<-am::IC@addr_deduced_return_mod.cppm:10:32 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31),adl-ns(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+addr_deduced_return_mod.cppm:27:68-27:69  type  'T' -> T@addr_deduced_return_mod.cppm:27:17 in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26
+addr_deduced_return_mod.cppm:27:59-27:67  expr  'x_addr_f' -> (dependent) in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 def=1
+addr_deduced_return_mod.cppm:27:59-27:67  expr  'x_addr_f' def=am::x_addr_f@addr_deduced_return_mod.cppm:26:50
+addr_deduced_return_mod.cppm:27:59-27:67  expr  'x_addr_f' -> am::x_addr_f<int>@addr_deduced_return_mod.cppm:26:50 found=am::x_addr_f@addr_deduced_return_mod.cppm:26:50 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_f@addr_deduced_return_mod.cppm:26:50)
+addr_deduced_return_mod.cppm:27:59-27:67  expr  'x_addr_f' -> am::x_addr_f<long>@addr_deduced_return_mod.cppm:26:50 found=am::x_addr_f@addr_deduced_return_mod.cppm:26:50 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_f@addr_deduced_return_mod.cppm:26:50)
+addr_deduced_return_mod.cppm:27:59-27:67  expr  'x_addr_f' -> am::x_addr_f<int>@addr_deduced_return_mod.cppm:26:50 found=am::x_addr_f@addr_deduced_return_mod.cppm:26:50 key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_f@addr_deduced_return_mod.cppm:26:50)
+addr_deduced_return_mod.cppm:27:59-27:67  expr  'x_addr_f' -> am::x_addr_f<long>@addr_deduced_return_mod.cppm:26:50 found=am::x_addr_f@addr_deduced_return_mod.cppm:26:50 key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_f@addr_deduced_return_mod.cppm:26:50)
+addr_deduced_return_mod.cppm:27:58-27:59  operator  '&' -> (dependent) in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+addr_deduced_return_mod.cppm:27:58-27:59  operator  '&' -> (builtin) spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=builtin routes=none
+addr_deduced_return_mod.cppm:27:58-27:59  operator  '&' -> (builtin) key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> how=builtin routes=none
+addr_deduced_return_mod.cppm:27:58-27:59  operator  '&' -> (builtin) key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> how=builtin routes=none
+addr_deduced_return_mod.cppm:27:74-27:79  expr  'value' -> (dependent) q=specifier:addr_deduced_return_mod.cppm:27:45 in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 dep-lookup=type-member
+addr_deduced_return_mod.cppm:27:74-27:79  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:27:74-27:79  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:27:74-27:79  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:27:80-27:81  operator  '+' -> (dependent) in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+addr_deduced_return_mod.cppm:27:80-27:81  operator  '+' -> (builtin) spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=builtin routes=none
+addr_deduced_return_mod.cppm:27:80-27:81  operator  '+' -> (builtin) key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> how=builtin routes=none
+addr_deduced_return_mod.cppm:27:80-27:81  operator  '+' -> (builtin) key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> how=builtin routes=none
+addr_deduced_return_mod.cppm:27:37-27:39  template  'IC' -> am::IC@addr_deduced_return_mod.cppm:10:32 in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26
+addr_deduced_return_mod.cppm:29:39-29:40  type  'T' -> T@addr_deduced_return_mod.cppm:29:17 in=(anonymous)@addr_deduced_return_mod.cppm:29:40
+addr_deduced_return_mod.cppm:29:62-29:63  type  'T' -> T@addr_deduced_return_mod.cppm:29:17 in=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25
+addr_deduced_return_mod.cppm:29:65-29:76  type  'x_addr_auto' -> am::x_addr_auto@addr_deduced_return_mod.cppm:28:8 in=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25
+addr_deduced_return_mod.cppm:29:59-29:61  nns  'PS' -> am::PS@addr_deduced_return_mod.cppm:19:52 in=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25
+addr_deduced_return_mod.cppm:29:79-29:84  expr  'value' -> (dependent) q=addr_deduced_return_mod.cppm:29:59 in=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25 dep-lookup=type-member
+addr_deduced_return_mod.cppm:29:79-29:84  expr  'value' -> am::PS<int, am::x_addr_auto>::value@addr_deduced_return_mod.cppm:19:78 spec=am::x_addr_auto_f<int>@addr_deduced_return_mod.cppm:29:25
+addr_deduced_return_mod.cppm:29:79-29:84  expr  'value' -> am::PS<long, am::x_addr_auto>::value@addr_deduced_return_mod.cppm:19:78 spec=am::x_addr_auto_f<long>@addr_deduced_return_mod.cppm:29:25
+addr_deduced_return_mod.cppm:29:51-29:53  template  'IC' -> am::IC@addr_deduced_return_mod.cppm:10:32 in=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25
+addr_deduced_return_mod.cppm:30:59-30:62  expr  'ret' -> (dependent) in=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 def=1+adl
+addr_deduced_return_mod.cppm:30:59-30:62  expr  'ret' def=am::ret@addr_deduced_return_mod.cppm:23:31
+addr_deduced_return_mod.cppm:30:59-30:62  expr  'ret' -> am::ret<am::IC<int, 2>, int>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+addr_deduced_return_mod.cppm:30:59-30:62  expr  'ret' -> am::ret<am::IC<int, 2>, long>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+addr_deduced_return_mod.cppm:30:59-30:62  expr  'ret' -> am::ret<am::IC<int, 2>, int>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+addr_deduced_return_mod.cppm:30:59-30:62  expr  'ret' -> am::ret<am::IC<int, 2>, long>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+addr_deduced_return_mod.cppm:30:78-30:79  type  'T' -> T@addr_deduced_return_mod.cppm:30:17 in=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26
+addr_deduced_return_mod.cppm:30:64-30:77  expr  'x_addr_auto_f' -> (dependent) in=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 def=1
+addr_deduced_return_mod.cppm:30:64-30:77  expr  'x_addr_auto_f' def=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25
+addr_deduced_return_mod.cppm:30:64-30:77  expr  'x_addr_auto_f' -> am::x_addr_auto_f<int>@addr_deduced_return_mod.cppm:29:25 found=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25)
+addr_deduced_return_mod.cppm:30:64-30:77  expr  'x_addr_auto_f' -> am::x_addr_auto_f<long>@addr_deduced_return_mod.cppm:29:25 found=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25)
+addr_deduced_return_mod.cppm:30:64-30:77  expr  'x_addr_auto_f' -> am::x_addr_auto_f<int>@addr_deduced_return_mod.cppm:29:25 found=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25 key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25)
+addr_deduced_return_mod.cppm:30:64-30:77  expr  'x_addr_auto_f' -> am::x_addr_auto_f<long>@addr_deduced_return_mod.cppm:29:25 found=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25 key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25)
+addr_deduced_return_mod.cppm:30:63-30:64  operator  '&' -> (dependent) in=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+addr_deduced_return_mod.cppm:30:63-30:64  operator  '&' -> (builtin) spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 how=builtin routes=none
+addr_deduced_return_mod.cppm:30:63-30:64  operator  '&' -> (builtin) key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> how=builtin routes=none
+addr_deduced_return_mod.cppm:30:63-30:64  operator  '&' -> (builtin) key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> how=builtin routes=none
+addr_deduced_return_mod.cppm:30:84-30:89  expr  'value' -> (dependent) q=specifier:addr_deduced_return_mod.cppm:30:50 in=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 dep-lookup=type-member
+addr_deduced_return_mod.cppm:30:84-30:89  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:30:84-30:89  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:30:84-30:89  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:30:90-30:91  operator  '+' -> (dependent) in=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+addr_deduced_return_mod.cppm:30:90-30:91  operator  '+' -> (builtin) spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 how=builtin routes=none
+addr_deduced_return_mod.cppm:30:90-30:91  operator  '+' -> (builtin) key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> how=builtin routes=none
+addr_deduced_return_mod.cppm:30:90-30:91  operator  '+' -> (builtin) key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> how=builtin routes=none
+addr_deduced_return_mod.cppm:30:42-30:44  template  'IC' -> am::IC@addr_deduced_return_mod.cppm:10:32 in=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26
+addr_deduced_return_mod.cppm:32:48-32:49  type  'T' -> T@addr_deduced_return_mod.cppm:32:38 in=(anonymous)@addr_deduced_return_mod.cppm:32:49
+addr_deduced_return_mod.cppm:32:71-32:72  type  'T' -> T@addr_deduced_return_mod.cppm:32:38 in=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46
+addr_deduced_return_mod.cppm:32:74-32:83  type  'x_addr_mf' -> am::x_addr_mf@addr_deduced_return_mod.cppm:31:8 in=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46
+addr_deduced_return_mod.cppm:32:68-32:70  nns  'PS' -> am::PS@addr_deduced_return_mod.cppm:19:52 in=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46
+addr_deduced_return_mod.cppm:32:86-32:91  expr  'value' -> (dependent) q=addr_deduced_return_mod.cppm:32:68 in=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46 dep-lookup=type-member
+addr_deduced_return_mod.cppm:32:86-32:91  expr  'value' -> am::PS<int, am::x_addr_mf>::value@addr_deduced_return_mod.cppm:19:78 spec=am::x_addr_mf_S::f<int>@addr_deduced_return_mod.cppm:32:46
+addr_deduced_return_mod.cppm:32:86-32:91  expr  'value' -> am::PS<long, am::x_addr_mf>::value@addr_deduced_return_mod.cppm:19:78 spec=am::x_addr_mf_S::f<long>@addr_deduced_return_mod.cppm:32:46
+addr_deduced_return_mod.cppm:32:60-32:62  template  'IC' -> am::IC@addr_deduced_return_mod.cppm:10:32 in=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46
+addr_deduced_return_mod.cppm:33:57-33:61  expr  'mret' -> (dependent) in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 def=1+adl
+addr_deduced_return_mod.cppm:33:57-33:61  expr  'mret' def=am::mret@addr_deduced_return_mod.cppm:24:40
+addr_deduced_return_mod.cppm:33:57-33:61  expr  'mret' -> am::mret<am::IC<int, 2>, am::x_addr_mf_S, int>@addr_deduced_return_mod.cppm:24:40 found=am::mret@addr_deduced_return_mod.cppm:24:40 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::mret@addr_deduced_return_mod.cppm:24:40)
+addr_deduced_return_mod.cppm:33:57-33:61  expr  'mret' -> am::mret<am::IC<int, 2>, am::x_addr_mf_S, long>@addr_deduced_return_mod.cppm:24:40 found=am::mret@addr_deduced_return_mod.cppm:24:40 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::mret@addr_deduced_return_mod.cppm:24:40)
+addr_deduced_return_mod.cppm:33:57-33:61  expr  'mret' -> am::mret<am::IC<int, 2>, am::x_addr_mf_S, int>@addr_deduced_return_mod.cppm:24:40 found=am::mret@addr_deduced_return_mod.cppm:24:40 key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::mret@addr_deduced_return_mod.cppm:24:40)
+addr_deduced_return_mod.cppm:33:57-33:61  expr  'mret' -> am::mret<am::IC<int, 2>, am::x_addr_mf_S, long>@addr_deduced_return_mod.cppm:24:40 found=am::mret@addr_deduced_return_mod.cppm:24:40 key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::mret@addr_deduced_return_mod.cppm:24:40)
+addr_deduced_return_mod.cppm:33:63-33:74  nns  'x_addr_mf_S' -> am::x_addr_mf_S@addr_deduced_return_mod.cppm:32:8 in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26
+addr_deduced_return_mod.cppm:33:78-33:79  type  'T' -> T@addr_deduced_return_mod.cppm:33:17 in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26
+addr_deduced_return_mod.cppm:33:76-33:77  expr  'f' -> (dependent) q=addr_deduced_return_mod.cppm:33:63 in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 def=1
+addr_deduced_return_mod.cppm:33:76-33:77  expr  'f' def=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46
+addr_deduced_return_mod.cppm:33:76-33:77  expr  'f' -> am::x_addr_mf_S::f<int>@addr_deduced_return_mod.cppm:32:46 found=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26
+addr_deduced_return_mod.cppm:33:76-33:77  expr  'f' -> am::x_addr_mf_S::f<long>@addr_deduced_return_mod.cppm:32:46 found=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26
+addr_deduced_return_mod.cppm:33:76-33:77  expr  'f' -> am::x_addr_mf_S::f<int>@addr_deduced_return_mod.cppm:32:46 found=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46 key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int>
+addr_deduced_return_mod.cppm:33:76-33:77  expr  'f' -> am::x_addr_mf_S::f<long>@addr_deduced_return_mod.cppm:32:46 found=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46 key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long>
+addr_deduced_return_mod.cppm:33:62-33:63  operator  '&' -> (dependent) in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+addr_deduced_return_mod.cppm:33:62-33:63  operator  '&' -> (builtin) spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 how=builtin routes=none
+addr_deduced_return_mod.cppm:33:62-33:63  operator  '&' -> (builtin) key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> how=builtin routes=none
+addr_deduced_return_mod.cppm:33:62-33:63  operator  '&' -> (builtin) key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> how=builtin routes=none
+addr_deduced_return_mod.cppm:33:84-33:89  expr  'value' -> (dependent) q=specifier:addr_deduced_return_mod.cppm:33:48 in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 dep-lookup=type-member
+addr_deduced_return_mod.cppm:33:84-33:89  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:33:84-33:89  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:33:84-33:89  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+addr_deduced_return_mod.cppm:33:90-33:91  operator  '+' -> (dependent) in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+addr_deduced_return_mod.cppm:33:90-33:91  operator  '+' -> (builtin) spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 how=builtin routes=none
+addr_deduced_return_mod.cppm:33:90-33:91  operator  '+' -> (builtin) key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> how=builtin routes=none
+addr_deduced_return_mod.cppm:33:90-33:91  operator  '+' -> (builtin) key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> how=builtin routes=none
+addr_deduced_return_mod.cppm:33:40-33:42  template  'IC' -> am::IC@addr_deduced_return_mod.cppm:10:32 in=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26
+addr_deduced_return_mod.cppm:34:31-34:39  nns  'x_addr_A' -> am::x_addr_A@addr_deduced_return_mod.cppm:27:26 in=am::in_unit@addr_deduced_return_mod.cppm:34:12
+addr_deduced_return_mod.cppm:34:46-34:51  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 q=addr_deduced_return_mod.cppm:34:31 in=am::in_unit@addr_deduced_return_mod.cppm:34:12
+addr_deduced_return_mod.cppm:34:54-34:67  nns  'x_addr_auto_A' -> am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 in=am::in_unit@addr_deduced_return_mod.cppm:34:12
+addr_deduced_return_mod.cppm:34:74-34:79  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 q=addr_deduced_return_mod.cppm:34:54 in=am::in_unit@addr_deduced_return_mod.cppm:34:12
+addr_deduced_return_mod.cppm:34:82-34:93  nns  'x_addr_mf_A' -> am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 in=am::in_unit@addr_deduced_return_mod.cppm:34:12
+addr_deduced_return_mod.cppm:34:100-34:105  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 q=addr_deduced_return_mod.cppm:34:82 in=am::in_unit@addr_deduced_return_mod.cppm:34:12
+13:20-13:22  nns  'am' -> am@addr_deduced_return_mod.cppm:6:18 in=use@13:5 routes=ord(::->am@addr_deduced_return_mod.cppm:6:18)
+13:24-13:37  nns  'x_addr_auto_A' -> am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 q=13:20 in=use@13:5 routes=qual(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26)
+13:44-13:49  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 q=13:24 in=use@13:5
+13:52-13:54  nns  'am' -> am@addr_deduced_return_mod.cppm:6:18 in=use@13:5 routes=ord(::->am@addr_deduced_return_mod.cppm:6:18)
+13:56-13:69  nns  'x_addr_auto_A' -> am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 q=13:52 in=use@13:5 routes=qual(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26)
+13:77-13:82  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 q=13:56 in=use@13:5
+13:85-13:87  nns  'am' -> am@addr_deduced_return_mod.cppm:6:18 in=use@13:5 routes=ord(::->am@addr_deduced_return_mod.cppm:6:18)
+13:89-13:97  nns  'x_addr_A' -> am::x_addr_A@addr_deduced_return_mod.cppm:27:26 q=13:85 in=use@13:5 routes=qual(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_A@addr_deduced_return_mod.cppm:27:26)
+13:105-13:110  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 q=13:89 in=use@13:5
+13:113-13:115  nns  'am' -> am@addr_deduced_return_mod.cppm:6:18 in=use@13:5 routes=ord(::->am@addr_deduced_return_mod.cppm:6:18)
+13:117-13:128  nns  'x_addr_mf_A' -> am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 q=13:113 in=use@13:5 routes=qual(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26)
+13:136-13:141  expr  'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 q=13:117 in=use@13:5
+13:144-13:146  nns  'am' -> am@addr_deduced_return_mod.cppm:6:18 in=use@13:5 routes=ord(::->am@addr_deduced_return_mod.cppm:6:18)
+13:148-13:155  expr  'in_unit' -> am::in_unit@addr_deduced_return_mod.cppm:34:12 q=13:144 in=use@13:5 routes=qual(am@addr_deduced_return_mod.cppm:6:18->am::in_unit@addr_deduced_return_mod.cppm:34:12)
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> rows=5 unaccounted=1 cert=0
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void>
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> place=written:nns@addr_deduced_return_mod.cppm:34:31
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> made=spec:addr_deduced_return_mod.cppm:27:54-addr_deduced_return_mod.cppm:27:57 expr 'ret' -> am::ret<am::IC<int, 2>, int>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=both adl-ns=am@addr_deduced_return_mod.cppm:6:18 adl-cls=am::IC@addr_deduced_return_mod.cppm:10:32 adl-bring=am@addr_deduced_return_mod.cppm:6:18<-am::IC@addr_deduced_return_mod.cppm:10:32 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31),adl-ns(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> made=spec:addr_deduced_return_mod.cppm:27:58-addr_deduced_return_mod.cppm:27:59 operator '&' -> (builtin) spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=builtin routes=none
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> made=spec:addr_deduced_return_mod.cppm:27:59-addr_deduced_return_mod.cppm:27:67 expr 'x_addr_f' -> am::x_addr_f<int>@addr_deduced_return_mod.cppm:26:50 found=am::x_addr_f@addr_deduced_return_mod.cppm:26:50 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_f@addr_deduced_return_mod.cppm:26:50)
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> made=spec:addr_deduced_return_mod.cppm:27:74-addr_deduced_return_mod.cppm:27:79 expr 'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> made=spec:addr_deduced_return_mod.cppm:27:80-addr_deduced_return_mod.cppm:27:81 operator '+' -> (builtin) spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=builtin routes=none
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> root[0]=IC<int, decltype(ret(&x_addr_f<int>))::value + 0>
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int> unaccounted-misses=1
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> rows=5 unaccounted=1 cert=0
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void>
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> place=written:nns@13:89
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> made=spec:addr_deduced_return_mod.cppm:27:54-addr_deduced_return_mod.cppm:27:57 expr 'ret' -> am::ret<am::IC<int, 2>, long>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=both adl-ns=am@addr_deduced_return_mod.cppm:6:18 adl-cls=am::IC@addr_deduced_return_mod.cppm:10:32 adl-bring=am@addr_deduced_return_mod.cppm:6:18<-am::IC@addr_deduced_return_mod.cppm:10:32 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31),adl-ns(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> made=spec:addr_deduced_return_mod.cppm:27:58-addr_deduced_return_mod.cppm:27:59 operator '&' -> (builtin) spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=builtin routes=none
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> made=spec:addr_deduced_return_mod.cppm:27:59-addr_deduced_return_mod.cppm:27:67 expr 'x_addr_f' -> am::x_addr_f<long>@addr_deduced_return_mod.cppm:26:50 found=am::x_addr_f@addr_deduced_return_mod.cppm:26:50 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_f@addr_deduced_return_mod.cppm:26:50)
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> made=spec:addr_deduced_return_mod.cppm:27:74-addr_deduced_return_mod.cppm:27:79 expr 'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> made=spec:addr_deduced_return_mod.cppm:27:80-addr_deduced_return_mod.cppm:27:81 operator '+' -> (builtin) spec=am::x_addr_A@addr_deduced_return_mod.cppm:27:26 how=builtin routes=none
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> root[0]=IC<int, decltype(ret(&x_addr_f<long>))::value + 0>
+keys  key=alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long> unaccounted-misses=1
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> rows=5 unaccounted=1 cert=0
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void>
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> place=written:nns@13:24
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> place=written:nns@addr_deduced_return_mod.cppm:34:54
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> made=spec:addr_deduced_return_mod.cppm:30:59-addr_deduced_return_mod.cppm:30:62 expr 'ret' -> am::ret<am::IC<int, 2>, int>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> made=spec:addr_deduced_return_mod.cppm:30:63-addr_deduced_return_mod.cppm:30:64 operator '&' -> (builtin) spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 how=builtin routes=none
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> made=spec:addr_deduced_return_mod.cppm:30:64-addr_deduced_return_mod.cppm:30:77 expr 'x_addr_auto_f' -> am::x_addr_auto_f<int>@addr_deduced_return_mod.cppm:29:25 found=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25)
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> made=spec:addr_deduced_return_mod.cppm:30:84-addr_deduced_return_mod.cppm:30:89 expr 'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> made=spec:addr_deduced_return_mod.cppm:30:90-addr_deduced_return_mod.cppm:30:91 operator '+' -> (builtin) spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 how=builtin routes=none
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> root[0]=IC<int, decltype(ret(&x_addr_auto_f<int>))::value + 0>
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<int> unaccounted-misses=1
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> rows=5 unaccounted=1 cert=0
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void>
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> place=written:nns@13:56
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> made=spec:addr_deduced_return_mod.cppm:30:59-addr_deduced_return_mod.cppm:30:62 expr 'ret' -> am::ret<am::IC<int, 2>, long>@addr_deduced_return_mod.cppm:23:31 found=am::ret@addr_deduced_return_mod.cppm:23:31 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::ret@addr_deduced_return_mod.cppm:23:31)
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> made=spec:addr_deduced_return_mod.cppm:30:63-addr_deduced_return_mod.cppm:30:64 operator '&' -> (builtin) spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 how=builtin routes=none
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> made=spec:addr_deduced_return_mod.cppm:30:64-addr_deduced_return_mod.cppm:30:77 expr 'x_addr_auto_f' -> am::x_addr_auto_f<long>@addr_deduced_return_mod.cppm:29:25 found=am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::x_addr_auto_f@addr_deduced_return_mod.cppm:29:25)
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> made=spec:addr_deduced_return_mod.cppm:30:84-addr_deduced_return_mod.cppm:30:89 expr 'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> made=spec:addr_deduced_return_mod.cppm:30:90-addr_deduced_return_mod.cppm:30:91 operator '+' -> (builtin) spec=am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26 how=builtin routes=none
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> root[0]=IC<int, decltype(ret(&x_addr_auto_f<long>))::value + 0>
+keys  key=alias:am::x_addr_auto_A@addr_deduced_return_mod.cppm:30:26<long> unaccounted-misses=1
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> rows=5 unaccounted=1 cert=0
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void>
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> place=written:nns@addr_deduced_return_mod.cppm:34:82
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> made=spec:addr_deduced_return_mod.cppm:33:57-addr_deduced_return_mod.cppm:33:61 expr 'mret' -> am::mret<am::IC<int, 2>, am::x_addr_mf_S, int>@addr_deduced_return_mod.cppm:24:40 found=am::mret@addr_deduced_return_mod.cppm:24:40 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::mret@addr_deduced_return_mod.cppm:24:40)
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> made=spec:addr_deduced_return_mod.cppm:33:62-addr_deduced_return_mod.cppm:33:63 operator '&' -> (builtin) spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 how=builtin routes=none
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> made=spec:addr_deduced_return_mod.cppm:33:76-addr_deduced_return_mod.cppm:33:77 expr 'f' -> am::x_addr_mf_S::f<int>@addr_deduced_return_mod.cppm:32:46 found=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> made=spec:addr_deduced_return_mod.cppm:33:84-addr_deduced_return_mod.cppm:33:89 expr 'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> made=spec:addr_deduced_return_mod.cppm:33:90-addr_deduced_return_mod.cppm:33:91 operator '+' -> (builtin) spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 how=builtin routes=none
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> root[0]=IC<int, decltype(mret(&x_addr_mf_S::f<int>))::value + 0>
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<int> unaccounted-misses=1
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> rows=5 unaccounted=1 cert=0
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> delegation=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void>
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> place=written:nns@13:117
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> made=spec:addr_deduced_return_mod.cppm:33:57-addr_deduced_return_mod.cppm:33:61 expr 'mret' -> am::mret<am::IC<int, 2>, am::x_addr_mf_S, long>@addr_deduced_return_mod.cppm:24:40 found=am::mret@addr_deduced_return_mod.cppm:24:40 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 adl-ns= routes=ord(am@addr_deduced_return_mod.cppm:6:18->am::mret@addr_deduced_return_mod.cppm:24:40)
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> made=spec:addr_deduced_return_mod.cppm:33:62-addr_deduced_return_mod.cppm:33:63 operator '&' -> (builtin) spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 how=builtin routes=none
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> made=spec:addr_deduced_return_mod.cppm:33:76-addr_deduced_return_mod.cppm:33:77 expr 'f' -> am::x_addr_mf_S::f<long>@addr_deduced_return_mod.cppm:32:46 found=am::x_addr_mf_S::f@addr_deduced_return_mod.cppm:32:46 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> made=spec:addr_deduced_return_mod.cppm:33:84-addr_deduced_return_mod.cppm:33:89 expr 'value' -> am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56 spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 routes=member(am::IC<int, 2>@addr_deduced_return_mod.cppm:10:32->am::IC<int, 2>::value@addr_deduced_return_mod.cppm:10:56)
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> made=spec:addr_deduced_return_mod.cppm:33:90-addr_deduced_return_mod.cppm:33:91 operator '+' -> (builtin) spec=am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26 how=builtin routes=none
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> root[0]=IC<int, decltype(mret(&x_addr_mf_S::f<long>))::value + 0>
+keys  key=alias:am::x_addr_mf_A@addr_deduced_return_mod.cppm:33:26<long> unaccounted-misses=1
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>>
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> place=spec:expr@addr_deduced_return_mod.cppm:27:54 in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> place=subst:alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<int>
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> root[0]=int
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> root[1]=am::x_addr
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void> root[2]=failed
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>>
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> place=spec-entry:nns@addr_deduced_return_mod.cppm:29:59 in=am::x_addr_auto_f<int>@addr_deduced_return_mod.cppm:29:25
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> root[0]=int
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> root[1]=am::x_addr_auto
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void> root[2]=failed
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>>
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> place=spec-entry:nns@addr_deduced_return_mod.cppm:32:68 in=am::x_addr_mf_S::f<int>@addr_deduced_return_mod.cppm:32:46
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> root[0]=int
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> root[1]=am::x_addr_mf
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void> root[2]=failed
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>>
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> place=spec:expr@addr_deduced_return_mod.cppm:27:54 in=am::x_addr_A@addr_deduced_return_mod.cppm:27:26
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> place=subst:alias:am::x_addr_A@addr_deduced_return_mod.cppm:27:26<long>
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> root[0]=long
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> root[1]=am::x_addr
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void> root[2]=failed
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>>
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> place=spec-entry:nns@addr_deduced_return_mod.cppm:29:59 in=am::x_addr_auto_f<long>@addr_deduced_return_mod.cppm:29:25
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> root[0]=long
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> root[1]=am::x_addr_auto
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void> root[2]=failed
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> fail=sema_typename_nested_not_found at=addr_deduced_return_mod.cppm:20:81
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> delegation=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>>
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> place=spec-entry:nns@addr_deduced_return_mod.cppm:32:68 in=am::x_addr_mf_S::f<long>@addr_deduced_return_mod.cppm:32:46
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> root[0]=long
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> root[1]=am::x_addr_mf
+keys  key=partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void> root[2]=failed
+keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> rows=0 unaccounted=0 cert=1
+keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> place=written:nns@addr_deduced_return_mod.cppm:15:13
+keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> place=unplaced reason=unrecorded-selection
+keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> root[0]=false
+keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> root[1]=am::Meta
+keys  key=partial:am::Pick@addr_deduced_return_mod.cppm:9:37<false, am::Meta, am::Other> root[2]=am::Other
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> place=subst:partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr, void>
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> place=subst:partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_auto, void>
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> place=subst:partial:am::PS@addr_deduced_return_mod.cppm:20:38<int, am::x_addr_mf, void>
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> made=spec:addr_deduced_return_mod.cppm:18:64-addr_deduced_return_mod.cppm:18:68 type 'type' -> am::Wrap<int>::type@addr_deduced_return_mod.cppm:17:40 spec=am::Cw@addr_deduced_return_mod.cppm:18:28
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> root[0]=__is_base_of(Meta, typename Wrap<int>::type)
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<int>> unaccounted-misses=1
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> place=subst:partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr, void>
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> place=subst:partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_auto, void>
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> place=subst:partial:am::PS@addr_deduced_return_mod.cppm:20:38<long, am::x_addr_mf, void>
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> made=spec:addr_deduced_return_mod.cppm:18:64-addr_deduced_return_mod.cppm:18:68 type 'type' -> am::Wrap<long>::type@addr_deduced_return_mod.cppm:17:40 spec=am::Cw@addr_deduced_return_mod.cppm:18:28
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> root[0]=__is_base_of(Meta, typename Wrap<long>::type)
+keys  key=sat:am::Cw@addr_deduced_return_mod.cppm:18:28<am::Wrap<long>> unaccounted-misses=1
