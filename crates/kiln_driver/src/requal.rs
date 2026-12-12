@@ -244,6 +244,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
+            .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
     }
 
     /// Gives the tag-specific refusal at a file-spelled name location.

@@ -72,6 +72,32 @@ impl SplitSegmentRefusal {
     }
 }
 
+pub(super) fn locate_refusal(
+    ast: &Ast,
+    sm: &SourceManager,
+    edited_openings: &[DeclId],
+    segments: &[OpeningWrapSegment],
+    mut refusal: SplitSegmentRefusal,
+) -> SplitSegmentRefusal {
+    let first =
+        segments.first().map(|seg| seg.opening).or_else(|| edited_openings.first().copied());
+    let fallback = first.map(|op| outer_opening(ast, op).map_or(op, |root| root.decl));
+    refusal.opening = refusal.opening.or(fallback);
+    let file_loc = |loc| {
+        let at = sm.expansion_loc(loc);
+        (at.is_file() && sm.entry_bounds(at).is_some()).then_some(at)
+    };
+    refusal.boundary = refusal
+        .boundary
+        .and_then(file_loc)
+        .or_else(|| {
+            let opening = ast.namespace_def(refusal.opening?)?;
+            file_loc(opening.namespace_kw)
+        })
+        .or_else(|| file_loc(ast.namespace_def(fallback?)?.namespace_kw));
+    refusal
+}
+
 #[derive(Clone, Copy)]
 struct IndexedSegment {
     input_idx: Option<usize>,
@@ -650,20 +676,13 @@ fn validate_opening_tiling(
     if segs.len() == 1 {
         return Ok(());
     }
-    if def.lbrace.is_macro() {
-        return Err(err(segs[0].input_idx, Some(def.lbrace), R::InsideMacroInvocation));
-    }
     let rbrace = def.rbrace.expect("validated rbrace");
-    if rbrace.is_macro() {
-        return Err(err(
-            segs.last().and_then(|s| s.input_idx),
-            Some(rbrace),
-            R::InsideMacroInvocation,
-        ));
+    let (body_lo, body_hi) = opening_body_bounds(ast, sm, opts, def)
+        .ok_or_else(|| err(segs[0].input_idx, Some(def.lbrace), R::NoEvidence))?;
+    if def.lbrace.is_macro() && rbrace.is_macro() && sm.expansion_loc(def.lbrace) == body_hi {
+        return Err(err(segs[0].input_idx, Some(body_hi), R::InsideMacroInvocation));
     }
-    let body_lo = kiln_lex::token_end(sm, ast.symbols(), def.lbrace, opts)
-        .ok_or_else(|| err(segs[0].input_idx, None, R::NoEvidence))?;
-    if sm.same_entry_distance(body_lo, rbrace).is_none() {
+    if sm.same_entry_distance(body_lo, body_hi).is_none() {
         return Err(err(segs[0].input_idx, None, R::UnsupportedForm));
     }
     let mut prev_cut = None;
@@ -678,7 +697,7 @@ fn validate_opening_tiling(
             return Err(err(a.input_idx, Some(b1), R::InsideMacroInvocation));
         }
         if sm.same_entry_distance(body_lo, b1).is_none()
-            || sm.same_entry_distance(b1, rbrace).is_none()
+            || sm.same_entry_distance(b1, body_hi).is_none()
             || prev_cut.is_some_and(|p| p >= b1)
         {
             return Err(err(a.input_idx, Some(b1), R::UnsupportedForm));
@@ -686,6 +705,23 @@ fn validate_opening_tiling(
         prev_cut = Some(b1);
     }
     Ok(())
+}
+
+/// File bounds for the text between an opening's braces. For a brace delivered
+/// by a macro, the corresponding bound is outside the outermost invocation.
+fn opening_body_bounds(
+    ast: &Ast,
+    sm: &SourceManager,
+    opts: kiln_lex::LexOptions,
+    def: kiln_ast::decl_extents::NamespaceDef,
+) -> Option<(Loc, Loc)> {
+    let lo = if def.lbrace.is_macro() {
+        sm.expansion_span(def.lbrace).hi
+    } else {
+        kiln_lex::token_end(sm, ast.symbols(), def.lbrace, opts)?
+    };
+    let hi = sm.expansion_loc(def.rbrace?);
+    (lo.is_file() && hi.is_file()).then_some((lo, hi))
 }
 
 fn validate_renamed_root_header(
@@ -820,22 +856,8 @@ fn validate_reopen_chain(
         let Some(def) = ast.namespace_def(cur) else {
             return Err(refuse(Some(cur), R::UnsupportedForm));
         };
-        if def.namespace_kw.is_macro()
-            || def.inline_kw.is_some_and(Loc::is_macro)
-            || def.name.is_some_and(|s| s.lo.is_macro() || s.hi.is_macro())
-            || def.lbrace.is_macro()
-            || def.rbrace.is_some_and(Loc::is_macro)
-        {
-            return Err(SplitSegmentRefusal::new(
-                seg_idx,
-                Some(def.decl),
-                Some(b),
-                Some(def.decl),
-                R::InsideMacroInvocation,
-            ));
-        }
-        if def.not_spelled
-            || def.has_attrs
+        // A cut writes the brace chain from the namespace declarations.
+        if def.has_attrs
             || def.inline_kw.is_some()
             || ast
                 .decls
@@ -889,7 +911,7 @@ fn validate_child_alignment(
             R::NoEvidence,
         ));
     };
-    let Some(body_lo) = kiln_lex::token_end(sm, ast.symbols(), child.lbrace, opts) else {
+    let Some((body_lo, body_hi)) = opening_body_bounds(ast, sm, opts, child) else {
         return Err(SplitSegmentRefusal::new(
             child_segs[0].input_idx,
             Some(child.decl),
@@ -898,7 +920,6 @@ fn validate_child_alignment(
             R::NoEvidence,
         ));
     };
-    let body_hi = child.rbrace.expect("validated rbrace");
 
     // No parent cut may split the child's header or closing brace.
     for pair in parent_segs.windows(2) {
