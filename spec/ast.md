@@ -15441,6 +15441,110 @@ special-member, type-trait, and partial-specialization match attempts:
   does not import, gives the row its `unkeyed` mark. `place_incomplete` adds
   tag `9` (`ParentOmitted`).
 
+#### 18.14.13 Spellings (WP-5118)
+
+A key names its substitution by canonical arguments (§18.14.1), and a
+definition-time `Alias` or `NttpType` root is canonical too (§18.14.10). A
+tooling client that checks an edit against a key needs, for each converted
+argument and each `decltype` type the key shows, the form the source wrote,
+or to know that none exists. Without it, a client cannot tell a
+canonical-only argument from a missing record, and a unit whose keys reach
+`decltype` (libstdc++'s `<variant>`, `__visit_result_t`) stays
+indeterminate.
+
+**The record.** `kiln_ast::written_refs::KeySpelling` (sparse, one per key
+that has one, `WrittenRefs::subst_spelling(id)`):
+
+| field | holds |
+|---|---|
+| `args` | the converted arguments the key's first completed run converted, sugared: one per template parameter, a trailing pack one `Pack`; `canonical_args(args)` is the key's `args` |
+| `written` | how many leading positions of `args` came from the template-id's own arguments |
+| `rest` | `SpellingRest`: where the other positions came from: `Default` (the parameters' default template arguments, formed during the conversion, [temp.arg.general]/9), `Deduced` (a deduction's, explicitly specified ones included), `Specialization` (a specialization's arguments) |
+| `formed` | the template-id was formed by the compiler (an enclosing pattern's substitution, an implicit use) rather than written: its arguments are the substituted forms of the arguments the enclosing pattern wrote |
+| `root` | for a definition-time `Alias` or `NttpType` key, the root type as the run built it, before §18.14.10 canonicalized it (only when that changed it) |
+
+A key's site records it once, on its first completed run, through
+`Sema::key_scope_set_spelling` (dropped when the sugared arguments do not
+canonicalize to the key's), and the commit stores it with the key:
+
+| kind | recorded by | `args`, `written`, `rest` |
+|---|---|---|
+| `Alias` | the alias template-id's conversion | the converted arguments; the positions before the first default taken; `Default` |
+| `DefaultArg`, `NttpType` | the conversion that takes the default or converts the parameter (`TemplState::conv_spelling`) | the prior arguments; as for `Alias`; `Default` |
+| `DefaultArg` outside a conversion | the caller (`Sema::default_template_arg_from`) | the prior arguments; 0; `Specialization` (comparing a specialization's argument with its default) or `Deduced` (completing a deduction, CTAD) |
+| `Satisfaction` | the check's caller (`TemplState::sat_spelling`) | the checked arguments: a template-id's constraints as for `Alias`, a concept-id's as its conversion, a function template's or partial specialization's deduced arguments (0, `Deduced`), a member of a specialization's (0, `Specialization`), a type-constraint's (0, `Deduced`) |
+| others | not recorded | - |
+
+**Items.** `WrittenRefs::subst_spellings(types, id)` classifies, on demand,
+every item of key `id` as a `SpellingSite` with a `Spelling`:
+
+- `Arg { index, elem }` for each converted argument (each element of a
+  pack): `Written(form)` or `Formed(form)` (the sugared argument) before
+  `written`, otherwise `CanonicalOnly(rest's reason)`. A key with no record:
+  `CanonicalOnly(Specialization)` for `PartialMatch`, `BaseClause`,
+  `VarInit` and `ConstexprBody` (their arguments are a specialization's; the
+  template-ids at the key's places spell them), `CanonicalOnly(Deduced)`
+  for `Deduction`, else `CanonicalOnly(NotRecorded)`.
+- `Deduced { index, elem }` for a `PartialMatch` key's deduced list:
+  `CanonicalOnly(Deduced)`.
+- `ArgDecltype { index, ordinal }` for each distinct `decltype` type the
+  printed canonical argument `index` shows, and `Decltype { slot, ordinal }`
+  for each one root slot `slot` shows (`Type` and `Args` slots), in print
+  order. A `decltype` with its operand is `Written` as itself; a canonical
+  `DependentDecltype` is `Written` as the first `decltype` with an operand of
+  the same canonical type found in the record's `args` (defaults included),
+  its `root`, or the root slots, each walked through alias and typedef
+  sugar; else `CanonicalOnly(ProfileOnly)`: the dump prints the profile's
+  first spelling in the unit, which need not be this key's. At clang compat
+  19 an alias is substituted with canonical arguments (§18.14.1), so a
+  definition-time alias root can hold a `decltype` only canonically.
+
+`CanonicalOnly` is non-exhaustive. A `decltype` inside an expression (a
+root `Expr` slot, an expression argument) is spelled by that expression's
+own nodes, not an item.
+
+**The dump.** `-fkiln-dump-written-ref-spellings` (implies
+`-fkiln-dump-written-refs` and `-fkiln-written-ref-keys`) prints, after a
+key's `root[...]` lines, one line per item:
+
+```text
+keys  <key> spelling arg[<i>(.<j>)]=written:<arg>|formed:<arg>|canonical-only:<reason>
+keys  <key> spelling deduced[<i>(.<j>)]=canonical-only:deduced
+keys  <key> spelling arg-decltype[<i>.<n>]=written:<decltype> @<operand position>|canonical-only:profile-only
+keys  <key> spelling decltype[<slot>.<n>]=written:<decltype> @<operand position>|canonical-only:profile-only
+```
+
+with `<reason>` one of `default`, `deduced`, `specialization`,
+`not-recorded`, `profile-only`. Without the switch the dump is unchanged.
+
+**Cost.** One map entry (`(SubstKeyId, KeySpelling)`, counted in
+`-fkiln-memory-report`) per recorded key; nothing per argument, and items
+are computed only when queried. Keys off: nothing.
+
+**Carriage.** PCH snapshots carry `subst_key_spelling` (strictly sorted by
+key, the key, the argument list and the root type in range; remapped by
+compaction; `FORMAT_VERSION = 315`). Module images carry it on the key
+(`IMAGE_VERSION = 201`, key flag `4` after the failure point: `written`,
+`formed | rest << 1`, the sugared arguments as a root slot's, an optional
+root type), validated against the key's argument count; a record the
+producer cannot encode is left out alone (the key keeps its other state)
+and one the importer cannot rebuild is dropped. An imported key that maps
+to a key the importer already has keeps the importer's record.
+
+**Checks.** `KILN_VERIFY_WRITTEN_REFS=1` reports a record whose arguments
+are not its key's canonical arguments, with more written positions than
+arguments, or with a root type for a key whose root is no single type.
+
+**Tests.** `tests/conformance/written_refs/subst-spelling-*.cpp` (a
+`visit`-like alias chain with packs, defaults formed during the
+substitution, `decltype` in default arguments and an alias of an alias, at
+compat 22 and 19; written, formed, defaulted, `decltype` and satisfaction
+arguments), carried through the PCH and module-image corpus tests; and
+`kiln_parse`'s `variant_visit_keys_are_spelled` (the host's `<variant>`,
+`std::visit`, every key's arguments covered, none unrecorded); and
+`kiln_ast`'s `subst_spellings_round_trip_and_validation` (carriage, the
+keyless drop, classification, corrupt records).
+
 ### 18.15 Token-less selections (WP-3706)
 
 The main written-reference table (§18.2–§18.13) is keyed by written

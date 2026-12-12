@@ -1837,6 +1837,9 @@ impl Sema<'_, '_> {
         self.report_unrowed_instantiated_dependent_type_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
+            for msg in self.ast.written_refs.subst_spelling_faults(&self.ast.types) {
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
             self.verify_written_made_by();
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]

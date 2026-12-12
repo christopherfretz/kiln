@@ -2516,7 +2516,11 @@ impl Sema<'_, '_> {
             return Ok(());
         }
         let levels = self.prior_levels(ft, depth, &d.args);
-        let sat = self.check_constraints(ft, &constraints, &levels, sugared, loc);
+        let sp =
+            Self::sat_spelling_of(sugared, 0, false, kiln_ast::written_refs::SpellingRest::Deduced);
+        let sat = self.with_sat_spelling(sp, |s| {
+            s.check_constraints(ft, &constraints, &levels, sugared, loc)
+        });
         if self.sat_ok(sat) {
             return Ok(());
         }

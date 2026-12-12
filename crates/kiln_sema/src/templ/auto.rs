@@ -692,7 +692,11 @@ impl Sema<'_, '_> {
             let list = self.concept_default_args(c, list, loc);
             self.concept_mapping_args(c, list)
         };
-        let sat = self.check_concept(c, list, loc);
+        // The constrained type is deduced; the concept-id's own arguments
+        // follow it (spec/ast.md §18.14.13).
+        let sp =
+            Self::sat_spelling_of(list, 0, false, kiln_ast::written_refs::SpellingRest::Deduced);
+        let sat = self.with_sat_spelling(sp, |s| s.check_concept(c, list, loc));
         if self.sat_ok(sat) {
             return true;
         }

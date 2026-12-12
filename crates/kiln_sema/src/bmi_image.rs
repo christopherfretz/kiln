@@ -229,7 +229,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 200 (WP-5075) carries `TemplState::body_miss` in `refs`, after
 /// `member_extent_miss`: the `constexpr` functions whose parsed body read
 /// an unproved part.
-pub(crate) const IMAGE_VERSION: u32 = 200;
+/// Version 201 (WP-5118) carries a key's spelling record (key flag 4,
+/// after its failure point): written positions, formed flag, rest, sugared
+/// converted arguments and the root type as built.
+pub(crate) const IMAGE_VERSION: u32 = 201;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

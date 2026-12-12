@@ -1856,6 +1856,7 @@ impl WrittenRefs {
             let mut dspans = Vec::with_capacity(t.delegation_spans.len());
             let mut delegs = Vec::with_capacity(t.delegations.len());
             let mut key_region_decl = HashMap::new();
+            let mut key_spelling = FxHashMap::default();
             let mut key_foreign = HashMap::new();
             let mut key_misses = HashMap::new();
             let mut key_failures = HashMap::new();
@@ -1902,6 +1903,9 @@ impl WrittenRefs {
                 delegs.extend_from_slice(edges);
                 if let Some(&rd) = t.key_region_decl.get(&old_id) {
                     key_region_decl.insert(new_id, rd);
+                }
+                if let Some(&sp) = t.key_spelling.get(&old_id) {
+                    key_spelling.insert(new_id, sp);
                 }
                 if let Some(&f) = t.key_foreign.get(&old_id) {
                     key_foreign.insert(new_id, f);
@@ -1964,6 +1968,7 @@ impl WrittenRefs {
             t.delegation_spans = dspans;
             t.delegations = delegs;
             t.key_region_decl = key_region_decl;
+            t.key_spelling = key_spelling;
             t.key_foreign = key_foreign;
             t.key_misses = key_misses;
             t.key_failures = key_failures;
@@ -2071,6 +2076,7 @@ impl WrittenRefs {
         let ob = (size_of::<(DeclId, (u32, u32))>() as u64) * 2;
         let obe = size_of::<OuterBoundEntry>() as u64;
         let kdecl = (size_of::<(SubstKeyId, DeclId)>() as u64) * 2;
+        let kspelling = (size_of::<(SubstKeyId, super::KeySpelling)>() as u64) * 2;
         let ku16 = (size_of::<(SubstKeyId, u16)>() as u64) * 2;
         let kspan = (size_of::<(SubstKeyId, (u32, u32))>() as u64) * 2;
         let wid = size_of::<WrittenRefId>() as u64;
@@ -2118,6 +2124,7 @@ impl WrittenRefs {
             + t.outer_bound.len() as u64 * ob
             + t.outer_bound_entries.len() as u64 * obe
             + t.key_region_decl.len() as u64 * kdecl
+            + t.key_spelling.len() as u64 * kspelling
             + t.key_foreign.len() as u64 * ku16
             + t.key_misses.len() as u64 * ku16
             + t.key_not_reached_spans.len() as u64 * kspan
@@ -2150,6 +2157,7 @@ impl WrittenRefs {
             + t.outer_bound.capacity() as u64 * ob
             + t.outer_bound_entries.capacity() as u64 * obe
             + t.key_region_decl.capacity() as u64 * kdecl
+            + t.key_spelling.capacity() as u64 * kspelling
             + t.key_foreign.capacity() as u64 * ku16
             + t.key_misses.capacity() as u64 * ku16
             + t.key_not_reached_spans.capacity() as u64 * kspan
@@ -2596,6 +2604,9 @@ impl WrittenRefs {
                     let _ = write!(body, "keys  {key} root[{i}]=");
                     Self::write_root_slot(slot, ast, root_names, &mut body);
                     body.push('\n');
+                }
+                if self.subst.spelling_dump {
+                    self.dump_spelling_lines(id, &key, ast, root_names, pos, &mut body);
                 }
                 if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
                     let mut named = 0usize;

@@ -910,11 +910,13 @@ fn keys_leave_the_corpus_dump_unchanged() {
         let path = f.to_string_lossy().into_owned();
         let fl = flags(&src);
         let fl: Vec<&str> = fl.iter().map(String::as_str).collect();
-        // Off: a file whose `args:` turn keys on (subst-partial-*.cpp) is
-        // compiled with the table alone.
+        // Off: a file whose `args:` turn keys on (subst-partial-*.cpp, the
+        // spelling dump of subst-spelling-*.cpp) is compiled with the table
+        // alone.
+        let keyed = ["-fkiln-written-ref-keys", "-fkiln-dump-written-ref-spellings"];
         let plain: Vec<&str> = fl
             .iter()
-            .map(|&a| if a == "-fkiln-written-ref-keys" { "-fkiln-written-refs" } else { a })
+            .map(|&a| if keyed.contains(&a) { "-fkiln-written-refs" } else { a })
             .collect();
         let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
         let off = kiln(&dir, &[&plain[..], &dump, &[&path]].concat());

@@ -945,6 +945,9 @@ pub(crate) struct KeyScope {
     pub(crate) rows: Vec<SubstRef>,
     /// The key's root (§18.14.10), set once by the opening site.
     pub(crate) root: Vec<RootSlot>,
+    /// The spelling of the template-id the opening site converted
+    /// (§18.14.13, WP-5118), when it converted one.
+    pub(crate) spelling: Option<kiln_ast::written_refs::KeySpelling>,
     /// Append-only accounting events (reaches, credits, not-reached, reach-short).
     pub(crate) events: Vec<ScopeEvent>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
@@ -2335,6 +2338,7 @@ impl Sema<'_, '_> {
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
+            spelling: None,
             kind,
             template,
             region_decl,
@@ -2425,6 +2429,7 @@ impl Sema<'_, '_> {
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
+            spelling: None,
             kind: SubstKind::Deduction,
             template,
             region_decl,
@@ -2565,6 +2570,53 @@ impl Sema<'_, '_> {
         let root = &mut self.key_scopes.scopes[id.0 as usize].root;
         root.clear();
         root.extend_from_slice(slots);
+    }
+
+    /// Sets the spelling of scope `id` (§18.14.13, WP-5118): the converted
+    /// arguments of the template-id its site converted, sugared, how many
+    /// came from the template-id's arguments, where the others came from,
+    /// and whether the template-id was formed by the compiler. Nothing for a scope that does not
+    /// record, or arguments that do not line up with the scope's.
+    pub(crate) fn key_scope_set_spelling(
+        &mut self,
+        id: KeyScopeId,
+        args: ArgListId,
+        written: usize,
+        formed: bool,
+        rest: kiln_ast::written_refs::SpellingRest,
+    ) {
+        if !self.key_scope_records(id) {
+            return;
+        }
+        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        if self.ast.types.canonical_args(args) != s.args {
+            return;
+        }
+        s.spelling = Some(kiln_ast::written_refs::KeySpelling {
+            args,
+            written: u16::try_from(written.min(self.ast.types.args(args).len()))
+                .unwrap_or(u16::MAX),
+            rest,
+            formed,
+            root: None,
+        });
+    }
+
+    /// Sets the root type of scope `id`'s spelling (§18.14.13): the type
+    /// its run built before the root was canonicalized, when that changed
+    /// it.
+    pub(crate) fn key_scope_set_spelling_root(&mut self, id: KeyScopeId, built: QualType) {
+        if !self.key_scope_records(id) {
+            return;
+        }
+        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        let changed = match s.root.as_slice() {
+            [slot] => slot.as_type().is_some_and(|r| r != built),
+            _ => false,
+        };
+        if let Some(sp) = s.spelling.as_mut().filter(|_| changed) {
+            sp.root = Some(built);
+        }
     }
 
     /// Adds the non-type parameter type slots after a partial match's arguments.
@@ -14517,6 +14569,9 @@ impl Sema<'_, '_> {
             },
         );
         if let Some(key_id) = id {
+            if let Some(sp) = s.spelling {
+                self.ast.written_refs.set_subst_spelling(key_id, sp);
+            }
             if account.unaccounted != SUBST_NO_ACCOUNT {
                 for &d in &s.delegations {
                     if !self.ast.written_refs.is_delegation_linked(&self.ast, d) {

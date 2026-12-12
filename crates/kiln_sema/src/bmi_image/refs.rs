@@ -80,6 +80,8 @@ const GROUP_BYTES: usize = 1 + 2 * 4;
 const KEY_BYTES: usize = 3 + 2 + 2 + 2 + 4 + 4 + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 4;
 const KEY_DIVERGED: u8 = 1;
 const KEY_FAILED: u8 = 2;
+/// The key carries its spelling record (spec/ast.md §18.14.13).
+const KEY_SPELLING: u8 = 4;
 const KEYS_ON: u8 = 1;
 const KEYS_DIAG_SCHEMA: u8 = 2;
 const DELEG_LINKED: u8 = 0x80;
@@ -494,6 +496,21 @@ pub(super) struct KeyRec {
     not_reached: Vec<u32>,
     reach_short: Vec<u32>,
     failure: Option<FailureRec>,
+    spelling: Option<SpellRec>,
+}
+
+/// A key's spelling record (spec/ast.md §18.14.13, WP-5118): written
+/// positions, formed flag, where the rest came from, the sugared
+/// converted arguments (as a root slot's, an expression argument as its
+/// expression) and the root type as built. A spelling the producer cannot
+/// encode is left out alone; the key is carried without it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct SpellRec {
+    written: u16,
+    formed: bool,
+    rest: u8,
+    args: Vec<ArgRec>,
+    root: Option<QRef>,
 }
 
 /// Failure point with image entry index, child delegation index and the
@@ -1710,6 +1727,18 @@ impl Writer<'_, '_, '_> {
                     }
                     None => None,
                 };
+                let spelling = t.subst_spelling(id).and_then(|sp| {
+                    Some(SpellRec {
+                        written: sp.written,
+                        formed: sp.formed,
+                        rest: sp.rest as u8,
+                        args: self.written_arg_recs(sp.args).ok()?,
+                        root: match sp.root {
+                            Some(q) => Some(self.qref(q).ok()?),
+                            None => None,
+                        },
+                    })
+                });
                 let key = KeyRec {
                     kind: k.kind as u8,
                     outcome: k.outcome as u8,
@@ -1733,6 +1762,7 @@ impl Writer<'_, '_, '_> {
                     not_reached,
                     reach_short,
                     failure,
+                    spelling,
                 };
                 Some((key, recs))
             })();
@@ -2498,7 +2528,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.u8(k.outcome);
         let diverged = if k.diverged { KEY_DIVERGED } else { 0 };
         let failed = if k.failure.is_some() { KEY_FAILED } else { 0 };
-        b.u8(diverged | failed);
+        let spelled = if k.spelling.is_some() { KEY_SPELLING } else { 0 };
+        b.u8(diverged | failed | spelled);
         b.u16(k.unaccounted);
         b.u16(k.foreign);
         b.u16(k.misses);
@@ -2557,6 +2588,18 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
             b.u16(failure.child);
             b.u16(failure.reason);
             b.u32(failure.after_failure);
+        }
+        if let Some(sp) = &k.spelling {
+            b.u16(sp.written);
+            b.u8(u8::from(sp.formed) | sp.rest << 1);
+            b.args(&sp.args);
+            match sp.root {
+                None => b.u8(0),
+                Some(q) => {
+                    b.u8(1);
+                    b.q(q);
+                }
+            }
         }
     }
     b.len(t.key_rows.len());
@@ -2895,7 +2938,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(KEY_BYTES)? {
         let (kind, outcome) = (r.u8()?, r.u8()?);
         let flags = r.u8()?;
-        if flags & !(KEY_DIVERGED | KEY_FAILED) != 0 {
+        if flags & !(KEY_DIVERGED | KEY_FAILED | KEY_SPELLING) != 0 {
             return bad("bad written-reference key flags");
         }
         let (unaccounted, foreign, misses) = (r.u16()?, r.u16()?, r.u16()?);
@@ -2958,6 +3001,19 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         } else {
             None
         };
+        let spelling = if flags & KEY_SPELLING != 0 {
+            let written = r.u16()?;
+            let bits = r.u8()?;
+            let args = r.args()?;
+            let root = match r.u8()? {
+                0 => None,
+                1 => Some(r.q()?),
+                _ => return bad("bad written-reference key spelling"),
+            };
+            Some(SpellRec { written, formed: bits & 1 != 0, rest: bits >> 1, args, root })
+        } else {
+            None
+        };
         t.keys.push(KeyRec {
             kind,
             outcome,
@@ -2976,6 +3032,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             not_reached,
             reach_short,
             failure,
+            spelling,
         });
     }
     for _ in 0..r.count(KEY_ROW_BYTES)? {
@@ -3654,6 +3711,15 @@ fn keys_ok(
             })
             && k.not_reached.iter().all(|&e| e < ne)
             && k.reach_short.iter().all(|&e| e < ne)
+            && k.spelling.as_ref().is_none_or(|sp| {
+                sp.args.len() == k.args.len()
+                    && usize::from(sp.written) <= sp.args.len()
+                    && kiln_ast::written_refs::SpellingRest::from_u8(sp.rest).is_some()
+                    && sp.args.iter().all(slot_arg_ok)
+                    && sp.root.is_none_or(|q| {
+                        qref_ok(q) && matches!(k.root.as_slice(), [SlotRec::Type(_)])
+                    })
+            })
     }) && t.keys.iter().map(|k| u64::from(k.rows)).sum::<u64>() == t.key_rows.len() as u64
         && t.key_rows.iter().all(|r| {
             let [entry, entity, found, adl, udir, naming, routes] = r.words;
@@ -4697,6 +4763,9 @@ impl Sema<'_, '_> {
                         reach_short: &reach_short,
                     },
                 );
+                if let (Some(id), Some(sp)) = (id, &k.spelling) {
+                    self.image_key_spelling(img, tys, cx.ids, id, sp);
+                }
                 if let Some(id) = id
                     && k.unaccounted != SUBST_NO_ACCOUNT
                     && !k.delegations.is_empty()
@@ -4802,6 +4871,55 @@ impl Sema<'_, '_> {
     /// Root slot `x` of a carried key (spec/ast.md §18.14.10): an
     /// argument list as written (not canonical); `None` for a slot the
     /// importer cannot build (the key is then counted as left out).
+    /// Key `id`'s spelling from its record (spec/ast.md §18.14.13):
+    /// nothing when an argument or the root does not rebuild, or the
+    /// arguments are not the key's.
+    fn image_key_spelling(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        ids: &[DeclId],
+        id: SubstKeyId,
+        sp: &SpellRec,
+    ) {
+        let error = TemplateArg::ty(QualType::ERROR);
+        let mut v = Vec::with_capacity(sp.args.len());
+        for a in &sp.args {
+            let ty = self.image_ty(img, tys, ids, a.q());
+            let arg = self.image_targ(ids, ty, a);
+            if arg == TemplateArg::NULL || arg == error {
+                return;
+            }
+            v.push(arg);
+        }
+        let args = self.ast.types.arg_list(&v);
+        let root = match sp.root {
+            Some(q) => {
+                let q = self.image_ty(img, tys, ids, q);
+                if q == QualType::ERROR {
+                    return;
+                }
+                Some(q)
+            }
+            None => None,
+        };
+        let Some(rest) = kiln_ast::written_refs::SpellingRest::from_u8(sp.rest) else { return };
+        let refs = &mut self.ast.written_refs;
+        if self.ast.types.canonical_args(args) != refs.subst_key(id).args {
+            return;
+        }
+        refs.set_subst_spelling(
+            id,
+            kiln_ast::written_refs::KeySpelling {
+                args,
+                written: sp.written,
+                rest,
+                formed: sp.formed,
+                root,
+            },
+        );
+    }
+
     fn image_root_slot(
         &mut self,
         img: &Image,
@@ -5019,6 +5137,7 @@ mod tests {
                 not_reached: Vec::new(),
                 reach_short: Vec::new(),
                 failure: None,
+                spelling: None,
             },
             KeyRec {
                 kind: SubstKind::DefaultArg as u8,
@@ -5038,6 +5157,7 @@ mod tests {
                 not_reached: Vec::new(),
                 reach_short: Vec::new(),
                 failure: None,
+                spelling: None,
             },
             KeyRec {
                 kind: SubstKind::PartialMatch as u8,
@@ -5067,6 +5187,7 @@ mod tests {
                 not_reached: vec![1],
                 reach_short: Vec::new(),
                 failure: None,
+                spelling: None,
             },
         ]
     }

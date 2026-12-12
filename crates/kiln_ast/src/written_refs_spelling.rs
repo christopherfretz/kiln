@@ -1,0 +1,574 @@
+//! The spellings of a substitution key's converted arguments and of the
+//! `decltype` types in its root (spec/ast.md §18.14.13, WP-5118).
+//!
+//! A key names its substitution by canonical arguments (§18.14.1) and its
+//! root can hold canonical types (§18.14.10). A tooling client that checks
+//! an edit against a key needs, for each converted argument and each
+//! `decltype` type the key shows, the written form it came from, or to
+//! know that there is none. The table keeps one small record per key whose
+//! opening site converted a template-id ([`KeySpelling`]: the sugared
+//! converted arguments, how many came from written arguments, whether the
+//! template-id was written or formed, and the root before it was
+//! canonicalized); [`WrittenRefs::subst_spellings`] classifies every item
+//! on demand, so a key that nobody queries costs one map entry.
+
+use std::fmt::Write as _;
+
+use kiln_source::fx::{FxHashMap, FxHashSet};
+
+use crate::ids::{ArgListId, QualType, TypeId};
+use crate::types::{ArgView, Nns, TypeContext, TypeOfOperand, TypeView};
+
+use super::{RootTag, SubstKeyId, SubstKind, WrittenRefs};
+
+/// What a key's opening site knew of the template-id it converted
+/// (§18.14.13): kept per committed key that has one, never for others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub struct KeySpelling {
+    /// The converted arguments as the key's first completed run converted
+    /// them, sugared (one per template parameter, a trailing pack one
+    /// `Pack`, aligned with the key's canonical `args`).
+    pub args: ArgListId,
+    /// How many leading positions of `args` were converted from arguments
+    /// of the template-id; [`rest`](Self::rest) says where the others
+    /// came from.
+    pub written: u16,
+    /// Where the positions from [`written`](Self::written) on came from.
+    pub rest: SpellingRest,
+    /// The template-id was formed by the compiler (substituting an
+    /// enclosing pattern, or an implicit use), not written in the source:
+    /// its arguments are the substituted forms of the arguments the
+    /// enclosing pattern wrote.
+    pub formed: bool,
+    /// The root's type as the run built it, before a definition-time root
+    /// was canonicalized (§18.14.10), when that changed it.
+    pub root: Option<QualType>,
+}
+
+/// Where a [`KeySpelling`]'s positions past its written ones came from
+/// (§18.14.13).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, kiln_snap::Snap)]
+#[repr(u8)]
+pub enum SpellingRest {
+    /// The parameters' default template arguments, formed during the
+    /// conversion ([temp.arg.general]/9).
+    #[default]
+    Default = 0,
+    /// Deduction (a function template's or a partial specialization's
+    /// arguments, the explicitly specified ones included).
+    Deduced = 1,
+    /// A specialization's arguments (the constraints of a member of a
+    /// class template specialization).
+    Specialization = 2,
+}
+
+impl SpellingRest {
+    /// The reason of an item at such a position.
+    pub fn reason(self) -> CanonicalOnly {
+        match self {
+            SpellingRest::Default => CanonicalOnly::Default,
+            SpellingRest::Deduced => CanonicalOnly::Deduced,
+            SpellingRest::Specialization => CanonicalOnly::Specialization,
+        }
+    }
+
+    /// The rest from its [`SpellingRest as u8`](Self) value.
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(SpellingRest::Default),
+            1 => Some(SpellingRest::Deduced),
+            2 => Some(SpellingRest::Specialization),
+            _ => None,
+        }
+    }
+}
+
+/// One item of a key that has a spelling (§18.14.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpellingSite {
+    /// Converted argument `index` of the key's `args` (one per template
+    /// parameter); `elem` is the element of a pack.
+    Arg {
+        /// The position in `args`.
+        index: u16,
+        /// The element of a pack argument.
+        elem: Option<u16>,
+    },
+    /// Argument `index` of a `PartialMatch` key's deduced list.
+    Deduced {
+        /// The position in the deduced list.
+        index: u16,
+        /// The element of a pack argument.
+        elem: Option<u16>,
+    },
+    /// The `ordinal`-th distinct `decltype` type in converted argument
+    /// `index` of the key's canonical `args`, in print order.
+    ArgDecltype {
+        /// The position in `args`.
+        index: u16,
+        /// The type's ordinal in the argument.
+        ordinal: u16,
+    },
+    /// The `ordinal`-th distinct `decltype` type in root slot `slot`, in
+    /// print order.
+    Decltype {
+        /// The root slot.
+        slot: u16,
+        /// The type's ordinal in the slot.
+        ordinal: u16,
+    },
+}
+
+/// The written form of an item (§18.14.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SpellingForm {
+    /// A converted argument, sugared.
+    Arg(crate::types::TemplateArg),
+    /// A `decltype` type that carries its own operand expression.
+    Type(QualType),
+}
+
+/// Why an item has no written form (§18.14.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CanonicalOnly {
+    /// The argument was formed from its parameter's default template
+    /// argument during the conversion: no use wrote it. The default is
+    /// written in the template head; its substitution has its own
+    /// `DefaultArg` key or delegation.
+    Default,
+    /// The key's arguments are a specialization's canonical arguments
+    /// (`PartialMatch`, `BaseClause`, `VarInit`, `ConstexprBody`): the
+    /// template-ids at the key's places spell them, not the key.
+    Specialization,
+    /// The argument was deduced (`Deduction` keys, a `PartialMatch` key's
+    /// deduced list).
+    Deduced,
+    /// The key's run recorded no spelling (a `Satisfaction` key, a
+    /// substitution its site did not convert from a template-id, a key
+    /// carried from a module image whose spelling the importer could not
+    /// build).
+    NotRecorded,
+    /// The `decltype` type exists only canonically: neither the key's
+    /// sugared arguments nor its root as built hold a `decltype` with an
+    /// operand of its profile (the dump prints the profile's first
+    /// spelling in the unit, which need not be this key's).
+    ProfileOnly,
+}
+
+/// An item's spelling (§18.14.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Spelling {
+    /// As written in the source: an argument of a written template-id, or
+    /// a `decltype` type with its operand.
+    Written(SpellingForm),
+    /// An argument of a template-id the compiler formed by substitution:
+    /// the substituted form of the argument the enclosing pattern wrote.
+    Formed(SpellingForm),
+    /// No written form, and why.
+    CanonicalOnly(CanonicalOnly),
+}
+
+impl CanonicalOnly {
+    /// The dump's spelling of the reason.
+    pub fn spelling(self) -> String {
+        match self {
+            CanonicalOnly::Default => "default".to_owned(),
+            CanonicalOnly::Specialization => "specialization".to_owned(),
+            CanonicalOnly::Deduced => "deduced".to_owned(),
+            CanonicalOnly::NotRecorded => "not-recorded".to_owned(),
+            CanonicalOnly::ProfileOnly => "profile-only".to_owned(),
+        }
+    }
+}
+
+impl WrittenRefs {
+    /// Records key `id`'s spelling (§18.14.13). Nothing when keys are off.
+    pub fn set_subst_spelling(&mut self, id: SubstKeyId, s: KeySpelling) {
+        if self.subst_keys_on() {
+            self.subst.key_spelling.insert(id, s);
+        }
+    }
+
+    /// Key `id`'s recorded spelling (§18.14.13), if its site recorded one.
+    pub fn subst_spelling(&self, id: SubstKeyId) -> Option<&KeySpelling> {
+        self.subst.key_spelling.get(&id)
+    }
+
+    /// The faults of the recorded spellings (§18.14.13), for
+    /// `KILN_VERIFY_WRITTEN_REFS`: a record whose arguments are not its
+    /// key's canonical arguments, more written positions than arguments,
+    /// or a root type for a key whose root is no single type.
+    pub fn subst_spelling_faults(&self, types: &TypeContext) -> Vec<String> {
+        let mut ids: Vec<_> = self.subst.key_spelling.keys().copied().collect();
+        ids.sort_unstable();
+        let mut out = Vec::new();
+        for id in ids {
+            let s = self.subst.key_spelling[&id];
+            let n = types.args(s.args).len();
+            let fault = if id.index() >= self.subst.keys.len() {
+                Some("names no key")
+            } else if types.canonical_args(s.args) != self.subst_key(id).args {
+                Some("has arguments that are not the key's canonical arguments")
+            } else if usize::from(s.written) > n {
+                Some("has more written positions than arguments")
+            } else if s.root.is_some()
+                && !matches!(self.subst_root(id), [x] if x.tag == RootTag::Type)
+            {
+                Some("has a root type but the key's root is no single type")
+            } else {
+                None
+            };
+            if let Some(f) = fault {
+                out.push(format!("substitution key {}'s spelling {f}", id.index()));
+            }
+        }
+        out
+    }
+
+    /// Every converted argument and every `decltype` type of key `id`'s
+    /// root, each with its spelling (§18.14.13), in order: the arguments
+    /// by position (a pack's elements each), a `PartialMatch` key's deduced
+    /// arguments, then each root slot's distinct `decltype` types in print
+    /// order. Computed on demand from the key and its [`KeySpelling`].
+    pub fn subst_spellings(
+        &self,
+        types: &TypeContext,
+        id: SubstKeyId,
+    ) -> Vec<(SpellingSite, Spelling)> {
+        let k = self.subst_key(id);
+        let canon = types.args(k.args);
+        let rec = self.subst_spelling(id).copied().filter(|s| aligned(types, s.args, k.args));
+        let fallback = match k.kind {
+            SubstKind::PartialMatch
+            | SubstKind::BaseClause
+            | SubstKind::VarInit
+            | SubstKind::ConstexprBody => CanonicalOnly::Specialization,
+            SubstKind::Deduction => CanonicalOnly::Deduced,
+            _ => CanonicalOnly::NotRecorded,
+        };
+        let mut out = Vec::new();
+        let sugared = rec.map(|s| types.args(s.args));
+        for (i, &c) in canon.iter().enumerate() {
+            let index = u16::try_from(i).unwrap_or(u16::MAX);
+            let of = |a: Option<crate::types::TemplateArg>| match (rec, a) {
+                (Some(s), Some(a)) if i < usize::from(s.written) => {
+                    if s.formed {
+                        Spelling::Formed(SpellingForm::Arg(a))
+                    } else {
+                        Spelling::Written(SpellingForm::Arg(a))
+                    }
+                }
+                (Some(s), Some(_)) => Spelling::CanonicalOnly(s.rest.reason()),
+                _ => Spelling::CanonicalOnly(fallback),
+            };
+            let s = sugared.map(|l| l[i]);
+            match c.view() {
+                ArgView::Pack(l) => {
+                    let elems = types.args(l);
+                    let sug = s.and_then(|s| match s.view() {
+                        ArgView::Pack(sl) => Some(types.args(sl)),
+                        _ => None,
+                    });
+                    for j in 0..elems.len() {
+                        let elem = Some(u16::try_from(j).unwrap_or(u16::MAX));
+                        out.push((SpellingSite::Arg { index, elem }, of(sug.map(|x| x[j]))));
+                    }
+                }
+                _ => out.push((SpellingSite::Arg { index, elem: None }, of(s))),
+            }
+        }
+        if let Some(d) = k.deduced() {
+            for (i, &c) in types.args(d).iter().enumerate() {
+                let index = u16::try_from(i).unwrap_or(u16::MAX);
+                let deduced = Spelling::CanonicalOnly(CanonicalOnly::Deduced);
+                match c.view() {
+                    ArgView::Pack(l) => {
+                        for j in 0..types.args(l).len() {
+                            let elem = Some(u16::try_from(j).unwrap_or(u16::MAX));
+                            out.push((SpellingSite::Deduced { index, elem }, deduced));
+                        }
+                    }
+                    _ => out.push((SpellingSite::Deduced { index, elem: None }, deduced)),
+                }
+            }
+        }
+        self.push_decltype_spellings(types, id, rec, &mut out);
+        out
+    }
+
+    /// The `ArgDecltype` and `Decltype` items of key `id` (§18.14.13),
+    /// appended to `out`.
+    fn push_decltype_spellings(
+        &self,
+        types: &TypeContext,
+        id: SubstKeyId,
+        rec: Option<KeySpelling>,
+        out: &mut Vec<(SpellingSite, Spelling)>,
+    ) {
+        let canon = types.args(self.subst_key(id).args);
+        // The written `decltype` types the key's sugared forms reach, by
+        // canonical type: its sugared arguments (defaults included), its
+        // root as built, and its root slots, each through its aliases'
+        // and typedefs' underlying types.
+        let slots = self.subst_root(id);
+        let mut sources = Vec::new();
+        if let Some(s) = rec {
+            sources.push(Item::Args(s.args));
+            sources.extend(s.root.map(Item::Ty));
+        }
+        for x in slots {
+            match x.tag {
+                RootTag::Type => sources.extend(x.as_type().map(Item::Ty)),
+                RootTag::Args => sources.extend(x.as_args().map(Item::Args)),
+                _ => {}
+            }
+        }
+        let mut written_of: FxHashMap<TypeId, QualType> = FxHashMap::default();
+        for q in decltypes_of(types, &sources, true) {
+            if matches!(types.view(q.ty()), TypeView::Decltype { .. }) {
+                written_of.entry(types.canonical(q).ty()).or_insert(q);
+            }
+        }
+        let classify = |q: QualType| match types.view(q.ty()) {
+            TypeView::Decltype { .. } => Spelling::Written(SpellingForm::Type(q)),
+            _ => written_of
+                .get(&types.canonical(q).ty())
+                .map_or(Spelling::CanonicalOnly(CanonicalOnly::ProfileOnly), |&w| {
+                    Spelling::Written(SpellingForm::Type(w))
+                }),
+        };
+        for (i, &c) in canon.iter().enumerate() {
+            let index = u16::try_from(i).unwrap_or(u16::MAX);
+            for (n, q) in decltypes_of_arg(types, c).into_iter().enumerate() {
+                let ordinal = u16::try_from(n).unwrap_or(u16::MAX);
+                out.push((SpellingSite::ArgDecltype { index, ordinal }, classify(q)));
+            }
+        }
+        for (slot, x) in slots.iter().enumerate() {
+            let slot_no = u16::try_from(slot).unwrap_or(u16::MAX);
+            let found = match x.tag {
+                RootTag::Type => x
+                    .as_type()
+                    .map(|q| decltypes_of(types, &[Item::Ty(q)], false))
+                    .unwrap_or_default(),
+                RootTag::Args => x
+                    .as_args()
+                    .map(|l| decltypes_of(types, &[Item::Args(l)], false))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            for (n, q) in found.into_iter().enumerate() {
+                let ordinal = u16::try_from(n).unwrap_or(u16::MAX);
+                out.push((SpellingSite::Decltype { slot: slot_no, ordinal }, classify(q)));
+            }
+        }
+    }
+
+    /// The `keys  key=<header> spelling ...` lines of key `id`
+    /// (§18.14.13), printed with `-fkiln-dump-written-ref-spellings`.
+    pub(super) fn dump_spelling_lines(
+        &self,
+        id: SubstKeyId,
+        key: &str,
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(kiln_source::Loc) -> String,
+        out: &mut String,
+    ) {
+        let types = &ast.types;
+        for (site, s) in self.subst_spellings(types, id) {
+            let _ = write!(out, "keys  {key} spelling ");
+            match site {
+                SpellingSite::Arg { index, elem } => {
+                    let _ = write!(out, "arg[{index}");
+                    if let Some(j) = elem {
+                        let _ = write!(out, ".{j}");
+                    }
+                }
+                SpellingSite::Deduced { index, elem } => {
+                    let _ = write!(out, "deduced[{index}");
+                    if let Some(j) = elem {
+                        let _ = write!(out, ".{j}");
+                    }
+                }
+                SpellingSite::ArgDecltype { index, ordinal } => {
+                    let _ = write!(out, "arg-decltype[{index}.{ordinal}");
+                }
+                SpellingSite::Decltype { slot, ordinal } => {
+                    let _ = write!(out, "decltype[{slot}.{ordinal}");
+                }
+            }
+            out.push_str("]=");
+            let form = |f: SpellingForm, out: &mut String| match f {
+                SpellingForm::Arg(a) => crate::types::write_template_arg(types, names, a, out),
+                SpellingForm::Type(q) => {
+                    crate::types::write_type(
+                        types,
+                        names,
+                        q,
+                        crate::types::PrintOptions::default(),
+                        out,
+                    );
+                    if let TypeView::Decltype { expr, .. } = types.view(q.ty()) {
+                        let at = ast.begin_loc(expr);
+                        if at.is_valid() {
+                            let _ = write!(out, " @{}", pos(at));
+                        }
+                    }
+                }
+            };
+            match s {
+                Spelling::Written(f) => {
+                    out.push_str("written:");
+                    form(f, out);
+                }
+                Spelling::Formed(f) => {
+                    out.push_str("formed:");
+                    form(f, out);
+                }
+                Spelling::CanonicalOnly(r) => {
+                    out.push_str("canonical-only:");
+                    out.push_str(&r.spelling());
+                }
+            }
+            out.push('\n');
+        }
+    }
+}
+
+/// Whether sugared list `s` lines up with canonical list `c`: as many
+/// positions, and a pack where the other has one, of the same length.
+fn aligned(types: &TypeContext, s: ArgListId, c: ArgListId) -> bool {
+    let (s, c) = (types.args(s), types.args(c));
+    s.len() == c.len()
+        && s.iter().zip(c).all(|(a, b)| match (a.view(), b.view()) {
+            (ArgView::Pack(x), ArgView::Pack(y)) => types.args(x).len() == types.args(y).len(),
+            (ArgView::Pack(_), _) | (_, ArgView::Pack(_)) => false,
+            _ => true,
+        })
+}
+
+#[derive(Clone, Copy)]
+enum Item {
+    Ty(QualType),
+    Nns(crate::ids::NnsId),
+    Args(ArgListId),
+}
+
+fn decltypes_of_arg(types: &TypeContext, a: crate::types::TemplateArg) -> Vec<QualType> {
+    match a.view() {
+        ArgView::Type(q) => decltypes_of(types, &[Item::Ty(q)], false),
+        ArgView::Pack(l) => decltypes_of(types, &[Item::Args(l)], false),
+        _ => Vec::new(),
+    }
+}
+
+/// The distinct `decltype` types (`Decltype` with its operand, or the
+/// canonical `DependentDecltype`) the printed form of `start` shows, in
+/// print order: a `decltype`'s operand and an expression are not walked,
+/// nor, unless `deep`, a typedef's or alias specialization's underlying
+/// type (they print as written). Iterative, each node once.
+fn decltypes_of(types: &TypeContext, start: &[Item], deep: bool) -> Vec<QualType> {
+    let mut out = Vec::new();
+    let mut seen_ty: FxHashSet<TypeId> = FxHashSet::default();
+    let mut seen_nns: FxHashSet<crate::ids::NnsId> = FxHashSet::default();
+    let mut seen_args: FxHashSet<ArgListId> = FxHashSet::default();
+    let mut stack: Vec<Item> = start.iter().rev().copied().collect();
+    while let Some(it) = stack.pop() {
+        // Children are pushed in reverse so they pop in print order.
+        let mut kids: Vec<Item> = Vec::new();
+        match it {
+            Item::Args(l) => {
+                if !seen_args.insert(l) {
+                    continue;
+                }
+                for a in types.args(l) {
+                    match a.view() {
+                        ArgView::Type(q) => kids.push(Item::Ty(q)),
+                        ArgView::Pack(p) => kids.push(Item::Args(p)),
+                        _ => {}
+                    }
+                }
+            }
+            Item::Nns(n) => {
+                if !seen_nns.insert(n) {
+                    continue;
+                }
+                if let Some(p) = types.nns_prefix(n) {
+                    kids.push(Item::Nns(p));
+                }
+                if let Nns::Type { ty, .. } = types.nns_view(n) {
+                    kids.push(Item::Ty(ty));
+                }
+            }
+            Item::Ty(q) => {
+                if !seen_ty.insert(q.ty()) {
+                    continue;
+                }
+                match types.view(q.ty()) {
+                    TypeView::Decltype { .. } | TypeView::DependentDecltype(_) => {
+                        out.push(QualType::unqual(q.ty()));
+                    }
+                    TypeView::Pointer(t)
+                    | TypeView::LValueRef(t)
+                    | TypeView::RValueRef(t)
+                    | TypeView::IncompleteArray(t)
+                    | TypeView::Paren(t)
+                    | TypeView::Complex(t)
+                    | TypeView::Atomic(t)
+                    | TypeView::ExtQual { base: t, .. }
+                    | TypeView::VariableArray { elem: t, .. }
+                    | TypeView::DependentSizedArray { elem: t, .. }
+                    | TypeView::Vector { elem: t, .. }
+                    | TypeView::DependentVector { elem: t, .. }
+                    | TypeView::DependentAddrSpace { pointee: t, .. }
+                    | TypeView::SubstTemplateTypeParm { replacement: t, .. }
+                    | TypeView::PackExpansion { pattern: t, .. }
+                    | TypeView::PackIndexing { pattern: t, .. }
+                    | TypeView::Attributed { modified: t, .. }
+                    | TypeView::Decayed { original: t, .. }
+                    | TypeView::UnaryTransform { base: t, .. }
+                    | TypeView::TypeOf { operand: TypeOfOperand::Type(t), .. } => {
+                        kids.push(Item::Ty(t));
+                    }
+                    TypeView::ConstantArray(a) => kids.push(Item::Ty(a.elem)),
+                    TypeView::QualifiedArray { base, .. } => {
+                        kids.push(Item::Ty(QualType::unqual(base)));
+                    }
+                    TypeView::MemberPointer { pointee, class } => {
+                        kids.push(Item::Ty(QualType::unqual(class)));
+                        kids.push(Item::Ty(pointee));
+                    }
+                    TypeView::Function(p) => {
+                        kids.push(Item::Ty(p.ret()));
+                        kids.extend(types.params(&p).iter().map(|&t| Item::Ty(t)));
+                    }
+                    TypeView::Elaborated { nns, named, .. } => {
+                        kids.extend(nns.map(Item::Nns));
+                        kids.push(Item::Ty(named));
+                    }
+                    TypeView::DependentName { nns, .. } => kids.push(Item::Nns(nns)),
+                    TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                        kids.push(Item::Nns(nns));
+                        kids.push(Item::Args(args));
+                    }
+                    TypeView::TemplateSpecialization { args, underlying, .. } => {
+                        kids.push(Item::Args(args));
+                        if deep {
+                            kids.extend(underlying.map(Item::Ty));
+                        }
+                    }
+                    TypeView::Typedef { underlying, .. } | TypeView::Using { underlying, .. }
+                        if deep =>
+                    {
+                        kids.push(Item::Ty(underlying));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        stack.extend(kids.into_iter().rev());
+    }
+    out
+}

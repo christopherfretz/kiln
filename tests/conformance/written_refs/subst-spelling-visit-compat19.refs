@@ -1,0 +1,248 @@
+12:19-12:20  type  'T' -> T@12:16 in=declval@12:23
+13:70-13:71  type  'T' -> T@13:24 in=conditional::type@13:63
+14:54-14:55  type  'T' -> T@14:16 in=conditional@14:35
+14:57-14:58  type  'F' -> F@14:25 in=conditional@14:35
+14:35-14:46  spec-target  'conditional' -> conditional@13:43 in=conditional@14:35
+14:75-14:76  type  'F' -> F@14:25 in=conditional::type@14:68
+15:79-15:80  expr  'B' -> B@15:15 in=conditional_t@15:42
+15:82-15:83  type  'T' -> T@15:24 in=conditional_t@15:42
+15:85-15:86  type  'F' -> F@15:33 in=conditional_t@15:42
+15:67-15:78  nns  'conditional' -> conditional@13:43 in=conditional_t@15:42
+15:89-15:93  type  'type' -> (dependent) q=15:67 in=conditional_t@15:42 dep-lookup=type-member
+15:89-15:93  type  'type' -> conditional<false, int &, int &&>::type@14:68 spec=conditional_t@15:42
+15:89-15:93  type  'type' -> conditional<true, int &, int &&>::type@13:63 spec=conditional_t@15:42
+15:89-15:93  type  'type' -> conditional<false, int &, int &&>::type@14:68 key=alias:conditional_t@15:42<false, int &, int &&>
+15:89-15:93  type  'type' -> conditional<true, int &, int &&>::type@13:63 key=alias:conditional_t@15:42<true, int &, int &&>
+16:58-16:59  type  'T' -> T@16:16 in=remove_reference::type@16:51
+17:43-17:44  type  'T' -> T@17:16 in=remove_reference@17:26
+17:26-17:42  spec-target  'remove_reference' -> remove_reference@16:26 in=remove_reference@17:26
+17:63-17:64  type  'T' -> T@17:16 in=remove_reference::type@17:56
+18:43-18:44  type  'T' -> T@18:16 in=remove_reference@18:26
+18:26-18:42  spec-target  'remove_reference' -> remove_reference@16:26 in=remove_reference@18:26
+18:64-18:65  type  'T' -> T@18:16 in=remove_reference::type@18:57
+19:72-19:73  type  'T' -> T@19:16 in=remove_reference_t@19:25
+19:55-19:71  nns  'remove_reference' -> remove_reference@16:26 in=remove_reference_t@19:25
+19:76-19:80  type  'type' -> (dependent) q=19:55 in=remove_reference_t@19:25 dep-lookup=type-member
+19:76-19:80  type  'type' -> remove_reference<Var<int, double>>::type@16:51 spec=remove_reference_t@19:25
+19:76-19:80  type  'type' -> remove_reference<Var<int, double>>::type@16:51 key=alias:remove_reference_t@19:25<Var<pack<int, double>...>>
+21:56-21:57  type  'T' -> T@21:16 in=is_lvalue_reference_v@21:34
+21:34-21:55  spec-target  'is_lvalue_reference_v' -> is_lvalue_reference_v@20:34 in=is_lvalue_reference_v@21:34
+22:84-22:85  type  'F' -> F@22:16 in=invoke_result::type@22:60
+22:76-22:83  expr  'declval' -> (dependent) in=invoke_result::type@22:60 def=1+adl
+22:76-22:83  expr  'declval' def=declval@12:23
+22:76-22:83  expr  'declval' -> declval<Fn>@12:23 found=declval@12:23 spec=invoke_result<Fn, int &&>@22:38 adl-ns= routes=ord(::->declval@12:23)
+22:76-22:83  expr  'declval' -> declval<Fn>@12:23 found=declval@12:23 spec=invoke_result<Fn, int &>@22:38 adl-ns= routes=ord(::->declval@12:23)
+22:97-22:98  type  'A' -> A@22:28 in=invoke_result::type@22:60
+22:89-22:96  expr  'declval' -> (dependent) in=invoke_result::type@22:60 def=1+adl
+22:89-22:96  expr  'declval' def=declval@12:23
+22:89-22:96  expr  'declval' -> declval<int &&>@12:23 found=declval@12:23 spec=invoke_result<Fn, int &&>@22:38 adl-ns= routes=ord(::->declval@12:23)
+22:89-22:96  expr  'declval' -> declval<int &>@12:23 found=declval@12:23 spec=invoke_result<Fn, int &>@22:38 adl-ns= routes=ord(::->declval@12:23)
+22:88-22:89  operator  '(' -> (dependent) close=22:104 in=invoke_result::type@22:60 search=operator():per-instantiation(member,conversions)
+22:88-22:89  operator  '(' -> Fn::operator()@36:17 spec=invoke_result<Fn, int &>@22:38 how=member routes=none search=operator():member+conversions
+22:88-22:89  operator  '(' -> Fn::operator()@36:46 spec=invoke_result<Fn, int &&>@22:38 how=member routes=none search=operator():member+conversions
+23:78-23:79  type  'F' -> F@23:16 in=invoke_result_t@23:37
+23:81-23:82  type  'A' -> A@23:28 in=invoke_result_t@23:37
+23:64-23:77  nns  'invoke_result' -> invoke_result@22:38 in=invoke_result_t@23:37
+23:88-23:92  type  'type' -> (dependent) q=23:64 in=invoke_result_t@23:37 dep-lookup=type-member
+23:88-23:92  type  'type' -> invoke_result<Fn, int &&>::type@22:60 spec=invoke_result_t@23:37
+23:88-23:92  type  'type' -> invoke_result<Fn, int &>::type@22:60 spec=invoke_result_t@23:37
+23:88-23:92  type  'type' -> invoke_result<Fn, int &&>::type@22:60 key=alias:invoke_result_t@23:37<Fn, pack<int &&>...>
+23:88-23:92  type  'type' -> invoke_result<Fn, int &>::type@22:60 key=alias:invoke_result_t@23:37<Fn, pack<int &>...>
+26:63-26:64  expr  'N' -> N@26:24 in=alt_t@26:42
+26:66-26:67  type  'T' -> T@26:33 in=alt_t@26:42
+26:59-26:62  nns  'Alt' -> Alt@25:43 in=alt_t@26:42
+26:70-26:74  type  'type' -> (dependent) q=26:59 in=alt_t@26:42 dep-lookup=type-member
+26:70-26:74  type  'type' -> Alt<0, Var<int, double>>::type@35:67 spec=alt_t@26:42
+26:70-26:74  type  'type' -> Alt<0, Var<int, double>>::type@35:67 key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>>
+27:19-27:20  type  'T' -> T@27:16 in=as@27:21
+27:24-27:25  type  'T' -> T@27:16 in=(anonymous)@27:25
+28:57-28:59  expr  'as' -> (dependent) in=get_t@30:9 def=1+adl
+28:57-28:59  expr  'as' def=as@27:21
+28:57-28:59  expr  'as' -> as<Var<int, double>>@27:21 found=as@27:21 spec=get_t@30:9 how=both adl-ns=:: adl-cls=Var@34:29 adl-bring=::<-Var@34:29 routes=ord(::->as@27:21),adl-ns(::->as@27:21)
+28:57-28:59  expr  'as' -> as<Var<int, double>>@27:21 found=as@27:21 key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 how=both adl-ns=:: adl-cls=Var@34:29 adl-bring=::<-Var@34:29 routes=ord(::->as@27:21),adl-ns(::->as@27:21)
+28:57-28:59  expr  'as' -> as<Var<int, double>>@27:21 found=as@27:21 key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 how=both adl-ns=:: adl-cls=Var@34:29 adl-bring=::<-Var@34:29 routes=ord(::->as@27:21),adl-ns(::->as@27:21)
+28:68-28:69  type  'V' -> V@28:33 in=get_t@30:9
+28:60-28:67  expr  'declval' -> (dependent) in=get_t@30:9 def=1+adl
+28:60-28:67  expr  'declval' def=declval@12:23
+28:60-28:67  expr  'declval' -> declval<Var<int, double> &>@12:23 found=declval@12:23 spec=get_t@30:9 adl-ns= routes=ord(::->declval@12:23)
+28:60-28:67  expr  'declval' -> declval<Var<int, double>>@12:23 found=declval@12:23 spec=get_t@30:9 adl-ns= routes=ord(::->declval@12:23)
+28:60-28:67  expr  'declval' -> declval<Var<int, double> &>@12:23 found=declval@12:23 key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 adl-ns= routes=ord(::->declval@12:23)
+28:60-28:67  expr  'declval' -> declval<Var<int, double>>@12:23 found=declval@12:23 key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 adl-ns= routes=ord(::->declval@12:23)
+29:27-29:28  expr  'N' -> N@28:24 in=get_t@30:9
+29:49-29:52  type  'AsV' -> AsV@28:42 in=get_t@30:9
+29:30-29:48  template  'remove_reference_t' -> remove_reference_t@19:25 in=get_t@30:9
+29:21-29:26  template  'alt_t' -> alt_t@26:42 in=get_t@30:9
+30:53-30:54  type  'V' -> V@28:33 in=get_t@30:9
+30:31-30:52  expr  'is_lvalue_reference_v' -> is_lvalue_reference_v@20:34 in=get_t@30:9
+30:57-30:59  type  'Tp' -> Tp@29:16 in=get_t@30:9
+30:63-30:65  type  'Tp' -> Tp@29:16 in=get_t@30:9
+30:17-30:30  template  'conditional_t' -> conditional_t@15:42 in=get_t@30:9
+31:64-31:65  type  'F' -> F@31:16 in=visit_t@31:38
+31:76-31:78  type  'Vs' -> Vs@31:28 in=visit_t@31:38
+31:67-31:72  template  'get_t' -> get_t@30:9 in=visit_t@31:38
+31:48-31:63  template  'invoke_result_t' -> invoke_result_t@23:37 in=visit_t@31:38
+32:40-32:41  type  'F' -> F@32:16 in=visit@32:50
+32:43-32:45  type  'Vs' -> Vs@32:28 in=visit@32:50
+32:32-32:39  template  'visit_t' -> visit_t@31:38 in=visit@32:50
+32:56-32:57  type  'F' -> F@32:16 in=(anonymous)@32:57
+32:59-32:61  type  'Vs' -> Vs@32:28 in=(anonymous)@32:64
+35:49-35:50  type  'T' -> T@35:16 in=Alt@35:38
+35:52-35:53  type  'R' -> R@35:28 in=Alt@35:38
+35:45-35:48  template  'Var' -> Var@34:29 in=Alt@35:38
+35:38-35:41  spec-target  'Alt' -> Alt@25:43 in=Alt@35:38
+35:74-35:75  type  'T' -> T@35:16 in=Alt::type@35:67
+37:1-37:4  template  'Var' -> Var@34:29 in=v@37:18
+38:20-38:25  expr  'visit' -> visit<Fn, Var<int, double>>@32:50 found=visit@32:50 in=R@38:7 how=both adl-ns=:: adl-cls=Fn@36:8,Var@34:29 adl-bring=::<-Fn@36:8,Var@34:29 routes=ord(::->visit@32:50),adl-ns(::->visit@32:50)
+38:26-38:28  type  'Fn' -> Fn@36:8 in=R@38:7
+38:32-38:33  expr  'v' -> v@37:18 in=R@38:7
+39:19-39:21  type  'Fn' -> Fn@36:8 in=W@39:7
+39:23-39:26  template  'Var' -> Var@34:29 in=W@39:7
+39:11-39:18  template  'visit_t' -> visit_t@31:38 in=W@39:7
+keys  key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>> rows=1 unaccounted=0 cert=1
+keys  key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>> place=subst:default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3
+keys  key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>> place=subst:default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3
+keys  key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>> made=spec:26:70-26:74 type 'type' -> Alt<0, Var<int, double>>::type@35:67 spec=alt_t@26:42
+keys  key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>> root[0]=typename Alt<0UL, Var<int, double>>::type
+keys  key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>> spelling arg[0]=formed:0
+keys  key=alias:alt_t@26:42<0UL, Var<pack<int, double>...>> spelling arg[1]=formed:remove_reference_t<Var<int, double>>
+keys  key=alias:conditional_t@15:42<false, int &, int &&> rows=1 unaccounted=0 cert=1
+keys  key=alias:conditional_t@15:42<false, int &, int &&> place=subst:alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int>
+keys  key=alias:conditional_t@15:42<false, int &, int &&> made=spec:15:89-15:93 type 'type' -> conditional<false, int &, int &&>::type@14:68 spec=conditional_t@15:42
+keys  key=alias:conditional_t@15:42<false, int &, int &&> root[0]=typename conditional<false, int &, int &&>::type
+keys  key=alias:conditional_t@15:42<false, int &, int &&> spelling arg[0]=formed:false
+keys  key=alias:conditional_t@15:42<false, int &, int &&> spelling arg[1]=formed:int &
+keys  key=alias:conditional_t@15:42<false, int &, int &&> spelling arg[2]=formed:int &&
+keys  key=alias:conditional_t@15:42<true, int &, int &&> rows=1 unaccounted=0 cert=1
+keys  key=alias:conditional_t@15:42<true, int &, int &&> place=subst:alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int>
+keys  key=alias:conditional_t@15:42<true, int &, int &&> made=spec:15:89-15:93 type 'type' -> conditional<true, int &, int &&>::type@13:63 spec=conditional_t@15:42
+keys  key=alias:conditional_t@15:42<true, int &, int &&> root[0]=typename conditional<true, int &, int &&>::type
+keys  key=alias:conditional_t@15:42<true, int &, int &&> spelling arg[0]=formed:true
+keys  key=alias:conditional_t@15:42<true, int &, int &&> spelling arg[1]=formed:int &
+keys  key=alias:conditional_t@15:42<true, int &, int &&> spelling arg[2]=formed:int &&
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int> rows=0 unaccounted=0 cert=1
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int> delegation=alias:conditional_t@15:42<true, int &, int &&>
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int> place=subst:alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...>
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int> root[0]=conditional_t<is_lvalue_reference_v, int &, int &&>
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int> spelling arg[0]=formed:0
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int> spelling arg[1]=formed:Var<int, double> &
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int> spelling arg[2]=canonical-only:default
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int> spelling arg[3]=canonical-only:default
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int> rows=0 unaccounted=0 cert=1
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int> delegation=alias:conditional_t@15:42<false, int &, int &&>
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int> place=subst:alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...>
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int> root[0]=conditional_t<is_lvalue_reference_v, int &, int &&>
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int> spelling arg[0]=formed:0
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int> spelling arg[1]=formed:Var<int, double>
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int> spelling arg[2]=canonical-only:default
+keys  key=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int> spelling arg[3]=canonical-only:default
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &&>...> rows=1 unaccounted=0 cert=1
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &&>...> place=subst:alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...>
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &&>...> made=spec:23:88-23:92 type 'type' -> invoke_result<Fn, int &&>::type@22:60 spec=invoke_result_t@23:37
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &&>...> root[0]=typename invoke_result<Fn, int &&>::type
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &&>...> spelling arg[0]=formed:Fn
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &&>...> spelling arg[1.0]=formed:get_t<0, Var<int, double>>
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &>...> rows=1 unaccounted=0 cert=1
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &>...> place=subst:alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...>
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &>...> made=spec:23:88-23:92 type 'type' -> invoke_result<Fn, int &>::type@22:60 spec=invoke_result_t@23:37
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &>...> root[0]=typename invoke_result<Fn, int &>::type
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &>...> spelling arg[0]=formed:Fn
+keys  key=alias:invoke_result_t@23:37<Fn, pack<int &>...> spelling arg[1.0]=formed:get_t<0, Var<int, double> &>
+keys  key=alias:remove_reference_t@19:25<Var<pack<int, double>...>> rows=1 unaccounted=0 cert=1
+keys  key=alias:remove_reference_t@19:25<Var<pack<int, double>...>> place=subst:default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3
+keys  key=alias:remove_reference_t@19:25<Var<pack<int, double>...>> place=subst:default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3
+keys  key=alias:remove_reference_t@19:25<Var<pack<int, double>...>> made=spec:19:76-19:80 type 'type' -> remove_reference<Var<int, double>>::type@16:51 spec=remove_reference_t@19:25
+keys  key=alias:remove_reference_t@19:25<Var<pack<int, double>...>> root[0]=typename remove_reference<Var<int, double>>::type
+keys  key=alias:remove_reference_t@19:25<Var<pack<int, double>...>> spelling arg[0]=formed:Var<int, double>
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> rows=0 unaccounted=0 cert=1
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> delegation=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> delegation=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> delegation=alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int>
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> delegation=alias:invoke_result_t@23:37<Fn, pack<int &>...>
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> place=written:template@39:11
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> root[0]=invoke_result_t<Fn, get_t<0, Var<int, double> &>>
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> spelling arg[0]=written:Fn
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...> spelling arg[1.0]=written:Var<int, double> &
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> rows=0 unaccounted=0 cert=1
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> delegation=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> delegation=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> delegation=alias:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>, int>
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> delegation=alias:invoke_result_t@23:37<Fn, pack<int &&>...>
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> place=written:expr@38:20
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> root[0]=invoke_result_t<Fn, get_t<0, Var<int, double>>>
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> spelling arg[0]=formed:Fn
+keys  key=alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...> spelling arg[1.0]=formed:Var<int, double>
+keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> rows=0 unaccounted=0 cert=1
+keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> delegation=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3
+keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> place=written:template@32:32
+keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> root[0]=typename invoke_result<type-parameter-0-0, typename conditional<is_lvalue_reference_v<type-parameter-0-1>, typename Alt<0, typename remove_reference<decltype(as(declval<Vs>()))>::type>::type &, typename Alt<0, typename remove_reference<decltype(as(declval<Vs>()))>::type>::type &&>::type...>::type
+keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> spelling arg[0]=written:F
+keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> spelling arg[1.0]=written:Vs...
+keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> spelling decltype[0.0]=canonical-only:profile-only
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 rows=0 unaccounted=0 cert=1
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 delegation=alias:remove_reference_t@19:25<Var<pack<int, double>...>>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 delegation=alias:alt_t@26:42<0UL, Var<pack<int, double>...>>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 place=subst:alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 root[0]=alt_t<0UL, remove_reference_t<Var<int, double>>>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 spelling arg[0]=formed:0
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 spelling arg[1]=formed:Var<int, double> &
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 spelling arg[2]=canonical-only:default
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 spelling decltype[0.0]=written:decltype(as(declval<Var<int, double> &>())) @28:57
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 rows=2 unaccounted=0 cert=1
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 place=subst:alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...> &>...>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 made=spec:28:57-28:59 expr 'as' -> as<Var<int, double>>@27:21 found=as@27:21 spec=get_t@30:9 how=both adl-ns=:: adl-cls=Var@34:29 adl-bring=::<-Var@34:29 routes=ord(::->as@27:21),adl-ns(::->as@27:21)
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 made=spec:28:60-28:67 expr 'declval' -> declval<Var<int, double> &>@12:23 found=declval@12:23 spec=get_t@30:9 adl-ns= routes=ord(::->declval@12:23)
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 root[0]=decltype(as(declval<Var<int, double> &>()))
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 spelling arg[0]=formed:0
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 spelling arg[1]=formed:Var<int, double> &
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &>#2 spelling decltype[0.0]=written:decltype(as(declval<Var<int, double> &>())) @28:57
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 rows=0 unaccounted=0 cert=1
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 delegation=alias:remove_reference_t@19:25<Var<pack<int, double>...>>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 delegation=alias:alt_t@26:42<0UL, Var<pack<int, double>...>>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 place=subst:alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 root[0]=alt_t<0UL, remove_reference_t<Var<int, double>>>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 spelling arg[0]=formed:0
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 spelling arg[1]=formed:Var<int, double>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 spelling arg[2]=canonical-only:default
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>, Var<pack<int, double>...>>#3 spelling decltype[0.0]=written:decltype(as(declval<Var<int, double>>())) @28:57
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 rows=2 unaccounted=0 cert=1
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 place=subst:alias:visit_t@31:38<Fn, pack<Var<pack<int, double>...>>...>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 made=spec:28:57-28:59 expr 'as' -> as<Var<int, double>>@27:21 found=as@27:21 spec=get_t@30:9 how=both adl-ns=:: adl-cls=Var@34:29 adl-bring=::<-Var@34:29 routes=ord(::->as@27:21),adl-ns(::->as@27:21)
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 made=spec:28:60-28:67 expr 'declval' -> declval<Var<int, double>>@12:23 found=declval@12:23 spec=get_t@30:9 adl-ns= routes=ord(::->declval@12:23)
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 root[0]=decltype(as(declval<Var<int, double>>()))
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 spelling arg[0]=formed:0
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 spelling arg[1]=formed:Var<int, double>
+keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...>>#2 spelling decltype[0.0]=written:decltype(as(declval<Var<int, double>>())) @28:57
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 rows=0 unaccounted=0 cert=1
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 place=subst:alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...>
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 place=written:template@31:67
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 root[0]=alt_t<0UL, remove_reference_t<decltype(as(declval<Vs>()))>>
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[0]=written:0
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[1]=written:Vs
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg[2]=canonical-only:default
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling arg-decltype[2.0]=written:decltype(as(declval<Vs>())) @28:57
+keys  key=default:get_t@30:9<0UL, type-parameter-0-1[pack], decltype(as(declval<type-parameter-0-1[pack]>()))>#3 spelling decltype[0.0]=written:decltype(as(declval<Vs>())) @28:57
+keys  key=partial:Alt@35:38<0UL, Var<pack<int, double>...>> rows=0 unaccounted=0 cert=1
+keys  key=partial:Alt@35:38<0UL, Var<pack<int, double>...>> place=subst:alias:alt_t@26:42<0UL, Var<pack<int, double>...>>
+keys  key=partial:Alt@35:38<0UL, Var<pack<int, double>...>> root[0]=0
+keys  key=partial:Alt@35:38<0UL, Var<pack<int, double>...>> root[1]=Var<int, double>
+keys  key=partial:Alt@35:38<0UL, Var<pack<int, double>...>> spelling arg[0]=canonical-only:specialization
+keys  key=partial:Alt@35:38<0UL, Var<pack<int, double>...>> spelling arg[1]=canonical-only:specialization
+keys  key=partial:Alt@35:38<0UL, Var<pack<int, double>...>> spelling deduced[0]=canonical-only:deduced
+keys  key=partial:Alt@35:38<0UL, Var<pack<int, double>...>> spelling deduced[1.0]=canonical-only:deduced
+keys  key=partial:conditional@14:35<false, int &, int &&> rows=0 unaccounted=0 cert=1
+keys  key=partial:conditional@14:35<false, int &, int &&> place=subst:alias:conditional_t@15:42<false, int &, int &&>
+keys  key=partial:conditional@14:35<false, int &, int &&> root[0]=false
+keys  key=partial:conditional@14:35<false, int &, int &&> root[1]=int &
+keys  key=partial:conditional@14:35<false, int &, int &&> root[2]=int &&
+keys  key=partial:conditional@14:35<false, int &, int &&> spelling arg[0]=canonical-only:specialization
+keys  key=partial:conditional@14:35<false, int &, int &&> spelling arg[1]=canonical-only:specialization
+keys  key=partial:conditional@14:35<false, int &, int &&> spelling arg[2]=canonical-only:specialization
+keys  key=partial:conditional@14:35<false, int &, int &&> spelling deduced[0]=canonical-only:deduced
+keys  key=partial:conditional@14:35<false, int &, int &&> spelling deduced[1]=canonical-only:deduced
+keys  key=partial:is_lvalue_reference_v@21:34<Var<pack<int, double>...> &> rows=0 unaccounted=0 cert=1
+keys  key=partial:is_lvalue_reference_v@21:34<Var<pack<int, double>...> &> place=subst:alias:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>, int>
+keys  key=partial:is_lvalue_reference_v@21:34<Var<pack<int, double>...> &> root[0]=Var<int, double> &
+keys  key=partial:is_lvalue_reference_v@21:34<Var<pack<int, double>...> &> spelling arg[0]=canonical-only:specialization
+keys  key=partial:is_lvalue_reference_v@21:34<Var<pack<int, double>...> &> spelling deduced[0]=canonical-only:deduced
+token-less  31:73  builtin-conversion -> (builtin) in=visit_t@31:38 how=builtin
+token-less  35:42  builtin-conversion -> (builtin) in=Alt@35:38 how=builtin
