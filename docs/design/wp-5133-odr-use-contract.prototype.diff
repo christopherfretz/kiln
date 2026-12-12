@@ -1,0 +1,592 @@
+diff --git a/crates/kiln_ast/src/ast.rs b/crates/kiln_ast/src/ast.rs
+index 4276eae89..678aaec80 100644
+--- a/crates/kiln_ast/src/ast.rs
++++ b/crates/kiln_ast/src/ast.rs
+@@ -149,6 +149,9 @@ pub struct Ast {
+     /// shows them and codegen reads them. Off by default; a setting of
+     /// the unit, transient in snapshots.
+     pub static_init_facts: bool,
++    /// Per-entity odr-use records (WP-5133 prototype). Off by default;
++    /// transient in snapshots.
++    pub odr_uses: crate::odr_uses::OdrUses,
+     /// Reliance flags (`kiln_oven::FoldFlags` 4-bit mask) recorded by sema
+     /// for pre-evaluated constants (`VarDecl` initializers, `ConstantExpr`s,
+     /// non-type template arguments) that succeeded only by relying on
+@@ -682,6 +685,7 @@ impl Ast {
+             split_greaters: kiln_source::fx::FxHashSet::default(),
+             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
+             static_init_facts: false,
++            odr_uses: crate::odr_uses::OdrUses::default(),
+             availability_target: None,
+             eval_rejected: None,
+             dependent_libraries: Vec::new(),
+diff --git a/crates/kiln_ast/src/ast/snap.rs b/crates/kiln_ast/src/ast/snap.rs
+index 854db73d2..839004a1b 100644
+--- a/crates/kiln_ast/src/ast/snap.rs
++++ b/crates/kiln_ast/src/ast/snap.rs
+@@ -195,6 +195,7 @@ impl Snap for Ast {
+             split_greaters,
+             builtin_literals: _,
+             static_init_facts: _,
++            odr_uses: _,
+             availability_target: _,
+             eval_rejected,
+             dependent_libraries,
+@@ -304,6 +305,7 @@ impl Snap for Ast {
+             split_greaters,
+             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
+             static_init_facts: false,
++            odr_uses: crate::odr_uses::OdrUses::default(),
+             availability_target: None,
+             eval_rejected,
+             dependent_libraries,
+diff --git a/crates/kiln_ast/src/lib.rs b/crates/kiln_ast/src/lib.rs
+index 865f4e301..35df7752b 100644
+--- a/crates/kiln_ast/src/lib.rs
++++ b/crates/kiln_ast/src/lib.rs
+@@ -51,6 +51,7 @@ mod neon_builtins;
+ pub mod ns_lookup;
+ #[doc(hidden)]
+ pub mod ns_placement;
++pub mod odr_uses;
+ pub mod oper_lookup;
+ pub mod reach;
+ pub mod redecl;
+diff --git a/crates/kiln_ast/src/odr_uses.rs b/crates/kiln_ast/src/odr_uses.rs
+new file mode 100644
+index 000000000..565627218
+--- /dev/null
++++ b/crates/kiln_ast/src/odr_uses.rs
+@@ -0,0 +1,157 @@
++//! Per-entity odr-use records (WP-5133 prototype; see
++//! docs/design/wp-5133-odr-use-contract.md).
++//!
++//! One row per first declaration that sema marked used while recording
++//! was on. The row keeps the first witness and the union of the kinds of
++//! every later mark.
++
++use kiln_source::Loc;
++use kiln_source::fx::FxHashMap;
++
++use crate::DeclId;
++
++/// Why a mark was made. The discriminant is the bit index in
++/// [`OdrUseRow::kinds`].
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[repr(u8)]
++pub enum OdrUseKind {
++    /// A potentially-evaluated expression or conversion names the entity.
++    Named = 0,
++    /// Replayed from a default argument that a call uses.
++    DefaultArg = 1,
++    /// A mark made by a site that does not pass a location yet.
++    Unclassified = 2,
++    /// Defined for constant evaluation only: not an odr-use.
++    ConstEval = 3,
++    /// A resolved name in a potentially-evaluated position of a template
++    /// definition: not an odr-use.
++    Pattern = 4,
++    /// The row was reached through a specialization of this pattern.
++    ViaSpecialization = 5,
++    /// A definition was instantiated from this pattern: not an odr-use.
++    Instantiated = 6,
++    /// Named by the entity's own definition (`USED` is not set).
++    Recursive = 7,
++}
++
++impl OdrUseKind {
++    pub const fn bit(self) -> u16 {
++        1 << self as u8
++    }
++
++    pub const fn name(self) -> &'static str {
++        match self {
++            OdrUseKind::Named => "named",
++            OdrUseKind::DefaultArg => "default-arg",
++            OdrUseKind::Unclassified => "unclassified",
++            OdrUseKind::ConstEval => "const-eval",
++            OdrUseKind::Pattern => "pattern",
++            OdrUseKind::ViaSpecialization => "via-specialization",
++            OdrUseKind::Instantiated => "instantiated",
++            OdrUseKind::Recursive => "recursive",
++        }
++    }
++}
++
++/// The kinds that are odr-uses.
++pub const ODR_KINDS: u16 = OdrUseKind::Named.bit()
++    | OdrUseKind::DefaultArg.bit()
++    | OdrUseKind::Unclassified.bit()
++    | OdrUseKind::ViaSpecialization.bit()
++    | OdrUseKind::Recursive.bit();
++
++#[derive(Clone, Copy, Debug)]
++pub struct OdrUseRow {
++    /// The first odr-use witness, or the first non-odr mark when no
++    /// odr-use was recorded.
++    pub loc: Loc,
++    /// The function whose definition holds the witness.
++    pub holder: Option<DeclId>,
++    /// The first pattern witness.
++    pub pattern_loc: Loc,
++    pub kinds: u16,
++}
++
++#[derive(Debug, Default)]
++pub struct OdrUses {
++    on: bool,
++    rows: FxHashMap<DeclId, OdrUseRow>,
++    /// One entry per (entity, instantiation unit) pattern witness.
++    patterns: Vec<(DeclId, Option<DeclId>, Loc)>,
++    pattern_seen: kiln_source::fx::FxHashSet<(DeclId, Option<DeclId>)>,
++    /// Marks seen while recording (a measurement).
++    pub marks: u64,
++}
++
++impl OdrUses {
++    pub fn enable(&mut self) {
++        self.on = true;
++    }
++
++    #[inline]
++    pub fn is_on(&self) -> bool {
++        self.on
++    }
++
++    pub fn len(&self) -> usize {
++        self.rows.len()
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.rows.is_empty()
++    }
++
++    pub fn get(&self, first: DeclId) -> Option<&OdrUseRow> {
++        self.rows.get(&first)
++    }
++
++    /// The entities with a pattern witness whose instantiation unit was
++    /// instantiated (`true`), or has no unit recorded (`false`), with that
++    /// witness. `first` maps a declaration to its first declaration.
++    pub fn promoted(&self, first: impl Fn(DeclId) -> DeclId) -> FxHashMap<DeclId, (Loc, bool)> {
++        let mut out = FxHashMap::default();
++        for &(d, holder, loc) in &self.patterns {
++            let held = match holder {
++                None => false,
++                Some(h) => {
++                    let inst = self
++                        .rows
++                        .get(&first(h))
++                        .is_some_and(|r| r.kinds & OdrUseKind::Instantiated.bit() != 0);
++                    if !inst {
++                        continue;
++                    }
++                    true
++                }
++            };
++            out.entry(d).or_insert((loc, held));
++        }
++        out
++    }
++
++    pub fn pattern_len(&self) -> usize {
++        self.patterns.len()
++    }
++
++    pub fn note(&mut self, first: DeclId, loc: Loc, holder: Option<DeclId>, kind: OdrUseKind) {
++        self.marks += 1;
++        let odr = kind.bit() & ODR_KINDS != 0;
++        let row = self.rows.entry(first).or_insert(OdrUseRow {
++            loc,
++            holder,
++            pattern_loc: Loc::INVALID,
++            kinds: 0,
++        });
++        if odr && row.kinds & ODR_KINDS == 0 {
++            row.loc = loc;
++            row.holder = holder;
++        }
++        if kind == OdrUseKind::Pattern && row.kinds & OdrUseKind::Pattern.bit() == 0 {
++            row.pattern_loc = loc;
++        }
++        if kind == OdrUseKind::Pattern && self.pattern_seen.insert((first, holder)) {
++            self.patterns.push((first, holder, loc));
++        }
++        row.kinds |= kind.bit();
++    }
++}
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 7f491b015..33bef1600 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -763,6 +763,11 @@ impl SyntaxJob<'_> {
+         if a.dump_used_but_undefined {
+             crate::used_undefined::dump(&tu.ast, sm, &mut result.output);
+         }
++        if tu.ast.odr_uses.is_on()
++            && std::env::var_os("KILN_ODR_USES").is_some_and(|v| v != "quiet")
++        {
++            crate::used_undefined::dump_odr_uses(&tu.ast, sm, &mut result.output);
++        }
+         if a.dump_written_refs {
+             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
+         }
+diff --git a/crates/kiln_driver/src/used_undefined.rs b/crates/kiln_driver/src/used_undefined.rs
+index e1e6f43f4..315731d7c 100644
+--- a/crates/kiln_driver/src/used_undefined.rs
++++ b/crates/kiln_driver/src/used_undefined.rs
+@@ -95,3 +95,128 @@ pub(crate) fn dump(ast: &Ast, sm: &SourceManager, out: &mut String) {
+         out.push('\n');
+     }
+ }
++
++/// The answer of the per-declaration odr-use query (WP-5133 prototype).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum OdrUseState {
++    NotUsed,
++    Used,
++    /// Uses of a trivial destructor are not recorded.
++    Untracked,
++}
++
++/// Whether the finished unit odr-uses the entity of `d`, how the answer
++/// was reached, and a witness.
++pub fn odr_use(
++    ast: &Ast,
++    promoted: &kiln_source::fx::FxHashMap<DeclId, (kiln_source::Loc, bool)>,
++    d: DeclId,
++) -> (OdrUseState, &'static str, Option<kiln_source::Loc>) {
++    use kiln_ast::names::OverloadedOperator as O;
++    use kiln_ast::odr_uses::{ODR_KINDS, OdrUseKind};
++    let first = ast.first(d);
++    let n = ast.decls.get(first);
++    let spec = ast.decls.function(first).map(|f| f.spec);
++    let row = ast.odr_uses.get(first);
++    if let Some(r) = row
++        && r.kinds & ODR_KINDS != 0
++    {
++        let kind = [
++            OdrUseKind::Named,
++            OdrUseKind::DefaultArg,
++            OdrUseKind::Unclassified,
++            OdrUseKind::ViaSpecialization,
++            OdrUseKind::Recursive,
++        ]
++        .into_iter()
++        .find(|k| r.kinds & k.bit() != 0)
++        .map_or("?", OdrUseKind::name);
++        return (OdrUseState::Used, kind, Some(r.loc));
++    }
++    // Derived clause D1: a virtual member function that is not pure.
++    if let Some(s) = spec
++        && s.is_virtual()
++        && !s.is_pure()
++    {
++        return (OdrUseState::Used, "virtual", Some(n.loc()));
++    }
++    // Derived clause D2: a class allocation or deallocation function and
++    // a constructor or destructor definition of its class.
++    if n.kind() == DeclKind::CXXMethod
++        && let Some(op) = n.name().as_operator()
++        && let Some(class) = n.ctx()
++    {
++        let alloc = matches!(op, O::New | O::ArrayNew);
++        let dealloc = matches!(op, O::Delete | O::ArrayDelete);
++        if alloc || dealloc {
++            let def = |k: DeclKind| {
++                ast.redecls_of(class).flat_map(|c| ast.members(c)).find(|&m| {
++                    ast.decls.get(m).kind() == k && ast.definition(ast.first(m)).is_some()
++                })
++            };
++            if let Some(m) = def(DeclKind::CXXConstructor) {
++                return (OdrUseState::Used, "class-alloc", Some(ast.decls.get(m).loc()));
++            }
++            if dealloc && let Some(m) = def(DeclKind::CXXDestructor) {
++                return (OdrUseState::Used, "class-alloc", Some(ast.decls.get(m).loc()));
++            }
++        }
++    }
++    if n.kind() == DeclKind::CXXDestructor && spec.is_some_and(|s| s.is_trivial()) {
++        return (OdrUseState::Untracked, "trivial-destructor", None);
++    }
++    // Derived clause D3: a resolved name in a template definition whose
++    // instantiation unit was instantiated in this unit: the instantiation
++    // holds the use even where it keeps the pattern's node unmarked (a
++    // type, an attribute argument). A pattern witness with no unit (a
++    // template head, a class-scope declaration) counts as instantiated.
++    if let Some(&(loc, held)) = promoted.get(&first) {
++        let how = if held { "pattern-instantiated" } else { "pattern-unheld" };
++        return (OdrUseState::Used, how, Some(loc));
++    }
++    match row {
++        Some(r) if r.kinds & OdrUseKind::Pattern.bit() != 0 => {
++            (OdrUseState::NotUsed, "pattern", Some(r.pattern_loc))
++        }
++        Some(r) if r.kinds & OdrUseKind::ConstEval.bit() != 0 => {
++            (OdrUseState::NotUsed, "const-eval", Some(r.loc))
++        }
++        _ => (OdrUseState::NotUsed, "-", None),
++    }
++}
++
++pub(crate) fn dump_odr_uses(ast: &Ast, sm: &SourceManager, out: &mut String) {
++    let names = AstNames::for_keys(ast, sm);
++    let promoted = ast.odr_uses.promoted(|d| ast.first(d));
++    for d in ast.decls.ids() {
++        let decl = ast.decls.get(d);
++        let kind = decl.kind();
++        if !(kind.payload() == PayloadClass::Var
++            || kind.is_function() && kind != DeclKind::CXXDeductionGuide)
++            || kind == DeclKind::ParmVar
++            || ast.first(d) != d
++            || is_builtin(ast, d)
++        {
++            continue;
++        }
++        let (state, how, loc) = odr_use(ast, &promoted, d);
++        let state = match state {
++            OdrUseState::NotUsed => "not-used",
++            OdrUseState::Used => "used",
++            OdrUseState::Untracked => "untracked",
++        };
++        let flag = if decl.has(DeclFlags::USED) { "USED" } else { "-" };
++        let _ = write!(out, "odr-use {state} {how} {flag} {} {:?}", kind.name(), names.decl_key(d));
++        if let Some(at) = loc.and_then(|l| sm.line_col(l)) {
++            let _ = write!(out, " witness {:?}:{}:{}", sm.file_name(at.file), at.line, at.col);
++        }
++        out.push('\n');
++    }
++    let _ = writeln!(
++        out,
++        "odr-use-stats rows={} marks={} pattern-witnesses={}",
++        ast.odr_uses.len(),
++        ast.odr_uses.marks,
++        ast.odr_uses.pattern_len()
++    );
++}
+diff --git a/crates/kiln_parse/src/lib.rs b/crates/kiln_parse/src/lib.rs
+index f2a3aa979..a66ded61b 100644
+--- a/crates/kiln_parse/src/lib.rs
++++ b/crates/kiln_parse/src/lib.rs
+@@ -561,6 +561,9 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
+     s.set_fault_no_boundary(opts.fault_no_boundary);
+     s.set_written_ref_marks(opts.written_ref_marks);
+     s.ast.static_init_facts = opts.static_init_facts;
++    if std::env::var_os("KILN_ODR_USES").is_some() {
++        s.ast.odr_uses.enable();
++    }
+     s.ast.fn_names.set_on(opts.fn_names);
+     s.ast.fn_names.set_verify(opts.fn_names_verify);
+     s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
+@@ -976,6 +979,9 @@ pub fn continue_preprocessed<'a, 'sm>(
+     p.s.set_written_ref_marks(opts.written_ref_marks);
+     // The consumer records its own facts (spec/ast.md §25.5).
+     p.s.ast.static_init_facts = opts.static_init_facts;
++    if std::env::var_os("KILN_ODR_USES").is_some() {
++        p.s.ast.odr_uses.enable();
++    }
+     // The consumer's target decides availability (spec/sema.md
+     // "Availability").
+     p.s.ast.availability_target = opts.availability_target;
+diff --git a/crates/kiln_sema/src/class/temporary.rs b/crates/kiln_sema/src/class/temporary.rs
+index f08b99d12..a4ca9c779 100644
+--- a/crates/kiln_sema/src/class/temporary.rs
++++ b/crates/kiln_sema/src/class/temporary.rs
+@@ -224,12 +224,19 @@ impl Sema<'_, '_> {
+             return;
+         }
+         if self.in_template() {
++            if self.ast.odr_uses.is_on() && !self.in_discarded_statement() {
++                let first = self.ast.first(f);
++                self.note_odr_use(first, Some(loc), kiln_ast::odr_uses::OdrUseKind::Pattern);
++            }
+             self.define_constexpr_special_in_template(f, loc);
+             return;
+         }
+         let first = self.ast.first(f);
+         if self.func.as_ref().is_some_and(|s| self.ast.first(s.decl) == first) {
+             // A recursive use from the function's own body.
++            if self.ast.odr_uses.is_on() && !self.in_discarded_statement() {
++                self.note_odr_use(first, Some(loc), kiln_ast::odr_uses::OdrUseKind::Recursive);
++            }
+             return;
+         }
+         let discarded = self.in_discarded_statement();
+@@ -249,7 +256,7 @@ impl Sema<'_, '_> {
+                     && self.ast.definition(first).is_some()
+                     && !self.defer_default_use(f, loc)
+                 {
+-                    self.mark_used(f);
++                    self.mark_used_as(f, Some(loc), kiln_ast::odr_uses::OdrUseKind::ConstEval);
+                 }
+             }
+         }
+@@ -286,7 +293,7 @@ impl Sema<'_, '_> {
+         let Some(class) = self.ast.decls.get(first).ctx() else { return };
+         self.in_inst_context(class, |s| s.define_implicit_special(first, kind, loc));
+         if self.ast.definition(first).is_some() && !self.defer_default_use(f, loc) {
+-            self.mark_used(f);
++            self.mark_used_as(f, Some(loc), kiln_ast::odr_uses::OdrUseKind::ConstEval);
+         }
+     }
+ 
+diff --git a/crates/kiln_sema/src/expr.rs b/crates/kiln_sema/src/expr.rs
+index 97f2be285..2cd58af67 100644
+--- a/crates/kiln_sema/src/expr.rs
++++ b/crates/kiln_sema/src/expr.rs
+@@ -960,7 +960,7 @@ impl Sema<'_, '_> {
+             let at = self.eloc(r);
+             if !self.in_discarded_statement() {
+                 if !self.defer_default_use(d, at) {
+-                    self.mark_used(d);
++                    self.mark_used_as(d, Some(at), kiln_ast::odr_uses::OdrUseKind::Named);
+                 }
+                 self.module_note_odr_use(d, at);
+                 self.note_undefined_use(d, at);
+@@ -1399,8 +1399,86 @@ impl Sema<'_, '_> {
+     /// Marks `d` odr-used ([basic.def.odr]/5; clang's `markUsed`, kept on
+     /// the first declaration).
+     pub(crate) fn mark_used(&mut self, d: DeclId) {
++        self.mark_used_as(d, None, kiln_ast::odr_uses::OdrUseKind::Unclassified);
++    }
++
++    /// [`Sema::mark_used`] with the witness location and the reason: the
++    /// only writer of `USED` on a function or variable, and the only
++    /// writer of its odr-use row.
++    pub(crate) fn mark_used_as(
++        &mut self,
++        d: DeclId,
++        loc: Option<Loc>,
++        kind: kiln_ast::odr_uses::OdrUseKind,
++    ) {
+         let f = self.ast.first(d);
+         self.ast.decls.set_flags(f, DeclFlags::USED);
++        if self.ast.odr_uses.is_on() {
++            self.note_odr_use(f, loc, kind);
++        }
++    }
++
++    /// Records a mark of first declaration `f`, and of the pattern it
++    /// was instantiated from.
++    #[cold]
++    pub(crate) fn note_odr_use(
++        &mut self,
++        f: DeclId,
++        loc: Option<Loc>,
++        kind: kiln_ast::odr_uses::OdrUseKind,
++    ) {
++        use kiln_ast::odr_uses::OdrUseKind;
++        let loc = loc.unwrap_or_else(|| self.ast.decls.get(f).loc());
++        let mut holder = self.func.as_ref().map(|s| s.decl);
++        if kind == OdrUseKind::Pattern
++            && let Some(h) = holder
++        {
++            // The instantiation unit: the outermost enclosing function
++            // (a local class member or a closure's call operator is
++            // counted with the function that contains it).
++            let mut c = self.ast.decls.get(h).ctx();
++            let mut steps = 0;
++            while let Some(x) = c {
++                if self.ast.decls.function(x).is_some() {
++                    holder = Some(x);
++                }
++                steps += 1;
++                if steps > 256 {
++                    break;
++                }
++                c = self.ast.decls.get(x).ctx();
++            }
++        }
++        self.ast.odr_uses.note(f, loc, holder, kind);
++        if kind == OdrUseKind::Pattern || kind == OdrUseKind::ConstEval {
++            return;
++        }
++        let mut p = f;
++        for _ in 0..64 {
++            let Some(q) = self.ast.instantiated_from(p).map(|q| self.ast.first(q)) else { break };
++            if q == p {
++                break;
++            }
++            p = q;
++        }
++        if p != f {
++            self.ast.odr_uses.note(p, loc, holder, OdrUseKind::ViaSpecialization);
++        }
++    }
++
++    /// Records that a definition of `f` was instantiated, on the pattern
++    /// it comes from.
++    #[cold]
++    pub(crate) fn note_odr_instantiated(&mut self, f: DeclId, poi: Loc) {
++        let mut p = self.ast.first(f);
++        for _ in 0..64 {
++            let Some(q) = self.ast.instantiated_from(p).map(|q| self.ast.first(q)) else { break };
++            if q == p {
++                break;
++            }
++            p = q;
++        }
++        self.ast.odr_uses.note(p, poi, None, kiln_ast::odr_uses::OdrUseKind::Instantiated);
+     }
+ 
+     /// Whether function `d` has an invalid parameter (a `void`
+@@ -1418,7 +1496,7 @@ impl Sema<'_, '_> {
+         }
+         let in_template = self.in_template();
+         if !in_template && !self.defer_default_use(d, loc) {
+-            self.mark_used(d);
++            self.mark_used_as(d, Some(loc), kiln_ast::odr_uses::OdrUseKind::Named);
+         }
+         // An evaluated reflection can need a concrete function's definition
+         // while the enclosing template pattern is being parsed.
+@@ -3370,6 +3448,11 @@ impl Sema<'_, '_> {
+             }
+         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
+             let at = self.eloc(e);
++            if self.unevaluated == 0 && self.ast.odr_uses.is_on() && !self.in_discarded_statement()
++            {
++                let f = self.ast.first(d);
++                self.note_odr_use(f, Some(at), kiln_ast::odr_uses::OdrUseKind::Pattern);
++            }
+             self.exc_spec_needed(d, at);
+             if let Some(ule) = self.deferring_template_id_use {
+                 if self.unevaluated == 0 && self.in_template() {
+@@ -3381,6 +3464,15 @@ impl Sema<'_, '_> {
+         } else if self.unevaluated == 0
+             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
+         {
++            if n.kind() == DeclKind::Var
++                && self.ast.odr_uses.is_on()
++                && !self.ast.is_function_local(d)
++                && !self.in_discarded_statement()
++            {
++                let f = self.ast.first(d);
++                let at = self.eloc(e);
++                self.note_odr_use(f, Some(at), kiln_ast::odr_uses::OdrUseKind::Pattern);
++            }
+             self.note_potential_capture(e, d);
+         }
+         // A consteval-only leaf, also in a template definition: it is
+diff --git a/crates/kiln_sema/src/templ/class.rs b/crates/kiln_sema/src/templ/class.rs
+index 017deddde..86437401e 100644
+--- a/crates/kiln_sema/src/templ/class.rs
++++ b/crates/kiln_sema/src/templ/class.rs
+@@ -2437,6 +2437,9 @@ impl Sema<'_, '_> {
+             self.instantiate_declared_contracts(f, pdef, poi);
+             return;
+         }
++        if self.ast.odr_uses.is_on() {
++            self.note_odr_instantiated(f, poi);
++        }
+         // clang `InstantiateFunctionDefinition`: the function is located
+         // at the definition it is instantiated from from now on.
+         self.builder().relocate_to_pattern_definition(f, pdef);
+@@ -3447,7 +3450,7 @@ impl Sema<'_, '_> {
+         let uses = uses.to_vec();
+         let saved = self.inst.default_arg_uses.take();
+         for (f, at) in uses {
+-            self.mark_used(f);
++            self.mark_used_as(f, Some(at), kiln_ast::odr_uses::OdrUseKind::DefaultArg);
+             self.note_used_for_instantiation(f, at);
+             self.note_undefined_use(f, at);
+         }
