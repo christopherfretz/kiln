@@ -275,6 +275,7 @@ keys  key=base-clause:u_using_decl@107:8<int> unaccounted-misses=1
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 place=spec:expr@165:37 in=r1_dep_exc_addr<char>@160:8
+keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 discarded-only=candidate:r1_dep_exc_addr<char>::test()@162:15 for=spec:expr@165:37 in=r1_dep_exc_addr<char>@160:8@165:37
 keys  key=deduce:r1_dep_exc_addr<char>::test(SameType<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><DepStaticFn<char>>#deduce/e1 unaccounted-misses=1
 keys  key=partial:EI@16:8<true, void> rows=0 unaccounted=0 cert=1
 keys  key=partial:EI@16:8<true, void> place=spec:expr@75:37 in=r1_default_targ<int>@70:8

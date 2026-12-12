@@ -72,6 +72,7 @@ keys  key=alias:lib::is_detected@41:7<lib::has_f_t, pack<long>...> root[0]=typen
 keys  key=alias:s::enable_if_t@28:41<false, int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:s::enable_if_t@28:41<false, int> fail=sema_typename_nested_not_found_enable_if at=28:81
 keys  key=alias:s::enable_if_t@28:41<false, int> place=subst:deduce:lib::h(const type-parameter-0-0 &) -> typename s::enable_if<(<dependent type>)lib::detector<void, lib::has_f_t, type-parameter-0-0>::value_t::value, int>::type template<type-parameter-0-0><long>#signature/e0
+keys  key=alias:s::enable_if_t@28:41<false, int> discarded-only=candidate:lib::h()@44:72 for=written:expr@47:27@47:27
 keys  key=alias:s::enable_if_t@28:41<true, int> rows=1 unaccounted=0 cert=1
 keys  key=alias:s::enable_if_t@28:41<true, int> place=written:expr@47:35
 keys  key=alias:s::enable_if_t@28:41<true, int> made=spec:28:81-28:85 type 'type' -> s::enable_if<true, int>::type@27:54 spec=s::enable_if_t@28:41
@@ -81,6 +82,7 @@ keys  key=deduce:lib::h(const type-parameter-0-0 &) -> typename s::enable_if<(<d
 keys  key=deduce:lib::h(const type-parameter-0-0 &) -> typename s::enable_if<(<dependent type>)lib::detector<void, lib::has_f_t, type-parameter-0-0>::value_t::value, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=alias:lib::is_detected@41:7<lib::has_f_t, pack<long>...>
 keys  key=deduce:lib::h(const type-parameter-0-0 &) -> typename s::enable_if<(<dependent type>)lib::detector<void, lib::has_f_t, type-parameter-0-0>::value_t::value, int>::type template<type-parameter-0-0><long>#signature/e0 delegation=alias:s::enable_if_t@28:41<false, int>
 keys  key=deduce:lib::h(const type-parameter-0-0 &) -> typename s::enable_if<(<dependent type>)lib::detector<void, lib::has_f_t, type-parameter-0-0>::value_t::value, int>::type template<type-parameter-0-0><long>#signature/e0 place=written:expr@47:27
+keys  key=deduce:lib::h(const type-parameter-0-0 &) -> typename s::enable_if<(<dependent type>)lib::detector<void, lib::has_f_t, type-parameter-0-0>::value_t::value, int>::type template<type-parameter-0-0><long>#signature/e0 discarded-only=candidate:lib::h()@44:72 for=written:expr@47:27@47:27
 keys  key=partial:lib::detector@37:8<void, lib::has_f_t, pack<long>...> rows=0 unaccounted=0 failed cert=1
 keys  key=partial:lib::detector@37:8<void, lib::has_f_t, pack<long>...> fail=child child=alias:lib::has_f_t@42:26<long>
 keys  key=partial:lib::detector@37:8<void, lib::has_f_t, pack<long>...> delegation=alias:lib::has_f_t@42:26<long>

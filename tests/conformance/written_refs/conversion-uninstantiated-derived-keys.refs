@@ -104,6 +104,7 @@ keys  key=base-clause:PickBase@35:27<Src4> root[0]=decltype(pick<Src4>(0))
 keys  key=deduce:pick(int) -> decltype(take(type-parameter-0-0()) , BoolBase<true>{}) template<type-parameter-0-0><Other>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:pick(int) -> decltype(take(type-parameter-0-0()) , BoolBase<true>{}) template<type-parameter-0-0><Other>#signature/e1 fail=sema_ovl_no_viable_function_in_call at=33:47
 keys  key=deduce:pick(int) -> decltype(take(type-parameter-0-0()) , BoolBase<true>{}) template<type-parameter-0-0><Other>#signature/e1 place=spec:expr@35:47 in=PickBase<Other>@35:27
+keys  key=deduce:pick(int) -> decltype(take(type-parameter-0-0()) , BoolBase<true>{}) template<type-parameter-0-0><Other>#signature/e1 discarded-only=candidate:pick()@33:25 for=spec:expr@35:47 in=PickBase<Other>@35:27@35:47
 keys  key=default:HoldConv@28:54<Other>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:HoldConv@28:54<Other>#1 delegation=base-clause:ConvBase@27:27<Other>
 keys  key=default:HoldConv@28:54<Other>#1 place=written:nns@40:16

@@ -24,6 +24,8 @@ keys  key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-paramete
 keys  key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><Blocked>#signature/e0 fail=sema_call_deleted_function at=13:48
 keys  key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><Blocked>#signature/e0 place=written:expr@16:20
 keys  key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><Blocked>#signature/e0 place=written:expr@17:34
+keys  key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><Blocked>#signature/e0 discarded-only=candidate:invoke()@13:24 for=written:expr@16:20@16:20
+keys  key=deduce:invoke(type-parameter-0-0) -> decltype(helper(function-parameter-0-0:type-parameter-0-0)) template<type-parameter-0-0><Blocked>#signature/e0 discarded-only=candidate:invoke()@13:24 for=written:expr@17:34@17:34
 token-less  14:27  builtin-conversion -> (builtin) in=invoke@14:6 how=builtin
 token-less  16:38  builtin-conversion -> (builtin) in=use@16:5 how=builtin
 token-less  16:46  builtin-conversion -> (builtin) in=use@16:5 how=builtin

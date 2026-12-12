@@ -151,36 +151,47 @@ keys  key=alias:A6@31:26<s6::K> made=tokenless:31:54  builtin-conversion -> (bui
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 fail=sema_auto_fn_used_before_defined at=36:29
 keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 place=subst:deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1
+keys  key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 discarded-only=candidate:f7()@36:53 for=subst:deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1@38:55
 keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 fail=sema_expr_not_cce
 keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 place=written:expr@12:16
+keys  key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 discarded-only=candidate:p1()@10:51 for=written:expr@12:16@12:16
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 fail=sema_auto_fn_used_before_defined at=14:37
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 place=written:expr@16:16
+keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 discarded-only=candidate:p2()@14:77 for=written:expr@16:16@16:16
 keys  key=deduce:p3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s3::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:p3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s3::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=18:37
 keys  key=deduce:p3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s3::K>#default1/e1 place=written:expr@20:16
+keys  key=deduce:p3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s3::K>#default1/e1 discarded-only=candidate:p3()@18:77 for=written:expr@20:16@20:16
 keys  key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s4::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s4::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=22:37
 keys  key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s4::K>#default1/e1 place=written:expr@24:16
+keys  key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s4::K>#default1/e1 discarded-only=candidate:p4()@22:82 for=written:expr@24:16@24:16
 keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 rows=0 unaccounted=1 diverged failed cert=0
 keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 fail=child child=alias:A5@26:26<s5::K>
 keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 delegation=alias:A5@26:26<s5::K>
 keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 place=written:expr@29:16
+keys  key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s5::K>#default1/e1 discarded-only=candidate:p5()@27:50 for=written:expr@29:16@29:16
 keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1 rows=0 unaccounted=1 diverged failed cert=0
 keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1 fail=child child=alias:A6@31:26<s6::K>
 keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1 delegation=alias:A6@31:26<s6::K>
 keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1 place=written:expr@34:16
+keys  key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s6::K>#default1/e1 discarded-only=candidate:p6()@32:50 for=written:expr@34:16@34:16
 keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 fail=sema_ovl_no_viable_function_in_call at=38:55
 keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 delegation=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0
 keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 place=written:expr@39:16
+keys  key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 discarded-only=candidate:p7()@38:35 for=written:expr@39:16@39:16
 keys  key=deduce:p8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s8::K>#default1/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:p8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s8::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=41:37
 keys  key=deduce:p8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s8::K>#default1/e1 place=written:expr@109:16
 keys  key=deduce:p8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s8::K>#default1/e1 place=written:expr@43:16
+keys  key=deduce:p8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s8::K>#default1/e1 discarded-only=candidate:p8()@41:82 for=written:expr@109:16@109:16
+keys  key=deduce:p8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s8::K>#default1/e1 discarded-only=candidate:p8()@41:82 for=written:expr@43:16@43:16
 keys  key=deduce:p9(decltype(h(type-parameter-0-0{}))) -> bool template<type-parameter-0-0, type-parameter-0-1><s9::K>#default1/e1 rows=1 unaccounted=1 diverged rejected cert=0
 keys  key=deduce:p9(decltype(h(type-parameter-0-0{}))) -> bool template<type-parameter-0-0, type-parameter-0-1><s9::K>#default1/e1 place=written:expr@47:16
+keys  key=deduce:p9(decltype(h(type-parameter-0-0{}))) -> bool template<type-parameter-0-0, type-parameter-0-1><s9::K>#default1/e1 discarded-only=candidate:p9()@45:44 for=written:expr@47:16@47:16
 token-less  14:51  builtin-conversion -> (builtin) in=p2@14:77 spec=p2<s2::K, int>@14:77 how=builtin
 token-less  18:51  builtin-conversion -> (builtin) in=p3@18:77 spec=p3<s3::K, int>@18:77 how=builtin
 token-less  22:56  builtin-conversion -> (builtin) in=p4@22:82 spec=p4<s4::K, int>@22:82 how=builtin

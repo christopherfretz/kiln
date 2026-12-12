@@ -4933,9 +4933,27 @@ impl Sema<'_, '_> {
         id: KeyScopeId,
         close: DeductionClose<'_>,
     ) -> Option<SubstKeyId> {
+        let conduit = !matches!(close, DeductionClose::Aborted);
+        self.close_deduction_key_as(id, close, conduit)
+    }
+
+    /// [`Self::close_deduction_key`] with `Aborted` for an attempt whose
+    /// associated constraints failed while its scope held no evidence: the
+    /// table closes it as aborted (nothing committed), while the use graph
+    /// keeps the scope a conduit, as for any failure that ran to its end
+    /// (spec/ast.md §18.14.13).
+    pub(crate) fn close_deduction_key_unrecorded(&mut self, id: KeyScopeId) {
+        let _ = self.close_deduction_key_as(id, DeductionClose::Aborted, true);
+    }
+
+    fn close_deduction_key_as(
+        &mut self,
+        id: KeyScopeId,
+        close: DeductionClose<'_>,
+        conduit: bool,
+    ) -> Option<SubstKeyId> {
         let dm = self.key_scopes.scopes.get(id.0 as usize).map(|s| (s.dm_node, s.dm_skip));
         let before = self.ast.written_refs.subst_key_len();
-        let conduit = !matches!(close, DeductionClose::Aborted);
         let r = self.close_deduction_key_inner(id, close);
         if let Some((n, skip)) = dm {
             self.dm_scope_closed(n, skip, r, before, conduit);

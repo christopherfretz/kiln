@@ -138,6 +138,7 @@ keys  key=sat:n::pick@12:52<char> place=spec:expr@29:31 in=outer<char>::r@29:24
 keys  key=sat:n::pick@12:52<char> root[0]=small<char>
 keys  key=sat:n::pick@12:52<double> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:n::pick@12:52<double> place=written:expr@23:39
+keys  key=sat:n::pick@12:52<double> discarded-only=candidate:n::pick()@12:52 for=written:expr@23:39@23:36
 keys  key=sat:n::pick@12:52<double> root[0]=small<double>
 keys  key=sat:n::pick@12:52<int> rows=0 unaccounted=0 cert=1
 keys  key=sat:n::pick@12:52<int> place=written:expr@23:13

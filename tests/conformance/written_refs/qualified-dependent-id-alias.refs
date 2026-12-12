@@ -39,21 +39,27 @@ keys  key=alias:lib::iter_q@14:26<int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:lib::iter_q@14:26<int> fail=sema_nested_name_spec_non_tag at=14:66
 keys  key=alias:lib::iter_q@14:26<int> not-reached=after-failure at=14:77
 keys  key=alias:lib::iter_q@14:26<int> place=subst:deduce:lib::aq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0
+keys  key=alias:lib::iter_q@14:26<int> discarded-only=candidate:lib::aq()@22:24 for=written:expr@24:23@24:23
 keys  key=alias:lib::iter_u@13:26<int> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:lib::iter_u@13:26<int> fail=sema_nested_name_spec_non_tag at=13:59
 keys  key=alias:lib::iter_u@13:26<int> not-reached=after-failure at=13:70
 keys  key=alias:lib::iter_u@13:26<int> place=subst:deduce:lib::au(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0
+keys  key=alias:lib::iter_u@13:26<int> discarded-only=candidate:lib::au()@18:24 for=written:expr@20:23@20:23
 keys  key=deduce:lib::aq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:lib::aq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=child child=alias:lib::iter_q@14:26<int>
 keys  key=deduce:lib::aq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 delegation=alias:lib::iter_q@14:26<int>
 keys  key=deduce:lib::aq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@24:23
+keys  key=deduce:lib::aq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::aq()@22:24 for=written:expr@24:23@24:23
 keys  key=deduce:lib::au(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:lib::au(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=child child=alias:lib::iter_u@13:26<int>
 keys  key=deduce:lib::au(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 delegation=alias:lib::iter_u@13:26<int>
 keys  key=deduce:lib::au(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@20:23
+keys  key=deduce:lib::au(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::au()@18:24 for=written:expr@20:23@20:23
 keys  key=deduce:lib::tq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:lib::tq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=30:66
 keys  key=deduce:lib::tq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@32:23
+keys  key=deduce:lib::tq(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::tq()@30:24 for=written:expr@32:23@32:23
 keys  key=deduce:lib::tu(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:lib::tu(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=26:59
 keys  key=deduce:lib::tu(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 place=written:expr@28:23
+keys  key=deduce:lib::tu(type-parameter-0-0 &&, typename lib::id<typename type-parameter-0-0::iterator>::type *) -> int template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:lib::tu()@26:24 for=written:expr@28:23@28:23

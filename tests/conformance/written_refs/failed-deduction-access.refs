@@ -15,6 +15,8 @@ keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type t
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 fail=sema_access_member at=14:31
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 place=written:expr@17:20
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 place=written:expr@18:34
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 discarded-only=candidate:pick()@14:36 for=written:expr@17:20@17:20
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Locked>#signature/e0 discarded-only=candidate:pick()@14:36 for=written:expr@18:34@18:34
 token-less  15:25  builtin-conversion -> (builtin) in=pick@15:6 how=builtin
 token-less  17:35  builtin-conversion -> (builtin) in=use@17:5 how=builtin
 token-less  17:41  builtin-conversion -> (builtin) in=use@17:5 how=builtin

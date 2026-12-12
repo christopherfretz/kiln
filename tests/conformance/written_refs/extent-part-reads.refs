@@ -1175,6 +1175,7 @@ keys  key=alias:P9@95:26<int> unaccounted-misses=1
 keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 fail=sema_cce_not_implicitly_convertible
 keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 place=spec:expr@130:37 in=Has18<int>@126:27
+keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 discarded-only=candidate:Has18<int>::test()@128:34 for=spec:expr@130:37 in=Has18<int>@126:27@130:37
 keys  key=deduce:Has18<int>::test(SameDecl<void (*)() noexcept, (<dependent type>)&type-parameter-0-0::f> *) -> char template<type-parameter-0-0><Prov18<int>>#deduce/e1 unaccounted-misses=1
 keys  key=partial:Pick@40:37<false, A8, A16> rows=0 unaccounted=0 cert=1
 keys  key=partial:Pick@40:37<false, A8, A16> place=written:nns@154:15

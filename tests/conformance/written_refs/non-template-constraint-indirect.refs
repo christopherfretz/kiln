@@ -85,5 +85,6 @@ keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> delegation=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X>
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> place=subst:sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>>
+keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> discarded-only=candidate:Templated<N::X>::begin()@non-template-constraint-indirect.h:21:25 for=subst:sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>>@non-template-constraint-indirect.h:30:71
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> root[0]=ok
 keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> unaccounted-silent=non-template-constraint-indirect.h:21:49 expr 'ok'

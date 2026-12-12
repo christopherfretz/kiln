@@ -18,6 +18,8 @@ keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-param
 keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 delegation=default:W@13:54<X>#1
 keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 place=written:expr@19:20
 keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 place=written:expr@25:34
+keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 discarded-only=candidate:f()@14:23 for=written:expr@19:20@19:20
+keys  key=deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0 discarded-only=candidate:f()@14:23 for=written:expr@25:34@25:34
 keys  key=default:W@13:54<X>#1 rows=1 unaccounted=0 failed cert=1
 keys  key=default:W@13:54<X>#1 fail=sema_typename_nested_not_found at=13:41
 keys  key=default:W@13:54<X>#1 place=subst:deduce:f(type-parameter-0-0, W<type-parameter-0-0, typename type-parameter-0-0::type> *) -> int template<type-parameter-0-0><X>#signature/e0
