@@ -122,7 +122,7 @@ int u(){ return legacy::keep + legacy::move_me; }
             let s = session(fe, root, plan)
                 .unwrap_or_else(|e| panic!("{:?} {:?}", e.reason, e.opening));
             let keep = row_at(fe, root, "keep + legacy", RefRole::Expr);
-            assert_eq!(as_written(fe, &s, keep), Ok("".to_owned()));
+            assert_eq!(as_written(fe, &s, keep), Ok(String::new()));
             let moved = row_at(fe, root, "move_me; }", RefRole::Expr);
             assert_eq!(as_written(fe, &s, moved), Err(R::QualifierUnstable));
             assert_eq!(rooted(fe, &s, moved, 1), Ok("acme".to_owned()));
@@ -186,7 +186,7 @@ CLOSE
             )
             .unwrap_or_else(|e| panic!("{:?} {:?}", e.reason, e.opening));
             let keep = row_at(fe, nested, "keep + move_me", RefRole::Expr);
-            assert_eq!(as_written(fe, &s, keep), Ok("".to_owned()));
+            assert_eq!(as_written(fe, &s, keep), Ok(String::new()));
             let moved = row_at(fe, nested, "move_me; }", RefRole::Expr);
             assert_eq!(as_written(fe, &s, moved), Err(R::QualifierUnstable));
             assert_eq!(rooted(fe, &s, moved, 0), Ok("acme::sub".to_owned()));
@@ -332,7 +332,7 @@ fn a_macro_opened_namespace_refuses_a_cut_as_file_text_does() {
         sources.check(compat, |fe| {
             let s = session(fe, with_members, cut).unwrap_or_else(|e| panic!("{:?}", e.reason));
             let first = row_at(fe, with_members, "first + legacy", RefRole::Expr);
-            assert_eq!(as_written(fe, &s, first), Ok("".to_owned()));
+            assert_eq!(as_written(fe, &s, first), Ok(String::new()));
             let last = row_at(fe, with_members, "last; }", RefRole::Expr);
             assert_eq!(as_written(fe, &s, last), Err(R::QualifierUnstable));
             assert_eq!(rooted(fe, &s, last, 1), Ok("acme".to_owned()));
@@ -403,7 +403,7 @@ fn a_class_template_with_its_members_stays_while_its_user_moves() {
             }
             // The hidden friend is still found through its class.
             let g = row_at(fe, REPRO, "g(r)", RefRole::Expr);
-            assert_eq!(as_written(fe, &s, g), Ok("".to_owned()));
+            assert_eq!(as_written(fe, &s, g), Ok(String::new()));
             assert_eq!(s.projected_ref_owner(g), Err(R::NotNamespaceMember));
             assert_eq!(rooted(fe, &s, g, 0), Err(R::NotNamespaceMember));
             // The member definitions and the explicit instantiation stay.
@@ -417,7 +417,7 @@ fn a_class_template_with_its_members_stays_while_its_user_moves() {
             ] {
                 assert_eq!(
                     as_written(fe, &s, row_at(fe, REPRO, needle, role)),
-                    Ok("".to_owned()),
+                    Ok(String::new()),
                     "{needle}"
                 );
             }
@@ -555,7 +555,7 @@ int m(){ R<int> r; return g(r); }
                 .unwrap_or_else(|e| panic!("{:?}", e.reason));
             assert_eq!(
                 as_written(fe, &s, row_at(fe, together, "g(a)", RefRole::Expr)),
-                Ok("".to_owned())
+                Ok(String::new())
             );
         });
         clang(
@@ -645,7 +645,7 @@ int m(){ R<int> r; return g(r)+R<int>::h; }
             assert_eq!(rooted(fe, &s, r, 0), Ok("legacy".to_owned()));
             assert_eq!(
                 as_written(fe, &s, row_at(fe, one, "g(r)", RefRole::Expr)),
-                Ok("".to_owned())
+                Ok(String::new())
             );
         });
         clang(
@@ -672,7 +672,7 @@ int main(){ return acme::m() == 2 ? 0 : 1; }
             assert_eq!(rooted(fe, &s, r, 0), Ok("legacy".to_owned()));
             assert_eq!(
                 as_written(fe, &s, row_at(fe, two, "g(r)", RefRole::Expr)),
-                Ok("".to_owned())
+                Ok(String::new())
             );
         });
         clang(
@@ -832,7 +832,7 @@ fn a_staying_adl_call_follows_moved_classes_and_inline_namespaces() {
                 let plan: Plan<'_> = &[(0, &[(None, None, Moved)])];
                 let s = session(fe, &src, plan).unwrap();
                 let g = row_at(fe, &src, "g(a)", RefRole::Expr);
-                assert_eq!(as_written(fe, &s, g), Ok("".to_owned()));
+                assert_eq!(as_written(fe, &s, g), Ok(String::new()));
                 let a = row_at(fe, &src, "A a;", RefRole::Type);
                 let owner = s.projected_ref_owner(a).unwrap();
                 assert!(matches!(owner, NsRef::New(_)));
