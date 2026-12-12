@@ -435,7 +435,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 318 (WP-5127) adds `OverloadCandidateSet::dm_discarded`, the
 /// debug check that no candidate of a discarded trial is viable at
 /// selection (spec/ast.md §18.14.14).
-pub(crate) const FORMAT_VERSION: u32 = 318;
+/// Version 319 (WP-5121) adds `TemplState::late`, the graph of late-charge
+/// waits: its vertices, each pending extent bit's vertex, and each waiting
+/// key's edges.
+pub(crate) const FORMAT_VERSION: u32 = 319;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

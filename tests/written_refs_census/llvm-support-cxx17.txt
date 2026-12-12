@@ -7,7 +7,7 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 30480  unswept:spec-replay 1011
 written-rows-under-declared-performer=1544
-extent-charges: a=1010 b=14199 c=15336 d=1351 e=29 f=0 g=66312 h=2617 i=4722 j=1230
+extent-charges: a=1005 b=13994 c=15336 d=1348 e=29 f=0 g=66195 h=2615 i=4732 j=1302
 nested-place: construct=22082 reason=48573 cycle=0 dead=0
 operand-rows: made=56693 unkeyed=1674 unattributed=0
 kind=alias keys=75722 complete=66677 certified=66674 no-account=0 rows=48060 unkeyed=914 failed=9837 rejected=0 diverged=0
@@ -40,9 +40,9 @@ kind=nttp-type keys=0 complete=0 certified=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=partial keys=45254 complete=44936 certified=44894 no-account=0 rows=6728 unkeyed=0 failed=992 rejected=0 diverged=0
+kind=partial keys=45254 complete=44929 certified=44887 no-account=0 rows=6728 unkeyed=0 failed=992 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 318  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 325  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 80
   foreign: 0  expanded: 0
 kind=sat keys=0 complete=0 certified=0 no-account=0 rows=0 unkeyed=0
@@ -148,6 +148,7 @@ unaccounted leaves by template family:
   kind=default unaccounted=8 no-account=0 tus=5 template=llvm::SmallVectorTemplateBase
   kind=alias unaccounted=7 no-account=0 tus=2 template=std::__shared_ptr::__esft_base_t
   kind=deduce unaccounted=7 no-account=0 tus=2 template=std::__shared_ptr::_M_enable_shared_from_this_with
+  kind=partial unaccounted=7 no-account=0 tus=3 template=std::__is_location_invariant
   kind=base-clause unaccounted=6 no-account=0 tus=6 template=std::__is_implicitly_default_constructible_safe
   kind=base-clause unaccounted=6 no-account=0 tus=2 template=std::__is_nothrow_swappable
   kind=deduce unaccounted=6 no-account=0 tus=1 template=llvm::yaml::yamlizeMappingEnumInput

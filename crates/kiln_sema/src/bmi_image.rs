@@ -236,7 +236,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// converted arguments (encoded as the key's own: a pack as its count and
 /// elements, a `Satisfaction` or `NttpType` key's holes as the hole tag)
 /// and the root type as built.
-pub(crate) const IMAGE_VERSION: u32 = 202;
+/// Version 203 (WP-5121) carries `TemplState::late` in `refs`, after
+/// `body_miss`, as a graph: the vertices the pending bits and the waiting
+/// keys reach, each bit's vertex, and each key's edges.
+pub(crate) const IMAGE_VERSION: u32 = 203;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

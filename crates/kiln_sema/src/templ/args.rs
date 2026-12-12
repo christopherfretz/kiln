@@ -281,6 +281,8 @@ impl Sema<'_, '_> {
         };
         let conv = self.enter_conv_spelling(tmpl, arg_locs.is_empty());
         let arg_locs = if arg_locs.is_empty() { &substituted[..] } else { arg_locs };
+        // The head's bit (spec/ast.md §18.14.11, WP-5106).
+        self.note_class_template_head_bit(tmpl);
         let r = self.check_template_args_at(tmpl, written, arg_locs, loc);
         self.templ.conv_done = std::mem::replace(&mut self.templ.conv_spelling, conv);
         if let (Ok(c), Some(d)) = (&r, self.templ.conv_done.as_mut()) {
@@ -2826,6 +2828,11 @@ impl Sema<'_, '_> {
     ) -> Result<TemplateArg, ()> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("default_template_arg");
+        // A default taken outside a template-id's argument list (template
+        // template argument deduction, default-argument checking) reads
+        // the head's bit as [`Self::check_template_args`] does
+        // (spec/ast.md §18.14.11, WP-5106).
+        self.note_class_template_head_bit(tmpl);
         self.default_template_arg_impl(tmpl, depth, p, def, loc, None, prior)
     }
 

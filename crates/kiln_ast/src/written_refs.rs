@@ -1958,6 +1958,9 @@ struct SubstTable {
     /// does not see (census counter, WP-5107).
     conserved_certified: FxHashSet<SubstIdentity>,
     late_charges: u64,
+    /// The late-charge graph's work: edges recorded and settlement steps
+    /// (parse-local, never carried; a linear work counter, WP-5121).
+    late_work: u64,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).
@@ -3469,6 +3472,20 @@ impl SubstKey {
     /// a `DefaultArg` or the step of a `Deduction`.
     pub fn identity(&self) -> SubstIdentity {
         SubstIdentity::new(self.kind, self.template, self.args, self.extra)
+    }
+
+    /// The delegation that names this key ([`Self::identity`] as a
+    /// [`SubstDelegation`]).
+    pub fn delegation(&self) -> SubstDelegation {
+        let extra = if matches!(
+            self.kind,
+            SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
+        ) {
+            self.extra
+        } else {
+            0
+        };
+        SubstDelegation { kind: self.kind, template: self.template, args: self.args, extra }
     }
 
     /// The number of the key's rows.
