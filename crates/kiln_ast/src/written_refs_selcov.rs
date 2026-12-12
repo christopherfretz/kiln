@@ -198,6 +198,7 @@ pub const fn unique_part(part: RegionPart) -> bool {
             | RegionPart::ConstexprBody
             | RegionPart::Body
             | RegionPart::Members
+            | RegionPart::FunctionDefault
     )
 }
 
@@ -262,6 +263,8 @@ impl SelectionCoverageIndex {
                 .sum::<usize>()
             + self.misses_at.capacity() * size_of::<(Loc, u32)>()
             + self.misses_of.capacity() * size_of::<(DeclId, u32)>()
+            + self.unclassified_holders.capacity() * size_of::<(DeclId, DeclId)>()
+            + self.uncovered_holders.capacity() * size_of::<DeclId>()
     }
 
     fn applicable_miss(&self, owners: &[DeclId], sites: impl Iterator<Item = Loc>) -> Option<u32> {
@@ -624,7 +627,9 @@ impl WrittenRefs {
                 index.uncovered_holders.insert(entity);
             }
             if Self::redeclared(ast, owner)
-                && self.pattern_part_of(&index, id).is_none_or(|p| entity_of(ast, p.decl) != entity)
+                && self
+                    .pattern_part_of(&index, id)
+                    .is_none_or(|p| !Self::part_covers_owner(ast, p, owner))
             {
                 index.unclassified_holders.entry(entity).or_insert(owner);
             }
@@ -747,6 +752,17 @@ impl WrittenRefs {
     /// function or template parameter to what declares it.
     fn site_owner(&self, ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
         Some(lift_parm(ast, self.get(id).enclosing?))
+    }
+
+    /// A template default is recorded on its writing parameter, while
+    /// its reference entries belong to the declaration taking the head.
+    fn part_covers_owner(ast: &Ast, part: PatternPart, owner: DeclId) -> bool {
+        entity_of(ast, part.decl) == entity_of(ast, owner)
+            || (part.span.part == RegionPart::DefaultArg
+                && head_of(ast, owner).is_some_and(|head| {
+                    let params = ast.templates.param_list(head).params;
+                    ast.lists.iter::<DeclId>(params).any(|param| param == part.decl)
+                }))
     }
 
     /// The declarations of `d`'s entity that write parts: its
@@ -911,7 +927,7 @@ impl WrittenRefs {
         };
         // A span of another entity (an enclosing declaration's) does not
         // classify a site of a redeclared owner.
-        if redeclared && owner.is_none_or(|o| entity_of(ast, o) != entity_of(ast, part.decl)) {
+        if redeclared && owner.is_none_or(|o| !Self::part_covers_owner(ast, part, o)) {
             return Err(unclassified);
         }
         let parts = self
@@ -1162,7 +1178,7 @@ impl WrittenRefs {
                 continue;
             }
             let part = self.pattern_part_of(ix, id);
-            if part.is_none_or(|p| entity_of(ast, p.decl) != entity_of(ast, owner)) {
+            if part.is_none_or(|p| !Self::part_covers_owner(ast, p, owner)) {
                 faults.push((entry.range.lo, "dependent site of a redeclared entity lacks a part"));
             }
         }

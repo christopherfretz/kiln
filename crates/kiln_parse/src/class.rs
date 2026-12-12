@@ -973,6 +973,7 @@ impl Parser<'_, '_> {
             self.with_late_ambient(target_decl, kiln_sema::AmbientPart::LateDefaultArg, |p| {
                 p.begin_replay_late(t);
                 let wmark = p.s.written_ref_mark();
+                let default_lo = p.s.written_ref_len();
                 let eq = p.bump().span.lo;
                 if let Some(&param) = params.get(i) {
                     p.s.act_on_start_delayed_default_arg(param);
@@ -1016,7 +1017,11 @@ impl Parser<'_, '_> {
                 p.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, params.get(i).copied());
                 p.s.end_default_arg_uses(mark, arg);
                 p.s.act_on_end_delayed_default_arg();
-                p.s.claim_written_refs(wmark, params.get(i).copied());
+                let param = params.get(i).copied();
+                p.s.claim_written_refs(wmark, param);
+                if let Some(param) = param {
+                    p.s.note_function_default_region(param, default_lo);
+                }
                 p.finish_replay();
             });
         }

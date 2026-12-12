@@ -18192,14 +18192,18 @@ ordinals 0, 1, 2). Twin kinds, which several declarations of an entity may
 write: `NttpType`, `TtpParams`, `Constraint`, `ReturnType`, `ParamType`,
 `Noexcept`, `Args`, `DeclType`, `EnumBase`, `Contract`. Unique kinds,
 written by one declaration by rule: `DefaultArg`, `AliasType`, `Explicit`,
-`BaseClause`, `VarInit`, `ConstexprBody`, `Body`, `Members`. Besides the spans the
+`BaseClause`, `VarInit`, `ConstexprBody`, `Body`, `Members`,
+`FunctionDefault`. Besides the spans the
 keys read, keys on records (on the declaration itself, never read by a key:
 `RegionPart::belongs_to` is false for the new parts, so no account changes):
 
 - the signature parts (`ReturnType`, `ParamType`, `Noexcept`, a late-parsed
-  `noexcept` included, `Explicit`, the parameters' `DefaultArg`) of a
+  `noexcept` included, `Explicit`) of a
   function of a class template that is not a template, as a function
   template's (§18.14.11);
+- `FunctionDefault`, a written function default argument on its parameter,
+  including one parsed after the enclosing class definition. A default
+  template argument stays on its writing template parameter.
 - `DeclType`, the decl-specifier-seq's type entries of a templated
   variable at namespace or class scope (a static data member, a variable
   template);

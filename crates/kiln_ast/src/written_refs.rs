@@ -3284,6 +3284,8 @@ pub enum RegionPart {
     Body = 16,
     /// The member-specification of a templated class definition (§18.18).
     Members = 17,
+    /// A function parameter's written default argument (§18.18; no key reads it).
+    FunctionDefault = 18,
 }
 
 impl RegionPart {
@@ -3308,13 +3310,14 @@ impl RegionPart {
             15 => Some(RegionPart::Contract),
             16 => Some(RegionPart::Body),
             17 => Some(RegionPart::Members),
+            18 => Some(RegionPart::FunctionDefault),
             _ => None,
         }
     }
 
     /// Whether this part belongs to a substitution key of `kind`. The
     /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
-    /// `Members`, §18.18) belong to none.
+    /// `Members`, `FunctionDefault`, §18.18) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {

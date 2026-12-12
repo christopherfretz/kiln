@@ -554,3 +554,36 @@ fn equivalent_copies_keep_the_same_selection_when_a_candidate_changes() {
         }
     }
 }
+
+// [temp.param], [dcl.fct.default], [class.mem.general]/7.
+#[test]
+fn defaults_remain_their_writing_declarations_parts() {
+    let dir = scratch("selection-defaults");
+    std::fs::write(
+        dir.join("defaults.cpp"),
+        "template<class T, class U = typename T::type> struct C;
+         template<class T, class U> struct C {};
+         template<class T> struct D { void f(int n = T::value()); };
+         template<class T> void D<T>::f(int n) {}
+         template<class T> void g(int n = T::value());
+         template<class T> void g(int n) {}
+",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let output = kiln(
+            &dir,
+            &[
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-selection-coverage",
+                "defaults.cpp",
+            ],
+        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let dump = String::from_utf8(output.stdout).unwrap();
+        assert!(dump.contains("complete part=DefaultArg[0]"), "{dump}");
+        assert_eq!(dump.matches("complete part=FunctionDefault[0]").count(), 2, "{dump}");
+    }
+}

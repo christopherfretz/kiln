@@ -5656,7 +5656,11 @@ impl Parser<'_, '_> {
                     p.default_arg = DefaultArg::Unparsed(eq, arg);
                     self.late_fn.default_args.push((params.len(), toks));
                 } else {
+                    let default_lo = self.s.written_ref_len();
                     self.parse_default_argument(&mut p);
+                    if fn_decl && let Some(param) = p.decl {
+                        self.s.note_function_default_region(param, default_lo);
+                    }
                 }
                 // [dcl.fct.default]/3: only the parameter clause of a
                 // function declaration (or a lambda) takes default

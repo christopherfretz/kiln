@@ -3479,6 +3479,20 @@ impl Sema<'_, '_> {
         );
     }
 
+    /// Classifies the written default of a function parameter without
+    /// changing the regions of its function's deduction keys (§18.18).
+    pub fn note_function_default_region(&mut self, param: DeclId, lo: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        let hi = self.ast.written_refs.len() as u32;
+        if lo < hi {
+            self.append_coverage_spans(
+                param,
+                &[RegionSpan { lo, hi, part: RegionPart::FunctionDefault, index: 0 }],
+            );
+        }
+    }
+
     /// Records the parse-time region span of template parameter `param`'s
     /// default template argument (keys on only; WP-4245 §2.5, §4).
     pub fn note_default_arg_region(&mut self, param: DeclId, lo: u32, hi: u32) {

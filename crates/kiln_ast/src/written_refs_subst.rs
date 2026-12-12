@@ -4541,6 +4541,7 @@ mod tests {
             (15, RegionPart::Contract),
             (16, RegionPart::Body),
             (17, RegionPart::Members),
+            (18, RegionPart::FunctionDefault),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
@@ -4551,6 +4552,7 @@ mod tests {
             RegionPart::Contract,
             RegionPart::Body,
             RegionPart::Members,
+            RegionPart::FunctionDefault,
         ] {
             assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
         }
