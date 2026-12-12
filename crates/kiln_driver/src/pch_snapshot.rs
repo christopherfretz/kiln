@@ -430,7 +430,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 315 (WP-5114) adds the transient `Sema::mangled_types` and
 /// `Sema::unmangled_region`, and the dependent-call record of written
 /// references (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
-pub(crate) const FORMAT_VERSION: u32 = 316;
+/// Version 317 (WP-5118) carries the substitution keys' spelling records
+/// (`subst_key_spelling`) in written references.
+pub(crate) const FORMAT_VERSION: u32 = 317;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -439,6 +441,7 @@ pub(crate) const HEADER_LEN: usize = 12;
 /// identity table, gives the argument for each): they cannot change the
 /// front end's state at the end of the prefix, or they are compared by
 /// their effect in a component of their own ([`identity`]).
+#[allow(clippy::too_many_lines, reason = "one line per field of Args")]
 fn excluded(args: &Args) -> Args {
     let d = Args::default();
     Args {
@@ -469,6 +472,7 @@ fn excluded(args: &Args) -> Args {
         dump_used_but_undefined: d.dump_used_but_undefined,
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
+        dump_written_ref_spellings: d.dump_written_ref_spellings,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.

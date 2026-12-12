@@ -910,11 +910,13 @@ fn keys_leave_the_corpus_dump_unchanged() {
         let path = f.to_string_lossy().into_owned();
         let fl = flags(&src);
         let fl: Vec<&str> = fl.iter().map(String::as_str).collect();
-        // Off: a file whose `args:` turn keys on (subst-partial-*.cpp) is
-        // compiled with the table alone.
+        // Off: a file whose `args:` turn keys on (subst-partial-*.cpp, the
+        // spelling dump of subst-spelling-*.cpp) is compiled with the table
+        // alone.
+        let keyed = ["-fkiln-written-ref-keys", "-fkiln-dump-written-ref-spellings"];
         let plain: Vec<&str> = fl
             .iter()
-            .map(|&a| if a == "-fkiln-written-ref-keys" { "-fkiln-written-refs" } else { a })
+            .map(|&a| if keyed.contains(&a) { "-fkiln-written-refs" } else { a })
             .collect();
         let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
         let off = kiln(&dir, &[&plain[..], &dump, &[&path]].concat());
@@ -963,6 +965,58 @@ fn keys_leave_the_corpus_dump_unchanged() {
         saw_keyed_deduction,
         "spec-miss-keyed-deduction.cpp must be exercised by keys_leave_the_corpus_dump_unchanged"
     );
+}
+
+/// spec/ast.md §18.14.13: every key the corpus commits has its spelling
+/// record. Each corpus file (but the module, PCH and compile-fail tests) is
+/// compiled with its flags and the spelling dump at -fclang-compat=19 and
+/// 22, and no item is `canonical-only:not-recorded` or `profile-only`.
+#[test]
+fn corpus_keys_have_spelling_records() {
+    let dir = scratch("spelling-corpus");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(corpus())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "cpp"))
+        .collect();
+    files.sort();
+    let mut failures = String::new();
+    let (mut checked, mut items) = (0, 0);
+    for f in &files {
+        let src = std::fs::read_to_string(f).unwrap();
+        if src.contains("//@ expect: compile-fail")
+            || src.contains("//@ module:")
+            || src.contains("//@ pch:")
+        {
+            continue;
+        }
+        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let path = f.to_string_lossy().into_owned();
+        let fl = flags(&src);
+        let fl: Vec<&str> = fl.iter().map(String::as_str).collect();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let spell = ["-fsyntax-only", "-fkiln-dump-written-ref-spellings", compat, &path];
+            let out = kiln(&dir, &[&fl[..], &spell].concat());
+            if out.code != 0 {
+                let _ = writeln!(failures, "{name} {compat}: exit {}:\n{}", out.code, out.stderr);
+                continue;
+            }
+            for l in
+                out.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains(" spelling "))
+            {
+                items += 1;
+                if l.contains("canonical-only:not-recorded")
+                    || l.contains("canonical-only:profile-only")
+                {
+                    let _ = writeln!(failures, "{name} {compat}: {l}");
+                }
+            }
+        }
+        checked += 1;
+    }
+    assert!(failures.is_empty(), "{failures}");
+    assert!(checked >= 400, "only {checked} corpus files were compiled");
+    assert!(items >= 5000, "only {items} spelling items were checked");
 }
 
 /// Pin the comparison's exceptions using the dump format.
