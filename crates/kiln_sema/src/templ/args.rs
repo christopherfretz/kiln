@@ -742,9 +742,9 @@ impl Sema<'_, '_> {
                     self.diag_template_arity(tmpl, false, loc);
                     return Err(());
                 };
-                let a =
+                let checked =
                     self.checked_default_template_arg(tmpl, depth, p, def, loc, r_angle, &prior)?;
-                prior.push(a);
+                prior.push(checked.arg);
                 continue;
             }
             let (f, a) = self.check_dependent_arg(tmpl, depth, p, args[wi], arg_loc(wi), &prior)?;
