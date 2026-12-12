@@ -13729,6 +13729,21 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// WP-5134: the friend class template just declared in a templated
+    /// class (`friend_class_template`), if it is the first declaration of
+    /// its entity, is listed for a later class template of `ns` to join
+    /// (`pattern_friend_class_firsts`), unless its head is matched only per
+    /// specialization (WP-3781).
+    fn list_pattern_friend_class_first(&mut self, ns: DeclId, n: Symbol) {
+        if let Some(t) = self.friend_class_template
+            && self.ast.first(t) == t
+            && !self.friend_head_names_enclosing(t)
+        {
+            let ns = self.ast.redecl_context(ns);
+            self.pattern_friend_class_firsts.entry((ns, n)).or_default().push(t);
+        }
+    }
+
     /// WP-5134: `d`, a first declaration of a function of a namespace,
     /// declares the entity a non-template friend function of a templated
     /// class's pattern declared first, if the friend, declared now, would
@@ -14029,15 +14044,7 @@ impl Sema<'_, '_> {
         self.friend_class_template = self.finish_template_pattern(d);
         if dependent {
             self.link_pattern_friend_class_template(d, prev, keyword);
-            // A first declaration: a later class template of `ns` joins it,
-            // unless its head is matched only per specialization (WP-3781).
-            if let Some(t) = self.friend_class_template
-                && self.ast.first(t) == t
-                && !self.friend_head_names_enclosing(t)
-            {
-                let ns = self.ast.redecl_context(ns);
-                self.pattern_friend_class_firsts.entry((ns, n)).or_default().push(t);
-            }
+            self.list_pattern_friend_class_first(ns, n);
         }
         let candidate = if dependent {
             prev.and_then(|p| self.ast.described_template(p))
