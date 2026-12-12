@@ -248,6 +248,128 @@ namespace legacy { namespace v2 { namespace deep { constexpr int moved() { retur
 }
 
 #[test]
+fn metadata_follows_aliases_only_when_their_projected_binding_survives() {
+    let source = "namespace legacy {
+  constexpr int keep() { return 1; }
+  namespace sys {
+    inline namespace v2 { constexpr int fresh() { return 5; } }
+    namespace inner = v2;
+  }
+}
+namespace outer_al = legacy::sys::v2;
+";
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let sym = |name| ast.symbols().intern(name);
+            let alias = |name| {
+                ast.decls
+                    .ids()
+                    .find(|&d| {
+                        let decl = ast.decls.get(d);
+                        decl.kind() == DeclKind::NamespaceAlias && decl.name().as_ident() == Some(sym(name))
+                    })
+                    .unwrap()
+            };
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let boundary = u32::try_from(source.find("namespace sys").unwrap()).unwrap();
+            let cut = fe.sm.loc(fe.main_file.unwrap(), boundary);
+            let segments = [
+                OpeningWrapSegment {
+                    opening: legacy,
+                    start: None,
+                    end: Some(cut),
+                    side: SplitSide::Retained,
+                },
+                OpeningWrapSegment {
+                    opening: legacy,
+                    start: Some(cut),
+                    end: None,
+                    side: SplitSide::Moved,
+                },
+            ];
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[legacy],
+                &segments,
+                sym("acme"),
+                &[],
+            )
+            .unwrap();
+            let owner = session.projected_owner(function(fe, "fresh")).unwrap();
+            let version = session.projected_namespace(owner).unwrap();
+            assert!(matches!(version.namespace, NsRef::New(_)));
+            assert!(version.inline && !version.anonymous);
+            assert_eq!(version.name, Some(sym("v2")));
+            let system = session.projected_namespace(version.parent.unwrap()).unwrap();
+            assert!(matches!(system.namespace, NsRef::New(_)));
+            assert_eq!(system.name, Some(sym("sys")));
+            assert_eq!(session.projected_namespace(NsRef::Real(alias("inner"))), Ok(version));
+            assert_eq!(
+                session.projected_namespace(NsRef::Real(alias("outer_al"))),
+                Err(RequalReason::NoEvidence)
+            );
+            let edited = source.replace("  namespace sys {", "}\nnamespace acme {\n  namespace sys {");
+            clang(&sources, compat, &edited, Some("no member named 'sys'"));
+            let edited = edited.replace("outer_al = legacy::", "outer_al = acme::");
+            let program = format!(
+                "{edited}\nint main() {{ return legacy::keep() + acme::sys::inner::fresh() + outer_al::fresh() - 11; }}"
+            );
+            clang(&sources, compat, &program, None);
+        });
+    }
+}
+
+#[test]
+fn metadata_uses_the_first_unnamed_openings_inline_status_after_a_merge() {
+    let legacy_first =
+        "namespace legacy { inline namespace { constexpr int moved() { return 3; } } }\n";
+    let destination = "namespace acme { namespace { constexpr int resident() { return 5; } } }\n";
+    for (source, inline_first) in [
+        (format!("{legacy_first}{destination}"), true),
+        (format!("{destination}{legacy_first}"), false),
+    ] {
+        let sources = Sources::new("", &source);
+        for compat in ["19", "22"] {
+            sources.check(compat, |fe| {
+                let ast = fe.ast;
+                let legacy = opening(fe, "main.cpp", "legacy");
+                let acme = opening(fe, "main.cpp", "acme");
+                let target = [ast.symbols().intern("acme")];
+                let cf =
+                    NsCounterfactual { rename_ns: &[(legacy, &target)], ..NsCounterfactual::NONE };
+                let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+                let moved = ast.enclosing_namespace(function(fe, "moved"));
+                let resident = ast.enclosing_namespace(function(fe, "resident"));
+                let edited = source.replace("namespace legacy", "namespace acme");
+                if inline_first {
+                    let metadata = session.projected_namespace(NsRef::Real(moved)).unwrap();
+                    assert_eq!(session.projected_namespace(NsRef::Real(resident)), Ok(metadata));
+                    assert_eq!(metadata.parent, Some(NsRef::Real(acme)));
+                    assert_eq!(metadata.name, None);
+                    assert!(metadata.inline && metadata.anonymous);
+                    let program = format!(
+                        "{edited}\nint main() {{ return acme::moved() + acme::resident() - 8; }}"
+                    );
+                    clang(&sources, compat, &program, None);
+                } else {
+                    for input in [moved, resident] {
+                        assert_eq!(
+                            session.projected_namespace(NsRef::Real(input)),
+                            Err(RequalReason::NoEvidence)
+                        );
+                    }
+                    clang(&sources, compat, &edited, Some("cannot be reopened as inline"));
+                }
+            });
+        }
+    }
+}
+
+#[test]
 fn metadata_follows_explicit_new_parents_and_rehomes() {
     let source = "namespace old { namespace moved { constexpr int value() { return 7; } } }";
     let sources = Sources::new("", source);
