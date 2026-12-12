@@ -507,6 +507,39 @@ fn verify_reports_a_dropped_declared_from_edge() {
     }
 }
 
+/// The body of an explicit specialization is written, not made by an
+/// instantiation: its block-scope declarations need no declared-from edge
+/// (a member of a class template specialization, a member template's, a
+/// function template's, a local class's member and a lambda in one, as
+/// in libstdc++'s `_Sp_counted_base<_S_atomic>::_M_release()`); nor
+/// does a function a class template befriends and the namespace defines.
+#[test]
+fn verify_skips_explicit_specializations() {
+    let src = "template <class T> struct B { int r(); };\n\
+               template <> inline int B<int>::r() { int x = 1; static int y = 2; return x + y; }\n\
+               int u1 = B<int>().r();\n\
+               template <class T> struct C { template <class U> int m(); };\n\
+               template <> template <> int C<int>::m<int>() { int x = 3; return x; }\n\
+               int u2 = C<int>().m<int>();\n\
+               template <class T> int g();\n\
+               template <> int g<int>() { int x = 4; return x; }\n\
+               int u3 = g<int>();\n\
+               template <class T> struct D { int r(); };\n\
+               template <> int D<int>::r() {\n\
+                 struct L { int f() { int x = 5; return x; } };\n\
+                 return L().f() + [] { int y = 6; return y; }();\n\
+               }\n\
+               int u4 = D<int>().r();\n\
+               int fr();\n\
+               template <class T> struct F { friend int fr(); };\n\
+               F<int> f5;\n\
+               int fr() { int x = 7; return x; }\n";
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(src, version);
+        assert_eq!((faults.len(), errors), (0, 0), "kiln {version}: {faults:?}");
+    }
+}
+
 /// The answer for `key` in `src` at `version` (the unit must parse
 /// without errors).
 fn answer_of(src: &str, version: u32, key: &str) -> OdrUse {

@@ -21246,7 +21246,10 @@ checked. A module built in process for an importer is not checked.
   deduced type, a function type or a class's members.
 
   In a definition an instantiation made (the function, or a function or
-  class around it, was instantiated or rebuilt from a pattern), every
+  class around it, was instantiated or rebuilt from a pattern; not an
+  explicit specialization or a function whose pattern has no body, as a
+  befriended function defined outside the class template or a defaulted
+  function, whose bodies are written or synthesized), every
   block-scope declaration that declares a new entity, not implicit, must
   be linked to the declaration it was declared from: a declared-from edge
   (`OdrUses::note_decl_edge`) or a pattern step

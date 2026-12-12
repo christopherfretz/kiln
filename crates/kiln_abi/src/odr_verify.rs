@@ -51,6 +51,7 @@ use kiln_ast::decl::DeclFlags;
 use kiln_ast::expr::{ExprKind as E, NonOdrUse, UnaryOp};
 use kiln_ast::odr_uses::{OdrUseState, is_entity, pattern_step};
 use kiln_ast::stmt::{IfKind, StmtKind as S};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ArgView, TypeView};
 use kiln_ast::{ArgListId, Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::Loc;
@@ -168,7 +169,11 @@ fn implicit_unused(ast: &Ast, d: DeclId) -> bool {
 /// Whether the body of function `f` was made by an instantiation: `f`,
 /// or a function or class around it, was instantiated or rebuilt from a
 /// pattern (a local class member and a closure's call operator of an
-/// instantiated function included).
+/// instantiated function included). Not when one of them is an explicit
+/// specialization (a member's included): its body is written
+/// ([temp.expl.spec]); nor when the function's pattern has no body: a
+/// friend declared in a class template and defined outside it is
+/// written, and a defaulted function's body is synthesized.
 fn made_by_instantiation(ast: &Ast, f: DeclId) -> bool {
     let mut cur = Some(f);
     for _ in 0..256 {
@@ -176,8 +181,19 @@ fn made_by_instantiation(ast: &Ast, f: DeclId) -> bool {
         let node = ast.decls.get(decl);
         let kind = node.kind();
         if kind.is_function() || kiln_ast::assoc::is_class_kind(kind) {
-            if pattern_step(ast, ast.first(decl)).is_some() {
-                return true;
+            let first = ast.first(decl);
+            let explicit = ast.spec_info(first).map(|(_, s)| s.kind)
+                == Some(SpecKind::ExplicitSpecialization)
+                || ast.member_spec_info(first).map(|(_, s)| s.kind)
+                    == Some(SpecKind::ExplicitSpecialization);
+            if explicit {
+                return false;
+            }
+            if let Some(pattern) = pattern_step(ast, first) {
+                return !kind.is_function()
+                    || ast
+                        .redecls_of(pattern)
+                        .any(|r| ast.decls.function(r).is_some_and(|f| f.body.is_some()));
             }
             if kind.is_function() && node.has(DeclFlags::DEPENDENT_CTX) {
                 return false;
