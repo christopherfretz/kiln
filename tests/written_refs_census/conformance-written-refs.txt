@@ -7,13 +7,13 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 512  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=348 b=185 c=251 d=377 e=64 f=14 g=3348 h=43 i=1239 j=68
+extent-charges: a=348 b=185 c=251 d=377 e=64 f=14 g=3362 h=43 i=1242 j=68
 nested-place: construct=469 reason=65 cycle=0 dead=0
-operand-rows: made=2836 unkeyed=41 unattributed=0
+operand-rows: made=2845 unkeyed=41 unattributed=0
 discarded-only: keys=464 roots=695 more=3 unplaced=3
-kind=alias keys=1786 complete=742 certified=714 no-account=0 rows=1381 unkeyed=11 failed=60 rejected=0 diverged=3
+kind=alias keys=1794 complete=745 certified=717 no-account=0 rows=1389 unkeyed=11 failed=60 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 1042  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 1047  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=533 complete=215 certified=211 no-account=0 rows=491 unkeyed=0
@@ -148,6 +148,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=3 no-account=0 tus=2 template=MAT
   kind=alias unaccounted=3 no-account=0 tus=2 template=NtCtor
   kind=alias unaccounted=3 no-account=0 tus=3 template=P1
+  kind=alias unaccounted=3 no-account=0 tus=1 template=PC1
   kind=alias unaccounted=3 no-account=0 tus=1 template=RO
   kind=alias unaccounted=3 no-account=0 tus=3 template=TA
   kind=base-clause unaccounted=3 no-account=0 tus=2 template=H
@@ -752,8 +753,10 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=P33
   kind=alias unaccounted=1 no-account=0 tus=1 template=P34
   kind=alias unaccounted=1 no-account=0 tus=1 template=P35
+  kind=alias unaccounted=1 no-account=0 tus=1 template=PC2R
   kind=alias unaccounted=1 no-account=0 tus=1 template=PO
   kind=alias unaccounted=1 no-account=0 tus=1 template=PS
+  kind=alias unaccounted=1 no-account=0 tus=1 template=PU2R
   kind=alias unaccounted=1 no-account=0 tus=1 template=PV
   kind=alias unaccounted=1 no-account=0 tus=1 template=R
   kind=alias unaccounted=1 no-account=0 tus=1 template=R0
