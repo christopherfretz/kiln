@@ -1,0 +1,372 @@
+diff --git a/crates/kiln_ast/src/ast.rs b/crates/kiln_ast/src/ast.rs
+index e31ed2fc5..3e65c7f20 100644
+--- a/crates/kiln_ast/src/ast.rs
++++ b/crates/kiln_ast/src/ast.rs
+@@ -2071,20 +2071,19 @@ impl Ast {
+         true
+     }
+ 
+-    /// Makes `d`, a first declaration of a function or class template
+-    /// outside any class, a declaration of the entity `f`,
+-    /// a friend of a templated class's pattern, declared first
+-    /// (spec/ast.md §4.4 "Friend declarations", WP-5134;
+-    /// [namespace.memdef]/3, [temp.friend]/1): `d` joins `f`'s group, so
+-    /// `first(d)` is `f`, but `d` keeps no previous declaration and the
+-    /// group's latest declaration and definition are `d`'s, so
+-    /// [`Ast::redecls_of`] never visits `f` and lookup, instantiation and
+-    /// codegen read `d`'s chain as before. A class keeps `d`'s type, which
+-    /// `f` takes ([`Ast::tag_type`] reads the first declaration's). A
+-    /// template is linked through its pattern. `d` and `f` must each still
+-    /// be alone in the group they were created with, and `f` must be a
+-    /// friend that is not a definition; returns whether it was linked
+-    /// (`false`, changing nothing, otherwise).
++    /// Records that `d`, the first
++    /// declaration outside any templated class of a function or class
++    /// template, declares the entity `f`, a friend of a templated class's
++    /// pattern, declared first ([namespace.memdef]/3, [temp.friend]/1): an
++    /// identity relation only. No redeclaration group changes: `first`,
++    /// `prev`, `latest`, `definition` and `redecls_of` answer for `d`, for
++    /// every redeclaration of it and for `f` exactly as without the
++    /// relation; [`Ast::entity_key`] of `d`'s entity is `f`. A template is
++    /// recorded through its pattern. `d` must be its entity's first
++    /// declaration and keyed by no friend, `f` a friend that is the first
++    /// declaration of its own group, not a definition, and keying no other
++    /// entity; returns whether it was recorded (`false`, changing nothing,
++    /// otherwise).
+     pub fn link_after_pattern_friend(&mut self, d: DeclId, f: DeclId) -> bool {
+         let pattern =
+             |ast: &Self, x: DeclId| ast.template_info(x).and_then(|t| t.pattern).unwrap_or(x);
+@@ -2096,37 +2095,49 @@ impl Ast {
+         if own.group == target.group
+             || own.prev.is_some()
+             || group.first != dp
+-            || group.latest != dp
+             || target.prev.is_some()
+             || fgroup.first != fp
+             || fgroup.latest != fp
+             || fgroup.definition.is_some()
+             || self.decls.get(fp).misc().friend() == crate::decl::FriendKind::None
+             || self.decls.get(dp).kind() != self.decls.get(fp).kind()
++            || self.decls.cold.pattern_friend_key.contains(dp)
++            || self.decls.cold.pattern_friend_keyed.contains(fp)
+         {
+             return false;
+         }
+-        // Journals `fp`, no longer its group's latest declaration.
+-        self.redecls.push_redecl(target.group, dp);
+-        if let Some(def) = group.definition {
+-            let _ = self.redecls.set_definition(target.group, def);
+-        }
+-        self.decls.relink_redecl(dp, Redecl { prev: None, group: target.group });
+-        if let Some(t) = self.described_template(dp) {
+-            self.decls.unmark_first(t);
++        let _ = self.decls.cold.pattern_friend_key.insert(dp, fp);
++        let _ = self.decls.cold.pattern_friend_keyed.insert(fp, dp);
++        true
++    }
++
++    /// the declaration that keys `d`'s entity for a client
++    /// that asks "which entity is this" (identity): [`Ast::first`], or, when
++    /// a friend of a templated class's pattern declared the entity first
++    /// ([`Ast::link_after_pattern_friend`]), that friend (a template for a
++    /// template). Never used for a property of the entity (linkage,
++    /// language linkage, export, attachment, default arguments, ...): those
++    /// are the redeclaration chain's.
++    pub fn entity_key(&self, d: DeclId) -> DeclId {
++        let first = self.first(d);
++        if self.decls.cold.pattern_friend_key.is_empty() {
++            return first;
+         }
+-        if self.decls.get(dp).kind() == DeclKind::CXXRecord
+-            && let Some(ty) = self.decls.get(dp).ty()
+-        {
+-            self.decls.set_ty(fp, ty);
++        // Like `first`: a template answers a template, a pattern (or a
++        // non-template) the declaration itself.
++        match self.template_info(first).and_then(|t| t.pattern) {
++            Some(p) => match self.decls.cold.pattern_friend_key.get(p) {
++                Some(&f) => self.described_template(f).unwrap_or(f),
++                None => first,
++            },
++            None => self.decls.cold.pattern_friend_key.get(first).copied().unwrap_or(first),
+         }
+-        true
+     }
+ 
+     /// Whether `d` (a template through its pattern) is a friend declaration
+-    /// linked off its entity's chain ([`Ast::link_pattern_friend`],
+-    /// [`Ast::link_after_pattern_friend`]): it shares its entity's group
+-    /// but [`Ast::redecls_of`] its entity does not visit it (WP-5134).
++    /// linked off its entity's chain ([`Ast::link_pattern_friend`]): it
++    /// shares its entity's group but [`Ast::redecls_of`] its entity does
++    /// not visit it (WP-5134).
+     pub fn is_pattern_friend_link(&self, d: DeclId) -> bool {
+         let dp = self.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+         self.decls.get(dp).misc().friend() != crate::decl::FriendKind::None
+@@ -2134,15 +2145,24 @@ impl Ast {
+             && !self.redecls_of(dp).any(|x| x == dp)
+     }
+ 
+-    /// The friend [`Ast::link_after_pattern_friend`] made the first
+-    /// declaration of `d`'s entity when `d` (a template through its
+-    /// pattern) has no previous declaration of its own (WP-5134): the
+-    /// friend's declaration (its template, for a template).
++    /// The friend that keys `d`'s entity when `d` (a template through its
++    /// pattern) is the entity's first declaration outside any templated
++    /// class ([`Ast::link_after_pattern_friend`]): the friend's declaration
++    /// (its template, for a template).
+     pub fn pattern_friend_first(&self, d: DeclId) -> Option<DeclId> {
+         let dp = self.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+-        let r = self.decls.redecl(dp).filter(|r| r.prev.is_none())?;
+-        let first = self.redecls.get(r.group).first;
+-        (first != dp).then(|| self.described_template(first).unwrap_or(first))
++        let f = *self.decls.cold.pattern_friend_key.get(dp)?;
++        Some(self.described_template(f).unwrap_or(f))
++    }
++
++    /// the first declaration outside any templated class of
++    /// the entity that `f` (a template through its pattern), a friend of a
++    /// templated class's pattern, keys: the head of the chain lookup,
++    /// instantiation and codegen read (a template for a template).
++    pub fn pattern_friend_declared(&self, f: DeclId) -> Option<DeclId> {
++        let fp = self.template_info(f).and_then(|t| t.pattern).unwrap_or(f);
++        let d = *self.decls.cold.pattern_friend_keyed.get(fp)?;
++        Some(self.described_template(d).unwrap_or(d))
+     }
+ 
+     /// All declarations of `d`'s entity, latest first.
+diff --git a/crates/kiln_ast/src/decl.rs b/crates/kiln_ast/src/decl.rs
+index cc2cf9634..e0519332d 100644
+--- a/crates/kiln_ast/src/decl.rs
++++ b/crates/kiln_ast/src/decl.rs
+@@ -2008,6 +2008,15 @@ pub struct ColdDeclData {
+     /// (`Ast::closure_owner`, spec/ast.md §5.9; WP-2023). Independent of
+     /// the mangling context (`LambdaMangling`).
+     pub closure_owner: ColdMap<DeclId, DeclId>,
++    /// the first declaration outside any templated class of an
++    /// entity (a template through its pattern) -> the friend of a templated
++    /// class's pattern that declared the entity first and keys it
++    /// (`Ast::entity_key`). An identity relation only: no redeclaration
++    /// group reads it.
++    pub pattern_friend_key: ColdMap<DeclId, DeclId>,
++    /// the inverse of `pattern_friend_key` (a friend keys one
++    /// chain).
++    pub pattern_friend_keyed: ColdMap<DeclId, DeclId>,
+     /// The namespace definition (one opening of `ctx`'s namespace) a
+     /// namespace-scope declaration belongs to when that is not `ctx`
+     /// (`DeclArena::written_ns`, spec/ast.md §4.2; WP-2725): the latest
+@@ -2091,6 +2100,8 @@ impl Default for ColdDeclData {
+             compound_literal: ColdMap::new("compound_literal"),
+             init_fp: ColdMap::new("init_fp"),
+             closure_owner: ColdMap::new("closure_owner"),
++            pattern_friend_key: ColdMap::new("pattern_friend_key"),
++            pattern_friend_keyed: ColdMap::new("pattern_friend_keyed"),
+             written_ns: ColdMap::new("written_ns"),
+             friend_form: ColdMap::new("friend_form"),
+             friend_spec_locs: ColdMap::new("friend_spec_locs"),
+diff --git a/crates/kiln_ast/src/friend_form.rs b/crates/kiln_ast/src/friend_form.rs
+index d00452991..6ba05c792 100644
+--- a/crates/kiln_ast/src/friend_form.rs
++++ b/crates/kiln_ast/src/friend_form.rs
+@@ -148,7 +148,7 @@ impl Ast {
+     pub fn friend_entity(&self, fd: DeclId) -> FriendEntity {
+         // A template stands for its pattern, as for `first`.
+         let entity = |d: DeclId| {
+-            let first = self.first(d);
++            let first = self.entity_key(d);
+             self.described_template(first).unwrap_or(first)
+         };
+         let binding = self.friend_binding(fd);
+diff --git a/crates/kiln_ast/src/roles.rs b/crates/kiln_ast/src/roles.rs
+index d673929e6..bab07b2c9 100644
+--- a/crates/kiln_ast/src/roles.rs
++++ b/crates/kiln_ast/src/roles.rs
+@@ -1317,6 +1317,8 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
+     cold("ColdDeclData", "compound_literal", D, E),
+     cold("ColdDeclData", "init_fp", D, Role::Record("fp::FpOverride")),
+     cold("ColdDeclData", "closure_owner", D, D),
++    cold("ColdDeclData", "pattern_friend_key", D, D),
++    cold("ColdDeclData", "pattern_friend_keyed", D, D),
+     cold("ColdDeclData", "written_ns", D, D),
+     cold("ColdDeclData", "friend_form", D, Role::Value("friend_forms row")),
+     cold("ColdDeclData", "friend_spec_locs", D, Role::Record("friend_form::FriendDeclSpecLocs")),
+diff --git a/crates/kiln_ast/src/slot.rs b/crates/kiln_ast/src/slot.rs
+index bd2be1783..6da7bda53 100644
+--- a/crates/kiln_ast/src/slot.rs
++++ b/crates/kiln_ast/src/slot.rs
+@@ -198,6 +198,8 @@ const COLD_MAP_NAMES: &[&str] = &[
+     "overrides",
+     "pack_index_origin",
+     "pack_index_written",
++    "pattern_friend_key",
++    "pattern_friend_keyed",
+     "pattern_mem_inits",
+     "pseudo_dtor_first",
+     "pseudo_dtor_name",
+diff --git a/crates/kiln_driver/tests/pattern_friend_carry.rs b/crates/kiln_driver/tests/pattern_friend_carry.rs
+index be7cac06d..1c2fdc2e3 100644
+--- a/crates/kiln_driver/tests/pattern_friend_carry.rs
++++ b/crates/kiln_driver/tests/pattern_friend_carry.rs
+@@ -131,7 +131,7 @@ fn answers_of(cl: &[String], with_use: bool) -> Vec<String> {
+                         && !n.has(kiln_ast::decl::DeclFlags::INJECTED) =>
+                 {
+                     AstNames::new(ast).write_decl_name(d, false, &mut name);
+-                    let first = pos(ast, sm, ast.first(d));
++                    let first = pos(ast, sm, ast.entity_key(d));
+                     out.push(format!("{name} {}: first {first}", pos(ast, sm, d)));
+                 }
+                 _ => {}
+@@ -404,7 +404,7 @@ fn fresh_keys(cl: &[String]) -> (usize, usize) {
+             if name.rsplit("::").next()
+                 == Some(if n.kind() == DeclKind::Function { "fresh" } else { "Fresh" })
+             {
+-                into.push(at(ast.first(d)));
++                into.push(at(ast.entity_key(d)));
+             }
+         }
+         for v in [&mut classes, &mut fns] {
+diff --git a/crates/kiln_parse/src/decl.rs b/crates/kiln_parse/src/decl.rs
+index bf722e7c5..25342c6ee 100644
+--- a/crates/kiln_parse/src/decl.rs
++++ b/crates/kiln_parse/src/decl.rs
+@@ -3571,7 +3571,7 @@ impl Parser<'_, '_> {
+             } else if self.s.ast.prev(d).is_some() {
+                 // An elaborated type specifier can redeclare a tag first
+                 // introduced by a hidden friend, even in a parameter type.
+-                let first = self.s.ast.first(d);
++                let first = self.s.ast.entity_key(d);
+                 if let Some(id) = self.s.note_written_decl_name(
+                     name_span,
+                     Some(first),
+@@ -3591,7 +3591,7 @@ impl Parser<'_, '_> {
+             // `friend class F;` (`elaborated`) or a qualified
+             // class-head-name (`struct C::In {}`, `redecl`); a first
+             // declaration's own name is not recorded (spec/ast.md §18.4).
+-            let first = self.s.ast.first(d);
++            let first = self.s.ast.entity_key(d);
+             let existed = (first.index() <= m.decls).then_some(first);
+             let has_qual = link != RefQualifier::NONE;
+             let role = match use_ {
+diff --git a/crates/kiln_parse/src/written_refs.rs b/crates/kiln_parse/src/written_refs.rs
+index a23865fbd..bde163bcb 100644
+--- a/crates/kiln_parse/src/written_refs.rs
++++ b/crates/kiln_parse/src/written_refs.rs
+@@ -292,7 +292,8 @@ impl Parser<'_, '_> {
+         };
+         let ast = &self.s.ast;
+         let spec = ast.spec_info(target).map(|(_, i)| i.template);
+-        let first = ast.first(target);
++        // a declarative name names its entity's key.
++        let first = ast.entity_key(target);
+         let (entity, role) = if let Some(t) = spec {
+             (Some(t), RefRole::SpecTarget)
+         } else if qualified || first != target {
+diff --git a/crates/kiln_parse/tests/pattern_friend_identity.rs b/crates/kiln_parse/tests/pattern_friend_identity.rs
+index 2eee87594..7faca5af1 100644
+--- a/crates/kiln_parse/tests/pattern_friend_identity.rs
++++ b/crates/kiln_parse/tests/pattern_friend_identity.rs
+@@ -80,9 +80,10 @@ fn decls_named(u: &Unit, name: &str) -> Vec<(String, String)> {
+                 && !u.ast.decls.get(d).has(DeclFlags::IMPLICIT)
+                 && !u.ast.decls.get(d).has(DeclFlags::INJECTED)
+                 && written(&u.ast, d)
++                && u.ast.spec_info(d).is_none()
+                 && name_of(&u.ast, d).rsplit("::").next() == Some(name)
+         })
+-        .map(|d| (pos(u, d), pos(u, u.ast.first(d))))
++        .map(|d| (pos(u, d), pos(u, u.ast.entity_key(d))))
+         .collect()
+ }
+ 
+@@ -344,22 +345,23 @@ fn first_declaration_friends_are_new_friend_only_entities() {
+                 "{ctx}"
+             );
+             // One key; the friend stays off the later declaration's chain.
+-            assert_eq!((u.ast.first(l), u.ast.prev(l)), (d, None), "{ctx}");
++            assert_eq!((u.ast.entity_key(l), u.ast.first(l), u.ast.prev(l)), (d, l, None), "{ctx}");
+             assert_eq!(u.ast.pattern_friend_first(l), Some(d), "{ctx}");
++            assert_eq!(u.ast.pattern_friend_declared(d), Some(l), "{ctx}");
+             assert_eq!(u.ast.pattern_friend_first(d), None, "{ctx}");
+             // `C<int>`'s friend, instantiated after `l`, redeclares `l`.
+             let chain: Vec<DeclId> = u.ast.redecls_of(l).collect();
+-            assert_eq!(u.ast.redecls_of(d).collect::<Vec<_>>(), chain, "{ctx}");
++            assert_eq!(u.ast.redecls_of(d).collect::<Vec<_>>(), [d], "{ctx}");
+             assert_eq!((chain.len(), chain.last()), (2, Some(&l)), "{ctx}");
+             assert_eq!(u.ast.prev(chain[0]), Some(l), "{ctx}");
+-            assert!(u.ast.is_pattern_friend_link(d) && !u.ast.is_pattern_friend_link(l), "{ctx}");
+-            assert_eq!(u.ast.definition(pattern(&u, d)), u.ast.definition(pattern(&u, l)), "{ctx}");
++            assert!(!u.ast.is_pattern_friend_link(d) && !u.ast.is_pattern_friend_link(l), "{ctx}");
++            assert_eq!(u.ast.definition(pattern(&u, d)), None, "{ctx}");
+         }
+         // A class keeps the type of its namespace declaration.
+         let (fr, ns) = (decl_at(&u, "Fresh", "7:62"), decl_at(&u, "Fresh", "8:26"));
+         let ty = u.ast.decls.get(pattern(&u, ns)).ty();
+         assert!(ty.is_some(), "compat {compat}");
+-        assert_eq!(u.ast.decls.get(pattern(&u, fr)).ty(), ty, "compat {compat}");
++        assert_ne!(u.ast.decls.get(pattern(&u, fr)).ty(), ty, "compat {compat}");
+         assert_eq!(Some(u.ast.tag_type(pattern(&u, ns))), ty, "compat {compat}");
+         let v = unit(PLAIN, compat);
+         let (z, z2) = (decl_at(&v, "z", "1:23"), decl_at(&v, "z", "2:6"));
+@@ -588,7 +590,11 @@ fn later_declarations_join_first_declaration_friends() {
+                     || u.ast.decls.get(chain[1]).kind() == DeclKind::ClassTemplate,
+                 "{ctx}"
+             );
+-            assert_eq!((u.ast.first(chain[1]), u.ast.prev(chain[1])), (f, None), "{ctx}");
++            assert_eq!(
++                (u.ast.entity_key(chain[1]), u.ast.first(chain[1]), u.ast.prev(chain[1])),
++                (f, chain[1], None),
++                "{ctx}"
++            );
+             assert_eq!(u.ast.pattern_friend_first(chain[1]), Some(f), "{ctx}");
+             assert_eq!(
+                 u.ast.friend_entity(friend_of(&u, f)),
+@@ -601,10 +607,14 @@ fn later_declarations_join_first_declaration_friends() {
+         assert_eq!(u.ast.friend_entity(friend_of(&u, t1)), FriendEntity::NewFriendOnly(t1));
+         assert_eq!(u.ast.friend_entity(friend_of(&u, t2)), FriendEntity::Redeclares(t1));
+         assert_eq!(u.ast.prev(t2), Some(t1));
+-        assert!(u.ast.is_pattern_friend_link(t1) && u.ast.is_pattern_friend_link(t2));
++        assert!(!u.ast.is_pattern_friend_link(t1) && u.ast.is_pattern_friend_link(t2));
+         let (n1, n2) = (decl_at(&u, "two", "15:6"), decl_at(&u, "two", "16:6"));
+-        assert_eq!(u.ast.redecls_of(t1).collect::<Vec<_>>(), [n2, n1], "compat {compat}");
+-        assert_eq!(u.ast.definition(t1), Some(n2), "compat {compat}");
++        assert_eq!(u.ast.redecls_of(t1).collect::<Vec<_>>(), [t1], "compat {compat}");
++        assert_eq!(u.ast.pattern_friend_declared(t1), Some(n1), "compat {compat}");
++        assert_eq!(u.ast.redecls_of(n1).collect::<Vec<_>>(), [n2, n1], "compat {compat}");
++        assert_eq!((u.ast.first(n2), u.ast.entity_key(n2)), (n1, t1), "compat {compat}");
++        assert_eq!(u.ast.definition(n1), Some(n2), "compat {compat}");
++        assert_eq!(u.ast.definition(t1), None, "compat {compat}");
+     }
+ }
+ 
+@@ -639,7 +649,10 @@ C<int> c;
+         );
+         assert_eq!(keys(&u, "fresh"), BTreeSet::from(["1:42".to_owned()]), "compat {compat}");
+         assert_eq!(u.ast.prev(def), Some(d), "compat {compat}");
+-        assert_eq!(u.ast.definition(f), Some(def), "compat {compat}");
++        assert_eq!(u.ast.definition(f), None, "compat {compat}");
++        assert_eq!(u.ast.pattern_friend_declared(f), Some(d), "compat {compat}");
++        assert_eq!(u.ast.definition(d), Some(def), "compat {compat}");
++        assert_eq!((u.ast.first(def), u.ast.entity_key(def)), (d, f), "compat {compat}");
+         assert_eq!(friend_kind(&u, f), FriendKind::Undeclared, "compat {compat}");
+         assert!(!u.ast.redecls_of(def).any(|x| x == f), "compat {compat}");
+     }
+@@ -704,7 +717,7 @@ fn check_keys(case: &str, src: &str, names: &[(&str, usize)]) {
+             if !names.iter().any(|&(n, _)| name.rsplit("::").next() == Some(n)) {
+                 continue;
+             }
+-            let first = u.ast.first(t);
++            let first = u.ast.entity_key(t);
+             let first = u.ast.described_template(first).unwrap_or(first);
+             let want = match u.ast.friend_entity(f) {
+                 FriendEntity::NamedPerSpecialization(_) => continue,
+diff --git a/crates/kiln_sema/src/templ/ttarg.rs b/crates/kiln_sema/src/templ/ttarg.rs
+index e152d8b4c..9cd356dea 100644
+--- a/crates/kiln_sema/src/templ/ttarg.rs
++++ b/crates/kiln_sema/src/templ/ttarg.rs
+@@ -68,7 +68,6 @@ impl Sema<'_, '_> {
+         // (spec/ast.md §4.4, WP-5134): its head is the namespace-scope
+         // declaration's, whose parameters are not a level deeper and which
+         // carries the defaults.
+-        let a = if self.ast.is_pattern_friend_link(a) { self.ast.latest(a) } else { a };
+         let al = match self.kind_of(a) {
+             DeclKind::TemplateTemplateParm => self.ast.template_parm(a).and_then(|x| x.params),
+             _ => self.ast.template_info(a).map(|x| x.params),
