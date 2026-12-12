@@ -15,8 +15,8 @@ keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type t
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=12:31
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@15:20
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=written:expr@16:34
-keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:pick()@12:36 for=written:expr@15:20@15:20
-keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:pick()@12:36 for=written:expr@16:34@16:34
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:pick(type-parameter-0-0)@12:36 for=written:expr@15:20@15:20
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:pick(type-parameter-0-0)@12:36 for=written:expr@16:34@16:34
 token-less  13:25  builtin-conversion -> (builtin) in=pick@13:6 how=builtin
 token-less  15:34  builtin-conversion -> (builtin) in=use@15:5 how=builtin
 token-less  15:40  builtin-conversion -> (builtin) in=use@15:5 how=builtin

@@ -27,8 +27,8 @@ keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type t
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 fail=sema_typename_nested_not_found at=9:31
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=spec:expr@12:47 in=PickResult@12:25
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 place=spec:expr@13:57 in=PicksInt@13:27
-keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:pick()@9:36 for=spec:expr@12:47 in=PickResult@12:25@12:47
-keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:pick()@9:36 for=spec:expr@13:57 in=PicksInt@13:27@13:57
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:pick(type-parameter-0-0)@9:36 for=spec:expr@12:47 in=PickResult@12:25@12:47
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0 discarded-only=candidate:pick(type-parameter-0-0)@9:36 for=spec:expr@13:57 in=PicksInt@13:27@13:57
 keys  key=sat:PicksInt@13:27<Empty> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:PicksInt@13:27<Empty> delegation=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Empty>#signature/e0
 keys  key=sat:PicksInt@13:27<Empty> place=written:concept@16:16

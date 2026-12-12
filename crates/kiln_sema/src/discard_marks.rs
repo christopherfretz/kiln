@@ -417,7 +417,10 @@ impl Sema<'_, '_> {
         if skip {
             return Some(mark);
         }
-        let first = self.ast.first(cand);
+        // A function template is named by its pattern, as a function key
+        // names it: its parameter types tell overloaded templates apart.
+        let named = self.ast.template_info(cand).and_then(|t| t.pattern).unwrap_or(cand);
+        let first = self.ast.first(named);
         self.dm_push_entry(EntryKind::Trial, None, first, set.loc);
         self.key_scopes.dm.trial_depth += 1;
         Some(mark)
@@ -1002,4 +1005,203 @@ fn dm_placeholder(set: &mut OverloadCandidateSet, f: DeclId, found: DeclId, kind
         deduction: None,
         explicit_nondep: 0,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dm_placeholder;
+    use crate::Sema;
+    use crate::overload::{CandidateKind, OverloadCandidateSet};
+    use crate::templ::stack::FrameKind;
+    use crate::written_keys::DeductionClose;
+    use kiln_ast::written_refs::{
+        DeductionStep, FailReason, REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef,
+        SelectionPlace, SubstKeyId, SubstRef, WrittenRef, WrittenRefId,
+    };
+    use kiln_ast::{DeclId, QualType};
+    use kiln_source::{Loc, Span};
+
+    fn with_sema(f: impl FnOnce(&mut Sema<'_, '_>)) {
+        use crate::target::{Arch, Target};
+        use kiln_ast::Ast;
+        use kiln_ast::types::TypeContext;
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::symbol::Interner;
+        use std::sync::Arc;
+        let sm = kiln_source::SourceManager::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = Target::for_arch(Arch::X86_64);
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+        let mut sema = Sema::for_target(ast, &diags, target);
+        sema.ast.written_refs.set_on(true);
+        sema.ast.written_refs.set_keys_on(true);
+        f(&mut sema);
+    }
+
+    fn fn_template(s: &mut Sema<'_, '_>) -> DeclId {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::{DeclKind, FnSpec};
+        use kiln_ast::names::DeclName;
+        let head = DeclHead::new(s.ast.tu, DeclName::EMPTY, Loc::INVALID);
+        let p = s.ast.builder().template_type_parm(head, 0, 0, false, false);
+        let pattern = s.ast.builder().function(
+            head,
+            DeclKind::Function,
+            QualType::ERROR,
+            FnSpec::new(),
+            None,
+        );
+        let plist = s.ast.builder().template_param_list(
+            Loc::INVALID,
+            Loc::INVALID,
+            Loc::INVALID,
+            0,
+            &[p],
+            None,
+        );
+        s.ast.builder().template_decl(DeclKind::FunctionTemplate, pattern, plist, None)
+    }
+
+    fn entry(s: &mut Sema<'_, '_>, lo: u32) -> WrittenRefId {
+        s.ast
+            .written_refs
+            .push(WrittenRef {
+                range: Span::new(Loc::from_raw(lo), Loc::from_raw(lo + 1)),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            })
+            .expect("on")
+    }
+
+    /// Commits a failed `Deduction` key of `ft` whose one row is `w`.
+    fn failed_key(s: &mut Sema<'_, '_>, ft: DeclId, w: WrittenRefId) -> SubstKeyId {
+        assert!(s.push_inst_frame(FrameKind::DeducedArgSubstitution, ft, ft, Loc::INVALID));
+        let id = s.key_scope_open_deduction(ft).expect("opens");
+        let r =
+            ScopeRef { index: id.0, serial: s.key_scopes.scopes[id.0 as usize].serial, flags: 0 };
+        s.key_scope_note_reach(r, w);
+        let row = SubstRef {
+            entry: w,
+            entity: Some(ft),
+            found: None,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: None,
+            flags: 0,
+            how: RefLookup::Unqualified,
+        };
+        let _ = s.key_scope_push(r, row);
+        let args = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(QualType::INT)]);
+        let k = s
+            .close_deduction_key(
+                id,
+                DeductionClose::Failed {
+                    args,
+                    step: DeductionStep::Signature,
+                    explicit_count: 0,
+                    index: 0,
+                    reason: FailReason::CONSTRAINT,
+                    reached: &[w],
+                    stable: true,
+                    memo_spec: None,
+                },
+            )
+            .expect("commits");
+        s.pop_inst_frame();
+        k
+    }
+
+    /// A discarded trial of `ft` that commits one key with row `w`, placed
+    /// at `place`.
+    fn discarded_trial(
+        s: &mut Sema<'_, '_>,
+        ft: DeclId,
+        w: WrittenRefId,
+        place: WrittenRefId,
+    ) -> SubstKeyId {
+        let mut set = OverloadCandidateSet::default();
+        let t = s.dm_trial_begin(&set, ft, None, None, "t");
+        let k = failed_key(s, ft, w);
+        dm_placeholder(&mut set, ft, ft, CandidateKind::Function);
+        s.dm_trial_end(t, &mut set);
+        s.dm_place_trial(0, SelectionPlace::Written(place));
+        k
+    }
+
+    /// The rollback rule (spec/ast.md §18.14.13, step 7 of WP-5127): a key
+    /// a rollback drops loses its node, so a live key that later reuses its
+    /// index is not marked; without the rollback the trial's key is marked.
+    #[test]
+    fn rollback_forgets_by_going_live() {
+        // Control: the trial's key is marked.
+        with_sema(|s| {
+            let ft = fn_template(s);
+            let w0 = entry(s, 10);
+            let w1 = entry(s, 20);
+            let k = discarded_trial(s, ft, w1, w0);
+            s.finalize_discard_marks();
+            assert_eq!(s.ast.written_refs.subst_discard_marks(k).len(), 1);
+            assert_eq!(s.ast.written_refs.subst_discard_marked_len(), 1);
+        });
+        // Rollback past the trial's row: the key goes, the index is reused
+        // by a key committed from live code, which stays unmarked.
+        with_sema(|s| {
+            let ft = fn_template(s);
+            let w0 = entry(s, 10);
+            let m = s.ast.written_ref_mark();
+            let w1 = entry(s, 20);
+            let k = discarded_trial(s, ft, w1, w0);
+            s.ast.written_refs.truncate(m);
+            let w2 = entry(s, 30);
+            let k2 = failed_key(s, ft, w2);
+            assert_eq!(k2, k, "the live key reuses the dropped key's index");
+            assert!(s.key_scopes.dm.key_nodes.is_empty(), "the dropped key lost its node");
+            s.finalize_discard_marks();
+            assert_eq!(s.ast.written_refs.subst_discard_marked_len(), 0);
+        });
+        // Rollback past the trial's candidate: the trial goes live, and a
+        // place the rollback dropped is forgotten.
+        with_sema(|s| {
+            let w0 = entry(s, 10);
+            let m = s.ast.written_ref_mark();
+            let ft = fn_template(s);
+            let w1 = entry(s, 20);
+            let wp = entry(s, 25);
+            let _ = discarded_trial(s, ft, w1, wp);
+            s.ast.written_refs.truncate(m);
+            s.dm_sync_rollback();
+            let g = &s.key_scopes.dm;
+            assert!(g.nodes[g.trials[0].node as usize].live, "the trial went live");
+            assert_eq!(g.trials[0].place, None, "its dropped place is forgotten");
+            let _ = w0;
+            s.finalize_discard_marks();
+            assert_eq!(s.ast.written_refs.subst_discard_marked_len(), 0);
+        });
+    }
+
+    /// Step 3's check at selection (spec/ast.md §18.14.13): a candidate of
+    /// a trial recorded as discarded that is viable at selection fails a
+    /// debug assertion.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "a candidate of a trial recorded as discarded is viable")]
+    fn selection_asserts_a_discarded_trial_stays_non_viable() {
+        with_sema(|s| {
+            let ft = fn_template(s);
+            let mut set = OverloadCandidateSet::default();
+            dm_placeholder(&mut set, ft, ft, CandidateKind::Function);
+            Sema::dm_check_selection(&set);
+            set.dm_discarded.push(0);
+            Sema::dm_check_selection(&set);
+            set.cands[0].viable = true;
+            Sema::dm_check_selection(&set);
+        });
+    }
 }

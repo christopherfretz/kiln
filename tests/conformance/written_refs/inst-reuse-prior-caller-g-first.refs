@@ -45,22 +45,22 @@
 26:13-26:16  type  'Tag' -> Tag@19:8 in=r2@26:6
 keys  key=base-clause:M@15:26<Tag> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:M@15:26<Tag> delegation=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1
-keys  key=base-clause:M@15:26<Tag> discarded-only=candidate:f()@20:24 for=written:expr@26:11@26:11
-keys  key=base-clause:M@15:26<Tag> discarded-only=candidate:g()@22:24 for=written:expr@25:11@25:11
+keys  key=base-clause:M@15:26<Tag> discarded-only=candidate:f(type-parameter-0-0)@20:24 for=written:expr@26:11@26:11
+keys  key=base-clause:M@15:26<Tag> discarded-only=candidate:g(type-parameter-0-0)@22:24 for=written:expr@25:11@25:11
 keys  key=base-clause:M@15:26<Tag> place=unplaced reason=class-definition
 keys  key=base-clause:M@15:26<Tag> root[0]=decltype(edge_fn<Tag>(0))
 keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 fail=sema_no_member at=13:62
 keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 place=spec:expr@15:39 in=M<Tag>@15:26
-keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 discarded-only=candidate:f()@20:24 for=written:expr@26:11@26:11
-keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 discarded-only=candidate:g()@22:24 for=written:expr@25:11@25:11
+keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 discarded-only=candidate:f(type-parameter-0-0)@20:24 for=written:expr@26:11@26:11
+keys  key=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1 discarded-only=candidate:g(type-parameter-0-0)@22:24 for=written:expr@25:11@25:11
 keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<type-parameter-0-0>::value || K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 rows=4 unaccounted=0 failed cert=1
 keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<type-parameter-0-0>::value || K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 fail=sema_typename_nested_not_found_requirement at=20:84
 keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<type-parameter-0-0>::value || K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 delegation=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1
 keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<type-parameter-0-0>::value || K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 place=written:expr@26:11
-keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<type-parameter-0-0>::value || K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 discarded-only=candidate:f()@20:24 for=written:expr@26:11@26:11
+keys  key=deduce:f(type-parameter-0-0) -> typename enable_if<(<dependent type>)M<type-parameter-0-0>::value || K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 discarded-only=candidate:f(type-parameter-0-0)@20:24 for=written:expr@26:11@26:11
 keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 fail=sema_typename_nested_not_found_requirement at=22:69
 keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 delegation=deduce:edge_fn(int) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, bool_c<true>>::type template<type-parameter-0-0><Tag>#signature/e1
 keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 place=written:expr@25:11
-keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 discarded-only=candidate:g()@22:24 for=written:expr@25:11@25:11
+keys  key=deduce:g(type-parameter-0-0) -> typename enable_if<(<dependent type>)K<type-parameter-0-0>::kval, int>::type template<type-parameter-0-0><Tag>#signature/e0 discarded-only=candidate:g(type-parameter-0-0)@22:24 for=written:expr@25:11@25:11

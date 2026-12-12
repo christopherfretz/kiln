@@ -40,7 +40,7 @@ keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-param
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 fail=sema_typename_nested_not_found at=22:47
 keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 place=written:expr@25:10
-keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 discarded-only=candidate:f()@22:25 for=written:expr@25:10@25:10
+keys  key=deduce:f(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 discarded-only=candidate:f(int)@22:25 for=written:expr@25:10@25:10
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 fail=sema_typename_nested_not_found at=27:47
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#deduce/e1 place=written:expr@30:13
@@ -48,7 +48,7 @@ keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-param
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 fail=sema_typename_nested_not_found at=27:47
 keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 place=written:expr@29:10
-keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 discarded-only=candidate:g()@27:25 for=written:expr@29:10@29:10
+keys  key=deduce:g(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><a::K>#signature/e1 discarded-only=candidate:g(int)@27:25 for=written:expr@29:10@29:10
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=13:47
 keys  key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><c::K>#deduce/e1 place=written:expr@15:13

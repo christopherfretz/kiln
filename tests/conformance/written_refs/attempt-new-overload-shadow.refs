@@ -18,16 +18,16 @@ keys  key=alias:G@22:26<pa::K> fail=sema_ovl_no_viable_function_in_call at=22:39
 keys  key=alias:G@22:26<pa::K> place=subst:deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1
 keys  key=alias:G@22:26<pa::K> place=subst:deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1
 keys  key=alias:G@22:26<pa::K> made=tokenless:22:53  builtin-conversion -> (builtin) in=G@22:26 spec=G@22:26 how=builtin
-keys  key=alias:G@22:26<pa::K> discarded-only=candidate:q()@23:49 for=written:expr@27:10@27:10
-keys  key=alias:G@22:26<pa::K> discarded-only=candidate:r()@25:49 for=written:expr@31:10@31:10
+keys  key=alias:G@22:26<pa::K> discarded-only=candidate:q(int)@23:49 for=written:expr@27:10@27:10
+keys  key=alias:G@22:26<pa::K> discarded-only=candidate:r(int)@25:49 for=written:expr@31:10@31:10
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 fail=child child=alias:G@22:26<pa::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 delegation=alias:G@22:26<pa::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 place=written:expr@27:10
-keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 discarded-only=candidate:q()@23:49 for=written:expr@27:10@27:10
+keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 discarded-only=candidate:q(int)@23:49 for=written:expr@27:10@27:10
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 fail=child child=alias:G@22:26<pa::K>
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 delegation=alias:G@22:26<pa::K>
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 place=written:expr@31:10
-keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 discarded-only=candidate:r()@25:49 for=written:expr@31:10@31:10
+keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><pa::K>#default1/e1 discarded-only=candidate:r(int)@25:49 for=written:expr@31:10@31:10
 token-less  22:53  builtin-conversion -> (builtin) in=G@22:26 spec=G@22:26 how=builtin

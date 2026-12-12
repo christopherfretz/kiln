@@ -25774,6 +25774,7 @@ fn assert_wp4864_deduction_keys(label: &str, src: &str, required: &[&str], forbi
                     l.starts_with("keys  key=deduce:")
                         && !l.contains(" fail=")
                         && !l.contains(" place=")
+                        && !l.contains(" discarded-only=")
                 })
                 .collect();
             for req in required {
@@ -35155,10 +35156,17 @@ namespace lib {{
                 let dump = ast.written_refs.dump(ast, sm, None);
                 for line in dump.lines() {
                     if line.starts_with("keys  ") {
-                        // Normalize the column of `at=t.cpp:9:...` (differs only by qualifier width).
+                        // Normalize the column of `at=t.cpp:9:...` (differs only by qualifier width),
+                        // and of a discarded-only mark's `candidate:...@t.cpp:9:...` (§18.14.13).
                         let norm = match line.split_once(" at=t.cpp:9:") {
                             Some((pre, _)) => format!("{pre} at=t.cpp:9:<col>"),
-                            None => line.to_owned(),
+                            None => match line.split_once("@t.cpp:9:") {
+                                Some((pre, rest)) if line.contains(" discarded-only=") => {
+                                    let tail = rest.split_once(' ').map_or("", |(_, t)| t);
+                                    format!("{pre}@t.cpp:9:<col> {tail}")
+                                }
+                                _ => line.to_owned(),
+                            },
                         };
                         key_summary.push(norm);
                     }
@@ -40939,7 +40947,11 @@ struct node;
                 "compat={clang_compat}: unexpected divergence\n{dump}"
             );
             for line in dump.lines() {
-                if !line.starts_with("keys ") {
+                // Discarded-only marks (§18.14.13) are left out: Program B's
+                // keyless declaration is a live use, so the keys it shares
+                // with the discarded `operator=` trials are rightly unmarked
+                // there.
+                if !line.starts_with("keys ") || line.contains(" discarded-only=") {
                     continue;
                 }
                 // Normalize written place line numbers because Program B inserts

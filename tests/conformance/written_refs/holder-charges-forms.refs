@@ -1668,44 +1668,44 @@ keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent ty
 keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=111:72
 keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@44:38<int, s_over, void>
 keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 place=spec:expr@113:54 in=s_over_A@113:26
-keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:s_over_f()@111:77 for=spec:expr@113:54 in=s_over_A@113:26@113:54
+keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:s_over_f(type-parameter-0-0, int)@111:77 for=spec:expr@113:54 in=s_over_A@113:26@113:54
 keys  key=deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
 keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=287:93
 keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@44:38<int, t_ctor_sfinae, void>
 keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 place=tokenless:type-query@289:52 in=t_ctor_sfinae_A@289:26
-keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_S<int>::t_ctor_sfinae_S()@287:22 for=tokenless:type-query@289:52 in=t_ctor_sfinae_A@289:26@289:91
 keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(const t_ctor_sfinae_S<int> &)@286:27 for=tokenless:type-query@289:52 in=t_ctor_sfinae_A@289:26@289:91
 keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(t_ctor_sfinae_S<int> &&)@286:27 for=tokenless:type-query@289:52 in=t_ctor_sfinae_A@289:26@289:91
+keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type)@287:22 for=tokenless:type-query@289:52 in=t_ctor_sfinae_A@289:26@289:91
 keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 place=unplaced reason=unrecorded-selection
 keys  key=deduce:t_ctor_sfinae_S<int>::t_ctor_sfinae_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
 keys  key=deduce:t_ctor_sfinae_call_S<int>::t_ctor_sfinae_call_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_call, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:t_ctor_sfinae_call_S<int>::t_ctor_sfinae_call_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_call, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=304:103
 keys  key=deduce:t_ctor_sfinae_call_S<int>::t_ctor_sfinae_call_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_call, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@44:38<int, t_ctor_sfinae_call, void>
 keys  key=deduce:t_ctor_sfinae_call_S<int>::t_ctor_sfinae_call_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_call, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 place=spec:expr@308:66 in=t_ctor_sfinae_call_A@308:26
-keys  key=deduce:t_ctor_sfinae_call_S<int>::t_ctor_sfinae_call_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_call, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_call_f()@306:31 for=spec:expr@308:66 in=t_ctor_sfinae_call_A@308:26@308:66
+keys  key=deduce:t_ctor_sfinae_call_S<int>::t_ctor_sfinae_call_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_call, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_call_f(t_ctor_sfinae_call_S<type-parameter-0-0>)@306:31 for=spec:expr@308:66 in=t_ctor_sfinae_call_A@308:26@308:66
 keys  key=deduce:t_ctor_sfinae_call_S<int>::t_ctor_sfinae_call_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_call, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=295:103
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@44:38<int, t_ctor_sfinae_conv, void>
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 place=tokenless:type-query@297:57 in=t_ctor_sfinae_conv_A@297:26
-keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S()@295:22 for=tokenless:type-query@297:57 in=t_ctor_sfinae_conv_A@297:26@297:57
+keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type)@295:22 for=tokenless:type-query@297:57 in=t_ctor_sfinae_conv_A@297:26@297:57
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 place=unplaced reason=unrecorded-selection
 keys  key=deduce:t_ctor_sfinae_conv_S<int>::t_ctor_sfinae_conv_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_conv, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=3 unaccounted=1 failed cert=0
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=sema_typename_nested_not_found at=152:82
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 delegation=partial:PS@44:38<int, t_ctor_trait, void>
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:type-query@154:51 in=t_ctor_trait_A@154:26
-keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:t_ctor_trait_S<int>::t_ctor_trait_S()@152:88 for=tokenless:type-query@154:51 in=t_ctor_trait_A@154:26@154:89
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:t_ctor_trait_S<int>::t_ctor_trait_S(const t_ctor_trait_S<int> &)@151:27 for=tokenless:type-query@154:51 in=t_ctor_trait_A@154:26@154:89
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:t_ctor_trait_S<int>::t_ctor_trait_S(t_ctor_trait_S<int> &&)@151:27 for=tokenless:type-query@154:51 in=t_ctor_trait_A@154:26@154:89
+keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0)@152:88 for=tokenless:type-query@154:51 in=t_ctor_trait_A@154:26@154:89
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=unplaced reason=unrecorded-selection
 keys  key=deduce:t_ctor_trait_S<int>::t_ctor_trait_S(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 unaccounted-misses=1
 keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 rows=2 unaccounted=1 failed cert=0
 keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 fail=sema_nested_name_spec_non_tag at=182:88
 keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 delegation=partial:PS@44:38<int, t_failed_warm, void>
 keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 place=written:expr@184:24
-keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_failed_warm_f()@182:57 for=written:expr@184:24@184:24
+keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope)@182:57 for=written:expr@184:24@184:24
 keys  key=deduce:t_failed_warm_f(type-parameter-0-0, typename type-parameter-0-0::nope) -> IC<int, (<dependent type>)PS<type-parameter-0-0, t_failed_warm, void>::value> template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
 keys  key=default:d_clsdefault_entity_D@101:70<int>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:d_clsdefault_entity_D@101:70<int>#1 delegation=partial:PS@44:38<int, d_clsdefault_entity, void>
@@ -1878,7 +1878,7 @@ keys  key=partial:PS@44:38<int, s_over, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PS@44:38<int, s_over, void> fail=sema_typename_nested_not_found at=44:81
 keys  key=partial:PS@44:38<int, s_over, void> delegation=sat:Cw@41:28<Wrap<int>>
 keys  key=partial:PS@44:38<int, s_over, void> place=subst:deduce:s_over_f(type-parameter-0-0, int) -> typename EI<(<dependent type>)PS<type-parameter-0-0, s_over, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0
-keys  key=partial:PS@44:38<int, s_over, void> discarded-only=candidate:s_over_f()@111:77 for=spec:expr@113:54 in=s_over_A@113:26@113:54
+keys  key=partial:PS@44:38<int, s_over, void> discarded-only=candidate:s_over_f(type-parameter-0-0, int)@111:77 for=spec:expr@113:54 in=s_over_A@113:26@113:54
 keys  key=partial:PS@44:38<int, s_over, void> root[0]=int
 keys  key=partial:PS@44:38<int, s_over, void> root[1]=s_over
 keys  key=partial:PS@44:38<int, s_over, void> root[2]=failed
@@ -1909,7 +1909,7 @@ keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> rows=1 unaccounted=0 f
 keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> fail=sema_typename_nested_not_found at=44:81
 keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> delegation=sat:Cw@41:28<Wrap<int>>
 keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> place=subst:deduce:t_ctor_sfinae_call_S<int>::t_ctor_sfinae_call_S(type-parameter-0-0, typename EI<(<dependent type>)PS<type-parameter-0-0, t_ctor_sfinae_call, void>::value == 1, int>::type) -> void template<type-parameter-0-0><int>#signature/e0
-keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> discarded-only=candidate:t_ctor_sfinae_call_f()@306:31 for=spec:expr@308:66 in=t_ctor_sfinae_call_A@308:26@308:66
+keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> discarded-only=candidate:t_ctor_sfinae_call_f(t_ctor_sfinae_call_S<type-parameter-0-0>)@306:31 for=spec:expr@308:66 in=t_ctor_sfinae_call_A@308:26@308:66
 keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> root[0]=int
 keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> root[1]=t_ctor_sfinae_call
 keys  key=partial:PS@44:38<int, t_ctor_sfinae_call, void> root[2]=failed
@@ -2062,7 +2062,7 @@ keys  key=partial:PS@44:38<int, x_requires_inline, void> rows=1 unaccounted=0 fa
 keys  key=partial:PS@44:38<int, x_requires_inline, void> fail=sema_typename_nested_not_found at=44:81
 keys  key=partial:PS@44:38<int, x_requires_inline, void> delegation=sat:Cw@41:28<Wrap<int>>
 keys  key=partial:PS@44:38<int, x_requires_inline, void> place=subst:sat:x_requires_inline_f@241:12<int>
-keys  key=partial:PS@44:38<int, x_requires_inline, void> discarded-only=candidate:x_requires_inline_f()@241:12 for=spec:expr@243:65 in=x_requires_inline_A@243:26@243:65
+keys  key=partial:PS@44:38<int, x_requires_inline, void> discarded-only=candidate:x_requires_inline_f(type-parameter-0-0)@241:12 for=spec:expr@243:65 in=x_requires_inline_A@243:26@243:65
 keys  key=partial:PS@44:38<int, x_requires_inline, void> root[0]=int
 keys  key=partial:PS@44:38<int, x_requires_inline, void> root[1]=x_requires_inline
 keys  key=partial:PS@44:38<int, x_requires_inline, void> root[2]=failed
@@ -2173,7 +2173,7 @@ keys  key=sat:c_req_call_f@86:72<int> delegation=partial:PS@44:38<int, c_req_cal
 keys  key=sat:c_req_call_f@86:72<int> place=spec:expr@88:55 in=c_req_call_g<int>@88:25
 keys  key=sat:c_req_call_f@86:72<int> made=spec:86:49-86:54 expr 'value' -> PS<int, c_req_call>::value@43:78 spec=c_req_call_f@86:72
 keys  key=sat:c_req_call_f@86:72<int> made=spec:86:55-86:57 operator '==' -> (builtin) spec=c_req_call_f@86:72 how=builtin routes=none
-keys  key=sat:c_req_call_f@86:72<int> discarded-only=candidate:c_req_call_f()@86:72 for=spec:expr@88:55 in=c_req_call_g<int>@88:25@88:55
+keys  key=sat:c_req_call_f@86:72<int> discarded-only=candidate:c_req_call_f(type-parameter-0-0)@86:72 for=spec:expr@88:55 in=c_req_call_g<int>@88:25@88:55
 keys  key=sat:c_req_call_f@86:72<int> root[0]=PS<int, c_req_call>::value == 1
 keys  key=sat:c_req_call_f@86:72<int> unaccounted-misses=1
 keys  key=sat:c_req_call_f@87:72<int> rows=2 unaccounted=1 cert=0
@@ -2188,7 +2188,7 @@ keys  key=sat:c_req_f@79:67<int> delegation=partial:PS@44:38<int, c_req, void>
 keys  key=sat:c_req_f@79:67<int> place=spec:expr@81:53 in=c_req_A@81:26
 keys  key=sat:c_req_f@79:67<int> made=spec:79:44-79:49 expr 'value' -> PS<int, c_req>::value@43:78 spec=c_req_f@79:67
 keys  key=sat:c_req_f@79:67<int> made=spec:79:50-79:52 operator '==' -> (builtin) spec=c_req_f@79:67 how=builtin routes=none
-keys  key=sat:c_req_f@79:67<int> discarded-only=candidate:c_req_f()@79:67 for=spec:expr@81:53 in=c_req_A@81:26@81:53
+keys  key=sat:c_req_f@79:67<int> discarded-only=candidate:c_req_f(type-parameter-0-0)@79:67 for=spec:expr@81:53 in=c_req_A@81:26@81:53
 keys  key=sat:c_req_f@79:67<int> root[0]=PS<int, c_req>::value == 1
 keys  key=sat:c_req_f@79:67<int> unaccounted-misses=1
 keys  key=sat:c_req_f@80:67<int> rows=2 unaccounted=1 cert=0
@@ -2207,9 +2207,9 @@ keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> delegation=partial:PS@
 keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> place=tokenless:type-query@258:49 in=t_ctor_req_A@258:26
 keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> made=spec:256:51-256:56 expr 'value' -> PS<int, t_ctor_req>::value@43:78 spec=t_ctor_req_S<int>::t_ctor_req_S@256:63
 keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> made=spec:256:57-256:59 operator '==' -> (builtin) spec=t_ctor_req_S<int>::t_ctor_req_S@256:63 how=builtin routes=none
-keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> discarded-only=candidate:t_ctor_req_S<int>::t_ctor_req_S()@256:63 for=tokenless:type-query@258:49 in=t_ctor_req_A@258:26@258:85
 keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> discarded-only=candidate:t_ctor_req_S<int>::t_ctor_req_S(const t_ctor_req_S<int> &)@255:27 for=tokenless:type-query@258:49 in=t_ctor_req_A@258:26@258:85
 keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> discarded-only=candidate:t_ctor_req_S<int>::t_ctor_req_S(t_ctor_req_S<int> &&)@255:27 for=tokenless:type-query@258:49 in=t_ctor_req_A@258:26@258:85
+keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> discarded-only=candidate:t_ctor_req_S<int>::t_ctor_req_S(type-parameter-0-0)@256:63 for=tokenless:type-query@258:49 in=t_ctor_req_A@258:26@258:85
 keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> root[0]=PS<int, t_ctor_req>::value == 1
 keys  key=sat:t_ctor_req_S<int>::t_ctor_req_S@256:63<int> unaccounted-misses=1
 keys  key=sat:t_two_C@176:28<int> rows=3 unaccounted=1 unsatisfied cert=0
@@ -2225,7 +2225,7 @@ keys  key=sat:x_requires_inline_f@241:12<int> delegation=partial:PS@44:38<int, x
 keys  key=sat:x_requires_inline_f@241:12<int> place=spec:expr@243:65 in=x_requires_inline_A@243:26
 keys  key=sat:x_requires_inline_f@241:12<int> made=spec:240:61-240:66 expr 'value' -> PS<int, x_requires_inline>::value@43:78 spec=x_requires_inline_f@241:12
 keys  key=sat:x_requires_inline_f@241:12<int> made=spec:240:67-240:69 operator '==' -> (builtin) spec=x_requires_inline_f@241:12 how=builtin routes=none
-keys  key=sat:x_requires_inline_f@241:12<int> discarded-only=candidate:x_requires_inline_f()@241:12 for=spec:expr@243:65 in=x_requires_inline_A@243:26@243:65
+keys  key=sat:x_requires_inline_f@241:12<int> discarded-only=candidate:x_requires_inline_f(type-parameter-0-0)@241:12 for=spec:expr@243:65 in=x_requires_inline_A@243:26@243:65
 keys  key=sat:x_requires_inline_f@241:12<int> root[0]=requires { }
 keys  key=sat:x_requires_inline_f@241:12<int> unaccounted-misses=1
 keys  key=sat:x_requires_type_C@50:28<int> rows=3 unaccounted=1 unsatisfied cert=0

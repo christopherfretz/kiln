@@ -31,11 +31,11 @@
 keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><Other>#signature/e0 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><Other>#signature/e0 fail=sema_field_designator_unknown at=14:45
 keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><Other>#signature/e0 place=written:expr@16:29
-keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><Other>#signature/e0 discarded-only=candidate:f()@14:25 for=written:expr@16:29@16:29
+keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><Other>#signature/e0 discarded-only=candidate:f(type-parameter-0-0)@14:25 for=written:expr@16:29@16:29
 keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><int>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><int>#signature/e0 fail=sema_designated_init_non_aggregate at=14:45
 keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><int>#signature/e0 place=written:expr@16:22
-keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:f()@14:25 for=written:expr@16:22@16:22
+keys  key=deduce:f(type-parameter-0-0) -> decltype(type-parameter-0-0{.a = 1} , 1) template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:f(type-parameter-0-0)@14:25 for=written:expr@16:22@16:22
 keys  key=partial:P@19:27<Agg, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:P@19:27<Agg, void> place=written:nns@20:15
 keys  key=partial:P@19:27<Agg, void> place=unplaced reason=unrecorded-selection

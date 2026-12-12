@@ -1,0 +1,83 @@
+discard_mark.h:3:20-3:21  type  'T' -> T@discard_mark.h:3:17 in=dm::declval@discard_mark.h:3:24
+discard_mark.h:4:20-4:21  type  'T' -> T@discard_mark.h:4:17 in=dm::integral_constant@discard_mark.h:4:32
+discard_mark.h:4:69-4:70  type  'T' -> T@discard_mark.h:4:17 in=dm::integral_constant::value@discard_mark.h:4:71
+discard_mark.h:4:79-4:80  expr  'v' -> v@discard_mark.h:4:22 in=dm::integral_constant::value@discard_mark.h:4:71
+discard_mark.h:6:43-6:44  type  'T' -> T@discard_mark.h:6:17 in=dm::enable_if@discard_mark.h:6:27
+discard_mark.h:6:27-6:36  spec-target  'enable_if' -> dm::enable_if@discard_mark.h:5:42 in=dm::enable_if@discard_mark.h:6:27
+discard_mark.h:6:61-6:62  type  'T' -> T@discard_mark.h:6:17 in=dm::enable_if::type@discard_mark.h:6:54
+discard_mark.h:7:74-7:75  expr  'B' -> B@discard_mark.h:7:16 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:77-7:78  type  'T' -> T@discard_mark.h:7:25 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:64-7:73  nns  'enable_if' -> dm::enable_if@discard_mark.h:5:42 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:81-7:85  type  'type' -> (dependent) q=discard_mark.h:7:64 in=dm::enable_if_t@discard_mark.h:7:41 dep-lookup=type-member
+discard_mark.h:7:81-7:85  type  'type' -> (unresolved) key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> naming=dm::enable_if<false>@discard_mark.h:5:42 failed
+discard_mark.h:9:66-9:67  type  'F' -> F@discard_mark.h:8:17 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:9:69-9:70  type  'T' -> T@discard_mark.h:8:26 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:9:25-9:42  base  'integral_constant' -> dm::integral_constant@discard_mark.h:4:32 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:10:54-10:55  type  'C' -> C@discard_mark.h:10:17 in=dm::result_t@discard_mark.h:10:26
+discard_mark.h:10:46-10:53  expr  'declval' -> (dependent) in=dm::result_t@discard_mark.h:10:26 held def=1+adl
+discard_mark.h:10:46-10:53  expr  'declval' def=dm::declval@discard_mark.h:3:24
+discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10:61 in=dm::result_t@discard_mark.h:10:26 search=operator():per-instantiation(member,conversions)
+9:17-9:19  using-directive  'dm' -> dm@discard_mark.h:2:11 in=using-directive@9:1 routes=ord(::->dm@discard_mark.h:2:11)
+10:14-10:17  base  'Str' -> dm::Str@discard_mark.h:11:8 in=Sub@10:8 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
+12:57-12:58  type  'T' -> T@12:19 in=Target::Target@12:75
+12:60-12:64  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=Target::Target@12:75 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Meta@discard_mark.h:12:8)
+12:42-12:56  nns  'is_convertible' -> dm::is_convertible@discard_mark.h:9:8 in=Target::Target@12:75 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::is_convertible@discard_mark.h:9:8)
+12:67-12:72  expr  'value' -> (dependent) q=12:42 in=Target::Target@12:75 dep-lookup=type-member
+12:67-12:72  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 naming=dm::is_convertible<Sub, dm::Meta>@discard_mark.h:9:8 failed
+12:30-12:41  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=Target::Target@12:75 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::enable_if_t@discard_mark.h:7:41)
+12:82-12:83  type  'T' -> T@12:19 in=(anonymous)@12:83
+13:10-13:13  type  'Str' -> dm::Str@discard_mark.h:11:8 in=(anonymous)@13:13 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
+16:57-16:58  type  'T' -> T@16:19 in=Src::operator type-parameter-0-0@16:75
+16:60-16:64  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=Src::operator type-parameter-0-0@16:75 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Meta@discard_mark.h:12:8)
+16:42-16:56  nns  'is_convertible' -> dm::is_convertible@discard_mark.h:9:8 in=Src::operator type-parameter-0-0@16:75 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::is_convertible@discard_mark.h:9:8)
+16:67-16:72  expr  'value' -> (dependent) q=16:42 in=Src::operator type-parameter-0-0@16:75 dep-lookup=type-member
+16:67-16:72  expr  'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 naming=dm::is_convertible<dm::Str, dm::Meta>@discard_mark.h:9:8 failed
+16:30-16:41  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=Src::operator type-parameter-0-0@16:75 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::enable_if_t@discard_mark.h:7:41)
+16:84-16:85  type  'T' -> T@16:19 in=Src::operator type-parameter-0-0@16:75
+17:12-17:15  type  'Sub' -> Sub@10:8 in=Src::operator Sub@17:3
+19:1-19:7  type  'Target' -> Target@11:8 in=t1@19:8
+19:13-19:16  type  'Sub' -> Sub@10:8 in=t1@19:8
+20:1-20:7  type  'Target' -> Target@11:8 in=t2@20:8
+20:11-20:14  type  'Sub' -> Sub@10:8 in=t2@20:8
+21:1-21:4  type  'Str' -> dm::Str@discard_mark.h:11:8 in=s1@21:5 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
+21:10-21:13  type  'Src' -> Src@15:8 in=s1@21:5
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Src::operator type-parameter-0-0() const@16:75 for=written:type@21:1@?
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@19:13
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@?
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@20:11
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@?
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@19:13
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@?
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@20:11
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@?
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> root[0]=integral_constant<bool, __is_convertible(Sub, dm::Meta)>
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:Src::operator type-parameter-0-0() const@16:75 for=written:type@21:1@?
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Meta)>
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:type@21:1
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:Src::operator type-parameter-0-0() const@16:75 for=written:type@21:1@?
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 place=tokenless:converting-ctor@19:13
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 place=written:type@20:1
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@19:13
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@?
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@20:11
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@?
+token-less  19:13  converting-ctor -> Target::Target@13:3 in=t1@19:8 how=member
+token-less  19:13  builtin-conversion -> (builtin) in=t1@19:8 how=builtin
+token-less  20:11  builtin-conversion -> (builtin) in=t2@20:8 how=builtin
+token-less  21:10  conversion-function -> Src::operator Sub@17:3 in=s1@21:5 how=member
+token-less  21:10  builtin-conversion -> (builtin) in=s1@21:5 how=builtin
