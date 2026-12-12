@@ -4300,6 +4300,13 @@ The components must resolve to `target` at the site. As for
 owner. A macro landing certificate records the proposed components as part
 of its lookup identity, so each spelling is checked for all its copies.
 
+The query accepts `Redecl` and `SpecTarget` rows and qualified friends'
+`Elaborated` rows. The proposal passes the same projected ownership check
+as the full-path declarator spelling (WP-5168). For example, with
+`outer::legacy` renamed to `outer::acme`, a definition written inside
+`outer` can propose `acme::f`, while a definition at file scope can
+propose `outer::acme::f`.
+
 `projected_respell_target(session, row, replaced)` returns the target
 `respell_admissible_projected` uses. `NamespaceLookupAt::tail_path` gives
 the portion of a target path below the nearest unnamed namespace, or the

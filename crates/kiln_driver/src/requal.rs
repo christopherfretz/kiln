@@ -699,6 +699,8 @@ pub fn respell_admissible_projected(
 /// omits an inline namespace, or keeps a written alias certifies when the
 /// edited program's lookup at the site resolves it to `target` and the name
 /// keeps its meaning, by the checks of [`respell_admissible`].
+/// For a declarator-id, specialization, or qualified friend, the proposed
+/// components also have to satisfy declarative ownership in the projection.
 ///
 /// # Errors
 /// Returns the first reason why the proposed spelling cannot be certified.

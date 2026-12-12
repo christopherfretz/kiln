@@ -565,11 +565,14 @@ fn a_cut_in_a_shared_brace_group_reopens_the_enclosing_components() {
 }
 
 const OUT_OF_LINE: &str = "namespace outer { namespace legacy { int f16(); int f17(); \
-     struct S { int m(); }; }\n\
+     struct S { int m(); }; template<class T> int ft(T); }\n\
      int legacy::f17() { return 17; } }\n\
      int outer::legacy::f16() { return 16; }\n\
      int outer::legacy::S::m() { return 1; }\n\
-     int main() { return !(outer::legacy::f16() + outer::legacy::f17() == 33); }\n";
+     template<> int outer::legacy::ft<int>(int) { return 4; }\n\
+     struct Friend { friend int outer::legacy::f16(); };\n\
+     int main() { outer::legacy::S s; return !(outer::legacy::f16() + outer::legacy::f17()\n\
+         + s.m() + outer::legacy::ft(1) == 38); }\n";
 
 const INNER_COMPONENT: &str = "namespace top { namespace a { int keep() { return 1; }\n\
      namespace legacy { int f() { return 2; } }\n\
@@ -726,24 +729,45 @@ fn a_root_in_an_unnamed_namespace_can_collide_with_the_enclosing_one() {
 }
 
 #[test]
-fn a_declarator_outside_the_root_openings_is_not_answered_by_the_session() {
-    // The session answers declarators of declarations that stay; the
-    // declarator of a moved member belongs to the in-place declarator queries.
+fn a_declarator_outside_the_root_openings_follows_its_owner() {
     check(
         OUT_OF_LINE,
         |fe| renamed(fe, &["outer", "legacy"], "acme"),
         &[
-            ("int legacy::^f17", Redecl, 1, "acme", "QualifierUnstable"),
-            ("int legacy::^f17", Redecl, 1, "*", "QualifierUnstable"),
-            ("int outer::legacy::^f16", Redecl, 2, "outer::acme", "QualifierUnstable"),
+            ("int legacy::^f17", Redecl, 1, "acme", "ok acme"),
+            ("int legacy::^f17", Redecl, 1, "*", "ok outer::acme"),
+            ("int legacy::^f17", Redecl, 1, "legacy", "QualifierUnstable"),
+            ("int outer::legacy::^f16", Redecl, 2, "outer::acme", "ok outer::acme"),
+            ("int outer::legacy::^f16", Redecl, 2, "acme", "QualifierUnstable"),
+            ("int outer::legacy::^ft", SpecTarget, 2, "outer::acme", "ok outer::acme"),
+            ("friend int outer::legacy::^f16", Elaborated, 2, "outer::acme", "ok outer::acme"),
         ],
     );
-    oracle(
-        &OUT_OF_LINE
-            .replace("namespace legacy {", "namespace acme {")
-            .replace("legacy::", "acme::"),
-        None,
-    );
+    for compat in ["19", "22"] {
+        Sources::new("", OUT_OF_LINE).check(compat, |fe| {
+            let session = renamed(fe, &["outer", "legacy"], "acme").unwrap();
+            let moved = row_at(fe, OUT_OF_LINE, "int outer::legacy::^f16", Redecl);
+            let target = session.projected_ref_owner(moved).unwrap();
+            let member = row_at(fe, OUT_OF_LINE, "int outer::legacy::S::^m", Redecl);
+            let (path, rooted) = syms(fe, "::outer::acme");
+            assert_eq!(
+                respell_admissible_written(&session, member, 2, target, &path, rooted),
+                Ok(())
+            );
+            let (short, rooted) = syms(fe, "acme");
+            assert_eq!(
+                respell_admissible_written(&session, member, 2, target, &short, rooted),
+                Err(RequalReason::QualifierUnstable)
+            );
+        });
+    }
+    let edited = OUT_OF_LINE
+        .replace("namespace legacy {", "namespace acme {")
+        .replace("legacy::", "acme::")
+        .replace("int outer::acme::S::m", "int ::outer::acme::S::m");
+    oracle(&edited, None);
+    oracle(&edited.replace("int acme::f17()", "int legacy::f17()"), Some("legacy"));
+    oracle(&edited.replace("int outer::acme::f16()", "int acme::f16()"), Some("acme"));
 }
 
 #[test]
