@@ -57,7 +57,7 @@ fn session<'a>(
     )
 }
 
-fn cut_at<'p>(cut: &'p str) -> [(Option<&'p str>, Option<&'p str>, SplitSide); 2] {
+fn cut_at(cut: &str) -> [(Option<&str>, Option<&str>, SplitSide); 2] {
     [(None, Some(cut), Retained), (Some(cut), None, Moved)]
 }
 
@@ -95,10 +95,6 @@ fn rooted(
     names(fe, respell_admissible_projected(s, id, replaced, true))
 }
 
-fn ok(path: &str) -> Result<String, R> {
-    Ok(path.to_owned())
-}
-
 /// WP-5162: the braces of the opening come from macros, the cuts are file
 /// text between members, and the close and reopen are written in file text
 /// from the names of the declarations.
@@ -111,14 +107,6 @@ int keep = 1;
 int move_me = 2;
 CLOSE
 int u(){ return legacy::keep + legacy::move_me; }
-";
-    let nested = "#define OPEN namespace legacy::sub {
-#define CLOSE }
-OPEN
-int keep = 1;
-int move_me = 2;
-int tail(){ return keep + move_me; }
-CLOSE
 ";
     for compat in ["19", "22"] {
         let sources = Sources::new("", root);
@@ -134,10 +122,10 @@ CLOSE
             let s = session(fe, root, plan)
                 .unwrap_or_else(|e| panic!("{:?} {:?}", e.reason, e.opening));
             let keep = row_at(fe, root, "keep + legacy", RefRole::Expr);
-            assert_eq!(as_written(fe, &s, keep), ok(""));
+            assert_eq!(as_written(fe, &s, keep), Ok("".to_owned()));
             let moved = row_at(fe, root, "move_me; }", RefRole::Expr);
             assert_eq!(as_written(fe, &s, moved), Err(R::QualifierUnstable));
-            assert_eq!(rooted(fe, &s, moved, 1), ok("acme"));
+            assert_eq!(rooted(fe, &s, moved, 1), Ok("acme".to_owned()));
         });
         clang(
             &sources,
@@ -155,6 +143,20 @@ int main(){ return u() == 3 ? 0 : 1; }
 ",
             None,
         );
+    }
+}
+
+#[test]
+fn a_macro_opened_nested_definition_reopens_its_shared_brace() {
+    let nested = "#define OPEN namespace legacy::sub {
+#define CLOSE }
+OPEN
+int keep = 1;
+int move_me = 2;
+int tail(){ return keep + move_me; }
+CLOSE
+";
+    for compat in ["19", "22"] {
         let sources = Sources::new("", nested);
         sources.check(compat, |fe| {
             let defs: Vec<_> = fe.ast.namespace_defs().collect();
@@ -184,10 +186,10 @@ int main(){ return u() == 3 ? 0 : 1; }
             )
             .unwrap_or_else(|e| panic!("{:?} {:?}", e.reason, e.opening));
             let keep = row_at(fe, nested, "keep + move_me", RefRole::Expr);
-            assert_eq!(as_written(fe, &s, keep), ok(""));
+            assert_eq!(as_written(fe, &s, keep), Ok("".to_owned()));
             let moved = row_at(fe, nested, "move_me; }", RefRole::Expr);
             assert_eq!(as_written(fe, &s, moved), Err(R::QualifierUnstable));
-            assert_eq!(rooted(fe, &s, moved, 0), ok("acme::sub"));
+            assert_eq!(rooted(fe, &s, moved, 0), Ok("acme::sub".to_owned()));
         });
         let edited = "#define OPEN namespace legacy::sub {
 #define CLOSE }
@@ -330,10 +332,10 @@ fn a_macro_opened_namespace_refuses_a_cut_as_file_text_does() {
         sources.check(compat, |fe| {
             let s = session(fe, with_members, cut).unwrap_or_else(|e| panic!("{:?}", e.reason));
             let first = row_at(fe, with_members, "first + legacy", RefRole::Expr);
-            assert_eq!(as_written(fe, &s, first), ok(""));
+            assert_eq!(as_written(fe, &s, first), Ok("".to_owned()));
             let last = row_at(fe, with_members, "last; }", RefRole::Expr);
             assert_eq!(as_written(fe, &s, last), Err(R::QualifierUnstable));
-            assert_eq!(rooted(fe, &s, last, 1), ok("acme"));
+            assert_eq!(rooted(fe, &s, last, 1), Ok("acme".to_owned()));
         });
         clang(
             &sources,
@@ -397,11 +399,11 @@ fn a_class_template_with_its_members_stays_while_its_user_moves() {
             ] {
                 let id = row_at(fe, REPRO, needle, role);
                 assert_eq!(as_written(fe, &s, id), Err(R::QualifierUnstable), "{needle}");
-                assert_eq!(rooted(fe, &s, id, 0), ok("legacy"), "{needle}");
+                assert_eq!(rooted(fe, &s, id, 0), Ok("legacy".to_owned()), "{needle}");
             }
             // The hidden friend is still found through its class.
             let g = row_at(fe, REPRO, "g(r)", RefRole::Expr);
-            assert_eq!(as_written(fe, &s, g), ok(""));
+            assert_eq!(as_written(fe, &s, g), Ok("".to_owned()));
             assert_eq!(s.projected_ref_owner(g), Err(R::NotNamespaceMember));
             assert_eq!(rooted(fe, &s, g, 0), Err(R::NotNamespaceMember));
             // The member definitions and the explicit instantiation stay.
@@ -413,10 +415,14 @@ fn a_class_template_with_its_members_stays_while_its_user_moves() {
                 ("R<char>", RefRole::SpecTarget),
                 ("legacy::R<long>", RefRole::Nns),
             ] {
-                assert_eq!(as_written(fe, &s, row_at(fe, REPRO, needle, role)), ok(""), "{needle}");
+                assert_eq!(
+                    as_written(fe, &s, row_at(fe, REPRO, needle, role)),
+                    Ok("".to_owned()),
+                    "{needle}"
+                );
             }
             let m = row_at(fe, REPRO, "m(); }", RefRole::Expr);
-            assert_eq!(rooted(fe, &s, m, 1), ok("acme"));
+            assert_eq!(rooted(fe, &s, m, 1), Ok("acme".to_owned()));
         });
         clang(&sources, compat, REPRO_EDITED, None);
         clang(
@@ -443,7 +449,7 @@ template struct legacy::R<char>;
             let s = session(fe, nested, &[(0, &cut_at("int m()"))])
                 .unwrap_or_else(|e| panic!("{:?} {:?} {:?}", e.reason, e.opening, e.decl));
             let r = row_at(fe, nested, "R<int>::I::k", RefRole::Nns);
-            assert_eq!(rooted(fe, &s, r, 0), ok("legacy"));
+            assert_eq!(rooted(fe, &s, r, 0), Ok("legacy".to_owned()));
         });
         clang(
             &sources,
@@ -547,7 +553,10 @@ int m(){ R<int> r; return g(r); }
         sources.check(compat, |fe| {
             let s = session(fe, together, &[(0, &cut_at("struct A"))])
                 .unwrap_or_else(|e| panic!("{:?}", e.reason));
-            assert_eq!(as_written(fe, &s, row_at(fe, together, "g(a)", RefRole::Expr)), ok(""));
+            assert_eq!(
+                as_written(fe, &s, row_at(fe, together, "g(a)", RefRole::Expr)),
+                Ok("".to_owned())
+            );
         });
         clang(
             &sources,
@@ -572,7 +581,7 @@ int main(){ return acme::m() == 2 ? 0 : 1; }
             let s = session(fe, apart, plan).unwrap_or_else(|e| panic!("{:?}", e.reason));
             let g = row_at(fe, apart, "g(a)", RefRole::Expr);
             assert_eq!(as_written(fe, &s, g), Err(R::QualifierUnstable));
-            assert_eq!(rooted(fe, &s, g, 0), ok("legacy"));
+            assert_eq!(rooted(fe, &s, g, 0), Ok("legacy".to_owned()));
         });
         let edited = "namespace legacy { int keep(); }
 namespace acme { struct A {}; }
@@ -633,8 +642,11 @@ int m(){ R<int> r; return g(r)+R<int>::h; }
                 .unwrap_or_else(|e| panic!("{:?}", e.reason));
             let r = row_at(fe, one, "R<int> r", RefRole::Template);
             assert_eq!(as_written(fe, &s, r), Err(R::QualifierUnstable));
-            assert_eq!(rooted(fe, &s, r, 0), ok("legacy"));
-            assert_eq!(as_written(fe, &s, row_at(fe, one, "g(r)", RefRole::Expr)), ok(""));
+            assert_eq!(rooted(fe, &s, r, 0), Ok("legacy".to_owned()));
+            assert_eq!(
+                as_written(fe, &s, row_at(fe, one, "g(r)", RefRole::Expr)),
+                Ok("".to_owned())
+            );
         });
         clang(
             &sources,
@@ -657,8 +669,11 @@ int main(){ return acme::m() == 2 ? 0 : 1; }
             let s = session(fe, two, &[(1, &[(None, None, Moved)])])
                 .unwrap_or_else(|e| panic!("{:?}", e.reason));
             let r = row_at(fe, two, "R<int> r", RefRole::Template);
-            assert_eq!(rooted(fe, &s, r, 0), ok("legacy"));
-            assert_eq!(as_written(fe, &s, row_at(fe, two, "g(r)", RefRole::Expr)), ok(""));
+            assert_eq!(rooted(fe, &s, r, 0), Ok("legacy".to_owned()));
+            assert_eq!(
+                as_written(fe, &s, row_at(fe, two, "g(r)", RefRole::Expr)),
+                Ok("".to_owned())
+            );
         });
         clang(
             &sources,
@@ -679,6 +694,15 @@ int main(){ return acme::m() == 2 ? 0 : 1; }
     }
 }
 
+const UNPLACED_MEMBER: &str = "namespace legacy {
+int stays = 7;
+int unknown() { return stays; }
+int moves = 5;
+}
+namespace legacy { int other = 3; }
+int use() { return legacy::unknown() + legacy::stays + 1; }
+";
+
 #[test]
 fn an_unplaced_member_only_refuses_queries_that_need_it() {
     use std::sync::Arc;
@@ -691,14 +715,7 @@ fn an_unplaced_member_only_refuses_queries_that_need_it() {
     use kiln_sema::target::{Arch, Target};
     use kiln_source::{SourceManager, symbol::Interner};
 
-    let src = "namespace legacy {
-int stays = 7;
-int unknown() { return stays; }
-int moves = 5;
-}
-namespace legacy { int other = 3; }
-int use() { return legacy::unknown() + legacy::stays + 1; }
-";
+    let src = UNPLACED_MEMBER;
     for compat in [19, 22] {
         let sources = Sources::new("", src);
         let sm = SourceManager::new();
@@ -815,15 +832,16 @@ fn a_staying_adl_call_follows_moved_classes_and_inline_namespaces() {
                 let plan: Plan<'_> = &[(0, &[(None, None, Moved)])];
                 let s = session(fe, &src, plan).unwrap();
                 let g = row_at(fe, &src, "g(a)", RefRole::Expr);
-                assert_eq!(as_written(fe, &s, g), ok(""));
+                assert_eq!(as_written(fe, &s, g), Ok("".to_owned()));
                 let a = row_at(fe, &src, "A a;", RefRole::Type);
                 let owner = s.projected_ref_owner(a).unwrap();
                 assert!(matches!(owner, NsRef::New(_)));
-                assert_eq!(rooted(fe, &s, a, 1), ok(path));
+                assert_eq!(rooted(fe, &s, a, 1), Ok(path.to_owned()));
             });
             let edited = format!(
                 "{}\nint main() {{ return use() == 7 ? 0 : 1; }}\n",
-                src.replace("legacy", "acme"),
+                src.replace("namespace legacy", "namespace acme")
+                    .replace("legacy::A", &format!("::{path}::A")),
             );
             clang(&sources, compat, &edited, None);
         }
@@ -886,8 +904,8 @@ int main() { return acme::move_me + legacy::keep == 12 ? 0 : 1; }
             let s = session(fe, src, &[(0, &cut_at("int move_me"))]).unwrap();
             let moved = row_at(fe, src, "move_me +", RefRole::Expr);
             let kept = row_at(fe, src, "keep ==", RefRole::Expr);
-            assert_eq!(rooted(fe, &s, moved, 1), ok("acme"));
-            assert_eq!(rooted(fe, &s, kept, 1), ok("legacy"));
+            assert_eq!(rooted(fe, &s, moved, 1), Ok("acme".to_owned()));
+            assert_eq!(rooted(fe, &s, kept, 1), Ok("legacy".to_owned()));
         });
         clang(&sources, compat, edited, None);
     }
