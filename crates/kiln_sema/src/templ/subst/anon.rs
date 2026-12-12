@@ -406,7 +406,8 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// Copies `def`'s attributes onto `spec`: only `aligned`/`cleanup`/
-    /// `annotate` when `only_aligned`.
+    /// `annotate` when `only_aligned`. A `cleanup` function is found
+    /// again in the instantiation ([`Self::subst_attr_nodes`]).
     fn copy_attrs(&mut self, spec: DeclId, def: DeclId, only_aligned: bool) {
         self.copy_annotations(spec, def);
         let ast = &self.sema.ast;
@@ -416,11 +417,11 @@ impl Substituter<'_, '_, '_> {
             .iter::<AttrId>(list)
             .map(|a| (a, *ast.attrs.get(a)))
             // A local variable's `cleanup` names a function, not a dependent
-            // entity (WP-807); clang's `annotate` is lowered on every
-            // instantiated variable (WP-1113); a `#pragma clang section`
-            // one is cloned (WP-1744); so is a member typedef's or a
-            // function pointer's `warn_unused_result`, which a call
-            // through it reads (WP-1837).
+            // entity (WP-807), found again in the instantiation (WP-5148);
+            // clang's `annotate` is lowered on every instantiated variable
+            // (WP-1113); a `#pragma clang section` one is cloned (WP-1744);
+            // so is a member typedef's or a function pointer's
+            // `warn_unused_result`, which a call through it reads (WP-1837).
             .filter(|(_, n)| {
                 !only_aligned
                     || matches!(
@@ -636,6 +637,24 @@ impl Substituter<'_, '_, '_> {
                 if let Some(n) = self.sema.instantiate_align_value(node, e) {
                     out.push(self.sema.ast.attrs.push(n));
                 }
+                continue;
+            }
+            if node.kind == AttrKind::CLEANUP
+                && node.is_checked()
+                && let Some(f) = DeclId::from_raw(node.a)
+            {
+                // The function a checked `cleanup` names is the one the
+                // instantiation declared from it ([temp.inst]/3: a
+                // member of the current instantiation or of a local
+                // class, a block-scope function declaration), not the
+                // template definition's; a namespace-scope function is
+                // itself.
+                let at = kiln_source::Loc::from_raw(node.b);
+                let Ok(x) = self.find_instantiated_decl(f, at) else { continue };
+                if x != f {
+                    self.sema.mark_cleanup_fn_used(x, at);
+                }
+                out.push(self.sema.ast.attrs.push(AttrNode { a: x.raw(), ..node }));
                 continue;
             }
             out.push(self.sema.ast.attrs.push(node));

@@ -415,6 +415,56 @@ fn wide_signed_mul_overflow_is_inline() {
     }
 }
 
+/// [temp.inst]/3: a `cleanup` argument in a template names the
+/// instantiation's function (spec/sema.md §4.5): a static member of the
+/// current instantiation, unqualified or qualified, and a local class's
+/// member are the specialization's, and the template definition's are
+/// never emitted; a block-scope declaration and a namespace-scope function
+/// keep their one symbol. clang 19 and 22 call the definition's function
+/// (a documented deviation, matching GCC), so `tests/codegen` cannot hold
+/// it; each compat level is checked.
+#[test]
+fn template_cleanup_calls_the_specialization() {
+    let src = "void cl(int*);\n\
+               template<class T> int f7() { void cl2(int*); int v __attribute__((cleanup(cl2))) = 0; \
+               int w __attribute__((cleanup(cl))) = 0; return 0; }\n\
+               int u7 = f7<int>();\n\
+               void cl2(int*) {}\n\
+               template<class T> struct C { static void sf(int*) {} \
+               int g() { int v __attribute__((cleanup(sf))) = 0; return 0; } \
+               int q() { int v __attribute__((cleanup(C<T>::sf))) = 0; return 0; } };\n\
+               int u8 = C<int>().g() + C<int>().q();\n\
+               template<class T> int f9() { struct L { static void lf(int*) {} \
+               int m() { int v __attribute__((cleanup(lf))) = 0; return 0; } }; return L().m(); }\n\
+               int u9 = f9<int>();\n";
+    let major = CodegenOptions::default().llvm_major;
+    for compat in [19, 22] {
+        let ir = kiln_ir_compat(src, major, compat).unwrap_or_else(|e| panic!("kiln failed: {e}"));
+        let calls = |sym: &str| {
+            ir.lines()
+                .filter(|l| {
+                    let l = l.trim_start();
+                    (l.starts_with("call void @") || l.starts_with("invoke void @"))
+                        && l.contains(&format!("@{sym}("))
+                })
+                .count()
+        };
+        assert_eq!(calls("_ZN1CIiE2sfEPi"), 2, "{compat}: {ir}");
+        assert_eq!(calls("_ZZ2f9IiEivEN1L2lfEPi"), 1, "{compat}: {ir}");
+        assert_eq!(calls("_Z3cl2Pi"), 2, "{compat}: {ir}");
+        assert_eq!(calls("_Z2clPi"), 1, "{compat}: {ir}");
+        assert!(
+            ir.contains("define linkonce_odr dso_local void @_ZN1CIiE2sfEPi("),
+            "{compat}: {ir}"
+        );
+        assert!(!ir.contains("_ZN1C2sfEPi"), "{compat}: {ir}");
+        assert!(!ir.contains("_ZZ2f9vEN1L2lfEPi"), "{compat}: {ir}");
+        if let Some(r) = opt(&ir) {
+            r.unwrap_or_else(|e| panic!("IR does not verify: {e}\n{ir}"));
+        }
+    }
+}
+
 /// clang's `annotate` on a statement ([dcl.attr.grammar]/5, [stmt.pre]/1;
 /// WP-1113): clang 22 accepts it and emits nothing for it, so the IR is
 /// that of the same statements without it (spec/codegen.md "clang

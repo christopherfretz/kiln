@@ -111,9 +111,18 @@ impl Sema<'_, '_> {
         if self.clang_compat < 22 && !self.cleanup_type_ok(d, f, p, at) {
             return None;
         }
+        self.mark_cleanup_fn_used(f, at);
+        Some(f)
+    }
+
+    /// Marks `cleanup` function `f`, named by the argument at `at`,
+    /// referenced and odr-used: the scope's exit calls it. Also for the
+    /// function an instantiation finds again for a copied attribute
+    /// (`Substituter::subst_attr_nodes`), so a member of a class template
+    /// specialization is instantiated.
+    pub(crate) fn mark_cleanup_fn_used(&mut self, f: DeclId, at: Loc) {
         self.mark_function_referenced(f, at);
         self.mark_used_at(f, at);
-        Some(f)
     }
 
     /// Checks the type of `cleanup` function `f`'s parameter `p` against
