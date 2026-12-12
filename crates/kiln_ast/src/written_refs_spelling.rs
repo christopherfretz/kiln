@@ -46,7 +46,7 @@ pub struct KeySpelling {
 }
 
 // §18.14.13 Cost: a record is 12 bytes (16 with its key in the table).
-const _: () = assert!(std::mem::size_of::<KeySpelling>() == 12);
+const _: () = assert!(size_of::<KeySpelling>() == 12);
 
 /// Where a [`KeySpelling`]'s positions past its written ones came from
 /// (§18.14.13).
