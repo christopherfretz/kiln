@@ -7,8 +7,11 @@
 // both called `X<&s>::get` of the definition's `s` (`_ZZ2f1vE1s`). An
 // argument naming such an object or function without `&` (a reference
 // parameter, an array or function converted to a pointer) is dependent the
-// same way (clang's `Declaration` argument with a dependent context).
-// Compared with clang 19 and 22 (ir_vs_clang).
+// same way (clang's `Declaration` argument with a dependent context), and
+// so is a reference parameter bound to a constant (`RC<cs>`, `RS<m>`):
+// the binding needs the object. A constant passed by value (`TC<N>`)
+// stays one value for every specialization. Compared with clang 19 and 22
+// (ir_vs_clang).
 template <int *> struct X { static int *get(); };
 template <int &> struct R { static int *get(); };
 template <class> struct Y { static int *get(); };
@@ -17,6 +20,15 @@ template <int *P> int *id();
 template <int *P> int *vt = P;
 template <int &P> int *vtr = &P;
 struct S { int a, b; };
+template <const int &> struct RC { static int *get(); };
+template <const double &> struct RD { static int *get(); };
+template <const S &> struct RS { static int *get(); };
+template <int> struct TC { static int *get(); };
+template <const int *> struct XC { static int *get(); };
+template <auto &> struct RA { static int *get(); };
+template <int &...> struct RP { static int *get(); };
+template <class U, U> struct D { static int *get(); };
+template <decltype(auto)> struct DA { static int *get(); };
 
 // A pointer and a reference argument.
 template <class T> int *f1() { static int s; return X<&s>::get(); }
@@ -73,14 +85,47 @@ template <class T> int *f16() { static S s; return X<&s.b>::get(); }
 template <class T> int *f17() { static int s; return id<&s>(); }
 template <class T> int *f18() { static int s; return vt<&s>; }
 template <class T> int *f19() { static int s; return vtr<s>; }
-// A class template's static data member.
+// A reference parameter bound to a constant, of any type; a constant by
+// value, also next to a reference to it; `auto &` and a pack.
+template <class T> int *g1() { static const int cs = 1; return RC<cs>::get(); }
+template <class T> int *g2() { static constexpr int c = 2; return RC<c>::get(); }
+template <class T> int *g3() { static const S s{1, 2}; return RS<s>::get(); }
+template <class T> int *g4() { static const double d = 1.5; return RD<d>::get(); }
+template <class T> int *g5() { static constexpr int N = 3; return TC<N>::get(); }
+template <class T> int *g6() {
+  static constexpr int N = 4;
+  TC<N>::get();
+  RC<N>::get();
+  return TC<N>::get();
+}
+template <class T> int *g7() { static const int cs = 5; RC<cs>::get(); return TC<cs>::get(); }
+template <class T> int *g8() { static constexpr int ca[2] = {1, 2}; return XC<ca>::get(); }
+template <class T> int *g9() { static int s; return RA<s>::get(); }
+template <class T> int *g10() { static const int cs = 1; return RA<cs>::get(); }
+template <class T> int *g11() { static int s, t; return RP<s, t>::get(); }
+// A parameter whose type is a reference once the arguments before it are.
+template <class T> int *g12() { static int s; return D<int &, s>::get(); }
+template <class T> int *g13() { static const int cs = 1; return D<const int &, cs>::get(); }
+template <class T> int *g14() { static int s; return DA<(s)>::get(); }
+template <class T> int *g15() { static constexpr int N = 7; return D<int, N>::get(); }
+// A class template's static data members.
 template <class T> struct C {
   static int m;
+  static const S cm;
+  static S sm;
+  static constexpr int N = 6;
   static int *a() { return X<&m>::get(); }
   static int *b() { return R<m>::get(); }
   static int *c() { return X<&C::m>::get(); }
+  static int *d() { return RS<cm>::get(); }
+  static int *e() { return RS<C::cm>::get(); }
+  static int *f() { return R<sm.a>::get(); }
+  static int *g() { return TC<N>::get(); }
+  static int *h() { return RC<N>::get(); }
 };
 template <class T> int C<T>::m;
+template <class T> const S C<T>::cm{2, 3};
+template <class T> S C<T>::sm;
 
 int *use() {
   f1<int>(); f1<long>(); f2<int>(); f2<long>(); f2v<int>(); f2v<long>();
@@ -90,7 +135,14 @@ int *use() {
   f12<int>(); f12<long>(); f13<int>(); f13<long>(); f14<int>(); f14<long>();
   f15<int>(); f15<long>(); f16<int>(); f16<long>(); f17<int>(); f17<long>();
   f18<int>(); f18<long>(); f19<int>(); f19<long>();
+  g1<int>(); g1<long>(); g2<int>(); g2<long>(); g3<int>(); g3<long>();
+  g4<int>(); g4<long>(); g5<int>(); g5<long>(); g6<int>(); g6<long>();
+  g7<int>(); g7<long>(); g8<int>(); g8<long>(); g9<int>(); g9<long>();
+  g10<int>(); g10<long>(); g11<int>(); g11<long>(); g12<int>(); g12<long>();
+  g13<int>(); g13<long>(); g14<int>(); g14<long>(); g15<int>(); g15<long>();
   C<int>::a(); C<long>::a(); C<int>::b(); C<long>::b(); C<int>::c();
-  C<long>::c();
+  C<long>::c(); C<int>::d(); C<long>::d(); C<int>::e(); C<long>::e();
+  C<int>::f(); C<long>::f(); C<int>::g(); C<long>::g(); C<int>::h();
+  C<long>::h();
   return h1();
 }

@@ -1748,8 +1748,8 @@ impl<'a> AstBuilder<'a> {
     }
 
     /// [temp.dep.constexpr]/5: whether lvalue `e`, the operand of `&`,
-    /// designates a templated entity that is an object with static or
-    /// thread storage duration or a function, so `&e` is value-dependent:
+    /// designates a templated entity that is an object with static
+    /// storage duration or a function, so `&e` is value-dependent:
     /// each specialization of the enclosing template has its own entity
     /// (a function template's `static int s` in `X<&s>`). clang's
     /// `computeDependence` for `UnaryOperator` constant-evaluates the
@@ -1757,7 +1757,9 @@ impl<'a> AstBuilder<'a> {
     /// see through: parentheses, `.` member access (a static data member
     /// accessed with `.` is the member itself), subscripts with a
     /// non-dependent index of an array, and derived-to-base conversions.
-    fn designates_templated_static(&self, mut e: ExprId) -> bool {
+    /// A glvalue that designates one is also what a reference template
+    /// parameter binds to (`R<s>`, `R<arr[1]>`, `R<st.b>`).
+    pub fn designates_templated_static(&self, mut e: ExprId) -> bool {
         let x = &self.ast.exprs;
         for _ in 0..256 {
             let n = x.get(e);
@@ -1797,46 +1799,6 @@ impl<'a> AstBuilder<'a> {
             }
         }
         false
-    }
-
-    /// Whether template argument `e` is an id-expression (in parentheses
-    /// or not) naming a templated entity that can be a template argument
-    /// only by its address ([temp.arg.nontype]/2: bound to a reference
-    /// parameter, or an array or function converted to a pointer): a
-    /// templated function, or a templated variable with static storage
-    /// duration that is an array or is not potentially constant
-    /// ([expr.const]/3; its value is no constant expression). clang's
-    /// converted `Declaration` argument is dependent when the
-    /// declaration's context is (`TemplateArgument::getDependence`), so
-    /// `R<s>` for `template<int&> struct R` names each specialization's
-    /// own `s`. A potentially-constant variable (`static constexpr int
-    /// N`) is usually passed by value (`TC<N>` is folded) and stays
-    /// non-dependent.
-    pub(crate) fn names_templated_by_address(&self, mut e: ExprId) -> bool {
-        let exprs = &self.ast.exprs;
-        for _ in 0..256 {
-            match exprs.get(e).kind() {
-                ExprKind::ParenExpr => e = exprs.operand(e),
-                ExprKind::DeclRefExpr => break,
-                _ => return false,
-            }
-        }
-        if exprs.get(e).kind() != ExprKind::DeclRefExpr {
-            return false;
-        }
-        let decl = exprs.decl(e);
-        if !self.is_templated_static(decl) {
-            return false;
-        }
-        if self.ast.decls.get(decl).kind() != DeclKind::Var {
-            return true;
-        }
-        let Some(ty) = self.ast.decls.get(decl).ty() else { return false };
-        let types = &self.ast.types;
-        types.is_array(ty)
-            || !(self.ast.decls.var(decl).is_some_and(|v| v.spec.is_constexpr())
-                || types.effective_quals(ty).is_const()
-                || types.is_reference(ty))
     }
 
     /// Whether `d` is a templated variable with static storage duration

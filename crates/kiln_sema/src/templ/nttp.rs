@@ -456,6 +456,15 @@ impl Sema<'_, '_> {
         let pt = self.ast.types.pointer_to(rt);
         let loc = self.ast.exprs.get(c).loc();
         let a = self.builder().unary(UnaryOp::AddrOf, c, pt, loc, ExprFlags::NONE);
+        // A referent that is a templated static makes this `&`
+        // value-dependent ([temp.dep.constexpr]/5). Such an argument is
+        // made dependent when the template-id is formed
+        // (`by_address_template_args`); one reaching here (a parameter
+        // whose type only substitution makes a reference) is bound to the
+        // definition's entity.
+        if !self.expr_is_value_dependent(c) && self.expr_is_value_dependent(a) {
+            self.ast.exprs.clear_value_dependent(a);
+        }
         let a = self.act_on_constant_full_expr(a);
         let r = self.eval_const(a, EvalContext::converted(at));
         if r.is_ok() {

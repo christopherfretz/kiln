@@ -7,8 +7,9 @@
 //@ expect: compile-fail
 //@ std: c++20
 //@ strict-diags
-//@ diag: 15:61 error "non-type template argument is not a constant expression"
+//@ xfail(gcc): checks the argument only when the template is instantiated
 //@ diag: 16:61 error "non-type template argument is not a constant expression"
+//@ diag: 17:61 error "non-type template argument is not a constant expression"
 template <int *> struct X { static int *get(); };
 template <int &> struct R { static int *get(); };
 template <class T> int *s1() { static int s; return X<&s>::get(); }

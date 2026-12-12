@@ -3643,6 +3643,16 @@ impl ExprArena {
         self.nodes[e.index() as usize].deps |= ExprDeps::VALUE_INST;
     }
 
+    /// Clears `e`'s value-dependence: the built-in `&` of a reference
+    /// template argument's referent that conversion evaluates, which is
+    /// value-dependent only because the referent is a templated static
+    /// ([temp.dep.constexpr]/5) and was not deferred (spec/sema-templates.md
+    /// §3.2). Call it before any parent of `e` is built.
+    pub fn clear_value_dependent(&mut self, e: ExprId) {
+        let n = &mut self.nodes[e.index() as usize];
+        n.deps = n.deps.without(ExprDeps::VALUE);
+    }
+
     /// Clears `e`'s unexpanded-pack bit: a copy of a pattern whose packs
     /// are bound to one element of the enclosing expansion (a deferred
     /// requires-expression). Call it before any parent of `e` is built.

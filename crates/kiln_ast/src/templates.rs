@@ -3182,19 +3182,28 @@ impl AstBuilder<'_> {
     /// A template argument for expression `e`: dependent expressions get
     /// their canonical profile (spec/types.md §7.2), so equivalent
     /// arguments ([temp.over.link]/5) canonicalize alike.
-    ///
-    /// An argument naming a templated object or function whose only
-    /// valid use as a template argument is by address (a reference or
-    /// pointer parameter) is value-dependent, as `&e` is
-    /// ([`AstBuilder::names_templated_by_address`]).
     pub fn template_arg_expr(&mut self, e: ExprId) -> TemplateArg {
-        if !self.deps(e).contains(ExprDeps::VALUE) && self.names_templated_by_address(e) {
-            self.ast.exprs.mark_value_dependent(e);
-        }
         if self.deps(e).is_none() {
             return TemplateArg::expr(e, None);
         }
         let p = self.ast.profile_expr(e);
+        TemplateArg::expr(e, Some(p))
+    }
+
+    /// A template argument for glvalue `e` designating a templated entity
+    /// with static storage duration that a reference parameter binds to
+    /// (or an array or function a pointer parameter takes the address
+    /// of): value-dependent, since each specialization has its own entity
+    /// ([temp.dep.constexpr]/5; clang's `Declaration` argument is
+    /// dependent when the declaration's context is), with the by-address
+    /// profile ([`Ast::profile_expr_by_address`]). The plain profile of
+    /// `e` may already be interned as not dependent (the argument as
+    /// parsed, or a by-value use of the same constant).
+    pub fn template_arg_by_address(&mut self, e: ExprId) -> TemplateArg {
+        if !self.deps(e).contains(ExprDeps::VALUE) {
+            self.ast.exprs.mark_value_dependent(e);
+        }
+        let p = self.ast.profile_expr_by_address(e);
         TemplateArg::expr(e, Some(p))
     }
 
