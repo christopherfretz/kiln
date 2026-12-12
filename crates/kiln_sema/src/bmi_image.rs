@@ -232,7 +232,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 201 (WP-5121) carries `TemplState::late` in `refs`, after
 /// `body_miss`: the extent bits published clear that wait on a late
 /// charge, and the keys that wait on one.
-pub(crate) const IMAGE_VERSION: u32 = 201;
+/// Version 202 (WP-5121 r2) carries `TemplState::late` as a graph: the
+/// vertices the pending bits and the waiting keys reach, each bit's vertex,
+/// and each key's edges.
+pub(crate) const IMAGE_VERSION: u32 = 202;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

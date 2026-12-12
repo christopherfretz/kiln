@@ -105,14 +105,7 @@ impl Sema<'_, '_> {
             }
             // A clear answer that waits on a late charge is pending
             // (WP-5121).
-            let node = crate::written_keys::LateNode::Sat(key.0, key.1);
-            if waits.is_empty() {
-                if !self.templ.late.nodes.is_empty() {
-                    let _ = self.templ.late.nodes.remove(&node);
-                }
-            } else {
-                let _ = self.templ.late.nodes.insert(node, waits);
-            }
+            self.late_memo_node(crate::written_keys::LateNode::Sat(key.0, key.1), waits);
             self.inst.concepts.sat_cache.0.insert(key, id);
             if let Some(facts) = facts {
                 self.written_memos.satisfaction.insert(key, facts);

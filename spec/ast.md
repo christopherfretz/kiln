@@ -13685,21 +13685,30 @@ Over-reporting is acceptable; under-reporting is a defect.
   through their edges; a bit has
   none, so an extent that ends clear after it conserved a certified key publishes its bit as
   *pending* on that key (the entity's declaration-extent bit, a function's exception-specification or
-  body bit, a cached satisfaction's bit). A holder that reads a pending bit and finds it clear waits on
-  the bit's keys where a set bit would charge it: a key holder keeps them with its key when it
-  commits; an extent holder waits on them in turn (its own bit, if it ends clear, is pending on them);
-  a holder that closes with no key of its own (a succeeded deduction, a key scope that commits
-  nothing, an observed extent that ends clear) hands them to the holder below, as it hands a charge; a
-  deduced-default attempt hands them to its caller (the default's only when the deduction is
-  accepted); a memoized satisfaction keeps them for the readers of its cache entry; a trait-form
-  re-evaluation (WP-5059) gives its reader every wait taken while it ran, at the evaluation and at
-  each reuse of its memo, and a `Clean` operand walk keeps the pending classes of its closure, read
-  again at each reuse. At the end of the unit every key that waits on a key no longer certified is charged one miss (`unaccounted-misses`),
-  exactly as an eager read of a set bit would have charged it, and the settlement repeats until no
-  key changes; a wait that never receives a charge costs nothing, so the readers stay certified. The
-  verdict is therefore the same whichever comes first in the unit, the read or the late charge. A
-  PCH prefix does not settle (the unit that includes it does); the pending bits and waiting keys are
-  part of the template state, which PCH snapshots and module images carry, and a module unit settles
+  body bit, a cached satisfaction's bit). The waits form a graph of edges, never copied lists: a
+  holder keeps one edge per thing it relied on directly, to a certified key it conserved or to the
+  *vertex* of a pending bit it read clear (where a set bit would have charged it). A key holder keeps
+  its edges with its key when it commits; an extent holder that ends clear publishes its bit as
+  pending on one new vertex with its edges; a holder that closes with no key of its own (a succeeded
+  deduction, a key scope that commits nothing, an observed extent that ends clear) gives the holder
+  below one edge for all of its own (the published vertex, or a new vertex that wraps them), as it
+  hands a charge; a deduced-default attempt gives its caller one edge for the signature's waits and
+  one for the default's (only when the deduction is accepted); a memoized computation keeps one edge
+  for every wait taken while it ran, which its readers take at each reuse (a cached satisfaction as
+  its bit's vertex, a trait-form re-evaluation (WP-5059) at the evaluation and at each reuse of its
+  memo, a `Clean` operand walk for the pending classes of its closure). A vertex never changes once
+  made and names only older vertices, so a reader that read a bit keeps the vertex it read; a bit
+  published again (an extent that runs again) is pending on a new vertex for both runs, and the
+  operand walks that kept the older one are walked again. The work is one edge per read and one
+  vertex per hand-off, linear in the unit however long a chain of readers is. At the end of the unit
+  one pass, linear in the keys, their delegations and the graph's edges, finds every key that is not
+  certified (on its own account, through a delegation, or through its own wait), and charges each
+  waiting key that reaches such a key other than itself one miss (`unaccounted-misses`), exactly as an
+  eager read of a set bit would have charged it; a wait that never receives a charge costs nothing, so
+  the readers stay certified. The verdict is therefore the same whichever comes first in the unit,
+  the read or the late charge. A PCH prefix does not settle (the unit that includes it does); the
+  graph is part of the template state, which a PCH snapshot carries whole and a module image carries
+  as the part its pending bits and waiting keys reach, renumbered in order, and a module unit settles
   its own keys and carries the waits still open to the importer, whose end of unit settles them
   again. A shadow replay or an image build records no wait (it commits no key). Known
   approximations, all conservative or bounded: a wait taken inside a lambda body held out of a

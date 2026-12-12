@@ -1900,6 +1900,9 @@ struct SubstTable {
     /// does not see (census counter, WP-5107).
     conserved_certified: FxHashSet<SubstIdentity>,
     late_charges: u64,
+    /// The late-charge graph's work: edges recorded and settlement steps
+    /// (parse-local, never carried; a linear work counter, WP-5121).
+    late_work: u64,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).

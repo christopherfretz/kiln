@@ -683,6 +683,20 @@ impl WrittenRefs {
         self.subst.late_charges
     }
 
+    /// Counts `n` units of late-charge graph work: edges recorded, and
+    /// steps of the end-of-unit settlement (WP-5121). Parse-local and not
+    /// in the census: a test's linear work bound.
+    #[inline]
+    pub fn note_subst_late_work(&mut self, n: usize) {
+        self.subst.late_work = self.subst.late_work.saturating_add(n as u64);
+    }
+
+    /// The late-charge graph work this parse did
+    /// ([`Self::note_subst_late_work`]).
+    pub fn subst_late_work(&self) -> u64 {
+        self.subst.late_work
+    }
+
     /// Changes whenever a committed key's account changes, a key gains an
     /// attempt edge after its commit, or a rollback renumbers the keys: a
     /// certification verdict memoized at another epoch must be computed
@@ -956,24 +970,8 @@ impl WrittenRefs {
     /// relies on it, however long the chain.
     pub fn subst_certified(&self, ast: &crate::Ast) -> Vec<bool> {
         let n = self.subst.keys.len();
-        let mut cert = vec![false; n];
         let mut relied_by: Vec<Vec<u32>> = vec![Vec::new(); n];
-        for (id, k) in self.subst_keys() {
-            let i = id.index();
-            let mut ok = k.unaccounted() == Some(0);
-            for &d in self.subst_delegations(id) {
-                match self.subst_delegation_key(d) {
-                    Some(t) => relied_by[t.index()].push(i as u32),
-                    None => ok &= self.is_delegation_trivial(ast, d),
-                }
-            }
-            for &t in self.subst_attempts_at(SelectionPlace::Subst(id)) {
-                if t != id {
-                    relied_by[t.index()].push(i as u32);
-                }
-            }
-            cert[i] = ok;
-        }
+        let mut cert = self.subst_reliance(ast, |r, t| relied_by[t].push(r as u32));
         let mut work: Vec<usize> = (0..n).filter(|&i| !cert[i]).collect();
         while let Some(t) = work.pop() {
             for &r in &relied_by[t] {
@@ -985,6 +983,38 @@ impl WrittenRefs {
             }
         }
         cert
+    }
+
+    /// The reliance graph [`Self::subst_certified`] propagates over: each
+    /// committed key's own verdict (its account is zero and every
+    /// delegation with no committed target is trivial), indexed by
+    /// [`SubstKeyId::index`], with `relies(r, t)` called for every key `r`
+    /// that relies on key `t` (a delegation, or an attempt at its
+    /// selection place). A key is certified when no key it reaches,
+    /// itself included, fails its own verdict.
+    pub fn subst_reliance(
+        &self,
+        ast: &crate::Ast,
+        mut relies: impl FnMut(usize, usize),
+    ) -> Vec<bool> {
+        let mut own = vec![false; self.subst.keys.len()];
+        for (id, k) in self.subst_keys() {
+            let i = id.index();
+            let mut ok = k.unaccounted() == Some(0);
+            for &d in self.subst_delegations(id) {
+                match self.subst_delegation_key(d) {
+                    Some(t) => relies(i, t.index()),
+                    None => ok &= self.is_delegation_trivial(ast, d),
+                }
+            }
+            for &t in self.subst_attempts_at(SelectionPlace::Subst(id)) {
+                if t != id {
+                    relies(i, t.index());
+                }
+            }
+            own[i] = ok;
+        }
+        own
     }
 
     /// Every committed key, in commit order (not part of the contract:

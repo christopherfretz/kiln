@@ -43046,6 +43046,94 @@ fn holder_charges_late_settles() {
     }
 }
 
+/// A chain of `depth` links (WP-5121 r2): `v{i+1}` reads `A{i}<char>`, an
+/// alias template that reads `v{i}`, so every extent bit conserves the key
+/// of the alias the previous bit made pending. With `root`, `v0` makes a
+/// failed deduction that a later call marks `diverged`: a late charge the
+/// whole chain reaches.
+fn late_chain(depth: usize, root: bool) -> String {
+    use std::fmt::Write as _;
+    let mut src =
+        String::from("template <class T, T V> struct IC { static constexpr T value = V; };\n");
+    if root {
+        src.push_str(
+            "namespace n1 { struct Tag {}; }\n\
+             template <class T> auto p1(T t) -> decltype(f1(t), 0) { return 0; }\n\
+             constexpr long p1(...) { return 1; }\n\
+             constexpr long v0 = p1(n1::Tag{});\n",
+        );
+    } else {
+        src.push_str("constexpr long v0 = 1;\n");
+    }
+    for i in 0..depth {
+        let _ = writeln!(src, "template <class T> using A{i} = IC<long, v{i} + 0 * sizeof(T)>;");
+        let _ = writeln!(src, "constexpr long v{} = A{i}<char>::value;", i + 1);
+    }
+    if root {
+        src.push_str("namespace n1 { int f1(Tag); }\nlong x1 = p1(n1::Tag{});\n");
+    }
+    src
+}
+
+/// Parses [`late_chain`] with keys on: the late-charge graph's work
+/// (`WrittenRefs::subst_late_work`), and how many of the chain's `Alias`
+/// keys are certified, of how many.
+fn late_chain_work(depth: usize, root: bool) -> (u64, usize, usize) {
+    use kiln_ast::written_refs::SubstKind;
+    let name = format!("late_chain_{depth}_{root}.cpp");
+    let sm = SourceManager::new();
+    let file = sm.add_virtual(&name, late_chain(depth, root)).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    drop(engine);
+    let diags = sink.take();
+    assert!(diags.is_empty(), "{name}: {diags:?}");
+    let refs = &tu.ast.written_refs;
+    let certified = refs.subst_certified(&tu.ast);
+    let aliases: Vec<bool> = refs
+        .subst_keys()
+        .filter(|(_, k)| k.kind == SubstKind::Alias)
+        .map(|(id, _)| certified[id.index()])
+        .collect();
+    (refs.subst_late_work(), aliases.iter().filter(|&&c| c).count(), aliases.len())
+}
+
+/// The late-charge graph is linear in the readers (WP-5121 r2 F1): a
+/// chain of 1000 and of 2000 readers, each waiting on the bit the previous
+/// one made pending, records one edge per read and settles in one pass,
+/// so its work (a deterministic counter, not a clock) doubles with the
+/// chain and stays within a fixed bound per link. Pending lists that copy
+/// what they read grow quadratically here. Every link certifies in the
+/// clean chain and is charged when the root diverges, settled in the same
+/// one pass however deep the chain.
+#[test]
+fn late_charge_graph_work_is_linear_in_chain_depth() {
+    for root in [false, true] {
+        let (w1, cert1, n1) = late_chain_work(1000, root);
+        let (w2, cert2, n2) = late_chain_work(2000, root);
+        assert_eq!((n1, n2), (1000, 2000), "root={root}");
+        let want = if root { (0, 0) } else { (1000, 2000) };
+        assert_eq!((cert1, cert2), want, "root={root}: certified links");
+        assert!(w1 >= 1000, "root={root}: the chain records no wait ({w1})");
+        assert!(w2 * 10 <= w1 * 25, "root={root}: work {w1} at 1000 links, {w2} at 2000");
+        assert!(w2 <= 2000 * LATE_WORK_PER_LINK, "root={root}: work {w2} at 2000 links");
+    }
+}
+
+/// The late-charge graph work [`late_charge_graph_work_is_linear_in_chain_depth`]
+/// allows per link of the chain (it measures 21 on the clean chain and 31
+/// when the root diverges).
+const LATE_WORK_PER_LINK: u64 = 40;
+
 /// The keys of `extent-constexpr-bodies.cpp` whose evaluation calls a
 /// `constexpr` function whose body reads a missed specialization.
 const CONSTEXPR_BODIES_CHARGED: [&str; 13] = [

@@ -31,7 +31,7 @@
 use super::body::PARAM;
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
-use crate::written_keys::LateNode;
+use crate::written_keys::{LateEdge, LateNode};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
@@ -426,14 +426,25 @@ pub(super) struct RefsRec {
     /// left out of the image sets `unkeyed`), `keys` strictly sorted key
     /// indices; strictly sorted by `(row_tag, row_idx)`.
     made_by: Vec<MadeByRec>,
-    /// The pending extent bits (`TemplState::late`, spec/ast.md §18.14.11,
-    /// WP-5121): `(tag, decl, waits)` with `tag` `0=Extent, 1=ExcSpec,
-    /// 2=Body`, strictly sorted by `(tag, decl)`; each waits on at least
-    /// one key.
+    /// The late-charge graph's vertices the pending bits and the waiting
+    /// keys reach (`TemplState::late`, spec/ast.md §18.14.11, WP-5121), in
+    /// the producer's order: each has at least one edge, and a vertex edge
+    /// names an earlier vertex.
+    late_vertices: Vec<Vec<LateEdgeRec>>,
+    /// The pending extent bits: `(tag, decl, vertex)` with `tag`
+    /// `0=Extent, 1=ExcSpec, 2=Body`, strictly sorted by `(tag, decl)`.
     late_nodes: Vec<LateNodeRec>,
-    /// The keys that wait on a late charge, each with the keys it waits
-    /// on (at least one), in the producer's identity order.
+    /// The keys that wait on a late charge, each with its edges (at least
+    /// one), in the producer's identity order.
     late_keys: Vec<LateKeyRec>,
+}
+
+/// One edge of the late-charge graph in an image (spec/ast.md §18.14.11,
+/// WP-5121): a key, or an index into `late_vertices`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum LateEdgeRec {
+    Key(DelegRec),
+    Vertex(u32),
 }
 
 /// One pending extent bit in an image (spec/ast.md §18.14.11, WP-5121).
@@ -441,14 +452,14 @@ pub(super) struct RefsRec {
 pub(super) struct LateNodeRec {
     tag: u8,
     decl: u32,
-    waits: Vec<DelegRec>,
+    vertex: u32,
 }
 
 /// One key waiting on a late charge in an image (WP-5121).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct LateKeyRec {
     key: DelegRec,
-    waits: Vec<DelegRec>,
+    edges: Vec<LateEdgeRec>,
 }
 
 /// One template-keyed row's made-by links in an image (§18.14.12).
@@ -1597,48 +1608,98 @@ impl Writer<'_, '_, '_> {
         drop_dangling_inst_caller_recs(&mut out.inst_caller_events);
     }
 
-    /// Carries the pending extent bits and the keys waiting on a late
-    /// charge (spec/ast.md §18.14.11, WP-5121). A wait the image cannot
-    /// name is left out, and so is a bit or key left with none. The
-    /// satisfaction bits stay out, as the satisfaction cache does.
+    /// Carries the late-charge graph (spec/ast.md §18.14.11, WP-5121):
+    /// the pending extent bits, the keys waiting on a late charge, and the
+    /// vertices they reach, renumbered in order. A key the image cannot
+    /// name is left out, and so is a vertex, bit or key left with no
+    /// edge. The satisfaction bits stay out, as the satisfaction cache
+    /// does.
     fn ref_late(&mut self, out: &mut RefsRec) {
         if !out.keys_on || self.s.templ.late.nodes.is_empty() && self.s.templ.late.keys.is_empty() {
             return;
         }
         let late = self.s.templ.late.clone();
-        let mut nodes: Vec<_> = late.nodes.iter().collect();
-        nodes.sort_unstable_by_key(|(n, _)| **n);
-        for (n, waits) in nodes {
+        let mut nodes = Vec::new();
+        for (n, &v) in &late.nodes {
             let (tag, d) = match *n {
                 LateNode::Extent(d) => (0, d),
                 LateNode::ExcSpec(d) => (1, d),
                 LateNode::Body(d) => (2, d),
                 LateNode::Sat(..) => continue,
             };
-            let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) else { continue };
-            let waits = self.late_wait_recs(waits);
-            if !waits.is_empty() {
-                out.late_nodes.push(LateNodeRec { tag, decl, waits });
+            if let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) {
+                nodes.push((tag, decl, v));
             }
         }
-        out.late_nodes.sort_by_key(|n| (n.tag, n.decl));
+        nodes.sort_unstable();
+        let mut keys = Vec::new();
+        let mut sorted: Vec<_> = late.keys.iter().collect();
+        sorted.sort_unstable_by_key(|(k, _)| **k);
+        for (&k, edges) in sorted {
+            if let Some(key) = self.deleg_rec(k, false) {
+                let mut edges = edges.clone();
+                edges.sort_unstable();
+                edges.dedup();
+                keys.push((key, edges));
+            }
+        }
+        // The vertices the bits and the keys reach.
+        let mut reached = vec![false; late.vertex_len()];
+        let mut stack: Vec<u32> = nodes.iter().map(|&(_, _, v)| v).collect();
+        for (_, edges) in &keys {
+            stack.extend(edges.iter().filter_map(|e| match *e {
+                LateEdge::Vertex(v) => Some(v),
+                LateEdge::Key(_) => None,
+            }));
+        }
+        while let Some(v) = stack.pop() {
+            if std::mem::replace(&mut reached[v as usize], true) {
+                continue;
+            }
+            for e in late.vertex(v) {
+                if let LateEdge::Vertex(w) = *e
+                    && !reached[w as usize]
+                {
+                    stack.push(w);
+                }
+            }
+        }
+        // Edges name older vertices only: one pass in order renumbers them.
+        let mut renumber = vec![NONE; late.vertex_len()];
+        for (v, _) in reached.iter().enumerate().filter(|(_, r)| **r) {
+            let edges = self.late_edge_recs(late.vertex(v as u32), &renumber);
+            if !edges.is_empty() {
+                renumber[v] = out.late_vertices.len() as u32;
+                out.late_vertices.push(edges);
+            }
+        }
+        for (tag, decl, v) in nodes {
+            let vertex = renumber[v as usize];
+            if vertex != NONE {
+                out.late_nodes.push(LateNodeRec { tag, decl, vertex });
+            }
+        }
         out.late_nodes.dedup_by_key(|n| (n.tag, n.decl));
-        let mut keys: Vec<_> = late.keys.iter().collect();
-        keys.sort_unstable_by_key(|(k, _)| **k);
-        for (&k, waits) in keys {
-            let Some(key) = self.deleg_rec(k, false) else { continue };
-            let waits = self.late_wait_recs(waits);
-            if !waits.is_empty() {
-                out.late_keys.push(LateKeyRec { key, waits });
+        for (key, edges) in keys {
+            let edges = self.late_edge_recs(&edges, &renumber);
+            if !edges.is_empty() {
+                out.late_keys.push(LateKeyRec { key, edges });
             }
         }
     }
 
-    fn late_wait_recs(&mut self, waits: &[SubstDelegation]) -> Vec<DelegRec> {
-        let mut sorted = waits.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        sorted.into_iter().filter_map(|w| self.deleg_rec(w, false)).collect()
+    /// The image form of late-charge edges `edges`, a vertex by its new
+    /// number (`renumber`); an edge the image cannot name is left out.
+    fn late_edge_recs(&mut self, edges: &[LateEdge], renumber: &[u32]) -> Vec<LateEdgeRec> {
+        edges
+            .iter()
+            .filter_map(|e| match *e {
+                LateEdge::Key(d) => self.deleg_rec(d, false).map(LateEdgeRec::Key),
+                LateEdge::Vertex(w) => {
+                    Some(renumber[w as usize]).filter(|&w| w != NONE).map(LateEdgeRec::Vertex)
+                }
+            })
+            .collect()
     }
 
     /// The image form of delegation `d` (WP-4245 D1a).
@@ -2474,18 +2535,22 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     encode_late(b, t);
 }
 
-/// The pending bits and the keys waiting on a late charge (WP-5121).
+/// The late-charge graph: vertices, pending bits, waiting keys (WP-5121).
 fn encode_late(b: &mut Wr, t: &RefsRec) {
+    b.len(t.late_vertices.len());
+    for edges in &t.late_vertices {
+        encode_late_edges(b, edges);
+    }
     b.len(t.late_nodes.len());
     for n in &t.late_nodes {
         b.u8(n.tag);
         b.u32(n.decl);
-        encode_late_waits(b, &n.waits);
+        b.u32(n.vertex);
     }
     b.len(t.late_keys.len());
     for k in &t.late_keys {
         encode_late_deleg(b, &k.key);
-        encode_late_waits(b, &k.waits);
+        encode_late_edges(b, &k.edges);
     }
 }
 
@@ -2496,10 +2561,19 @@ fn encode_late_deleg(b: &mut Wr, d: &DelegRec) {
     b.u32(d.extra);
 }
 
-fn encode_late_waits(b: &mut Wr, waits: &[DelegRec]) {
-    b.len(waits.len());
-    for d in waits {
-        encode_late_deleg(b, d);
+fn encode_late_edges(b: &mut Wr, edges: &[LateEdgeRec]) {
+    b.len(edges.len());
+    for e in edges {
+        match e {
+            LateEdgeRec::Key(d) => {
+                b.u8(0);
+                encode_late_deleg(b, d);
+            }
+            LateEdgeRec::Vertex(v) => {
+                b.u8(1);
+                b.u32(*v);
+            }
+        }
     }
 }
 
@@ -2517,12 +2591,36 @@ fn decode_late_deleg(r: &mut Rd) -> Res<DelegRec> {
     })
 }
 
-fn decode_late_waits(r: &mut Rd) -> Res<Vec<DelegRec>> {
-    let mut waits = Vec::new();
-    for _ in 0..r.count(1 + 4 + 1 + 4)? {
-        waits.push(decode_late_deleg(r)?);
+/// The importer's form of carried late-charge edges `recs`: a key mapped
+/// by `key`, a vertex by its number here (`renumber`); sorted, and an edge
+/// that does not map is left out.
+fn image_late_edges(
+    recs: &[LateEdgeRec],
+    renumber: &[Option<u32>],
+    mut key: impl FnMut(&DelegRec) -> Option<SubstDelegation>,
+) -> Vec<LateEdge> {
+    let mut edges: Vec<LateEdge> = recs
+        .iter()
+        .filter_map(|e| match e {
+            LateEdgeRec::Key(d) => key(d).map(LateEdge::Key),
+            LateEdgeRec::Vertex(w) => renumber[*w as usize].map(LateEdge::Vertex),
+        })
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    edges
+}
+
+fn decode_late_edges(r: &mut Rd) -> Res<Vec<LateEdgeRec>> {
+    let mut edges = Vec::new();
+    for _ in 0..r.count(1 + 4)? {
+        edges.push(match r.u8()? {
+            0 => LateEdgeRec::Key(decode_late_deleg(r)?),
+            1 => LateEdgeRec::Vertex(r.u32()?),
+            _ => return bad("late-charge edge tag"),
+        });
     }
-    Ok(waits)
+    Ok(edges)
 }
 
 fn encode_made_by(b: &mut Wr, rows: &[MadeByRec]) {
@@ -3001,15 +3099,18 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
 
 /// Inverse of [`encode_late`].
 fn decode_late(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
-    for _ in 0..r.count(1 + 4 + 1)? {
-        let (tag, decl) = (r.u8()?, r.u32()?);
-        let waits = decode_late_waits(r)?;
-        t.late_nodes.push(LateNodeRec { tag, decl, waits });
+    for _ in 0..r.count(4)? {
+        let edges = decode_late_edges(r)?;
+        t.late_vertices.push(edges);
     }
-    for _ in 0..r.count(1 + 4 + 1 + 4 + 1)? {
+    for _ in 0..r.count(1 + 4 + 4)? {
+        let (tag, decl, vertex) = (r.u8()?, r.u32()?, r.u32()?);
+        t.late_nodes.push(LateNodeRec { tag, decl, vertex });
+    }
+    for _ in 0..r.count(1 + 4 + 1 + 4 + 4)? {
         let key = decode_late_deleg(r)?;
-        let waits = decode_late_waits(r)?;
-        t.late_keys.push(LateKeyRec { key, waits });
+        let edges = decode_late_edges(r)?;
+        t.late_keys.push(LateKeyRec { key, edges });
     }
     Ok(())
 }
@@ -3873,12 +3974,24 @@ fn keys_ok(
                     && list_ok(&d.args, matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType))
                     && key_extra_ok(img, dk, d.template, d.extra, word_ok)
             };
-            let waits_ok = |w: &[DelegRec]| !w.is_empty() && w.iter().all(deleg_ok);
-            t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
+            // Each vertex edge names an earlier vertex.
+            let edges_ok = |edges: &[LateEdgeRec], below: usize| {
+                !edges.is_empty()
+                    && edges.iter().all(|e| match e {
+                        LateEdgeRec::Key(d) => deleg_ok(d),
+                        LateEdgeRec::Vertex(v) => (*v as usize) < below,
+                    })
+            };
+            let vertices = t.late_vertices.len();
+            t.late_vertices.iter().enumerate().all(|(i, edges)| edges_ok(edges, i))
+                && t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
                 && t.late_nodes.iter().all(|n| {
-                    n.tag <= 2 && n.decl != LEX_TU && word_ok(n.decl) && waits_ok(&n.waits)
+                    n.tag <= 2
+                        && n.decl != LEX_TU
+                        && word_ok(n.decl)
+                        && (n.vertex as usize) < vertices
                 })
-                && t.late_keys.iter().all(|k| deleg_ok(&k.key) && waits_ok(&k.waits))
+                && t.late_keys.iter().all(|k| deleg_ok(&k.key) && edges_ok(&k.edges, vertices))
         }
         && (t.keys_on
             || (t.keys.is_empty()
@@ -3888,6 +4001,7 @@ fn keys_ok(
                 && t.key_passes.is_empty()
                 && t.key_fail_regions.is_empty()
                 && t.inst_caller_events.is_empty()
+                && t.late_vertices.is_empty()
                 && t.late_nodes.is_empty()
                 && t.late_keys.is_empty()))
 }
@@ -4574,11 +4688,13 @@ impl Sema<'_, '_> {
         ids
     }
 
-    /// Gives this unit the carried pending extent bits and the keys
-    /// waiting on a late charge (spec/ast.md §18.14.11, WP-5121), so a
-    /// late charge in the importer reaches them as it would in one unit. A
-    /// wait the importer cannot map is dropped, and so is a bit or key
-    /// left with none.
+    /// Gives this unit the carried late-charge graph (spec/ast.md
+    /// §18.14.11, WP-5121): its vertices, after this unit's own, the
+    /// pending extent bits and the keys waiting on a late charge, so a late
+    /// charge in the importer reaches them as it would in one unit. A key
+    /// the importer cannot map is dropped, and so is a vertex, bit or key
+    /// left with no edge. A bit already pending here waits on both
+    /// vertices.
     fn image_late(
         &mut self,
         img: &Image,
@@ -4604,30 +4720,38 @@ impl Sema<'_, '_> {
             let template = this.ast.first(dec(d.template)?);
             Some(SubstDelegation { kind, template, args, extra })
         };
+        let mut renumber: Vec<Option<u32>> = Vec::with_capacity(t.late_vertices.len());
+        for recs in &t.late_vertices {
+            let edges = image_late_edges(recs, &renumber, |d| map(self, d));
+            let v = (!edges.is_empty()).then(|| self.templ.late.add_vertex(&edges));
+            renumber.push(v);
+        }
         for n in &t.late_nodes {
-            let Some(d) = dec(n.decl) else { continue };
+            let (Some(d), Some(v)) = (dec(n.decl), renumber[n.vertex as usize]) else { continue };
             let d = self.ast.first(d);
             let node = match n.tag {
                 0 => LateNode::Extent(d),
                 1 => LateNode::ExcSpec(d),
                 _ => LateNode::Body(d),
             };
-            let waits: Vec<SubstDelegation> = n.waits.iter().filter_map(|w| map(self, w)).collect();
-            if !waits.is_empty() {
-                crate::written_keys::add_late_waits(
-                    self.templ.late.nodes.entry(node).or_default(),
-                    &waits,
-                );
-            }
+            let v = match self.templ.late.nodes.get(&node) {
+                Some(&old) if old != v => {
+                    let mut both = [LateEdge::Vertex(old), LateEdge::Vertex(v)];
+                    both.sort_unstable();
+                    self.templ.late.add_vertex(&both)
+                }
+                _ => v,
+            };
+            let _ = self.templ.late.nodes.insert(node, v);
         }
         for k in &t.late_keys {
             let Some(key) = map(self, &k.key) else { continue };
-            let waits: Vec<SubstDelegation> = k.waits.iter().filter_map(|w| map(self, w)).collect();
-            if !waits.is_empty() {
-                crate::written_keys::add_late_waits(
-                    self.templ.late.keys.entry(key).or_default(),
-                    &waits,
-                );
+            let edges = image_late_edges(&k.edges, &renumber, |d| map(self, d));
+            if !edges.is_empty() {
+                let entry = self.templ.late.keys.entry(key).or_default();
+                for e in edges {
+                    crate::written_keys::push_late_edge(entry, e);
+                }
             }
         }
     }

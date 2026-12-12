@@ -429,7 +429,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// alias a nested-name-specifier component found through a using-declaration.
 /// Version 315 (WP-5121) adds `TemplState::late`, the extent bits published
 /// clear that wait on a late charge and the keys that wait on one.
-pub(crate) const FORMAT_VERSION: u32 = 315;
+/// Version 316 (WP-5121 r2) makes `TemplState::late` a graph of wait edges:
+/// its vertices, each pending bit's vertex, and each waiting key's edges.
+pub(crate) const FORMAT_VERSION: u32 = 316;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
