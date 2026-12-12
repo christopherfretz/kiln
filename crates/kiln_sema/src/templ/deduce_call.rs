@@ -1167,7 +1167,7 @@ impl Sema<'_, '_> {
                         if wi < written.len() {
                             bad = Some(params.len().saturating_sub(1));
                         }
-                    })
+                    });
                 },
             );
             if pushed_cap && let Some(cap) = self.nttp_resolve.capture.pop() {
