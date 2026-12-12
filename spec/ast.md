@@ -21390,7 +21390,10 @@ nothing.
 - `crates/kiln_parse/tests/odr_uses.rs` also holds the verifier's tests
   (§29.6.10), `subobject_destructors_are_held_by_the_destructor`, and
   `crates/kiln_parse/tests/odr_used` the `USED` cases of a used default
-  template argument and an instantiated `noexcept` operand (WP-5141).
+  template argument and of instantiated `noexcept` operands (WP-5141):
+  one that does not depend, and a dependent one whose specification a
+  call or a `noexcept` query in an evaluated context needs, with the
+  twin no one needs. Matrix M12 has the same rows as answers.
 - `crates/kiln_codegen/tests/odr_verify.rs`: V1 and V2 on a mutated
   unit and on its clean twin.
 - `crates/kiln_driver/tests/odr_use_carry.rs`: the carry of §29.6.11.
