@@ -13823,6 +13823,16 @@ impl Sema<'_, '_> {
         self.mark_pattern_next();
         let d = self.builder().record(h, Self::tag_kind_of(keyword), None);
         self.friend_class_template = self.finish_template_pattern(d);
+        // In a templated class the friend redeclares `p`'s template once
+        // instantiated, so it stays off `p`'s chain, but its entity is `p`'s
+        // from now on (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134).
+        if dependent
+            && let Some(p) = prev
+            && self.ast.described_template(p).is_some()
+            && self.tag_matches(p, keyword)
+        {
+            self.ast.link_pattern_friend(d, p);
+        }
         let candidate = if dependent {
             prev.and_then(|p| self.ast.described_template(p))
         } else {

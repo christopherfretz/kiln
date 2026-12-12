@@ -12,7 +12,7 @@ use crate::attr::{AttrArena, AttrNode};
 use crate::class::{ClassCache, ClassVirtuals, CmpCategories, VTableLayout};
 use crate::consts::ConstStore;
 use crate::decl::{
-    DeclArena, DeclFlags, DeclKind, DeclMisc, EnumData, NewDecl, Payload, ScopeData,
+    DeclArena, DeclFlags, DeclKind, DeclMisc, EnumData, NewDecl, Payload, Redecl, ScopeData,
 };
 use crate::expr::ExprArena;
 use crate::expr::ExprKind;
@@ -2023,6 +2023,62 @@ impl Ast {
                 .and_then(|r| r.prev)
                 .and_then(|p| self.described_template(p)),
         }
+    }
+
+    /// Makes `d`, a friend declaration of a templated class's pattern that
+    /// redeclares `prev`'s entity, a declaration of that entity off its
+    /// chain (spec/ast.md §4.4 "Friend declarations", WP-5134): `first(d)`
+    /// is the entity's first declaration and `prev(d)` its latest
+    /// declaration so far, while the entity's group keeps its latest
+    /// declaration and its definition (lookup, instantiation and codegen
+    /// read them; the friend redeclares the entity only once its class is
+    /// instantiated, [temp.friend]/1), so `redecls_of` never visits `d`.
+    /// A template is linked through its pattern. `d` must still be alone in
+    /// the group it was created with and not be a definition; returns
+    /// whether it was linked (`false`, changing nothing, otherwise).
+    pub fn link_pattern_friend(&mut self, d: DeclId, prev: DeclId) -> bool {
+        let pattern =
+            |ast: &Self, x: DeclId| ast.template_info(x).and_then(|t| t.pattern).unwrap_or(x);
+        let (dp, pp) = (pattern(self, d), pattern(self, prev));
+        let (Some(own), Some(target)) = (self.decls.redecl(dp), self.decls.redecl(pp)) else {
+            return false;
+        };
+        let group = *self.redecls.get(own.group);
+        if own.group == target.group
+            || own.prev.is_some()
+            || group.first != dp
+            || group.latest != dp
+            || group.definition.is_some()
+            || self.decls.get(dp).kind() != self.decls.get(pp).kind()
+        {
+            return false;
+        }
+        let latest = self.redecls.get(target.group).latest;
+        let first = self.redecls.get(target.group).first;
+        // The redeclaration index keyed `dp` by the latest declaration of its
+        // own group, which is now the entity's (`RedeclTable::journal`).
+        self.redecls.journal.push(dp);
+        self.decls.relink_redecl(dp, Redecl { prev: Some(latest), group: target.group });
+        if let Some(t) = self.described_template(dp) {
+            self.decls.unmark_first(t);
+        }
+        // Types refer to the first declaration (spec/types.md: `Record(first)`).
+        if self.decls.get(dp).kind() == DeclKind::CXXRecord
+            && let Some(ty) = self.decls.get(first).ty()
+        {
+            self.decls.set_ty(dp, ty);
+        }
+        true
+    }
+
+    /// Whether `d` (a template through its pattern) is a friend declaration
+    /// [`Ast::link_pattern_friend`] linked: it has a previous declaration
+    /// but [`Ast::redecls_of`] its entity does not visit it (WP-5134).
+    pub fn is_pattern_friend_link(&self, d: DeclId) -> bool {
+        let dp = self.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+        self.decls.get(dp).misc().friend() != crate::decl::FriendKind::None
+            && self.decls.redecl(dp).is_some_and(|r| r.prev.is_some())
+            && !self.redecls_of(dp).any(|x| x == dp)
     }
 
     /// All declarations of `d`'s entity, latest first.

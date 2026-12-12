@@ -1574,6 +1574,20 @@ impl Sema<'_, '_> {
                 deferred_to_instantiation: deferred && bound.is_none() && !self.is_invalid_decl(f),
             },
         );
+        // An unqualified friend of a templated class redeclares the function
+        // (template) it is bound to once instantiated: it stays off that
+        // entity's chain, but its entity is that one from now on
+        // (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134). A friend
+        // definition keeps an entity of its own: it defines the function
+        // only in the specializations that instantiate it.
+        if deferred
+            && !def
+            && d.qualifier.is_none()
+            && !self.is_invalid_decl(f)
+            && let Some(p) = bound
+        {
+            self.ast.link_pattern_friend(target, p);
+        }
         Some(fd)
     }
 

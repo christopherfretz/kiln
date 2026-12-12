@@ -2638,6 +2638,31 @@ impl DeclArena {
         n.misc = n.misc.with_field(14, 1, 1);
     }
 
+    /// Clears `d`'s first mark (a template whose pattern
+    /// [`crate::Ast::link_pattern_friend`] linked, WP-5134).
+    pub(crate) fn unmark_first(&mut self, d: DeclId) {
+        let n = &mut self.nodes[d.index() as usize];
+        n.misc = n.misc.with_field(14, 1, 0);
+    }
+
+    /// Replaces the redeclaration link of redeclarable `d` and clears its
+    /// first mark ([`crate::Ast::link_pattern_friend`], WP-5134).
+    pub(crate) fn relink_redecl(&mut self, d: DeclId, link: Redecl) {
+        let n = self.nodes[d.index() as usize];
+        let i = n.data as usize;
+        match n.kind.payload() {
+            PayloadClass::Function => self.functions[i].redecl = link,
+            PayloadClass::Var => self.vars[i].redecl = link,
+            PayloadClass::Record => self.records[i].redecl = link,
+            PayloadClass::Enum => self.enums[i].redecl = link,
+            PayloadClass::Typedef => self.typedefs[i].redecl = link,
+            PayloadClass::Namespace => self.namespaces[i].redecl = link,
+            _ => unreachable!("relink_redecl on a non-redeclarable decl"),
+        }
+        self.unmark_first(d);
+        self.bump_decl_gen();
+    }
+
     /// Marks `d` as its entity's definition (set by
     /// [`crate::Ast::set_definition`], WP-655).
     pub(crate) fn mark_definition(&mut self, d: DeclId) {

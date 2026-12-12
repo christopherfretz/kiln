@@ -4071,7 +4071,45 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     and `Ast::prev(d) == None`; it declares a new entity in the innermost
     enclosing non-class scope (`Ast::enclosing_namespace(d)`), invisible to
     ordinary lookup until declared at namespace scope (a later namespace-scope
-    redeclaration links its `prev` back to it).
+    redeclaration links its `prev` back to it, unless the friend's class is
+    templated: see below).
+  - **Friends of a templated class's pattern** (WP-5134; a class template,
+    its partial specializations, a member class template, or a class nested
+    in one): an unqualified friend function, function template or class
+    template that redeclares an entity declared before it is linked to that
+    entity *off its chain* (`Ast::link_pattern_friend`). `Ast::first(d)` is
+    the entity's first declaration and `Ast::prev(d)` the entity's latest
+    declaration when the friend was declared, so a client keying entities by
+    their first declaration sees one entity
+    (`template <class T> class Expected { template <class U> friend class Expected; };`
+    has one key), and the friend's name gets the `elaborated` row of §18.4
+    like any redeclaration's. The entity's group is unchanged: its latest
+    declaration and its definition stay the namespace-scope ones,
+    `Ast::redecls_of` never visits `d`, and `d` keeps `FriendKind::Undeclared`.
+    The friend redeclares the entity only in the specializations that
+    instantiate it ([temp.friend]/1), and lookup, instantiation and codegen
+    read the group, as in clang, which does not merge such a friend.
+    `Ast::is_pattern_friend_link(d)` tells these declarations apart; a
+    template is linked through its pattern. Two kinds keep a first
+    declaration of their own: a friend function (template) *definition*,
+    which defines the function only where it is instantiated (linking it
+    would make it the entity's definition), and a friend that is the first
+    declaration, to which a later namespace-scope declaration does not link
+    back (clang does not make it visible either).
+  - `Ast::friend_entity(fd)` answers, for a `Friend` declaration, which
+    entity it declares (`kiln_ast::friend_form::FriendEntity`):
+    `Redeclares(first)` for a friend that redeclares, or (qualified) names, an
+    entity declared before it, the entity's first declaration (also for a
+    friend definition in a templated class, from its binding, §23.7);
+    `NewFriendOnly(d)` for a friend that is the first declaration of a new
+    entity, invisible to ordinary lookup until declared outside the class
+    ([namespace.memdef]/3); `Type` for a friend that names a type and
+    declares nothing (`friend T;`, `friend class ns::C;`). A PCH snapshot
+    carries the links with the arena; a module's declaration image
+    (`IMAGE_VERSION` 202, spec/modules.md) writes a linked friend's record
+    without `prev` and lists it in `pattern_friend_links`, and the importer
+    links it again. Tested in `crates/kiln_parse/tests/pattern_friend_identity.rs`
+    and `crates/kiln_driver/tests/pattern_friend_carry.rs`.
   - For a non-template friend class naming an already-declared class
     (`friend struct FC;`, `friend struct ns::FC;`), sema makes no new class
     redeclaration: it reuses the existing `CXXRecord`, emits only a
