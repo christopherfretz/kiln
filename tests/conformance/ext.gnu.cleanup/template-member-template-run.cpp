@@ -6,6 +6,9 @@
 // template with the same arguments. One that already exists is the one
 // called: an explicit specialization (its own body runs), or one an
 // unevaluated `sizeof(&P<int>::sf<U>)` declared before or after the use.
+// A constrained member template is named when the instantiation satisfies
+// its constraints ([temp.names]/9; the unsatisfied twin is
+// template-member-template-unsatisfied.cpp).
 // GCC accepts no template-id as a `cleanup` argument, and clang 19 and 22
 // call the template definition's function, so the expected output is the
 // reference.
@@ -13,7 +16,7 @@
 //@ args: -Wno-gcc-compat
 //@ skip(clang): clang 19 and 22 call the template definition's cleanup function
 //@ strict-diags
-//@ stdout: 111 114 214 111 181 382 482 581 999 642 648
+//@ stdout: 111 114 214 111 181 382 482 581 999 642 648 721
 extern "C" int printf(const char*, ...);
 static int log_[64];
 static int nlog;
@@ -59,11 +62,17 @@ template<class T> struct P {
 template<> template<> void P<int>::sf<int>(int*) { rec(999); }
 unsigned long z1 = sizeof(&P<int>::sf<short>);
 
+template<class T> struct Q {
+  template<class U> requires (sizeof(T) > 1) static void sf(int*) { rec(CODE(700)); }
+  int g() { int v [[gnu::cleanup(sf<char>)]] = 0; return v; }
+};
+
 int main() {
   C<char>().a(); C<char>().b(); C<char>().c(); C<char>().e(); C<double>().f();
   O<double>::I().h();
   LC<double>().g();
   P<int>().g(); P<int>().h(); P<int>().k();
+  Q<short>().g();
   for (int i = 0; i < nlog; ++i) printf(i ? " %d" : "%d", log_[i]);
   printf("\n");
 }

@@ -3518,7 +3518,10 @@ changes nothing:
   the template definition's symbol (`_ZN1C2sfEPi` for `C<int>::sf`), so
   the IR differs from clang's and follows GCC's. A member function
   template's specialization (`sf<char>`) is the instantiation's
-  (`_ZN1CIcE2sfIcEEvPi`, clang `_ZN1C2sfIcEEvPi`). Checked by `lower.rs`
+  (`_ZN1CIcE2sfIcEEvPi`, clang `_ZN1C2sfIcEEvPi`). When the
+  instantiation's function is deleted, or its constraints are not
+  satisfied, kiln gives an error (GCC too, for the deleted member) where
+  clang accepts. Checked by `lower.rs`
   `template_cleanup_calls_the_specialization` and
   `template_cleanup_calls_the_member_template_specialization`, not by
   `tests/codegen`.
