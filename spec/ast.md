@@ -3838,9 +3838,16 @@ inline namespace or through two nominated namespaces, refuses: a call
 using a default argument would be ill-formed ([over.match.best]/4; g++
 rejects it, clang accepts it). A namespace holding only other
 declarations of the name does not stop the walk, which may then reach
-more than the lookup does and refuse more. A spelling with no qualifier
-namespace, a namespace the counterfactual view creates, or any non-empty
-view refuses such a function. With
+more than the lookup does and refuse more. The walk runs only when the
+function has namespace-scope declarations in more than one namespace:
+qualified lookup never reaches a block-scope declaration, and a
+using-declaration names namespace-scope ones, so when those all inhabit
+`S` every declaration reached is of `S` (under a counterfactual view, the
+session must also project them all to one namespace,
+`RequalSession::projected_owner`). Otherwise a namespace the view creates
+or any non-empty view refuses such a function, and a spelling with no
+qualifier namespace refuses it in every case, since unqualified lookup
+can reach a block-scope declaration. With
 `namespace a { extern "C" int kf(A, int v = 1); }` and
 `namespace b { extern "C" int kf(a::A, int v = 2); }`, the call `kf(x)`
 that found `a`'s declaration cannot become `::b::kf(x)` (or the name of

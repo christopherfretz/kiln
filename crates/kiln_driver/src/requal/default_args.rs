@@ -33,9 +33,16 @@
 //! (the walk of [`walk_closure`], which `Ast::walk_ns_qualified` shares).
 //! A namespace that declares only other declarations of the name does not
 //! stop this walk, so it may reach more than the lookup does: only a
-//! refusal can come of that. A spelling with no qualifier namespace, a
-//! namespace the counterfactual view creates, or any non-empty view leaves
-//! the reached declarations unknown and refuses.
+//! refusal can come of that. The walk is needed only when the function has
+//! namespace-scope declarations in more than one namespace: qualified
+//! lookup never reaches a block-scope declaration, and a using-declaration
+//! names namespace-scope ones, so when those all inhabit `S` every
+//! declaration reached is of `S` (under a counterfactual view, the session
+//! must also project them all to one namespace). Otherwise a spelling with
+//! no qualifier namespace, a namespace the view creates, or any non-empty
+//! view leaves the reached declarations unknown and refuses; a spelling
+//! with no qualifier namespace always refuses, since unqualified lookup can
+//! reach a block-scope declaration.
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::lookup::NsLookupResult;
@@ -82,7 +89,20 @@ pub(super) fn check_default_argument_scope(
         {
             return Err(RequalReason::QualifierUnstable);
         }
+        if after.namespace.is_none() {
+            // An unqualified spelling can reach a block-scope declaration.
+            return Err(RequalReason::QualifierUnstable);
+        }
         let plain = session.cf.is_empty() && !session.opening_split;
+        if namespace_scopes(ast, entity) == [scope] {
+            // Qualified lookup reaches only namespace-scope declarations
+            // and using-declarations naming them, all of `S` here; under a
+            // view they must also stay in one namespace.
+            if !plain {
+                session.projected_owner(entity)?;
+            }
+            continue;
+        }
         let target = after.namespace.filter(|_| plain);
         let Some(NsRef::Real(target)) = target else {
             return Err(RequalReason::QualifierUnstable);
@@ -190,6 +210,20 @@ fn declarations_in(
         }
     }
     Ok(found)
+}
+
+/// The distinct default-argument scopes of the namespace-scope
+/// declarations of function `entity` (block-scope ones left out: qualified
+/// lookup never reaches them).
+fn namespace_scopes(ast: &Ast, entity: DeclId) -> Vec<DeclId> {
+    let mut scopes = Vec::new();
+    for decl in ast.redecls_of(entity) {
+        let scope = default_argument_scope(ast, decl);
+        if !is_function_name(ast.decls.get(scope).kind()) && !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+    scopes
 }
 
 /// The function `entity` (a first declaration) has declarations in more
