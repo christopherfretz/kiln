@@ -13642,7 +13642,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   reference) is built strictly from pure dependent value forms
   (`is_pure_dependent_value_expr` with `closed = Some(ks)`, which includes
   the cast rule **R3** and reads enumerators under **E1**, both WP-5061,
-  above) plus the closed proof rules **R1** and **R2** below; every other form, including any future
+  above) plus the closed proof rules **R1**, **R2** and **R4** below; every other form, including any future
   expression or statement form, charges one miss. Every predicate below is a
   closed grammar over written declarations (returning `false` for every
   unlisted node kind at every recursion level and at the depth limit); no
@@ -13724,6 +13724,34 @@ Over-reporting is acceptable; under-reporting is a defect.
     `X`, the pattern's explicit template argument passes `inert_type`, the
     call's canonical type and value category equal `X&&` after reference
     collapsing, and `exc_spec_is_fixed(g)` holds.
+  - **R4 (`VarInit` of a variable template, `C<P...>::name`; WP-5139):** the
+    pattern node (anywhere the pure-form walk reaches, under the same
+    wrappers) is a `DependentScopeDeclRefExpr` without explicit template
+    arguments whose qualifier is a class (never alias) template-id of class
+    template `C`, with at most a namespace-only prefix, and (1) `C` has no
+    constraint and its template parameters are unconstrained type
+    parameters, a pack only last, matched one for one by written arguments
+    that are, for each non-pack parameter, a non-pack type parameter of the
+    variable template and, for the final pack, `Q...` of a type parameter
+    pack `Q` of the variable template (no default argument is used); (2) the
+    concrete node is a `DeclRefExpr` to a static data member `w` (not a
+    variable template specialization) of arithmetic type, whose qualifier
+    names a specialization `R` of `C`; (3) `w`'s class is `R` or a class in
+    `R`'s base closure; and (4) every class of that closure is a plain class
+    (no `instantiated_from` link) or an implicit instantiation of a template
+    without partial specializations. Which pattern each class instantiated
+    and how the arguments convert are what (1) and (4) fix; the rest of the
+    lookup's dependence is charged to the key by rules B and L (the
+    closure's base-specifier choices, so a missed `BaseClause` key of `R`
+    charges, a certified one is linked) and rule M (member bits), and the
+    value of `w` by rule H5. A conjunct read elsewhere (for libstdc++'s
+    `__and_v = __and_<_Bn...>::value`, the `_Bn::value` of each conjunct in
+    `__and_fn`'s signature) is accounted where it is read, under the
+    `BaseClause` key of `R`: a conjunct whose value rests on a missed extent,
+    or that is proved only by delegation while read under a template's
+    extent (an extent holds no delegation), still misses there. Thus
+    `optional<T>`'s base clause, which reads `__and_v<is_copy_constructible<T>,
+    is_copy_assignable<T>>` and its move counterpart, certifies.
   - **Shared closed-grammar predicates:**
     - `inert_type(t, own, q)` (depth `<= 32`, rejecting `Invalid` and
       error-flagged types): accepts `Builtin`/`BitInt`, non-dependent

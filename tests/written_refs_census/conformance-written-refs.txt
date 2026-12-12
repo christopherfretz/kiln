@@ -1,13 +1,13 @@
 files=546
 spec-misses=28
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
-withheld-run=915
+withheld-run=913
 inert-key-commits=23
 dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 506  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=336 b=185 c=254 d=377 e=64 f=14 g=3260 h=43 i=1222 j=67
+extent-charges: a=336 b=181 c=254 d=377 e=64 f=14 g=3260 h=43 i=1222 j=67
 nested-place: construct=455 reason=65 cycle=0 dead=0
 operand-rows: made=2832 unkeyed=41 unattributed=0
 discarded-only: keys=466 roots=709 more=3 unplaced=3
@@ -26,9 +26,9 @@ kind=constexpr-body keys=22 complete=22 certified=22 no-account=0 rows=24 unkeye
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 1  short-circuit 0
   foreign: 0  expanded: 0
-kind=deduce keys=357 complete=216 certified=216 no-account=0 rows=478 unkeyed=0 failed=351 rejected=6 diverged=63
+kind=deduce keys=357 complete=218 certified=218 no-account=0 rows=478 unkeyed=0 failed=351 rejected=6 diverged=63
   unaccounted by role:   expr 3  operator 2
-  unaccounted by reason: silent 0  miss 77  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 5
+  unaccounted by reason: silent 0  miss 75  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 5
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=471 complete=291 certified=278 no-account=0 rows=510 unkeyed=18 failed=18 rejected=0 diverged=4
@@ -51,7 +51,7 @@ kind=sat keys=683 complete=426 certified=372 no-account=18 rows=642 unkeyed=1
   unaccounted by reason: silent 15  miss 223  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 6
   foreign: 0  expanded: 0
-kind=var-init keys=26 complete=26 certified=26 no-account=0 rows=10 unkeyed=0
+kind=var-init keys=28 complete=28 certified=28 no-account=0 rows=12 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
@@ -358,7 +358,6 @@ unaccounted leaves by template family:
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q4
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q5
   kind=deduce unaccounted=2 no-account=0 tus=2 template=q7
-  kind=deduce unaccounted=2 no-account=0 tus=2 template=var::opt::operator=
   kind=default unaccounted=2 no-account=0 tus=1 template=DH
   kind=default unaccounted=2 no-account=0 tus=1 template=DV
   kind=default unaccounted=2 no-account=0 tus=1 template=DefCtor
