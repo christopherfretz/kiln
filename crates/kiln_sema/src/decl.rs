@@ -4427,8 +4427,10 @@ impl Sema<'_, '_> {
         // instantiations ([temp.friend]/9, [temp.inst]/3; clang leaves a
         // friend of a dependent context out of its namespace's lookup).
         // One that redeclared an earlier function (a qualified friend)
-        // stands for it.
-        found.retain(|&x| !self.is_dependent_friend_fn(x) || self.ast.first(x) != x);
+        // stands for it (`is_undeclared_pattern_friend_fn`); one keying an
+        // entity, or linked to a friend that keys one, never does: the
+        // declaration outside a pattern keyed by it is found instead.
+        found.retain(|&x| !self.is_undeclared_pattern_friend_fn(x));
         if qualifier.is_some() {
             // A declaration whose parameter needed the missing-`typename`
             // recovery is invalid: a qualified redeclaration does not
@@ -5520,6 +5522,9 @@ impl Sema<'_, '_> {
             if d.qualifier.is_some() && self.templ.member_spec.is_some() {
                 self.specialize_member_template(t);
             }
+        }
+        if d.qualifier.is_none() && !invalid && !self.in_local_scope() {
+            self.link_after_pattern_friend_fn(templ.unwrap_or(decl));
         }
         self.act_on_asm_label(ds, d, decl, &mut attrs);
         if d.qualifier.is_none() {
@@ -11508,7 +11513,14 @@ impl Sema<'_, '_> {
             })
             .map(|(x, _)| x)
             .collect();
-        let p = self.pick_prev_function(&found, new)?;
+        self.pick_pattern_friend_prev(&found, new)
+    }
+
+    /// The declaration of `found` that a friend of a templated class's
+    /// pattern, `new`, redeclares: the one `pick_prev_function` picks, if
+    /// its type is `new`'s up to the exception specification.
+    fn pick_pattern_friend_prev(&mut self, found: &[DeclId], new: NewFn) -> Option<DeclId> {
+        let p = self.pick_prev_function(found, new)?;
         let pty = self.ast.decls.get(p).ty()?;
         self.same_ignoring_exc_spec(pty, new.ty).then_some(p)
     }
@@ -11568,6 +11580,22 @@ impl Sema<'_, '_> {
             && self.in_templated_class(self.ast.decls.lexical_ctx(f))
     }
 
+    /// Whether function (template) `f` is a friend declared in a templated
+    /// class that redeclaration lookup does not see: the first declaration
+    /// of its entity (keying it or not), or one linked off the group of
+    /// such a friend of another templated class whose chain is that friend
+    /// alone: a declaration outside a pattern keyed by the friend heads its
+    /// own chain (`Ast::link_after_pattern_friend`) and is found instead
+    /// (WP-5134). A friend that redeclares an earlier function stands for
+    /// that function.
+    pub(crate) fn is_undeclared_pattern_friend_fn(&self, f: DeclId) -> bool {
+        if !self.is_dependent_friend_fn(f) {
+            return false;
+        }
+        let first = self.ast.first(f);
+        first == f || (self.is_dependent_friend_fn(first) && self.ast.latest(first) == first)
+    }
+
     /// Result of matching a namespace-qualified friend function (template)
     /// against declarations in its qualifier namespace and inline namespaces.
     fn match_qualified_ns_friend(
@@ -11602,7 +11630,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             visible.push(x);
-            if self.is_dependent_friend_fn(x) && self.ast.first(x) == x {
+            if self.is_undeclared_pattern_friend_fn(x) {
                 continue;
             }
             if self.clang_compat < 22
@@ -12086,8 +12114,12 @@ impl Sema<'_, '_> {
             // [class.dtor]/13: the subobject destructors are odr-used by a
             // destructor definition (clang `ActOnFinishFunctionBody`).
             let loc = self.ast.decls.get(f).loc();
+            // The destructor's definition holds these uses (spec/ast.md
+            // §29.6.3).
+            let outer = self.odr_holder_fn.replace(f);
             self.mark_base_and_member_dtors_referenced(loc, class);
             self.check_destructor_delete(f, class);
+            self.odr_holder_fn = outer;
             // [basic.def.odr]/8: and uses the vtable.
             self.mark_vtable_used(class, loc);
         }
@@ -13304,6 +13336,9 @@ impl Sema<'_, '_> {
             } else if self.templ.member_spec.is_some() {
                 self.specialize_member_template(t);
             }
+            if qualifier.is_none() && !conflict && !redefined && !self.in_local_scope() {
+                self.link_after_pattern_friend_class(t, keyword);
+            }
         }
         if redefined {
             // Not visible to later lookups (`diag_tag_redefinition`).
@@ -13705,6 +13740,359 @@ impl Sema<'_, '_> {
         (selected, ambiguous)
     }
 
+    /// In a templated class, a friend class template `d` (its pattern)
+    /// redeclares `prev`'s template once instantiated, so it stays off that
+    /// template's chain, but its entity is `prev`'s from now on
+    /// (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134). Without
+    /// one, it is the first declaration of a class template `n` of `ns`
+    /// (`list_pattern_friend_class_first`).
+    fn link_pattern_friend_class_template(
+        &mut self,
+        d: DeclId,
+        prev: Option<DeclId>,
+        keyword: TagKeyword,
+        (ns, n): (DeclId, Symbol),
+    ) {
+        if let Some(p) = prev
+            && self.ast.described_template(p).is_some()
+            && self.tag_matches(p, keyword)
+        {
+            self.ast.link_pattern_friend(d, p);
+        }
+        self.list_pattern_friend_class_first(ns, n, keyword);
+    }
+
+    /// WP-5134: the friend class template just declared in a templated
+    /// class (`friend_class_template`), if it is the first declaration of
+    /// its entity and its head is not matched only per specialization
+    /// (WP-3781), redeclares the entity an earlier such friend declared
+    /// first, attached to the same module, off the chain
+    /// (`Ast::link_pattern_friend`, [temp.friend]/1); else it is listed for
+    /// a later declaration of `ns` to be keyed by (`pattern_friend_class_firsts`).
+    fn list_pattern_friend_class_first(&mut self, ns: DeclId, n: Symbol, keyword: TagKeyword) {
+        let Some(t) = self.friend_class_template else { return };
+        if self.ast.first(t) != t || self.friend_head_names_enclosing(t) {
+            return;
+        }
+        let key = self.pattern_friend_class_key(ns, n);
+        let earlier = self.pattern_friend_class_firsts.get(&key).and_then(|v| {
+            v.iter().copied().find(|&x| {
+                self.joins_pattern_friend_class(x, keyword)
+                    && self.same_pattern_friend_attachment(t, x)
+            })
+        });
+        if let Some(x) = earlier
+            && self.ast.link_pattern_friend(t, x)
+        {
+            return;
+        }
+        self.pattern_friend_class_firsts.entry(key).or_default().push(t);
+    }
+
+    /// The key of [`Sema::pattern_friend_class_firsts`] for a class template
+    /// named `n` declared in context `ctx`: the context whose lookup table
+    /// holds the namespace's names (`Ast::lookup_local`'s), through `export`
+    /// and linkage-specification blocks to the namespace's first
+    /// declaration, so that every block of a reopened namespace, an
+    /// importing unit and the unit after a precompiled prefix have one key.
+    fn pattern_friend_class_key(&self, ctx: DeclId, n: Symbol) -> (DeclId, Symbol) {
+        (self.ast.primary_context(self.ast.redecl_context(ctx)), n)
+    }
+
+    /// Whether `x`, a friend class template listed in
+    /// [`Sema::pattern_friend_class_firsts`], is still the first declaration
+    /// of a valid entity that a class template declared with `keyword`
+    /// redeclares (the same class-key kind).
+    fn joins_pattern_friend_class(&self, x: DeclId, keyword: TagKeyword) -> bool {
+        !self.ast.decls.get(x).has(DeclFlags::INVALID)
+            && self.ast.first(x) == x
+            && self.pattern_of(x).is_some_and(|p| self.tag_matches(p, keyword))
+    }
+
+    /// Whether `a` and `b` are attached to the same module ([module.unit]/7;
+    /// a declaration an instantiation made like the declaration it was
+    /// instantiated from, WP-1314): only then does one redeclare the entity
+    /// a friend of a templated class's pattern declared first as the other
+    /// ([basic.link]/11; WP-5134).
+    pub(crate) fn same_pattern_friend_attachment(&self, a: DeclId, b: DeclId) -> bool {
+        let from = |d: DeclId| {
+            let p = self.pattern_of(d).unwrap_or(d);
+            self.ast.instantiated_from(p).unwrap_or(p)
+        };
+        self.ast.module_attachment(from(a)) == self.ast.module_attachment(from(b))
+    }
+
+    /// WP-5134: `d`, a first declaration of a function of a namespace
+    /// outside any templated class (at namespace scope, a friend of a
+    /// non-templated class, or an instantiated friend), declares the entity
+    /// a non-template friend function of a templated class's pattern
+    /// declared first, if the friend, declared now, would redeclare `d`
+    /// (`pattern_friend_prev`): `d` is keyed by that friend
+    /// ([namespace.memdef]/3, [temp.friend]/1;
+    /// `Ast::link_after_pattern_friend`, spec/ast.md §4.4), a side relation:
+    /// `d` stays the first declaration of its own chain, so lookup and every
+    /// property read from it do not change. A function template is not
+    /// linked: the joining rule covers non-template functions and class
+    /// templates only (WP-5145).
+    pub(crate) fn link_after_pattern_friend_fn(&mut self, d: DeclId) {
+        if self.ast.decls.get(d).has(DeclFlags::INVALID)
+            || self.ast.prev(d).is_some()
+            || self.ast.first(d) != d
+        {
+            return;
+        }
+        let Some((ns, new)) = self.pattern_friend_fn_query(d) else { return };
+        // Through the redeclaration index, as the search for `d`'s own
+        // previous declaration: a friend that would redeclare `d` has its
+        // type, so a large overload set is not scanned.
+        let name = self.ast.decls.get(d).name();
+        let mut friends: Vec<DeclId> = self
+            .redecl_candidates(ns, name, &new)
+            .into_iter()
+            .filter(|&(x, fl)| {
+                !fl.contains(LookupFlags::VIA_INLINE) && x != d && self.keys_pattern_friend_fn(x)
+            })
+            .map(|(x, _)| x)
+            .collect();
+        friends.sort_unstable();
+        let mut matched = Vec::new();
+        for x in friends {
+            if self.pattern_friend_fn_redeclares(x).is_some_and(|p| self.ast.first(p) == d) {
+                matched.push(x);
+            }
+        }
+        self.link_after_pattern_friends(d, &matched);
+    }
+
+    /// `x`, a function of a namespace (through `export` and linkage
+    /// specifications) whose type depends on no template parameter and that
+    /// has no trailing requires-clause, as the new declaration of a search
+    /// for its previous declaration there: the namespace and the query.
+    fn pattern_friend_fn_query(&mut self, x: DeclId) -> Option<(DeclId, NewFn)> {
+        let n = *self.ast.decls.get(x);
+        let (ns, ty) = (self.ast.redecl_context(n.ctx()?), n.ty()?);
+        if n.kind() != DeclKind::Function
+            || self.ast.types.is_dependent(ty)
+            || self.ast.templates.trailing_requires.contains(x)
+            || !matches!(self.kind_of(ns), DeclKind::Namespace | DeclKind::TranslationUnit)
+        {
+            return None;
+        }
+        let new = NewFn {
+            ty,
+            head: None,
+            requires: None,
+            enable_if: self.enable_if_list_of(x),
+            is_static: false,
+            member_using: false,
+            pass_object_size: !self.ast.pass_object_size_params(x).is_empty(),
+            explicit_object: self.has_explicit_object(x),
+        };
+        Some((ns, new))
+    }
+
+    /// The function of its namespace that `x`, a non-template friend
+    /// function of a templated class's pattern whose type does not depend on
+    /// the class's parameters, would redeclare if declared now
+    /// (`pattern_friend_prev`; WP-5134).
+    pub(crate) fn pattern_friend_fn_redeclares(&mut self, x: DeclId) -> Option<DeclId> {
+        let (ns, new) = self.pattern_friend_fn_query(x)?;
+        let name = self.ast.decls.get(x).name();
+        self.pattern_friend_prev(ns, name, new)
+    }
+
+    /// Whether `x` is a non-template friend function of a templated class's
+    /// pattern that keys its entity: the entity's first declaration, valid,
+    /// not a definition, with a type that depends on none of the class's
+    /// parameters and no trailing requires-clause (spec/ast.md §4.4;
+    /// WP-5134). A later declaration of its namespace that the friend would
+    /// redeclare is keyed by it.
+    fn keys_pattern_friend_fn(&self, x: DeclId) -> bool {
+        self.kind_of(x) == DeclKind::Function
+            && self.is_dependent_friend_fn(x)
+            && self.ast.first(x) == x
+            && !self.ast.decls.get(x).has(DeclFlags::INVALID)
+            && !self.is_pattern_friend_fn_definition(x)
+            && !self.ast.templates.trailing_requires.contains(x)
+            && self.ast.decls.get(x).ty().is_some_and(|t| !self.ast.types.is_dependent(t))
+    }
+
+    /// Whether friend function `x` of a templated class's pattern is a
+    /// definition, which keeps a first declaration of its own: it has a
+    /// body, or is deleted or explicitly defaulted ([dcl.fct.def.general]/1;
+    /// neither of those is the redeclaration group's definition), from its
+    /// declaration on (`TemplState::pattern_friend_fn_defs`: the body of a
+    /// friend defined in its class is attached at the end of the class).
+    pub(crate) fn is_pattern_friend_fn_definition(&self, x: DeclId) -> bool {
+        self.kind_of(x) == DeclKind::Function
+            && (self.ast.definition(x) == Some(x)
+                || self.templ.pattern_friend_fn_defs.contains(&x)
+                || self.ast.decls.function(x).is_some_and(|f| {
+                    f.spec.is_deleted() || f.spec.defaulted() == Defaulted::Explicit
+                }))
+    }
+
+    /// WP-5134: the earlier non-template friend function of a templated
+    /// class's pattern, attached to the same module, that keys the entity
+    /// `f`, another such friend bound to no declaration, declares too: the
+    /// one `f`, declared in its namespace now, would redeclare had that
+    /// friend been declared there.
+    pub(crate) fn earlier_pattern_friend_fn(&mut self, f: DeclId) -> Option<DeclId> {
+        let (ns, new) = self.pattern_friend_fn_query(f)?;
+        let name = self.ast.decls.get(f).name();
+        let found: Vec<DeclId> = self
+            .redecl_candidates(ns, name, &new)
+            .into_iter()
+            .filter(|&(x, fl)| {
+                !fl.contains(LookupFlags::VIA_INLINE)
+                    && x != f
+                    && self.keys_pattern_friend_fn(x)
+                    && self.same_pattern_friend_attachment(f, x)
+            })
+            .map(|(x, _)| x)
+            .collect();
+        self.pick_pattern_friend_prev(&found, new)
+    }
+
+    /// Links `d` after `friends`, friends of templated classes that are each
+    /// the first declaration of an entity `d` declares, in declaration
+    /// order: the first one keys the entity (`Ast::link_after_pattern_friend`,
+    /// which changes no redeclaration group) and the others are linked off
+    /// its group (`Ast::link_pattern_friend`). A friend function
+    /// definition keeps a first declaration of its own, and a friend
+    /// attached to another module than `d` declares another entity
+    /// ([basic.link]/11): both are left alone. Returns the friends linked.
+    fn link_after_pattern_friends(&mut self, d: DeclId, friends: &[DeclId]) -> Vec<DeclId> {
+        let friends: Vec<DeclId> = friends
+            .iter()
+            .copied()
+            .filter(|&x| {
+                !self.is_pattern_friend_fn_definition(x)
+                    && self.same_pattern_friend_attachment(d, x)
+            })
+            .collect();
+        let Some((&first, rest)) = friends.split_first() else { return Vec::new() };
+        let mut linked = vec![first];
+        let mut joined = Vec::new();
+        for &x in rest {
+            if self.ast.link_pattern_friend(x, first) {
+                joined.push(x);
+            }
+        }
+        if self.ast.link_after_pattern_friend(d, first) {
+            linked.extend(joined);
+            return linked;
+        }
+        debug_assert!(joined.is_empty(), "friends linked to a friend `d` did not key it");
+        Vec::new()
+    }
+
+    /// WP-5134: `t`, a first declaration of a class template of a
+    /// namespace outside any templated class (at namespace scope, or a
+    /// friend of a non-templated class), declares the class template a
+    /// friend of a templated class's pattern declared first (`template
+    /// <class U> friend class X;`, `pattern_friend_class_firsts`): `t` is
+    /// keyed by that friend, as the friend, declared now, would redeclare `t`
+    /// (`link_pattern_friend_class_template`, `Ast::link_after_pattern_friend`,
+    /// spec/ast.md §4.4); `t` stays the first declaration of its own chain.
+    fn link_after_pattern_friend_class(&mut self, t: DeclId, keyword: TagKeyword) {
+        let n = *self.ast.decls.get(t);
+        let (Some(ctx), Some(sym)) = (n.ctx(), n.name().as_ident()) else { return };
+        let key = self.pattern_friend_class_key(ctx, sym);
+        if n.has(DeclFlags::INVALID)
+            || n.kind() != DeclKind::ClassTemplate
+            || !matches!(self.kind_of(key.0), DeclKind::Namespace | DeclKind::TranslationUnit)
+            || self.ast.prev(t).is_some()
+            || self.ast.first(t) != t
+        {
+            return;
+        }
+        let Some(friends) = self.pattern_friend_class_firsts.get(&key) else { return };
+        let matched: Vec<DeclId> = friends
+            .iter()
+            .copied()
+            .filter(|&x| self.joins_pattern_friend_class(x, keyword))
+            .collect();
+        let linked = self.link_after_pattern_friends(t, &matched);
+        self.unlist_pattern_friend_classes(key, &linked);
+    }
+
+    /// WP-5134: `inst`, a friend class template a specialization of a
+    /// templated class instantiated from `x`, its pattern's friend that is
+    /// the first declaration of its entity (or one linked off such a
+    /// friend's group), declares that class template first in its namespace:
+    /// it is keyed by the friend that keys the entity, as a later class
+    /// template declaration of the namespace is
+    /// (`link_after_pattern_friend_class`).
+    pub(crate) fn link_instantiated_pattern_friend_class(&mut self, inst: DeclId, x: DeclId) {
+        let n = *self.ast.decls.get(x);
+        let (Some(ctx), Some(sym)) = (n.ctx(), n.name().as_ident()) else { return };
+        let key = self.pattern_friend_class_key(ctx, sym);
+        let x = self.ast.first(x);
+        if self.ast.decls.get(inst).ctx().map(|c| self.pattern_friend_class_key(c, sym))
+            != Some(key)
+            || self.ast.prev(inst).is_some()
+            || self.ast.first(inst) != inst
+            || !self.pattern_friend_class_firsts.get(&key).is_some_and(|v| v.contains(&x))
+        {
+            return;
+        }
+        let linked = self.link_after_pattern_friends(inst, &[x]);
+        self.unlist_pattern_friend_classes(key, &linked);
+    }
+
+    /// WP-5134: `p`, the imported pattern of a friend class template of a
+    /// templated class that its module unit listed as the first declaration
+    /// of its entity (`list_pattern_friend_class_first`), is listed again
+    /// to key a later class template of its namespace in this unit.
+    pub(crate) fn list_imported_pattern_friend_class(&mut self, p: DeclId) {
+        let t = self.ast.described_template(p).unwrap_or(p);
+        let n = *self.ast.decls.get(t);
+        let (Some(ctx), Some(sym)) = (n.ctx(), n.name().as_ident()) else { return };
+        if n.kind() != DeclKind::ClassTemplate || self.ast.first(t) != t {
+            return;
+        }
+        let key = self.pattern_friend_class_key(ctx, sym);
+        let v = self.pattern_friend_class_firsts.entry(key).or_default();
+        if !v.contains(&t) {
+            v.push(t);
+        }
+    }
+
+    /// Drops `linked` from [`Sema::pattern_friend_class_firsts`]`[key]`.
+    fn unlist_pattern_friend_classes(&mut self, key: (DeclId, Symbol), linked: &[DeclId]) {
+        if let Some(v) = self.pattern_friend_class_firsts.get_mut(&key) {
+            v.retain(|y| !linked.contains(y));
+            if v.is_empty() {
+                self.pattern_friend_class_firsts.remove(&key);
+            }
+        }
+    }
+
+    /// WP-5134: links `d`, a friend class template just declared in its own
+    /// record, with its entity: in a templated class (`dependent`), as a
+    /// pattern friend (`link_pattern_friend_class_template`); in a
+    /// non-templated class, when it redeclares nothing, it declares the
+    /// template in its namespace now, as a declaration outside the class
+    /// does, so it is keyed by a pattern friend that declared it first
+    /// (`link_after_pattern_friend_class`, spec/ast.md §4.4).
+    fn link_new_friend_class_template(
+        &mut self,
+        d: DeclId,
+        prev: Option<DeclId>,
+        keyword: TagKeyword,
+        (ns, n): (DeclId, Symbol),
+        dependent: bool,
+    ) {
+        if dependent {
+            self.link_pattern_friend_class_template(d, prev, keyword, (ns, n));
+        } else if prev.is_none()
+            && let Some(t) = self.friend_class_template
+        {
+            self.link_after_pattern_friend_class(t, keyword);
+        }
+    }
+
     /// `template<class U> friend class X;` ([temp.friend]/1): `X` names
     /// a class template of the innermost enclosing namespace (its
     /// injected-class-name is not considered), else declares one there,
@@ -13823,6 +14211,7 @@ impl Sema<'_, '_> {
         self.mark_pattern_next();
         let d = self.builder().record(h, Self::tag_kind_of(keyword), None);
         self.friend_class_template = self.finish_template_pattern(d);
+        self.link_new_friend_class_template(d, prev, keyword, (ns, n), dependent);
         let candidate = if dependent {
             prev.and_then(|p| self.ast.described_template(p))
         } else {

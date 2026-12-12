@@ -1317,6 +1317,8 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdDeclData", "compound_literal", D, E),
     cold("ColdDeclData", "init_fp", D, Role::Record("fp::FpOverride")),
     cold("ColdDeclData", "closure_owner", D, D),
+    cold("ColdDeclData", "pattern_friend_key", D, D),
+    cold("ColdDeclData", "pattern_friend_keyed", D, D),
     cold("ColdDeclData", "written_ns", D, D),
     cold("ColdDeclData", "friend_form", D, Role::Value("friend_forms row")),
     cold("ColdDeclData", "friend_spec_locs", D, Role::Record("friend_form::FriendDeclSpecLocs")),

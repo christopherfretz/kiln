@@ -11,5 +11,5 @@ odr-use not-used - "D::D(const D &)"
 odr-use unknown(trivial-destructor) - "A::~A()"
 odr-use not-used - "D::D(D &&)"
 odr-use used implicit,virtual "C::~C()" witness 28:4
-odr-use used implicit,class-allocation "C::operator delete(void *)" witness 28:4
+odr-use used implicit,class-allocation "C::operator delete(void *)" witness 28:4 in "C::~C()"
 odr-use not-used - "C::operator=(const C &)"

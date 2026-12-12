@@ -34,3 +34,4 @@ template <class T> int t6() { int a[&gs.sh != nullptr ? 2 : 1]; return (int)size
 int u6 = t6<int>();
 template <class T> int t7() { X<&vt<int>> x; X<&S::svt<int>> y; X<&gs.svt<long>> z; (void)x; (void)y; (void)z; return 0; }
 int u7 = t7<int>();
+int u3 = t3<int>(); // an instantiated unit holds the witness
