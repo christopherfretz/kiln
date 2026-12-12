@@ -1,0 +1,26 @@
+12:20-12:21  type  'T' -> T@12:17 in=IC@12:32
+12:54-12:55  type  'T' -> T@12:17 in=IC::value@12:56
+12:64-12:65  expr  'V' -> V@12:22 in=IC::value@12:56
+14:30-14:31  type  'T' -> T@14:17 in=PS@14:27
+14:27-14:29  spec-target  'PS' -> PS@13:41 in=PS@14:27
+15:31-15:32  type  'T' -> T@15:17 in=CT@15:49
+15:28-15:30  nns  'PS' -> PS@13:41 in=CT@15:49
+15:35-15:40  expr  'value' -> (dependent) q=15:28 in=CT@15:49 dep-lookup=type-member
+15:35-15:40  expr  'value' -> PS<int>::value@14:62 spec=<deduction guide for CT><int, 1>@15:54
+15:57-15:58  type  'T' -> T@15:17 in=(anonymous)@15:58
+15:90-15:91  expr  'V' -> V@15:24 in=CT::value@15:82
+17:29-17:30  type  'T' -> T@17:17 in=Q@17:27
+17:46-17:48  template  'CT' -> CT@15:49 in=Q@17:27
+17:49-17:50  type  'T' -> T@17:17 in=Q@17:27
+17:27-17:28  spec-target  'Q' -> Q@16:41 in=Q@17:27
+18:15-18:16  nns  'Q' -> Q@16:41 in=static_assert@18:1
+18:23-18:28  expr  'value' -> Q<int>::value@17:80 q=18:15 in=static_assert@18:1
+keys  key=partial:PS@14:27<int, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:PS@14:27<int, void> place=subst:partial:Q@17:27<int, void>
+keys  key=partial:PS@14:27<int, void> root[0]=int
+keys  key=partial:PS@14:27<int, void> root[1]=void
+keys  key=partial:Q@17:27<int, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:Q@17:27<int, void> place=written:nns@18:15
+keys  key=partial:Q@17:27<int, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Q@17:27<int, void> root[0]=int
+keys  key=partial:Q@17:27<int, void> root[1]=decltype(void(CT<int, 1>(int())))
