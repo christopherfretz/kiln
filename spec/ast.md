@@ -12819,7 +12819,7 @@ name>, <n> files)`, `unrecorded  module <key> keys left out (<k> keys,
 the keyed table, and with keys on it differs only by these lines.
 A key with a discarded-only mark (§18.14.13) has one more line per named
 root after its other lines, `keys  key=<...> discarded-only=candidate:<the
-candidate as a function key prints it>@<its first declaration's
+candidate exactly as a `deduce:` key header prints the function>@<its first declaration's
 position> for=<the place as an attempt line prints it>@<the call's
 position>`, the last one ending in ` more=<n>` when roots are not named;
 the census dump adds `census-discarded-only-keys`, `-roots`, `-more` and
@@ -12948,8 +12948,9 @@ specialization match and a variable template, a candidate discarded in
 one call and viable in another in both orders, nesting both ways,
 candidates tried in a discarded template's default argument, a class
 instantiated in a trial and used later, operators, constructor and
-conversion sets, guides, seventeen roots, the two pinned limits, the
-unchanged account and two PCH files), the rollback rule and the
+conversion sets, guides, seventeen roots, two candidates that differ
+only in their return type, the two pinned limits, the unchanged account,
+two PCH files and a module unit with its image), the rollback rule and the
 selection check in `crates/kiln_sema/src/discard_marks.rs`, and the
 two-pass harness (`cargo xtask written-refs discard-check`).
 
@@ -15775,13 +15776,22 @@ live; it never rebinds. Marks already set are cleared by a rollback.
 **Carriage.** A PCH or a module image does not carry the use graph yet:
 a key carried from a prefix or an image has no node, so it is live in
 the consumer and never marked (fail closed), and neither section holds
-marks. The PCH and module tests pin this until the dead subgraph is
-carried.
+marks. `discard-mark-pch-trial-in-prefix.cpp` and
+`discard-mark-pch-use-in-prefix.cpp` pin it for a PCH (the prefix's keys
+unmarked, the unit's own trial marked), and
+`discard-mark-module-image.cpp` for a module image (the importer shows
+the unit's partial-match key unmarked; `discard-mark-module-unit.cpp`
+pins the same unit's own dump, where it is marked), until the dead
+subgraph is carried.
 
 **API.** `subst_discard_marks(key)` (the `(key, root)` pairs, empty when
 not marked), `subst_discard_more(key)` (roots not named),
-`discard_trial(id)`, `discard_candidate_designator(id)` (the candidate as
-a function key prints it, with the position of its first declaration),
+`discard_trial(id)`, `discard_candidate_designator(id)` (the candidate in
+exactly the function key form a `deduce:` key header prints, return
+type, template head and requires-clause included, then `@` and the
+position of its first declaration; two overloads that differ only in
+their return type get distinct designators,
+`discard-mark-return-type-designators.cpp`),
 `subst_discard_marked_len()`.
 
 **Driver.** On whenever keys are (`-fkiln-written-ref-keys`); the hidden
