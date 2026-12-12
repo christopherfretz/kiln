@@ -1,0 +1,498 @@
+diff --git a/crates/kiln_ast/src/written_refs.rs b/crates/kiln_ast/src/written_refs.rs
+index 411f9dec5..eea2bab79 100644
+--- a/crates/kiln_ast/src/written_refs.rs
++++ b/crates/kiln_ast/src/written_refs.rs
+@@ -33,6 +33,9 @@ mod marks;
+ mod ns_layout;
+ #[path = "written_refs_search.rs"]
+ mod search;
++#[path = "written_refs_selcov.rs"]
++mod selcov;
++pub use selcov::{CoverageGap, PatternPart, SelectionCoverage, SelectionCoverageIndex, SiteGroup};
+ #[path = "written_refs_spelling.rs"]
+ mod spelling;
+ #[path = "written_refs_subst.rs"]
+diff --git a/crates/kiln_ast/src/written_refs_selcov.rs b/crates/kiln_ast/src/written_refs_selcov.rs
+new file mode 100644
+index 000000000..15c525208
+--- /dev/null
++++ b/crates/kiln_ast/src/written_refs_selcov.rs
+@@ -0,0 +1,461 @@
++//! Selection coverage of pattern sites: a prototype of
++//! docs/design/wp-5165-selection-coverage.md.
++//!
++//! Everything here is a query on the finished tables. Nothing is recorded
++//! while parsing, so the cost is zero until a query runs. The prototype
++//! uses the region spans that `-fkiln-written-ref-keys` records today
++//! (function templates, template-heads, partial specializations); the
++//! design's step 1 makes those spans total for redeclared declarations.
++
++use std::fmt::Write as _;
++
++use kiln_source::fx::FxHashMap;
++use kiln_source::{FileId, SourceManager};
++
++use super::{
++    QualLink, REF_DEPENDENT, RegionPart, RegionSpan, SubstKeyId, SubstKind, WrittenRefId,
++    WrittenRefs, dump_position,
++};
++use crate::Ast;
++use crate::decl::DeclKind;
++use crate::ids::DeclId;
++
++/// A part of one written declaration: a run of main-table entries that a
++/// substitution reads as a unit.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct PatternPart {
++    /// The written declaration whose region table holds the span.
++    pub decl: DeclId,
++    /// The span (`part`, `index`, `[lo, hi)`).
++    pub span: RegionSpan,
++    /// The span's position among `decl`'s spans of the same part and index,
++    /// in source order.
++    pub ordinal: u16,
++}
++
++/// Why a pattern site's selections may be missing from its rows.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum CoverageGap {
++    /// Not a dependent pattern entry.
++    NotPattern,
++    /// Recording or substitution keys were off: no part spans exist.
++    KeysOff,
++    /// The table has an unrecorded source.
++    Unrecorded,
++    /// The site's declaration is one of several declarations of its entity
++    /// and the site lies in no recorded part of it.
++    UnclassifiedPosition {
++        /// The declaration that owns the site.
++        owner: DeclId,
++    },
++    /// Another declaration of the entity has no region table.
++    NoRegion {
++        /// That declaration.
++        decl: DeclId,
++    },
++    /// Another declaration writes this part with a different shape.
++    TwinShape {
++        /// That declaration.
++        decl: DeclId,
++    },
++    /// A paired dependent entry found other declarations at its definition.
++    TwinFound {
++        /// The declaration that holds the twin.
++        decl: DeclId,
++        /// The twin of the first entry that differs.
++        at: WrittenRefId,
++    },
++    /// A miss applies to the site or to one of its twins.
++    Miss {
++        /// Its index in `spec_misses()`.
++        index: u32,
++    },
++    /// A committed key over the site's part has an open account.
++    KeyAccount {
++        /// The key.
++        key: SubstKeyId,
++    },
++}
++
++/// The answer for one pattern site.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum SelectionCoverage {
++    /// Every selection a substitution of this unit made at the site is a
++    /// row of the site or of one of its twins. No rows: none was made.
++    Complete,
++    /// A selection may be missing.
++    Incomplete(CoverageGap),
++}
++
++/// A pattern site with the sites that stand for the same written name in
++/// the other declarations of its entity.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct SiteGroup {
++    /// The part the site lies in; `None` when its entity has one declaration
++    /// and no span covers the site.
++    pub part: Option<PatternPart>,
++    /// The parts paired with `part`, one per other declaration that writes it.
++    pub twin_parts: Vec<PatternPart>,
++    /// The twins of the site, one per element of `twin_parts`.
++    pub twins: Vec<WrittenRefId>,
++}
++
++/// Whether one declaration alone writes a part of this kind.
++const fn unique_part(part: RegionPart) -> bool {
++    matches!(
++        part,
++        RegionPart::DefaultArg
++            | RegionPart::AliasType
++            | RegionPart::Explicit
++            | RegionPart::BaseClause
++            | RegionPart::VarInit
++            | RegionPart::ConstexprBody
++    )
++}
++
++/// What the queries read, built once from the finished tables and held by
++/// the client. Nothing in it is recorded while parsing.
++#[derive(Clone, Debug, Default)]
++pub struct SelectionCoverageIndex {
++    /// Every non-empty span with its written declaration.
++    spans: Vec<(DeclId, RegionSpan)>,
++    /// Per entry: one more than the index in `spans` of the innermost span
++    /// that holds it, or 0.
++    innermost: Vec<u32>,
++    /// Per written declaration: the committed keys over its region whose
++    /// account is open.
++    open_keys: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>>,
++    /// Per miss: the first declarations it can belong to.
++    miss_owners: Vec<Vec<DeclId>>,
++}
++
++impl WrittenRefs {
++    /// Builds the index the coverage queries read.
++    pub fn selection_coverage_index(&self, ast: &Ast) -> SelectionCoverageIndex {
++        // A template parameter's own spans (its default argument, its type)
++        // repeat spans of the declaration whose head declares it; the part
++        // belongs to that declaration, which is the one that can be redeclared.
++        let is_parm = |d: DeclId| {
++            matches!(
++                ast.decls.get(d).kind(),
++                DeclKind::TemplateTypeParm
++                    | DeclKind::NonTypeTemplateParm
++                    | DeclKind::TemplateTemplateParm
++            )
++        };
++        let mut spans: Vec<(DeclId, RegionSpan)> = Vec::new();
++        for (decl, list) in self.subst_regions() {
++            spans.extend(list.iter().filter(|s| s.lo < s.hi).map(|&s| (decl, s)));
++        }
++        // Widest first, so that painting leaves each entry with its
++        // innermost span; a parameter's copy before its declaration's.
++        spans.sort_by_key(|&(d, s)| (std::cmp::Reverse(s.hi - s.lo), !is_parm(d), s.lo, d));
++        let mut innermost = vec![0u32; self.len()];
++        for (n, &(_, s)) in spans.iter().enumerate() {
++            let hi = (s.hi as usize).min(innermost.len());
++            let lo = (s.lo as usize).min(hi);
++            innermost[lo..hi].fill(n as u32 + 1);
++        }
++        let mut open_keys: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>> = FxHashMap::default();
++        for (key, k) in self.subst_keys() {
++            if k.unaccounted() != Some(0) {
++                open_keys.entry(self.subst_region_decl(ast, key)).or_default().push((k.kind, key));
++            }
++        }
++        let miss_owners =
++            self.spec_misses().iter().map(|m| Self::miss_owners(ast, m.spec)).collect();
++        SelectionCoverageIndex { spans, innermost, open_keys, miss_owners }
++    }
++
++    /// The non-empty spans of `decl` with each one's ordinal.
++    fn parts_of_decl(&self, decl: DeclId) -> Vec<PatternPart> {
++        let mut spans: Vec<RegionSpan> =
++            self.subst_region_spans(decl).iter().copied().filter(|s| s.lo < s.hi).collect();
++        spans.sort_unstable_by_key(|s| (s.part, s.index, s.lo, s.hi));
++        let mut out: Vec<PatternPart> = Vec::with_capacity(spans.len());
++        for span in spans {
++            let ordinal = match out.last() {
++                Some(p) if p.span.part == span.part && p.span.index == span.index => p.ordinal + 1,
++                _ => 0,
++            };
++            out.push(PatternPart { decl, span, ordinal });
++        }
++        out
++    }
++
++    /// The innermost recorded part that holds entry `id`.
++    pub fn pattern_part_of(
++        &self,
++        ix: &SelectionCoverageIndex,
++        id: WrittenRefId,
++    ) -> Option<PatternPart> {
++        let n = *ix.innermost.get(id.index())?;
++        let (decl, span) = *ix.spans.get((n as usize).checked_sub(1)?)?;
++        self.parts_of_decl(decl).into_iter().find(|p| p.span == span)
++    }
++
++    /// The declaration that owns entry `id`: its `enclosing`, lifted from a
++    /// function or template parameter to what declares it.
++    fn site_owner(&self, ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
++        let mut d = self.get(id).enclosing?;
++        for _ in 0..8 {
++            match ast.decls.get(d).kind() {
++                DeclKind::ParmVar
++                | DeclKind::TemplateTypeParm
++                | DeclKind::NonTypeTemplateParm
++                | DeclKind::TemplateTemplateParm => d = ast.decls.get(d).ctx()?,
++                _ => break,
++            }
++        }
++        Some(d)
++    }
++
++    /// Whether the entries of `a` and `b` pair by position. `Err` names the
++    /// first twin whose definition-time found set differs.
++    fn parts_pair(&self, ast: &Ast, a: RegionSpan, b: RegionSpan) -> Result<bool, WrittenRefId> {
++        if a.hi - a.lo != b.hi - b.lo {
++            return Ok(false);
++        }
++        for off in 0..(a.hi - a.lo) {
++            let (ia, ib) = ((a.lo + off) as usize, (b.lo + off) as usize);
++            let (ea, eb) = (&self.entries[ia], &self.entries[ib]);
++            if ea.role != eb.role
++                || ea.flags != eb.flags
++                || ea.extra_flags != eb.extra_flags
++                || ea.how != eb.how
++            {
++                return Ok(false);
++            }
++            let same_link = match (ea.qualifier.link(), eb.qualifier.link()) {
++                (QualLink::Entry(x), QualLink::Entry(y)) => {
++                    let (x, y) = (x.index() as u32, y.index() as u32);
++                    if a.lo <= x && x < a.hi {
++                        b.lo <= y && y < b.hi && x - a.lo == y - b.lo
++                    } else {
++                        x == y
++                    }
++                }
++                (x, y) => x == y,
++            };
++            if !same_link {
++                return Ok(false);
++            }
++            if ea.flags & REF_DEPENDENT != 0 {
++                let (fa, fb) = (
++                    self.found_set_id(WrittenRefId::from_index(ia)),
++                    self.found_set_id(WrittenRefId::from_index(ib)),
++                );
++                if fa != fb {
++                    return Err(WrittenRefId::from_index(ib));
++                }
++                continue;
++            }
++            let same_entity = match (ea.entity, eb.entity) {
++                (None, None) => true,
++                (Some(x), Some(y)) => {
++                    let (kx, ky) = (ast.decls.get(x).kind(), ast.decls.get(y).kind());
++                    match (ast.template_parm(x), ast.template_parm(y)) {
++                        (Some(px), Some(py)) => {
++                            kx == ky && px.depth == py.depth && px.index == py.index
++                        }
++                        (None, None) if kx == DeclKind::ParmVar && ky == DeclKind::ParmVar => true,
++                        (None, None) => ast.first(x) == ast.first(y),
++                        _ => false,
++                    }
++                }
++                _ => false,
++            };
++            if !same_entity {
++                return Ok(false);
++            }
++        }
++        Ok(true)
++    }
++
++    /// The group of pattern site `id`: the site's part and its twins in the
++    /// other declarations of its entity.
++    pub fn selection_group(
++        &self,
++        ast: &Ast,
++        ix: &SelectionCoverageIndex,
++        id: WrittenRefId,
++    ) -> Result<SiteGroup, CoverageGap> {
++        if id.index() >= self.len() || self.get(id).flags & REF_DEPENDENT == 0 {
++            return Err(CoverageGap::NotPattern);
++        }
++        if !self.subst_keys_on() {
++            return Err(CoverageGap::KeysOff);
++        }
++        let Some(part) = self.pattern_part_of(ix, id) else {
++            let owner = self.site_owner(ast, id).ok_or(CoverageGap::NotPattern)?;
++            if ast.redecls_of(owner).nth(1).is_some() {
++                return Err(CoverageGap::UnclassifiedPosition { owner });
++            }
++            return Ok(SiteGroup { part: None, twin_parts: Vec::new(), twins: Vec::new() });
++        };
++        let mut group = SiteGroup { part: Some(part), twin_parts: Vec::new(), twins: Vec::new() };
++        if unique_part(part.span.part) {
++            return Ok(group);
++        }
++        for other in ast.redecls_of(part.decl) {
++            if other == part.decl {
++                continue;
++            }
++            if !self.has_subst_region(other) {
++                return Err(CoverageGap::NoRegion { decl: other });
++            }
++            let twin = self.parts_of_decl(other).into_iter().find(|p| {
++                p.span.part == part.span.part
++                    && p.span.index == part.span.index
++                    && p.ordinal == part.ordinal
++            });
++            // A declaration that does not write the part has no copy of the
++            // site.
++            let Some(twin) = twin else { continue };
++            match self.parts_pair(ast, part.span, twin.span) {
++                Ok(true) => {}
++                Ok(false) => return Err(CoverageGap::TwinShape { decl: other }),
++                Err(at) => return Err(CoverageGap::TwinFound { decl: other, at }),
++            }
++            let off = id.index() as u32 - part.span.lo;
++            group.twin_parts.push(twin);
++            group.twins.push(WrittenRefId::from_index((twin.span.lo + off) as usize));
++        }
++        Ok(group)
++    }
++
++    /// The written declarations a miss owned by `spec` can belong to, as
++    /// first declarations.
++    fn miss_owners(ast: &Ast, spec: DeclId) -> Vec<DeclId> {
++        let mut out = vec![ast.first(spec)];
++        let written = Self::subst_written_decl(ast, spec);
++        out.push(ast.first(written));
++        for d in [spec, written] {
++            if let Some((_, info)) = ast.spec_info(d) {
++                out.push(ast.first(info.template));
++                out.push(ast.first(Self::subst_written_decl(ast, info.from)));
++            }
++            if let Some(t) = ast.described_template(d) {
++                out.push(ast.first(t));
++            }
++        }
++        out
++    }
++
++    /// Whether every selection made at pattern site `id` by a substitution
++    /// of this unit is a row of the site or of one of its twins.
++    pub fn selection_coverage(
++        &self,
++        ast: &Ast,
++        ix: &SelectionCoverageIndex,
++        id: WrittenRefId,
++    ) -> SelectionCoverage {
++        let group = match self.selection_group(ast, ix, id) {
++            Ok(g) => g,
++            Err(gap) => return SelectionCoverage::Incomplete(gap),
++        };
++        if !self.unrecorded().is_empty() {
++            return SelectionCoverage::Incomplete(CoverageGap::Unrecorded);
++        }
++        let members: Vec<WrittenRefId> =
++            std::iter::once(id).chain(group.twins.iter().copied()).collect();
++        let mut owners: Vec<DeclId> = Vec::new();
++        for &m in &members {
++            if let Some(o) = self.site_owner(ast, m) {
++                owners.push(ast.first(o));
++                if let Some(t) = ast.described_template(o) {
++                    owners.push(ast.first(t));
++                }
++            }
++        }
++        for p in group.part.iter().chain(&group.twin_parts) {
++            owners.push(ast.first(p.decl));
++        }
++        for (index, m) in self.spec_misses().iter().enumerate() {
++            let applies = m.spec == ast.tu
++                || members.iter().any(|&e| self.get(e).range.lo == m.at)
++                || ix.miss_owners[index].iter().any(|o| owners.contains(o));
++            if applies {
++                return SelectionCoverage::Incomplete(CoverageGap::Miss { index: index as u32 });
++            }
++        }
++        if let Some(part) = group.part {
++            let decls = std::iter::once(part.decl).chain(group.twin_parts.iter().map(|p| p.decl));
++            for d in decls {
++                let mut open = ix.open_keys.get(&d).into_iter().flatten();
++                if let Some(&(_, key)) = open.find(|(k, _)| part.span.part.belongs_to(*k)) {
++                    return SelectionCoverage::Incomplete(CoverageGap::KeyAccount { key });
++                }
++            }
++        }
++        SelectionCoverage::Complete
++    }
++
++    /// One line per dependent entry: its coverage, its twins and the number
++    /// of rows of the group.
++    pub fn dump_selection_coverage(
++        &self,
++        ast: &Ast,
++        sm: &SourceManager,
++        main: Option<FileId>,
++    ) -> String {
++        let pos = |id: WrittenRefId| {
++            let (f, lc) = dump_position(sm, main, self.get(id).range.lo);
++            f + &lc
++        };
++        let ix = self.selection_coverage_index(ast);
++        // Rows per entry, by specialization and by key.
++        let mut keyed = vec![0usize; self.len()];
++        for (key, _) in self.subst_keys() {
++            for r in self.subst_rows(key) {
++                keyed[r.entry.index()] += 1;
++            }
++        }
++        for (_, r) in self.specs() {
++            keyed[r.entry.index()] += 1;
++        }
++        let mut out = String::new();
++        for (id, e) in self.iter() {
++            if e.flags & REF_DEPENDENT == 0 {
++                continue;
++            }
++            let _ = write!(out, "coverage  {}  ", pos(id));
++            match self.selection_coverage(ast, &ix, id) {
++                SelectionCoverage::Complete => out.push_str("complete"),
++                SelectionCoverage::Incomplete(gap) => {
++                    let why = match gap {
++                        CoverageGap::NotPattern => "not-pattern".to_owned(),
++                        CoverageGap::KeysOff => "keys-off".to_owned(),
++                        CoverageGap::Unrecorded => "unrecorded".to_owned(),
++                        CoverageGap::UnclassifiedPosition { .. } => "unclassified-position".into(),
++                        CoverageGap::NoRegion { .. } => "twin-no-region".to_owned(),
++                        CoverageGap::TwinShape { .. } => "twin-shape".to_owned(),
++                        CoverageGap::TwinFound { at, .. } => format!("twin-found@{}", pos(at)),
++                        CoverageGap::Miss { index } => format!("miss#{index}"),
++                        CoverageGap::KeyAccount { key } => format!("key-account#{}", key.index()),
++                    };
++                    let _ = write!(out, "incomplete({why})");
++                }
++            }
++            if let Ok(g) = self.selection_group(ast, &ix, id) {
++                if let Some(p) = g.part {
++                    let _ = write!(out, " part={:?}[{}]", p.span.part, p.span.index);
++                }
++                let mut rows = keyed[id.index()];
++                if !g.twins.is_empty() {
++                    out.push_str(" twins=");
++                    for (n, &t) in g.twins.iter().enumerate() {
++                        if n != 0 {
++                            out.push(',');
++                        }
++                        out.push_str(&pos(t));
++                        rows += keyed[t.index()];
++                    }
++                }
++                let _ = write!(out, " rows={rows}");
++            }
++            out.push('\n');
++        }
++        out
++    }
++}
+diff --git a/crates/kiln_driver/src/syntax_cmd.rs b/crates/kiln_driver/src/syntax_cmd.rs
+index 175d627fe..cedc95ebf 100644
+--- a/crates/kiln_driver/src/syntax_cmd.rs
++++ b/crates/kiln_driver/src/syntax_cmd.rs
+@@ -767,6 +767,12 @@ impl SyntaxJob<'_> {
+         if a.dump_written_refs {
+             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
+             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
++            // Prototype of docs/design/wp-5165-selection-coverage.md.
++            if a.env.var_os("KILN_DUMP_SELECTION_COVERAGE").is_some() {
++                result
++                    .output
++                    .push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
++            }
+         }
+         if a.dump_written_ref_census {
+             result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
