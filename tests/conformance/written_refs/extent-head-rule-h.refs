@@ -752,6 +752,233 @@
 337:67-337:68  type  'T' -> T@337:17 in=X23@337:26
 337:32-337:34  template  'IC' -> IC@23:32 in=X23@337:26
 338:13-338:16  template  'X23' -> X23@337:26 in=x23@338:7
+356:47-356:49  base  'IC' -> IC@23:32 in=IsC@356:41
+357:31-357:32  type  'T' -> T@357:17 in=IsC@357:27
+357:55-357:56  type  'T' -> T@357:17 in=IsC@357:27
+357:27-357:30  spec-target  'IsC' -> IsC@356:41 in=IsC@357:27
+357:63-357:65  base  'IC' -> IC@23:32 in=IsC@357:27
+360:32-360:33  type  'U' -> U@360:17 in=P8c1@360:27
+360:35-360:37  nns  'SN' -> SN@42:27 in=P8c1@360:27
+360:45-360:49  type  'type' -> OB::type@39:9 q=360:35 in=P8c1@360:27
+360:27-360:31  spec-target  'P8c1' -> P8c1@359:36 in=P8c1@360:27
+361:51-361:52  type  'U' -> U@361:17 in=X8c1@361:26
+361:54-361:58  type  'Meta' -> Meta@27:8 in=X8c1@361:26
+361:46-361:50  template  'P8c1' -> P8c1@359:36 in=X8c1@361:26
+361:42-361:45  nns  'IsC' -> IsC@356:41 in=X8c1@361:26
+361:62-361:67  expr  'value' -> (dependent) q=361:42 in=X8c1@361:26 dep-lookup=type-member
+361:62-361:67  expr  'value' -> IC<bool, false>::value@23:56 spec=X8c1@361:26 naming=IsC<P8c1<char, Meta>>@356:41
+361:62-361:67  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8c1@361:26<char> naming=IsC<P8c1<char, Meta>>@356:41
+361:33-361:35  template  'IC' -> IC@23:32 in=X8c1@361:26
+362:14-362:18  template  'X8c1' -> X8c1@361:26 in=x8c1@362:7
+363:52-363:53  type  'U' -> U@363:17 in=X8c1b@363:26
+363:55-363:59  type  'Meta' -> Meta@27:8 in=X8c1b@363:26
+363:47-363:51  template  'P8c1' -> P8c1@359:36 in=X8c1b@363:26
+363:43-363:46  nns  'IsC' -> IsC@356:41 in=X8c1b@363:26
+363:63-363:68  expr  'value' -> (dependent) q=363:43 in=X8c1b@363:26 dep-lookup=type-member
+363:63-363:68  expr  'value' -> IC<bool, false>::value@23:56 spec=X8c1b@363:26 naming=IsC<P8c1<char, Meta>>@356:41
+363:63-363:68  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8c1b@363:26<char> naming=IsC<P8c1<char, Meta>>@356:41
+363:79-363:80  type  'U' -> U@363:17 in=X8c1b@363:26
+363:69-363:71  operator  '||' -> (dependent) in=X8c1b@363:26 search=operator||:unqualified+per-instantiation(member,adl) def=0+adl
+363:69-363:71  operator  '||' -> (builtin) spec=X8c1b@363:26 how=builtin routes=none
+363:69-363:71  operator  '||' -> (builtin) key=alias:X8c1b@363:26<char> how=builtin routes=none
+363:34-363:36  template  'IC' -> IC@23:32 in=X8c1b@363:26
+364:15-364:20  template  'X8c1b' -> X8c1b@363:26 in=x8c1b@364:7
+366:51-366:52  type  'T' -> T@366:17 in=P8c6::I@366:55
+366:46-366:50  nns  'P8c6' -> P8c6@365:27 in=P8c6::I@366:55
+366:57-366:58  type  'U' -> U@366:36 in=P8c6::I@366:55
+366:60-366:62  nns  'SN' -> SN@42:27 in=P8c6::I@366:55
+366:70-366:74  type  'type' -> OB::type@39:9 q=366:60 in=P8c6::I@366:55
+366:55-366:56  spec-target  'I' -> P8c6::I@365:69 q=366:46 in=P8c6::I@366:55
+367:55-367:59  nns  'P8c6' -> P8c6@365:27 in=X8c6@367:26
+367:77-367:78  type  'U' -> U@367:17 in=X8c6@367:26
+367:80-367:84  type  'Meta' -> Meta@27:8 in=X8c6@367:26
+367:75-367:76  template  'I' -> P8c6<int>::I@365:69 q=367:55 in=X8c6@367:26
+367:42-367:45  nns  'IsC' -> IsC@356:41 in=X8c6@367:26
+367:88-367:93  expr  'value' -> (dependent) q=367:42 in=X8c6@367:26 dep-lookup=type-member
+367:88-367:93  expr  'value' -> IC<bool, false>::value@23:56 spec=X8c6@367:26 naming=IsC<P8c6<int>::I<char, Meta>>@356:41
+367:88-367:93  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8c6@367:26<char> naming=IsC<P8c6<int>::I<char, Meta>>@356:41
+367:33-367:35  template  'IC' -> IC@23:32 in=X8c6@367:26
+368:14-368:18  template  'X8c6' -> X8c6@367:26 in=x8c6@368:7
+370:20-370:22  nns  'SN' -> SN@42:27 in=P8c8@370:46
+370:30-370:34  type  'type' -> OB::type@39:9 q=370:20 in=P8c8@370:46
+370:51-370:52  type  'U' -> U@370:17 in=P8c8@370:46
+370:54-370:55  expr  'P' -> P@370:36 in=P8c8@370:46
+370:46-370:50  spec-target  'P8c8' -> P8c8@369:35 in=P8c8@370:46
+371:51-371:52  type  'U' -> U@371:17 in=X8c8@371:26
+371:55-371:59  type  'Meta' -> Meta@27:8 in=X8c8@371:26
+371:46-371:50  template  'P8c8' -> P8c8@369:35 in=X8c8@371:26
+371:42-371:45  nns  'IsC' -> IsC@356:41 in=X8c8@371:26
+371:73-371:78  expr  'value' -> (dependent) q=371:42 in=X8c8@371:26 dep-lookup=type-member
+371:73-371:78  expr  'value' -> IC<bool, false>::value@23:56 spec=X8c8@371:26 naming=IsC<P8c8<char, nullptr>>@356:41
+371:73-371:78  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8c8@371:26<char> naming=IsC<P8c8<char, nullptr>>@356:41
+371:33-371:35  template  'IC' -> IC@23:32 in=X8c8@371:26
+372:14-372:18  template  'X8c8' -> X8c8@371:26 in=x8c8@372:7
+374:48-374:53  nns  'P8c11' -> P8c11@373:27 in=P8c11<int>::I@374:60
+374:60-374:61  elaborated  'I' -> P8c11<int>::I@373:70 q=374:48 in=P8c11<int>::I@374:60
+375:39-375:44  nns  'P8c11' -> P8c11@373:27 in=P8c11<int>::I@375:51
+375:53-375:54  type  'U' -> U@375:29 in=P8c11<int>::I@375:51
+375:56-375:58  nns  'SN' -> SN@42:27 in=P8c11<int>::I@375:51
+375:66-375:70  type  'type' -> OB::type@39:9 q=375:56 in=P8c11<int>::I@375:51
+375:51-375:52  spec-target  'I' -> P8c11<int>::I@374:60 q=375:39 in=P8c11<int>::I@375:51
+376:47-376:52  nns  'P8c11' -> P8c11@373:27 in=X8c11@376:26
+376:61-376:62  type  'U' -> U@376:17 in=X8c11@376:26
+376:64-376:68  type  'Meta' -> Meta@27:8 in=X8c11@376:26
+376:59-376:60  template  'I' -> P8c11<int>::I@373:70 q=376:47 in=X8c11@376:26
+376:43-376:46  nns  'IsC' -> IsC@356:41 in=X8c11@376:26
+376:72-376:77  expr  'value' -> (dependent) q=376:43 in=X8c11@376:26 dep-lookup=type-member
+376:72-376:77  expr  'value' -> IC<bool, false>::value@23:56 spec=X8c11@376:26 naming=IsC<P8c11<int>::I<char, Meta>>@356:41
+376:72-376:77  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8c11@376:26<char> naming=IsC<P8c11<int>::I<char, Meta>>@356:41
+376:34-376:36  template  'IC' -> IC@23:32 in=X8c11@376:26
+377:15-377:20  template  'X8c11' -> X8c11@376:26 in=x8c11@377:7
+379:33-379:34  type  'U' -> U@379:17 in=P8c12@379:27
+379:36-379:40  type  'Meta' -> Meta@27:8 in=P8c12@379:27
+379:27-379:32  spec-target  'P8c12' -> P8c12@378:36 in=P8c12@379:27
+380:33-380:34  type  'U' -> U@380:17 in=P8c12@380:27
+380:36-380:41  type  'Other' -> Other@28:8 in=P8c12@380:27
+380:27-380:32  spec-target  'P8c12' -> P8c12@378:36 in=P8c12@380:27
+381:33-381:34  type  'U' -> U@381:17 in=P8c12@381:27
+381:36-381:38  nns  'SN' -> SN@42:27 in=P8c12@381:27
+381:46-381:50  type  'type' -> OB::type@39:9 q=381:36 in=P8c12@381:27
+381:27-381:32  spec-target  'P8c12' -> P8c12@378:36 in=P8c12@381:27
+382:53-382:54  type  'U' -> U@382:17 in=X8c12@382:26
+382:56-382:60  type  'Meta' -> Meta@27:8 in=X8c12@382:26
+382:47-382:52  template  'P8c12' -> P8c12@378:36 in=X8c12@382:26
+382:43-382:46  nns  'IsC' -> IsC@356:41 in=X8c12@382:26
+382:64-382:69  expr  'value' -> (dependent) q=382:43 in=X8c12@382:26 dep-lookup=type-member
+382:64-382:69  expr  'value' -> IC<bool, false>::value@23:56 spec=X8c12@382:26 naming=IsC<P8c12<char, Meta>>@356:41
+382:64-382:69  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8c12@382:26<char> naming=IsC<P8c12<char, Meta>>@356:41
+382:34-382:36  template  'IC' -> IC@23:32 in=X8c12@382:26
+383:15-383:20  template  'X8c12' -> X8c12@382:26 in=x8c12@383:7
+385:32-385:33  type  'U' -> U@385:17 in=P8d1@385:27
+385:35-385:37  nns  'SN' -> SN@42:27 in=P8d1@385:27
+385:45-385:49  type  'type' -> OB::type@39:9 q=385:35 in=P8d1@385:27
+385:27-385:31  spec-target  'P8d1' -> P8d1@384:36 in=P8d1@385:27
+386:49-386:50  type  'T' -> T@386:17 in=g8d1@386:76
+386:52-386:56  type  'Meta' -> Meta@27:8 in=g8d1@386:76
+386:44-386:48  template  'P8d1' -> P8d1@384:36 in=g8d1@386:76
+388:47-388:48  type  'U' -> U@388:17 in=X8d1@388:26
+388:42-388:46  expr  'g8d1' -> (dependent) in=X8d1@388:26 def=2+adl
+388:42-388:46  expr  'g8d1' def=g8d1@386:76
+388:42-388:46  expr  'g8d1' def=g8d1@387:35
+388:42-388:46  expr  'g8d1' -> g8d1<char>@387:35 found=g8d1@387:35 spec=X8d1@388:26 adl-ns= routes=ord(::->g8d1@387:35)
+388:42-388:46  expr  'g8d1' -> g8d1<char>@387:35 found=g8d1@387:35 key=alias:X8d1@388:26<char> adl-ns= routes=ord(::->g8d1@387:35)
+388:33-388:35  template  'IC' -> IC@23:32 in=X8d1@388:26
+389:14-389:18  template  'X8d1' -> X8d1@388:26 in=x8d1@389:7
+391:32-391:33  type  'U' -> U@391:17 in=P8d2@391:27
+391:35-391:37  nns  'SN' -> SN@42:27 in=P8d2@391:27
+391:45-391:49  type  'type' -> OB::type@39:9 q=391:35 in=P8d2@391:27
+391:27-391:31  spec-target  'P8d2' -> P8d2@390:36 in=P8d2@391:27
+391:53-391:58  base  'Base8' -> Base8@358:8 in=P8d2@391:27
+392:64-392:65  type  'U' -> U@392:17 in=X8d2@392:26
+392:67-392:71  type  'Meta' -> Meta@27:8 in=X8d2@392:26
+392:59-392:63  template  'P8d2' -> P8d2@390:36 in=X8d2@392:26
+392:76-392:81  type  'Base8' -> Base8@358:8 in=X8d2@392:26
+392:33-392:35  template  'IC' -> IC@23:32 in=X8d2@392:26
+393:14-393:18  template  'X8d2' -> X8d2@392:26 in=x8d2@393:7
+395:32-395:33  type  'U' -> U@395:17 in=P8d3@395:27
+395:35-395:37  nns  'SN' -> SN@42:27 in=P8d3@395:27
+395:45-395:49  type  'type' -> OB::type@39:9 q=395:35 in=P8d3@395:27
+395:27-395:31  spec-target  'P8d3' -> P8d3@394:36 in=P8d3@395:27
+396:83-396:84  type  'U' -> U@396:51 in=X8d3@396:60
+396:86-396:90  type  'Meta' -> Meta@27:8 in=X8d3@396:60
+396:80-396:82  template  'TT' -> TT@396:41 in=X8d3@396:60
+396:76-396:79  nns  'IsC' -> IsC@356:41 in=X8d3@396:60
+396:94-396:99  expr  'value' -> (dependent) q=396:76 in=X8d3@396:60 dep-lookup=type-member
+396:94-396:99  expr  'value' -> IC<bool, false>::value@23:56 spec=X8d3@396:60 naming=IsC<P8d3<char, Meta>>@356:41
+396:94-396:99  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8d3@396:60<P8d3, char> naming=IsC<P8d3<char, Meta>>@356:41
+396:67-396:69  template  'IC' -> IC@23:32 in=X8d3@396:60
+397:19-397:23  template  'P8d3' -> P8d3@394:36 in=x8d3@397:7
+397:14-397:18  template  'X8d3' -> X8d3@396:60 in=x8d3@397:7
+399:32-399:33  type  'U' -> U@399:17 in=P8d6@399:27
+399:35-399:37  nns  'SN' -> SN@42:27 in=P8d6@399:27
+399:45-399:49  type  'type' -> OB::type@39:9 q=399:35 in=P8d6@399:27
+399:27-399:31  spec-target  'P8d6' -> P8d6@398:36 in=P8d6@399:27
+400:36-400:37  type  'U' -> U@400:17 in=DD8d6@400:61
+400:39-400:43  type  'Meta' -> Meta@27:8 in=DD8d6@400:61
+400:31-400:35  template  'P8d6' -> P8d6@398:36 in=DD8d6@400:61
+400:27-400:30  nns  'IsC' -> IsC@356:41 in=DD8d6@400:61
+400:47-400:52  expr  'value' -> (dependent) q=400:27 in=DD8d6@400:61 dep-lookup=type-member
+400:47-400:52  expr  'value' -> IC<bool, false>::value@23:56 spec=DD8d6@400:61 naming=IsC<P8d6<char, Meta>>@356:41
+400:47-400:52  expr  'value' -> IC<bool, false>::value@23:56 key=default:DD8d6@400:61<char>#1 naming=IsC<P8d6<char, Meta>>@356:41
+401:58-401:59  type  'U' -> U@401:17 in=X8d6@401:26
+401:52-401:57  template  'DD8d6' -> DD8d6@400:61 in=X8d6@401:26
+401:68-401:69  type  'U' -> U@401:17 in=X8d6@401:26
+401:62-401:67  template  'DD8d6' -> DD8d6@400:61 in=X8d6@401:26
+401:33-401:35  template  'IC' -> IC@23:32 in=X8d6@401:26
+402:14-402:18  template  'X8d6' -> X8d6@401:26 in=x8d6@402:7
+404:32-404:33  type  'U' -> U@404:17 in=P8d7@404:27
+404:35-404:37  nns  'SN' -> SN@42:27 in=P8d7@404:27
+404:45-404:49  type  'type' -> OB::type@39:9 q=404:35 in=P8d7@404:27
+404:27-404:31  spec-target  'P8d7' -> P8d7@403:36 in=P8d7@404:27
+405:52-405:53  type  'T' -> T@405:17 in=g8d7@405:80
+405:55-405:59  type  'Meta' -> Meta@27:8 in=g8d7@405:80
+405:47-405:51  template  'P8d7' -> P8d7@403:36 in=g8d7@405:80
+407:47-407:48  type  'U' -> U@407:17 in=X8d7@407:26
+407:42-407:46  expr  'g8d7' -> (dependent) in=X8d7@407:26 def=2+adl
+407:42-407:46  expr  'g8d7' def=g8d7@405:80
+407:42-407:46  expr  'g8d7' def=g8d7@406:35
+407:42-407:46  expr  'g8d7' -> g8d7<char>@406:35 found=g8d7@406:35 spec=X8d7@407:26 adl-ns= routes=ord(::->g8d7@406:35)
+407:42-407:46  expr  'g8d7' -> g8d7<char>@406:35 found=g8d7@406:35 key=alias:X8d7@407:26<char> adl-ns= routes=ord(::->g8d7@406:35)
+407:33-407:35  template  'IC' -> IC@23:32 in=X8d7@407:26
+408:14-408:18  template  'X8d7' -> X8d7@407:26 in=x8d7@408:7
+410:32-410:33  type  'U' -> U@410:17 in=P8d8@410:27
+410:35-410:37  nns  'SN' -> SN@42:27 in=P8d8@410:27
+410:45-410:49  type  'type' -> OB::type@39:9 q=410:35 in=P8d8@410:27
+410:27-410:31  spec-target  'P8d8' -> P8d8@409:36 in=P8d8@410:27
+411:26-411:30  type  'Meta' -> Meta@27:8 in=p8d8m@411:7
+411:15-411:19  template  'P8d8' -> P8d8@409:36 in=p8d8m@411:7
+412:46-412:47  type  'T' -> T@412:17 in=X8d8@412:26
+412:42-412:45  nns  'IsC' -> IsC@356:41 in=X8d8@412:26
+412:50-412:55  expr  'value' -> (dependent) q=412:42 in=X8d8@412:26 dep-lookup=type-member
+412:50-412:55  expr  'value' -> IC<bool, false>::value@23:56 spec=X8d8@412:26 naming=IsC<P8d8<char, Meta>>@356:41
+412:50-412:55  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8d8@412:26<P8d8<char, Meta>> naming=IsC<P8d8<char, Meta>>@356:41
+412:33-412:35  template  'IC' -> IC@23:32 in=X8d8@412:26
+413:19-413:24  type  'p8d8m' -> p8d8m@411:7 in=x8d8@413:7
+413:14-413:18  template  'X8d8' -> X8d8@412:26 in=x8d8@413:7
+415:32-415:33  type  'U' -> U@415:17 in=P8d9@415:27
+415:35-415:37  nns  'SN' -> SN@42:27 in=P8d9@415:27
+415:45-415:49  type  'type' -> OB::type@39:9 q=415:35 in=P8d9@415:27
+415:27-415:31  spec-target  'P8d9' -> P8d9@414:36 in=P8d9@415:27
+417:57-417:58  type  'A' -> A@417:17 in=n8d9@417:35
+417:60-417:61  operator  ',' -> (dependent) in=n8d9@417:35 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+417:86-417:87  type  'A' -> A@417:17 in=n8d9@417:35
+418:52-418:53  type  'U' -> U@418:17 in=X8d9@418:26
+418:55-418:59  type  'Meta' -> Meta@27:8 in=X8d9@418:26
+418:47-418:51  template  'P8d9' -> P8d9@414:36 in=X8d9@418:26
+418:42-418:46  expr  'n8d9' -> (dependent) in=X8d9@418:26 def=2+adl
+418:42-418:46  expr  'n8d9' def=n8d9@416:35
+418:42-418:46  expr  'n8d9' def=n8d9@417:35
+418:42-418:46  expr  'n8d9' -> n8d9<P8d9<char, Meta>>@416:35 found=n8d9@416:35 spec=X8d9@418:26 adl-ns= routes=ord(::->n8d9@416:35)
+418:42-418:46  expr  'n8d9' -> n8d9<P8d9<char, Meta>>@416:35 found=n8d9@416:35 key=alias:X8d9@418:26<char> adl-ns= routes=ord(::->n8d9@416:35)
+418:33-418:35  template  'IC' -> IC@23:32 in=X8d9@418:26
+419:14-419:18  template  'X8d9' -> X8d9@418:26 in=x8d9@419:7
+421:32-421:33  type  'U' -> U@421:17 in=P8k1@421:27
+421:35-421:40  type  'Other' -> Other@28:8 in=P8k1@421:27
+421:27-421:31  spec-target  'P8k1' -> P8k1@420:36 in=P8k1@421:27
+422:51-422:52  type  'U' -> U@422:17 in=X8k1@422:26
+422:54-422:58  type  'Meta' -> Meta@27:8 in=X8k1@422:26
+422:46-422:50  template  'P8k1' -> P8k1@420:36 in=X8k1@422:26
+422:42-422:45  nns  'IsC' -> IsC@356:41 in=X8k1@422:26
+422:62-422:67  expr  'value' -> (dependent) q=422:42 in=X8k1@422:26 dep-lookup=type-member
+422:62-422:67  expr  'value' -> IC<bool, false>::value@23:56 spec=X8k1@422:26 naming=IsC<P8k1<char, Meta>>@356:41
+422:62-422:67  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8k1@422:26<char> naming=IsC<P8k1<char, Meta>>@356:41
+422:33-422:35  template  'IC' -> IC@23:32 in=X8k1@422:26
+423:14-423:18  template  'X8k1' -> X8k1@422:26 in=x8k1@423:7
+425:33-425:34  type  'U' -> U@425:17 in=P8k10@425:27
+425:36-425:40  type  'Meta' -> Meta@27:8 in=P8k10@425:27
+425:27-425:32  spec-target  'P8k10' -> P8k10@424:36 in=P8k10@425:27
+426:54-426:55  type  'U' -> U@426:17 in=X8k10@426:26
+426:57-426:61  type  'Meta' -> Meta@27:8 in=X8k10@426:26
+426:48-426:53  template  'P8k10' -> P8k10@424:36 in=X8k10@426:26
+426:44-426:47  nns  'IsC' -> IsC@356:41 in=X8k10@426:26
+426:65-426:70  expr  'value' -> (dependent) q=426:44 in=X8k10@426:26 dep-lookup=type-member
+426:65-426:70  expr  'value' -> IC<bool, false>::value@23:56 spec=X8k10@426:26 naming=IsC<P8k10<char, Meta>>@356:41
+426:65-426:70  expr  'value' -> IC<bool, false>::value@23:56 key=alias:X8k10@426:26<char> naming=IsC<P8k10<char, Meta>>@356:41
+426:43-426:44  operator  '!' -> (dependent) in=X8k10@426:26 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
+426:43-426:44  operator  '!' -> (builtin) spec=X8k10@426:26 how=builtin routes=none
+426:43-426:44  operator  '!' -> (builtin) key=alias:X8k10@426:26<char> how=builtin routes=none
+426:34-426:36  template  'IC' -> IC@23:32 in=X8k10@426:26
+427:15-427:20  template  'X8k10' -> X8k10@426:26 in=x8k10@427:7
 keys  key=alias:AA1@67:26<char> rows=0 unaccounted=1 cert=0
 keys  key=alias:AA1@67:26<char> place=subst:alias:AA2@68:26<char>
 keys  key=alias:AA1@67:26<char> place=subst:default:In4@71:45<char>#1
@@ -1102,6 +1329,91 @@ keys  key=alias:X8@89:26<char> place=written:template@90:12
 keys  key=alias:X8@89:26<char> made=spec:89:53-89:56 expr 'val' -> PS<char, Other>::val@88:72 spec=X8@89:26
 keys  key=alias:X8@89:26<char> root[0]=IC<int, PS<char, Other>::val>
 keys  key=alias:X8@89:26<char> unaccounted-misses=1
+keys  key=alias:X8c11@376:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c11@376:26<char> delegation=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void>
+keys  key=alias:X8c11@376:26<char> place=written:template@377:15
+keys  key=alias:X8c11@376:26<char> made=spec:376:72-376:77 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c11@376:26 naming=IsC<P8c11<int>::I<char, Meta>>@356:41
+keys  key=alias:X8c11@376:26<char> root[0]=IC<bool, IsC<P8c11<int>::I<char, Meta>>::value>
+keys  key=alias:X8c11@376:26<char> unaccounted-misses=1
+keys  key=alias:X8c12@382:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c12@382:26<char> delegation=partial:IsC@357:27<P8c12<char, Meta>, void>
+keys  key=alias:X8c12@382:26<char> place=written:template@383:15
+keys  key=alias:X8c12@382:26<char> made=spec:382:64-382:69 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c12@382:26 naming=IsC<P8c12<char, Meta>>@356:41
+keys  key=alias:X8c12@382:26<char> root[0]=IC<bool, IsC<P8c12<char, Meta>>::value>
+keys  key=alias:X8c12@382:26<char> unaccounted-misses=1
+keys  key=alias:X8c1@361:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c1@361:26<char> delegation=partial:IsC@357:27<P8c1<char, Meta>, void>
+keys  key=alias:X8c1@361:26<char> place=written:template@362:14
+keys  key=alias:X8c1@361:26<char> made=spec:361:62-361:67 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c1@361:26 naming=IsC<P8c1<char, Meta>>@356:41
+keys  key=alias:X8c1@361:26<char> root[0]=IC<bool, IsC<P8c1<char, Meta>>::value>
+keys  key=alias:X8c1@361:26<char> unaccounted-misses=1
+keys  key=alias:X8c1b@363:26<char> rows=2 unaccounted=1 cert=0
+keys  key=alias:X8c1b@363:26<char> delegation=partial:IsC@357:27<P8c1<char, Meta>, void>
+keys  key=alias:X8c1b@363:26<char> place=written:template@364:15
+keys  key=alias:X8c1b@363:26<char> made=spec:363:63-363:68 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c1b@363:26 naming=IsC<P8c1<char, Meta>>@356:41
+keys  key=alias:X8c1b@363:26<char> made=spec:363:69-363:71 operator '||' -> (builtin) spec=X8c1b@363:26 how=builtin routes=none
+keys  key=alias:X8c1b@363:26<char> root[0]=IC<bool, IsC<P8c1<char, Meta>>::value || sizeof(char) == 7>
+keys  key=alias:X8c1b@363:26<char> unaccounted-misses=1
+keys  key=alias:X8c6@367:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c6@367:26<char> delegation=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void>
+keys  key=alias:X8c6@367:26<char> place=written:template@368:14
+keys  key=alias:X8c6@367:26<char> made=spec:367:88-367:93 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c6@367:26 naming=IsC<P8c6<int>::I<char, Meta>>@356:41
+keys  key=alias:X8c6@367:26<char> root[0]=IC<bool, IsC<P8c6<int>::template I<char, Meta>>::value>
+keys  key=alias:X8c6@367:26<char> unaccounted-misses=1
+keys  key=alias:X8c8@371:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8c8@371:26<char> delegation=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void>
+keys  key=alias:X8c8@371:26<char> place=written:template@372:14
+keys  key=alias:X8c8@371:26<char> made=spec:371:73-371:78 expr 'value' -> IC<bool, false>::value@23:56 spec=X8c8@371:26 naming=IsC<P8c8<char, nullptr>>@356:41
+keys  key=alias:X8c8@371:26<char> root[0]=IC<bool, IsC<P8c8<char, (Meta *)nullptr>>::value>
+keys  key=alias:X8c8@371:26<char> unaccounted-misses=1
+keys  key=alias:X8d1@388:26<char> rows=1 unaccounted=0 cert=0
+keys  key=alias:X8d1@388:26<char> delegation=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1
+keys  key=alias:X8d1@388:26<char> place=written:template@389:14
+keys  key=alias:X8d1@388:26<char> made=spec:388:42-388:46 expr 'g8d1' -> g8d1<char>@387:35 found=g8d1@387:35 spec=X8d1@388:26 adl-ns= routes=ord(::->g8d1@387:35)
+keys  key=alias:X8d1@388:26<char> made=tokenless:388:50  builtin-conversion -> (builtin) in=X8d1@388:26 spec=X8d1@388:26 how=builtin
+keys  key=alias:X8d1@388:26<char> root[0]=IC<bool, g8d1<char>(0)>
+keys  key=alias:X8d2@392:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:X8d2@392:26<char> place=written:template@393:14
+keys  key=alias:X8d2@392:26<char> root[0]=IC<bool, __is_convertible(P8d2<char, Meta> *, Base8 *)>
+keys  key=alias:X8d2@392:26<char> unaccounted-misses=1
+keys  key=alias:X8d3@396:60<P8d3, char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8d3@396:60<P8d3, char> delegation=partial:IsC@357:27<P8d3<char, Meta>, void>
+keys  key=alias:X8d3@396:60<P8d3, char> place=written:template@397:14
+keys  key=alias:X8d3@396:60<P8d3, char> made=spec:396:94-396:99 expr 'value' -> IC<bool, false>::value@23:56 spec=X8d3@396:60 naming=IsC<P8d3<char, Meta>>@356:41
+keys  key=alias:X8d3@396:60<P8d3, char> root[0]=IC<bool, IsC<P8d3<char, Meta>>::value>
+keys  key=alias:X8d3@396:60<P8d3, char> unaccounted-misses=1
+keys  key=alias:X8d6@401:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:X8d6@401:26<char> delegation=default:DD8d6@400:61<char>#1
+keys  key=alias:X8d6@401:26<char> place=written:template@402:14
+keys  key=alias:X8d6@401:26<char> root[0]=IC<bool, __is_same(DD8d6<char>, DD8d6<char, true>)>
+keys  key=alias:X8d6@401:26<char> unaccounted-misses=1
+keys  key=alias:X8d7@407:26<char> rows=1 unaccounted=0 cert=0
+keys  key=alias:X8d7@407:26<char> delegation=sat:g8d7@405:80<char>
+keys  key=alias:X8d7@407:26<char> place=written:template@408:14
+keys  key=alias:X8d7@407:26<char> made=spec:407:42-407:46 expr 'g8d7' -> g8d7<char>@406:35 found=g8d7@406:35 spec=X8d7@407:26 adl-ns= routes=ord(::->g8d7@406:35)
+keys  key=alias:X8d7@407:26<char> made=tokenless:407:50  builtin-conversion -> (builtin) in=X8d7@407:26 spec=X8d7@407:26 how=builtin
+keys  key=alias:X8d7@407:26<char> root[0]=IC<bool, g8d7<char>(0)>
+keys  key=alias:X8d8@412:26<P8d8<char, Meta>> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8d8@412:26<P8d8<char, Meta>> delegation=partial:IsC@357:27<P8d8<char, Meta>, void>
+keys  key=alias:X8d8@412:26<P8d8<char, Meta>> place=written:template@413:14
+keys  key=alias:X8d8@412:26<P8d8<char, Meta>> made=spec:412:50-412:55 expr 'value' -> IC<bool, false>::value@23:56 spec=X8d8@412:26 naming=IsC<P8d8<char, Meta>>@356:41
+keys  key=alias:X8d8@412:26<P8d8<char, Meta>> root[0]=IC<bool, IsC<P8d8<char, Meta>>::value>
+keys  key=alias:X8d8@412:26<P8d8<char, Meta>> unaccounted-misses=1
+keys  key=alias:X8d9@418:26<char> rows=1 unaccounted=1 cert=0
+keys  key=alias:X8d9@418:26<char> delegation=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1
+keys  key=alias:X8d9@418:26<char> place=written:template@419:14
+keys  key=alias:X8d9@418:26<char> made=spec:418:42-418:46 expr 'n8d9' -> n8d9<P8d9<char, Meta>>@416:35 found=n8d9@416:35 spec=X8d9@418:26 adl-ns= routes=ord(::->n8d9@416:35)
+keys  key=alias:X8d9@418:26<char> root[0]=IC<bool, n8d9<P8d9<char, Meta>>(0)>
+keys  key=alias:X8d9@418:26<char> unaccounted-misses=1
+keys  key=alias:X8k10@426:26<char> rows=2 unaccounted=0 cert=1
+keys  key=alias:X8k10@426:26<char> place=written:template@427:15
+keys  key=alias:X8k10@426:26<char> made=spec:426:43-426:44 operator '!' -> (builtin) spec=X8k10@426:26 how=builtin routes=none
+keys  key=alias:X8k10@426:26<char> made=spec:426:65-426:70 expr 'value' -> IC<bool, false>::value@23:56 spec=X8k10@426:26 naming=IsC<P8k10<char, Meta>>@356:41
+keys  key=alias:X8k10@426:26<char> root[0]=IC<bool, !IsC<P8k10<char, Meta>>::value>
+keys  key=alias:X8k1@422:26<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:X8k1@422:26<char> place=written:template@423:14
+keys  key=alias:X8k1@422:26<char> made=spec:422:62-422:67 expr 'value' -> IC<bool, false>::value@23:56 spec=X8k1@422:26 naming=IsC<P8k1<char, Meta>>@356:41
+keys  key=alias:X8k1@422:26<char> root[0]=IC<bool, IsC<P8k1<char, Meta>>::value>
 keys  key=alias:X8n@97:26<char> rows=1 unaccounted=1 cert=0
 keys  key=alias:X8n@97:26<char> place=written:template@98:13
 keys  key=alias:X8n@97:26<char> made=spec:97:51-97:54 expr 'val' -> PSn<char, 1>::val@95:61 spec=X8n@97:26
@@ -1140,6 +1452,20 @@ keys  key=base-clause:SN@42:27<long> root[0]=Pick<__is_same(typename TrB<long>::
 keys  key=base-clause:SN@42:27<long> unaccounted-misses=1
 keys  key=constexpr-body:od7@209:43<char, int> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:od7@209:43<char, int> place=unplaced reason=unswept:spec-replay
+keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 fail=sema_template_implicit_instantiate_undefined
+keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 place=spec:expr@388:42 in=X8d1@388:26
+keys  key=deduce:g8d1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><char>#default1/e1 unaccounted-misses=1
+keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 rows=0 unaccounted=1 failed cert=0
+keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 fail=sema_template_implicit_instantiate_undefined
+keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 place=spec:expr@418:42 in=X8d9@418:26
+keys  key=deduce:n8d9(int) -> decltype(type-parameter-0-0() , true) template<type-parameter-0-0><P8d9<char, Meta>>#signature/e1 unaccounted-misses=1
+keys  key=default:DD8d6@400:61<char>#1 rows=1 unaccounted=1 cert=0
+keys  key=default:DD8d6@400:61<char>#1 delegation=partial:IsC@357:27<P8d6<char, Meta>, void>
+keys  key=default:DD8d6@400:61<char>#1 place=subst:alias:X8d6@401:26<char>
+keys  key=default:DD8d6@400:61<char>#1 made=spec:400:47-400:52 expr 'value' -> IC<bool, false>::value@23:56 spec=DD8d6@400:61 naming=IsC<P8d6<char, Meta>>@356:41
+keys  key=default:DD8d6@400:61<char>#1 root[0]=false
+keys  key=default:DD8d6@400:61<char>#1 unaccounted-misses=1
 keys  key=default:In11@151:76<char>#1 rows=1 unaccounted=1 cert=0
 keys  key=default:In11@151:76<char>#1 place=subst:alias:X11c@152:26<char>
 keys  key=default:In11@151:76<char>#1 made=spec:151:64-151:65 operator '(' -> (lambda)::operator()@151:39 spec=In11@151:76 how=member routes=none search=operator():member+conversions
@@ -1170,6 +1496,63 @@ keys  key=default:In4@71:45<type-parameter-0-0>#1 place=written:template@72:40
 keys  key=default:In4@71:45<type-parameter-0-0>#1 root[0]=AA1<U>
 keys  key=default:In4@71:45<type-parameter-0-0>#1 unaccounted-delegation=alias:AA1@67:26<type-parameter-0-0>
 keys  key=default:In4@71:45<type-parameter-0-0>#1 unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> place=subst:alias:X8c11@376:26<char>
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> root[0]=P8c11<int>::I<char, Meta>
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8c11<int>::I<char, Meta>, void> unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> place=subst:alias:X8c12@382:26<char>
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> root[0]=P8c12<char, Meta>
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8c12<char, Meta>, void> unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> place=subst:alias:X8c1@361:26<char>
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> place=subst:alias:X8c1b@363:26<char>
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> root[0]=P8c1<char, Meta>
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8c1<char, Meta>, void> unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> place=subst:alias:X8c6@367:26<char>
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> root[0]=P8c6<int>::I<char, Meta>
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8c6<int>::I<char, Meta>, void> unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> place=subst:alias:X8c8@371:26<char>
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> root[0]=P8c8<char, nullptr>
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8c8<char, (Meta *)nullptr>, void> unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> place=subst:alias:X8d3@396:60<P8d3, char>
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> root[0]=P8d3<char, Meta>
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8d3<char, Meta>, void> unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> place=subst:default:DD8d6@400:61<char>#1
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> root[0]=P8d6<char, Meta>
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8d6<char, Meta>, void> unaccounted-misses=1
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> rows=0 unaccounted=1 failed cert=0
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> fail=sema_template_implicit_instantiate_undefined
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> place=subst:alias:X8d8@412:26<P8d8<char, Meta>>
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> root[0]=P8d8<char, Meta>
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> root[1]=failed
+keys  key=partial:IsC@357:27<P8d8<char, Meta>, void> unaccounted-misses=1
+keys  key=partial:P8c12@379:27<char, Meta> rows=0 unaccounted=0 cert=1
+keys  key=partial:P8c12@379:27<char, Meta> place=subst:partial:IsC@357:27<P8c12<char, Meta>, void>
+keys  key=partial:P8c12@379:27<char, Meta> root[0]=char
+keys  key=partial:P8c12@379:27<char, Meta> root[1]=Meta
+keys  key=partial:P8k10@425:27<char, Meta> rows=0 unaccounted=0 cert=1
+keys  key=partial:P8k10@425:27<char, Meta> place=subst:alias:X8k10@426:26<char>
+keys  key=partial:P8k10@425:27<char, Meta> root[0]=char
+keys  key=partial:P8k10@425:27<char, Meta> root[1]=Meta
 keys  key=partial:PS21@302:27<char, Other> rows=0 unaccounted=1 cert=0
 keys  key=partial:PS21@302:27<char, Other> place=subst:alias:X21g@303:26<char>
 keys  key=partial:PS21@302:27<char, Other> root[0]=char
@@ -1217,6 +1600,10 @@ keys  key=sat:HasBegin@263:28<RM> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasBegin@263:28<RM> place=written:concept@264:29
 keys  key=sat:HasBegin@263:28<RM> made=spec:263:57-263:62 member 'begin' -> RM::begin@262:18 spec=HasBegin@263:28
 keys  key=sat:HasBegin@263:28<RM> root[0]=requires (RM t) { }
+keys  key=sat:g8d7@405:80<char> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:g8d7@405:80<char> place=spec:expr@407:42 in=X8d7@407:26
+keys  key=sat:g8d7@405:80<char> root[0]=requires { }
+keys  key=sat:g8d7@405:80<char> unaccounted-misses=1
 keys  key=var-init:nt_v@257:42<Str> rows=0 unaccounted=0 cert=1
 keys  key=var-init:nt_v@257:42<Str> place=unplaced reason=unswept:spec-replay
 token-less  43:20  builtin-conversion -> (builtin) in=zz@43:15 how=builtin
@@ -1229,3 +1616,7 @@ token-less  286:77  builtin-conversion -> (builtin) in=X21b@286:26 how=builtin
 token-less  307:77  builtin-conversion -> (builtin) in=X22a@307:26 how=builtin
 token-less  310:77  builtin-conversion -> (builtin) in=X22b@310:26 how=builtin
 token-less  337:60  builtin-conversion -> (builtin) in=X23@337:26 how=builtin
+token-less  363:85  builtin-conversion -> (builtin) in=X8c1b@363:26 how=builtin
+token-less  371:62  builtin-conversion -> (builtin) in=X8c8@371:26 how=builtin
+token-less  388:50  builtin-conversion -> (builtin) in=X8d1@388:26 spec=X8d1@388:26 how=builtin
+token-less  407:50  builtin-conversion -> (builtin) in=X8d7@407:26 spec=X8d7@407:26 how=builtin

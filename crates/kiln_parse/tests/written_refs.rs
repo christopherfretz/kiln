@@ -39374,15 +39374,45 @@ const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
     ("alias:GO2<char>", false),
 ];
 
+/// The known gaps of the head bits (WP-5106 round 4, F20 of
+/// `extent-head-gaps.cpp`, spec/ast.md §18.14.11 "Known limits"): each
+/// value flips, and the reader stays certified in the world where
+/// `SN<long>::type` is `Other`. Pinned as `(label, cert where Other, cert
+/// where Meta)`; WP-5142 and WP-5143 close them.
+const WP5106_HEAD_GAPS_KNOWN: [(&str, bool, bool); 8] = [
+    ("alias:GT1<GE1<Meta>>", true, true),
+    ("alias:GT3<GE3<Meta>>", true, false),
+    ("alias:GT5<GE5<Meta>>", true, true),
+    ("alias:GN1<(bool (*)())&GM1<Meta>::f()>", true, false),
+    ("alias:GN7<(bool (*)())&GM7<char, Meta>::f()>", true, true),
+    ("alias:GN12<GM12<char, Meta>::Al>", true, true),
+    ("alias:GI1s<char>", true, false),
+    ("alias:GI3s<char>", true, false),
+];
+
 /// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
 /// keys stay certified in both worlds; every other `X`/`O` row charges
 /// (the `X21` qualifier rows among them). `X22` are the `X21` rows' clean
 /// twins. `O5b` reads a specialization instantiated before the partial
-/// specialization that misses.
-const WP5106_RULE_H_CERTIFIED: [&str; 22] = [
-    "O1a", "O5a", "O5b", "O9a", "O9c", "X13b", "X14", "X17", "X19a", "X19b", "X19c", "X19d",
-    "X20a", "X20b", "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
+/// specialization that misses. `X8k1` and `X8k10` are the clean twins of
+/// the `X8` rows that choose a pattern with no definition (WP-5106 round 4).
+const WP5106_RULE_H_CERTIFIED: [&str; 24] = [
+    "O1a", "O5a", "O5b", "O9a", "O9c", "X8k1", "X8k10", "X13b", "X14", "X17", "X19a", "X19b",
+    "X19c", "X19d", "X20a", "X20b", "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
 ];
+
+/// The values of the `X8` rows whose partial specialization head is read
+/// where the pattern is chosen (WP-5106 round 4): `{m}` is whether
+/// `SN<long>::type` is `Meta`, so each flips with `W`. `x8c11` is left out:
+/// clang does not apply a partial specialization of an explicitly
+/// specialized member template there, so its value is not an oracle fact.
+const WP5106_RULE_H_X8_ASSERTS: &str = r"
+static_assert(x8c1::value == {m} && x8c1b::value == {m} && x8c6::value == {m});
+static_assert(x8c8::value == {m} && x8c12::value == {m});
+static_assert(x8d1::value == {m} && x8d2::value == {m} && x8d3::value == {m});
+static_assert(x8d6::value == {m} && x8d7::value == {m} && x8d8::value == {m});
+static_assert(x8d9::value == {m} && !x8k1::value && x8k10::value);
+";
 
 /// Rule H (spec/ast.md §18.14.11, WP-5106): a head read charges the
 /// declaration's extent and sets the head bits; precision and order twins
@@ -39391,9 +39421,10 @@ const WP5106_RULE_H_CERTIFIED: [&str; 22] = [
 fn wp5106_rule_h_matrix() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-head-rule-h.cpp");
     for compat in [19, 22] {
-        for size in ["int", "long"] {
-            let twin =
+        for (size, m) in [("int", "false"), ("long", "true")] {
+            let mut twin =
                 src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            twin.push_str(&WP5106_RULE_H_X8_ASSERTS.replace("{m}", m));
             let (_, dump) = key_accounts("rule_h.cpp", &twin, compat);
             // X23: a default that substitutes to a new closure type each
             // time opens no key, so no repeat diverges.
@@ -39469,13 +39500,17 @@ static_assert(__is_same(gh1, {exp}) && __is_same(gh2, {exp}) && gh3::value == {e
 static_assert(__is_same(nr::type, {exp}));
 static_assert(gc1::value == {e} && gc2::value == {m});
 static_assert(gf5::value == {o} && gd1::value == {o});
+static_assert(gt1::value == {m} && gt3::value == {m} && gt5::value == {m});
+static_assert(gn1::value == {m} && gn7::value == {m} && gn12::value == {m});
+static_assert(gi1s::value == {m} && gi3s::value == {m});
 ";
 
 /// WP-5068 round 6: the head gaps charge in both worlds at compat 19 and 22
 /// while their values flip: those the namespace-scope declaration extent
 /// closes (WP-5062), those the head bit closes (WP-5106), and the twin read
 /// in a member alias template of a non-template class (`NR::rd`). The head
-/// bit's clean and order twins keep their certificates.
+/// bit's clean and order twins keep their certificates; its known gaps
+/// (WP-5106 round 4) are pinned as they are, their values flipping.
 #[test]
 fn wp5068_head_gaps_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-head-gaps.cpp");
@@ -39499,6 +39534,14 @@ fn wp5068_head_gaps_charge() {
                     certs.get(label).copied(),
                     Some(cert),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (label, other, meta) in WP5106_HEAD_GAPS_KNOWN {
+                let cert = if exp == "Other" { other } else { meta };
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(cert),
+                    "known gap {label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
             for label in WP5062_HEAD_GAPS_CLOSED.iter().chain(&WP5106_HEAD_GAPS_CLOSED) {

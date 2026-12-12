@@ -13900,10 +13900,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   (checking its template arguments, `Sema::note_class_template_head_bit`): the template's bit and the
   bit of each member template it was instantiated from, so an identity-only use (`In9<U>*`,
   `__is_same(In9<U>, In9<U, Meta>)`) that opens no key over the template reads its default argument
-  too; and the instantiation of a class template specialization (`Sema::note_partial_head_bits`,
+  too; and the choice of a class template specialization's pattern (`Sema::note_partial_head_bits`,
   under the instantiation's extent): the own bit of each partial specialization of its template and
   of each member template it was instantiated from, since choosing its pattern matches it against
-  every one of them, accepted or rejected. A class partial specialization's head decides only which
+  every one of them. It is read where the pattern is chosen, whatever comes of it (accepted,
+  rejected, ambiguous, or chosen with no definition: a declared-only primary template or partial
+  specialization), not where a body is instantiated; a declared explicit specialization is matched
+  against none and reads none. A class partial specialization's head decides only which
   pattern a specialization is instantiated from, not what its name denotes, so an identity-only use
   does not read it. An extent that reaches a variable template specialization's initializer that nothing else
   proves settles it against the initializer's key as rule K settles a child key (WP-5105 §4.4); a
@@ -13915,9 +13918,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration's extent resolves its pending rule K edges where its parts are accounted (the
   decl-specifiers' end, each declarator and its initializer, where a class it defines begins, and
   its end); they were dropped before. A key formed after a missed head charges,
-  whichever specialization it selects; a key formed, or a class specialization instantiated,
-  before the declaration read a clear bit and keeps its certificate (a later partial or explicit
-  specialization that would have matched it is ill-formed). A nested-name-specifier in a
+  whichever specialization it selects. A key formed before the declaration read a clear bit, and
+  keeps its certificate only for a use that caused an implicit instantiation the later declaration
+  would have matched: a class specialization instantiated before a partial or explicit
+  specialization that would have matched it makes the program ill-formed, no diagnostic required. A
+  name only formed, or a class whose members were not instantiated yet, fixes nothing: an explicit
+  specialization of the class or of one of its members may still follow (known limits, below). A
+  nested-name-specifier in a
   namespace-scope declaration that names a class in `extent_miss` is held, not read, until the part
   that wrote it is accounted, and is then excused when the class encloses the entity that part
   declares (an out-of-line member definition, as inside the class); otherwise it charges the
@@ -13931,7 +13938,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   is an internal-check failure. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
-  default argument read, so its reader is not charged by a missed base choice it found. A declaration at namespace scope is accounted the same way, through an
+  default argument read, so its reader is not charged by a missed base choice it found.
+
+  **Known limits of the head bits (WP-5106).** Not charged yet, while the value flips: a name formed
+  (or a class completed) before an explicit specialization whose head missed, of the class or of one
+  of its members (a static data member, a member function, a member class), and a member of a class
+  specialization used without completing the class in the reader (a member function or member alias
+  template passed as a template argument), including one of a specialization whose pattern a missed
+  partial specialization head chose. WP-5142 (rule S: selection facts read at completion and at such
+  a member use) closes them. An out-of-line member definition whose owner is chosen by a missed read
+  (a partial specialization's, or a non-template class named through a missed choice) charges only
+  the owner it reached in this world, not one a reader of the other owner uses: WP-5143.
+  `extent-head-gaps.cpp` (F20) pins each as a gap.
+
+  A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
   decl-specifiers; a namespace definition, linkage specification or export block is not a declaration of
   its own, each declaration in it is) and is kept through its declarators and initializers. A function

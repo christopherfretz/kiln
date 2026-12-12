@@ -134,3 +134,61 @@ using go1 = GO1<char>;
 template <> struct OE<SN<long>::type> { static constexpr int val = 1; };
 template <class U> using GO2 = IC<int, OE<U>::val>;
 using go2 = GO2<char>;
+
+// F20. Known gaps of the head bits (spec/ast.md §18.14.11, "Known limits").
+// Each value flips with `W`; the reader stays certified (`cert=1`) in the
+// world where `SN<long>::type` is `Other` and charges in the other. Pinned as
+// gaps, not as the rule. WP-5142 (rule S) closes GT1, GT3 and GT5 (a name
+// formed, and the class completed, before an explicit specialization whose
+// argument list misses: of the class, of a static data member, of a member
+// class) and GN1, GN7 and GN12 (a member used without completing its class in
+// the reader: a member function of an explicit specialization's primary, of
+// a specialization whose pattern a missed partial specialization head chose,
+// and a member alias template of one, passed as template arguments). WP-5143
+// closes GI1s and GI3s (an out-of-line member definition whose owner a missed
+// read chose: a partial specialization, a non-template class named through a
+// missed base choice).
+template <class X> struct GE1 { static constexpr bool val = false; };
+using ge1m = GE1<Meta>;
+template <> struct GE1<SN<long>::type> { static constexpr bool val = true; };
+template <class T> using GT1 = IC<bool, T::val>;
+using gt1 = GT1<ge1m>;
+template <class X> struct GE3 { static const bool s; };
+template <class X> constexpr bool GE3<X>::s = false;
+using ge3m = GE3<Meta>;
+constexpr int ge3z = sizeof(GE3<Meta>);
+template <> constexpr bool GE3<SN<long>::type>::s = true;
+template <class T> using GT3 = IC<bool, T::s>;
+using gt3 = GT3<ge3m>;
+template <class X> struct GE5 { struct In { static constexpr bool val = false; }; };
+using ge5m = GE5<Meta>;
+constexpr int ge5z = sizeof(GE5<Meta>);
+template <> struct GE5<SN<long>::type>::In { static constexpr bool val = true; };
+template <class T> using GT5 = IC<bool, T::In::val>;
+using gt5 = GT5<ge5m>;
+template <class X> struct GM1 { static constexpr bool f() { return false; } };
+constexpr int gm1z = sizeof(GM1<Meta>);
+template <> constexpr bool GM1<SN<long>::type>::f() { return true; }
+template <auto F> using GN1 = IC<bool, F()>;
+using gn1 = GN1<&GM1<Meta>::f>;
+template <class A, class B> struct GM7 { static constexpr bool f() { return false; } };
+template <class U> struct GM7<U, SN<long>::type> { static constexpr bool f() { return true; } };
+template <auto F> using GN7 = IC<bool, F()>;
+using gn7 = GN7<&GM7<char, Meta>::f>;
+template <class A, class B> struct GM12 { template <class> using Al = Other; };
+template <class U> struct GM12<U, SN<long>::type> { template <class> using Al = Meta; };
+template <template <class> class TT> using GN12 = IC<bool, __is_same(TT<int>, Meta)>;
+using gn12 = GN12<GM12<char, Meta>::Al>;
+template <class T> concept GCE = requires { typename IC<int, T::s>; };
+template <class A, class B> struct GR1 {};
+template <class U> struct GR1<U, Meta> { static const int s; };
+template <class U> struct GR1<U, Other> { static const int s; };
+template <class U> constexpr int GR1<U, SN<long>::type>::s = 1;
+template <class U> using GI1s = IC<bool, GCE<GR1<U, Meta>>>;
+using gi1s = GI1s<char>;
+struct GMB { static const int s; };
+struct GOB { static const int s; };
+using GMO = Pick<__is_same(SN<long>::type, Meta), GMB, GOB>::type;
+constexpr int GMO::s = 1;
+template <class U> using GI3s = IC<bool, GCE<typename Pick<sizeof(U) == 1, GMB, int>::type>>;
+using gi3s = GI3s<char>;

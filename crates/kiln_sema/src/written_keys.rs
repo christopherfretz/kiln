@@ -7764,12 +7764,15 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// Class template specialization `spec` is instantiated (spec/ast.md
-    /// §18.14.11, WP-5106): choosing its pattern matches it against every
-    /// partial specialization of its template, accepted or rejected, so a
-    /// partial specialization whose head missed (its own bit, of the
-    /// template or of a member template it was instantiated from) charges
-    /// the instantiation. Called under the instantiation's extent, as
+    /// The pattern of class template specialization `spec` is chosen
+    /// (spec/ast.md §18.14.11, WP-5106): choosing it matches `spec` against
+    /// every partial specialization of its template, so a partial
+    /// specialization whose head missed (its own bit, of the template or of
+    /// a member template it was instantiated from) charges the
+    /// instantiation. Read where the pattern is chosen, on every outcome:
+    /// accepted, rejected, ambiguous, or chosen with no definition (a
+    /// declared-only primary or partial specialization), not only where a
+    /// body is instantiated. Called under the instantiation's extent, as
     /// [`Self::note_pattern_extent_miss`].
     pub(crate) fn note_partial_head_bits(&mut self, spec: DeclId) {
         if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {

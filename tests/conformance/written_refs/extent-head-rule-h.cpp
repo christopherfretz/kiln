@@ -15,8 +15,8 @@
 // body's miss is not its head's, late-parsed member parts included) and X20
 // (a head that reads a certified variable template or satisfaction key, and
 // an explicit specialization whose arguments name such a class), and X22
-// (the clean twins of the X21 qualifier rows). O7a charges for another
-// reason: its value is delegated to a `constexpr` body.
+// (the clean twins of the X21 qualifier rows), X8k1 and X8k10 (below). O7a
+// charges for another reason: its value is delegated to a `constexpr` body.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-head-rule-h.refs
@@ -336,3 +336,92 @@ template <class L = decltype([](auto...) -> bool { return __is_same(GT23::type, 
 static_assert(D23<>::type{}() || !D23<>::type{}());
 template <class T> using X23 = IC<bool, D23<>::type{}() && sizeof(T)>;
 using x23 = X23<int>;
+// X8 (continued) a class template partial specialization's head bit is read
+// where the specialization's pattern is chosen, whatever comes of the choice
+// (accepted, rejected, ambiguous, or chosen with no definition), not only
+// where a body is instantiated. The primary of X8c1 to X8c12 is declared
+// only, so no pattern definition exists when the partial specialization
+// that misses is rejected (`Meta` against `SN<long>::type` in one world):
+// X8c1 and X8c1b (two readers of one specialization), X8c6 (an out-of-line
+// member template partial specialization), X8c8 (a non-type parameter's
+// type), X8c11 (a partial specialization of an explicitly specialized
+// member template), X8c12 (declared partial specializations, the definition
+// on the one that misses). X8d1 to X8d9 choose the pattern under a trap or
+// another reader: a deduction (X8d1), a pointer conversion (X8d2), a
+// template template parameter (X8d3), a default template argument (X8d6), a
+// requires-clause (X8d7), a name formed before the reader (X8d8), a
+// `noexcept` operand (X8d9). Clean twins, certified: X8k1 (the rejected
+// partial specialization's head is clean) and X8k10 (a clean declared-only
+// partial specialization, matched: incomplete in both worlds).
+template <class T, class = void> struct IsC : IC<bool, false> {};
+template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
+struct Base8 {};
+template <class A, class B> struct P8c1;
+template <class U> struct P8c1<U, SN<long>::type> { static constexpr int v = 2; };
+template <class U> using X8c1 = IC<bool, IsC<P8c1<U, Meta>>::value>;
+using x8c1 = X8c1<char>;
+template <class U> using X8c1b = IC<bool, IsC<P8c1<U, Meta>>::value || sizeof(U) == 7>;
+using x8c1b = X8c1b<char>;
+template <class T> struct P8c6 { template <class A, class B> struct I; };
+template <class T> template <class U> struct P8c6<T>::I<U, SN<long>::type> {};
+template <class U> using X8c6 = IC<bool, IsC<typename P8c6<int>::template I<U, Meta>>::value>;
+using x8c6 = X8c6<char>;
+template <class A, auto P> struct P8c8;
+template <class U, SN<long>::type *P> struct P8c8<U, P> {};
+template <class U> using X8c8 = IC<bool, IsC<P8c8<U, (Meta *)nullptr>>::value>;
+using x8c8 = X8c8<char>;
+template <class T> struct P8c11 { template <class A, class B> struct I; };
+template <> template <class A, class B> struct P8c11<int>::I;
+template <> template <class U> struct P8c11<int>::I<U, SN<long>::type> {};
+template <class U> using X8c11 = IC<bool, IsC<P8c11<int>::I<U, Meta>>::value>;
+using x8c11 = X8c11<char>;
+template <class A, class B> struct P8c12;
+template <class U> struct P8c12<U, Meta>;
+template <class U> struct P8c12<U, Other>;
+template <class U> struct P8c12<U, SN<long>::type> {};
+template <class U> using X8c12 = IC<bool, IsC<P8c12<U, Meta>>::value>;
+using x8c12 = X8c12<char>;
+template <class A, class B> struct P8d1;
+template <class U> struct P8d1<U, SN<long>::type> {};
+template <class T, class = decltype(sizeof(P8d1<T, Meta>))> constexpr bool g8d1(int) { return true; }
+template <class T> constexpr bool g8d1(long) { return false; }
+template <class U> using X8d1 = IC<bool, g8d1<U>(0)>;
+using x8d1 = X8d1<char>;
+template <class A, class B> struct P8d2;
+template <class U> struct P8d2<U, SN<long>::type> : Base8 {};
+template <class U> using X8d2 = IC<bool, __is_convertible(P8d2<U, Meta> *, Base8 *)>;
+using x8d2 = X8d2<char>;
+template <class A, class B> struct P8d3;
+template <class U> struct P8d3<U, SN<long>::type> {};
+template <template <class, class> class TT, class U> using X8d3 = IC<bool, IsC<TT<U, Meta>>::value>;
+using x8d3 = X8d3<P8d3, char>;
+template <class A, class B> struct P8d6;
+template <class U> struct P8d6<U, SN<long>::type> {};
+template <class U, bool = IsC<P8d6<U, Meta>>::value> struct DD8d6 {};
+template <class U> using X8d6 = IC<bool, __is_same(DD8d6<U>, DD8d6<U, true>)>;
+using x8d6 = X8d6<char>;
+template <class A, class B> struct P8d7;
+template <class U> struct P8d7<U, SN<long>::type> {};
+template <class T> requires requires { sizeof(P8d7<T, Meta>); } constexpr bool g8d7(int) { return true; }
+template <class T> constexpr bool g8d7(long) { return false; }
+template <class U> using X8d7 = IC<bool, g8d7<U>(0)>;
+using x8d7 = X8d7<char>;
+template <class A, class B> struct P8d8;
+template <class U> struct P8d8<U, SN<long>::type> {};
+using p8d8m = P8d8<char, Meta>;
+template <class T> using X8d8 = IC<bool, IsC<T>::value>;
+using x8d8 = X8d8<p8d8m>;
+template <class A, class B> struct P8d9;
+template <class U> struct P8d9<U, SN<long>::type> { P8d9() noexcept; };
+template <class A> constexpr bool n8d9(...) { return false; }
+template <class A> constexpr auto n8d9(int) -> decltype(A(), true) { return noexcept(A()); }
+template <class U> using X8d9 = IC<bool, n8d9<P8d9<U, Meta>>(0)>;
+using x8d9 = X8d9<char>;
+template <class A, class B> struct P8k1;
+template <class U> struct P8k1<U, Other> {};
+template <class U> using X8k1 = IC<bool, IsC<P8k1<U, Meta>>::value>;
+using x8k1 = X8k1<char>;
+template <class A, class B> struct P8k10 {};
+template <class U> struct P8k10<U, Meta>;
+template <class U> using X8k10 = IC<bool, !IsC<P8k10<U, Meta>>::value>;
+using x8k10 = X8k10<char>;
