@@ -42830,3 +42830,43 @@ fn constexpr_bodies_value_flip_twins() {
         }
     }
 }
+
+/// WP-5126: the address of a function template specialization whose return
+/// type is deduced from its body (`auto`), taken in an alias template and
+/// deduced through a target type `R (*)(A)` ([temp.deduct.funcaddr]),
+/// reduced from real code. `PS<T, Tag>` selects its partial specialization
+/// through `Cw`, whose check reads `Hold`, a class with an unrecorded base
+/// (`noexcept(W<long>())`): the body's value depends on a missed part.
+/// Pinned failing: the verifier reports the alias key's `&x_addr_auto_f<T>`
+/// row as uncovered without an alias mark at compat 19 and 22.
+#[test]
+#[should_panic(expected = "uncovered row without a alias mark")]
+fn addr_deduced_return_type_alias_key_verifies() {
+    const SRC: &str = r"
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+struct Meta {};
+struct Other {};
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+struct D6 : Pick<noexcept(W<long>()), Meta, Other>::type {};
+using Hold = D6;
+template <class U> struct Wrap { using type = Hold; };
+template <class U> concept Cw = __is_base_of(Meta, typename U::type);
+constexpr int want = __is_base_of(Meta, Hold) ? 1 : 2;
+template <class T, class Tag, class = void> struct PS { static constexpr int value = 2; };
+template <class T, class Tag> struct PS<T, Tag, typename EI<Cw<Wrap<T>>, void>::type> {
+  static constexpr int value = 1;
+};
+struct x_addr_auto;
+template <class T> auto x_addr_auto_f(T) { return IC<int, PS<T, x_addr_auto>::value>(); }
+template <class R, class A> R x_addr_auto_ret(R (*)(A));
+template <class T> using x_addr_auto_A = IC<int, decltype(x_addr_auto_ret(&x_addr_auto_f<T>))::value + 0>;
+static_assert(x_addr_auto_A<int>::value == want);
+";
+    for compat in [19, 22] {
+        let _ = parse_written_refs_checked("addr_deduced_return.cpp", SRC, compat, true);
+    }
+}
