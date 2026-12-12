@@ -13877,8 +13877,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear, except a
   class template's default argument: the class template's bit is its head bit, read where the
   default is taken (forming the specialization name, or taking the default outside a template-id's
-  argument list) and charged to that reader, so it opens no key of the default (every repeat of a
-  default that substitutes to a new type each time, a lambda-expression's closure, stays keyless). Head
+  argument list) and charged to that reader, so that bit alone opens no key of the default (every
+  repeat of a default that substitutes to a new type each time, a lambda-expression's closure, stays
+  keyless); a key the default opens for another reason still reads it. Head
   reads (rule H, WP-5106): what a template head reads while it is parsed (no instantiation running:
   rules K, L, M and P, a completion) charges the extent open around its declaration, a
   namespace-scope declaration's (below, WP-5062) or, in a class, the extent of the member-declaration
