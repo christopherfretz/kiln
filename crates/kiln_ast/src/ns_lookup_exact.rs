@@ -2125,6 +2125,19 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
         candidates.new.sort_unstable();
         candidates.new.dedup();
         let scope = |d| {
+            if let Some(lookup) = self.split
+                && let Some(split) = &lookup.split
+            {
+                // Declarations on different sides can share their original
+                // namespace. Only the projected scope determines tag hiding.
+                return match split.decl_scope(ast, self.exact().sm, d) {
+                    Ok(scope) => Some(scope),
+                    Err(error) => {
+                        view.refuse(error);
+                        None
+                    }
+                };
+            }
             scope_for_hiding(ast, d).map(|d| {
                 let ns = NsRef::Real(d);
                 if view.rename_layout.is_some() { view.norm(ns) } else { ns }
