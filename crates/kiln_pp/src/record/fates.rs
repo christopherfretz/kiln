@@ -341,10 +341,10 @@ impl FateIndex {
         self.ops.get(i).filter(|x| x.0 == l).map(|&(_, m, k)| (m, k))
     }
 
-    /// A builtin invocation in stream `ctx` whose operands hold `l`.
-    /// A copy substituted for a parameter written between the builtin's
-    /// parentheses (`_Pragma(x)` in a body) is found by its parameter's
-    /// location (WP-5024).
+    /// A non-`_Pragma` builtin invocation in stream `ctx` whose operands
+    /// hold `l`. A copy substituted for a parameter written between the
+    /// builtin's parentheses is found by its parameter's location (WP-5024);
+    /// `_Pragma` operands and parentheses use `pragma_ops` and `puncts`.
     pub(super) fn builtin(&self, sm: &SourceManager, l: Loc, ctx: Ctx) -> Option<u32> {
         let mut at = l;
         for _ in 0..8 {

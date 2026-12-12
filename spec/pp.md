@@ -1887,11 +1887,12 @@ Invariants (checked by `check_fates` and the tests below):
   entered, uses in replacement-list order). Recording changes no token,
   diagnostic or `Loc`; the logs and the index count in `bytes()`.
 
-A `_Pragma` operand substituted from a parameter (`#define PR(x)
-_Pragma(x)`) is found through its argument entry, so its written token is
-`Directive { the _Pragma }` (WP-5024; it was `Unrecorded`). The literal
-that `#x` makes for `_Pragma(#x)` is not yet found that way:
-`fates_of_made` gives `Unrecorded` for it.
+Both a `_Pragma` operand substituted from a parameter (`#define PR(x)
+_Pragma(x)`) and the string literal that `#x` makes for `_Pragma(#x)`
+are recorded in `FateLog::pragma_ops` (and its parentheses in
+`FateLog::puncts`), so the parameter's written token and the made
+literal's `fates_of_made` both yield `Directive { the _Pragma }`
+(WP-5024, WP-4972).
 
 No fates: a location that is no written token's start, text in a
 skipped group, a definition's operators and parameters, a macro
