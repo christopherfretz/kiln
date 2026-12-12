@@ -13714,12 +13714,14 @@ impl Sema<'_, '_> {
     /// In a templated class, a friend class template `d` (its pattern)
     /// redeclares `prev`'s template once instantiated, so it stays off that
     /// template's chain, but its entity is `prev`'s from now on
-    /// (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134).
+    /// (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134). Without
+    /// one, it is listed for a later class template `n` of `ns` to join.
     fn link_pattern_friend_class_template(
         &mut self,
         d: DeclId,
         prev: Option<DeclId>,
         keyword: TagKeyword,
+        (ns, n): (DeclId, Symbol),
     ) {
         if let Some(p) = prev
             && self.ast.described_template(p).is_some()
@@ -13727,6 +13729,7 @@ impl Sema<'_, '_> {
         {
             self.ast.link_pattern_friend(d, p);
         }
+        self.list_pattern_friend_class_first(ns, n);
     }
 
     /// WP-5134: the friend class template just declared in a templated
@@ -14050,8 +14053,7 @@ impl Sema<'_, '_> {
         let d = self.builder().record(h, Self::tag_kind_of(keyword), None);
         self.friend_class_template = self.finish_template_pattern(d);
         if dependent {
-            self.link_pattern_friend_class_template(d, prev, keyword);
-            self.list_pattern_friend_class_first(ns, n);
+            self.link_pattern_friend_class_template(d, prev, keyword, (ns, n));
         }
         let candidate = if dependent {
             prev.and_then(|p| self.ast.described_template(p))
