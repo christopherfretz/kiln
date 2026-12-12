@@ -949,11 +949,7 @@ impl Sema<'_, '_> {
         let pending = std::mem::take(&mut self.pending_odr);
         for r in pending {
             let d = self.ast.exprs.decl(r);
-            let kind = if !self.odr_implicit_refs.is_empty() && self.odr_implicit_refs.remove(&r) {
-                kiln_ast::odr_uses::OdrUseKind::Implicit
-            } else {
-                kiln_ast::odr_uses::OdrUseKind::Named
-            };
+            let kind = self.pending_odr_kind(r);
             // A structured binding named through a by-copy capture
             // (pushed by `build_decl_ref`; already odr-used).
             if self.ast.decls.get(d).kind() == DeclKind::Binding {
@@ -3429,6 +3425,15 @@ impl Sema<'_, '_> {
             && !self.in_template()
             && self.ast.types.is_reference(ty)
             && !self.var_has_init(d)
+    }
+
+    /// The record kind of the pending odr-use `r` ([`Sema::queue_var_odr_use`]).
+    fn pending_odr_kind(&mut self, r: ExprId) -> kiln_ast::odr_uses::OdrUseKind {
+        if !self.odr_implicit_refs.is_empty() && self.odr_implicit_refs.remove(&r) {
+            kiln_ast::odr_uses::OdrUseKind::Implicit
+        } else {
+            kiln_ast::odr_uses::OdrUseKind::Named
+        }
     }
 
     /// Queues the use of a variable or static data member for the end of
