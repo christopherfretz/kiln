@@ -643,22 +643,31 @@ const ADDED: &str = "namespace outer { namespace legacy { int keep() { return 1;
 /// The first part of `outer::legacy` moves to `outer::acme`; the part that
 /// stays starts with `using namespace acme;`.
 fn added<'a>(fe: &'a FrontEnd<'_, '_>) -> Result<RequalSession<'a, 'static>, SplitSegmentRefusal> {
+    added_after_cut(fe, ADDED, "int move")
+}
+
+fn added_after_cut<'a>(
+    fe: &'a FrontEnd<'_, '_>,
+    source: &str,
+    marker: &str,
+) -> Result<RequalSession<'a, 'static>, SplitSegmentRefusal> {
     let ast = fe.ast;
     let root = namespace(fe, &["outer", "legacy"]);
     let opening =
         ast.namespace_defs().find(|d| ast.primary_context(d.decl) == root).expect("opening").decl;
-    let cut = at(fe, ADDED, "int move", 0);
+    let cut = at(fe, source, marker, 0);
+    let site = at(fe, source, "int move", 0);
     let seg = |start, end, side| OpeningWrapSegment { opening, start, end, side };
     let segments =
         [seg(None, Some(cut), SplitSide::Moved), seg(Some(cut), None, SplitSide::Retained)];
     let acme = ast.symbols().intern("acme");
     let target = [ast.symbols().intern("outer"), acme];
     let directive = AddedUsingDirective {
-        at: cut,
+        at: site,
         written: &[acme],
         rooted: false,
         target: &target,
-        at_boundary: Some(BoundarySide::StartsSegment),
+        at_boundary: (site == cut).then_some(BoundarySide::StartsSegment),
     };
     RequalSession::with_nested_split_segments(
         ast,
@@ -683,6 +692,27 @@ fn an_added_directive_nominates_the_sibling_by_its_short_name() {
         &ADDED
             .replace("namespace legacy {", "namespace acme {")
             .replace("int move()", "} namespace legacy { using namespace acme; int move()"),
+        None,
+    );
+}
+
+#[test]
+fn a_nearer_namespace_can_hide_an_added_directives_nominee() {
+    let src =
+        ADDED.replace("int move()", "namespace acme { int keep() { return 20; } }\nint move()");
+    refused(&src, |fe| added_after_cut(fe, &src, "namespace acme"), R::DirectiveSite);
+    let edited = src
+        .replace("namespace legacy {", "namespace acme {")
+        .replace(
+            "namespace acme { int keep() { return 20;",
+            "} namespace legacy {\nnamespace acme { int keep() { return 20;",
+        )
+        .replace("int move()", "using namespace outer::acme;\nint move()");
+    oracle(&edited, None);
+    oracle(
+        &edited
+            .replace("using namespace outer::acme", "using namespace acme")
+            .replace("outer::u() == 2", "outer::u() == 21"),
         None,
     );
 }
@@ -771,6 +801,31 @@ fn a_declarator_outside_the_root_openings_follows_its_owner() {
 }
 
 #[test]
+fn a_retained_opening_cannot_define_a_member_of_the_moved_namespace() {
+    let src = "namespace outer { namespace legacy { int stay();\n\
+        namespace sub { int deep(); } }\n\
+        namespace legacy { int sub::deep() { return 7; } } }\n\
+        int main() { return outer::legacy::sub::deep() != 7; }\n";
+    check(
+        src,
+        |fe| divided(fe, src, &["outer", "legacy"], "namespace sub", "acme"),
+        &[
+            ("int sub::^deep", Redecl, 1, "=", "QualifierUnstable"),
+            ("int sub::^deep", Redecl, 1, "outer::acme::sub", "QualifierUnstable"),
+        ],
+    );
+    let edited = src
+        .replace("namespace sub {", "} namespace acme { namespace sub {")
+        .replace("int sub::deep()", "int outer::acme::sub::deep()")
+        .replace("return outer::legacy::sub::deep", "return outer::acme::sub::deep");
+    oracle(&edited, Some("does not enclose namespace"));
+    oracle(
+        &edited.replace("namespace legacy { int outer::acme::sub", "namespace acme { int sub"),
+        None,
+    );
+}
+
+#[test]
 fn an_alias_follows_a_top_level_rename() {
     let src = "namespace legacy { int f16() { return 16; } }\nnamespace L = legacy;\n\
          int main() { return !(L::f16() == 16); }\n";
@@ -792,7 +847,8 @@ fn an_alias_follows_a_top_level_rename() {
 #[test]
 fn the_whole_namespace_counterfactual_agrees_on_the_full_path() {
     let src = EXAMPLE;
-    Sources::new("", src).check("22", |fe| {
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
         let ast = fe.ast;
         let pp = fe.pp.record().unwrap();
         let sym = |n: &str| ast.symbols().intern(n);
@@ -828,7 +884,8 @@ fn the_whole_namespace_counterfactual_agrees_on_the_full_path() {
                 );
             }
         }
-    });
+        });
+    }
 }
 
 #[test]
