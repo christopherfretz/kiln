@@ -518,7 +518,7 @@ impl Derived {
         for (&e, row) in &rec.rows {
             if let Some(w) = row.witness {
                 for p in pattern_chain(ast, e) {
-                    if !rec.rows.get(&p).is_some_and(|r| r.witness.is_some()) {
+                    if rec.rows.get(&p).is_none_or(|r| r.witness.is_none()) {
                         used.entry(p).or_insert((OdrUseKind::ViaSpecialization, w.loc));
                     }
                 }
