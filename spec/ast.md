@@ -3599,7 +3599,15 @@ macro, keeps the file-text refusals. The edit extent runs from
 the insertion point, or the replaced leading `::`, through the first kept
 component. It must be one written run (`PpRecord::written_range`). A run
 that straddles argument and body text gives `InsideMacroInvocation`. Made
-text gives `Landing(Pasted)`, and a directive gives `Landing(Directive)`.
+text gives `Landing(Pasted)`. When replacing a plain replacement-list
+qualifier before a terminal made by `##` ([cpp.concat]), the run may
+instead end just after the delivered `::` preceding that paste in the
+same expansion. The entire prefix through that separator must be one
+plain replacement-list run, free of parameter substitution ([cpp.subst]).
+The certificate reports this prefix as its site, leaving the paste and its
+operands in place. Each landing still checks the lookup of its own pasted
+terminal. Made tokens in the rewritten prefix still give
+`Landing(Pasted)`. A directive gives `Landing(Directive)`.
 Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
 `Full` (`Landing(NoRecord)`) and not restored from a PCH
 (`Landing(Restored)`). `TRUNCATED` or `LOC_SPACE_EXHAUSTED` gives
@@ -3662,6 +3670,19 @@ certified; the first refused landing, in landing order, is the answer.
 
 The certificate is lazy and memoized per site, edit and target, so the
 rows of one written site share it. File-text rows never build one.
+For an edit written in macro argument text,
+`respell_stringized_argument_admissible` returns the namespace path and a
+placement certificate that accepts stringized argument copies alongside
+the delivered name landings (WP-5161, [cpp.stringize]). It requires at
+least one delivered name, and every delivered landing must pass the
+ordinary checks. Each made literal must be delivered unchanged exactly
+once. `Landing::stringized_at` reports that delivered location. The
+caller checks the effects of changing the literal's contents. A
+non-delivery fate refuses by name, and an empty or multiple-delivery
+answer with no other fate gives `Landing(Unrecorded)`. The ordinary
+respell and certificate queries still refuse a stringized copy as
+`Landing(Stringized)`.
+
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
 is `placement_admissible` ("Namespace paste positions"), which admits a
