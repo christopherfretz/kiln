@@ -849,41 +849,44 @@ fn the_whole_namespace_counterfactual_agrees_on_the_full_path() {
     let src = EXAMPLE;
     for compat in ["19", "22"] {
         Sources::new("", src).check(compat, |fe| {
-        let ast = fe.ast;
-        let pp = fe.pp.record().unwrap();
-        let sym = |n: &str| ast.symbols().intern(n);
-        let legacy = opening(fe, "main.cpp", "legacy");
-        let target = NsRef::Real(ast.primary_context(legacy));
-        let rows = [
-            (row_at(fe, src, "return legacy::f16", Expr), 1),
-            (row_at(fe, src, "outer::legacy::f16", Expr), 2),
-        ];
-        for (path, expected) in [
-            (vec![sym("outer"), sym("acme")], Ok(vec![sym("outer"), sym("acme")])),
-            (
-                vec![sym("outer"), sym("wrap"), sym("legacy")],
-                Ok(vec![sym("outer"), sym("wrap"), sym("legacy")]),
-            ),
-            (vec![sym("other"), sym("legacy")], Err(R::NoEvidence)),
-            (vec![sym("legacy")], Err(R::NoEvidence)),
-        ] {
-            let cf = NsCounterfactual { rename_ns: &[(legacy, &path)], ..Default::default() };
-            let whole = RequalSession::new(ast, fe.sm, pp, &cf);
-            for (row, replaced) in rows {
-                for rooted in [false, true] {
-                    assert_eq!(respell_admissible(&whole, row, replaced, target, rooted), expected);
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let sym = |n: &str| ast.symbols().intern(n);
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let target = NsRef::Real(ast.primary_context(legacy));
+            let rows = [
+                (row_at(fe, src, "return legacy::f16", Expr), 1),
+                (row_at(fe, src, "outer::legacy::f16", Expr), 2),
+            ];
+            for (path, expected) in [
+                (vec![sym("outer"), sym("acme")], Ok(vec![sym("outer"), sym("acme")])),
+                (
+                    vec![sym("outer"), sym("wrap"), sym("legacy")],
+                    Ok(vec![sym("outer"), sym("wrap"), sym("legacy")]),
+                ),
+                (vec![sym("other"), sym("legacy")], Err(R::NoEvidence)),
+                (vec![sym("legacy")], Err(R::NoEvidence)),
+            ] {
+                let cf = NsCounterfactual { rename_ns: &[(legacy, &path)], ..Default::default() };
+                let whole = RequalSession::new(ast, fe.sm, pp, &cf);
+                for (row, replaced) in rows {
+                    for rooted in [false, true] {
+                        assert_eq!(
+                            respell_admissible(&whole, row, replaced, target, rooted),
+                            expected
+                        );
+                    }
                 }
             }
-        }
-        let split = renamed(fe, &["outer", "legacy"], "acme").unwrap();
-        for (row, replaced) in rows {
-            for rooted in [false, true] {
-                assert_eq!(
-                    respell_admissible_projected(&split, row, replaced, rooted),
-                    Ok(vec![sym("outer"), sym("acme")])
-                );
+            let split = renamed(fe, &["outer", "legacy"], "acme").unwrap();
+            for (row, replaced) in rows {
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible_projected(&split, row, replaced, rooted),
+                        Ok(vec![sym("outer"), sym("acme")])
+                    );
+                }
             }
-        }
         });
     }
 }
