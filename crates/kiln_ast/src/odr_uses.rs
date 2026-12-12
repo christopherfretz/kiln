@@ -412,7 +412,7 @@ impl OdrUses {
 impl Derived {
     fn compute(ast: &Ast, rec: &OdrUses) -> Derived {
         let mut used: FxHashMap<DeclId, (OdrUseKind, Loc)> = FxHashMap::default();
-        // D3 (spec/ast.md §29.6.3): a pattern witness makes its entity
+        // D3 (spec/ast.md §29.6.5): a pattern witness makes its entity
         // used. Instantiation units are not tracked yet, so every one is
         // held fail-closed (`PatternUnheld`).
         for p in &rec.patterns {
@@ -424,8 +424,8 @@ impl Derived {
         // class and, closed over the bases, every base.
         let mut ctor_classes: FxHashSet<DeclId> = FxHashSet::default();
         let mut dtor_classes: FxHashSet<DeclId> = FxHashSet::default();
-        let mut any_ctor = None;
-        let mut any_dtor = None;
+        let mut ctor_witness = None;
+        let mut dtor_witness = None;
         let mut d1: Vec<DeclId> = Vec::new();
         let mut alloc: Vec<DeclId> = Vec::new();
         for d in ast.decls.ids() {
@@ -458,9 +458,9 @@ impl Derived {
             let Some(class) = n.ctx() else { continue };
             let at = ast.decls.get(def).loc();
             let (set, any) = if kind == DeclKind::CXXConstructor {
-                (&mut ctor_classes, &mut any_ctor)
+                (&mut ctor_classes, &mut ctor_witness)
             } else {
-                (&mut dtor_classes, &mut any_dtor)
+                (&mut dtor_classes, &mut dtor_witness)
             };
             any.get_or_insert(at);
             close_over_bases(ast, ast.first(class), set);
@@ -485,10 +485,10 @@ impl Derived {
             let hit = if member {
                 let c = ctx.expect("checked");
                 ctor_at(c)
-                    .and(any_ctor)
-                    .or_else(|| if dealloc && dtor_classes.contains(&c) { any_dtor } else { None })
+                    .and(ctor_witness)
+                    .or_else(|| if dealloc && dtor_classes.contains(&c) { dtor_witness } else { None })
             } else if replaceable_global(ast, f) {
-                any_ctor.or(if dealloc { any_dtor } else { None })
+                ctor_witness.or(if dealloc { dtor_witness } else { None })
             } else {
                 None
             };
