@@ -194,50 +194,51 @@ fn k7_pastes_and_certificates_next_to_member_edge_macros() {
                         "{what} @{offset}"
                     );
                 }
-
-                let session = RequalSession::new(
-                    ast,
-                    fe.sm,
-                    fe.pp.record().unwrap(),
-                    &NsCounterfactual::NONE,
-                );
-                let target = NsRef::Real(llvm);
-                let [file_t] = rows_spelled_at(fe, tail("T f"), RefRole::Type)[..] else {
-                    panic!("{what}: one row for the file-text T")
-                };
-                for rooted in [false, true] {
-                    assert_eq!(
-                        placement_certificate(&session, file_t, 0, target, rooted),
-                        Err(RequalReason::UnsupportedForm),
-                        "{what}: file text keeps the file-text path"
-                    );
-                }
-                // That path checks the preceding token in the file, the
-                // invocation name `ATTR`, not the `]` received before `T`:
-                // inserting `llvm::` is admitted, rooting it glues.
-                let path = respell_admissible(&session, file_t, 0, target, false).unwrap();
-                assert_eq!(spell(ast, &path, false), "llvm::", "{what}");
-                assert_eq!(
-                    respell_admissible(&session, file_t, 0, target, true),
-                    Err(RequalReason::QualifierGlues),
-                    "{what}"
-                );
-                for (needle, before_in_body) in [("RET(T) g", false), ("RET(T) h", true)] {
-                    let [t] = rows_spelled_at(fe, tail(needle) + 4, RefRole::Type)[..] else {
-                        panic!("{what}: one row for the T of {needle}")
-                    };
-                    for rooted in [false, true] {
-                        let cert = placement_certificate(&session, t, 0, target, rooted).unwrap();
-                        assert!(cert.admissible().is_ok(), "{what} {needle}: {cert:?}");
-                        let [landing] = &cert.landings[..] else { panic!("{cert:?}") };
-                        let Some(Before::Token { at: semi, kind }) = landing.before else {
-                            panic!("{what} {needle}: {landing:?}")
-                        };
-                        assert_eq!(kind, TokKind::Punct(Punct::Semi), "{what} {needle}");
-                        assert_eq!(semi.is_macro(), before_in_body, "{what} {needle}: {semi:?}");
-                    }
-                }
+                k7_certificates(fe, llvm, &tail, &what);
             });
+        }
+    }
+}
+
+/// K-7, the KM-3 half: the certificate at the file-text `T` after `ATTR`
+/// and at the argument-text `T` of each `RET(T)`.
+fn k7_certificates(fe: &FrontEnd<'_, '_>, llvm: DeclId, tail: &dyn Fn(&str) -> usize, what: &str) {
+    let ast = fe.ast;
+    let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+    let target = NsRef::Real(llvm);
+    let [file_t] = rows_spelled_at(fe, tail("T f"), RefRole::Type)[..] else {
+        panic!("{what}: one row for the file-text T")
+    };
+    for rooted in [false, true] {
+        assert_eq!(
+            placement_certificate(&session, file_t, 0, target, rooted),
+            Err(RequalReason::UnsupportedForm),
+            "{what}: file text keeps the file-text path"
+        );
+    }
+    // That path checks the preceding token in the file, the
+    // invocation name `ATTR`, not the `]` received before `T`:
+    // inserting `llvm::` is admitted, rooting it glues.
+    let path = respell_admissible(&session, file_t, 0, target, false).unwrap();
+    assert_eq!(spell(ast, &path, false), "llvm::", "{what}");
+    assert_eq!(
+        respell_admissible(&session, file_t, 0, target, true),
+        Err(RequalReason::QualifierGlues),
+        "{what}"
+    );
+    for (needle, before_in_body) in [("RET(T) g", false), ("RET(T) h", true)] {
+        let [t] = rows_spelled_at(fe, tail(needle) + 4, RefRole::Type)[..] else {
+            panic!("{what}: one row for the T of {needle}")
+        };
+        for rooted in [false, true] {
+            let cert = placement_certificate(&session, t, 0, target, rooted).unwrap();
+            assert!(cert.admissible().is_ok(), "{what} {needle}: {cert:?}");
+            let [landing] = &cert.landings[..] else { panic!("{cert:?}") };
+            let Some(Before::Token { at: semi, kind }) = landing.before else {
+                panic!("{what} {needle}: {landing:?}")
+            };
+            assert_eq!(kind, TokKind::Punct(Punct::Semi), "{what} {needle}");
+            assert_eq!(semi.is_macro(), before_in_body, "{what} {needle}: {semi:?}");
         }
     }
 }
