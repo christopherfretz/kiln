@@ -296,7 +296,7 @@ impl Sema<'_, '_> {
     /// Starts the spelling context of converting `tmpl`'s template-id
     /// (spec/ast.md §18.14.13, WP-5118); returns the enclosing one, which
     /// the caller restores.
-    fn enter_conv_spelling(
+    pub(crate) fn enter_conv_spelling(
         &mut self,
         tmpl: DeclId,
         formed: bool,
@@ -311,9 +311,27 @@ impl Sema<'_, '_> {
         self.templ.conv_spelling.replace(c)
     }
 
+    /// Runs `f` as the conversion of an argument list of `tmpl` that is
+    /// not a template-id's own conversion (a function template's
+    /// explicitly specified arguments, a concept-id a normalized
+    /// constraint maps): the `NttpType` keys it opens spell their prior
+    /// arguments as written (or `formed`), up to a default taken
+    /// ([`Self::note_conv_default`]), §18.14.13.
+    pub(crate) fn with_conv_spelling<T>(
+        &mut self,
+        tmpl: DeclId,
+        formed: bool,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = self.enter_conv_spelling(tmpl, formed);
+        let r = f(self);
+        self.templ.conv_spelling = saved;
+        r
+    }
+
     /// The conversion takes a default at converted position `at`: the
     /// positions from there on were not written.
-    fn note_conv_default(&mut self, at: usize) {
+    pub(crate) fn note_conv_default(&mut self, at: usize) {
         if let Some(c) = self.templ.conv_spelling.as_mut() {
             c.written = c.written.min(at);
         }

@@ -177,7 +177,7 @@ keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack].
 keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> root[0]=typename invoke_result<type-parameter-0-0, typename conditional<is_lvalue_reference_v<type-parameter-0-1>, typename Alt<0, typename remove_reference<decltype(as(declval<Vs>()))>::type>::type &, typename Alt<0, typename remove_reference<decltype(as(declval<Vs>()))>::type>::type &&>::type...>::type
 keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> spelling arg[0]=written:F
 keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> spelling arg[1.0]=written:Vs...
-keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> spelling decltype[0.0]=canonical-only:profile-only
+keys  key=alias:visit_t@31:38<type-parameter-0-0, pack<type-parameter-0-1[pack]...>...> spelling decltype[0.0]=written:decltype(as(declval<Vs>())) @28:57
 keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 rows=0 unaccounted=0 cert=1
 keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 delegation=alias:remove_reference_t@19:25<Var<pack<int, double>...>>
 keys  key=default:get_t@30:9<0UL, Var<pack<int, double>...> &, Var<pack<int, double>...>>#3 delegation=alias:alt_t@26:42<0UL, Var<pack<int, double>...>>

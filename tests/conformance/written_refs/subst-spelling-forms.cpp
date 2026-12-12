@@ -4,8 +4,8 @@
 
 // Spelling records of substitution keys (WP-5118, spec/ast.md §18.14.13):
 // written and formed arguments, defaults formed during the conversion, a
-// non-type parameter's type, a decltype argument as written, an alias of an
-// alias, a pack, satisfaction, a class template default and deduction.
+// decltype argument as written, an alias of an alias, a pack, a concept-id's
+// satisfaction and a class template default (subst-spelling-paths.cpp: more).
 template<class T> T &&declval();
 template<class T> struct Id { using type = T; };
 template<class T> using id_t = typename Id<T>::type;

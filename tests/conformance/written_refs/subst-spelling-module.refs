@@ -1,0 +1,100 @@
+spelling_mod.cppm:4:19-4:20  type  'T' -> T@spelling_mod.cppm:4:16 in=declval@spelling_mod.cppm:4:23
+spelling_mod.cppm:5:44-5:45  type  'T' -> T@spelling_mod.cppm:5:16 in=Id::type@spelling_mod.cppm:5:37
+spelling_mod.cppm:6:44-6:45  type  'T' -> T@spelling_mod.cppm:6:16 in=id_t@spelling_mod.cppm:6:25
+spelling_mod.cppm:6:41-6:43  nns  'Id' -> Id@spelling_mod.cppm:5:26 in=id_t@spelling_mod.cppm:6:25
+spelling_mod.cppm:6:48-6:52  type  'type' -> (dependent) q=spelling_mod.cppm:6:41 in=id_t@spelling_mod.cppm:6:25 dep-lookup=type-member
+spelling_mod.cppm:6:48-6:52  type  'type' -> Id<char>::type@spelling_mod.cppm:5:37 spec=id_t@spelling_mod.cppm:6:25
+spelling_mod.cppm:6:48-6:52  type  'type' -> Id<int>::type@spelling_mod.cppm:5:37 spec=id_t@spelling_mod.cppm:6:25
+spelling_mod.cppm:6:48-6:52  type  'type' -> Id<long>::type@spelling_mod.cppm:5:37 spec=id_t@spelling_mod.cppm:6:25
+spelling_mod.cppm:6:48-6:52  type  'type' -> Id<char>::type@spelling_mod.cppm:5:37 key=alias:id_t@spelling_mod.cppm:6:25<char>
+spelling_mod.cppm:6:48-6:52  type  'type' -> Id<int>::type@spelling_mod.cppm:5:37 key=alias:id_t@spelling_mod.cppm:6:25<int>
+spelling_mod.cppm:6:48-6:52  type  'type' -> Id<long>::type@spelling_mod.cppm:5:37 key=alias:id_t@spelling_mod.cppm:6:25<long>
+spelling_mod.cppm:7:60-7:62  type  'Ts' -> Ts@spelling_mod.cppm:7:19 in=(anonymous)@spelling_mod.cppm:7:65
+spelling_mod.cppm:7:48-7:50  nns  'Id' -> Id@spelling_mod.cppm:5:26 in=first_t@spelling_mod.cppm:7:29
+spelling_mod.cppm:7:69-7:73  type  'type' -> (dependent) q=spelling_mod.cppm:7:48 in=first_t@spelling_mod.cppm:7:29 dep-lookup=type-member
+spelling_mod.cppm:7:69-7:73  type  'type' -> Id<void (*)(int, char, short &&)>::type@spelling_mod.cppm:5:37 spec=first_t@spelling_mod.cppm:7:29
+spelling_mod.cppm:7:69-7:73  type  'type' -> Id<void (*)(int, int)>::type@spelling_mod.cppm:5:37 spec=first_t@spelling_mod.cppm:7:29
+spelling_mod.cppm:7:69-7:73  type  'type' -> Id<void (*)(short, long)>::type@spelling_mod.cppm:5:37 spec=first_t@spelling_mod.cppm:7:29
+spelling_mod.cppm:7:69-7:73  type  'type' -> Id<void (*)(int, char, short &&)>::type@spelling_mod.cppm:5:37 key=alias:first_t@spelling_mod.cppm:7:29<pack<int, char, short &&>...>
+spelling_mod.cppm:7:69-7:73  type  'type' -> Id<void (*)(int, int)>::type@spelling_mod.cppm:5:37 key=alias:first_t@spelling_mod.cppm:7:29<pack<int, int>...>
+spelling_mod.cppm:7:69-7:73  type  'type' -> Id<void (*)(short, long)>::type@spelling_mod.cppm:5:37 key=alias:first_t@spelling_mod.cppm:7:29<pack<short, long>...>
+spelling_mod.cppm:8:32-8:33  type  'T' -> T@spelling_mod.cppm:8:16 in=pair_t@spelling_mod.cppm:8:44
+spelling_mod.cppm:8:29-8:31  template  'Id' -> Id@spelling_mod.cppm:5:26 in=pair_t@spelling_mod.cppm:8:44
+spelling_mod.cppm:8:65-8:66  type  'T' -> T@spelling_mod.cppm:8:16 in=(anonymous)@spelling_mod.cppm:8:66
+spelling_mod.cppm:8:68-8:69  type  'U' -> U@spelling_mod.cppm:8:25 in=(anonymous)@spelling_mod.cppm:8:69
+spelling_mod.cppm:8:53-8:55  template  'Id' -> Id@spelling_mod.cppm:5:26 in=pair_t@spelling_mod.cppm:8:44
+spelling_mod.cppm:9:32-9:39  expr  'declval' -> declval<long>@spelling_mod.cppm:4:23 found=declval@spelling_mod.cppm:4:23 in=C@spelling_mod.cppm:9:7 adl-ns= routes=ord(::->declval@spelling_mod.cppm:4:23)
+spelling_mod.cppm:9:11-9:17  template  'pair_t' -> pair_t@spelling_mod.cppm:8:44 in=C@spelling_mod.cppm:9:7
+spelling_mod.cppm:10:24-10:28  template  'id_t' -> id_t@spelling_mod.cppm:6:25 in=D@spelling_mod.cppm:10:7
+spelling_mod.cppm:10:45-10:52  expr  'declval' -> declval<short>@spelling_mod.cppm:4:23 found=declval@spelling_mod.cppm:4:23 in=D@spelling_mod.cppm:10:7 adl-ns= routes=ord(::->declval@spelling_mod.cppm:4:23)
+spelling_mod.cppm:10:11-10:18  template  'first_t' -> first_t@spelling_mod.cppm:7:29 in=D@spelling_mod.cppm:10:7
+spelling_mod.cppm:11:49-11:50  type  'T' -> T@spelling_mod.cppm:11:16 in=Use::X@spelling_mod.cppm:11:38
+spelling_mod.cppm:11:42-11:48  template  'pair_t' -> pair_t@spelling_mod.cppm:8:44 in=Use::X@spelling_mod.cppm:11:38
+spelling_mod.cppm:11:71-11:72  type  'T' -> T@spelling_mod.cppm:11:16 in=Use::Y@spelling_mod.cppm:11:59
+spelling_mod.cppm:11:79-11:80  type  'T' -> T@spelling_mod.cppm:11:16 in=Use::Y@spelling_mod.cppm:11:59
+spelling_mod.cppm:11:74-11:78  template  'id_t' -> id_t@spelling_mod.cppm:6:25 in=Use::Y@spelling_mod.cppm:11:59
+spelling_mod.cppm:11:63-11:70  template  'first_t' -> first_t@spelling_mod.cppm:7:29 in=Use::Y@spelling_mod.cppm:11:59
+13:12-13:16  template  'id_t' -> id_t@spelling_mod.cppm:6:25 in=U1@13:7
+14:27-14:31  template  'id_t' -> id_t@spelling_mod.cppm:6:25 in=U2@14:7
+14:12-14:19  template  'first_t' -> first_t@spelling_mod.cppm:7:29 in=U2@14:7
+15:34-15:41  expr  'declval' -> declval<int>@spelling_mod.cppm:4:23 found=declval@spelling_mod.cppm:4:23 in=U3@15:7 adl-ns= routes=ord(::->declval@spelling_mod.cppm:4:23)
+15:12-15:18  template  'pair_t' -> pair_t@spelling_mod.cppm:8:44 in=U3@15:7
+16:1-16:4  template  'Use' -> Use@spelling_mod.cppm:11:26 in=u@16:10
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, char, short &&>...> rows=1 unaccounted=0 cert=1
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, char, short &&>...> place=written:template@spelling_mod.cppm:10:11
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, char, short &&>...> made=spec:spelling_mod.cppm:7:69-spelling_mod.cppm:7:73 type 'type' -> Id<void (*)(int, char, short &&)>::type@spelling_mod.cppm:5:37 spec=first_t@spelling_mod.cppm:7:29
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, char, short &&>...> root[0]=typename Id<void (*)(int, char, short &&)>::type
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, char, short &&>...> spelling arg[0.0]=written:int
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, char, short &&>...> spelling arg[0.1]=written:id_t<char>
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, char, short &&>...> spelling arg[0.2]=written:decltype(declval<short>())
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, int>...> rows=1 unaccounted=0 cert=1
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, int>...> made=spec:spelling_mod.cppm:7:69-spelling_mod.cppm:7:73 type 'type' -> Id<void (*)(int, int)>::type@spelling_mod.cppm:5:37 spec=first_t@spelling_mod.cppm:7:29
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, int>...> place=unplaced reason=class-definition
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, int>...> root[0]=typename Id<void (*)(int, int)>::type
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, int>...> spelling arg[0.0]=formed:int
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<int, int>...> spelling arg[0.1]=formed:id_t<int>
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<short, long>...> rows=1 unaccounted=0 cert=1
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<short, long>...> place=written:template@14:12
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<short, long>...> made=spec:spelling_mod.cppm:7:69-spelling_mod.cppm:7:73 type 'type' -> Id<void (*)(short, long)>::type@spelling_mod.cppm:5:37 spec=first_t@spelling_mod.cppm:7:29
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<short, long>...> root[0]=typename Id<void (*)(short, long)>::type
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<short, long>...> spelling arg[0.0]=written:short
+keys  key=alias:first_t@spelling_mod.cppm:7:29<pack<short, long>...> spelling arg[0.1]=written:id_t<long>
+keys  key=alias:id_t@spelling_mod.cppm:6:25<char> rows=1 unaccounted=0 cert=1
+keys  key=alias:id_t@spelling_mod.cppm:6:25<char> place=written:template@spelling_mod.cppm:10:24
+keys  key=alias:id_t@spelling_mod.cppm:6:25<char> made=spec:spelling_mod.cppm:6:48-spelling_mod.cppm:6:52 type 'type' -> Id<char>::type@spelling_mod.cppm:5:37 spec=id_t@spelling_mod.cppm:6:25
+keys  key=alias:id_t@spelling_mod.cppm:6:25<char> root[0]=typename Id<char>::type
+keys  key=alias:id_t@spelling_mod.cppm:6:25<char> spelling arg[0]=written:char
+keys  key=alias:id_t@spelling_mod.cppm:6:25<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:id_t@spelling_mod.cppm:6:25<int> made=spec:spelling_mod.cppm:6:48-spelling_mod.cppm:6:52 type 'type' -> Id<int>::type@spelling_mod.cppm:5:37 spec=id_t@spelling_mod.cppm:6:25
+keys  key=alias:id_t@spelling_mod.cppm:6:25<int> place=unplaced reason=class-definition
+keys  key=alias:id_t@spelling_mod.cppm:6:25<int> root[0]=typename Id<int>::type
+keys  key=alias:id_t@spelling_mod.cppm:6:25<int> spelling arg[0]=formed:int
+keys  key=alias:id_t@spelling_mod.cppm:6:25<long> rows=1 unaccounted=0 cert=1
+keys  key=alias:id_t@spelling_mod.cppm:6:25<long> place=written:template@13:12
+keys  key=alias:id_t@spelling_mod.cppm:6:25<long> place=written:template@14:27
+keys  key=alias:id_t@spelling_mod.cppm:6:25<long> made=spec:spelling_mod.cppm:6:48-spelling_mod.cppm:6:52 type 'type' -> Id<long>::type@spelling_mod.cppm:5:37 spec=id_t@spelling_mod.cppm:6:25
+keys  key=alias:id_t@spelling_mod.cppm:6:25<long> root[0]=typename Id<long>::type
+keys  key=alias:id_t@spelling_mod.cppm:6:25<long> spelling arg[0]=written:long
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<char, int &&> rows=0 unaccounted=0 cert=1
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<char, int &&> place=written:template@15:12
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<char, int &&> root[0]=Id<void (*)(char, int &&)>
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<char, int &&> spelling arg[0]=written:char
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<char, int &&> spelling arg[1]=written:decltype(declval<int>())
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, Id<int *>> rows=0 unaccounted=0 cert=1
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, Id<int *>> place=unplaced reason=class-definition
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, Id<int *>> root[0]=Id<void (*)(int, Id<int *>)>
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, Id<int *>> spelling arg[0]=formed:int
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, Id<int *>> spelling arg[1]=canonical-only:default
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, long &&> rows=0 unaccounted=0 cert=1
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, long &&> place=written:template@spelling_mod.cppm:9:11
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, long &&> root[0]=Id<void (*)(int, long &&)>
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, long &&> spelling arg[0]=written:int
+keys  key=alias:pair_t@spelling_mod.cppm:8:44<int, long &&> spelling arg[1]=written:decltype(declval<long>())
+keys  key=default:pair_t@spelling_mod.cppm:8:44<int>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:pair_t@spelling_mod.cppm:8:44<int>#1 place=unplaced reason=class-definition
+keys  key=default:pair_t@spelling_mod.cppm:8:44<int>#1 root[0]=Id<int *>
+keys  key=default:pair_t@spelling_mod.cppm:8:44<int>#1 spelling arg[0]=formed:int
+keys  key=default:pair_t@spelling_mod.cppm:8:44<type-parameter-0-0>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:pair_t@spelling_mod.cppm:8:44<type-parameter-0-0>#1 place=written:template@spelling_mod.cppm:11:42
+keys  key=default:pair_t@spelling_mod.cppm:8:44<type-parameter-0-0>#1 root[0]=Id<T *>
+keys  key=default:pair_t@spelling_mod.cppm:8:44<type-parameter-0-0>#1 spelling arg[0]=written:T

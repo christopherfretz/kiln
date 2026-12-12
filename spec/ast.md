@@ -15470,9 +15470,9 @@ canonicalize to the key's), and the commit stores it with the key:
 | kind | recorded by | `args`, `written`, `rest` |
 |---|---|---|
 | `Alias` | the alias template-id's conversion | the converted arguments; the positions before the first default taken; `Default` |
-| `DefaultArg`, `NttpType` | the conversion that takes the default or converts the parameter (`TemplState::conv_spelling`) | the prior arguments; as for `Alias`; `Default` |
-| `DefaultArg` outside a conversion | the caller (`Sema::default_template_arg_from`) | the prior arguments; 0; `Specialization` (comparing a specialization's argument with its default) or `Deduced` (completing a deduction, CTAD) |
-| `Satisfaction` | the check's caller (`TemplState::sat_spelling`) | the checked arguments: a template-id's constraints as for `Alias`, a concept-id's as its conversion, a function template's or partial specialization's deduced arguments (0, `Deduced`), a member of a specialization's (0, `Specialization`), a type-constraint's (0, `Deduced`) |
+| `DefaultArg`, `NttpType` | the conversion that takes the default or converts the parameter (`TemplState::conv_spelling`): a template-id's, a concept-id's partial mapping's (below), and a function template's explicitly specified arguments (`g<A, 1>()`, `Sema::with_conv_spelling` around the explicit-argument substitution) | the prior arguments; as for `Alias` (a function template's: the explicit arguments); `Default` |
+| `DefaultArg` outside a conversion | the caller (`Sema::default_template_arg_from`) | the prior arguments; 0; `Deduced` (completing a deduction: a template template parameter's template-id, class template argument deduction through an alias or an inherited constructor) or `Specialization` (comparing a specialization's argument with its default for the type printer; that check runs in a SFINAE `DefaultArgChecking` frame, which opens no key, so it commits none) |
+| `Satisfaction` | the check's caller (`TemplState::sat_spelling`) | the checked arguments: a template-id's constraints as for `Alias`, a concept-id's as its conversion (a normalized constraint's partial mapping too, §18.14.11: its holes stay `TemplateArg::NULL`), a function template's or partial specialization's deduced arguments (0, `Deduced`), a member of a specialization's (0, `Specialization`), a type-constraint's (0, `Deduced`) |
 | others | not recorded | - |
 
 **Items.** `WrittenRefs::subst_spellings(types, id)` classifies, on demand,
@@ -15480,7 +15480,9 @@ every item of key `id` as a `SpellingSite` with a `Spelling`:
 
 - `Arg { index, elem }` for each converted argument (each element of a
   pack): `Written(form)` or `Formed(form)` (the sugared argument) before
-  `written`, otherwise `CanonicalOnly(rest's reason)`. A key with no record:
+  `written`, otherwise `CanonicalOnly(rest's reason)`; a partial mapping's
+  hole (§18.14.11, printed `(no value)`) is `CanonicalOnly(Failed)`, there
+  is no argument to spell (its substitution failed). A key with no record:
   `CanonicalOnly(Specialization)` for `PartialMatch`, `BaseClause`,
   `VarInit` and `ConstexprBody` (their arguments are a specialization's; the
   template-ids at the key's places spell them), `CanonicalOnly(Deduced)`
@@ -15494,10 +15496,16 @@ every item of key `id` as a `SpellingSite` with a `Spelling`:
   `DependentDecltype` is `Written` as the first `decltype` with an operand of
   the same canonical type found in the record's `args` (defaults included),
   its `root`, or the root slots, each walked through alias and typedef
-  sugar; else `CanonicalOnly(ProfileOnly)`: the dump prints the profile's
-  first spelling in the unit, which need not be this key's. At clang compat
-  19 an alias is substituted with canonical arguments (§18.14.1), so a
-  definition-time alias root can hold a `decltype` only canonically.
+  sugar; failing that, in the same forms of the keys the key's delegations
+  name (the default arguments and aliases its substitution ran, §18.14.11),
+  breadth first, each key once; else `CanonicalOnly(ProfileOnly)`: the dump
+  prints the profile's first spelling in the unit, which need not be this
+  key's. At clang compat 19 an alias is substituted with canonical
+  arguments (§18.14.1), so a definition-time alias root can hold a
+  `decltype` only canonically; the written form is then the one of the
+  default argument key that formed it (libstdc++'s `__visit_result_t`
+  delegates to `__get_t`'s third default, whose argument is the written
+  `decltype(__variant::__as(std::declval<_Variants>()))`).
 
 `CanonicalOnly` is non-exhaustive. A `decltype` inside an expression (a
 root `Expr` slot, an expression argument) is spelled by that expression's
@@ -15514,19 +15522,32 @@ keys  <key> spelling arg-decltype[<i>.<n>]=written:<decltype> @<operand position
 keys  <key> spelling decltype[<slot>.<n>]=written:<decltype> @<operand position>|canonical-only:profile-only
 ```
 
-with `<reason>` one of `default`, `deduced`, `specialization`,
-`not-recorded`, `profile-only`. Without the switch the dump is unchanged.
+with `<reason>` one of `default`, `deduced`, `specialization`, `failed`,
+`not-recorded`, `profile-only`. The corpus has no `not-recorded` and no
+`profile-only` item at either compat (`kiln_driver`'s
+`corpus_keys_have_spelling_records`). Without the switch the dump is unchanged.
 
-**Cost.** One map entry (`(SubstKeyId, KeySpelling)`, counted in
-`-fkiln-memory-report`) per recorded key; nothing per argument, and items
-are computed only when queried. Keys off: nothing.
+**Cost.** One map entry (`(SubstKeyId, KeySpelling)`, 16 bytes, in
+`written_refs.subst` of `-fkiln-memory-report`) per recorded key; the
+sugared argument lists are the ones the conversion interned anyway (the
+`types.args` counts do not move), nothing is stored per argument, and items
+are computed only when queried. Keys off: nothing. Measured on
+`<bits/stdc++.h>` at `-std=c++26` with keys on: 5,532 keys, `written_refs.subst`
++186,816 bytes live and +229,376 reserved (the hash table's growth), the
+whole heap +0.19 MB; maximum RSS moves by +0.1 to +0.9 MB between builds,
+within the ±0.8 MB that a build's code layout alone moves it on a trivial
+file with keys off.
 
 **Carriage.** PCH snapshots carry `subst_key_spelling` (strictly sorted by
 key, the key, the argument list and the root type in range; remapped by
 compaction; `FORMAT_VERSION = 315`). Module images carry it on the key
 (`IMAGE_VERSION = 201`, key flag `4` after the failure point: `written`,
-`formed | rest << 1`, the sugared arguments as a root slot's, an optional
-root type), validated against the key's argument count; a record the
+`formed | rest << 1`, the sugared arguments as the key's own are encoded,
+a pack as its element count and then its elements, a `Satisfaction` or
+`NttpType` key's holes as the hole tag, a `decltype` as its expression
+with its profile, then an optional root type), validated against the key's
+arguments (the same count, each pack the same length, each hole where the
+key has one); a record the
 producer cannot encode is left out alone (the key keeps its other state)
 and one the importer cannot rebuild is dropped. An imported key that maps
 to a key the importer already has keeps the importer's record.
@@ -15539,11 +15560,19 @@ arguments, or with a root type for a key whose root is no single type.
 `visit`-like alias chain with packs, defaults formed during the
 substitution, `decltype` in default arguments and an alias of an alias, at
 compat 22 and 19; written, formed, defaulted, `decltype` and satisfaction
-arguments), carried through the PCH and module-image corpus tests; and
-`kiln_parse`'s `variant_visit_keys_are_spelled` (the host's `<variant>`,
-`std::visit`, every key's arguments covered, none unrecorded); and
-`kiln_ast`'s `subst_spellings_round_trip_and_validation` (carriage, the
-keyless drop, classification, corrupt records).
+arguments; `subst-spelling-paths.cpp`: each recording path above, and the
+`Deduction`, `PartialMatch`, `BaseClause`, `VarInit` and `ConstexprBody`
+fallbacks), carried through the PCH corpus tests, and through a module's
+declaration image by `subst-spelling-module-image.cpp` (packs, `decltype`
+arguments, defaults; `subst-spelling-module-replay.cpp` replays the unit,
+the same golden); `kiln_parse`'s `variant_visit_keys_are_spelled` (the
+host's `<variant>`, `std::visit`, every key's arguments covered, none
+unrecorded, the alias root's `decltype` written at compat 19 and 22);
+`kiln_driver`'s `corpus_keys_have_spelling_records` (above);
+`kiln_sema`'s `key_spellings_with_packs_round_trip` (image carriage of a
+pack with a `decltype` element and a root type); and `kiln_ast`'s
+`subst_spellings_round_trip_and_validation` (carriage, the keyless drop,
+classification, corrupt records).
 
 ### 18.15 Token-less selections (WP-3706)
 

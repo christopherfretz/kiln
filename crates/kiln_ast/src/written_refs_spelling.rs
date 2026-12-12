@@ -45,6 +45,9 @@ pub struct KeySpelling {
     pub root: Option<QualType>,
 }
 
+// §18.14.13 Cost: a record is 12 bytes (16 with its key in the table).
+const _: () = assert!(std::mem::size_of::<KeySpelling>() == 12);
+
 /// Where a [`KeySpelling`]'s positions past its written ones came from
 /// (§18.14.13).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, kiln_snap::Snap)]
@@ -150,10 +153,15 @@ pub enum CanonicalOnly {
     /// build).
     NotRecorded,
     /// The `decltype` type exists only canonically: neither the key's
-    /// sugared arguments nor its root as built hold a `decltype` with an
-    /// operand of its profile (the dump prints the profile's first
-    /// spelling in the unit, which need not be this key's).
+    /// sugared arguments nor its root as built, nor those of the keys it
+    /// delegates to, hold a `decltype` with an operand of its profile
+    /// (the dump prints the profile's first spelling in the unit, which
+    /// need not be this key's).
     ProfileOnly,
+    /// The parameter's argument failed to substitute: a partial mapping's
+    /// failed slot (the key's `(no value)`, §18.14.11) has no converted
+    /// argument to spell.
+    Failed,
 }
 
 /// An item's spelling (§18.14.13).
@@ -178,6 +186,7 @@ impl CanonicalOnly {
             CanonicalOnly::Deduced => "deduced".to_owned(),
             CanonicalOnly::NotRecorded => "not-recorded".to_owned(),
             CanonicalOnly::ProfileOnly => "profile-only".to_owned(),
+            CanonicalOnly::Failed => "failed".to_owned(),
         }
     }
 }
@@ -264,6 +273,12 @@ impl WrittenRefs {
             };
             let s = sugared.map(|l| l[i]);
             match c.view() {
+                // A failed parameter slot of a partial mapping
+                // (§18.14.11): no converted argument exists.
+                ArgView::Null => out.push((
+                    SpellingSite::Arg { index, elem: None },
+                    Spelling::CanonicalOnly(CanonicalOnly::Failed),
+                )),
                 ArgView::Pack(l) => {
                     let elems = types.args(l);
                     let sug = s.and_then(|s| match s.view() {
@@ -307,60 +322,90 @@ impl WrittenRefs {
         out: &mut Vec<(SpellingSite, Spelling)>,
     ) {
         let canon = types.args(self.subst_key(id).args);
-        // The written `decltype` types the key's sugared forms reach, by
-        // canonical type: its sugared arguments (defaults included), its
-        // root as built, and its root slots, each through its aliases'
-        // and typedefs' underlying types.
         let slots = self.subst_root(id);
-        let mut sources = Vec::new();
-        if let Some(s) = rec {
-            sources.push(Item::Args(s.args));
-            sources.extend(s.root.map(Item::Ty));
-        }
-        for x in slots {
-            match x.tag {
-                RootTag::Type => sources.extend(x.as_type().map(Item::Ty)),
-                RootTag::Args => sources.extend(x.as_args().map(Item::Args)),
-                _ => {}
-            }
-        }
-        let mut written_of: FxHashMap<TypeId, QualType> = FxHashMap::default();
-        for q in decltypes_of(types, &sources, true) {
-            if matches!(types.view(q.ty()), TypeView::Decltype { .. }) {
-                written_of.entry(types.canonical(q).ty()).or_insert(q);
-            }
-        }
-        let classify = |q: QualType| match types.view(q.ty()) {
-            TypeView::Decltype { .. } => Spelling::Written(SpellingForm::Type(q)),
-            _ => written_of
-                .get(&types.canonical(q).ty())
-                .map_or(Spelling::CanonicalOnly(CanonicalOnly::ProfileOnly), |&w| {
-                    Spelling::Written(SpellingForm::Type(w))
-                }),
-        };
+        let mut items: Vec<(SpellingSite, QualType)> = Vec::new();
         for (i, &c) in canon.iter().enumerate() {
             let index = u16::try_from(i).unwrap_or(u16::MAX);
             for (n, q) in decltypes_of_arg(types, c).into_iter().enumerate() {
                 let ordinal = u16::try_from(n).unwrap_or(u16::MAX);
-                out.push((SpellingSite::ArgDecltype { index, ordinal }, classify(q)));
+                items.push((SpellingSite::ArgDecltype { index, ordinal }, q));
             }
         }
         for (slot, x) in slots.iter().enumerate() {
             let slot_no = u16::try_from(slot).unwrap_or(u16::MAX);
-            let found = match x.tag {
-                RootTag::Type => x
-                    .as_type()
-                    .map(|q| decltypes_of(types, &[Item::Ty(q)], false))
-                    .unwrap_or_default(),
-                RootTag::Args => x
-                    .as_args()
-                    .map(|l| decltypes_of(types, &[Item::Args(l)], false))
-                    .unwrap_or_default(),
-                _ => Vec::new(),
-            };
-            for (n, q) in found.into_iter().enumerate() {
+            for (n, q) in decltypes_of(types, &slot_items(x), false).into_iter().enumerate() {
                 let ordinal = u16::try_from(n).unwrap_or(u16::MAX);
-                out.push((SpellingSite::Decltype { slot: slot_no, ordinal }, classify(q)));
+                items.push((SpellingSite::Decltype { slot: slot_no, ordinal }, q));
+            }
+        }
+        // The canonical types of the items no written `decltype` spells.
+        let mut open: FxHashSet<TypeId> = items
+            .iter()
+            .filter(|(_, q)| !matches!(types.view(q.ty()), TypeView::Decltype { .. }))
+            .map(|(_, q)| types.canonical(*q).ty())
+            .collect();
+        let mut written_of: FxHashMap<TypeId, QualType> = FxHashMap::default();
+        if !open.is_empty() {
+            self.find_written_decltypes(types, id, rec, &mut open, &mut written_of);
+        }
+        for (site, q) in items {
+            let s = match types.view(q.ty()) {
+                TypeView::Decltype { .. } => Spelling::Written(SpellingForm::Type(q)),
+                _ => written_of
+                    .get(&types.canonical(q).ty())
+                    .map_or(Spelling::CanonicalOnly(CanonicalOnly::ProfileOnly), |&w| {
+                        Spelling::Written(SpellingForm::Type(w))
+                    }),
+            };
+            out.push((site, s));
+        }
+    }
+
+    /// Fills `written_of` with a written `decltype` for each canonical
+    /// type of `open` that the sugared forms of key `id` reach
+    /// (§18.14.13): its sugared arguments (defaults included), its root
+    /// as built and its root slots, each through its aliases' and
+    /// typedefs' underlying types; then, for what is still open, the same
+    /// forms of the keys its delegations name (the defaults and aliases it
+    /// substituted), breadth first, each key once. Removes what it finds
+    /// from `open`.
+    fn find_written_decltypes(
+        &self,
+        types: &TypeContext,
+        id: SubstKeyId,
+        rec: Option<KeySpelling>,
+        open: &mut FxHashSet<TypeId>,
+        written_of: &mut FxHashMap<TypeId, QualType>,
+    ) {
+        let mut seen: FxHashSet<SubstKeyId> = FxHashSet::default();
+        seen.insert(id);
+        let mut queue = std::collections::VecDeque::from([(id, rec)]);
+        while let Some((k, rec)) = queue.pop_front() {
+            let mut sources = Vec::new();
+            if let Some(s) = rec {
+                sources.push(Item::Args(s.args));
+                sources.extend(s.root.map(Item::Ty));
+            }
+            for x in self.subst_root(k) {
+                sources.extend(slot_items(x));
+            }
+            for q in decltypes_of(types, &sources, true) {
+                if matches!(types.view(q.ty()), TypeView::Decltype { .. }) {
+                    let c = types.canonical(q).ty();
+                    if open.remove(&c) {
+                        written_of.insert(c, q);
+                    }
+                }
+            }
+            if open.is_empty() {
+                return;
+            }
+            for &d in self.subst_delegations(k) {
+                if let Some(t) = self.subst_delegation_key(d)
+                    && seen.insert(t)
+                {
+                    queue.push_back((t, self.subst_spelling(t).copied()));
+                }
             }
         }
     }
@@ -447,6 +492,15 @@ fn aligned(types: &TypeContext, s: ArgListId, c: ArgListId) -> bool {
             (ArgView::Pack(_), _) | (_, ArgView::Pack(_)) => false,
             _ => true,
         })
+}
+
+/// The walk items of root slot `x`: its type or its argument list.
+fn slot_items(x: &super::RootSlot) -> Vec<Item> {
+    match x.tag {
+        RootTag::Type => x.as_type().map(Item::Ty).into_iter().collect(),
+        RootTag::Args => x.as_args().map(Item::Args).into_iter().collect(),
+        _ => Vec::new(),
+    }
 }
 
 #[derive(Clone, Copy)]

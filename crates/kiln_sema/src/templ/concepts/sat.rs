@@ -1182,7 +1182,14 @@ impl Sema<'_, '_> {
         let mut unkeyed_nttp_type = false;
         // Each group's written names follow the previous group's (§5.8).
         let mut after = at;
-        for (i, &p) in params.iter().enumerate() {
+        // The `NttpType` keys the conversion opens spell their prior
+        // arguments as the concept-id's, formed by the substitution, up to
+        // a default (spec/ast.md §18.14.13).
+        let saved_conv = self.enter_conv_spelling(c, true);
+        // Why the loop stopped early: `None` (keep the whole-atom answer)
+        // or `Some(false)`.
+        let mut stop: Option<Option<bool>> = None;
+        'conv: for (i, &p) in params.iter().enumerate() {
             let group: &[TemplateArg] = if i < fixed {
                 written.get(i).map_or(&[], std::slice::from_ref)
             } else {
@@ -1192,7 +1199,11 @@ impl Sema<'_, '_> {
                 // A default argument ([temp.arg.general]/9) is substituted
                 // with the concept's arguments before it; one naming a
                 // failed parameter fails too.
-                let def = self.template_default(p)?;
+                self.note_conv_default(i);
+                let Some(def) = self.template_default(p) else {
+                    stop = Some(None);
+                    break 'conv;
+                };
                 if self.used_template_params_in_arg(def, depth).is_none_or(|u| u & mask != 0) {
                     mask |= 1 << i;
                     args.push(TemplateArg::NULL);
@@ -1259,8 +1270,15 @@ impl Sema<'_, '_> {
                     mask |= 1 << i;
                     args.push(TemplateArg::NULL);
                 }
-                None => return Some(false),
+                None => {
+                    stop = Some(Some(false));
+                    break 'conv;
+                }
             }
+        }
+        self.templ.conv_spelling = saved_conv;
+        if let Some(r) = stop {
+            return r;
         }
         if mask == 0 {
             return None;
@@ -1268,7 +1286,10 @@ impl Sema<'_, '_> {
         if unkeyed_nttp_type {
             self.note_key_scope_miss();
         }
-        let s = self.satisfy_partial_mapping(c, ce, &args, mask, at, root);
+        // The positions written in the concept-id: each fixed one with an
+        // argument, and the pack's group (spec/ast.md §18.14.13).
+        let written_n = if written.len() >= fixed { params.len() } else { written.len() };
+        let s = self.satisfy_partial_mapping(c, ce, &args, (mask, written_n), at, root);
         if s.ok {
             return Some(true);
         }
@@ -1291,7 +1312,7 @@ impl Sema<'_, '_> {
         concept: DeclId,
         constraint: ExprId,
         args: &[TemplateArg],
-        mask: u64,
+        (mask, written): (u64, usize),
         at: Loc,
         root: Option<&mut RootSlot>,
     ) -> Satisfaction {
@@ -1306,7 +1327,11 @@ impl Sema<'_, '_> {
             self.note_key_scope_miss();
         }
         self.inst.concepts.poisoned.push((concept, mask));
-        let sat = self.satisfy(concept, &[constraint], &levels, shown, at, None);
+        // The mapped concept-id's arguments, formed by substituting the
+        // ones the normalized constraint wrote; a failed slot has none.
+        let sp = Self::sat_spelling_of(shown, written, true, SpellingRest::Default);
+        let sat = self
+            .with_sat_spelling(sp, |s| s.satisfy(concept, &[constraint], &levels, shown, at, None));
         self.inst.concepts.poisoned.pop();
         if let Some(root) = root {
             // The concept-id did not rebuild as an expression. The

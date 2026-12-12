@@ -3688,10 +3688,10 @@ struct M {
 /// instantiates `std::visit`, at clang compat 19 and 22: every key's items
 /// cover each of its converted arguments (a pack's elements each), no key
 /// whose site converts a template-id is left unrecorded, and
-/// `__visit_result_t`'s keys spell their arguments; at compat 22 the
-/// definition-time key's root `decltype` is written too (compat 19
-/// substitutes an alias with canonical arguments, so its root holds the
-/// `decltype` only canonically).
+/// `__visit_result_t`'s keys spell their arguments and their root's
+/// `decltype` types, at compat 19 too, where the definition-time key's
+/// root holds the `decltype` only canonically and the written form comes
+/// from the default argument key it delegates to (`__get_t`'s).
 #[test]
 fn variant_visit_keys_are_spelled() {
     use kiln_ast::types::ArgView;
@@ -3763,16 +3763,16 @@ fn variant_visit_keys_are_spelled() {
                         (SpellingSite::Decltype { .. }, Spelling::Written(_)) => {
                             visit_root_written += 1;
                         }
-                        (SpellingSite::Decltype { .. }, _) if compat < 22 => {}
                         _ => bad.push(format!("{name}: {site:?} {s:?}")),
                     }
                 }
             }
             assert!(bad.is_empty(), "compat {compat}:\n{}", bad.join("\n"));
             assert!(visit_keys >= 2, "compat {compat}: {visit_keys} __visit_result_t keys");
-            if compat >= 22 {
-                assert!(visit_root_written > 0, "the definition-time root's decltype is written");
-            }
+            assert!(
+                visit_root_written > 0,
+                "compat {compat}: the definition-time root's decltype is written"
+            );
         });
         worker.expect("a thread").join().expect("no panic");
     }

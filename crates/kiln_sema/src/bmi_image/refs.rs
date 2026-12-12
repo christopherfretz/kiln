@@ -32,7 +32,7 @@ use super::body::PARAM;
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
-use kiln_ast::types::{TemplateArg, TemplateName};
+use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, DeduceRegion, DeduceRegions, DeductionExtra, FailReason, FoundDecl,
     FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
@@ -1732,7 +1732,12 @@ impl Writer<'_, '_, '_> {
                         written: sp.written,
                         formed: sp.formed,
                         rest: sp.rest as u8,
-                        args: self.written_arg_recs(sp.args).ok()?,
+                        args: self
+                            .spelling_arg_recs(
+                                sp.args,
+                                matches!(k.kind, SubstKind::Satisfaction | SubstKind::NttpType),
+                            )
+                            .ok()?,
                         root: match sp.root {
                             Some(q) => Some(self.qref(q).ok()?),
                             None => None,
@@ -3004,7 +3009,10 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let spelling = if flags & KEY_SPELLING != 0 {
             let written = r.u16()?;
             let bits = r.u8()?;
-            let args = r.args()?;
+            let args = r.args_with_holes(matches!(
+                SubstKind::from_u8(kind),
+                Some(SubstKind::Satisfaction | SubstKind::NttpType)
+            ))?;
             let root = match r.u8()? {
                 0 => None,
                 1 => Some(r.q()?),
@@ -3712,10 +3720,18 @@ fn keys_ok(
             && k.not_reached.iter().all(|&e| e < ne)
             && k.reach_short.iter().all(|&e| e < ne)
             && k.spelling.as_ref().is_none_or(|sp| {
+                // The sugared arguments line up with the key's: a pack of
+                // as many elements, a hole, where the key has one.
                 sp.args.len() == k.args.len()
                     && usize::from(sp.written) <= sp.args.len()
                     && kiln_ast::written_refs::SpellingRest::from_u8(sp.rest).is_some()
-                    && sp.args.iter().all(slot_arg_ok)
+                    && sp.args.iter().zip(&k.args).all(|(a, b)| match (a, b) {
+                        (ArgRec::Pack(x), ArgRec::Pack(y)) => x == y,
+                        (ArgRec::Hole, ArgRec::Hole) => true,
+                        (ArgRec::Pack(_) | ArgRec::Hole, _)
+                        | (_, ArgRec::Pack(_) | ArgRec::Hole) => false,
+                        (a, _) => slot_arg_ok(a),
+                    })
                     && sp.root.is_none_or(|q| {
                         qref_ok(q) && matches!(k.root.as_slice(), [SlotRec::Type(_)])
                     })
@@ -4165,7 +4181,7 @@ impl Sema<'_, '_> {
             NodeRec::Decl { entry, decl } => {
                 let d = dec(decl)?;
                 if self.kind_of(d) == kiln_ast::decl::DeclKind::NonTypeTemplateParm
-                    && let Some(kiln_ast::types::ArgView::Expr { expr, .. }) =
+                    && let Some(ArgView::Expr { expr, .. }) =
                         self.ast.templates.defaults.get(d).map(TemplateArg::view)
                 {
                     (entry, PatternNode::Expr(self.addr_operand(expr)), None)
@@ -4868,9 +4884,6 @@ impl Sema<'_, '_> {
         Some(self.ast.types.canonical_args(args))
     }
 
-    /// Root slot `x` of a carried key (spec/ast.md §18.14.10): an
-    /// argument list as written (not canonical); `None` for a slot the
-    /// importer cannot build (the key is then counted as left out).
     /// Key `id`'s spelling from its record (spec/ast.md §18.14.13):
     /// nothing when an argument or the root does not rebuild, or the
     /// arguments are not the key's.
@@ -4883,16 +4896,19 @@ impl Sema<'_, '_> {
         sp: &SpellRec,
     ) {
         let error = TemplateArg::ty(QualType::ERROR);
-        let mut v = Vec::with_capacity(sp.args.len());
-        for a in &sp.args {
-            let ty = self.image_ty(img, tys, ids, a.q());
-            let arg = self.image_targ(ids, ty, a);
-            if arg == TemplateArg::NULL || arg == error {
-                return;
-            }
-            v.push(arg);
+        let holes = sp.args.contains(&ArgRec::Hole);
+        let Some(args) = self.image_args_with_packs(img, tys, ids, &sp.args, holes) else {
+            return;
+        };
+        let has_error = |l: ArgListId| self.ast.types.args(l).contains(&error);
+        if has_error(args)
+            || self.ast.types.args(args).iter().any(|a| match a.view() {
+                ArgView::Pack(l) => has_error(l),
+                _ => false,
+            })
+        {
+            return;
         }
-        let args = self.ast.types.arg_list(&v);
         let root = match sp.root {
             Some(q) => {
                 let q = self.image_ty(img, tys, ids, q);
@@ -4920,6 +4936,9 @@ impl Sema<'_, '_> {
         );
     }
 
+    /// Root slot `x` of a carried key (spec/ast.md §18.14.10): an
+    /// argument list as written (not canonical); `None` for a slot the
+    /// importer cannot build (the key is then counted as left out).
     fn image_root_slot(
         &mut self,
         img: &Image,
@@ -5841,6 +5860,91 @@ mod tests {
         assert_eq!(t.subst_key(full_id).outcome, SubstOutcome::Failed);
         assert_eq!(t.subst_root(holed_id), &root);
         assert_eq!(t.subst_delegation_key(t.subst_delegations(full_id)[0]), Some(holed_id));
+    }
+
+    /// spec/ast.md §18.14.13: a key's spelling record survives the image
+    /// with a pack among its sugared arguments (a `decltype` element, kept
+    /// as written) and a root type as built, and the importer classifies
+    /// the pack's elements as written.
+    #[test]
+    fn key_spellings_with_packs_round_trip() {
+        use kiln_abi::Target;
+        use kiln_ast::types::{ArgView, TemplateArg, TypeView};
+        use kiln_ast::written_refs::{
+            KeySpelling, RootSlot, Spelling, SpellingForm, SpellingRest, SpellingSite, SubstKind,
+            SubstOutcome,
+        };
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("spelling.cppm", "  true  ".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let tu = producer.ast.tu;
+        let kind = SubstKind::Alias;
+        let e = producer.builder().bool_literal(QualType::BOOL, true, sm.loc(main, 2));
+        let dt = producer.ast.types.decltype_type(e, QualType::BOOL, None);
+        let int = TemplateArg::ty(QualType::INT);
+        let canon_pack = producer.ast.types.arg_list(&[TemplateArg::ty(QualType::BOOL), int]);
+        let canon = producer.ast.types.arg_list(&[int, TemplateArg::pack(canon_pack)]);
+        let sugar_pack = producer.ast.types.arg_list(&[TemplateArg::ty(dt), int]);
+        let sugared = producer.ast.types.arg_list(&[int, TemplateArg::pack(sugar_pack)]);
+        let built = producer.ast.types.pointer_to(dt);
+        let root = [RootSlot::ty(producer.ast.types.pointer_to(QualType::BOOL))];
+        let t = &mut producer.ast.written_refs;
+        let id = t.commit_subst(kind, SubstOutcome::Substituted, tu, canon, 0, &[], &root).unwrap();
+        let spelling = KeySpelling {
+            args: sugared,
+            written: 2,
+            rest: SpellingRest::Default,
+            formed: false,
+            root: Some(built),
+        };
+        t.set_subst_spelling(id, spelling);
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        let mut refs = RefsRec::default();
+        writer.ref_keys(&[], &mut RefMemos::default(), &mut refs);
+        assert_eq!(refs.keys_left_out, [0, 0]);
+        let sp = refs.keys[0].spelling.as_ref().expect("the pack's spelling is carried");
+        assert!(matches!(sp.args.as_slice(), [ArgRec::Type(_), ArgRec::Pack(2), _, _]));
+        writer.img.refs = Refs::Table(Box::new(refs));
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+
+        let bytes = encode(&writer.img);
+        let mut consumer = sema();
+        consumer.load_module_image("spelling.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        let types = &consumer.ast.types;
+        let t = &consumer.ast.written_refs;
+        assert_eq!(t.subst_key_len(), 1);
+        let (id, _) = t.subst_keys().next().unwrap();
+        let sp = *t.subst_spelling(id).expect("the importer rebuilds the spelling");
+        assert_eq!((sp.written, sp.rest, sp.formed), (2, SpellingRest::Default, false));
+        let [_, pack] = types.args(sp.args) else { panic!("two arguments") };
+        let ArgView::Pack(elems) = pack.view() else { panic!("a pack") };
+        let ArgView::Type(first) = types.args(elems)[0].view() else { panic!("a type") };
+        assert!(matches!(types.view(first.ty()), TypeView::Decltype { .. }));
+        let root = sp.root.expect("the root as built");
+        assert!(matches!(types.view(root.ty()), TypeView::Pointer(_)));
+        assert_eq!(Some(types.canonical(root)), t.subst_root(id)[0].as_type());
+        let items = t.subst_spellings(types, id);
+        let site = SpellingSite::Arg { index: 1, elem: Some(0) };
+        assert!(
+            items.contains(&(site, Spelling::Written(SpellingForm::Arg(TemplateArg::ty(first))))),
+            "{items:?}"
+        );
     }
 
     #[test]

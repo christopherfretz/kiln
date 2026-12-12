@@ -231,7 +231,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// an unproved part.
 /// Version 201 (WP-5118) carries a key's spelling record (key flag 4,
 /// after its failure point): written positions, formed flag, rest, sugared
-/// converted arguments and the root type as built.
+/// converted arguments (encoded as the key's own: a pack as its count and
+/// elements, a `Satisfaction` or `NttpType` key's holes as the hole tag)
+/// and the root type as built.
 pub(crate) const IMAGE_VERSION: u32 = 201;
 
 /// "None" in an index or offset field.
