@@ -4814,14 +4814,15 @@ fn enclosing_namespace_block_scope_local_and_extern() {
 }
 
 // ---------------------------------------------------------------------------
-// §29.6 Is a variable an inline variable ([dcl.inline], [dcl.constexpr]/1;
+// §29.7 Is a variable an inline variable ([dcl.inline], [dcl.constexpr]/1;
 // WP-5175).
 
-/// Every form of §29.6: the repro reduced from real code (a base's
+/// Every form of §29.7: the repro reduced from real code (a base's
 /// `constexpr` member named only by a derived class's using-declaration),
 /// static data members of a class template (`constexpr`, `inline`, both,
 /// neither, an initializer that is ill-formed if instantiated, an
-/// out-of-class definition), of its member class and of a partial
+/// out-of-class definition, one written `inline` out of class), of its
+/// member class and of a partial
 /// specialization, member variable templates, explicit specializations of
 /// a member, a class-scope explicit specialization of a member variable
 /// template, variable templates (a partial and an explicit
@@ -4862,11 +4863,14 @@ inline int ns_inline = 1;\n\
 constexpr int ns_constexpr = 2;\n\
 template <class T> struct CS { template <class U> static constexpr int cm = 1; template <> constexpr int cm<int> = 2; };\n\
 struct S { static constexpr int s = 1; static const int t = 2; template <class U> static constexpr int smv = 3; };\n\
+template <class T> struct OD { static const int x; };\n\
+template <class T> inline const int OD<T>::x = 1;\n\
 A<int> a;\n\
 A<int>::N an;\n\
 P<char, int> pc;\n\
 E<int> ei;\n\
 CS<char> cs;\n\
+OD<int> od;\n\
 using Decl = decltype(vt<long> + vi<long> + vn<long> + vi<int *> + A<int>::mv<long> + A<int>::mi<long> + S::smv<long>);\n";
 
 /// [`INLINE_FORMS`]'s initializers instantiated: every member and
@@ -4875,7 +4879,8 @@ const INLINE_USES: &str = "int use() {\n\
   return legacy::I<int>::P + A<int>::c + A<int>::i + A<int>::ic + A<int>::k + A<int>::ool\n\
     + A<int>::N::n + A<int>::N::ni + A<int>::mv<char> + A<int>::mi<char> + P<char, int>::pp\n\
     + P<char, int>::pi + E<int>::e + E<int>::q + E<int>::r + vt<char> + vi<short> + vn<char>\n\
-    + vi<long *> + vi<char> + ns_inline + ns_constexpr + S::s + S::t + S::smv<char> + CS<long>::cm<int>;\n\
+    + vi<long *> + vi<char> + ns_inline + ns_constexpr + S::s + S::t + S::smv<char> + CS<long>::cm<int>\n\
+    + OD<int>::x;\n\
 }\n";
 
 /// [`INLINE_FORMS`] in mode `std`, with [`INLINE_USES`] when `uses`. The
@@ -4912,7 +4917,7 @@ fn parse_mode(src: &str, std: Std, compat: u32) -> Unit {
     Unit { ast, i }
 }
 
-/// Every (mode, compat, initializers instantiated) the §29.6 tests run.
+/// Every (mode, compat, initializers instantiated) the §29.7 tests run.
 fn inline_configs() -> Vec<(Std, u32, bool)> {
     let mut v = Vec::new();
     for std in [Std::Cxx14, Std::Cxx17] {
@@ -4925,7 +4930,7 @@ fn inline_configs() -> Vec<(Std, u32, bool)> {
     v
 }
 
-/// One variable declaration of a §29.6 unit.
+/// One variable declaration of a §29.7 unit.
 struct InlineRow {
     decl: DeclId,
     label: String,
@@ -4935,7 +4940,7 @@ struct InlineRow {
 }
 
 impl Unit {
-    /// `n`'s label in a §29.6 row: its context's name, `::`, its own
+    /// `n`'s label in a §29.7 row: its context's name, `::`, its own
     /// name, the first template argument of a specialization (named by
     /// the `t_*` variable of that type, `?` for another), and ` (redecl)`
     /// for a declaration that is not the first.
@@ -5049,6 +5054,9 @@ fn inline_expected(std: Std) -> Vec<&'static str> {
         "::vi<?>",
         "::vn<char>",
         "::ns_inline",
+        // The instantiated out-of-class definition of a member written
+        // `inline` there; its in-class declaration is not inline.
+        "OD::x (redecl)",
     ];
     if std >= Std::Cxx17 {
         v.extend([
@@ -5072,7 +5080,7 @@ fn inline_expected(std: Std) -> Vec<&'static str> {
     v
 }
 
-/// spec/ast.md §29.6 (WP-5175): `Ast::is_inline_variable` for every form,
+/// spec/ast.md §29.7 (WP-5175): `Ast::is_inline_variable` for every form,
 /// at C++14 and C++17, `-fclang-compat=19` and `22`, with the members'
 /// and specializations' initializers instantiated (`INLINE_USES`) and
 /// without. Rows in template patterns are left to the consistency sweep.
@@ -5124,12 +5132,20 @@ fn inline_variable_query_forms() {
             "S::smv<long>",
             "CS::cm",
             "CS::cm<?>",
+            "OD::x",
         ];
         if std >= Std::Cxx17 {
             must.extend(["A::lazy", "E::e (redecl)"]);
         }
         if uses {
-            must.extend(["A::ool (redecl)", "A::mv<char>", "::vt<char>", "::vi<?>", "::vn<char>"]);
+            must.extend([
+                "A::ool (redecl)",
+                "A::mv<char>",
+                "::vt<char>",
+                "::vi<?>",
+                "::vn<char>",
+                "OD::x (redecl)",
+            ]);
         }
         for m in must {
             assert!(seen.iter().any(|l| l == m), "{std:?} compat {compat} uses {uses}: no row {m}");
@@ -5210,19 +5226,31 @@ L<int> l;\n";
 }
 
 /// The query agrees with `VarSpec::is_inline` on every variable declaration
-/// of every §29.6 unit (template patterns included) wherever the
+/// of every §29.7 unit (template patterns included) wherever the
 /// initializer was instantiated or the declaration was written rather than
 /// instantiated; it never says no where the bits say inline; and where they
 /// differ, the declaration is an instantiation without its initializer.
+///
+/// One known exception, pinned: the instantiated out-of-class definition
+/// of a member written `inline` only there (`OD<int>::x`). clang 19 and 22
+/// give it `inline` (it is instantiated from that definition); kiln's
+/// bits take the in-class declaration's (`static`, not inline) and miss
+/// it, while the query answers as clang and the standard do. Code
+/// generation is not affected (the specialization is `linkonce_odr` either
+/// way). When the bits are fixed, the exception goes.
 #[test]
 fn inline_variable_query_matches_bits() {
     let mut differ = 0;
+    let mut out_of_class = 0;
     for (std, compat, uses) in inline_configs() {
         let u = parse_mode(&inline_source(std, uses), std, compat);
         for r in u.inline_rows() {
             let at = format!("{std:?} compat {compat} uses {uses}: {}", r.label);
             assert!(!r.bits || r.query, "{at}: inline bits, query false");
-            if r.init || !u.is_instantiated_decl(r.decl) {
+            if r.label == "OD::x (redecl)" && !u.in_template_pattern(r.decl) {
+                assert!(r.init && r.query && !r.bits, "{at}: the known exception moved");
+                out_of_class += 1;
+            } else if r.init || !u.is_instantiated_decl(r.decl) {
                 assert_eq!(
                     r.query,
                     r.bits,
@@ -5235,6 +5263,8 @@ fn inline_variable_query_matches_bits() {
             }
         }
     }
-    // The sweep reached the declarations the query exists for.
+    // The sweep reached the declarations the query exists for, and the
+    // exception in each unit that reads `OD<int>::x`.
     assert!(differ > 0);
+    assert_eq!(out_of_class, 4);
 }

@@ -82,8 +82,10 @@ impl Ast {
     /// answer reads only the finished unit, and the language mode is in
     /// the patterns' own bits (a C++14 `constexpr` member is not inline).
     /// Wherever the initializer was instantiated, or the declaration is
-    /// not an instantiation, it equals `VarSpec::is_inline` (spec/ast.md
-    /// §29.6, WP-5175).
+    /// not an instantiation, it equals `VarSpec::is_inline`, except on the
+    /// instantiated out-of-class definition of a member written `inline`
+    /// only there, which the bits miss and clang marks (spec/ast.md §29.7,
+    /// WP-5175).
     pub fn is_inline_variable(&self, v: DeclId) -> bool {
         let mut d = v;
         // A chain of instantiations is as deep as the nesting of

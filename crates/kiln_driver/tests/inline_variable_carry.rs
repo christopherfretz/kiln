@@ -1,4 +1,4 @@
-//! `Ast::is_inline_variable` (spec/ast.md §29.6, WP-5175) on an imported
+//! `Ast::is_inline_variable` (spec/ast.md §29.7, WP-5175) on an imported
 //! specialization ([module.import]): a module interface instantiates
 //! the declaration of a class template specialization's `constexpr`
 //! static data member (the repro reduced from real code: a base's member

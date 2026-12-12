@@ -698,7 +698,7 @@ struct VarData {                    // 28 bytes
 member or variable template specialization gets them when its initializer
 is instantiated ([temp.inst]/4), not when its declaration is, so before
 then a C++17 `constexpr` or `inline` member of a class template
-specialization has neither. `Ast::is_inline_variable` (§29.6) answers as
+specialization has neither. `Ast::is_inline_variable` (§29.7) answers as
 the standard does ([dcl.inline]/1, [dcl.constexpr]/1) for such a
 declaration too, reading its pattern; elsewhere it equals the bit.
 
@@ -21341,7 +21341,7 @@ passes. A module built in process for an importer records nothing.
 - `xtask` `odr_use_lint` (lint V3): `DeclFlags::USED` is written only in
   `crates/kiln_sema/src/odr_uses.rs`.
 
-### 29.6 Is a variable an inline variable ([dcl.inline], [dcl.constexpr]/1; WP-5175)
+### 29.7 Is a variable an inline variable ([dcl.inline], [dcl.constexpr]/1; WP-5175)
 
 `Ast::is_inline_variable(v) -> bool` (`crates/kiln_ast/src/var_def.rs`)
 answers as the standard does, for any variable declaration: one declared
@@ -21381,7 +21381,16 @@ final, and the query says what they say). PCH snapshots and module
 declaration images carry every input (the bits, the template links and
 tables), so the query needs no format change. Wherever the initializer was
 instantiated, or the declaration was written rather than instantiated, the
-query equals `VarSpec::is_inline`.
+query equals `VarSpec::is_inline`, with one known exception: the
+instantiated out-of-class definition of a member written `inline` only
+there (`template <class T> struct S { static const int x; }; template
+<class T> inline const int S<T>::x = 1;`). clang 19 and 22 give that
+definition `inline`, since it is instantiated from the inline pattern
+definition; kiln's bits take the in-class declaration's (not inline) and
+miss it, while the query answers as clang and the standard do. Code
+generation is not affected (the specialization is `linkonce_odr` either
+way). The in-class declaration of such a member is not inline, by its
+bits and by the query, as in clang: the answer is the definition's.
 
 Tests: `crates/kiln_parse/tests/unit_queries.rs`
 `inline_variable_query_forms` (every form at C++14 and C++17,
@@ -21391,7 +21400,7 @@ member named only by a derived class's using-declaration, reduced from
 real code, and an initializer ill-formed if instantiated: inline, the
 initializer not instantiated; the control that reads the value; C++14),
 `inline_variable_query_matches_bits` (the sweep of every variable
-declaration of those units against the bits);
+declaration of those units against the bits, the exception above pinned);
 `crates/kiln_driver/tests/inline_variable_carry.rs` (the member read in a
 module importer, module file kinds 1 and 2, the latter replayed and from a
 declaration image).
