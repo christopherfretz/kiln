@@ -4211,6 +4211,18 @@ it is written in a macro expansion, or when its nominee keeps a part on the
 `Retained` side (that part is then what its text finds). Namespace aliases keep
 resolving by their text.
 
+A namespace-scope using-declarator that introduces one direct class,
+enumeration, typedef or type alias can keep its original shadow in an opening
+split (WP-5187, `[namespace.udecl]/1`). At the using-declarator's own position
+in its projected lexical namespace, lookup of its written namespace qualifier
+and terminal must still find that same type declaration alone. This uses the
+whole terminal set, including non-types. A later declaration cannot supply
+evidence for an earlier shadow it replaced. The proof requires recorded
+file-token names and refuses other forms, including a terminal itself found
+through another using-declaration. A nested-name-specifier head that still
+finds the original shadow can keep its spelling, even if the shadow's
+containing opening moves.
+
 `NamespaceLookupAt::split_directive_nominee` returns the namespace a written
 directive nominates in the projection. `split_directive_renamed` returns the
 renamed nominee only when the directive's text no longer finds it.

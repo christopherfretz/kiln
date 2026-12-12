@@ -1621,6 +1621,8 @@ pub(crate) struct RefIndex {
     len: usize,
     /// The first `UsingDirective` entry by `(range.lo, range.hi)`.
     udir: HashMap<(u32, u32), WrittenRefId>,
+    /// The written terminal of a using-declarator, by its own declaration.
+    using_decl: HashMap<DeclId, WrittenRefId>,
     /// The first `NamespaceAlias` entry by its enclosing alias.
     alias: HashMap<DeclId, WrittenRefId>,
     /// The unqualified names that a declaration's type may depend on
@@ -1665,6 +1667,11 @@ impl RefIndex {
             match r.role {
                 RefRole::UsingDirective => {
                     x.udir.entry((r.range.lo.to_raw(), r.range.hi.to_raw())).or_insert(id);
+                }
+                RefRole::UsingDecl => {
+                    if let Some(u) = r.enclosing {
+                        x.using_decl.entry(u).or_insert(id);
+                    }
                 }
                 RefRole::NamespaceAlias => {
                     if let Some(a) = r.enclosing {

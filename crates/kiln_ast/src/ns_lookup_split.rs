@@ -1,19 +1,21 @@
 //! Exact-site lookup data for the lexical halves of an in-place namespace split.
 
-use super::super::{Written, is_friend_decl};
+use super::super::{CHAIN_BOUND, Written, is_friend_decl};
 use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
 use crate::decl::{DeclFlags, DeclKind, LinkageLang, NamespaceData};
 use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
-use crate::lookup::{LookupFlags, LookupKind};
+use crate::lookup::{LookupFlags, LookupKind, NsLookupResult};
 use crate::names::DeclName;
 use crate::ns_lookup::{NsRef, NsViewError, semantic_namespace};
 use crate::templates::SpecKind;
-use crate::written_refs::WrittenRefId;
+use crate::written_refs::{
+    QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, WrittenRefId,
+};
 use crate::{Ast, DeclId};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager};
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 /// Which side of an in-place namespace split a lexical segment belongs to.
@@ -152,6 +154,13 @@ struct Directive {
     target: NsRef,
 }
 
+#[derive(Default)]
+struct WrittenSplitProofs {
+    targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
+    imports: RefCell<HashMap<DeclId, bool>>,
+    verifying_import: Cell<bool>,
+}
+
 pub(super) struct OpeningSplit {
     /// Resolved segments for every lexical opening in the affected `old_root` tree.
     openings: HashMap<DeclId, OpeningPlan>,
@@ -163,7 +172,7 @@ pub(super) struct OpeningSplit {
     by_original: HashMap<DeclId, NsRef>,
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
-    written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
+    written_proofs: OnceCell<Box<WrittenSplitProofs>>,
     /// Written using-directives whose renamed nominee the caller found no
     /// certifiable respelling for: they resolve by their text (WP-5136).
     dangling: HashSet<DeclId>,
@@ -205,7 +214,7 @@ impl OpeningSplit {
             by_original: HashMap::new(),
             inline: HashMap::new(),
             directives: HashMap::new(),
-            written_targets: RefCell::new(HashMap::new()),
+            written_proofs: OnceCell::new(),
             dangling: HashSet::new(),
             renamed: RefCell::new(HashSet::new()),
         };
@@ -863,27 +872,7 @@ impl OpeningSplit {
         let ast = view.ast;
         let Some(exact) = &view.exact else { return };
         let original = self.original(holder);
-        if let Some(shadows) = lookup.source_index().shadows.get(&(original, name)) {
-            for &shadow in shadows {
-                let written = ast.shadow_using(shadow).unwrap_or(shadow);
-                let scope = match self.decl_scope(ast, exact.sm, written) {
-                    Ok(scope) => scope,
-                    Err(err) => {
-                        view.refuse(err);
-                        return;
-                    }
-                };
-                if scope == holder
-                    && ast.accept_lookup(ast.strip_shadow(shadow), kind, ast.lang_c)
-                    && view.before_limit(shadow, limit)
-                {
-                    // The finished table can replace an earlier shadow.
-                    // Its target set is unproved under the split either way.
-                    view.refuse(NsViewError::Unanswerable(shadow));
-                    return;
-                }
-            }
-        }
+        let start = entries.raw.len();
         for (entry, flags) in ast.lookup_local(original, name).iter_with_flags() {
             if flags.contains(LookupFlags::VIA_INLINE)
                 || flags.contains(LookupFlags::ADL_ONLY)
@@ -950,15 +939,145 @@ impl OpeningSplit {
                         || ast.c_language_linkage_entity_has_default_arg(raw))
                 {
                     view.refuse(NsViewError::SplitRedeclaration(raw));
-                } else if ast.shadow_using(raw).is_some() {
-                    // Use its own source point and identity, but a using
-                    // shadow's target set may change when its owner splits.
-                    view.refuse(NsViewError::Unanswerable(raw));
                 } else {
                     entries.raw.push(raw);
                 }
             }
         }
+        self.check_using_shadows(lookup, holder, (name, kind), limit, &entries.raw[start..]);
+    }
+
+    fn check_using_shadows(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        holder: NsRef,
+        (name, kind): (DeclName, LookupKind),
+        limit: LookupLimit,
+        found: &[DeclId],
+    ) {
+        let view = &lookup.view;
+        let ast = view.ast;
+        let Some(exact) = &view.exact else { return };
+        let Some(shadows) = lookup.source_index().shadows.get(&(self.original(holder), name))
+        else {
+            return;
+        };
+        for &shadow in shadows {
+            let Some(written) = ast.shadow_using(shadow) else {
+                view.refuse(NsViewError::Unanswerable(shadow));
+                return;
+            };
+            let scope = match self.decl_scope(ast, exact.sm, written) {
+                Ok(scope) => scope,
+                Err(err) => {
+                    view.refuse(err);
+                    return;
+                }
+            };
+            if scope == holder
+                && ast.accept_lookup(ast.strip_shadow(shadow), kind, ast.lang_c)
+                && view.before_limit(shadow, limit)
+                && (kind != LookupKind::Nested
+                    || !found.contains(&shadow)
+                    || !self.written_type_import_agrees(lookup, holder, written, shadow))
+            {
+                // A later entry can replace this shadow in the finished
+                // table. A proof for that entry cannot cover this one.
+                view.refuse(NsViewError::Unanswerable(shadow));
+                return;
+            }
+        }
+    }
+
+    fn written_type_import_agrees(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        holder: NsRef,
+        written: DeclId,
+        shadow: DeclId,
+    ) -> bool {
+        let proofs = self.written_proofs.get_or_init(Box::default);
+        // This proof is for direct type imports. An earlier using-shadow
+        // encountered while resolving the operand requires its own proof.
+        if proofs.verifying_import.get() {
+            return false;
+        }
+        if let Some(&agrees) = proofs.imports.borrow().get(&shadow) {
+            return agrees;
+        }
+        let view = &lookup.view;
+        let saved_fail = view.fail.take();
+        let saved_unplaced = view.unplaced.replace(false);
+        let saved_seen_max = view.seen_max.get();
+        // A lookup inside this proof cannot verify another type import.
+        // Its provisional namespace answers must not enter the normal cache.
+        let saved_targets = proofs.targets.take();
+        let saved_renamed = self.renamed.take();
+        proofs.verifying_import.set(true);
+        let agrees = self.prove_type_import(lookup, holder, written, shadow).is_some()
+            && view.fail.borrow().is_none();
+        proofs.verifying_import.set(false);
+        proofs.targets.replace(saved_targets);
+        self.renamed.replace(saved_renamed);
+        view.fail.replace(saved_fail);
+        view.unplaced.set(saved_unplaced);
+        view.seen_max.set(saved_seen_max);
+        proofs.imports.borrow_mut().insert(shadow, agrees);
+        agrees
+    }
+
+    fn prove_type_import(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        holder: NsRef,
+        written: DeclId,
+        shadow: DeclId,
+    ) -> Option<()> {
+        let view = &lookup.view;
+        let ast = view.ast;
+        let decl = ast.decls.get(written);
+        let ctx = decl.ctx()?;
+        let target = ast.using_target(shadow)?;
+        if decl.kind() != DeclKind::Using
+            || decl.has(DeclFlags::INVALID)
+            || ast.modules.owner(written).unit != 0
+            || !matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+            || !matches!(
+                ast.decls.get(target).kind(),
+                DeclKind::CXXRecord | DeclKind::Enum | DeclKind::Typedef | DeclKind::TypeAlias
+            )
+            || ast.shadow_named(shadow).is_some()
+            || ast.using_shadows(written).len() != 1
+        {
+            return None;
+        }
+        let extent = ast.decl_extent(written)?;
+        let at = extent.qual;
+        let exact = view.exact.as_ref()?;
+        if !at.is_file() || exact.sm.same_entry_distance(at, extent.name.hi).is_none() {
+            return None;
+        }
+        let terminal = view.with_ref_index(|index| index.using_decl.get(&written).copied())?;
+        if ast.written_refs.get(terminal).range != extent.name {
+            return None;
+        }
+        let (path, rooted) = file_using_qualifier(ast, terminal, target)?;
+        let answer = lookup
+            .lookup_from_scope(
+                (at, ctx),
+                holder,
+                ExactSite::kept_at(at),
+                &path,
+                rooted,
+                (decl.name(), LookupKind::All),
+            )
+            .ok()??;
+        let NsLookupResult::Found(found) = answer.found else { return None };
+        matches!(
+            found.as_slice(),
+            [only] if only.found == only.decl && ast.first(only.decl) == ast.first(target)
+        )
+        .then_some(())
     }
 
     pub(super) fn edges(
@@ -1040,15 +1159,16 @@ impl OpeningSplit {
         lookup: &NamespaceLookupAt<'_, '_>,
         decl: DeclId,
     ) -> Result<NsRef, NsViewError> {
-        if let Some(target) = self.written_targets.borrow().get(&decl).copied() {
+        let targets = &self.written_proofs.get_or_init(Box::default).targets;
+        if let Some(target) = targets.borrow().get(&decl).copied() {
             return target;
         }
         // Re-entering the same declaration is a proof failure, even if
         // malformed source locations suggest that it precedes itself.
         let refuse = NsViewError::Unanswerable(decl);
-        self.written_targets.borrow_mut().insert(decl, Err(refuse));
+        targets.borrow_mut().insert(decl, Err(refuse));
         let target = self.resolve_written_target(lookup, decl);
-        self.written_targets.borrow_mut().insert(decl, target);
+        targets.borrow_mut().insert(decl, target);
         target
     }
 
@@ -1424,6 +1544,9 @@ impl NamespaceLookupAt<'_, '_> {
     ) -> Self {
         if let Some(split) = &mut self.split {
             split.dangling.extend(directives);
+            if let Some(proofs) = split.written_proofs.get_mut() {
+                proofs.imports.get_mut().clear();
+            }
         }
         self
     }
@@ -1527,4 +1650,51 @@ impl NamespaceLookupAt<'_, '_> {
         }
         Ok((!path.is_empty()).then_some(cur).flatten())
     }
+}
+
+/// Read a using-declarator's namespace qualifier from the recorded file
+/// tokens. A macro or non-namespace component needs separate evidence.
+fn file_using_qualifier(
+    ast: &Ast,
+    terminal: WrittenRefId,
+    target: DeclId,
+) -> Option<(Vec<Symbol>, bool)> {
+    let refs = &ast.written_refs;
+    let mut id = terminal;
+    let mut path = Vec::new();
+    for _ in 0..CHAIN_BOUND {
+        let row = refs.get(id);
+        if !row.range.lo.is_file()
+            || !row.range.hi.is_file()
+            || row.flags & (REF_DEPENDENT | REF_INEXACT | REF_UNRESOLVED) != 0
+            || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+        {
+            return None;
+        }
+        let found = row.found.or(row.entity)?;
+        if id == terminal {
+            if ast.first(found) != ast.first(target) {
+                return None;
+            }
+        } else {
+            let decl = ast.decls.get(found);
+            if !matches!(decl.kind(), DeclKind::Namespace | DeclKind::NamespaceAlias) {
+                return None;
+            }
+            path.push(decl.name().as_ident()?);
+        }
+        match row.qualifier.link() {
+            QualLink::Entry(parent) => id = parent,
+            QualLink::Global => {
+                path.reverse();
+                return Some((path, true));
+            }
+            QualLink::None if id != terminal => {
+                path.reverse();
+                return Some((path, false));
+            }
+            QualLink::None | QualLink::Specifier => return None,
+        }
+    }
+    None
 }
