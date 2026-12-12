@@ -484,9 +484,9 @@ impl Derived {
             let member = ctx.is_some_and(|c| crate::assoc::is_class_kind(ast.decls.get(c).kind()));
             let hit = if member {
                 let c = ctx.expect("checked");
-                ctor_at(c)
-                    .and(ctor_witness)
-                    .or_else(|| if dealloc && dtor_classes.contains(&c) { dtor_witness } else { None })
+                ctor_at(c).and(ctor_witness).or_else(|| {
+                    if dealloc && dtor_classes.contains(&c) { dtor_witness } else { None }
+                })
             } else if replaceable_global(ast, f) {
                 ctor_witness.or(if dealloc { dtor_witness } else { None })
             } else {
