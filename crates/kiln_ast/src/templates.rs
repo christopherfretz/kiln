@@ -3182,7 +3182,15 @@ impl AstBuilder<'_> {
     /// A template argument for expression `e`: dependent expressions get
     /// their canonical profile (spec/types.md §7.2), so equivalent
     /// arguments ([temp.over.link]/5) canonicalize alike.
+    ///
+    /// An argument naming a templated object or function whose only
+    /// valid use as a template argument is by address (a reference or
+    /// pointer parameter) is value-dependent, as `&e` is
+    /// ([`AstBuilder::names_templated_by_address`]).
     pub fn template_arg_expr(&mut self, e: ExprId) -> TemplateArg {
+        if !self.deps(e).contains(ExprDeps::VALUE) && self.names_templated_by_address(e) {
+            self.ast.exprs.mark_value_dependent(e);
+        }
         if self.deps(e).is_none() {
             return TemplateArg::expr(e, None);
         }
