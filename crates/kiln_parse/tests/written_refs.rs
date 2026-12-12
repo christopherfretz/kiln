@@ -44442,12 +44442,11 @@ fn wp5139_key<'a>(dump: &'a str, head: &str, args: &str) -> &'a str {
 /// code (`std::optional`'s base clause). Twins:
 /// - `OptN<Nsdmi<long>>`: the conjunct's value depends on a lazily formed
 ///   default member initializer; charges.
-/// - `OptN<NsdmiClean<long>>`: charges too, by a read R4 does not see. The
-///   conjunct `NtV<T>::value` has a trait initializer proved only by
-///   delegation to its own `VarInit` key, and it is first read while
-///   `and_fn`'s signature is substituted, under that template's extent; an
-///   extent holds no delegation, so the read charges and the
-///   `base-clause:and_` key misses (also without any `and_v`).
+/// - `OptN<NsdmiClean<long>>`: certifies. The conjunct `NtV<T>::value` has
+///   a trait initializer proved by delegation to its own `VarInit` key, and
+///   it is first read while `and_fn`'s signature is substituted, under that
+///   template's extent; the extent keeps the certified key as a late-charge
+///   wait (WP-5121) instead of charging.
 /// - `OptS`: the same shape with a pure-trait conjunct certifies.
 /// - `OptP` (a partial specialization in the base closure) and `OptQ` (a
 ///   class-typed member) fail R4 and charge; `OptP2`, the same shape
@@ -44507,11 +44506,13 @@ OptP2<int> o7;
         ("var-init:NtV::value", "<NsdmiClean<long>>"),
         ("base-clause:OptP2", "<int>"),
         ("var-init:p2_v", "<int>"),
+        ("base-clause:OptN", "<NsdmiClean<long>>"),
+        ("base-clause:and_", "<pack<A, NtV<NsdmiClean<long>>>...>"),
+        ("var-init:and_v", "<pack<A, NtV<NsdmiClean<long>>>...>"),
     ];
     let charged = [
         ("base-clause:OptN", "<Nsdmi<long>>"),
-        ("base-clause:OptN", "<NsdmiClean<long>>"),
-        ("base-clause:and_", "<pack<A, NtV<NsdmiClean<long>>>...>"),
+        ("base-clause:and_", "<pack<A, NtV<Nsdmi<long>>>...>"),
         ("base-clause:OptP", "<int>"),
         ("base-clause:OptQ", "<int>"),
     ];
@@ -44529,16 +44530,51 @@ OptP2<int> o7;
             );
         }
         // A charging closing proof commits no key (X4).
-        for args in ["<pack<A, NtV<Nsdmi<long>>>...>", "<pack<A, NtV<NsdmiClean<long>>>...>"] {
-            let prefix = "keys  key=var-init:and_v@";
-            assert!(
-                !dump.lines().any(|l| l.starts_with(prefix) && l.contains(args)),
-                "compat {compat}: {args}\n{dump}"
-            );
-        }
+        let args = "<pack<A, NtV<Nsdmi<long>>>...>";
+        let prefix = "keys  key=var-init:and_v@";
+        assert!(
+            !dump.lines().any(|l| l.starts_with(prefix) && l.contains(args)),
+            "compat {compat}: {args}\n{dump}"
+        );
         for v in ["p_v", "q_v"] {
             let prefix = format!("keys  key=var-init:{v}@");
             assert!(!dump.lines().any(|l| l.starts_with(&prefix)), "compat {compat}: {v}\n{dump}");
+        }
+    }
+}
+
+/// WP-5139 (spec/ast.md §18.14.11, rule R4 with the late charges of
+/// WP-5121): R4 only proves the `VarInit` key's own initializer; the reads
+/// under it keep their delegations. Here `and_fn<ns::Tag>(int)` fails while
+/// `Opt<ns::Tag>` is formed (`first_fn` is not declared yet) and a later
+/// call marks that deduction diverged: the R4-closed `var-init:and_v` key
+/// and the base clause reading it end charged. The twin that declares
+/// `first_fn` first certifies both.
+#[test]
+fn wp5139_r4_late_charge_twin() {
+    const HEAD: &str = r"namespace ns { struct Tag {}; }
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class B> auto and_fn(int) -> decltype(first_fn(B{}), IC<bool, true>{});
+template <class B> IC<bool, false> and_fn(...);
+template <class B> struct and_ : decltype(and_fn<B>(0)) {};
+template <class B> constexpr bool and_v = and_<B>::value;
+template <bool> struct Sel {};
+template <class T> struct Opt : Sel<and_v<T>> {};
+";
+    let late = format!(
+        "{HEAD}Opt<ns::Tag> o;\nnamespace ns {{ int first_fn(Tag); }}\nauto r = and_fn<ns::Tag>(0);\n"
+    );
+    let early = format!("{HEAD}namespace ns {{ int first_fn(Tag); }}\nOpt<ns::Tag> o;\n");
+    for compat in [19, 22] {
+        for (src, cert) in [(&late, "cert=0"), (&early, "cert=1")] {
+            let (_, _, dump) = parse_written_refs_checked("wp5139_late.cpp", src, compat, true);
+            for head in ["var-init:and_v", "base-clause:Opt"] {
+                let line = wp5139_key(&dump, head, "<ns::Tag>");
+                assert!(
+                    line.ends_with(&format!("unaccounted=0 {cert}")),
+                    "compat {compat}: {line}\n{dump}"
+                );
+            }
         }
     }
 }
