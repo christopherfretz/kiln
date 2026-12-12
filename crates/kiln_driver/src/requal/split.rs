@@ -586,6 +586,7 @@ fn validate_added_directives<'d>(
         for word in [ast.symbols().intern("using"), ast.symbols().intern("namespace")]
             .into_iter()
             .chain(directive.written.iter().copied())
+            .chain(directive.target.iter().copied().filter(|_| directive.guard))
         {
             check_macro(session, word, at).map_err(|reason| {
                 SplitSegmentRefusal::new(seg_idx, Some(placement.opening), Some(at), None, reason)
@@ -598,6 +599,7 @@ fn validate_added_directives<'d>(
             written: directive.written,
             rooted: directive.rooted,
             target: directive.target,
+            guard: directive.guard,
             at_boundary: directive.at_boundary,
         });
     }

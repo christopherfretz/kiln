@@ -198,7 +198,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// their own checks.
     ///
     /// # Errors
-    /// An opening rename, insertion boundary, or directive binding is uncertain.
+    /// An opening rename or insertion boundary is uncertain. Query individual
+    /// nominations with [`Self::added_directive_nomination`].
     pub fn with_retained_openings(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -236,7 +237,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Returns a [`SplitSegmentRefusal`] naming the offending segment, opening,
     /// boundary location, and declaration whenever the edited-opening set does
     /// not match `segments`, or a segment boundary, nesting invariant, macro
-    /// state, or directive site/nomination cannot be certified.
+    /// state or directive insertion site cannot be certified.
     pub fn with_split_segments(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -247,6 +248,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
+    }
+
+    /// The certified nominee of the directive at input index `index`.
+    /// This also checks its empty-namespace guard, when supplied.
+    ///
+    /// # Errors
+    /// The index does not name an added directive, its guard cannot be
+    /// projected, or its nomination is missing, ambiguous or differently bound.
+    pub fn added_directive_nomination(&self, index: usize) -> Result<NsRef, RequalReason> {
+        self.edited_lookup()?.added_directive_nomination(index).map_err(lookup_refusal)
     }
 
     /// Gives the tag-specific refusal at a file-spelled name location.
@@ -512,6 +523,12 @@ pub struct AddedUsingDirective<'a> {
     pub rooted: bool,
     /// Intended projected namespace's canonical path, from global scope.
     pub target: &'a [Symbol],
+    /// Open the destination path with empty namespace definitions immediately
+    /// before this directive, relative to its projected lexical namespace.
+    /// The target must already belong to the split's destination tree, even
+    /// if its first original opening occurs later. This writes the ordinary
+    /// non-inline form and gives the namespace no members.
+    pub guard: bool,
     /// Disambiguates an insertion point that coincides with a segment boundary
     /// inside a split opening. Must be `Some(...)` on a segment boundary and
     /// `None` away from any segment boundary.
@@ -580,6 +597,8 @@ pub enum RequalReason {
     TrailingReturnLookup,
     /// An added using-directive has no exact namespace-scope insertion boundary.
     DirectiveSite,
+    /// The empty-namespace guard cannot open the intended projected namespace.
+    DirectiveGuard,
     /// An added using-directive cannot name its intended projected namespace.
     DirectiveNomination,
     /// The unit lacks reliable evidence of the edit position or its lookup.
@@ -592,6 +611,7 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
             RequalReason::QualifierUnstable
         }
         NsViewError::InvalidAddedDirective(_) => RequalReason::DirectiveNomination,
+        NsViewError::InvalidNamespaceGuard(_) => RequalReason::DirectiveGuard,
         _ => RequalReason::NoEvidence,
     }
 }

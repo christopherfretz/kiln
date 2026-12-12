@@ -413,7 +413,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The caller certifies each opening and insertion boundary in file text.
     ///
     /// # Errors
-    /// The lexical partition or a directive's namespace binding is uncertain.
+    /// The lexical partition or a directive's insertion site is uncertain.
+    /// Read directive bindings with [`Self::added_directive_nomination`].
     pub fn with_opening_split(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -432,7 +433,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The caller certifies every cut boundary and insertion boundary in file text.
     ///
     /// # Errors
-    /// The segment partition or a directive's namespace binding is uncertain.
+    /// The segment partition or a directive's insertion site is uncertain.
+    /// Read directive bindings with [`Self::added_directive_nomination`].
     pub fn with_split_segments(
         ast: &'a Ast,
         sm: &'a SourceManager,

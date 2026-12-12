@@ -84,7 +84,7 @@ fn retained_namespace_and_class_declarators_observe_the_opening_partition() {
                 let target = NsRef::Real(ast.primary_context(retained.decl));
                 let added = AddedUsingDirective {
                     at: loc(fe, &source, "void route::touch"),
-                    written: &[mason], rooted: true, target: &[mason], at_boundary: None,
+                    written: &[mason], rooted: true, target: &[mason], guard: false, at_boundary: None,
                 };
                 let session = retained_session(fe, selected.decl, &[added]).unwrap();
                 let not_yet = retained_session(fe, selected.decl, &[AddedUsingDirective {
@@ -156,16 +156,20 @@ fn directive_order_chain_and_qualified_transitive_lookup() {
                 ast.decls.get(n.decl).name().as_ident() == Some(legacy)
             }).nth(1).unwrap();
             let at = loc(fe, source, "int c()");
-            let root = AddedUsingDirective { at, written: &[mason], rooted: true, target: &[mason], at_boundary: None };
-            let short = AddedUsingDirective { at, written: &[route], rooted: false, target: &[mason, route], at_boundary: None };
-            assert_eq!(retained_session(fe, selected.decl, &[short]).unwrap_err(), R::DirectiveNomination);
-            assert_eq!(retained_session(fe, selected.decl, &[short, root]).unwrap_err(), R::DirectiveNomination);
-            retained_session(fe, selected.decl, &[root, short]).unwrap();
+            let root = AddedUsingDirective { at, written: &[mason], rooted: true, target: &[mason], guard: false, at_boundary: None };
+            let short = AddedUsingDirective { at, written: &[route], rooted: false, target: &[mason, route], guard: false, at_boundary: None };
+            for additions in [&[short][..], &[short, root]] {
+                let session = retained_session(fe, selected.decl, additions).unwrap();
+                assert_eq!(session.added_directive_nomination(0), Err(R::DirectiveNomination));
+            }
+            let session = retained_session(fe, selected.decl, &[root, short]).unwrap();
+            assert!(session.added_directive_nomination(0).is_ok());
+            assert!(session.added_directive_nomination(1).is_ok());
             let feed = intern("feed");
             let tap = intern("tap");
             let inside = AddedUsingDirective {
                 at: loc(fe, source, "using namespace ::legacy::route"),
-                written: &[mason, route], rooted: true, target: &[mason, route], at_boundary: None,
+                written: &[mason, route], rooted: true, target: &[mason, route], guard: false, at_boundary: None,
             };
             let session = retained_session(fe, selected.decl, &[root, short, inside]).unwrap();
             let expr = ast.written_refs.iter().find_map(|(id, row)| {
@@ -218,6 +222,7 @@ fn projected_directive_site_and_nomination_require_exact_evidence() {
                 written,
                 rooted,
                 target,
+                guard: false,
                 at_boundary: None,
             };
             let moved = [mason];
@@ -237,8 +242,9 @@ fn projected_directive_site_and_nomination_require_exact_evidence() {
                     selected.decl,
                     &[directive("namespace legacy", &moved, true, &moved)]
                 )
-                .unwrap_err(),
-                R::DirectiveNomination
+                .unwrap()
+                .added_directive_nomination(0),
+                Err(R::DirectiveNomination)
             );
             // Unqualified lookup starts within the renamed opening and
             // sees the namespace contributed by its inline namespace.
@@ -247,6 +253,8 @@ fn projected_directive_site_and_nomination_require_exact_evidence() {
                 selected.decl,
                 &[directive("int position", &short, false, &moved_route)],
             )
+            .unwrap()
+            .added_directive_nomination(0)
             .unwrap();
             assert_eq!(
                 retained_session(
@@ -254,14 +262,17 @@ fn projected_directive_site_and_nomination_require_exact_evidence() {
                     selected.decl,
                     &[directive("int position", &short, false, &kept_route)]
                 )
-                .unwrap_err(),
-                R::DirectiveNomination
+                .unwrap()
+                .added_directive_nomination(0),
+                Err(R::DirectiveNomination)
             );
             let expose = directive("int end", &moved, true, &moved);
             let ambiguous = directive("int end", &short, false, &moved_route);
             assert_eq!(
-                retained_session(fe, selected.decl, &[expose, ambiguous]).unwrap_err(),
-                R::DirectiveNomination
+                retained_session(fe, selected.decl, &[expose, ambiguous])
+                    .unwrap()
+                    .added_directive_nomination(1),
+                Err(R::DirectiveNomination)
             );
             let edited = source
                 .replacen("namespace legacy { inline", "namespace mason { inline", 1)
@@ -320,7 +331,7 @@ fn retained_header_and_source_declarators_with_leading_types_and_complex_paramet
             let old = NsRef::Real(ast.primary_context(roots[0].decl));
             let tu = NsRef::Real(ast.tu);
             let session = retained_session(fe, roots[1].decl, &[AddedUsingDirective {
-                at: loc(fe, source, "using namespace legacy;"), written: &[mason], rooted: true, target: &[mason], at_boundary: None,
+                at: loc(fe, source, "using namespace legacy;"), written: &[mason], rooted: true, target: &[mason], guard: false, at_boundary: None,
             }]).unwrap();
             let mut edited_header = header.to_owned();
             let mut edited = source
@@ -447,6 +458,7 @@ fn retained_namespace_forms_reenter_the_projected_owner() {
                 written: &[mason],
                 rooted: true,
                 target: &[mason],
+                guard: false,
                 at_boundary: None,
             };
             let conflict = AddedUsingDirective {
@@ -454,6 +466,7 @@ fn retained_namespace_forms_reenter_the_projected_owner() {
                 written: &[mason, tools],
                 rooted: true,
                 target: &[mason, tools],
+                guard: false,
                 at_boundary: None,
             };
             let session = retained_session(fe, roots[1].decl, &[added]).unwrap();
@@ -560,6 +573,7 @@ fn unnamed_namespace_renamed_side_carries_its_own_implicit_directive() {
                     written: &[mason],
                     rooted: true,
                     target: &[mason],
+                    guard: false,
                     at_boundary: None,
                 };
                 let session = retained_session(fe, roots[1].decl, &[added]).unwrap();
@@ -608,6 +622,7 @@ fn unnamed_namespace_renamed_side_propagates_through_qualified_lookup() {
                 written: &[mason],
                 rooted: true,
                 target: &[mason],
+                guard: false,
                 at_boundary: None,
             };
             let session = retained_session(fe, roots[1].decl, &[added]).unwrap();
