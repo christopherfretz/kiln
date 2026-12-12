@@ -628,17 +628,27 @@ impl WrittenRefs {
             let head = ast.templates.param_list(head_of(ast, decl)?);
             ast.lists.iter::<DeclId>(head.params).nth(index)
         };
-        let prototype = || ast.types.proto(ast.decls.get(fn_of(ast, decl)?).ty()?);
+        let declared_type = |d| ast.decls.written_decl_type(d).or_else(|| ast.decls.get(d).ty());
+        let prototype = || {
+            let ty = declared_type(fn_of(ast, decl)?)?;
+            ast.types.proto_of(ty.ty()).or_else(|| ast.types.proto(ty))
+        };
         Some(match part.span.part {
             RegionPart::Constraint => {
                 PatternRoot::Expr(*ix.constraint_roots.get(&(decl, part.span.lo))?)
             }
-            RegionPart::NttpType => PatternRoot::Type(ast.decls.get(param()?).ty()?),
+            RegionPart::NttpType => PatternRoot::Type(declared_type(param()?)?),
             RegionPart::TtpParams => PatternRoot::Head(ast.template_parm(param()?)?.params?),
             RegionPart::ReturnType => PatternRoot::Type(prototype()?.ret()),
             RegionPart::ParamType => PatternRoot::Type(*ast.types.params(prototype()?).get(index)?),
-            RegionPart::Noexcept => PatternRoot::Exception(ast.types.exc_spec(prototype()?)),
-            RegionPart::DeclType => PatternRoot::Type(ast.decls.get(decl).ty()?),
+            RegionPart::Noexcept => {
+                let spec = ast.types.exc_spec(prototype()?);
+                if spec == ExcSpec::None || matches!(spec, ExcSpec::Deferred(_)) {
+                    return None;
+                }
+                PatternRoot::Exception(spec)
+            }
+            RegionPart::DeclType => PatternRoot::Type(declared_type(decl)?),
             RegionPart::EnumBase => PatternRoot::Type(ast.decls.enumeration(decl)?.int_type?),
             RegionPart::Contract => {
                 let list = *ast.decls.cold.contracts.get(fn_of(ast, decl)?)?;
