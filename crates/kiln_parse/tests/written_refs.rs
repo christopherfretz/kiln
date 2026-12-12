@@ -39374,6 +39374,53 @@ const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
     ("alias:GO2<char>", false),
 ];
 
+/// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
+/// keys stay certified in both worlds; every other `X`/`O` row charges.
+const WP5106_RULE_H_CERTIFIED: [&str; 14] = [
+    "O1a", "O5a", "O9a", "O9c", "X13b", "X14", "X17", "X19a", "X19b", "X19c", "X19d", "X20a",
+    "X20b", "X20c",
+];
+
+/// Rule H (spec/ast.md §18.14.11, WP-5106): a head read charges the
+/// declaration's extent and sets the head bits; precision and order twins
+/// stay certified. Both worlds, compat 19 and 22, verify mode clean.
+#[test]
+fn wp5106_rule_h_matrix() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-head-rule-h.cpp");
+    for compat in [19, 22] {
+        for size in ["int", "long"] {
+            let twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let (_, dump) = key_accounts("rule_h.cpp", &twin, compat);
+            let mut rows = std::collections::BTreeMap::new();
+            for l in dump.lines() {
+                let Some(rest) = l.strip_prefix("keys  key=alias:") else { continue };
+                if !l.contains(" rows=") {
+                    continue;
+                }
+                let rest = rest.strip_prefix("N2::").unwrap_or(rest);
+                let name: String = rest.chars().take_while(char::is_ascii_alphanumeric).collect();
+                if !name.starts_with(['X', 'O']) {
+                    continue;
+                }
+                let cert = l.ends_with("cert=1");
+                rows.entry(name).and_modify(|c: &mut bool| *c &= cert).or_insert(cert);
+            }
+            assert!(rows.len() >= 40, "rows sizeof({size}) compat {compat}:\n{dump}");
+            for (name, cert) in &rows {
+                assert_eq!(
+                    *cert,
+                    WP5106_RULE_H_CERTIFIED.contains(&name.as_str()),
+                    "{name} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for name in WP5106_RULE_H_CERTIFIED {
+                assert!(rows.contains_key(name), "{name} sizeof({size}) compat {compat}:\n{dump}");
+            }
+        }
+    }
+}
+
 /// The head gaps of WP-5068 that the namespace-scope declaration extent
 /// (WP-5062) closes: it opens before the template head, so the head's reads
 /// are the declaration's, and the reader charges (`cert=0`) while its value

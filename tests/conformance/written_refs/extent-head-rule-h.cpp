@@ -1,0 +1,266 @@
+// Rule H (spec/ast.md §18.14.11, WP-5106): what a template head reads charges
+// the extent open around its declaration, and a missed head part sets head
+// bits (a class template's own; a partial specialization's own and its
+// primary template's; an explicit specialization's primary template's). Each
+// X row reads a missed base choice (`SN<long>`'s base follows `W`'s
+// `noexcept`) in a head, so its value flips with `W`; its key charges
+// (`cert=0`) in both worlds. Certified on purpose: X13b (a nested lambda's
+// body is not the head), X14 (a qualifier naming the declarator's own class
+// is not a read), X17 (a partial specialization's initializer binds only
+// that partial specialization), and the O rows formed before the declaration
+// that sets the bit (O1a, O5a, O9a; O9c is a clean twin), X19 (a class
+// body's miss is not its head's, late-parsed member parts included) and X20
+// (a head that reads a certified variable template or satisfaction key, and
+// an explicit specialization whose arguments name such a class). O7a charges
+// for another reason: its value is delegated to a `constexpr` body.
+//@ std: c++20
+//@ args: -fkiln-written-ref-keys
+//@ written-refs: extent-head-rule-h.refs
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> T &&decl() noexcept;
+template <class X> using GetMine = typename X::mine;
+struct MB {
+  static constexpr int v = 1;
+  using q = Meta;
+  using type = Meta;
+};
+struct OB {
+  static constexpr int v = 2;
+  using type = Other;
+};
+using q = Other;
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+constexpr int zz = sizeof(SN<long>);
+template <class T> using TA = typename TrB<T>::type;
+struct NF8 : SN<long> { using t = q; static constexpr int k = v; };
+// X1 identity-only readers of a default
+template <class U, class V = SN<long>::type> struct In9 {};
+template <class U> using X1a = IC<bool, __is_same(In9<U>, In9<U, Meta>)>;
+using x1a = X1a<char>;
+template <class U> using X1b = In9<U> *;
+using x1b = X1b<char>;
+template <class U, class V = SN<long>::type> struct In9d;
+template <class U> using X1c = IC<bool, __is_same(In9d<U> *, In9d<U, Meta> *)>;
+using x1c = X1c<char>;
+template <class U, class V = SN<long>::type> using Al9 = V;
+template <class U> using X1d = Al9<U>;
+using x1d = X1d<char>;
+template <class U, class V = SN<long>::type> constexpr bool vt9 = __is_same(V, Meta);
+template <class U> using X1e = IC<bool, vt9<U>>;
+using x1e = X1e<char>;
+// X2 deduction guide with a default
+template <class T> struct DG4 { template <class A> DG4(A, int = 0); };
+template <class U, class V = TA<long>> DG4(U, V = V()) -> DG4<V>;
+template <class U> using X2 = decltype(DG4(decl<U>()));
+using x2 = X2<char>;
+// X4 alias of alias
+template <class U> using AA1 = TA<long>;
+template <class U> using AA2 = AA1<U>;
+template <class U> using X4a = AA2<U>;
+using x4a = X4a<char>;
+template <class U, class V = AA1<U>> struct In4 { using mine = V; };
+template <class U> using X4b = GetMine<In4<U>>;
+using x4b = X4b<char>;
+// X5 template template parameter default
+template <bool B> struct PickT { template <class> struct tt { using mine = Meta; }; };
+template <> struct PickT<false> { template <class> struct tt { using mine = Other; }; };
+template <class U, template <class> class TT = PickT<__is_same(SN<long>::type, Meta)>::template tt>
+struct In5 { using mine = typename TT<U>::mine; };
+template <class U> using X5 = GetMine<In5<U>>;
+using x5 = X5<char>;
+// X6 redeclaration through another namespace
+namespace N1 { template <class U, class V> struct RU6 { using mine = V; }; }
+namespace N1 { template <class U, class V = SN<long>::type> struct RU6; }
+namespace N2 { using N1::RU6; template <class U> using X6 = GetMine<RU6<U>>; }
+using x6 = N2::X6<char>;
+// X8 partial specialization argument list on a rejected match
+template <class X, class Y> struct PS { static constexpr int val = 0; };
+template <class X> struct PS<X, SN<long>::type> { static constexpr int val = 1; };
+template <class U> using X8 = IC<int, PS<U, Other>::val>;
+using x8 = X8<char>;
+template <class X, class Y> constexpr int vps = 0;
+template <class X> constexpr int vps<X, SN<long>::type> = 1;
+template <class U> using X8v = IC<int, vps<U, Other>>;
+using x8v = X8v<char>;
+template <class X, int N> struct PSn { static constexpr int val = 0; };
+template <class X> struct PSn<X, SN<long>::v> { static constexpr int val = 1; };
+template <class U> using X8n = IC<int, PSn<U, 1>::val>;
+using x8n = X8n<char>;
+// X9 out-of-line members of a class template
+template <class T> struct OC {
+  static const int sdm;
+  template <class U> struct MC;
+  enum class E : int;
+  template <class U> static const int sdt;
+};
+template <class T> const int OC<T>::sdm = SN<long>::v;
+template <class U> using X9a = IC<int, OC<U>::sdm>;
+using x9a = X9a<char>;
+template <class T> template <class U> struct OC<T>::MC : SN<long> {};
+template <class U> using X9b = IC<int, OC<U>::template MC<U>::v>;
+using x9b = X9b<char>;
+template <class T> enum class OC<T>::E : int { e = SN<long>::v };
+template <class U> using X9c = IC<int, (int)OC<U>::E::e>;
+using x9c = X9c<char>;
+template <class T> template <class U> const int OC<T>::sdt = SN<long>::v;
+template <class U> using X9d = IC<int, OC<U>::template sdt<U>>;
+using x9d = X9d<char>;
+// X10 explicit specializations
+template <class X> constexpr int ev = 0;
+template <> constexpr int ev<SN<long>::type> = 1;
+template <class U> using X10a = IC<int, ev<U>>;
+using x10a = X10a<Other>;
+template <class X> constexpr int ef(X) { return 0; }
+template <> constexpr int ef<SN<long>::type>(SN<long>::type) { return 1; }
+template <class U> using X10b = IC<int, ef(U{})>;
+using x10b = X10b<Other>;
+template <class X> constexpr int eg(X) { return 0; }
+template <> constexpr int eg(SN<long>::type) { return 1; }
+template <class U> using X10c = IC<int, eg(U{})>;
+using x10c = X10c<Other>;
+template <class X> struct ESD { static const int s; };
+template <class X> const int ESD<X>::s = 0;
+template <> const int ESD<SN<long>::type>::s = 1;
+template <class U> using X10d = IC<int, ESD<U>::s>;
+using x10d = X10d<Other>;
+template <class X> struct EMF { static constexpr int f() { return 0; } };
+template <> constexpr int EMF<SN<long>::type>::f() { return 1; }
+template <class U> using X10e = IC<int, EMF<U>::f()>;
+using x10e = X10e<Other>;
+template <class X> struct EMC { template <class Y> struct In { static constexpr int val = 0; }; };
+template <> template <class Y> struct EMC<SN<long>::type>::In { static constexpr int val = 1; };
+template <class U> using X10f = IC<int, EMC<U>::template In<U>::val>;
+using x10f = X10f<Other>;
+// X11 lambdas
+constexpr auto lam1 = []() -> SN<long>::type { return {}; };
+template <class U> using X11a = decltype(lam1());
+using x11a = X11a<char>;
+constexpr auto lam2 = [](auto) { return TA<long>{}; };
+template <class U> using X11b = decltype(lam2(U{}));
+using x11b = X11b<char>;
+template <class U, class V = decltype([] { return TA<long>{}; }())> struct In11 { using mine = V; };
+template <class U> using X11c = GetMine<In11<U>>;
+using x11c = X11c<char>;
+struct AM { static auto f(auto) -> SN<long>::type; };
+template <class U> using X11d = decltype(AM::f(U{}));
+using x11d = X11d<char>;
+// X12 member template heads of a class template; extern then defined
+template <class T> struct MT12 { template <class U, class V = SN<long>::type> struct In { using mine = V; }; };
+template <class U> using X12a = GetMine<typename MT12<int>::template In<U>>;
+using x12a = X12a<char>;
+template <class T> struct MV12 { template <class U> static constexpr int v = SN<long>::v; };
+template <class U> using X12b = IC<int, MV12<int>::template v<U>>;
+using x12b = X12b<char>;
+template <class U> extern const int ve12;
+template <class U> const int ve12 = SN<long>::v;
+template <class U> using X12c = IC<int, ve12<U>>;
+using x12c = X12c<char>;
+// X13 nested lambda body before the read; initializer precision
+template <class U, class L = decltype([] { struct Lc {}; return Lc{}; }()), class V = NF8::t>
+struct In13 { using mine = V; };
+template <class U> using X13a = GetMine<In13<U>>;
+using x13a = X13a<char>;
+template <class U> constexpr int vp = 0;
+template <class U> constexpr int vp<U *> = SN<long>::v;
+template <class U> using X13b = IC<int, vp<U>>;
+using x13b = X13b<int>;
+template <class U> using X13c = IC<int, vp<U *>>;
+using x13c = X13c<char>;
+// X14 the declarator's own class
+struct QC : SN<long> { template <class U> struct In; };
+template <class U> struct QC::In { using mine = U; };
+template <class U> using X14 = GetMine<QC::In<U>>;
+using x14 = X14<char>;
+// X16 an implicit instantiation inside a head before the read
+template <class T> struct Fresh2 { int x; };
+template <class U, int N = sizeof(Fresh2<int>), class V = NF8::t> V f16(U);
+template <class U> using X16 = decltype(f16(decl<U>()));
+using x16 = X16<char>;
+// X17 a partial specialization of a member template outside a class with a miss
+struct QE : SN<long> { template <class U, class V> struct Inp { static constexpr int val = 0; }; };
+template <class U> struct QE::Inp<U, U *> { static constexpr int val = 1; };
+template <class U> using X17 = IC<int, QE::Inp<U, int>::val>;
+using x17 = X17<char>;
+// O1 default added after a use
+template <class U, class V> struct Od1 { using mine = V; };
+template <class U> using O1a = Od1<U, int> *;
+using o1a = O1a<char>;
+template <class U, class V = SN<long>::type> struct Od1;
+template <class U> using O1b = Od1<U> *;
+using o1b = O1b<char>;
+// O5 partial specialization after a use
+template <class X, class Y> struct Od5 { static constexpr int val = 0; };
+template <class U> using O5a = IC<int, Od5<U, int>::val>;
+using o5a = O5a<char>;
+template <class X> struct Od5<X, TA<long>> { static constexpr int val = 1; };
+template <class U> using O5b = IC<int, Od5<U, int>::val>;
+using o5b = O5b<char>;
+// O7 function template default added after a use
+template <class U, class V> constexpr int od7(U, V = V()) { return sizeof(V); }
+template <class U> using O7a = IC<int, od7<U, int>(U{})>;
+using o7a = O7a<char>;
+template <class U, class V = SN<long>::type> constexpr int od7(U, V);
+template <class U> using O7b = IC<int, od7(U{})>;
+using o7b = O7b<char>;
+// O9 variable template partial specialization after a use
+template <class U> constexpr int od9 = 0;
+template <class U> using O9a = IC<int, od9<U>>;
+using o9a = O9a<char>;
+template <class U> constexpr int od9<U *> = SN<long>::v;
+template <class U> using O9b = IC<int, od9<U *>>;
+using o9b = O9b<char>;
+template <class U> using O9c = IC<int, od9<U>>;
+using o9c = O9c<int>;
+// X18 explicit specializations reached through a dependent selection
+template <class U> using Sel = typename Pick<sizeof(U) != 0, Meta, int>::type;
+template <class X> constexpr int eh() { return 1; }
+template <> constexpr int eh<SN<long>::type>() { return 2; }
+template <class U> using X18a = IC<int, eh<Sel<U>>()>;
+using x18a = X18a<char>;
+template <class X> constexpr int ek(X) { return 1; }
+template <> constexpr int ek(SN<long>::type) { return 2; }
+template <class U> using X18b = IC<int, ek(Sel<U>{})>;
+using x18b = X18b<char>;
+template <class T> struct S18 { static const int sv; static constexpr int f() { return 1; } };
+template <class T> const int S18<T>::sv = 1;
+template <> const int S18<SN<long>::type>::sv = 2;
+template <> constexpr int S18<SN<long>::type>::f() { return 2; }
+template <class U> using X18c = IC<int, S18<Sel<U>>::sv>;
+using x18c = X18c<char>;
+template <class U> using X18d = IC<int, S18<Sel<U>>::f()>;
+using x18d = X18d<char>;
+// X19 a class body (not its head) that misses, with late-parsed member parts
+template <class A = int> struct T19a { SN<long> m; unsigned long n = 0; };
+template <class U> using X19a = T19a<> *;
+using x19a = X19a<char>;
+template <class A = int> struct T19b { SN<long> m; unsigned long n; };
+template <class U> using X19b = T19b<> *;
+using x19b = X19b<char>;
+template <class A = int> struct T19c { SN<long> m; void f(int = 0); };
+template <class U> using X19c = T19c<> *;
+using x19c = X19c<char>;
+template <class X> struct FM19 { static constexpr int v = 1; };
+template <> struct FM19<int> { SN<long> m; int n = 0; };
+template <class U> using X19d = IC<int, FM19<U>::v>;
+using x19d = X19d<char>;
+// X20 a head that reads a certified variable template or concept
+template <class T> inline constexpr bool nt_v = __is_nothrow_constructible(T, T &&);
+struct Str { Str(Str &&) noexcept; };
+template <class T, bool B = nt_v<Str>> struct UO1 { using mine = T; };
+template <class U> using X20a = typename UO1<U, true>::mine;
+using x20a = X20a<char>;
+struct RM { int *begin(); };
+template <class T> concept HasBegin = requires(T t) { t.begin(); };
+template <class T, bool B = HasBegin<RM>> struct UO2 { using mine = T; };
+template <class U> using X20b = typename UO2<U, true>::mine;
+using x20b = X20b<char>;
+template <class X> struct HH { static constexpr int v = 1; };
+template <> struct HH<UO1<int>> { static constexpr int v = 2; };
+template <class U> using X20c = IC<int, HH<U>::v>;
+using x20c = X20c<int>;

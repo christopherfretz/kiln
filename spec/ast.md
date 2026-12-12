@@ -13875,35 +13875,43 @@ Over-reporting is acceptable; under-reporting is a defect.
   that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
   helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
   (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. Head
-  reads: the rule L and rule M reads logged since the defining head of a template began (template heads
-  open, no instantiation running) are its pattern's, for a template formed through the
-  template-declaration path (`Sema::finish_template_pattern`) or a templated class whose extent
-  `begin_class_extent` opens. A class template's, member class template's or partial specialization's
-  are replayed into its class extent when that opens; a function or alias template's into an extent of
-  the pattern when the template is formed; a variable template's, with its initializer's, when its head
-  ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
-  P), by the lookups that find it (rule M) and by the instantiation of a variable template's
-  specialization. Most head reads that are not replayed are
-  still charged, since a namespace-scope declaration's extent (below, WP-5062) opens before its
-  template head: a default template argument written on an out-of-line member class template or a
-  function template redeclaration, rule K reads in a head, an aliased type, a declaration or a variable
-  initializer (a missed alias key committed under it), rule M reads at namespace scope (a member whose
-  own declaration missed, found from a namespace-scope template's head, aliased type or initializer), a
-  concept's constraint expression, a variable template partial specialization's initializer, and an
-  explicit specialization's template-argument list in a class.
-  **Head bits (WP-5106).** A namespace-scope declaration whose extent missed (below) also sets a
-  head bit, under the first declaration: a class template's own when it declares one (its default
-  template arguments; for a class definition, only what the declaration read before the class's
-  extent began, the class head), and its primary template's when it declares a partial
-  specialization or an explicit specialization of a class or variable template (its argument list
-  decides which specialization a name selects). Forming a specialization name of a class template
-  (checking its template arguments) reads the template's bit, and the bit of each member template it
-  was instantiated from; a variable template's is read where a specialization of it is
-  instantiated. So a default template argument written on a class template's forward declaration,
-  a class template's non-type default template argument, and the template-argument list of an
-  explicit or partial specialization at namespace scope charge every key formed after them, whichever
-  specialization the key selects (the bit covers the template's head and specialization set); a key
-  formed before the declaration read a clear bit and keeps its certificate. Not a head read, and also a known limit: a
+  reads (rule H, WP-5106): what a template head reads while it is parsed (no instantiation running:
+  rules K, L, M and P, a completion) charges the extent open around its declaration, a
+  namespace-scope declaration's (below, WP-5062) or, in a class, the extent of the member-declaration
+  (a dependent class's per-member extent; in a non-dependent class an extent that only takes the head
+  and is observed by the class's). Where a class the declaration defines begins its own extent, what
+  was read before is the head's part and the class body's reads are its own extent's; a re-opening
+  of the class's extent (late-parsed member parts) is not. A missed head part sets bits, under the
+  first declaration, by what the declaration declared: a class template its own (its default template
+  arguments); a partial specialization its own and its primary template's; an explicit specialization
+  of a class, function or variable template its primary template's; an explicitly specialized member
+  of an implicit instantiation the template of the enclosing specialization's; a variable template
+  partial specialization's initializer only that partial specialization's own. A primary template's
+  bit covers its head and its specialization set (its argument lists decide which specialization a
+  name selects). Readers: a key opening over a pattern (rule P: the template's and the pattern's
+  bits), a deduction key (the function template's), the instantiation of a variable template's
+  specialization (the variable template's), and forming a specialization name of a class template
+  (checking its template arguments, `Sema::note_class_template_head_bit`): the template's bit and the
+  bit of each member template it was instantiated from, so an identity-only use (`In9<U>*`,
+  `__is_same(In9<U>, In9<U, Meta>)`) that opens no key over the template reads its default argument
+  too. An extent that reaches a variable template specialization's initializer that nothing else
+  proves settles it against the initializer's key as rule K settles a child key (WP-5105 §4.4); a
+  trait-form initializer is left to its re-evaluation and work budget (WP-5059): a certified key proves the read, a verdict not final yet (or a
+  key not committed yet) stays pending until the extent ends, and a final uncertified one charges.
+  So a head that
+  reads `std::is_nothrow_move_constructible_v<S>` binds no bit, while one that reads an uncertified
+  satisfaction key (`std::ranges::range<M>`, whose own key is uncertified) does. A namespace-scope
+  declaration's extent resolves its pending rule K edges where its parts are accounted (the
+  decl-specifiers' end, each declarator and its initializer, where a class it defines begins, and
+  its end); they were dropped before. A key formed after a missed head charges,
+  whichever specialization it selects; a key formed
+  before the declaration read a clear bit and keeps its certificate (a later partial or explicit
+  specialization that would have matched it is ill-formed). A nested-name-specifier in a
+  namespace-scope declaration that names a class in `extent_miss` is not a read when the class
+  encloses an entity the declaration declares (an out-of-line member definition, as inside the
+  class); any other charges the declaration. Under `KILN_VERIFY_WRITTEN_REFS=1`, a missed
+  namespace-scope declaration that declared a templated entity, bound no bit and charged no observer
+  is an internal-check failure. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
   default argument read, so its reader is not charged by a missed base choice it found. A declaration at namespace scope is accounted the same way, through an
@@ -14069,7 +14077,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   and is charged when the choice is missed (rule L's definition), whether the class was first
   instantiated under the reader or before it (by `sizeof`, a member use, a PCH prefix or a module
   image): the completion link (`Sema::link_completion`) queues the read as a lookup does (one in a
-  template head is logged and replayed into the pattern's extent like a lookup's), for every
+  template head charges the extent around the head, rule H), for every
   caller, for the class and each of its direct and indirect bases (a class derived from a missed
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),

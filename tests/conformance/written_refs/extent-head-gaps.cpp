@@ -1,6 +1,5 @@
-// Template-head reads (spec/ast.md §18.14.11, known limits). A template's head reads are its pattern's only for rule L and rule
-// M reads logged since the defining head of a template formed through the
-// template-declaration path or a class extent. Each shape below reads a
+// Template-head reads (spec/ast.md §18.14.11, rule H): a head's reads charge
+// the extent open around its declaration. Each shape below reads a
 // missed base choice (`SN<long>`'s base follows `W`'s `noexcept`), so its
 // value flips with `W` (Other over `sizeof(int)`, Meta over `sizeof(long)`).
 // The namespace-scope declaration extent (WP-5062) opens before the template
