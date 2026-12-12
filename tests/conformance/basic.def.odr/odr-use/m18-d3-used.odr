@@ -1,0 +1,424 @@
+odr-use used pattern-instantiated,pattern "b1()" witness 20:39 pattern 20:39
+odr-use used pattern-instantiated,pattern "t1()" witness 21:37 pattern 21:37
+odr-use used pattern-instantiated,pattern "c1(int *)" witness 22:62 pattern 22:62
+odr-use used named,pattern-unheld,pattern "dt1()" witness 23:28 in "user()" pattern 23:28
+odr-use used named,pattern-unheld,pattern "nx1()" witness 24:40 in "user()" pattern 24:40
+odr-use used named,pattern-unheld,pattern "cn1()" witness 25:30 pattern 25:30
+odr-use used named,pattern-instantiated,pattern "body1()" witness 26:33 in "bod<int>()" pattern 26:33
+odr-use used named,pattern-instantiated,pattern "lt1()" witness 27:55 in "loc<int>()::L::m()" pattern 27:55
+odr-use used named,pattern-instantiated,pattern "lm1()" witness 28:38 in "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator()() const" pattern 28:38
+odr-use used named,pattern-instantiated,pattern "gl1()" witness 29:45 in "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator()<int>(int) const" pattern 29:45
+odr-use used named,pattern-instantiated,pattern "mt1()" witness 31:33 in "MC<int>::g<long>()" pattern 31:33
+odr-use used named,pattern-instantiated,pattern "fr1()" witness 32:24 in "fr(MC<int>)" pattern 32:24
+odr-use used via-specialization "arr()" witness 35:3 in "user()"
+odr-use used via-specialization,pattern-instantiated,pattern "arr()::a" witness 20:52 in "arr<int>()" pattern 20:52
+odr-use used via-specialization "targ()" witness 36:3 in "user()"
+odr-use used via-specialization,pattern-instantiated,pattern "targ()::x" witness 21:52 in "targ<int>()" pattern 21:52
+odr-use used implicit,pattern-instantiated,pattern-unheld,pattern,const-eval-definition "TA<1>::TA()" witness 81:27 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const" pattern 21:43
+odr-use unknown(trivial-destructor) - "TA<1>::~TA()"
+odr-use used via-specialization "cln()" witness 37:3 in "user()"
+odr-use not-used - "cln()::c"
+odr-use used via-specialization "dta()" witness 38:3 in "user()"
+odr-use used via-specialization "nxs()" witness 39:3 in "user()"
+odr-use used via-specialization "cons()" witness 40:3 in "user()"
+odr-use used via-specialization "bod()" witness 41:3 in "user()"
+odr-use used via-specialization "loc()" witness 42:3 in "user()"
+odr-use used via-specialization "loc()::L::m()" witness 27:71 in "loc<int>()"
+odr-use used via-specialization "lam()" witness 43:3 in "user()"
+odr-use used via-specialization "lam()::(lambda at m18-d3-used.cpp:28:33)::operator()() const" witness 28:33 in "lam<int>()"
+odr-use not-used - "lam()::(lambda at m18-d3-used.cpp:28:33)::operator auto (*)()() const"
+odr-use not-used - "lam()::(lambda at m18-d3-used.cpp:28:33)::__invoke()"
+odr-use used via-specialization "glam()" witness 44:3 in "user()"
+odr-use used via-specialization "glam()::(lambda at m18-d3-used.cpp:29:34)::operator()(type-parameter-1-0) const" witness 29:34 in "glam<int>()"
+odr-use not-used - "glam()::(lambda at m18-d3-used.cpp:29:34)::operator auto (*)(type-parameter-1-0)() const"
+odr-use not-used - "glam()::(lambda at m18-d3-used.cpp:29:34)::__invoke(type-parameter-1-0)"
+odr-use used via-specialization "MC::g()" witness 45:13 in "user()"
+odr-use used via-specialization "fr(MC<type-parameter-0-0>)" witness 46:3 in "user()"
+odr-use not-used - "user()"
+odr-use used named "arr<int>()" witness 35:3 in "user()"
+odr-use used named "targ<int>()" witness 36:3 in "user()"
+odr-use used named "cln<int>()" witness 37:3 in "user()"
+odr-use used named "dta<int, 3>()" witness 38:3 in "user()"
+odr-use used named "nxs<int>()" witness 39:3 in "user()"
+odr-use used named "cons<int>()" witness 40:3 in "user()"
+odr-use used named "bod<int>()" witness 41:3 in "user()"
+odr-use used named "loc<int>()" witness 42:3 in "user()"
+odr-use used named "lam<int>()" witness 43:3 in "user()"
+odr-use used named "glam<int>()" witness 44:3 in "user()"
+odr-use used via-specialization "MC<int>::g()" witness 45:13 in "user()"
+odr-use used named "fr(MC<int>)" witness 46:3 in "user()"
+odr-use not-used - "MC<int>::MC()"
+odr-use used named "MC<int>::g<long>()" witness 45:13 in "user()"
+odr-use used pattern-unheld,pattern "ob1()" witness 81:9 pattern 81:9
+odr-use used pattern-unheld,pattern "ot1()" witness 81:20 pattern 81:20
+odr-use used pattern-unheld,pattern "ogv1" witness 81:34 pattern 81:34
+odr-use used pattern-unheld,pattern "oc1(int *)" witness 81:72 pattern 81:72
+odr-use used pattern-unheld,pattern "ob2()" witness 86:9 pattern 86:9
+odr-use used pattern-unheld,pattern "ot2()" witness 86:20 pattern 86:20
+odr-use used pattern-unheld,pattern "ogv2" witness 86:34 pattern 86:34
+odr-use used pattern-unheld,pattern "oc2(int *)" witness 86:72 pattern 86:72
+odr-use used pattern-unheld,pattern "ob3()" witness 91:9 pattern 91:9
+odr-use used pattern-unheld,pattern "ot3()" witness 91:20 pattern 91:20
+odr-use used pattern-unheld,pattern "ogv3" witness 91:34 pattern 91:34
+odr-use used pattern-unheld,pattern "oc3(int *)" witness 91:72 pattern 91:72
+odr-use used pattern-unheld,pattern "ob4()" witness 96:9 pattern 96:9
+odr-use used pattern-unheld,pattern "ot4()" witness 96:20 pattern 96:20
+odr-use used pattern-unheld,pattern "ogv4" witness 96:34 pattern 96:34
+odr-use used pattern-unheld,pattern "oc4(int *)" witness 96:72 pattern 96:72
+odr-use used pattern-unheld,pattern "ob5()" witness 101:9 pattern 101:9
+odr-use used pattern-unheld,pattern "ot5()" witness 101:20 pattern 101:20
+odr-use used pattern-unheld,pattern "ogv5" witness 101:34 pattern 101:34
+odr-use used pattern-unheld,pattern "oc5(int *)" witness 101:72 pattern 101:72
+odr-use used pattern-unheld,pattern "ob6()" witness 106:9 pattern 106:9
+odr-use used pattern-unheld,pattern "ot6()" witness 106:20 pattern 106:20
+odr-use used pattern-unheld,pattern "ogv6" witness 106:34 pattern 106:34
+odr-use used pattern-unheld,pattern "oc6(int *)" witness 106:72 pattern 106:72
+odr-use used pattern-unheld,pattern "ob7()" witness 111:9 pattern 111:9
+odr-use used pattern-unheld,pattern "ot7()" witness 111:20 pattern 111:20
+odr-use used pattern-unheld,pattern "ogv7" witness 111:34 pattern 111:34
+odr-use used pattern-unheld,pattern "oc7(int *)" witness 111:72 pattern 111:72
+odr-use used via-specialization "ov1" witness 83:20 in "ou1()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:80:31)::operator()() const" witness 83:28 in "ou1()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:80:31)::operator()() const::a" witness 82:9 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const" pattern 82:9
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:80:31)::operator()() const::x" witness 82:18 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const" pattern 82:18
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:80:31)::operator()() const::y" witness 82:27 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const" pattern 82:27
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "TP<&ogv1>::TP()" witness 81:40 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const" pattern 81:40
+odr-use unknown(trivial-destructor) - "TP<&ogv1>::~TP()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:80:31)::operator()() const::c" witness 82:36 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const" pattern 82:36
+odr-use not-used - "(lambda at m18-d3-used.cpp:80:31)::operator auto (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:80:31)::__invoke()"
+odr-use not-used - "ou1()"
+odr-use used named "ov1<int>" witness 83:20 in "ou1()"
+odr-use used implicit "(lambda at m18-d3-used.cpp:80:31)::operator()() const" witness 83:28 in "ou1()"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:80:31)::operator()() const::a" witness 82:9 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:80:31)::operator()() const::x" witness 82:18 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:80:31)::operator()() const::y" witness 82:27 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:80:31)::operator()() const::c" witness 82:36 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:80:31)::operator int (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:80:31)::__invoke()"
+odr-use unknown(trivial-destructor) - "(lambda at m18-d3-used.cpp:80:31)::~(lambda at m18-d3-used.cpp:80:31)()"
+odr-use used via-specialization "OS2::l" witness 88:30 in "ou2()"
+odr-use used via-specialization "OS2::(lambda at m18-d3-used.cpp:85:56)::operator()() const" witness 88:31 in "ou2()"
+odr-use used via-specialization,pattern-unheld,pattern "OS2::(lambda at m18-d3-used.cpp:85:56)::operator()() const::a" witness 87:9 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const" pattern 87:9
+odr-use used via-specialization,pattern-unheld,pattern "OS2::(lambda at m18-d3-used.cpp:85:56)::operator()() const::x" witness 87:18 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const" pattern 87:18
+odr-use used via-specialization,pattern-unheld,pattern "OS2::(lambda at m18-d3-used.cpp:85:56)::operator()() const::y" witness 87:27 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const" pattern 87:27
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "TP<&ogv2>::TP()" witness 86:40 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const" pattern 86:40
+odr-use unknown(trivial-destructor) - "TP<&ogv2>::~TP()"
+odr-use used via-specialization,pattern-unheld,pattern "OS2::(lambda at m18-d3-used.cpp:85:56)::operator()() const::c" witness 87:36 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const" pattern 87:36
+odr-use not-used - "OS2::(lambda at m18-d3-used.cpp:85:56)::operator auto (*)()() const"
+odr-use not-used - "OS2::(lambda at m18-d3-used.cpp:85:56)::__invoke()"
+odr-use not-used - "ou2()"
+odr-use used named "OS2<int>::l" witness 88:30 in "ou2()"
+odr-use used implicit "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const" witness 88:31 in "ou2()"
+odr-use used named,pattern-unheld "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const::a" witness 87:9 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const"
+odr-use used named,pattern-unheld "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const::x" witness 87:18 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const"
+odr-use used named,pattern-unheld "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const::y" witness 87:27 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const"
+odr-use used named,pattern-unheld "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const::c" witness 87:36 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const"
+odr-use not-used - "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator int (*)()() const"
+odr-use not-used - "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::__invoke()"
+odr-use unknown(trivial-destructor) - "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::~(lambda at m18-d3-used.cpp:85:56)()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:90:41)::operator()() const" witness 90:41 in "ou3()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:90:41)::operator()() const::a" witness 92:9 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const" pattern 92:9
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:90:41)::operator()() const::x" witness 92:18 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const" pattern 92:18
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:90:41)::operator()() const::y" witness 92:27 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const" pattern 92:27
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "TP<&ogv3>::TP()" witness 91:40 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const" pattern 91:40
+odr-use unknown(trivial-destructor) - "TP<&ogv3>::~TP()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:90:41)::operator()() const::c" witness 92:36 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const" pattern 92:36
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:90:41)::operator auto (*)()() const" witness 90:41 in "ou3()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:90:41)::__invoke()" witness 90:41 in "ou3()"
+odr-use used via-specialization "of3(int (*)())" witness 93:20 in "ou3()"
+odr-use not-used - "ou3()"
+odr-use used named "of3<int>(int (*)())" witness 93:20 in "ou3()"
+odr-use used default-arg "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const" witness 90:41 in "ou3()"
+odr-use used named,pattern-unheld "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const::a" witness 92:9 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const"
+odr-use used named,pattern-unheld "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const::x" witness 92:18 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const"
+odr-use used named,pattern-unheld "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const::y" witness 92:27 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const"
+odr-use used named,pattern-unheld "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const::c" witness 92:36 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const"
+odr-use used default-arg "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator int (*)()() const" witness 90:41 in "ou3()"
+odr-use used default-arg "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::__invoke()" witness 90:41 in "ou3()"
+odr-use unknown(trivial-destructor) - "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::~(lambda at m18-d3-used.cpp:90:41)()"
+odr-use used via-specialization "OS4::(lambda at m18-d3-used.cpp:95:46)::operator()() const" witness 95:46
+odr-use used via-specialization,pattern-unheld,pattern "OS4::(lambda at m18-d3-used.cpp:95:46)::operator()() const::a" witness 97:9 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const" pattern 97:9
+odr-use used via-specialization,pattern-unheld,pattern "OS4::(lambda at m18-d3-used.cpp:95:46)::operator()() const::x" witness 97:18 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const" pattern 97:18
+odr-use used via-specialization,pattern-unheld,pattern "OS4::(lambda at m18-d3-used.cpp:95:46)::operator()() const::y" witness 97:27 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const" pattern 97:27
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "TP<&ogv4>::TP()" witness 96:40 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const" pattern 96:40
+odr-use unknown(trivial-destructor) - "TP<&ogv4>::~TP()"
+odr-use used via-specialization,pattern-unheld,pattern "OS4::(lambda at m18-d3-used.cpp:95:46)::operator()() const::c" witness 97:36 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const" pattern 97:36
+odr-use used via-specialization "OS4::(lambda at m18-d3-used.cpp:95:46)::operator auto (*)()() const" witness 95:46
+odr-use used via-specialization "OS4::(lambda at m18-d3-used.cpp:95:46)::__invoke()" witness 95:46
+odr-use not-used - "ou4()"
+odr-use used default-member-init "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const" witness 95:46
+odr-use used named,pattern-unheld "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const::a" witness 97:9 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const"
+odr-use used named,pattern-unheld "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const::x" witness 97:18 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const"
+odr-use used named,pattern-unheld "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const::y" witness 97:27 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const"
+odr-use used named,pattern-unheld "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const::c" witness 97:36 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const"
+odr-use used default-member-init "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator int (*)()() const" witness 95:46
+odr-use used default-member-init "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::__invoke()" witness 95:46
+odr-use unknown(trivial-destructor) - "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::~(lambda at m18-d3-used.cpp:95:46)()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:100:29)::operator()() const" witness 102:71 in "of5<int, (lambda at m18-d3-used.cpp:100:29){}>()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:100:29)::operator()() const::a" witness 102:9 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const" pattern 102:9
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:100:29)::operator()() const::x" witness 102:18 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const" pattern 102:18
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:100:29)::operator()() const::y" witness 102:27 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const" pattern 102:27
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "TP<&ogv5>::TP()" witness 101:40 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const" pattern 101:40
+odr-use unknown(trivial-destructor) - "TP<&ogv5>::~TP()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:100:29)::operator()() const::c" witness 102:36 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const" pattern 102:36
+odr-use not-used - "(lambda at m18-d3-used.cpp:100:29)::operator auto (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:100:29)::__invoke()"
+odr-use used via-specialization "of5()" witness 103:20 in "ou5()"
+odr-use not-used - "ou5()"
+odr-use used implicit "(lambda at m18-d3-used.cpp:100:29)::operator()() const" witness 102:71 in "of5<int, (lambda at m18-d3-used.cpp:100:29){}>()"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:100:29)::operator()() const::a" witness 102:9 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:100:29)::operator()() const::x" witness 102:18 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:100:29)::operator()() const::y" witness 102:27 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:100:29)::operator()() const::c" witness 102:36 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:100:29)::operator int (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:100:29)::__invoke()"
+odr-use unknown(trivial-destructor) - "(lambda at m18-d3-used.cpp:100:29)::~(lambda at m18-d3-used.cpp:100:29)()"
+odr-use used named "of5<int, (lambda at m18-d3-used.cpp:100:29){}>()" witness 103:20 in "ou5()"
+odr-use used via-specialization "ov6" witness 108:20 in "ou6()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:105:31)::operator()() const" witness 108:28 in "ou6()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const" witness 105:43 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const::a" witness 107:9 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const" pattern 107:9
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const::x" witness 107:18 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const" pattern 107:18
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const::y" witness 107:27 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const" pattern 107:27
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "TP<&ogv6>::TP()" witness 106:40 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const" pattern 106:40
+odr-use unknown(trivial-destructor) - "TP<&ogv6>::~TP()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const::c" witness 107:36 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const" pattern 107:36
+odr-use not-used - "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator auto (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::__invoke()"
+odr-use not-used - "(lambda at m18-d3-used.cpp:105:31)::operator auto (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:105:31)::__invoke()"
+odr-use not-used - "ou6()"
+odr-use used named "ov6<int>" witness 108:20 in "ou6()"
+odr-use used implicit "(lambda at m18-d3-used.cpp:105:31)::operator()() const" witness 108:28 in "ou6()"
+odr-use used implicit "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const" witness 105:43 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const::a" witness 107:9 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const::x" witness 107:18 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const::y" witness 107:27 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const::c" witness 107:36 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator int (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::__invoke()"
+odr-use unknown(trivial-destructor) - "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::~(lambda at m18-d3-used.cpp:105:43)()"
+odr-use not-used - "(lambda at m18-d3-used.cpp:105:31)::operator int (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:105:31)::__invoke()"
+odr-use unknown(trivial-destructor) - "(lambda at m18-d3-used.cpp:105:31)::~(lambda at m18-d3-used.cpp:105:31)()"
+odr-use used via-specialization "ov7" witness 113:20 in "ou7()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:110:31)::operator()() const" witness 113:28 in "ou7()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()" witness 112:64 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const" pattern 112:64
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()::a" witness 112:9 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()" pattern 112:9
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()::x" witness 112:18 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()" pattern 112:18
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()::y" witness 112:27 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()" pattern 112:27
+odr-use used implicit,pattern-unheld,pattern,const-eval-definition "TP<&ogv7>::TP()" witness 111:40 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()" pattern 111:40
+odr-use unknown(trivial-destructor) - "TP<&ogv7>::~TP()"
+odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()::c" witness 112:36 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()" pattern 112:36
+odr-use not-used - "(lambda at m18-d3-used.cpp:110:31)::operator auto (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:110:31)::__invoke()"
+odr-use not-used - "ou7()"
+odr-use used named "ov7<int>" witness 113:20 in "ou7()"
+odr-use used implicit "(lambda at m18-d3-used.cpp:110:31)::operator()() const" witness 113:28 in "ou7()"
+odr-use used named "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()" witness 112:64 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()::a" witness 112:9 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()::x" witness 112:18 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()::y" witness 112:27 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()"
+odr-use used named,pattern-unheld "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()::c" witness 112:36 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()"
+odr-use not-used - "(lambda at m18-d3-used.cpp:110:31)::operator int (*)()() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:110:31)::__invoke()"
+odr-use unknown(trivial-destructor) - "(lambda at m18-d3-used.cpp:110:31)::~(lambda at m18-d3-used.cpp:110:31)()"
+odr-use used pattern-instantiated,pattern "kb1()" witness 151:42 pattern 151:42
+odr-use used pattern-instantiated,pattern "kt1()" witness 151:42 pattern 151:42
+odr-use used pattern-instantiated,pattern "kgv1" witness 151:42 pattern 151:42
+odr-use used pattern-instantiated,pattern "kc1(int *)" witness 151:42 pattern 151:42
+odr-use used pattern-instantiated,pattern "kb2()" witness 154:67 pattern 154:67
+odr-use used pattern-instantiated,pattern "kt2()" witness 154:67 pattern 154:67
+odr-use used pattern-instantiated,pattern "kgv2" witness 154:67 pattern 154:67
+odr-use used pattern-instantiated,pattern "kc2(int *)" witness 154:67 pattern 154:67
+odr-use used pattern-instantiated,pattern "kb3()" witness 157:44 pattern 157:44
+odr-use used pattern-instantiated,pattern "kt3()" witness 157:44 pattern 157:44
+odr-use used pattern-instantiated,pattern "kgv3" witness 157:44 pattern 157:44
+odr-use used pattern-instantiated,pattern "kc3(int *)" witness 157:44 pattern 157:44
+odr-use used pattern-instantiated,pattern "kb4()" witness 160:43 pattern 160:43
+odr-use used pattern-instantiated,pattern "kt4()" witness 160:43 pattern 160:43
+odr-use used pattern-instantiated,pattern "kgv4" witness 160:43 pattern 160:43
+odr-use used pattern-instantiated,pattern "kc4(int *)" witness 160:43 pattern 160:43
+odr-use used pattern-instantiated,pattern "kb5()" witness 164:38 pattern 164:38
+odr-use used pattern-instantiated,pattern "kt5()" witness 164:38 pattern 164:38
+odr-use used pattern-instantiated,pattern "kgv5" witness 164:38 pattern 164:38
+odr-use used pattern-instantiated,pattern "kc5(int *)" witness 164:38 pattern 164:38
+odr-use used pattern-instantiated,pattern "kb6()" witness 167:32 pattern 167:32
+odr-use used pattern-instantiated,pattern "kt6()" witness 167:32 pattern 167:32
+odr-use used pattern-instantiated,pattern "kgv6" witness 167:32 pattern 167:32
+odr-use used pattern-instantiated,pattern "kc6(int *)" witness 167:32 pattern 167:32
+odr-use used pattern-instantiated,pattern "kb7()" witness 170:51 pattern 170:51
+odr-use used pattern-instantiated,pattern "kt7()" witness 170:51 pattern 170:51
+odr-use used pattern-instantiated,pattern "kgv7" witness 170:51 pattern 170:51
+odr-use used pattern-instantiated,pattern "kc7(int *)" witness 170:51 pattern 170:51
+odr-use used pattern-instantiated,pattern "kb8()" witness 173:55 pattern 173:55
+odr-use used pattern-instantiated,pattern "kt8()" witness 173:55 pattern 173:55
+odr-use used pattern-instantiated,pattern "kgv8" witness 173:55 pattern 173:55
+odr-use used pattern-instantiated,pattern "kc8(int *)" witness 173:55 pattern 173:55
+odr-use used via-specialization "kg1" witness 152:20 in "ku1()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-1-0) const" witness 152:28 in "ku1()"
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-1-0) const::a" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-1-0) const::x" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-1-0) const::y" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TP<&kgv1>::TP()" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use unknown(trivial-destructor) - "TP<&kgv1>::~TP()"
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-1-0) const::c" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use not-used - "(lambda at m18-d3-used.cpp:151:31)::operator auto (*)(type-parameter-1-0)() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:151:31)::__invoke(type-parameter-1-0)"
+odr-use not-used - "ku1()"
+odr-use used named "kg1<int>" witness 152:20 in "ku1()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-0-0) const" witness 152:28 in "ku1()"
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-0-0) const::a" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-0-0) const::x" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-0-0) const::y" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-0-0) const::c" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
+odr-use not-used - "(lambda at m18-d3-used.cpp:151:31)::operator auto (*)(type-parameter-0-0)() const"
+odr-use not-used - "(lambda at m18-d3-used.cpp:151:31)::__invoke(type-parameter-0-0)"
+odr-use unknown(trivial-destructor) - "(lambda at m18-d3-used.cpp:151:31)::~(lambda at m18-d3-used.cpp:151:31)()"
+odr-use used implicit "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" witness 152:28 in "ku1()"
+odr-use used named,pattern-instantiated "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const::a" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const::x" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const::y" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const::c" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const"
+odr-use used via-specialization "KS2::l" witness 155:30 in "ku2()"
+odr-use used via-specialization "KS2::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-1-0) const" witness 155:31 in "ku2()"
+odr-use used via-specialization,pattern-instantiated,pattern "KS2::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-1-0) const::a" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use used via-specialization,pattern-instantiated,pattern "KS2::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-1-0) const::x" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use used via-specialization,pattern-instantiated,pattern "KS2::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-1-0) const::y" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TP<&kgv2>::TP()" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use unknown(trivial-destructor) - "TP<&kgv2>::~TP()"
+odr-use used via-specialization,pattern-instantiated,pattern "KS2::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-1-0) const::c" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use not-used - "KS2::(lambda at m18-d3-used.cpp:154:56)::operator auto (*)(type-parameter-1-0)() const"
+odr-use not-used - "KS2::(lambda at m18-d3-used.cpp:154:56)::__invoke(type-parameter-1-0)"
+odr-use not-used - "ku2()"
+odr-use used named "KS2<int>::l" witness 155:30 in "ku2()"
+odr-use used via-specialization "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-0-0) const" witness 155:31 in "ku2()"
+odr-use used via-specialization,pattern-instantiated,pattern "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-0-0) const::a" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use used via-specialization,pattern-instantiated,pattern "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-0-0) const::x" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use used via-specialization,pattern-instantiated,pattern "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-0-0) const::y" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use used via-specialization,pattern-instantiated,pattern "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()(type-parameter-0-0) const::c" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
+odr-use not-used - "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator auto (*)(type-parameter-0-0)() const"
+odr-use not-used - "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::__invoke(type-parameter-0-0)"
+odr-use unknown(trivial-destructor) - "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::~(lambda at m18-d3-used.cpp:154:56)()"
+odr-use used implicit "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" witness 155:31 in "ku2()"
+odr-use used named,pattern-instantiated "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const::a" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const::x" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const::y" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const::c" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const"
+odr-use used via-specialization "kf3()" witness 158:20 in "ku3()"
+odr-use used via-specialization "kf3()::(lambda at m18-d3-used.cpp:157:39)::operator()() const" witness 157:39 in "kf3<int>()"
+odr-use used via-specialization,pattern-instantiated,pattern "kf3()::(lambda at m18-d3-used.cpp:157:39)::operator()() const::a" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const" pattern 157:44
+odr-use used via-specialization,pattern-instantiated,pattern "kf3()::(lambda at m18-d3-used.cpp:157:39)::operator()() const::x" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const" pattern 157:44
+odr-use used via-specialization,pattern-instantiated,pattern "kf3()::(lambda at m18-d3-used.cpp:157:39)::operator()() const::y" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const" pattern 157:44
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TP<&kgv3>::TP()" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const" pattern 157:44
+odr-use unknown(trivial-destructor) - "TP<&kgv3>::~TP()"
+odr-use used via-specialization,pattern-instantiated,pattern "kf3()::(lambda at m18-d3-used.cpp:157:39)::operator()() const::c" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const" pattern 157:44
+odr-use not-used - "kf3()::(lambda at m18-d3-used.cpp:157:39)::operator auto (*)()() const"
+odr-use not-used - "kf3()::(lambda at m18-d3-used.cpp:157:39)::__invoke()"
+odr-use not-used - "ku3()"
+odr-use used named "kf3<int>()" witness 158:20 in "ku3()"
+odr-use used via-specialization "KS4::m()" witness 161:26 in "ku4()"
+odr-use used via-specialization,pattern-instantiated,pattern "KS4::m()::a" witness 160:43 in "KS4::m<int>()" pattern 160:43
+odr-use used via-specialization,pattern-instantiated,pattern "KS4::m()::x" witness 160:43 in "KS4::m<int>()" pattern 160:43
+odr-use used via-specialization,pattern-instantiated,pattern "KS4::m()::y" witness 160:43 in "KS4::m<int>()" pattern 160:43
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TP<&kgv4>::TP()" witness 160:43 in "KS4::m<int>()" pattern 160:43
+odr-use unknown(trivial-destructor) - "TP<&kgv4>::~TP()"
+odr-use used via-specialization,pattern-instantiated,pattern "KS4::m()::c" witness 160:43 in "KS4::m<int>()" pattern 160:43
+odr-use not-used - "ku4()"
+odr-use used named "KS4::m<int>()" witness 161:26 in "ku4()"
+odr-use used via-specialization "KS5::m()" witness 165:31 in "ku5()"
+odr-use used via-specialization,pattern-instantiated,pattern "KS5::m()::a" witness 164:38 in "KS5<int>::m()" pattern 164:38
+odr-use used via-specialization,pattern-instantiated,pattern "KS5::m()::x" witness 164:38 in "KS5<int>::m()" pattern 164:38
+odr-use used via-specialization,pattern-instantiated,pattern "KS5::m()::y" witness 164:38 in "KS5<int>::m()" pattern 164:38
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TP<&kgv5>::TP()" witness 164:38 in "KS5<int>::m()" pattern 164:38
+odr-use unknown(trivial-destructor) - "TP<&kgv5>::~TP()"
+odr-use used via-specialization,pattern-instantiated,pattern "KS5::m()::c" witness 164:38 in "KS5<int>::m()" pattern 164:38
+odr-use not-used - "ku5()"
+odr-use used named "KS5<int>::m()" witness 165:31 in "ku5()"
+odr-use not-used - "kf6()"
+odr-use used via-specialization,pattern-instantiated,pattern "kf6()::a" witness 167:32 in "kf6<int>()" pattern 167:32
+odr-use used via-specialization,pattern-instantiated,pattern "kf6()::x" witness 167:32 in "kf6<int>()" pattern 167:32
+odr-use used via-specialization,pattern-instantiated,pattern "kf6()::y" witness 167:32 in "kf6<int>()" pattern 167:32
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TP<&kgv6>::TP()" witness 167:32 in "kf6<int>()" pattern 167:32
+odr-use unknown(trivial-destructor) - "TP<&kgv6>::~TP()"
+odr-use used via-specialization,pattern-instantiated,pattern "kf6()::c" witness 167:32 in "kf6<int>()" pattern 167:32
+odr-use not-used - "kf6<int>()"
+odr-use used named,pattern-instantiated "kf6<int>()::a" witness 167:32 in "kf6<int>()"
+odr-use used named,pattern-instantiated "kf6<int>()::x" witness 167:32 in "kf6<int>()"
+odr-use used named,pattern-instantiated "kf6<int>()::y" witness 167:32 in "kf6<int>()"
+odr-use used named,pattern-instantiated "kf6<int>()::c" witness 167:32 in "kf6<int>()"
+odr-use used via-specialization "KS7::m()" witness 171:10
+odr-use used via-specialization,pattern-instantiated,pattern "KS7::m()::a" witness 170:51 in "KS7<int>::m()" pattern 170:51
+odr-use used via-specialization,pattern-instantiated,pattern "KS7::m()::x" witness 170:51 in "KS7<int>::m()" pattern 170:51
+odr-use used via-specialization,pattern-instantiated,pattern "KS7::m()::y" witness 170:51 in "KS7<int>::m()" pattern 170:51
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TP<&kgv7>::TP()" witness 170:51 in "KS7<int>::m()" pattern 170:51
+odr-use unknown(trivial-destructor) - "TP<&kgv7>::~TP()"
+odr-use used via-specialization,pattern-instantiated,pattern "KS7::m()::c" witness 170:51 in "KS7<int>::m()" pattern 170:51
+odr-use not-used - "ks7"
+odr-use used implicit,virtual "KS7<int>::m()" witness 171:10
+odr-use not-used - "KS7<int>::operator=(const KS7<int> &)"
+odr-use not-used - "KS7<int>::operator=(KS7<int> &&)"
+odr-use unknown(trivial-destructor) - "KS7<int>::~KS7()"
+odr-use used implicit "KS7<int>::KS7()" witness 171:10 in "ks7"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-1-0) const" witness 173:44 in "ku8()"
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-1-0) const::a" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-1-0) const::x" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-1-0) const::y" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "TP<&kgv8>::TP()" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use unknown(trivial-destructor) - "TP<&kgv8>::~TP()"
+odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-1-0) const::c" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:173:44)::operator auto (*)(type-parameter-1-0)() const" witness 173:44 in "ku8()"
+odr-use used via-specialization "(lambda at m18-d3-used.cpp:173:44)::__invoke(type-parameter-1-0)" witness 173:44 in "ku8()"
+odr-use used via-specialization "kf8(int (*)(int))" witness 174:20 in "ku8()"
+odr-use not-used - "ku8()"
+odr-use used named "kf8<int>(int (*)(int))" witness 174:20 in "ku8()"
+odr-use used via-specialization "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-0-0) const" witness 173:44 in "ku8()"
+odr-use used via-specialization,pattern-instantiated,pattern "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-0-0) const::a" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use used via-specialization,pattern-instantiated,pattern "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-0-0) const::x" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use used via-specialization,pattern-instantiated,pattern "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-0-0) const::y" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use used via-specialization,pattern-instantiated,pattern "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()(type-parameter-0-0) const::c" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
+odr-use used via-specialization "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator auto (*)(type-parameter-0-0)() const" witness 173:44 in "ku8()"
+odr-use used via-specialization "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::__invoke(type-parameter-0-0)" witness 173:44 in "ku8()"
+odr-use unknown(trivial-destructor) - "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::~(lambda at m18-d3-used.cpp:173:44)()"
+odr-use used default-arg "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator auto (*)(int)<int>() const" witness 173:44 in "ku8()"
+odr-use used default-arg "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" witness 173:44 in "ku8()"
+odr-use used named,pattern-instantiated "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const::a" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const::x" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const::y" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const::c" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const"
+odr-use used default-arg "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::__invoke<int>(int)" witness 173:44 in "ku8()"
+odr-use used named,pattern-instantiated "arr<int>()::a" witness 20:52 in "arr<int>()"
+odr-use used named,pattern-instantiated "targ<int>()::x" witness 21:52 in "targ<int>()"
+odr-use not-used - "cln<int>()::c"
+odr-use used named "loc<int>()::L::m()" witness 27:71 in "loc<int>()"
+odr-use not-used - "loc<int>()::L::L()"
+odr-use used implicit "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator()() const" witness 28:33 in "lam<int>()"
+odr-use not-used - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::operator void (*)()() const"
+odr-use not-used - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::__invoke()"
+odr-use unknown(trivial-destructor) - "lam<int>()::(lambda at m18-d3-used.cpp:28:33)::~(lambda at m18-d3-used.cpp:28:33)()"
+odr-use used via-specialization "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator()(type-parameter-0-0) const" witness 29:34 in "glam<int>()"
+odr-use not-used - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator auto (*)(type-parameter-0-0)() const"
+odr-use not-used - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::__invoke(type-parameter-0-0)"
+odr-use unknown(trivial-destructor) - "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::~(lambda at m18-d3-used.cpp:29:34)()"
+odr-use used implicit "glam<int>()::(lambda at m18-d3-used.cpp:29:34)::operator()<int>(int) const" witness 29:34 in "glam<int>()"
+odr-use used implicit "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const" witness 157:39 in "kf3<int>()"
+odr-use used named,pattern-instantiated "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const::a" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const"
+odr-use used named,pattern-instantiated "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const::x" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const"
+odr-use used named,pattern-instantiated "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const::y" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const"
+odr-use used named,pattern-instantiated "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const::c" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const"
+odr-use not-used - "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator int (*)()() const"
+odr-use not-used - "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::__invoke()"
+odr-use unknown(trivial-destructor) - "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::~(lambda at m18-d3-used.cpp:157:39)()"
+odr-use used named,pattern-instantiated "KS4::m<int>()::a" witness 160:43 in "KS4::m<int>()"
+odr-use used named,pattern-instantiated "KS4::m<int>()::x" witness 160:43 in "KS4::m<int>()"
+odr-use used named,pattern-instantiated "KS4::m<int>()::y" witness 160:43 in "KS4::m<int>()"
+odr-use used named,pattern-instantiated "KS4::m<int>()::c" witness 160:43 in "KS4::m<int>()"
+odr-use used named,pattern-instantiated "KS5<int>::m()::a" witness 164:38 in "KS5<int>::m()"
+odr-use used named,pattern-instantiated "KS5<int>::m()::x" witness 164:38 in "KS5<int>::m()"
+odr-use used named,pattern-instantiated "KS5<int>::m()::y" witness 164:38 in "KS5<int>::m()"
+odr-use used named,pattern-instantiated "KS5<int>::m()::c" witness 164:38 in "KS5<int>::m()"
+odr-use used named,pattern-instantiated "KS7<int>::m()::a" witness 170:51 in "KS7<int>::m()"
+odr-use used named,pattern-instantiated "KS7<int>::m()::x" witness 170:51 in "KS7<int>::m()"
+odr-use used named,pattern-instantiated "KS7<int>::m()::y" witness 170:51 in "KS7<int>::m()"
+odr-use used named,pattern-instantiated "KS7<int>::m()::c" witness 170:51 in "KS7<int>::m()"
