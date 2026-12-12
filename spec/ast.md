@@ -3581,7 +3581,12 @@ written name, including its `::` tokens, a comment or a phase-two line
 splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
 could attach to the new spelling or merge with its first token. The
-boundary check uses preprocessing tokens, skipping comments.
+boundary check uses preprocessing tokens, skipping comments. After
+`)`, an added root is allowed at a file-spelled name when the parser
+recorded that token as the close of a C-style cast's type-id and the
+name begins its operand ([expr.cast]). Other closing parentheses,
+including those in `decltype` specifiers and named and functional
+casts, keep the `QualifierGlues` refusal.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -4058,6 +4063,14 @@ before an existing token at that position, in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
+Ordinary lookup applies tag hiding within each declaration's projected
+namespace, including its inline namespace, under [basic.lookup.general]/4.
+A class or enumeration in one nominated namespace and a non-type declaration
+of the same name in another are ambiguous, even if their declarations shared
+a namespace before the split ([namespace.udir]). Keeping such an unqualified
+spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
+uses tag lookup ([dcl.type.elab]).
+
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for a retained declaration. When `respell_admissible`
 is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
@@ -4278,6 +4291,21 @@ traversal order for split projections, or directly indexing
 `NsCounterfactual::new_ns`), and are scoped to the session that produced them;
 they can be passed directly to `requal_admissible` or `respell_admissible` on
 that session.
+
+`RequalSession::projected_namespace(&self, target)` reads the namespace's
+metadata through `NamespaceLookupAt::projected_namespace` in the same checked
+projection. It accepts `NsRef::Real` and `NsRef::New`, including IDs returned
+by projected ownership. The `ProjectedNamespace` record contains the canonical
+namespace ID, its immediate projected parent and name, and its own inline and
+anonymous flags. Query successive parents to walk the chain to the translation
+unit. The translation unit has no parent or name and both flags are false.
+An unnamed namespace has a parent and the anonymous flag and has no name
+(`[namespace.unnamed]`). The inline flag follows the first opening of the
+resulting namespace (`[namespace.def.general]`), including when the split
+separates an inline original from a plain reopening. Aliases and merged
+namespaces report the canonical target's metadata. Rehomes report the new
+parent. Invalid IDs and unprovable alias bindings or ancestry refuse. IDs
+belong to the session that assigned them.
 
 `RequalSession::projected_ref_owner(&self, row)` resolves written reference
 `row` to its target entity (and, when `RouteState::Complete`, every recorded
@@ -21169,8 +21197,8 @@ variable `d` is odr-used by this translation unit ([basic.def.odr]/4-11).
 It is for a tooling client that unions the answer per entity across the
 units it compiles. `Used` and `Unknown` both count as used. The contract
 is that `NotUsed` is sound: no answer is `NotUsed` for an entity that the
-unit odr-uses, but for the one known under-approximation §29.6.7 names.
-`Used` may over-approximate, and §29.6.7 lists every case where it does. The query reads records that sema makes at its one
+unit odr-uses. `Used` may over-approximate, and §29.6.7 lists every case
+where it does. The query reads records that sema makes at its one
 mark-used site (spec/sema.md §5.2 "Odr-use records (WP-5133)"). Recording
 is off by default. `ParseOptions::odr_uses`, `-fkiln-odr-uses`,
 `-fkiln-dump-odr-uses`, `KILN_VERIFY_ODR_USES=1` and
@@ -21355,13 +21383,14 @@ odr kinds: any of them makes the entity used.
   `Implicit`. When the named function is a specialization of a member
   template of the current instantiation (`cleanup(sf<int>)`,
   `cleanup(P::sf<int>)`, `cleanup(P<T>::template sf<int>)`), the copied
-  attribute keeps that specialization and the instantiation declares no
-  specialization of its own member template: the use rolls up to the
-  instantiation's member template, with kind `ViaSpecialization` (when
-  that specialization already exists, it answers `NotUsed`: §29.6.7). In the
-  other kept positions (an array bound, a template argument) the
-  instantiation resolves such a name again and records the specialization
-  of its own member template.
+  attribute is resolved again to the specialization of the
+  instantiation's member template with the same arguments: the one that
+  already exists (an explicit specialization, one an unevaluated
+  `&P<int>::sf<int>` declared) or a new one. That specialization is
+  recorded `Implicit`, and rolls up to its templates. In the other kept
+  positions (an array bound, a template argument) the instantiation
+  likewise resolves such a name again and records the specialization of
+  its own member template.
 - **Roll-up.** A record with an odr kind is also made, with kind
   `ViaSpecialization`, on every templated entity of the entity's chain
   (`odr_uses::pattern_chain`). The derived clauses roll up the same way.
@@ -21486,16 +21515,7 @@ odr-use. Every one is safe for the consumer.
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
 
-There is one known under-approximation: `NotUsed` where the standard has
-an odr-use. A `cleanup` attribute in a member of a class template can
-name a specialization of a member template of the current instantiation
-(`cleanup(sf<int>)`, §29.6.5). When the instantiation's specialization
-already exists (an explicit specialization `template<> template<> void
-P<int>::sf<int>(int *)`, or one an unevaluated `&P<int>::sf<int>`
-declared), that specialization answers `NotUsed`; only the
-instantiation's member template is recorded (`ViaSpecialization`). The
-copied attribute is not resolved again to the instantiation's
-specialization; re-resolving it removes this case.
+There is no known under-approximation.
 
 No other under-approximation is known. The verifier (§29.6.10) bounds
 where one could hide: V1 checks every position a definition of this unit keeps,
