@@ -4058,6 +4058,14 @@ before an existing token at that position, in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
+Ordinary lookup applies tag hiding within each declaration's projected
+namespace, including its inline namespace, under [basic.lookup.general]/4.
+A class or enumeration in one nominated namespace and a non-type declaration
+of the same name in another are ambiguous, even if their declarations shared
+a namespace before the split ([namespace.udir]). Keeping such an unqualified
+spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
+uses tag lookup ([dcl.type.elab]).
+
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for a retained declaration. When `respell_admissible`
 is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
