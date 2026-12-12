@@ -255,12 +255,17 @@ fn undelivered_copies_refuse_by_name() {
 /// argument edit, while the caller checks the new string literal.
 #[test]
 fn stringized_arguments_preserve_separate_expression_and_literal_evidence() {
-    for (macros, invocation, expected_copies) in [
-        ("#define CHECK(c) report((c), #c)\n", "CHECK(legacy::x)", 1),
+    for (macros, invocation, expected_copies, expect_forwarded_literal) in [
+        ("#define CHECK(c) report((c), #c)\n", "CHECK(legacy::x)", 1, false),
         (
-            "#define CHECK2(c) (report((c), #c), report((c), #c))\n#define OUTER(c) CHECK2(c)\n",
+            concat!(
+                "#define PASS(s) s\n",
+                "#define CHECK2(c) (report((c), PASS(#c)), report((c), #c))\n",
+                "#define OUTER(c) CHECK2(c)\n",
+            ),
             "OUTER(legacy::x)",
             2,
+            true,
         ),
     ] {
         let src = format!(
@@ -296,16 +301,25 @@ fn stringized_arguments_preserve_separate_expression_and_literal_evidence() {
                 assert_eq!(cert.site, strict.site);
                 let delivered: Vec<_> = cert.landings.iter().filter_map(|l| l.row).collect();
                 assert_eq!(delivered, rows);
-                let mut made: Vec<_> =
+                let mut expected = Vec::new();
+                let mut forwarded_literal = false;
+                for made in strict.landings.iter().filter_map(|l| l.stringized_at) {
+                    assert!(matches!(
+                        pp.origin(fe.sm, made),
+                        Origin::Made { kind: MadeKind::Stringize, .. }
+                    ));
+                    let fates: Vec<_> = pp.fates_of_made(fe.sm, made).collect();
+                    let [Fate::Delivered { at }] = fates[..] else { panic!("{fates:?}") };
+                    forwarded_literal |= at != made;
+                    expected.push(at);
+                }
+                assert_eq!(forwarded_literal, expect_forwarded_literal);
+                let received: Vec<_> =
                     cert.landings.iter().filter_map(|l| l.stringized_at).collect();
-                assert_eq!(made.len(), expected_copies);
-                assert!(made.iter().all(|&at| matches!(
-                    pp.origin(fe.sm, at),
-                    Origin::Made { kind: MadeKind::Stringize, .. }
-                )));
-                made.sort_unstable();
-                made.dedup();
-                assert_eq!(made.len(), expected_copies);
+                assert_eq!(received, expected);
+                expected.sort_unstable();
+                expected.dedup();
+                assert_eq!(expected.len(), expected_copies);
                 assert_eq!(
                     respell_admissible(&session, row, 1, target, false),
                     landing(LandingReason::Stringized)
@@ -365,6 +379,58 @@ fn stringized_argument_opt_in_still_refuses_a_pasted_copy() {
                 Err(RequalReason::Landing(LandingReason::Pasted))
             );
         });
+    }
+}
+
+/// [cpp.concat], [cpp.pragma.op], [cpp.subst]: the made literal must
+/// itself reach the client unchanged exactly once.
+#[test]
+fn transformed_stringized_copies_still_refuse() {
+    for (replacement, reason) in [
+        ("wide((c), L ## #c)", LandingReason::Pasted),
+        ("udl((c), #c ## _q)", LandingReason::Pasted),
+        ("plain((c), \"\"); _Pragma(#c)", LandingReason::Unrecorded),
+        ("twice((c), COPY(#c))", LandingReason::Unrecorded),
+    ] {
+        let src = format!(
+            "void wide(bool, const wchar_t *);\n\
+             void udl(bool, int);\n\
+             int operator\"\"_q(const char *, __SIZE_TYPE__);\n\
+             void plain(bool, const char *);\n\
+             void twice(bool, const char *, const char *);\n\
+             #define COPY(s) s, s\n\
+             #define CHECK(c) {replacement}\n\
+             namespace legacy {{ inline bool x = true; }}\n\
+             void check() {{ CHECK(legacy::x); }}\n"
+        );
+        let scratch = Scratch::new();
+        let path = scratch.write("test.cpp", &src);
+        for compat in [19, 22] {
+            parse_at_compat(&path, &src, compat, |fe, _, _| {
+                let opening = ns(fe.ast, &["legacy"]);
+                let pp = fe.pp.record().unwrap();
+                let acme = fe.ast.symbols().intern("acme");
+                let session =
+                    RequalSession::with_retained_openings(fe.ast, fe.sm, pp, &[opening], acme, &[])
+                        .unwrap();
+                let [row] =
+                    spelled(fe, find(&src, "legacy::x") + "legacy::".len(), RefRole::Expr)[..]
+                else {
+                    panic!("{src}")
+                };
+                let target = session.projected_ref_owner(row).unwrap();
+                assert_eq!(
+                    respell_admissible(&session, row, 1, target, false),
+                    landing(LandingReason::Stringized),
+                    "{replacement}, compat {compat}"
+                );
+                assert_eq!(
+                    respell_stringized_argument_admissible(&session, row, 1, target, false),
+                    Err(RequalReason::Landing(reason)),
+                    "{replacement}, compat {compat}"
+                );
+            });
+        }
     }
 }
 

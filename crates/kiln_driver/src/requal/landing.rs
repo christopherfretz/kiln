@@ -96,7 +96,9 @@ pub struct Landing {
     pub row: Option<WrittenRefId>,
     /// The token received before `at` (`None`: not delivered).
     pub before: Option<Before>,
-    /// The literal made from a stringized copy of the written argument.
+    /// The stringized literal's location. An ordinary certificate gives
+    /// the made token. The stringized argument query gives the delivered
+    /// location.
     pub stringized_at: Option<Loc>,
     /// The landing's verdict. In the stringized argument query, a
     /// stringized copy is accepted under the caller's literal check.
@@ -150,12 +152,13 @@ pub fn placement_certificate(
 }
 
 /// Certifies a macro argument respelling while leaving the effects of its
-/// stringized copies to the caller. The returned certificate identifies
-/// each made literal through [`Landing::stringized_at`].
+/// stringized copies to the caller. Each made literal must be delivered
+/// unchanged exactly once. The returned certificate identifies the
+/// received literal through [`Landing::stringized_at`].
 ///
 /// # Errors
 /// The edit is outside argument text, has no delivered name, or fails
-/// a site check or a check on another landing.
+/// a site or landing check.
 pub fn respell_stringized_argument_admissible(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
@@ -169,8 +172,21 @@ pub fn respell_stringized_argument_admissible(
     }
     if cert.landings.iter().any(|landing| landing.at.is_valid()) {
         for landing in &mut cert.landings {
-            if landing.stringized_at.is_some() {
+            let Some(made) = landing.stringized_at.take() else { continue };
+            let mut fates = session.pp.fates_of_made(session.sm, made);
+            let first = fates.next();
+            if let Some(Fate::Delivered { at }) = first
+                && fates.len() == 0
+            {
+                landing.stringized_at = Some(at);
                 landing.verdict = Ok(());
+            } else {
+                let reason = first
+                    .into_iter()
+                    .chain(fates)
+                    .find_map(|fate| fate_end(fate).err())
+                    .unwrap_or(LandingReason::Unrecorded);
+                landing.verdict = Err(RequalReason::Landing(reason));
             }
         }
     }

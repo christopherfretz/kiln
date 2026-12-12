@@ -3667,9 +3667,11 @@ For an edit written in macro argument text,
 placement certificate that accepts stringized argument copies alongside
 the delivered name landings (WP-5161, [cpp.stringize]). It requires at
 least one delivered name, and every delivered landing must pass the
-ordinary checks. Every stringized copy reports its made literal location
-in `Landing::stringized_at`. The caller checks the effects of changing that
-literal's contents. All other refusal reasons still apply. The ordinary
+ordinary checks. Each made literal must be delivered unchanged exactly
+once. `Landing::stringized_at` reports that delivered location. The
+caller checks the effects of changing the literal's contents. A
+non-delivery fate refuses by name, and an empty or multiple-delivery
+answer with no other fate gives `Landing(Unrecorded)`. The ordinary
 respell and certificate queries still refuse a stringized copy as
 `Landing(Stringized)`.
 
