@@ -374,6 +374,14 @@ pub struct Sema<'a, 'sm> {
     /// reported if the definition makes the variable an immediate object
     /// (P4101R1 [expr.const.const]/3, the odr-use sentence).
     pub(crate) early_odr_uses: kiln_source::fx::FxHashMap<DeclId, Vec<Loc>>,
+    /// Variable pattern witnesses waiting for the end of their
+    /// full-expression (spec/sema.md §5.2 "Pattern witnesses",
+    /// [`Sema::queue_odr_pattern_var`]); only while recording.
+    pub(crate) odr_pattern_vars: Vec<odr_uses::PatternVar>,
+    /// The default member initializers being analysed while recording:
+    /// (field, the function whose body was open, the instantiation
+    /// depth), innermost last ([`Sema::begin_odr_dmi`]).
+    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize)>,
     /// The consteval-only leaf of each default argument and default
     /// member initializer walked so far (`consteval_only.rs`).
     pub(crate) default_leaves: kiln_source::fx::FxHashMap<DeclId, Option<ExprId>>,
@@ -701,6 +709,11 @@ pub struct Sema<'a, 'sm> {
     /// name resolved at that depth is recorded `Implicit`, not `Named`
     /// (spec/ast.md §29.6.4).
     pub(crate) odr_implicit_at: Option<usize>,
+    /// The function whose definition holds the marks made after its body
+    /// was finished (the subobject destructors of a destructor
+    /// definition, `act_on_finish_function_body`): the holder of those
+    /// records (spec/ast.md §29.6.3).
+    pub(crate) odr_holder_fn: Option<DeclId>,
     /// The `DeclRefExpr`s of [`Sema::pending_odr`] built under
     /// [`Sema::odr_implicit_at`], recorded `Implicit` at the end of the
     /// full-expression (only while recording).
@@ -1471,6 +1484,11 @@ pub struct Sema<'a, 'sm> {
     /// clang's `EST_Uninstantiated`): the first declaration maps to its
     /// pattern; its type carries `ExcSpec::Deferred(pattern)`.
     pub(crate) uninstantiated_exc: kiln_source::fx::FxHashMap<DeclId, DeclId>,
+    /// Specializations whose non-dependent `noexcept(expr)` was copied
+    /// from the pattern and is not resolved yet: the first declaration
+    /// maps to the operand, marked when resolved
+    /// ([`Sema::note_copied_exc_spec`]).
+    pub(crate) copied_exc_marks: kiln_source::fx::FxHashMap<DeclId, ExprId>,
     /// The `)` of each dynamic exception specification naming a
     /// dependent type, by its types (function types are interned, so a
     /// declaration's list may be an earlier one's): where clang reports a type its
@@ -1758,6 +1776,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             consteval_only_inits: kiln_source::fx::FxHashSet::default(),
             immediate_vars: kiln_source::fx::FxHashMap::default(),
             early_odr_uses: kiln_source::fx::FxHashMap::default(),
+            odr_pattern_vars: Vec::new(),
+            odr_dmi: Vec::new(),
             default_leaves: kiln_source::fx::FxHashMap::default(),
             subst_expr_depth: 0,
             call_recovery: None,
@@ -1840,6 +1860,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             std: kiln_lex::Std::Cxx26,
             pending_odr: Vec::new(),
             odr_implicit_at: None,
+            odr_holder_fn: None,
             odr_implicit_refs: kiln_source::fx::FxHashSet::default(),
             ref_odr_at_build: kiln_source::fx::FxHashSet::default(),
             potential_caps: Vec::new(),
@@ -2021,6 +2042,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_exc_equiv: Vec::new(),
             unparsed_default_args: kiln_source::fx::FxHashMap::default(),
             uninstantiated_exc: kiln_source::fx::FxHashMap::default(),
+            copied_exc_marks: kiln_source::fx::FxHashMap::default(),
             dyn_exc_rparen: kiln_source::fx::FxHashMap::default(),
             implicit_exc_dtors: kiln_source::fx::FxHashSet::default(),
             uninstantiated_annots: kiln_source::fx::FxHashMap::default(),

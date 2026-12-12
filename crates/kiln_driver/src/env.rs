@@ -92,6 +92,15 @@ pub(crate) fn verify_written_refs(env: &Environment) -> bool {
     env.var_os("KILN_VERIFY_WRITTEN_REFS").is_some_and(|v| v == "1")
 }
 
+/// Whether `KILN_VERIFY_ODR_USES=1` is set in `env`: the odr-use records
+/// are recorded and checked against every definition of the unit (V1)
+/// and, in a compile to code, against the module (V2), a fault being an
+/// error `drv_verify_odr_uses` (spec/ast.md §29.6.10; a corpus run with
+/// it set checks every unit).
+pub(crate) fn verify_odr_uses(env: &Environment) -> bool {
+    env.var_os("KILN_VERIFY_ODR_USES").is_some_and(|v| v == "1")
+}
+
 /// Whether `KILN_WREF_RAW` is set in `env`: the written-reference dump
 /// prefixes each line with the name's raw location (a developer switch).
 pub(crate) fn wref_raw(env: &Environment) -> bool {

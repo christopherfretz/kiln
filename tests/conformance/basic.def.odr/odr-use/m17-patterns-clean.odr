@@ -1,0 +1,9 @@
+odr-use not-used pattern "p1()" pattern 11:3
+odr-use not-used pattern "p2" pattern 12:3
+odr-use not-used pattern "PS::sf()" pattern 13:7
+odr-use not-used - "never(type-parameter-0-0)"
+odr-use not-used - "NC::m()"
+odr-use not-used - "nc"
+odr-use not-used - "NC<int>::m()"
+odr-use used implicit "NC<int>::NC()" witness 16:9 in "nc"
+odr-use unknown(trivial-destructor) - "NC<int>::~NC()"

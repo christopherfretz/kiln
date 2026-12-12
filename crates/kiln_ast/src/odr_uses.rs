@@ -28,7 +28,7 @@ use crate::{Ast, DeclId};
 /// [`OdrUseKinds`]. The spellings ([`OdrUseKind::name`]) are stable: they
 /// are printed by `-fkiln-dump-odr-uses` and listed in spec/ast.md
 /// §29.6.4, and a test pins them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum OdrUseKind {
     /// An id-expression, qualified name or class member access names
@@ -144,7 +144,7 @@ impl OdrUseKind {
 const ODR_KINDS: u16 = (1 << OdrUseKind::Pattern as u8) - 1;
 
 /// A set of [`OdrUseKind`]s.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct OdrUseKinds(u16);
 
 impl OdrUseKinds {
@@ -252,7 +252,7 @@ impl std::fmt::Display for OdrUseState {
 }
 
 /// Where a record was made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct OdrWitness {
     pub loc: Loc,
     /// The function or variable whose definition holds the use (the
@@ -278,7 +278,7 @@ pub struct OdrUse {
 }
 
 /// The record of one entity (its first declaration).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 struct Row {
     kinds: OdrUseKinds,
     witness: Option<OdrWitness>,
@@ -287,11 +287,22 @@ struct Row {
 
 /// A pattern witness: `entity` named at `loc` in the definition of the
 /// instantiation unit `unit` (spec/sema.md §5.2 "Pattern witnesses").
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 struct PatternRec {
     entity: DeclId,
     unit: Option<DeclId>,
     loc: Loc,
+}
+
+/// A mark made directly in the default member initializer of `field`
+/// (spec/sema.md §5.2 "Default member initializers"): it counts only
+/// when an initialization consumes the initializer.
+#[derive(Clone, Copy, Debug, kiln_snap::Snap)]
+struct DmiMark {
+    field: DeclId,
+    entity: DeclId,
+    loc: Loc,
+    kind: OdrUseKind,
 }
 
 /// What the derived clauses add, computed once on the first query.
@@ -300,11 +311,16 @@ struct Derived {
     /// First declaration -> the kind of the derived clause that makes it
     /// used and its witness location.
     used: FxHashMap<DeclId, (OdrUseKind, Loc)>,
+    /// The entities named by a default member initializer that no
+    /// initialization consumed (`UnconsumedDefault`).
+    unconsumed: FxHashSet<DeclId>,
 }
 
 /// The odr-use records of a unit (`Ast::odr_uses`). Off by default; one
-/// branch per mark site when off.
-#[derive(Debug, Default)]
+/// branch per mark site when off. Written into PCH snapshots with the
+/// AST (spec/ast.md §29.6.11): a consumer that records continues the
+/// prefix's records.
+#[derive(Debug, Default, kiln_snap::Snap)]
 pub struct OdrUses {
     on: bool,
     /// The unit continues a PCH prefix that was not recorded.
@@ -314,6 +330,15 @@ pub struct OdrUses {
     rows: FxHashMap<DeclId, Row>,
     patterns: Vec<PatternRec>,
     pattern_seen: FxHashSet<(DeclId, Option<DeclId>)>,
+    /// The instantiation units (pattern functions, as first
+    /// declarations at the end of their `instantiated_from` chain) whose
+    /// body was instantiated in this unit.
+    instantiated: FxHashSet<DeclId>,
+    /// Marks made directly in a default member initializer.
+    dmi: Vec<DmiMark>,
+    /// The fields (first declarations) whose default member initializer
+    /// an initialization consumed (`Builder::default_init`).
+    dmi_consumed: FxHashSet<DeclId>,
     /// Pattern witnesses on a variable local to the template being
     /// defined: the variable (first declaration) and the first witness's
     /// location. D3 reaches its copies in the instantiations
@@ -336,6 +361,8 @@ pub struct OdrUses {
     implicit_sites: FxHashSet<(DeclId, Loc)>,
     /// Records made, a measurement.
     marks: u64,
+    /// A cache of the records above, recomputed after a restore.
+    #[snap(skip)]
     derived: OnceLock<Derived>,
 }
 
@@ -422,6 +449,32 @@ impl OdrUses {
         row.kinds.insert(kind);
     }
 
+    /// Records that the body of `unit` (a pattern function, as the
+    /// first declaration at the end of its `instantiated_from` chain) was
+    /// instantiated: its pattern witnesses are held (D3).
+    pub fn note_instantiated(&mut self, unit: DeclId) {
+        if self.instantiated.insert(unit) {
+            self.forget_derived();
+        }
+    }
+
+    /// Records a mark of `first` made directly in the default member
+    /// initializer of `field` (a first declaration): it counts as a
+    /// `DefaultMemberInit` use once the initializer is consumed.
+    pub fn note_dmi(&mut self, field: DeclId, first: DeclId, loc: Loc, kind: OdrUseKind) {
+        self.forget_derived();
+        self.marks += 1;
+        self.dmi.push(DmiMark { field, entity: first, loc, kind });
+    }
+
+    /// Records that an initialization consumed the default member
+    /// initializer of `field` (a first declaration).
+    pub fn note_dmi_consumed(&mut self, field: DeclId) {
+        if self.dmi_consumed.insert(field) {
+            self.forget_derived();
+        }
+    }
+
     /// Links the closure type `inst` an instantiation rebuilt to the
     /// pattern closure type `pattern` (both first declarations): every
     /// member of `inst` (call operator, conversion function to pointer to
@@ -487,16 +540,30 @@ impl OdrUses {
 }
 
 impl Derived {
-    fn compute(ast: &Ast, rec: &OdrUses) -> Derived {
-        let mut used: FxHashMap<DeclId, (OdrUseKind, Loc)> = FxHashMap::default();
-        // D3 (spec/ast.md §29.6.5): a pattern witness makes its entity
-        // used, and the end of its `instantiated_from` chain
-        // (`ViaSpecialization`), as D1 and D2 do. Instantiation units are
-        // not tracked yet, so every one is held fail-closed
-        // (`PatternUnheld`).
+    /// D3 (spec/ast.md §29.6.5): the pattern witnesses, the copies of a
+    /// template's locals, and the roll-up of records made before their
+    /// chain was linked.
+    fn d3(ast: &Ast, rec: &OdrUses, used: &mut FxHashMap<DeclId, (OdrUseKind, Loc)>) {
+        // A pattern witness makes its entity used when its instantiation
+        // unit was instantiated in this unit (`PatternInstantiated`), or
+        // when it has no tracked unit (`PatternUnheld`, fail-closed). A
+        // unit that is not itself templated (a generic lambda in an
+        // ordinary function) counts as instantiated. Every templated
+        // entity of the entity's chain is used too (`ViaSpecialization`),
+        // as for D1 and D2.
         for p in &rec.patterns {
-            let _ = p.unit;
-            put_derived(ast, &mut used, p.entity, OdrUseKind::PatternUnheld, p.loc);
+            let kind = match p.unit {
+                None => OdrUseKind::PatternUnheld,
+                Some(u) => {
+                    let pe = pattern_end(ast, u);
+                    if rec.instantiated.contains(&pe) || !templated_unit(ast, pe) {
+                        OdrUseKind::PatternInstantiated
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            put_derived(ast, used, p.entity, kind, p.loc);
         }
         // D3 on a local of a template: the instantiation keeps the
         // pattern's node, which names the pattern's variable, so each copy
@@ -509,7 +576,7 @@ impl Derived {
                     .into_iter()
                     .find_map(|p| rec.local_patterns.get(&p).copied());
                 if let Some(at) = hit {
-                    put_derived(ast, &mut used, inst, OdrUseKind::PatternUnheld, at);
+                    put_derived(ast, used, inst, OdrUseKind::PatternUnheld, at);
                 }
             }
         }
@@ -524,6 +591,21 @@ impl Derived {
                 }
             }
         }
+    }
+
+    fn compute(ast: &Ast, rec: &OdrUses) -> Derived {
+        let mut used: FxHashMap<DeclId, (OdrUseKind, Loc)> = FxHashMap::default();
+        // Default member initializers (spec/ast.md §29.6.5): a mark made
+        // in one counts when an initialization consumed it.
+        let mut unconsumed: FxHashSet<DeclId> = FxHashSet::default();
+        for m in &rec.dmi {
+            if rec.dmi_consumed.contains(&m.field) {
+                put_derived(ast, &mut used, m.entity, OdrUseKind::DefaultMemberInit, m.loc);
+            } else if m.kind.is_odr() {
+                unconsumed.insert(m.entity);
+            }
+        }
+        Derived::d3(ast, rec, &mut used);
         // D2: the classes a constructor (destructor) definition of this
         // unit uses the allocation (deallocation) functions of: its own
         // class and, closed over the bases, every base. Each class keeps
@@ -604,7 +686,7 @@ impl Derived {
                 put_derived(ast, &mut used, f, OdrUseKind::ClassAllocation, at);
             }
         }
-        Derived { used }
+        Derived { used, unconsumed }
     }
 }
 
@@ -667,6 +749,14 @@ pub fn pattern_chain(ast: &Ast, f: DeclId) -> Vec<DeclId> {
         p = q;
     }
     out
+}
+
+/// The end of the chain of first declaration `f` ([`pattern_chain`]):
+/// the pattern function whose instantiations hold its pattern witnesses
+/// (an instantiation unit, D3), `f` itself when nothing was instantiated
+/// or rebuilt from.
+pub fn pattern_end(ast: &Ast, f: DeclId) -> DeclId {
+    pattern_chain(ast, f).last().copied().unwrap_or(f)
 }
 
 /// The member of the pattern closure with the role that member `m` (a
@@ -740,6 +830,15 @@ fn closure_member_role(
 /// declaration is answered through its instantiations.
 fn templated(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+}
+
+/// Whether instantiation unit `u` (a pattern function, at the end of its
+/// `instantiated_from` chain) is templated: a function template's pattern
+/// or a function declared in a dependent context. Only such a unit's
+/// body can be left uninstantiated.
+fn templated_unit(ast: &Ast, u: DeclId) -> bool {
+    templated(ast, u)
+        || ast.redecls_of(u).any(|r| ast.described_template(r).is_some() || templated(ast, r))
 }
 
 /// Adds class `c` and every base of it, transitively, to `set` with
@@ -818,6 +917,9 @@ impl Ast {
             kinds.insert(kind);
             let w = OdrWitness { loc, holder: None, kind };
             return Some(OdrUse { state: OdrUseState::Used, kinds, witness: Some(w), pattern });
+        }
+        if rec.derived(self).unconsumed.contains(&first) {
+            kinds.insert(OdrUseKind::UnconsumedDefault);
         }
         let state = if self.decls.get(first).kind() == DeclKind::CXXDestructor
             && self.decls.function(first).is_some_and(|f| f.spec.is_trivial())
@@ -903,6 +1005,40 @@ pub fn dump(ast: &Ast, sm: &SourceManager, main: Option<FileId>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The records survive a snapshot round trip (spec/ast.md §29.6.11):
+    /// a restored PCH prefix keeps its marks, pattern witnesses and
+    /// instantiated units, its default member initializer marks, and the
+    /// links from an instantiation to its pattern (closure links, local
+    /// links, local pattern witnesses, implicit sites). Only the query
+    /// cache is left out.
+    #[test]
+    fn records_survive_a_snapshot_round_trip() {
+        let id = DeclId::new;
+        let at = |o: u32| Loc::from_raw(o);
+        let mut r = OdrUses::default();
+        r.enable();
+        r.note(id(1), at(10), Some(id(2)), None, OdrUseKind::Named);
+        r.note(id(3), at(11), None, Some(id(4)), OdrUseKind::Pattern);
+        r.note_instantiated(id(4));
+        r.note_dmi(id(5), id(6), at(12), OdrUseKind::Named);
+        r.note_dmi_consumed(id(5));
+        r.note_closure_pattern(id(7), id(8));
+        r.note_local_link(id(9), id(10));
+        r.note_local_pattern(id(10), at(13), Some(id(4)));
+        r.note_implicit_site(id(3), at(11));
+        let bytes = kiln_snap::to_bytes(&r);
+        let back: OdrUses = kiln_snap::from_bytes(&bytes).expect("restore");
+        assert_eq!(kiln_snap::to_bytes(&back), bytes);
+        assert!(back.is_on());
+        assert_eq!((back.len(), back.pattern_len(), back.marks()), (r.len(), 1, r.marks()));
+        assert!(back.instantiated.contains(&id(4)));
+        assert!(back.dmi.len() == 1 && back.dmi_consumed.contains(&id(5)));
+        assert_eq!(back.closure_links.get(&id(7)), Some(&id(8)));
+        assert_eq!(back.local_links.get(&id(9)), Some(&id(10)));
+        assert_eq!(back.local_patterns.get(&id(10)), Some(&at(13)));
+        assert!(back.is_implicit_site(id(3), at(11)));
+    }
 
     /// The reasons of `Unknown` are a stable, closed list (spec/ast.md
     /// §29.6.2): a consumer counts by these names. Renaming, removing or

@@ -984,6 +984,35 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// Notes the `noexcept(expr)` that specialization `f` copied from
+    /// pattern `pat` with its declaration (not dependent, so not
+    /// deferred): clang defers every such specification (DR1330,
+    /// `InitFunctionInstantiation` -> `EST_Uninstantiated`) and, when it
+    /// is resolved, rebuilds the operand, which odr-uses what it names.
+    /// [`Sema::resolve_exception_spec`] marks it then
+    /// ([`Sema::mark_copied_exc_spec`]).
+    pub(crate) fn note_copied_exc_spec(&mut self, f: DeclId, pat: DeclId, exc: ExcSpec) {
+        if let ExcSpec::NoexceptExpr { expr, .. } = exc
+            && self.std >= kiln_lex::Std::Cxx11
+            && !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            && !self.decl_in_local_scope(pat)
+        {
+            self.copied_exc_marks.insert(self.ast.first(f), expr);
+        }
+    }
+
+    /// Marks what the copied `noexcept(expr)` of `first` names, once,
+    /// when its specification is resolved outside a template definition
+    /// ([`Sema::note_copied_exc_spec`]).
+    pub(crate) fn mark_copied_exc_spec(&mut self, first: DeclId) {
+        if !self.copied_exc_marks.is_empty()
+            && !self.in_template()
+            && let Some(e) = self.copied_exc_marks.remove(&first)
+        {
+            self.mark_shared_expr_evaluated(e);
+        }
+    }
+
     /// Instantiates the deferred `noexcept(expr)` of `f`, a member or
     /// friend of a class template specialization or a function template
     /// specialization, from its pattern at `poi` (clang's
@@ -1016,7 +1045,11 @@ impl Sema<'_, '_> {
                 resolved.unwrap_or(ExcSpec::None)
             }
             known @ ExcSpec::NoexceptExpr { expr, .. } => {
-                self.replay_shared_unevaluated_defaults(expr);
+                // Its operand is a constant expression, potentially
+                // evaluated: what it names is odr-used once the
+                // specification is needed, as clang marks it (spec/sema.md
+                // §5.2).
+                self.mark_shared_expr_evaluated(expr);
                 known
             }
             ExcSpec::Dynamic(l) if self.deferred_dynamic_exc_spec(&pp) => {

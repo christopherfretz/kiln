@@ -32,7 +32,7 @@ const GROUPS: &[(&str, usize)] = &[
 ];
 
 /// The totals at compat 22: exact, over-approximate, unknown.
-const EXPECTED: [usize; 3] = [304, 13, 1];
+const EXPECTED: [usize; 3] = [312, 5, 1];
 
 /// One annotated row: its group, tag and the entity's key (as the dump
 /// prints it, escapes included).
@@ -54,7 +54,7 @@ fn rows() -> Vec<Row<'static>> {
         while let Some(k) = rest.find(" @") {
             rest = &rest[k + 2..];
             let Some((tag, after)) = rest.split_once(" \"") else { break };
-            if !matches!(tag, "Y" | "N" | "N+" | "N~" | "Y?") {
+            if !matches!(tag, "Y" | "N" | "N+" | "Y?") {
                 continue;
             }
             let mut end = 0;
@@ -210,7 +210,7 @@ fn probe_table_has_no_under_approximation() {
             let want_ok = match r.tag {
                 "Y" => used,
                 "N" => state == "not-used",
-                "N+" | "N~" => used || unknown,
+                "N+" => used || unknown,
                 "Y?" => unknown,
                 _ => false,
             };
@@ -251,15 +251,91 @@ fn probe_table_has_no_under_approximation() {
                 all[2]
             );
             // The design's numbers (§4): 263 exact, 4 over and 1 unknown
-            // of its 268 rows with the full plan. Until default member
-            // initializers and template units are tracked, the seven `N~`
-            // rows over-approximate as well. Of the rows added since, two
-            // are `N+` (spec/ast.md §29.6.7).
+            // of its 268 rows with the full plan, none under. Of the rows
+            // added since, one is `N+` (spec/ast.md §29.6.7).
             assert_eq!(all, EXPECTED, "exact, over, unknown at compat 22\n{table}");
         }
     }
     eprint!("{table}");
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+/// The messages of the `drv_verify_odr_uses` errors of `src` parsed at
+/// `version` with `KILN_VERIFY_ODR_USES` (`ParseOptions::verify_odr_uses`,
+/// spec/ast.md §29.6.10), and the count of the other errors.
+fn verify_faults(src: &str, version: u32) -> (Vec<String>, usize) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("verify.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let dopts = DiagOptions { clang_compat: version, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+    let opts = ParseOptions {
+        clang_compat: version,
+        std: Std::Cxx20,
+        verify_odr_uses: true,
+        ..ParseOptions::default()
+    };
+    let _ast = parse_file(&sm, &interner, file, &engine, Target::for_arch(Arch::X86_64), &opts);
+    let (faults, others): (Vec<_>, Vec<_>) = sink
+        .take()
+        .into_iter()
+        .filter(|d| matches!(d.level, Level::Error | Level::Fatal))
+        .partition(|d| d.id == Some(kiln_diag::DiagId::drv_verify_odr_uses));
+    (faults.into_iter().map(|d| d.message).collect(), others.len())
+}
+
+/// V1 is clean on the probe table: every entity a definition of the
+/// probes odr-uses answers `Used` or `Unknown`.
+#[test]
+fn verify_is_clean_on_the_probes() {
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(SOURCE, version);
+        assert_eq!(errors, 0, "kiln {version}: the probes have errors");
+        assert!(faults.is_empty(), "kiln {version}:\n{}", faults.join("\n"));
+    }
+}
+
+/// V1 skips the definition of an implicitly defined function that
+/// answers `NotUsed`: sema defines the conversion function of a lambda in
+/// a default argument no call uses (or in a default member initializer
+/// no initialization consumes), and the `__invoke` it names answers
+/// `NotUsed` too.
+#[test]
+fn verify_skips_an_unused_implicit_definition() {
+    let src = "void m(int (*p)() = [] { return 1; });\n\
+               struct M { int (*fp)(int) = [](int a) { return a - 1; }; };\n";
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(src, version);
+        assert_eq!((faults.len(), errors), (0, 0), "kiln {version}: {faults:?}");
+    }
+}
+
+/// The verifier fails on a missed mark: the test-only mutation
+/// (`odr-verify-mutation`) drops every record of `odr_verify_dropped_mark`,
+/// and V1 reports each definition's use of it, with the node and the
+/// holder; the same unit without the mutated name is clean.
+#[test]
+fn verify_reports_a_dropped_mark() {
+    let src = "int odr_verify_dropped_mark();\n\
+               struct S { S(); };\n\
+               int caller() { S s; return odr_verify_dropped_mark(); }\n\
+               int (*const ptr)() = &odr_verify_dropped_mark;\n";
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(src, version);
+        assert_eq!(errors, 0);
+        assert_eq!(faults.len(), 1, "kiln {version}: one fault per entity:\n{}", faults.join("\n"));
+        assert!(
+            faults[0].starts_with(
+                "kiln internal check failed (odr-use records): V1: \"odr_verify_dropped_mark()\" (named) in the definition of \"caller()\""
+            ),
+            "kiln {version}: {}",
+            faults[0]
+        );
+        let clean = src.replace("odr_verify_dropped_mark", "kept_mark");
+        let (faults, errors) = verify_faults(&clean, version);
+        assert_eq!((faults.len(), errors), (0, 0), "kiln {version}: {faults:?}");
+    }
 }
 
 /// The answer for `key` in `src` at `version` (the unit must parse
@@ -406,14 +482,15 @@ fn d3_witness_of_a_local_of_a_template() {
 }
 
 /// A block-scope variable of a function that is not a template, named
-/// in a D3 position of a generic lambda in it, has its own answer.
+/// in a D3 position of a generic lambda in it, has its own answer: the
+/// call operator template was instantiated, so the witness is held.
 #[test]
 fn d3_witness_of_a_local_of_a_non_template() {
     let src = "template<int*> struct X {};\n\
                void f() { static int s; auto l = [](auto) { X<&s> x; (void)x; }; l(1); }\n\
                void g() { static int t; auto l = [](auto) { int a[&t != nullptr ? 2 : 1]; (void)a; }; l(1); }\n\
                void h() { static int w; auto l = [](auto) { return &w; }; l(1); }\n";
-    assert_used_with(src, &["f()::s", "g()::t"], OdrUseKind::PatternUnheld);
+    assert_used_with(src, &["f()::s", "g()::t"], OdrUseKind::PatternInstantiated);
     assert_used_with(src, &["h()::w"], OdrUseKind::Named);
 }
 
@@ -525,5 +602,21 @@ fn d2_witness_is_per_class() {
                 "kiln {version}: {row}"
             );
         }
+    }
+}
+
+/// The destructor of a member, used at the end of a user-defined
+/// destructor, is held by that destructor (spec/ast.md §29.6.3).
+#[test]
+fn subobject_destructors_are_held_by_the_destructor() {
+    let src = "struct M { ~M(); };\nstruct A1 { M m; ~A1() {} };\n";
+    for version in [19, 22] {
+        let (by_key, _, errors) = parse_at(src, version, true);
+        assert_eq!(errors, 0);
+        let a = by_key["M::~M()"].expect("an entity");
+        assert_eq!(a.state, OdrUseState::Used, "kiln {version}: {a:?}");
+        let (_, dump, _) = parse_at(src, version, true);
+        let row = dump.lines().find(|l| l.contains("\"M::~M()\"")).expect("a row");
+        assert!(row.ends_with("in \"A1::~A1()\""), "kiln {version}: {row}");
     }
 }

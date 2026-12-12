@@ -940,6 +940,10 @@ pub struct Args {
     /// odr-use records and print the answer for every function and
     /// variable of the main file (spec/ast.md §29.6.8).
     pub dump_odr_uses: bool,
+    /// A module built in process for an importer: it records no odr-use
+    /// records and checks none, whatever the environment says
+    /// (spec/ast.md §29.6.6). Not a command-line option.
+    pub odr_uses_off: bool,
     /// `-fkiln-dump-decl-extents` (`-fsyntax-only` and codegen): print the
     /// declaration-extent table (spec/ast.md §19.6).
     pub dump_decl_extents: bool,
@@ -3060,6 +3064,22 @@ impl Args {
     #[must_use]
     pub fn complex_promoted(&self) -> bool {
         self.complex_range() == ComplexRange::Promoted
+    }
+
+    /// Whether the odr-use records are recorded: `-fkiln-odr-uses`,
+    /// `-fkiln-dump-odr-uses` or `KILN_VERIFY_ODR_USES=1` (spec/ast.md
+    /// §29.6.8), not in a module built in process for an importer.
+    #[must_use]
+    pub fn records_odr_uses(&self) -> bool {
+        !self.odr_uses_off && (self.odr_uses || self.verify_odr_uses())
+    }
+
+    /// Whether the odr-use records are checked at the end of the unit
+    /// and against the module: `-fkiln-dump-odr-uses` or
+    /// `KILN_VERIFY_ODR_USES=1` (spec/ast.md §29.6.10).
+    #[must_use]
+    pub fn verify_odr_uses(&self) -> bool {
+        !self.odr_uses_off && (self.dump_odr_uses || crate::env::verify_odr_uses(&self.env))
     }
 
     /// `-fno-builtin` or `-ffreestanding` is in effect: no library

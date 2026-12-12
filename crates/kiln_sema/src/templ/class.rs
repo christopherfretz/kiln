@@ -2437,6 +2437,11 @@ impl Sema<'_, '_> {
             self.instantiate_declared_contracts(f, pdef, poi);
             return;
         }
+        // The body is instantiated: the pattern witnesses of its unit are
+        // held (D3, spec/sema.md §5.2 "Pattern witnesses").
+        if self.ast.odr_uses.is_on() {
+            self.note_odr_instantiated(f);
+        }
         // clang `InstantiateFunctionDefinition`: the function is located
         // at the definition it is instantiated from from now on.
         self.builder().relocate_to_pattern_definition(f, pdef);

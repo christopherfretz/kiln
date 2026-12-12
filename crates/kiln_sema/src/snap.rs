@@ -83,7 +83,7 @@
 //! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
-//! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
+//! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
 //! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
 //! | `vararg_copying` | transient | the variadic argument being copied (`Sema::check_variadic_args`) |
@@ -97,7 +97,7 @@
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
 //! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `pending_friend_cmp`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
 //! | `mangled_types`, `unmangled_region`, `held_region` | transient | the constructs and region whose positions a mangled type may hold (spec/ast.md §18.12.8): zero and false at namespace scope |
-//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
+//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `odr_holder_fn`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
 //! | `agg_error_mark`, `agg_excess`, `agg_list_end`, `designator_pending`, `designated_depth`, `written_lists`, `init_entity`, `init_var`, `ctor_entity`, `ctor_diag_ty`, `direct_list_entity`, `list_param_note`, `list_ctor_active`, `ref_temp_note`, `mem_inits`, `initializing` | transient | the initialization being checked |
 //! | `cleanup`, `cleanup_saved`, `cleanup_marks` | transient | the cleanups of the full-expression being built |
 //! | `delayed_diag_seq` | scratch | monotonic sequence counter for interleaved delayed access and deprecation diagnostics |
@@ -234,7 +234,7 @@ macro_rules! sema_fields {
     ($mac:ident) => {
         $mac! {
             entity: [layout_cache, consteval_only_pattern, consteval_only_inits,
-                immediate_vars, early_odr_uses, default_leaves, redecl_index, explicit_memo,
+                immediate_vars, early_odr_uses, odr_pattern_vars, default_leaves, redecl_index, explicit_memo,
                 inferred_noreturn, gsl_inferred_pointers, scopes, volatile_assigns, imm,
                 invalid_defining, local_externs, c_param_tags, dropped_qualified_locals,
                 missing_typename_fns, extern_c, global_ops, braced_args, unowned_params,
@@ -244,7 +244,7 @@ macro_rules! sema_fields {
                 ovl, implicit_declared, special, dependent_access, std_meta_ns,
                 constant_outer_cleanups, vtable_uses, vtables_used, vtable_finals,
                 module_vtables, delegating, c_tentatives, delete_cxx26, unparsed_exc,
-                delayed_exc_equiv, unparsed_default_args, uninstantiated_exc,
+                delayed_exc_equiv, unparsed_default_args, uninstantiated_exc, copied_exc_marks,
                 implicit_exc_dtors, uninstantiated_annots, annot_of_attr, annot_copyable,
                 member_refs, splice_objects, elided_ctors, friend_late_exc, member_friends,
                 inherited_defaults, inherited_aligned, inh_ctors, inh_ctor_base,
@@ -277,12 +277,12 @@ macro_rules! sema_fields {
             // a namespace or `extern "C" {`); then the construct stacks.
             transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, synth, fn_saved,
                 suspended_classes, lambda_base, prototype_params, declarator_records,
-                requires_param_scopes, concept_uses, nsdmi_this, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
+                requires_param_scopes, concept_uses, nsdmi_this, odr_dmi, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
                 pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
-                decltype_calls, typeid_operands, pending_odr, odr_implicit_at, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
+                decltype_calls, typeid_operands, pending_odr, odr_implicit_at, odr_holder_fn, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
                 deferred_call_refs, deferring_call_ref, deferring_template_id_use, classified_call_ref, extend_collector, agg_error_mark,
                 agg_excess, agg_list_end, designator_pending, designated_depth, written_lists,
                 init_entity, init_var, ctor_entity,

@@ -621,6 +621,9 @@ impl<'a> Cg<'a> {
     /// when no kind 2 rows were computed).
     pub fn run_with_stats(mut self) -> (R<Module>, Vec<Diag>, Option<crate::MasonDefStats>) {
         let r = self.run_tu();
+        if self.opts.verify_odr_uses && r.is_ok() {
+            self.verify_odr_uses();
+        }
         // An expression in a symbol with no encoding: a requires-clause
         // (WP-818), a template argument, `decltype` operand or array
         // bound (WP-593). Only the kinds clang cannot mangle either reach

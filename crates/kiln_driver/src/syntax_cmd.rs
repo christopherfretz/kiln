@@ -400,7 +400,7 @@ impl SyntaxJob<'_> {
             written_ref_marks: a.written_ref_marks,
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
-            odr_uses: a.odr_uses,
+            odr_uses: a.records_odr_uses(),
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             decl_extents: a.decl_extents,
@@ -417,6 +417,7 @@ impl SyntaxJob<'_> {
             image_census: a.bmi_image_census,
             verify_subst_failed: a.verify_subst_failed || crate::args::verify_subst_failed_env(),
             verify_written_refs: a.dump_written_refs || crate::env::verify_written_refs(&a.env),
+            verify_odr_uses: a.verify_odr_uses(),
             gnu89_inline: a.predef.gnu89_inline_for(&job.std),
             prefix: a.pch.producing || a.pch.record_lookups,
             // [module.import]/6 applies to a header unit's build only, as

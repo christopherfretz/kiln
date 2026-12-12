@@ -444,3 +444,23 @@ struct Task {
 };
 Task coroutine_main() { co_yield 1; co_return; }
 }
+
+// A non-dependent default template argument and noexcept-specifier are
+// odr-used by the specialization that needs them, also when it is needed
+// from an unevaluated operand.
+constexpr int default_targ_call() { return 1; }     // + default_targ_call
+int default_targ_address();                          // + default_targ_address
+constexpr int default_targ_class() { return 3; }    // + default_targ_class
+constexpr int default_targ_sizeof() { return 4; }   // + default_targ_sizeof
+template<int N = default_targ_call()> int default_targ_fn() { return N; }
+template<int (*P)() = &default_targ_address> int default_targ_ptr() { return 0; }
+template<int N = default_targ_class()> struct DefaultTargClass { int v = N; };
+template<int N = default_targ_sizeof()> struct DefaultTargSizeof { int v[N]; };
+constexpr bool noexcept_spec_cond() { return true; } // + noexcept_spec_cond
+template<class T> void noexcept_spec_fn() noexcept(noexcept_spec_cond()) {}
+void use_default_targs() {
+    (void)default_targ_fn(); (void)default_targ_ptr();
+    DefaultTargClass<> c; (void)c;
+    (void)sizeof(DefaultTargSizeof<>);
+    noexcept_spec_fn<int>();
+}

@@ -1,7 +1,7 @@
 odr-use used named "h1()" witness 14:35 in "user()::(lambda at m11-evaluated-in-unevaluated-used.cpp:14:23)::operator()() const"
 odr-use used named "h3()" witness 15:22 in "user()"
 odr-use used named "h3b()" witness 16:14 in "user()"
-odr-use used named,pattern-unheld,pattern "h4()" witness 12:40 in "dr<int>(int)" pattern 12:40
+odr-use used named,pattern-instantiated,pattern "h4()" witness 12:40 in "dr<int>(int)" pattern 12:40
 odr-use not-used - "dr(type-parameter-0-0)"
 odr-use not-used - "user()"
 odr-use not-used - "user()::(lambda at m11-evaluated-in-unevaluated-used.cpp:14:23)::operator()() const"
