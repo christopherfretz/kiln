@@ -190,9 +190,8 @@ namespace mason::sys::path { int moving(int s); }
             let moved_source = opening(fe, "main.cpp", "legacy");
             let inner = opening(fe, "lookup.h", "path");
             let pos = ast.namespace_def(inner).unwrap().namespace_kw;
-            let (file, _) = fe.sm.offset_of(pos).unwrap();
             let offset = u32::try_from(header.find("int moving").unwrap()).unwrap();
-            let cut = fe.sm.loc(file, offset);
+            let cut = fe.sm.loc_in_range_of(pos, offset).unwrap();
             let mut segments = Vec::new();
             for opening in [kept_header, opening(fe, "lookup.h", "sys"), inner] {
                 segments.push(OpeningWrapSegment {
