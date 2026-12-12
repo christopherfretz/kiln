@@ -2944,6 +2944,23 @@ impl AstBuilder<'_> {
         d
     }
 
+    /// Gives `redecl`, a redeclaration of `first` that an instantiation
+    /// created (the definition of a static data member of a class template
+    /// specialization instantiated from the member's out-of-line
+    /// definition, [temp.inst]/4, [class.static.data]/3), `first`'s
+    /// [`TemplLink`], as the redeclarations
+    /// [`AstBuilder::var_spec_redecl`] and [`AstBuilder::var_inst_redecl`]
+    /// create share theirs: `member_spec_info(redecl)` then reports the
+    /// member's instantiation kind and pattern member (spec/ast.md §4.3,
+    /// WP-5090). Nothing happens when `first` has no link or `redecl`
+    /// already has one.
+    pub fn share_templ_link(&mut self, redecl: DeclId, first: DeclId) {
+        let templ = self.ast.templ_link(first);
+        if !templ.is_none() && self.ast.templ_link(redecl).is_none() {
+            let _ = self.ast.decls.set_templ(redecl, templ);
+        }
+    }
+
     /// The variable template partial specialization `template<params> T
     /// v<args>` ([temp.spec.partial], clang's
     /// `VarTemplatePartialSpecializationDecl`): a `Var` named like the

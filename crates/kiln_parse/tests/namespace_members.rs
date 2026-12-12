@@ -2,7 +2,10 @@
 //! `Arena::members(opening)` lists exactly the declarations written in that
 //! opening, in order, and `Arena::lexical_ctx(d)` of a declaration (including
 //! a definition that redeclares an earlier declaration) is the opening that
-//! directly contains it.
+//! directly contains it. The declarations an instantiation adds there (a
+//! variable template specialization, a static data member definition
+//! instantiated from an out-of-line definition) have no extent and are
+//! flagged and linked as instantiations (WP-5090).
 
 use std::sync::Arc;
 
@@ -1776,4 +1779,365 @@ namespace n {
         assert_all_members_have_lexical_ctx(&ast, n2);
         assert_all_members_have_lexical_ctx(&ast, n3);
     }
+}
+
+// ---------------------------------------------------------------------------
+// WP-5090: instantiated members reached through an out-of-line definition
+// ([temp.inst]/4, [class.static.data]/3, [temp.explicit], [temp.expl.spec]).
+// ---------------------------------------------------------------------------
+
+/// The class template, its out-of-line member definitions (one per member
+/// kind, plus member templates and a member class template) and a variable
+/// template, all in one opening of `n`.
+const WP5090_PRELUDE: &str = "\
+namespace n {
+template<class T> struct R {
+  static int h;
+  void f();
+  struct In;
+  enum class E : int;
+  template<class U> struct M { static int k; };
+  template<class U> void g(U);
+  template<class U> static int vm;
+  struct In2 { static int c; };
+  template<class U> struct Q;
+};
+template<class T> int R<T>::h = 0;
+template<class T> void R<T>::f() {}
+template<class T> struct R<T>::In { int x; };
+template<class T> enum class R<T>::E : int { a };
+template<class T> template<class U> int R<T>::M<U>::k = 1;
+template<class T> template<class U> void R<T>::g(U) {}
+template<class T> template<class U> int R<T>::vm = 2;
+template<class T> int R<T>::In2::c = 3;
+template<class T> template<class U> struct R<T>::Q { static int z; };
+template<class T> template<class U> int R<T>::Q<U>::z = 4;
+template<class T> int vt = 5;
+}
+";
+
+fn decl_name(ast: &Ast, d: DeclId) -> String {
+    ast.decls
+        .get(d)
+        .name()
+        .as_ident()
+        .map_or_else(String::new, |s| ast.symbols().as_str(s).to_owned())
+}
+
+/// Every member of `ctx` without a declaration-extent row (so not written)
+/// is either `IMPLICIT` or an instantiation: it has a template link
+/// (`templ_link`), names its pattern (`instantiated_from`), and reports an
+/// instantiation kind, never `ExplicitSpecialization` (spec/ast.md §4.3).
+fn assert_unwritten_members_are_linked(ast: &Ast, ctx: DeclId, tag: &str) {
+    use kiln_ast::decl::DeclFlags;
+    use kiln_ast::templates::SpecKind;
+    for d in ast.members(ctx) {
+        if ast.decl_extent(d).is_some() || ast.decls.get(d).has(DeclFlags::IMPLICIT) {
+            continue;
+        }
+        let what = format!("{tag}: unwritten member {d:?} {} of {ctx:?}", decl_name(ast, d));
+        assert!(!ast.templ_link(d).is_none(), "{what} has no template link");
+        assert!(ast.instantiated_from(d).is_some(), "{what} has no pattern");
+        let kind = ast
+            .spec_info(d)
+            .map(|(_, s)| s.kind)
+            .or_else(|| ast.member_spec_info(d).map(|(_, s)| s.kind));
+        assert!(
+            matches!(
+                kind,
+                Some(
+                    SpecKind::ImplicitInstantiation
+                        | SpecKind::ExplicitInstantiationDeclaration
+                        | SpecKind::ExplicitInstantiationDefinition
+                )
+            ),
+            "{what} reports kind {kind:?}"
+        );
+    }
+}
+
+/// The members of `ctx` without a declaration-extent row, by name.
+fn unwritten_members(ast: &Ast, ctx: DeclId) -> Vec<(DeclId, String)> {
+    use kiln_ast::decl::DeclFlags;
+    ast.members(ctx)
+        .filter(|&d| ast.decl_extent(d).is_none() && !ast.decls.get(d).has(DeclFlags::IMPLICIT))
+        .map(|d| (d, decl_name(ast, d)))
+        .collect()
+}
+
+/// Checks the instantiated definition of static data member `name` listed
+/// in opening `n`: not written, linked to the member's in-class pattern
+/// with the member's own record and instantiation kind `kind`, and
+/// instantiated from the out-of-line definition written in `n`.
+fn check_instantiated_member_def(
+    ast: &Ast,
+    n: DeclId,
+    name: &str,
+    kind: kiln_ast::templates::SpecKind,
+    tag: &str,
+) {
+    let found: Vec<DeclId> =
+        unwritten_members(ast, n).into_iter().filter(|(_, s)| s == name).map(|(d, _)| d).collect();
+    assert_eq!(found.len(), 1, "{tag}: one instantiated `{name}` in members(n)");
+    check_instantiated_member(ast, n, found[0], kind, tag);
+}
+
+/// [`check_instantiated_member_def`] for member `d` of opening `n`.
+fn check_instantiated_member(
+    ast: &Ast,
+    n: DeclId,
+    d: DeclId,
+    kind: kiln_ast::templates::SpecKind,
+    tag: &str,
+) {
+    use kiln_ast::decl::DeclFlags;
+    assert!(ast.members(n).any(|m| m == d), "{tag}: listed in members(n)");
+    assert!(ast.decl_extent(d).is_none(), "{tag}: not written");
+    assert_eq!(ast.decls.get(d).kind(), DeclKind::Var, "{tag}");
+    assert_eq!(ast.decls.lexical_ctx(d), Some(n), "{tag}: lexical_ctx");
+    // Not flagged IMPLICIT: a variable template specialization is not
+    // either; the instantiation kind says it is not written.
+    assert!(!ast.decls.get(d).has(DeclFlags::IMPLICIT), "{tag}");
+    let first = ast.first(d);
+    assert_ne!(first, d, "{tag}: a redeclaration of the member");
+    assert_eq!(ast.templ_link(d), ast.templ_link(first), "{tag}: the member's template link");
+    let (_, info) = ast.member_spec_info(d).unwrap_or_else(|| panic!("{tag}: member record"));
+    assert_eq!(info.kind, kind, "{tag}: instantiation kind");
+    // The pattern member (the in-class declaration of the template's member).
+    let pattern = ast.instantiated_from(d).expect("pattern");
+    assert_eq!(Some(pattern), ast.instantiated_from(first), "{tag}: pattern member");
+    assert!(ast.is_in_class_static(pattern), "{tag}: pattern is the in-class member");
+    // The out-of-line definition it was instantiated from: written in `n`.
+    let def = ast.templates.instantiated_from_map(d).expect("out-of-line definition");
+    assert_eq!(ast.first(def), pattern, "{tag}: the pattern's out-of-line definition");
+    assert!(ast.decl_extent(def).is_some(), "{tag}: the definition is written");
+    assert_eq!(ast.decls.lexical_ctx(def), Some(n), "{tag}: written in n");
+    assert!(ast.is_var_definition(d), "{tag}: a definition");
+}
+
+/// The refactoring client's repros: a static data member of a class template
+/// specialization defined from the member's out-of-line definition (by an
+/// implicit instantiation, an explicit instantiation of the member, and an
+/// explicit instantiation of the class) is listed in `members(opening)`
+/// without an extent, and is flagged (its instantiation kind) and linked
+/// (its template link and pattern) as a variable template specialization is
+/// (spec/ast.md §4.3, [temp.inst]/4, [temp.explicit]/2, /10).
+#[test]
+fn wp5090_instantiated_static_member_defs_are_flagged_and_linked() {
+    use kiln_ast::templates::SpecKind;
+    const BASE: &str = "\
+namespace n {
+template<class T> struct R { static int h; };
+template<class T> int R<T>::h = 0;
+}
+";
+    for (tag, tail, kind) in [
+        ("implicit", "int u() { return n::R<int>::h; }", SpecKind::ImplicitInstantiation),
+        ("member inst", "template int n::R<int>::h;", SpecKind::ExplicitInstantiationDefinition),
+        ("class inst", "template struct n::R<int>;", SpecKind::ExplicitInstantiationDefinition),
+    ] {
+        let ast = parse(&format!("{BASE}{tail}\n"));
+        let n = find_namespaces(&ast, "n")[0];
+        check_instantiated_member_def(&ast, n, "h", kind, tag);
+        assert_eq!(unwritten_members(&ast, n).len(), 1, "{tag}");
+        assert_unwritten_members_are_linked(&ast, n, tag);
+        assert_unwritten_members_are_linked(&ast, ast.tu, tag);
+        assert_all_members_have_lexical_ctx(&ast, n);
+    }
+}
+
+/// The same shape as a variable template specialization's (the code path
+/// this mirrors): listed in the pattern's opening, without an extent, with
+/// a template link and its instantiation kind.
+#[test]
+fn wp5090_variable_template_specialization_shape() {
+    use kiln_ast::templates::SpecKind;
+    for (tail, kind) in [
+        ("int u() { return n::vt<int>; }", SpecKind::ImplicitInstantiation),
+        ("template int n::vt<int>;", SpecKind::ExplicitInstantiationDefinition),
+        ("extern template int n::vt<int>;", SpecKind::ExplicitInstantiationDeclaration),
+    ] {
+        let ast = parse(&format!("{WP5090_PRELUDE}{tail}\n"));
+        let n = find_namespaces(&ast, "n")[0];
+        let un = unwritten_members(&ast, n);
+        assert_eq!(un.len(), 1, "{tail}");
+        let (d, name) = &un[0];
+        assert_eq!(name, "vt");
+        assert_eq!(ast.spec_info(*d).map(|(_, s)| s.kind), Some(kind), "{tail}");
+        assert_unwritten_members_are_linked(&ast, n, tail);
+    }
+}
+
+/// Every kind of member reached through an out-of-line definition, each
+/// way it can be instantiated, explicitly instantiated or specialized:
+/// only static data members (also of a member class and of a member class
+/// template's specialization) get an instantiated redeclaration in the
+/// definition's opening. A member function, member function template,
+/// member class or member enumeration is instantiated into its class's
+/// declaration (no new declaration in the opening), and a member variable
+/// template's specialization is listed in its class, as clang does.
+#[test]
+fn wp5090_member_kinds_and_instantiation_forms() {
+    use kiln_ast::templates::SpecKind::{
+        ExplicitInstantiationDefinition as Def, ImplicitInstantiation as Imp,
+    };
+    let cases: &[(&str, &[(&str, kiln_ast::templates::SpecKind)])] = &[
+        ("int u() { return n::R<int>::h; }", &[("h", Imp)]),
+        ("template int n::R<int>::h;", &[("h", Def)]),
+        // [temp.explicit]/12: the declaration suppresses the definition.
+        ("extern template int n::R<int>::h; int u() { return n::R<int>::h; }", &[]),
+        ("extern template struct n::R<int>; int u() { return n::R<int>::h; }", &[]),
+        (
+            "extern template int n::R<int>::h; int u() { return n::R<int>::h; } \
+             template int n::R<int>::h;",
+            &[("h", Def)],
+        ),
+        (
+            "extern template struct n::R<int>; int u() { return n::R<int>::h; } \
+             template struct n::R<int>;",
+            &[("h", Def), ("c", Def)],
+        ),
+        // A later explicit instantiation definition updates the member's
+        // record, which the instantiated definition shares.
+        ("int u() { return n::R<int>::h; } template int n::R<int>::h;", &[("h", Def)]),
+        ("template struct n::R<int>;", &[("h", Def), ("c", Def)]),
+        // [temp.expl.spec]: written in the TU, not instantiated.
+        ("template<> int n::R<int>::h = 1; int u() { return n::R<int>::h; }", &[]),
+        ("void u() { n::R<int>().f(); }", &[]),
+        ("template void n::R<int>::f();", &[]),
+        ("void u() { n::R<int>().g(1); }", &[]),
+        ("template void n::R<int>::g<char>(char);", &[]),
+        ("int u() { return n::R<int>::In{}.x; }", &[]),
+        ("template struct n::R<int>::In;", &[]),
+        ("int u() { return (int)n::R<int>::E::a; }", &[]),
+        ("int u() { return n::R<int>::vm<char>; }", &[]),
+        ("int u() { return n::R<int>::In2::c; }", &[("c", Imp)]),
+        ("template int n::R<int>::In2::c;", &[("c", Def)]),
+        ("int u() { return n::R<int>::M<char>::k; }", &[("k", Imp)]),
+        ("template struct n::R<int>::M<char>;", &[("k", Def)]),
+        ("int u() { return n::R<int>::Q<char>::z; }", &[("z", Imp)]),
+        // Instantiated from a later opening: listed where the out-of-line
+        // definition is written.
+        ("namespace n { int u() { return R<int>::h; } }", &[("h", Imp)]),
+    ];
+    for &(tail, want) in cases {
+        let ast = parse(&format!("{WP5090_PRELUDE}{tail}\n"));
+        let n = find_namespaces(&ast, "n")[0];
+        let got: Vec<String> = unwritten_members(&ast, n).into_iter().map(|(_, s)| s).collect();
+        let names: Vec<String> = want.iter().map(|(s, _)| (*s).to_owned()).collect();
+        assert_eq!(got, names, "{tail}");
+        for &(name, kind) in want {
+            check_instantiated_member_def(&ast, n, name, kind, tail);
+        }
+        for ctx in std::iter::once(ast.tu).chain(find_namespaces(&ast, "n")) {
+            assert_unwritten_members_are_linked(&ast, ctx, tail);
+        }
+    }
+    // [temp.explicit]/12: a member that might be usable in constant
+    // expressions is still defined under an explicit instantiation
+    // declaration, and its entry says so.
+    for tail in [
+        "extern template const int n::C<int>::k; int a[n::C<int>::k];",
+        "extern template struct n::C<int>; int a[n::C<int>::k];",
+    ] {
+        let src = format!(
+            "namespace n {{ template<class T> struct C {{ static const int k; }};\n\
+             template<class T> const int C<T>::k = 7; }}\n{tail}\n"
+        );
+        let ast = parse(&src);
+        let n = find_namespaces(&ast, "n")[0];
+        let decl = kiln_ast::templates::SpecKind::ExplicitInstantiationDeclaration;
+        check_instantiated_member_def(&ast, n, "k", decl, tail);
+        assert_unwritten_members_are_linked(&ast, n, tail);
+    }
+    // The explicit specialization is written: an extent, no pattern.
+    let ast = parse(&format!("{WP5090_PRELUDE}template<> int n::R<int>::h = 1;\n"));
+    let spec = ast
+        .members(ast.tu)
+        .find(|&d| decl_name(&ast, d) == "h")
+        .expect("explicit specialization in the TU");
+    assert!(ast.decl_extent(spec).is_some());
+    assert_eq!(ast.instantiated_from(spec), None);
+    let first = ast.first(spec);
+    assert_eq!(
+        ast.member_spec_info(first).map(|(_, s)| s.kind),
+        Some(kiln_ast::templates::SpecKind::ExplicitSpecialization)
+    );
+}
+
+/// The flag and the link travel: PCH snapshot and C++20 module image (the
+/// instantiated definition's template link is the payload's, carried
+/// verbatim; the image importer re-runs the instantiation).
+#[test]
+fn wp5090_instantiated_member_def_round_trip_pch_and_bmi() {
+    use kiln_ast::templates::SpecKind;
+    const BODY: &str = "\
+export namespace n {
+template<class T> struct R { static int h; struct In2 { static int c; }; };
+template<class T> int R<T>::h = 0;
+template<class T> int R<T>::In2::c = 3;
+}
+export inline int u() { return n::R<int>::h + n::R<long>::In2::c; }
+template int n::R<char>::h;
+";
+    // The image refuses a reference to a member of a member class of a
+    // specialization (`R<long>::In2::c`, falling back to replay), so it
+    // carries the static data members of `R` only.
+    const IMAGE_BODY: &str = "\
+export namespace n {
+template<class T> struct R { static int h; };
+template<class T> int R<T>::h = 0;
+}
+export inline int u() { return n::R<int>::h; }
+template int n::R<char>::h;
+";
+    let check = |ast: &Ast, want: usize, tag: &str| {
+        let n = find_namespaces(ast, "n")[0];
+        let got: Vec<String> = unwritten_members(ast, n).into_iter().map(|(_, s)| s).collect();
+        assert_eq!(got.len(), want, "{tag}: {got:?}");
+        for d in unwritten_members(ast, n).into_iter().map(|(d, _)| d) {
+            let first = ast.first(d);
+            let kind = ast.member_spec_info(first).map(|(_, s)| s.kind).expect("member record");
+            check_instantiated_member(ast, n, d, kind, tag);
+            assert!(matches!(
+                kind,
+                SpecKind::ImplicitInstantiation | SpecKind::ExplicitInstantiationDefinition
+            ));
+        }
+        assert_unwritten_members_are_linked(ast, n, tag);
+        assert_unwritten_members_are_linked(ast, ast.tu, tag);
+    };
+    let plain = BODY.replace("export ", "");
+    let ast = parse(&plain);
+    check(&ast, 3, "direct");
+    let bytes = kiln_snap::to_bytes(&ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&bytes).expect("PCH snapshot decodes");
+    check(&restored, 3, "pch-snapshot");
+
+    let dir = std::env::temp_dir().join(format!("kiln-wp5090-bmi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bmi = dir.join("m.kbm");
+    let iface = format!("export module m;\n{IMAGE_BODY}");
+    let (tu, cap, _) = parse_module(&iface, true, Vec::new());
+    check(&tu.ast, 2, "interface");
+    let image = tu.image.expect("declaration image");
+    assert_eq!(image.fallback, None, "carried in the declaration image");
+    let mut cap = cap.expect("capsule");
+    cap.sections
+        .push(kiln_pp::bmi::Section { tag: kiln_pp::bmi::SECTION_IMAGE, bytes: image.bytes });
+    std::fs::write(&bmi, kiln_pp::bmi::write(&cap)).unwrap();
+    let user = "import m;\nint w() { return u() + n::R<int>::h + n::R<char>::h; }\n";
+    let (imported, _, imports) = parse_module(user, false, vec![("m".to_owned(), bmi)]);
+    assert_eq!(imports, vec![None], "module import must use the declaration image");
+    let n = find_namespaces(&imported.ast, "n")[0];
+    let carried = unwritten_members(&imported.ast, n);
+    assert_eq!(carried.len(), 2, "bmi-image: {carried:?}");
+    for (d, _) in carried {
+        let first = imported.ast.first(d);
+        let kind = imported.ast.member_spec_info(first).map(|(_, s)| s.kind).expect("record");
+        check_instantiated_member(&imported.ast, n, d, kind, "bmi-image");
+    }
+    assert_unwritten_members_are_linked(&imported.ast, n, "bmi-image");
+    let _ = std::fs::remove_dir_all(&dir);
 }

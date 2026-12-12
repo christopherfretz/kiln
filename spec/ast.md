@@ -923,6 +923,52 @@ fields used by fewer than ~5% of decls of a kind go there.
   which keeps them in `members(opening)` for namespace views while hiding
   them from `-fdump-ast` and preventing variable-directive redeclarations
   from being treated as variable definitions.
+  `members(opening)` also lists two kinds of declaration that an
+  instantiation adds and nobody wrote. Each has no `decl_extents` row,
+  has `lexical_ctx(d) == Some(opening)`, and is listed where clang lists
+  it (spec/ast-dump.md §5):
+  - a variable template specialization, implicit or explicitly
+    instantiated, in the opening of its pattern (`list_implicit_spec`);
+  - the definition of a static data member of a class template
+    specialization, instantiated from the member's out-of-line
+    definition, in the opening of that definition ([temp.inst]/4,
+    [class.static.data]/3; `instantiate_static_member_def`, WP-5090).
+    This covers a member of a member class (`template<class T> int
+    R<T>::In::c = 0;`) and of a member class template's specialization
+    (`template<class T> template<class U> int R<T>::M<U>::k = 1;`).
+
+  Neither kind is `IMPLICIT`. Each is flagged by its instantiation kind and
+  linked by its `TemplLink`. A variable template specialization has its own
+  `SpecInfo`. The static data member definition shares its member's
+  `TemplLink::MemberOfSpecialization`, as the member's explicit
+  instantiation directive redeclarations do
+  (`AstBuilder::share_templ_link`). So `member_spec_info(d)` is the
+  member's record, and `instantiated_from(d)` is the in-class member of the
+  pattern. The out-of-line definition `d` was instantiated from stays in the
+  sparse map (`TemplateTables::instantiated_from_map(d)`). The kind follows
+  the rule for variable template specializations and class template
+  specializations:
+  - An implicit instantiation is `ImplicitInstantiation`.
+  - An explicit instantiation definition of the member (`template int
+    n::R<int>::h;`) or of its class (`template struct n::R<int>;`,
+    [temp.explicit]/10) makes the entry `ExplicitInstantiationDefinition`.
+    One written after an implicit instantiation updates the shared record.
+    The written directive is a separate declaration: the
+    `expl_inst_directive` redeclaration in the opening it is written in,
+    which has its extent.
+  - An explicit instantiation declaration suppresses the definition
+    ([temp.explicit]/12). No entry is added unless the member might be
+    usable in constant expressions; then the entry is
+    `ExplicitInstantiationDeclaration`.
+  - An explicit specialization (`template<> int n::R<int>::h = 1;`) is
+    written. It has its extent and no pattern.
+
+  A member function, member function template, member class or member
+  enumeration defined out of line is instantiated into its class's
+  declaration and adds nothing to the opening. A member variable template
+  specialization is listed in its class. So every member of a namespace
+  opening without a `decl_extents` row is either `IMPLICIT` or has a
+  `TemplLink` whose kind is an instantiation kind.
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate
@@ -5389,6 +5435,10 @@ struct MemberSpecInfo { instantiated_from: DeclId, kind: SpecKind, point_of_inst
 for decls with a `TemplLink`, and a sparse map for other kinds
 (`Field`, `EnumConstant`, `ParmVar`, `Typedef`, `UsingShadow`, local
 decls), so every instantiated decl reaches its pattern in O(1).
+A static data member definition instantiated from the member's
+out-of-line definition shares the member's `MemberOfSpecialization`
+link, so `instantiated_from` is the in-class member, and records that
+out-of-line definition in the sparse map (§4.3, WP-5090).
 A member-template parameter whose default is substituted reaches its
 pattern through the sparse map in either recording mode (WP-4637).
 An unnamed member class (`struct { T x; } m;`, an anonymous struct or
