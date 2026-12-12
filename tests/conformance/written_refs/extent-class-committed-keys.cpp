@@ -11,7 +11,8 @@
 //    reads no miss (`MS<Y>`) charges as well.
 // 2. Order twins: the key used before the class (`NX1<long>`) or first in
 //    the class (`NX2<long>`), and a reused key.
-// 3. Nested classes: the nested class charges its enclosing class.
+// 3. Nested classes: a nested class defined in its enclosing class charges
+//    it; one defined out of line charges only its own readers.
 // 4. Members of class template instantiations: a dependent member is a
 //    member extent of its own, so its sibling stays complete (`MS<CD<long>>`,
 //    in either order); a non-dependent member's miss is the pattern's, read
@@ -75,7 +76,9 @@ struct OC1 { using t = NC<int>; };
 using oc1 = MT<OC1>;
 
 // 3. Nested classes: `N::In`, read directly and through `N`, and `N`'s own
-//    sibling member, charge; the clean twin is complete.
+//    sibling member, charge; the clean twin is complete. `Q::In`, defined
+//    out of line, charges when read directly and through `Q`, but `Q`'s
+//    own member stays certified: `Q`'s extent closed before the key.
 struct N { struct In { using t = NX3<long>; }; static constexpr int s = 7; };
 using ne1 = MT<N::In>;
 using ne2 = MI<N>;
@@ -85,6 +88,12 @@ struct NCl { struct In { using t = NC<long>; }; static constexpr int s = 7; };
 using nc1 = MT<NCl::In>;
 using nc2 = MI<NCl>;
 using nc3 = MS<NCl>;
+struct Q { struct In; static constexpr int s = 7; };
+struct Q::In { using t = NX2<long>; };
+using q1 = MT<Q::In>;
+using q2 = MI<Q>;
+using q3 = MS<Q>;
+static_assert(q1::value == 2 && q2::value == 2 && q3::value == 7);
 
 // 4. Class template instantiations. `CD<long>`: the dependent member `t`
 //    charges, its sibling `s` stays complete whether it is read first

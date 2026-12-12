@@ -14050,12 +14050,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   member typedef of a non-template class (`struct Y { using t = NX<long>; };`) puts the class in
   `extent_miss`, so a later key over it (`MT<Y>` reading `Y::t`) charges, whichever of the key and the
   class came first; the class's bit is class-wide, so a sibling member that reads no miss charges too,
-  and a nested class charges its enclosing class. In a class template, a dependent member's miss is its
-  own member extent's, so the instantiation's sibling members stay complete, while a non-dependent
-  member's miss is the pattern's and every instantiation charges as a whole. A key certified when the
-  class commits it and charged late keeps the class's bit (or the dependent member's) pending, and its
-  readers charge before or after the late charge; the bits are carried by a PCH and a module image
-  (`extent-class-committed-keys.cpp`, `extent-class-committed-keys-module-*.cpp`). A key thus
+  and a nested class defined in it charges its enclosing class. A nested class defined out of line
+  (`struct Q::In { using t = NX<long>; };`) charges only itself: `MT<Q::In>` and `MI<Q>` (which reads
+  `Q::In::t`) charge, while `MS<Q>` stays certified, since `Q`'s own extent closed before the key. In a
+  class template, a dependent member's miss is its own member extent's, so the instantiation's sibling
+  members stay complete, while a non-dependent member's miss is the pattern's and every instantiation
+  charges as a whole. A key certified when the class commits it and charged late keeps the class's bit
+  (or the dependent member's) pending, and its readers charge before or after the late charge; the bits,
+  pending ones included, are carried by a PCH and a module image (`extent-class-committed-keys.cpp`,
+  `extent-class-committed-keys-pch*.cpp`, `extent-class-committed-keys-module-*.cpp`). A key thus
   relies on other work only through an edge it records, an entity whose bit it reads, or a proved
   part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
