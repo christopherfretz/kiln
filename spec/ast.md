@@ -21101,7 +21101,13 @@ odr-use. Every one is safe for the consumer.
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
 
-There is no known under-approximation.
+No under-approximation is known. The verifier (§29.6.10) bounds where one
+could hide: V1 checks every position a definition of this unit keeps,
+the array bounds and template arguments of its block-scope declarations'
+types and their `cleanup` functions included, and that every block-scope
+declaration an instantiation made is linked to the declaration it was
+declared from; V2 checks the module. A position V1 does not walk (listed
+in §29.6.10) is not checked.
 
 #### 29.6.8 Recording and the dump
 
@@ -21198,10 +21204,41 @@ checked. A module built in process for an importer is not checked.
   implicitly defined function that answers `NotUsed` (sema defines the
   conversion function of a lambda in a default argument, or in a default
   member initializer, that nothing uses), and the forms it does
-  not model yet (`_Generic`, expansion statements, attribute arguments).
-  A skip lowers coverage; it cannot make a fault. The message names the
-  entity, the node (`named`, `constructor`, `destructor`, `operator new`,
-  `operator delete`) and the definition.
+  not model yet (`_Generic`, expansion statements, attribute arguments
+  other than the function of `cleanup`). A skip lowers coverage; it
+  cannot make a fault.
+
+  A block-scope declaration is walked with its initializer, the
+  positions its type keeps as written (an array bound, the bit width of
+  `_BitInt`, a vector size, each template argument of a
+  template-id: an expression, or a constant that points to a variable or
+  function or is a pointer to member) and the function of its `cleanup`
+  attribute. These are the positions an instantiation keeps from the
+  template definition (D3). In a constant expression of a type (a
+  template argument, an array bound) it checks the functions and what
+  the expression takes the address of: a variable named otherwise is
+  read as a constant or bound to a reference parameter, which the walk
+  does not tell apart. In a type it does not walk what was
+  substituted for a template parameter (written and checked where the
+  argument is), the operand of `decltype` or `typeof` (unevaluated), a
+  deduced type, a function type or a class's members.
+
+  In a definition an instantiation made (the function, or a function or
+  class around it, was instantiated or rebuilt from a pattern), every
+  block-scope declaration that declares a new entity, not implicit, must
+  be linked to the declaration it was declared from: a declared-from edge
+  (`OdrUses::note_decl_edge`) or a pattern step
+  (`odr_uses::pattern_step`). A declaration that redeclares an entity
+  declared before it declares the same entity as its pattern and needs
+  no link. The variables an expansion statement declares are not walked
+  (§29.6.5).
+
+  The message names the entity, the node (`named`, `constructor`,
+  `destructor of a temporary`, `operator new`, `operator delete`, `in a
+  declared type`, `cleanup function`) and the definition, and ends
+  "answers not-used"; for a declaration without a link the node is
+  `declared by an instantiation` and the message ends "has no
+  declared-from edge".
 - **V2, the module** (`Cg::verify_odr_uses`, at the end of code
   generation). Every function and global variable that code generation
   created for a declaration of the unit is checked when the module only
@@ -21224,7 +21261,14 @@ checked. A module built in process for an importer is not checked.
   every record of an entity named `odr_verify_dropped_mark`, as a
   missing mark site would. `verify_reports_a_dropped_mark` and
   `crates/kiln_codegen/tests/odr_verify.rs` require V1 and V2 to report
-  it, and the same unit with the name changed to be clean.
+  it, and the same unit with the name changed to be clean. The feature
+  also drops the instantiated unit of a function named
+  `odr_verify_dropped_unit` (its pattern witnesses give nothing, D3) and
+  the declared-from edge of a block-scope declaration named
+  `odr_verify_dropped_edge`: `verify_reports_a_dropped_instantiated_unit`
+  and `verify_reports_a_dropped_declared_from_edge` require V1 to report
+  each (the first through the array bound and template arguments of the
+  instantiation's locals).
 
 The verifier is clean on the conformance and codegen corpora and on
 `<bits/stdc++.h>` at C++20, at `-fclang-compat=19` and 22.

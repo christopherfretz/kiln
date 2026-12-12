@@ -7,7 +7,15 @@
 //! instantiated and implicitly defined ones included). For every function
 //! or variable a node carries in a potentially-evaluated position, the
 //! query [`kiln_ast::Ast::odr_use`] must not answer `NotUsed`: each such
-//! answer is an [`OdrFault`].
+//! answer is an [`OdrFault`]. A block-scope declaration is walked with its
+//! initializer, the positions its type keeps (an array bound, a template
+//! argument, `TP<&gv>`) and its `cleanup` function: the positions an
+//! instantiation keeps from the template definition (spec/ast.md §29.6.5
+//! D3). In a definition an instantiation made, each block-scope
+//! declaration of a new entity must also be linked to the declaration it
+//! was declared from (a declared-from edge, `OdrUses::note_decl_edge`, or
+//! a pattern step), else it is an [`OdrFault`] of site
+//! [`OdrSite::Unlinked`].
 //!
 //! The walk is its own: the definition hash walk (`odr_def`) does not
 //! track unevaluated operands or discarded branches, and its scheme is
@@ -27,15 +35,24 @@
 //! `if constexpr`, lambda bodies (their call operators are definitions of
 //! their own), reflections (naming is not an odr-use), and the forms the
 //! walk does not model yet: `_Generic` (a C form), expansion statements
-//! and attribute arguments. A skipped form only lowers coverage: it can
-//! hide a fault, never make one.
+//! and the attribute arguments other than `cleanup`'s function. In a
+//! constant expression of a type (a template argument, an array bound),
+//! a variable named other than by taking its address (read as a constant
+//! or bound to a reference parameter, which the walk does not tell
+//! apart). In a type: what was substituted for a template parameter
+//! (written and checked where the argument is), the operands of
+//! `decltype` and `typeof` (unevaluated), a deduced type, function types
+//! and classes' members. A skipped form only lowers coverage: it can hide a fault,
+//! never make one.
 
-use kiln_ast::consts::Scalar;
+use kiln_ast::attr::AttrKind;
+use kiln_ast::consts::{PtrBase, Scalar};
 use kiln_ast::decl::DeclFlags;
-use kiln_ast::expr::{ExprKind as E, NonOdrUse};
-use kiln_ast::odr_uses::{OdrUseState, is_entity};
+use kiln_ast::expr::{ExprKind as E, NonOdrUse, UnaryOp};
+use kiln_ast::odr_uses::{OdrUseState, is_entity, pattern_step};
 use kiln_ast::stmt::{IfKind, StmtKind as S};
-use kiln_ast::{Ast, DeclId, ExprId, StmtId};
+use kiln_ast::types::{ArgView, TypeView};
+use kiln_ast::{ArgListId, Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
 
@@ -54,6 +71,14 @@ pub enum OdrSite {
     OperatorNew,
     /// The deallocation function of a new- or delete-expression.
     OperatorDelete,
+    /// A template argument or array bound of a block-scope declaration's
+    /// type.
+    Type,
+    /// The function of a `cleanup` attribute.
+    Cleanup,
+    /// A block-scope declaration of an instantiation that declares a new
+    /// entity and is linked to no declaration it was declared from.
+    Unlinked,
 }
 
 impl OdrSite {
@@ -65,6 +90,9 @@ impl OdrSite {
             OdrSite::Destructor => "destructor of a temporary",
             OdrSite::OperatorNew => "operator new",
             OdrSite::OperatorDelete => "operator delete",
+            OdrSite::Type => "in a declared type",
+            OdrSite::Cleanup => "cleanup function",
+            OdrSite::Unlinked => "declared by an instantiation",
         }
     }
 }
@@ -93,6 +121,8 @@ pub fn verify_definitions(ast: &Ast) -> Vec<OdrFault> {
         shared: FxHashSet::default(),
         faults: Vec::new(),
         reported: FxHashSet::default(),
+        made: false,
+        edges: ast.odr_uses.decl_edges().iter().map(|&(i, _)| i).collect(),
     };
     for d in ast.decls.ids() {
         let n = ast.decls.get(d);
@@ -109,6 +139,7 @@ pub fn verify_definitions(ast: &Ast) -> Vec<OdrFault> {
                 continue;
             }
             v.holder = d;
+            v.made = made_by_instantiation(ast, d);
             for i in ast.ctor_inits(d) {
                 v.stack.push(Work::Expr(i.init));
             }
@@ -117,6 +148,7 @@ pub fn verify_definitions(ast: &Ast) -> Vec<OdrFault> {
         } else if is_entity(ast, d) && !local(ast, d) && !is_templated(ast, d) {
             let Some(init) = ast.decls.var(d).and_then(|x| x.init) else { continue };
             v.holder = d;
+            v.made = false;
             v.stack.push(Work::Expr(init));
             v.run();
         }
@@ -131,6 +163,29 @@ pub fn verify_definitions(ast: &Ast) -> Vec<OdrFault> {
 fn implicit_unused(ast: &Ast, d: DeclId) -> bool {
     ast.decls.get(d).has(DeclFlags::IMPLICIT)
         && ast.odr_use(ast.first(d)).is_some_and(|a| a.state == OdrUseState::NotUsed)
+}
+
+/// Whether the body of function `f` was made by an instantiation: `f`,
+/// or a function or class around it, was instantiated or rebuilt from a
+/// pattern (a local class member and a closure's call operator of an
+/// instantiated function included).
+fn made_by_instantiation(ast: &Ast, f: DeclId) -> bool {
+    let mut c = Some(f);
+    for _ in 0..256 {
+        let Some(x) = c else { break };
+        let n = ast.decls.get(x);
+        let k = n.kind();
+        if k.is_function() || kiln_ast::assoc::is_class_kind(k) {
+            if pattern_step(ast, ast.first(x)).is_some() {
+                return true;
+            }
+            if k.is_function() && n.has(DeclFlags::DEPENDENT_CTX) {
+                return false;
+            }
+        }
+        c = n.ctx();
+    }
+    false
 }
 
 /// Whether variable `d` is declared at block scope (its initializer is
@@ -154,6 +209,11 @@ struct Verifier<'a> {
     shared: FxHashSet<ExprId>,
     faults: Vec<OdrFault>,
     reported: FxHashSet<DeclId>,
+    /// Whether the definition being walked was made by an instantiation
+    /// (`made_by_instantiation`).
+    made: bool,
+    /// The entities with a declared-from edge.
+    edges: FxHashSet<DeclId>,
 }
 
 impl Verifier<'_> {
@@ -545,10 +605,150 @@ impl Verifier<'_> {
         }
     }
 
-    /// A declaration of a block: a variable's initializer.
+    /// A declaration of a block: a variable's initializer, the positions
+    /// its type keeps and its `cleanup` function; in a definition an
+    /// instantiation made, the link of a new entity to the declaration it
+    /// was declared from.
     fn decl(&mut self, d: DeclId) {
-        if let Some(init) = self.ast.decls.var(d).and_then(|v| v.init) {
+        let ast = self.ast;
+        let n = ast.decls.get(d);
+        if self.made && !n.has(DeclFlags::IMPLICIT) && ast.first(d) == d && is_entity(ast, d) {
+            let linked = self.edges.contains(&d) || pattern_step(ast, d).is_some();
+            if !linked {
+                self.faults.push(OdrFault {
+                    entity: d,
+                    loc: n.loc(),
+                    holder: self.holder,
+                    site: OdrSite::Unlinked,
+                });
+            }
+        }
+        let Some(var) = ast.decls.var(d) else { return };
+        let init = var.init;
+        let loc = n.loc();
+        if let Some(ty) = n.ty() {
+            self.ty(ty, loc, 0);
+        }
+        let attrs: Vec<AttrId> = ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).collect();
+        for a in attrs {
+            let a = *ast.attrs.get(a);
+            if a.kind == AttrKind::CLEANUP
+                && let Some(f) = DeclId::try_new(a.a)
+            {
+                self.check(f, loc, OdrSite::Cleanup);
+            }
+        }
+        if let Some(init) = init {
             self.stack.push(Work::Expr(init));
+        }
+    }
+
+    /// The positions type `q` keeps as written, at depth `depth`: array
+    /// bounds and template arguments (module comment).
+    fn ty(&mut self, q: QualType, loc: Loc, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        let ast = self.ast;
+        let d = depth + 1;
+        match ast.types.view(q.ty()) {
+            TypeView::ConstantArray(a) => {
+                if let Some(e) = a.size_expr {
+                    self.arg_expr(e);
+                }
+                self.ty(a.elem, loc, d);
+            }
+            TypeView::VariableArray { elem, size } => {
+                // Evaluated at run time: every name counts.
+                self.stack.push(Work::Expr(size));
+                self.ty(elem, loc, d);
+            }
+            TypeView::BitInt { width_expr: Some(e), .. }
+            | TypeView::Vector { size_expr: Some(e), .. } => self.arg_expr(e),
+            TypeView::Pointer(t)
+            | TypeView::LValueRef(t)
+            | TypeView::RValueRef(t)
+            | TypeView::IncompleteArray(t)
+            | TypeView::Paren(t)
+            | TypeView::Complex(t)
+            | TypeView::Atomic(t)
+            | TypeView::MemberPointer { pointee: t, .. }
+            | TypeView::ExtQual { base: t, .. }
+            | TypeView::Typedef { underlying: t, .. }
+            | TypeView::Using { underlying: t, .. }
+            | TypeView::Elaborated { named: t, .. }
+            | TypeView::Attributed { modified: t, .. } => self.ty(t, loc, d),
+            TypeView::QualifiedArray { base, .. } => self.ty(QualType::new(base, 0), loc, d),
+            TypeView::TemplateSpecialization { args, underlying, .. } => {
+                self.args(args, loc, d);
+                if let Some(u) = underlying {
+                    self.ty(u, loc, d);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The template arguments of list `l` (`ty`).
+    fn args(&mut self, l: ArgListId, loc: Loc, depth: u32) {
+        let ast = self.ast;
+        for a in ast.types.args(l).to_vec() {
+            match a.view() {
+                ArgView::Type(t) => self.ty(t, loc, depth),
+                ArgView::Expr { expr, .. } => self.arg_expr(expr),
+                ArgView::Value { value, .. } => match ast.consts.scalar(value) {
+                    Some(Scalar::Pointer {
+                        base: PtrBase::Decl(x) | PtrBase::Function(x), ..
+                    }) => self.check(x, loc, OdrSite::Type),
+                    Some(Scalar::MemberPtr { member, .. }) => {
+                        self.check(member, loc, OdrSite::Type)
+                    }
+                    _ => {}
+                },
+                ArgView::Pack(p) => self.args(p, loc, depth + 1),
+                ArgView::Null
+                | ArgView::Template(_)
+                | ArgView::TemplateExpansion { .. }
+                | ArgView::Profile(_) => {}
+            }
+        }
+    }
+
+    /// The names of constant expression `e` as written in a type (a
+    /// template argument, an array bound): a function, and a variable or
+    /// member whose address it takes. A variable named
+    /// otherwise is read as a constant or bound to a reference parameter,
+    /// which the walk does not tell apart, so it is not checked (module
+    /// comment); nor are unevaluated operands.
+    fn arg_expr(&mut self, e: ExprId) {
+        let ast = self.ast;
+        let x = &ast.exprs;
+        let mut stack = vec![(e, false)];
+        while let Some((e, addr)) = stack.pop() {
+            let n = x.get(e);
+            match n.kind() {
+                E::DeclRefExpr | E::MemberExpr => {
+                    let d = x.decl(e);
+                    if x.non_odr_use(e) == NonOdrUse::None
+                        && (addr || ast.decls.get(d).kind().is_function())
+                        && !self.pure_virtual_not_named(e)
+                    {
+                        self.check(d, n.loc(), OdrSite::Name);
+                    }
+                }
+                E::CXXNoexceptExpr
+                | E::UnaryExprOrTypeTraitExpr
+                | E::TypeTraitExpr
+                | E::RequiresExpr
+                | E::ConceptSpecializationExpr
+                | E::CXXReflectExpr
+                | E::CXXTypeidExpr => continue,
+                _ => {}
+            }
+            let addr = n.kind() == E::UnaryOperator && x.unary_op(e) == UnaryOp::AddrOf;
+            for c in x.children(e, &ast.lists).into_iter().rev() {
+                stack.push((c, addr));
+            }
         }
     }
 

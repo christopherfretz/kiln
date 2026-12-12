@@ -399,6 +399,12 @@ impl OdrUses {
         self.on
     }
 
+    /// The declared-from edges `(inst, pattern)`, in the order they were
+    /// made ([`OdrUses::note_decl_edge`]).
+    pub fn decl_edges(&self) -> &[(DeclId, DeclId)] {
+        &self.decl_edges
+    }
+
     /// The unit continues a prefix whose marks were not recorded (a PCH
     /// snapshot made without records): no entity is `NotUsed`.
     pub fn set_prefix_unrecorded(&mut self) {
@@ -806,7 +812,7 @@ fn roll_up(used: &mut FxHashMap<DeclId, DerivedUse>, p: DeclId, at: Loc) {
 /// ([`OdrUses::note_decl_edge`]), else the member of the same role of the
 /// pattern closure of a closure type an instantiation rebuilt
 /// ([`OdrUses::note_closure_pattern`]).
-fn pattern_step(ast: &Ast, p: DeclId) -> Option<DeclId> {
+pub fn pattern_step(ast: &Ast, p: DeclId) -> Option<DeclId> {
     let rec = &ast.odr_uses;
     let q = ast
         .instantiated_from(p)

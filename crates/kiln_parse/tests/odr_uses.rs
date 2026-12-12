@@ -445,6 +445,66 @@ fn d3_lambda_outside_a_function_body_has_no_unit() {
     assert_used_with(&src, &held, OdrUseKind::PatternInstantiated);
 }
 
+/// V1 sees the positions an instantiation keeps from the template
+/// definition (D3): the test-only mutation drops the instantiated unit of
+/// `odr_verify_dropped_unit`, so its pattern witnesses give nothing, and
+/// V1 reports what the instantiation's block-scope declarations keep: an
+/// array bound, a template argument of a local's type, `TP<&gv>`. The
+/// same unit without the mutated name is clean.
+#[test]
+fn verify_reports_a_dropped_instantiated_unit() {
+    let src = "int dg;\n\
+               constexpr int db() { return 1; }\n\
+               constexpr int dt() { return 1; }\n\
+               template <int N> struct TA {};\n\
+               template <int *P> struct TP {};\n\
+               template <class T> int odr_verify_dropped_unit() {\n\
+               \x20 int a[db()]; TA<dt()> x; TP<&dg> y; (void)a; (void)x; (void)y; return 0;\n\
+               }\n\
+               int caller() { return odr_verify_dropped_unit<int>(); }\n";
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(src, version);
+        assert_eq!(errors, 0);
+        let all = faults.join("\n");
+        for want in [
+            "V1: \"dg\" (named) in the definition of \"odr_verify_dropped_unit<int>()\"",
+            "V1: \"db()\" (named) in the definition of \"odr_verify_dropped_unit<int>()\"",
+            "V1: \"dt()\" (named) in the definition of \"odr_verify_dropped_unit<int>()\"",
+        ] {
+            assert!(all.contains(want), "kiln {version}: no {want}:\n{all}");
+        }
+        let clean = src.replace("odr_verify_dropped_unit", "kept_unit");
+        let (faults, errors) = verify_faults(&clean, version);
+        assert_eq!((faults.len(), errors), (0, 0), "kiln {version}: {faults:?}");
+    }
+}
+
+/// V1 checks that each block-scope declaration of a new entity an
+/// instantiation made is linked to the declaration it was declared from:
+/// the test-only mutation drops the declared-from edge of the locals
+/// named `odr_verify_dropped_edge`.
+#[test]
+fn verify_reports_a_dropped_declared_from_edge() {
+    let src = "template <class T> int f() { static int odr_verify_dropped_edge = 1; return odr_verify_dropped_edge; }\n\
+               int u = f<int>();\n\
+               template <class T> int g() { int odr_verify_dropped_edge = 2; return odr_verify_dropped_edge; }\n\
+               int w = g<int>();\n";
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(src, version);
+        assert_eq!(errors, 0);
+        assert_eq!(faults.len(), 2, "kiln {version}:\n{}", faults.join("\n"));
+        for (f, holder) in faults.iter().zip(["f<int>()", "g<int>()"]) {
+            let want = format!(
+                "V1: \"{holder}::odr_verify_dropped_edge\" (declared by an instantiation) in the definition of \"{holder}\" has no declared-from edge"
+            );
+            assert!(f.contains(&want), "kiln {version}: {f}");
+        }
+        let clean = src.replace("odr_verify_dropped_edge", "kept_edge");
+        let (faults, errors) = verify_faults(&clean, version);
+        assert_eq!((faults.len(), errors), (0, 0), "kiln {version}: {faults:?}");
+    }
+}
+
 /// The answer for `key` in `src` at `version` (the unit must parse
 /// without errors).
 fn answer_of(src: &str, version: u32, key: &str) -> OdrUse {

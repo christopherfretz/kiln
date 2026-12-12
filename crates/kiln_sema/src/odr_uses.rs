@@ -118,6 +118,23 @@ impl Sema<'_, '_> {
             .is_some_and(|s| self.ast.symbols().as_str(s) == "odr_verify_dropped_mark")
     }
 
+    /// Whether `d` is named `name`: the other mutations of the verifier's
+    /// test. A function named `odr_verify_dropped_unit` records no
+    /// instantiated unit, so the pattern witnesses its definition holds
+    /// give nothing (D3), as if [`Sema::note_odr_instantiated`] missed it;
+    /// a block-scope declaration named `odr_verify_dropped_edge` gets no
+    /// declared-from edge ([`Sema::note_odr_local_link`]). V1 must report
+    /// each.
+    #[cfg(feature = "odr-verify-mutation")]
+    fn odr_mutation_named(&self, d: DeclId, name: &str) -> bool {
+        self.ast
+            .decls
+            .get(d)
+            .name()
+            .as_ident()
+            .is_some_and(|s| self.ast.symbols().as_str(s) == name)
+    }
+
     /// The odr-use check over the definitions of the unit (V1 of
     /// `KILN_VERIFY_ODR_USES`, spec/ast.md §29.6.10): each entity that a
     /// definition odr-uses while the query answers `NotUsed` is an error
@@ -134,8 +151,13 @@ impl Sema<'_, '_> {
         }
         let names = kiln_ast::dump::AstNames::for_keys(&self.ast, self.diags.sm());
         for f in faults {
+            let what = if f.site == kiln_abi::odr_verify::OdrSite::Unlinked {
+                "has no declared-from edge"
+            } else {
+                "answers not-used"
+            };
             let msg = format!(
-                "V1: {:?} ({}) in the definition of {:?} answers not-used",
+                "V1: {:?} ({}) in the definition of {:?} {what}",
                 names.decl_key(f.entity),
                 f.site.name(),
                 names.decl_key(f.holder)
@@ -197,6 +219,10 @@ impl Sema<'_, '_> {
         if i == p || !odr_uses::is_entity(&self.ast, i) || !odr_uses::is_entity(&self.ast, p) {
             return;
         }
+        #[cfg(feature = "odr-verify-mutation")]
+        if self.odr_mutation_named(i, "odr_verify_dropped_edge") {
+            return;
+        }
         // Declared by this one declaration: a variable local to the
         // function, not redeclarable (no `extern`), with no link of its own.
         let own = self.ast.is_function_local(i)
@@ -210,6 +236,10 @@ impl Sema<'_, '_> {
     /// is the end of its `instantiated_from` chain are held (D3).
     #[cold]
     pub(crate) fn note_odr_instantiated(&mut self, f: DeclId) {
+        #[cfg(feature = "odr-verify-mutation")]
+        if self.odr_mutation_named(f, "odr_verify_dropped_unit") {
+            return;
+        }
         let p = odr_uses::pattern_end(&self.ast, self.ast.first(f));
         self.ast.odr_uses.note_instantiated(p);
     }

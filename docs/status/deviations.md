@@ -162,9 +162,13 @@ triaged when the GCC differential found it (docs/plans/m6-reflection.md
 `Ast::odr_use` (spec/ast.md §29.6, WP-5133, WP-5141) answers whether the
 unit odr-uses a function or variable. `NotUsed` is sound; `Used` may
 over-approximate, and every case is listed here and in spec/ast.md
-§29.6.7. Each is safe for a client that unions the answers. There is no
-known under-approximation: `KILN_VERIFY_ODR_USES` (spec/ast.md §29.6.10)
-checks the answers against every definition and the module.
+§29.6.7. Each is safe for a client that unions the answers. No
+under-approximation is known: `KILN_VERIFY_ODR_USES` (spec/ast.md
+§29.6.10) checks the answers against the positions every definition of
+the unit keeps (the types and `cleanup` functions of its block-scope
+declarations included), the declared-from links of what an instantiation
+declares, and the module. The positions it does not walk are listed
+there.
 
 | Case | Answer | Why |
 |---|---|---|
