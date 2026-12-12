@@ -18133,12 +18133,14 @@ the unit adds three checks, each fault a `drv_verify_written_refs`:
    entry, has the span of that part.
 2. *Twin sweep.* For each closed group with a recorded resolution, replay
    its reached part and the unread twins for the same specialization or
-   key arguments in a private semantic state. A replay that reproduces the
-   recorded choices checks each twin's result and normalized selection
-   rows. Different selections or a substitution failure on one copy
-   refute the pairing. The verifier copy leaves AST declarations, keys
-   and caches of the compiled unit untouched. Replays that cannot recover
-   the original instantiation context do not establish a mismatch.
+   key arguments in a private semantic state. Local satisfaction replay
+   uses the original argument levels and point of instantiation. Carried
+   keys obtain a point from their recorded selection places. A replay that
+   reproduces the recorded choices checks each twin's result and
+   normalized selection rows. Different selections or a substitution
+   failure on one copy refute the pairing. The verifier copy leaves the
+   compiled unit's declarations, keys, and caches untouched. Replays that
+   cannot recover the original context do not establish a mismatch.
 3. *Quiet windows.* `suspended_instantiations() == 0`.
 
 **Cost and carriage.** Keys off, nothing is recorded; the one new branch

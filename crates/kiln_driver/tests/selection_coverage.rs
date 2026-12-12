@@ -93,10 +93,11 @@ const PARTS: &[(&str, &str, &str, &str)] = &[
     (
         "class_head",
         "struct Yes { static constexpr bool ready = true; };\n\
+         struct Also { static constexpr bool ready = true; };\n\
          template<class T> requires (T::ready) struct C;\n\
          C<Yes>* before;\n\
          template<class T> requires (T::ready) struct C {};\n\
-         C<Yes> after;\n",
+         C<Also> after;\n",
         "ready)",
         "Constraint[0]",
     ),
@@ -183,7 +184,7 @@ fn written_parts_pair_by_their_individual_roots() {
                 let lines = section(&dump, site);
                 let expected = format!("complete part={part} twins=");
                 let [line] = lines.as_slice() else { panic!("{compat} {case} {site}\n{dump}") };
-                let (twins, _) = line
+                let (twins, rows) = line
                     .strip_prefix(&expected)
                     .and_then(|l| l.split_once(" rows="))
                     .unwrap_or_else(|| panic!("{compat} {case} {site}\n{dump}"));
@@ -193,6 +194,9 @@ fn written_parts_pair_by_their_individual_roots() {
                     sites.iter().filter(|s| *s != site).map(String::as_str).collect();
                 expected.sort_unstable();
                 assert_eq!(actual, expected, "{compat} {case} {site}\n{dump}");
+                if case == "class_head" {
+                    assert!(rows.parse::<usize>().unwrap() >= 2, "{compat} {case} {site}\n{dump}");
+                }
             }
         }
     }
