@@ -25,6 +25,7 @@
 //! | `pending_proto_params` | transient: parse-time unclaimed function-prototype `ParmVar`s inside non-owning lexical scopes; never carried (§18.3.2) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
+//! | `subst.key_skipped_atoms` (as `subst_key_skipped_atoms`) | state: counts of not-reached entries excused by skipped atoms (§18.14.11, WP-5146) |
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
@@ -134,6 +135,8 @@ pub struct WrittenRefsSection {
     subst_deduction_failed_regions: Vec<SubstDelegation>,
     /// After-failure suffix lengths of not-reached runs, sorted by key id.
     subst_key_after_failure: Vec<(SubstKeyId, u32)>,
+    /// Counts of entries excused by short circuiting, sorted by key id.
+    subst_key_skipped_atoms: Vec<(SubstKeyId, u32)>,
     /// Sparse per-key not-reached runs (sorted by `SubstKeyId`).
     subst_key_not_reached_spans: Vec<(SubstKeyId, (u32, u32))>,
     subst_key_not_reached: Vec<WrittenRefId>,
@@ -335,6 +338,7 @@ impl WrittenRefs {
             subst_deduction_passed: self.deduction_passed_sorted(),
             subst_deduction_failed_regions: self.deduction_failed_regions_sorted(),
             subst_key_after_failure: sorted(&self.subst.key_after_failure),
+            subst_key_skipped_atoms: sorted(&self.subst.key_skipped_atoms),
             subst_key_not_reached_spans: sorted(&self.subst.key_not_reached_spans),
             subst_key_not_reached: self.subst.key_not_reached.clone(),
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
@@ -683,6 +687,7 @@ impl WrittenRefs {
             deduction_passed: s.subst_deduction_passed.drain(..).collect(),
             deduction_failed_regions: s.subst_deduction_failed_regions.drain(..).collect(),
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
+            key_skipped_atoms: s.subst_key_skipped_atoms.drain(..).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
             withheld_runs: 0,
@@ -766,6 +771,20 @@ impl WrittenRefs {
             })
         {
             return Err("invalid after-failure substitution range");
+        }
+        let skipped = &s.subst_key_skipped_atoms;
+        if !skipped.windows(2).all(|w| w[0].0 < w[1].0)
+            || !skipped.iter().all(|&(id, count)| {
+                if key(id).is_none_or(|k| k.kind != SubstKind::Satisfaction) || count == 0 {
+                    return false;
+                }
+                let spans = &s.subst_key_not_reached_spans;
+                let Ok(i) = spans.binary_search_by_key(&id, |&(k, _)| k) else { return false };
+                let (_, (_, len)) = spans[i];
+                count <= len
+            })
+        {
+            return Err("invalid skipped-atom substitution count");
         }
         Ok(())
     }
@@ -2858,10 +2877,29 @@ mod tests {
                     region_decl: None,
                     delegations: &[deleg],
                     not_reached: &[e1],
+                    skipped_atoms: 0,
                     after_failure: &[],
                     failure: None,
                     diverged: false,
                     reach_short: &[e0],
+                },
+            )
+            .unwrap();
+        let sat = ast
+            .written_refs
+            .commit_subst_with_account(
+                K::Satisfaction,
+                O::Unsatisfied,
+                tu,
+                args,
+                0,
+                &[],
+                &[RootSlot::short_circuited(3)],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    not_reached: &[e0, e1],
+                    skipped_atoms: 1,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2878,6 +2916,10 @@ mod tests {
         assert_eq!(wr.subst_delegations(key), &[deleg]);
         assert_eq!(wr.subst_not_reached(key), &[e1]);
         assert_eq!(wr.subst_reach_short(key), &[e0]);
+        assert_eq!(wr.subst_not_reached(sat), &[e0, e1]);
+        assert_eq!(wr.subst_skipped_atoms(sat), 1);
+        assert_eq!(wr.subst_after_failure(sat), &[]);
+        assert_eq!(wr.subst_root(sat)[0].short_circuited_lookups(), 3);
 
         // Validation failures: region span out of range, bad delegation span,
         // zero foreign, out-of-range outer_bound entry.
@@ -2886,6 +2928,10 @@ mod tests {
             ("region span lo > hi", |s| s.subst_region_spans[0].lo = 3),
             ("delegation spans len mismatch", |s| s.subst_delegation_spans.clear()),
             ("foreign zero", |s| s.subst_key_foreign[0].1 = 0),
+            ("skipped count past region", |s| s.subst_key_skipped_atoms[0].1 = 3),
+            ("skipped count on partial", |s| {
+                s.subst_key_skipped_atoms[0].0 = SubstKeyId::from_index(0)
+            }),
             ("misses zero", |s| s.subst_key_misses[0].1 = 0),
             ("outer_bound entry out of range", |s| {
                 s.subst_outer_bound_entries[0].entry = WrittenRefId::from_index(99);

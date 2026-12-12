@@ -85,6 +85,7 @@ pub(crate) struct KindStats {
     pub expanded: u64,
     pub not_reached_empty: u64,
     pub not_reached_short_circuit: u64,
+    pub short_circuit_occurrences: u64,
     pub not_reached_after_failure: u64,
     pub reason_silent: u64,
     pub reason_miss: u64,
@@ -954,8 +955,9 @@ impl CensusReport {
             let mut no_account = 0u64;
             let mut foreign = 0u64;
             let mut expanded = 0u64;
-            let mut not_reached = 0u64;
-            let mut short_circuited = 0u64;
+            let mut empty_expansion = 0u64;
+            let mut skipped_atoms = 0u64;
+            let mut short_circuit_occurrences = 0u64;
             let mut misses = 0u64;
             let mut reach_short = 0u64;
             let mut unlinked_alias = 0u64;
@@ -978,8 +980,9 @@ impl CensusReport {
                     "no_account" => no_account = v.parse().unwrap_or(0),
                     "foreign" => foreign = v.parse().unwrap_or(0),
                     "expanded" => expanded = v.parse().unwrap_or(0),
-                    "not_reached" => not_reached = v.parse().unwrap_or(0),
-                    "short_circuited" => short_circuited = v.parse().unwrap_or(0),
+                    "not_reached" => empty_expansion = v.parse().unwrap_or(0),
+                    "skipped_atoms" => skipped_atoms = v.parse().unwrap_or(0),
+                    "short_circuited" => short_circuit_occurrences = v.parse().unwrap_or(0),
                     "misses" => misses = v.parse().unwrap_or(0),
                     "reach_short" => reach_short = v.parse().unwrap_or(0),
                     "unlinked_alias" => unlinked_alias = v.parse().unwrap_or(0),
@@ -1014,8 +1017,9 @@ impl CensusReport {
             st.no_account += no_account;
             st.foreign += foreign;
             st.expanded += expanded;
-            st.not_reached_empty += not_reached;
-            st.not_reached_short_circuit += short_circuited;
+            st.not_reached_empty += empty_expansion;
+            st.not_reached_short_circuit += skipped_atoms;
+            st.short_circuit_occurrences += short_circuit_occurrences;
             st.reason_miss += misses;
             st.reason_reach_short += reach_short;
             st.reason_deleg_alias += unlinked_alias;
@@ -1191,6 +1195,10 @@ impl CensusReport {
                 let _ = write!(out, "  after-failure {}", st.not_reached_after_failure);
             }
             out.push('\n');
+            if st.short_circuit_occurrences != 0 {
+                let _ =
+                    writeln!(out, "  short-circuit occurrences: {}", st.short_circuit_occurrences);
+            }
             let _ = writeln!(out, "  foreign: {}  expanded: {}", st.foreign, st.expanded);
         }
         if !self.spec_misses_by_template.is_empty() {
@@ -1484,6 +1492,12 @@ impl CensusReport {
                         _ => {}
                     }
                 }
+            } else if section == Section::Kind
+                && let Some(rest) = line.strip_prefix("short-circuit occurrences:")
+            {
+                let Some(k) = &cur_kind else { continue };
+                rep.kinds.entry(k.clone()).or_default().short_circuit_occurrences =
+                    rest.trim().parse().unwrap_or(0);
             } else if section == Section::Kind
                 && let Some(rest) = line.strip_prefix("foreign:")
             {
@@ -2712,6 +2726,7 @@ census-discarded-only-roots 2
 census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=1 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
 census kind=partial complete=0 no_account=0 unaccounted=3 foreign=1 expanded=0 not_reached=0 misses=1 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=designator:1 ttp_head=- nttp_type=- reach_short_roles=-
 census kind=alias rows=1 failed=1 rejected=0 diverged=0 after_failure=2 unlinked_attempt=1
+census kind=sat rows=1 not_reached=1 skipped_atoms=2 short_circuited=3
 census kind=deduce rows=2 failed=0 rejected=1 diverged=1 after_failure=0 unlinked_attempt=0
 census-spec-misses 3
 census-spec-miss-frame instantiation 1
@@ -2770,6 +2785,9 @@ census-shadow-repeat-mismatches 1
         );
         assert_eq!(rep.kinds["alias"].failed, 1);
         assert_eq!(rep.kinds["alias"].not_reached_after_failure, 2);
+        assert_eq!(rep.kinds["sat"].not_reached_empty, 1);
+        assert_eq!(rep.kinds["sat"].not_reached_short_circuit, 2);
+        assert_eq!(rep.kinds["sat"].short_circuit_occurrences, 3);
         assert_eq!(rep.kinds["alias"].reason_deleg_attempt, 1);
         assert_eq!(rep.kinds["deduce"].rejected, 1);
         assert_eq!(rep.kinds["deduce"].diverged, 1);

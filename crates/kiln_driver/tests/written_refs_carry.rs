@@ -16941,8 +16941,9 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
 /// before WP-5059 too). The mechanism's own controls are pinned by the
 /// conformance case `extent-var-trait-reads.cpp` at both compats, checked
 /// here as well (with a variable whose trait operand is not its own
-/// parameter, which still charges). At C++20 the pair is symmetric too
-/// (WP-5146: skipped atoms and own-region trait reads, see below).
+/// parameter, which still charges). At C++20 the pair is symmetric on
+/// libstdc++ 16, and the constrained partial selection in libstdc++ 14
+/// still charges (WP-5146).
 #[test]
 fn wp5059_var_template_trait_initializer_reads() {
     let dir = scratch("wp5059-var-trait-reads");
@@ -16995,12 +16996,13 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
         "std::__optional_eq_t<std::optional<n::M>, n::M>",
     ];
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        let run = |file: &str, std: &str| {
+        let dump = |file: &str, std: &str| {
             let flags = ["-fsyntax-only", "-fkiln-written-ref-keys", "-fkiln-dump-written-refs"];
             let out = kiln_verified(&dir, &[&[std, compat][..], &flags[..], &[file]].concat());
             assert_eq!(out.code, 0, "{compat} {file} failed:\n{}", out.stderr);
-            trait_key_accounts(&out.stdout)
+            out.stdout
         };
+        let run = |file: &str, std: &str| trait_key_accounts(&dump(file, std));
         let pre = run("pre.cpp", "-std=c++17");
         if !pre.keys().any(|k| k.starts_with("std::__optional_eq_t<")) {
             // Not libstdc++'s `<optional>`: nothing to pin.
@@ -17022,7 +17024,7 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
             let got = post.get(&k).map(String::as_str);
             assert_eq!(got, Some("3 unaccounted=0"), "{compat} post {k}: {post:?}");
         }
-        wp5146_cxx20_symmetry(compat, &keys, &dir, &run);
+        wp5146_cxx20_accounts(compat, &keys, &dir, &dump);
         for f in ["ctl_int.cpp", "ctl_long.cpp"] {
             let ctl = run(f, "-std=c++17");
             for k in keys {
@@ -17055,40 +17057,65 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
     }
 }
 
-/// WP-5146 (spec/ast.md §18.14.11), the C++20 account of
-/// [`wp5059_var_template_trait_initializer_reads`]'s pair: `optional<int>`'s
-/// constrained converting constructors are tried too. Their `Satisfaction`
-/// keys are unsatisfied at the first atom; the skipped atoms' lookups need
-/// no account, and the deciding `is_same_v<optional, remove_cvref_t<_Up>>`
-/// read is spelled in that atom (own-region trait read), so every key
-/// certifies and the two sides are symmetric. Compat 22 forms only the
-/// `<M, M>` key on each side. Pinned for libstdc++ 16 and later: before,
-/// `is_trivially_destructible_v` has a constrained partial specialization
-/// at C++20 whose selection is not yet accounted (WP-4654), so the
-/// `_Optional_payload` `DefaultArg` keys `std::optional<int>` reads charge.
-fn wp5146_cxx20_symmetry(
+/// WP-5146 (spec/ast.md §18.14.11): libstdc++ 16's constrained
+/// converting constructors certify. Older libstdc++ still charges for
+/// the constrained partial selection of `is_trivially_destructible_v`
+/// when forming `_Optional_payload` (WP-4654).
+fn wp5146_cxx20_accounts(
     compat: &str,
     keys: &[&str; 3],
     dir: &Path,
-    run: &impl Fn(&str, &str) -> std::collections::BTreeMap<String, String>,
+    dump: &impl Fn(&str, &str) -> String,
 ) {
     let probe = "#include <optional>\n#if _GLIBCXX_RELEASE < 16\n#error old\n#endif\n";
     std::fs::write(dir.join("glibcxx16.cpp"), probe).unwrap();
-    if kiln(dir, &["-std=c++20", compat, "-fsyntax-only", "glibcxx16.cpp"]).code != 0 {
-        eprintln!("{compat}: libstdc++ before 16, C++20 symmetry not pinned");
-        return;
-    }
-    let pre = run("pre.cpp", "-std=c++20");
-    let post = run("post.cpp", "-std=c++20");
+    let constrained_ctors =
+        kiln(dir, &["-std=c++20", compat, "-fsyntax-only", "glibcxx16.cpp"]).code == 0;
+    let pre_dump = dump("pre.cpp", "-std=c++20");
+    let post_dump = dump("post.cpp", "-std=c++20");
+    let pre = trait_key_accounts(&pre_dump);
+    let post = trait_key_accounts(&post_dump);
     assert!(pre.contains_key(keys[0]), "{compat} pre c++20: {pre:?}");
     assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post c++20: {post:?}");
-    for k in keys {
+
+    for (index, k) in keys.iter().enumerate() {
         let got = pre.get(*k).map(String::as_str);
         let twin = k.replace("n::M", "b::M");
-        assert_eq!(got, post.get(&twin).map(String::as_str), "{compat} c++20 {k}");
-        if got.is_some() {
-            assert_eq!(got, Some("3 unaccounted=0"), "{compat} pre c++20 {k}: {pre:?}");
+        let post_account = post.get(&twin).map(String::as_str);
+        if constrained_ctors {
+            // Compat 22 may form only the equal-type key. It always forms it.
+            assert_eq!(got, post_account, "{compat} C++20 {k}");
+            if got.is_some() {
+                assert_eq!(got, Some("3 unaccounted=0"), "{compat} C++20 {k}: {pre:?}");
+            }
+        } else {
+            assert_eq!(got, Some("3 unaccounted=1"), "{compat} C++20 {k}: {pre:?}");
+            let want = if index == 0 { "3 unaccounted=0" } else { "3 unaccounted=1" };
+            assert_eq!(post_account, Some(want), "{compat} C++20 {twin}: {post:?}");
         }
+    }
+    if !constrained_ctors {
+        assert_optional_payload_charge(compat, &pre_dump, "n::M");
+        assert_optional_payload_charge(compat, &post_dump, "b::M");
+    }
+}
+
+fn assert_optional_payload_charge(compat: &str, dump: &str, member: &str) {
+    for t in ["int", member] {
+        let suffix = format!("<{t}>#1");
+        let lines = dump.lines().filter_map(|line| {
+            let line = line.strip_prefix("keys  key=default:std::_Optional_payload@")?;
+            let (head, payload) = line.split_once(' ')?;
+            head.ends_with(&suffix).then_some(payload)
+        });
+        let mut charged = false;
+        let mut partial = false;
+        for line in lines {
+            charged |= line == "rows=0 unaccounted=1 cert=0";
+            partial |= line.starts_with("delegation=partial:std::is_trivially_destructible_v@")
+                && line.ends_with(&format!("<{t}>"));
+        }
+        assert!(charged && partial, "{compat} _Optional_payload<{t}>#1 charge or partial missing");
     }
 }
 

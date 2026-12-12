@@ -84,6 +84,7 @@ const KEY_DIVERGED: u8 = 1;
 const KEY_FAILED: u8 = 2;
 /// The key carries its spelling record (spec/ast.md §18.14.13).
 const KEY_SPELLING: u8 = 4;
+const KEY_SKIPPED_ATOMS: u8 = 8;
 const KEYS_ON: u8 = 1;
 const KEYS_DIAG_SCHEMA: u8 = 2;
 const DELEG_LINKED: u8 = 0x80;
@@ -535,6 +536,7 @@ pub(super) struct KeyRec {
     root: Vec<SlotRec>,
     delegations: Vec<DelegRec>,
     not_reached: Vec<u32>,
+    skipped_atoms: u32,
     reach_short: Vec<u32>,
     failure: Option<FailureRec>,
     spelling: Option<SpellRec>,
@@ -1913,6 +1915,7 @@ impl Writer<'_, '_, '_> {
                     root,
                     delegations,
                     not_reached,
+                    skipped_atoms: t.subst_skipped_atoms(id),
                     reach_short,
                     failure,
                     spelling,
@@ -2771,7 +2774,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         let diverged = if k.diverged { KEY_DIVERGED } else { 0 };
         let failed = if k.failure.is_some() { KEY_FAILED } else { 0 };
         let spelled = if k.spelling.is_some() { KEY_SPELLING } else { 0 };
-        b.u8(diverged | failed | spelled);
+        let skipped = if k.skipped_atoms != 0 { KEY_SKIPPED_ATOMS } else { 0 };
+        b.u8(diverged | failed | spelled | skipped);
         b.u16(k.unaccounted);
         b.u16(k.foreign);
         b.u16(k.misses);
@@ -2820,6 +2824,9 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.len(k.not_reached.len());
         for &e in &k.not_reached {
             b.u32(e);
+        }
+        if k.skipped_atoms != 0 {
+            b.u32(k.skipped_atoms);
         }
         b.len(k.reach_short.len());
         for &e in &k.reach_short {
@@ -3203,7 +3210,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(KEY_BYTES)? {
         let (kind, outcome) = (r.u8()?, r.u8()?);
         let flags = r.u8()?;
-        if flags & !(KEY_DIVERGED | KEY_FAILED | KEY_SPELLING) != 0 {
+        if flags & !(KEY_DIVERGED | KEY_FAILED | KEY_SPELLING | KEY_SKIPPED_ATOMS) != 0 {
             return bad("bad written-reference key flags");
         }
         let (unaccounted, foreign, misses) = (r.u16()?, r.u16()?, r.u16()?);
@@ -3249,6 +3256,15 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         for _ in 0..r.count(4)? {
             not_reached.push(r.u32()?);
         }
+        let skipped_atoms = if flags & KEY_SKIPPED_ATOMS != 0 {
+            let count = r.u32()?;
+            if count == 0 {
+                return bad("empty skipped-atom substitution count");
+            }
+            count
+        } else {
+            0
+        };
         let mut reach_short = Vec::new();
         for _ in 0..r.count(4)? {
             reach_short.push(r.u32()?);
@@ -3307,6 +3323,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             root,
             delegations,
             not_reached,
+            skipped_atoms,
             reach_short,
             failure,
             spelling,
@@ -3994,6 +4011,9 @@ fn keys_ok(
                     && key_extra_ok(img, dk, d.template, d.extra, word_ok)
             })
             && k.not_reached.iter().all(|&e| e < ne)
+            && (k.skipped_atoms == 0
+                || (kind == SubstKind::Satisfaction
+                    && k.skipped_atoms as usize <= k.not_reached.len()))
             && k.reach_short.iter().all(|&e| e < ne)
             && k.spelling.as_ref().is_none_or(|sp| {
                 // The sugared arguments line up with the key's: a pack of
@@ -5159,6 +5179,7 @@ impl Sema<'_, '_> {
                         region_decl,
                         delegations: &delegations,
                         not_reached,
+                        skipped_atoms: k.skipped_atoms,
                         after_failure,
                         failure,
                         diverged: k.diverged,
@@ -5558,6 +5579,7 @@ mod tests {
                 root: vec![SlotRec::Type(int), SlotRec::NotReached(0), SlotRec::Failed],
                 delegations: Vec::new(),
                 not_reached: Vec::new(),
+                skipped_atoms: 0,
                 reach_short: Vec::new(),
                 failure: None,
                 spelling: None,
@@ -5578,6 +5600,7 @@ mod tests {
                 root: Vec::new(),
                 delegations: Vec::new(),
                 not_reached: Vec::new(),
+                skipped_atoms: 0,
                 reach_short: Vec::new(),
                 failure: None,
                 spelling: None,
@@ -5608,6 +5631,7 @@ mod tests {
                     extra: 0,
                 }],
                 not_reached: vec![1],
+                skipped_atoms: 0,
                 reach_short: Vec::new(),
                 failure: None,
                 spelling: None,
@@ -5738,20 +5762,25 @@ mod tests {
     #[test]
     fn partial_satisfaction_keys_and_delegations_round_trip() {
         let mut img = with_table();
-        let table = table(&mut img);
-        let int = table.keys[0].args[0];
+        let t = table(&mut img);
+        let int = t.keys[0].args[0];
         let kind = SubstKind::Satisfaction as u8;
         let args = vec![int, ArgRec::Hole, ArgRec::Pack(1), int, ArgRec::Hole];
-        table.keys[0].kind = kind;
-        table.keys[0].args = args.clone();
-        table.keys[0].root[1] = SlotRec::NotReached(3);
-        let mut second = table.keys[0].clone();
+        t.keys[0].kind = kind;
+        t.keys[0].args = args.clone();
+        t.keys[0].root[1] = SlotRec::NotReached(3);
+        t.keys[0].not_reached = vec![1, 2];
+        t.keys[0].skipped_atoms = 1;
+        let mut second = t.keys[0].clone();
         second.args.swap(0, 1);
         second.outcome = SubstOutcome::Unsatisfied as u8;
         second.rows = 0;
-        table.keys.push(second);
-        table.keys[2].delegations[0] = DelegRec { kind, linked: true, template: 7, args, extra: 0 };
+        t.keys.push(second);
+        t.keys[2].delegations[0] = DelegRec { kind, linked: true, template: 7, args, extra: 0 };
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let mut bad_count = img.clone();
+        table(&mut bad_count).keys[0].skipped_atoms = 3;
+        assert!(decode(&encode(&bad_count)).is_err());
     }
 
     fn with_attempt_keys() -> Image {

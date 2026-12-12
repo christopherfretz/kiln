@@ -1925,6 +1925,8 @@ struct SubstTable {
     key_failures: HashMap<SubstKeyId, SubstFail>,
     /// Keys for which runs of the same identity disagreed.
     key_diverged: HashSet<SubstKeyId>,
+    /// Number of not-reached entries excused only by a skipped constraint atom.
+    key_skipped_atoms: HashMap<SubstKeyId, u32>,
     /// Number of entries skipped after failure at the end of a not-reached run.
     key_after_failure: HashMap<SubstKeyId, u32>,
     /// Sparse runs of region entries positively marked not-reached (e.g. via
@@ -3417,6 +3419,8 @@ pub struct SubstAccountCommit<'a> {
     pub delegations: &'a [SubstDelegation],
     /// Region entries positively marked not-reached on this key.
     pub not_reached: &'a [WrittenRefId],
+    /// How many of `not_reached` were excused only by a skipped constraint atom.
+    pub skipped_atoms: u32,
     /// Region entries skipped after the failure point.
     pub after_failure: &'a [WrittenRefId],
     /// Failure point for a `Failed` key.
@@ -3436,6 +3440,7 @@ impl Default for SubstAccountCommit<'_> {
             region_decl: None,
             delegations: &[],
             not_reached: &[],
+            skipped_atoms: 0,
             after_failure: &[],
             failure: None,
             diverged: false,

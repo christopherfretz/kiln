@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use kiln_ast::written_refs::RefRole;
+use kiln_ast::written_refs::{RefRole, SubstKind};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
 use kiln_sema::target::{Arch, Target};
@@ -44716,7 +44716,14 @@ fn wp5146_skipped_atoms_and_own_region_reads() {
         ("Far", "<int>", 1),
     ];
     for compat in [19, 22] {
-        let (_, _, dump) = parse_written_refs_checked("sat-skipped-atoms.cpp", SRC, compat, true);
+        let (tu, _, dump) = parse_written_refs_checked("sat-skipped-atoms.cpp", SRC, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.subst_keys().any(|(id, k)| {
+                k.kind == SubstKind::Satisfaction && refs.subst_skipped_atoms(id) > 0
+            }),
+            "{compat}: skipped atoms did not reach the key accounts"
+        );
         for (head, args) in certified {
             let line = wp5139_key(&dump, &format!("sat:{head}"), args);
             assert!(

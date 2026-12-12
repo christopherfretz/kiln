@@ -172,6 +172,11 @@ impl WrittenRefs {
             debug_assert_ne!(account.unaccounted, 0);
             self.subst.key_diverged.insert(id);
         }
+        if account.skipped_atoms != 0 {
+            debug_assert_eq!(kind, SubstKind::Satisfaction);
+            debug_assert!(account.skipped_atoms as usize <= account.not_reached.len());
+            self.subst.key_skipped_atoms.insert(id, account.skipped_atoms);
+        }
         if !account.not_reached.is_empty() || !account.after_failure.is_empty() {
             let lo = u32::try_from(self.subst.key_not_reached.len())
                 .expect("not-reached table exhausted");
@@ -751,6 +756,12 @@ impl WrittenRefs {
                 }
             }
         }
+    }
+
+    /// The number of entries in [`Self::subst_not_reached`] excused solely
+    /// by a skipped constraint atom.
+    pub fn subst_skipped_atoms(&self, id: SubstKeyId) -> u32 {
+        self.subst.key_skipped_atoms.get(&id).copied().unwrap_or(0)
     }
 
     /// The suffix of [`Self::subst_not_reached`] skipped after a failure.
@@ -2107,6 +2118,7 @@ impl WrittenRefs {
             let mut key_failures = HashMap::new();
             let mut key_diverged = HashSet::new();
             let mut key_after_failure = HashMap::new();
+            let mut key_skipped_atoms = HashMap::new();
             let mut key_not_reached_spans = HashMap::new();
             let mut key_not_reached = Vec::new();
             let mut key_reach_short_spans = HashMap::new();
@@ -2170,6 +2182,9 @@ impl WrittenRefs {
                 if t.key_diverged.contains(&old_id) {
                     key_diverged.insert(new_id);
                 }
+                if let Some(&count) = t.key_skipped_atoms.get(&old_id) {
+                    key_skipped_atoms.insert(new_id, count);
+                }
                 if let Some(&count) = t.key_after_failure.get(&old_id) {
                     key_after_failure.insert(new_id, count);
                 }
@@ -2225,6 +2240,7 @@ impl WrittenRefs {
             t.key_failures = key_failures;
             t.key_diverged = key_diverged;
             t.key_after_failure = key_after_failure;
+            t.key_skipped_atoms = key_skipped_atoms;
             t.key_not_reached_spans = key_not_reached_spans;
             t.key_not_reached = key_not_reached;
             t.key_reach_short_spans = key_reach_short_spans;
@@ -2384,6 +2400,7 @@ impl WrittenRefs {
             + t.key_reach_short.len() as u64 * wid
             + t.key_failures.len() as u64 * kfail
             + t.key_after_failure.len() as u64 * kafter
+            + t.key_skipped_atoms.len() as u64 * kafter
             + t.key_diverged.len() as u64 * kdiverged
             + t.deduction_passed.len() as u64 * deleg * 2
             + t.deduction_failed_regions.len() as u64 * deleg * 2
@@ -2417,6 +2434,7 @@ impl WrittenRefs {
             + t.key_reach_short.capacity() as u64 * wid
             + t.key_failures.capacity() as u64 * kfail
             + t.key_after_failure.capacity() as u64 * kafter
+            + t.key_skipped_atoms.capacity() as u64 * kafter
             + t.key_diverged.capacity() as u64 * kdiverged
             + t.deduction_passed.capacity() as u64 * deleg * 2
             + t.deduction_failed_regions.capacity() as u64 * deleg * 2
@@ -3175,7 +3193,8 @@ impl WrittenRefs {
             let foreign = self.subst_foreign(id);
             let misses = self.subst_misses(id);
             let after_failure = self.subst_after_failure(id).len();
-            let not_reached = self.subst_not_reached(id).len() - after_failure;
+            let skipped_atoms = self.subst_skipped_atoms(id) as usize;
+            let empty_expansion = self.subst_not_reached(id).len() - after_failure - skipped_atoms;
             let failed = u8::from(k.outcome == SubstOutcome::Failed);
             let rejected = u8::from(k.outcome == SubstOutcome::Rejected);
             let is_diverged = self.subst_diverged(id);
@@ -3266,7 +3285,7 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt} unlinked_base={unlinked_base} unlinked_var_init={unlinked_var_init} unlinked_constexpr_body={unlinked_constexpr_body} certified={}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={empty_expansion} skipped_atoms={skipped_atoms} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} unlinked_nttp={unlinked_nttp} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt} unlinked_base={unlinked_base} unlinked_var_init={unlinked_var_init} unlinked_constexpr_body={unlinked_constexpr_body} certified={}",
                 k.kind.spelling(),
                 rows.len(),
                 u8::from(complete),
@@ -3274,7 +3293,6 @@ impl WrittenRefs {
                 unacc,
                 foreign,
                 expanded,
-                not_reached,
                 misses,
                 reach_short.len(),
                 unlinked_alias,

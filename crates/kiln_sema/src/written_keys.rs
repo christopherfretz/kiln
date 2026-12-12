@@ -916,6 +916,7 @@ struct KeyAccount {
     unaccounted: u16,
     foreign: u16,
     not_reached: Vec<WrittenRefId>,
+    skipped_atoms: u32,
     reach_short: Vec<WrittenRefId>,
     silent: bool,
     after_failure: Vec<WrittenRefId>,
@@ -5841,6 +5842,7 @@ impl Sema<'_, '_> {
             unaccounted,
             foreign: 0,
             not_reached: Vec::new(),
+            skipped_atoms: 0,
             reach_short,
             silent: false,
             after_failure: Vec::new(),
@@ -15925,6 +15927,7 @@ impl Sema<'_, '_> {
                 region_decl: (s.region_decl != s.template).then_some(s.region_decl),
                 delegations: &s.delegations,
                 not_reached: &account.not_reached,
+                skipped_atoms: account.skipped_atoms,
                 after_failure: &account.after_failure,
                 failure,
                 diverged: false,
@@ -16481,6 +16484,7 @@ impl Sema<'_, '_> {
         let mut unacc_region = 0usize;
         let mut after_failure = Vec::new();
         let mut nr_out = Vec::new();
+        let mut skipped_atoms = 0;
         let mut rs_out = Vec::new();
         for i in 0..r_len {
             let short = reach_short_flag[i] || (reaches[i] > 1 && credits[i] < reaches[i]);
@@ -16489,10 +16493,13 @@ impl Sema<'_, '_> {
                 unacc_region += 1;
             } else if bound[i] || outer[i] {
                 // Accounted (precedence: bound > outer > not-reached).
-            } else if not_reached[i] || (skipped[i] && reaches[i] == 0) {
+            } else if not_reached[i] {
+                nr_out.push(region_entries[i]);
+            } else if skipped[i] && reaches[i] == 0 {
                 // A skipped atom's entry is exempt only while nothing on
                 // the scope reached it (skipped atoms, WP-5146).
                 nr_out.push(region_entries[i]);
+                skipped_atoms += 1;
             } else if i >= reached_end {
                 after_failure.push(region_entries[i]);
             } else {
@@ -16517,6 +16524,7 @@ impl Sema<'_, '_> {
             unaccounted,
             foreign,
             not_reached: nr_out,
+            skipped_atoms,
             reach_short: rs_out,
             silent,
             after_failure,
@@ -20905,6 +20913,35 @@ mod tests {
         });
     }
 
+    #[test]
+    fn account_counts_only_entries_excused_by_short_circuiting() {
+        use super::ScopeEvent;
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+        with_sema(|s| {
+            let template = s.ast.tu;
+            let [empty, skipped, reached] = [entry(s), entry(s), entry(s)];
+            s.ast.written_refs.set_subst_region(
+                template,
+                &[RegionSpan { lo: 0, hi: 3, part: RegionPart::Constraint, index: 0 }],
+            );
+            let args = s.ast.types.arg_list(&[]);
+            let id = s.key_scope_open(SubstKind::Satisfaction, template, args, 0, None).unwrap();
+            s.key_scopes.scopes[id.0 as usize].events.extend([
+                ScopeEvent::NotReached(empty),
+                ScopeEvent::Skipped(empty),
+                ScopeEvent::Skipped(skipped),
+                ScopeEvent::Skipped(skipped),
+                ScopeEvent::Skipped(reached),
+                ScopeEvent::Reach(reached),
+            ]);
+            let key = s.key_scope_close(id, true).unwrap();
+            let refs = &s.ast.written_refs;
+            assert_eq!(refs.subst_not_reached(key), &[empty, skipped]);
+            assert_eq!(refs.subst_skipped_atoms(key), 1);
+            assert_eq!(refs.subst_key(key).unaccounted(), Some(1));
+        });
+    }
+
     /// WP-4245: D8 multi-reach silent second element (both direct reaches and
     /// pack-element check) plus D1a persisted delegations and key-scoped misses.
     #[test]
@@ -22425,6 +22462,7 @@ mod tests {
                         region_decl: None,
                         delegations: &[],
                         not_reached: &[],
+                        skipped_atoms: 0,
                         after_failure: &[],
                         failure: None,
                         diverged: false,
@@ -22452,6 +22490,7 @@ mod tests {
                         region_decl: None,
                         delegations: &[],
                         not_reached: &[],
+                        skipped_atoms: 0,
                         after_failure: &[],
                         failure: Some(SubstFail {
                             entry: Some(w_kind),

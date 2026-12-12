@@ -13488,18 +13488,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   - Nested trees: a skipped operand is walked through parentheses, `&&`,
     `||` and contextual `bool` conversions, so every atom of a skipped
     subtree is skipped; inside a checked operand the rule applies again.
-  - Fold expressions: satisfaction takes a fold expression (and any `&&`
-    or `||` inside a substituted atom) as one atom whose substitution
-    expands every element, so every element's entries are substituted and
-    need rows, and nothing inside it is exempt (the fold expanded normal
-    form, [temp.constr.fold], is used for subsumption only).
+  - Fold expressions: kiln checks a fold as one atom. Substitution
+    expands every element, so the entries inside a checked fold still
+    need rows. Revisit the exemption when kiln implements C++26
+    per-element satisfaction ([temp.constr.fold], WP-5179), which can
+    skip elements after the deciding one.
   - Caches: the atom cache holds checked atoms only, and a recording key
     replays a hit's keyed rows, so a checked atom's account is the same
     on a hit; a skipped atom never reaches the cache. A satisfaction cache
     hit with no committed key runs the recording check again, which marks
     the same entries; an existing key keeps its account. The marks are
-    committed with the key in `subst_not_reached`, which PCH snapshots and
-    module images already carry with the account (no format change).
+    committed with the key in `subst_not_reached`. PCH snapshots and
+    module images carry this list and its short-circuit count.
   - Identification: an entry is the atom's when its range lies inside the
     atom's direct, single-buffer written range (the filter of the WP-4529
     census count). An atom spelled by a macro exempts nothing, and the
@@ -15213,12 +15213,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
-  The census also counts short-circuited dependent lookups whose written
-  ranges are inside skipped atoms (WP-4529). The count is diagnostic:
-  since WP-5146 those entries are marked not-reached and need no account
-  (skipped atoms, above). Before, they were charged: in libstdc++, for
-  example, callers of `__unicode::operator==` linked to four keys whose
-  accounts included the skipped `!=` in the right-hand requirement.
+  The census counts short-circuited dependent lookups whose written
+  ranges are inside skipped atoms (WP-4529). This root-slot diagnostic
+  counts written occurrences, including entries also reached elsewhere
+  in the same key. The committed short-circuit count includes each entry
+  excused solely by the skipped-atom rule once (WP-5146). The
+  empty-expansion count includes entries excused by an empty expansion,
+  and the after-failure count covers the skipped suffix of a failed
+  substitution. Before WP-5146, skipped entries charged: in libstdc++,
+  for example, callers of `__unicode::operator==` linked to four keys
+  whose accounts included the skipped `!=` in the right-hand requirement.
   The census compares counts against tracked
   baselines in `tests/written_refs_census/` (including the opt-in
   `--suite llvm-support` C++17 `-fclang-compat=19` baseline
