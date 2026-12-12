@@ -3578,7 +3578,7 @@ impl Parser<'_, '_> {
             } else if self.s.ast.prev(d).is_some() {
                 // An elaborated type specifier can redeclare a tag first
                 // introduced by a hidden friend, even in a parameter type.
-                let first = self.s.ast.first(d);
+                let first = self.s.ast.entity_key(d);
                 if let Some(id) = self.s.note_written_decl_name(
                     name_span,
                     Some(first),
@@ -3598,7 +3598,7 @@ impl Parser<'_, '_> {
             // `friend class F;` (`elaborated`) or a qualified
             // class-head-name (`struct C::In {}`, `redecl`); a first
             // declaration's own name is not recorded (spec/ast.md §18.4).
-            let first = self.s.ast.first(d);
+            let first = self.s.ast.entity_key(d);
             let existed = (first.index() <= m.decls).then_some(first);
             let has_qual = link != RefQualifier::NONE;
             let role = match use_ {

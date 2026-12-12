@@ -36,6 +36,7 @@
 47:11-47:13  expr  'p3' -> p3<W3>@44:35 found=p3@44:35 in=c2@47:6 adl-ns= routes=ord(::->p3@44:35)
 51:13-51:14  type  'K' -> d::K@50:8 in=(anonymous)@51:16
 52:50-52:51  type  'K' -> d::K@50:8 in=(anonymous)@52:53
+52:42-52:43  elaborated  'f' -> d::f@51:5 in=d::F::@52:42
 54:37-54:38  expr  'f' -> (dependent) in=p4@54:82 held def=0+adl
 54:37-54:38  expr  'f' -> (unresolved) key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><d::K>#default1/e1 how=adl adl-ns=d@49:11 adl-cls=d::K@50:8 adl-bring=d@49:11<-d::K@50:8 routes=adl-ns(d@49:11->d::f@51:5) failed
 54:47-54:48  type  'T' -> T@54:17 in=p4@54:82

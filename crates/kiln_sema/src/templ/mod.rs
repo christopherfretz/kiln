@@ -524,6 +524,13 @@ pub struct TemplState {
     /// failure (clang marks only the `FunctionDecl` invalid, not its
     /// template, and an instantiation of it is invalid too). WP-414.
     pub(crate) body_invalid: kiln_source::fx::FxHashSet<DeclId>,
+    /// Friend functions of templated classes' patterns declared as
+    /// definitions (a body, `= delete` or `= default` follows the
+    /// declarator), from their declaration on: the body of a friend defined
+    /// in its class is attached only at the end of the class, and such a
+    /// friend never keys an entity (`Sema::is_pattern_friend_fn_definition`,
+    /// spec/ast.md §4.4). WP-5134.
+    pub(crate) pattern_friend_fn_defs: kiln_source::fx::FxHashSet<DeclId>,
     /// Function template specializations whose explicit-specifier is
     /// not substituted yet: deduction checks the associated constraints
     /// first ([`Sema::get_function_spec_signature`], §6.1).
