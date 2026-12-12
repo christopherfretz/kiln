@@ -72,7 +72,13 @@ impl Ast {
     /// variable. `inline` implied by `constexpr` on a later declaration only
     /// (`struct N { static const int y; }; constexpr int N::y = 2;`) does not
     /// count: clang 19 and 22 and GCC still make that definition inline
-    /// (the bits follow clang), the query follows the standard.
+    /// (`weak_odr`; the bits follow clang), the query follows the standard.
+    /// The first declaration decides ([`Self::entity_first`]): for a
+    /// specialization of a member variable template, the template's
+    /// in-class declaration; for an explicit specialization of a member of
+    /// a class template, the instantiated in-class declaration, so
+    /// `template <> constexpr int S<char>::x = 5;` after `static const int
+    /// x;` in the class is not inline either.
     ///
     /// `VarSpec::is_inline` follows clang instead: an implicitly
     /// instantiated static data member or variable template specialization
@@ -82,14 +88,17 @@ impl Ast {
     /// the declaration it was instantiated from, through
     /// [`Self::instantiated_from`] (a member variable template's
     /// specialization through each level). An explicit specialization
-    /// written by the user answers from its own bits, as every declaration
-    /// that was not instantiated does. Nothing is instantiated: the
+    /// written by the user answers from its own bits, under the
+    /// first-declaration rule above, as every declaration that was not
+    /// instantiated does. Nothing is instantiated: the
     /// answer reads only the finished unit, and the language mode is in
     /// the patterns' own bits (a C++14 `constexpr` member is not inline).
     /// Wherever the initializer was instantiated, or the declaration is
     /// not an instantiation, it equals `VarSpec::is_inline`, except on a
-    /// definition made `constexpr` after a first declaration that is not
-    /// (above), and on the instantiated out-of-class definition of a
+    /// declaration made `constexpr` after a first declaration that is not
+    /// (above: a definition, a member variable template's specialization,
+    /// an explicit specialization), and on the instantiated out-of-class
+    /// definition of a
     /// member written `inline` only there, which the bits miss and clang
     /// marks (spec/ast.md §29.7, WP-5175).
     pub fn is_inline_variable(&self, v: DeclId) -> bool {
@@ -112,16 +121,41 @@ impl Ast {
     /// Whether `inline` in declaration `d`'s bits `spec` makes it an inline
     /// variable ([`Self::is_inline_variable`]): written on `d`, inherited
     /// from a declaration of the entity that wrote it, or implied by
-    /// `constexpr` on the entity's first declaration ([dcl.constexpr]/1,
-    /// CWG 2531). Implied by `constexpr` on `d` alone, when the first
-    /// declaration is not `constexpr`, it does not.
+    /// `constexpr` on the entity's first declaration
+    /// ([`Self::entity_first`]; [dcl.constexpr]/1, CWG 2531). Implied by
+    /// `constexpr` on `d` alone, when the first declaration is not
+    /// `constexpr`, it does not.
     fn inline_counts(&self, d: DeclId, spec: crate::decl::VarSpec) -> bool {
         let written = |e: DeclId| {
             self.decls.var(e).is_some_and(|x| x.spec.is_inline() && !x.spec.is_inline_implied())
         };
         !spec.is_inline_implied()
-            || self.decls.var(self.first(d)).is_some_and(|x| x.spec.is_constexpr())
+            || self.decls.var(self.entity_first(d)).is_some_and(|x| x.spec.is_constexpr())
             || self.redecls_of(d).any(written)
+    }
+
+    /// The first declaration of the entity variable declaration `d`
+    /// declares, as [dcl.constexpr]/1 reads it: for a variable template
+    /// specialization or the pattern of a variable template, the pattern
+    /// of the template's first declaration (a member variable template's
+    /// in-class declaration; kiln keeps one declaration per specialization,
+    /// with the bits of the definition it was instantiated from); for an
+    /// explicit specialization of a member of a class template, the
+    /// instantiated in-class declaration it redeclares; else `first(d)`.
+    fn entity_first(&self, d: DeclId) -> DeclId {
+        let first = self.first(d);
+        let template = match self.spec_info(first) {
+            Some((_, s))
+                if crate::templates::is_template_kind(self.decls.get(s.template).kind()) =>
+            {
+                Some(s.template)
+            }
+            _ => self.described_template(first),
+        };
+        template
+            .and_then(|t| self.template_info(self.first(t)))
+            .and_then(|i| i.pattern)
+            .map_or(first, |p| self.first(p))
     }
 
     /// The declaration implicit instantiation `v` takes `inline` from when

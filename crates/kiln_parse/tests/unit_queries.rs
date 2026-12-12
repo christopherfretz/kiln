@@ -4822,9 +4822,12 @@ fn enclosing_namespace_block_scope_local_and_extern() {
 /// static data members of a class template (`constexpr`, `inline`, both,
 /// neither, an initializer that is ill-formed if instantiated, an
 /// out-of-class definition, one written `inline` out of class, one
-/// written `constexpr` out of class only), of its
+/// written `constexpr` out of class only, a `constexpr` explicit
+/// specialization of a member that is not `constexpr` in class, after and
+/// before the class specialization is instantiated), of its
 /// member class and of a partial
-/// specialization, member variable templates, explicit specializations of
+/// specialization, member variable templates (of a class template and
+/// of a class, one `constexpr` on its out-of-class definition only), explicit specializations of
 /// a member, a class-scope explicit specialization of a member variable
 /// template, variable templates (a partial and an explicit
 /// specialization), a non-template class (one member `constexpr` on its
@@ -4871,6 +4874,15 @@ struct NC { static const int y; };\n\
 constexpr int NC::y = 2;\n\
 template <class T> struct TC { static const int x; };\n\
 template <class T> constexpr int TC<T>::x = 1;\n\
+struct M { template <class U> static const int m; };\n\
+template <class U> constexpr int M::m = 1;\n\
+template <class T> struct AM { template <class U> static const int m; };\n\
+template <class T> template <class U> constexpr int AM<T>::m = 1;\n\
+template <class T> struct TC2 { static const int x; };\n\
+TC2<char> early;\n\
+template <> constexpr int TC2<char>::x = 5;\n\
+template <class T> struct TC3 { static const int x; };\n\
+template <> constexpr int TC3<char>::x = 6;\n\
 A<int> a;\n\
 A<int>::N an;\n\
 P<char, int> pc;\n\
@@ -4878,7 +4890,7 @@ E<int> ei;\n\
 CS<char> cs;\n\
 OD<int> od;\n\
 TC<int> tc;\n\
-using Decl = decltype(vt<long> + vi<long> + vn<long> + vi<int *> + A<int>::mv<long> + A<int>::mi<long> + S::smv<long>);\n";
+using Decl = decltype(vt<long> + vi<long> + vn<long> + vi<int *> + A<int>::mv<long> + A<int>::mi<long> + S::smv<long> + M::m<long> + AM<int>::m<char>);\n";
 
 /// [`INLINE_FORMS`]'s initializers instantiated: every member and
 /// specialization read (`lazy` aside).
@@ -4887,7 +4899,7 @@ const INLINE_USES: &str = "int use() {\n\
     + A<int>::N::n + A<int>::N::ni + A<int>::mv<char> + A<int>::mi<char> + P<char, int>::pp\n\
     + P<char, int>::pi + E<int>::e + E<int>::q + E<int>::r + vt<char> + vi<short> + vn<char>\n\
     + vi<long *> + vi<char> + ns_inline + ns_constexpr + S::s + S::t + S::smv<char> + CS<long>::cm<int>\n\
-    + OD<int>::x + NC::y + TC<int>::x;\n\
+    + OD<int>::x + NC::y + TC<int>::x + M::m<int> + AM<int>::m<char> + TC2<char>::x + TC3<char>::x;\n\
 }\n";
 
 /// [`INLINE_FORMS`] in mode `std`, with [`INLINE_USES`] when `uses`. The
@@ -5043,8 +5055,9 @@ impl Unit {
 /// in mode `std` ([dcl.inline]/1, [dcl.constexpr]/1 from C++17): written
 /// `inline`, or `constexpr` static data members from C++17, in every
 /// form of [`INLINE_FORMS`]. Every other declaration of its rows is not;
-/// among them `NC::y` and `TC::x`, whose first declaration is not
-/// `constexpr` (CWG 2531).
+/// among them `NC::y`, `TC::x`, `M::m`, `AM::m` and their
+/// specializations, `TC2<char>::x` and `TC3<char>::x`, whose first
+/// declaration is not `constexpr` (CWG 2531).
 fn inline_expected(std: Std) -> Vec<&'static str> {
     let mut v = vec![
         // Written `inline` (a C++17 extension in C++14).
@@ -5145,6 +5158,15 @@ fn inline_variable_query_forms() {
             "NC::y",
             "NC::y (redecl)",
             "TC::x",
+            "M::m",
+            "M::m (redecl)",
+            "M::m<long>",
+            "AM::m",
+            "AM::m<char>",
+            "TC2::x",
+            "TC2::x (redecl)",
+            "TC3::x",
+            "TC3::x (redecl)",
         ];
         if std >= Std::Cxx17 {
             must.extend(["A::lazy", "E::e (redecl)"]);
@@ -5158,6 +5180,7 @@ fn inline_variable_query_forms() {
                 "::vn<char>",
                 "OD::x (redecl)",
                 "TC::x (redecl)",
+                "M::m<?>",
             ]);
         }
         for m in must {
@@ -5252,30 +5275,46 @@ L<int> l;\n";
 /// generation is not affected (the specialization is `linkonce_odr` either
 /// way). When the bits are fixed, the exception goes.
 ///
-/// And one deliberate difference, pinned: a member `constexpr` on its
-/// out-of-class definition only (`NC::y`, `TC`'s pattern definition). From
-/// C++17 the bits make that definition inline, as clang 19 and 22 and GCC
-/// do; the standard does not, since the first declaration is not
-/// `constexpr` ([dcl.constexpr]/1, CWG 2531), and the query follows the
-/// standard. `TC<int>`'s instantiated definition takes the in-class
-/// declaration's bits (not inline), so it agrees.
+/// And two deliberate differences, pinned, where from C++17 the bits make
+/// a declaration inline, as clang 19 and 22 and GCC do, and the standard
+/// does not, since the entity's first declaration is not `constexpr`
+/// ([dcl.constexpr]/1, CWG 2531); the query follows the standard. First, a
+/// member `constexpr` on its out-of-class definition only (`NC::y`, `M::m`,
+/// the pattern definitions of `TC` and `AM`) and the specializations of
+/// such a member variable template (`M::m<long>`, `AM<int>::m<char>`, even
+/// with the initializer not instantiated). `TC<int>`'s instantiated
+/// definition takes the in-class declaration's bits (not inline), so it
+/// agrees. Second, a `constexpr` explicit specialization of a member whose
+/// in-class declaration is not `constexpr` (`TC2<char>::x`, instantiated
+/// before it is specialized, and `TC3<char>::x`).
 #[test]
 fn inline_variable_query_matches_bits() {
     let mut differ = 0;
     let mut out_of_class = 0;
     let mut cwg2531 = 0;
+    let mut explicit_spec = 0;
     for (std, compat, uses) in inline_configs() {
         let u = parse_mode(&inline_source(std, uses), std, compat);
         for r in u.inline_rows() {
             let at = format!("{std:?} compat {compat} uses {uses}: {}", r.label);
-            if r.label == "NC::y (redecl)"
-                || (r.label == "TC::x (redecl)" && u.in_template_pattern(r.decl))
-            {
-                // `constexpr` only on the definition: inline in clang's
-                // bits from C++17, not by the standard (CWG 2531).
+            let pattern = u.in_template_pattern(r.decl);
+            let later = matches!(
+                r.label.as_str(),
+                "NC::y (redecl)" | "M::m (redecl)" | "M::m<long>" | "M::m<?>" | "AM::m<char>"
+            ) || (matches!(r.label.as_str(), "TC::x (redecl)" | "AM::m (redecl)")
+                && pattern);
+            let explicit = matches!(r.label.as_str(), "TC2::x (redecl)" | "TC3::x (redecl)");
+            if later || explicit {
+                // `constexpr` only after a first declaration that is not:
+                // inline in clang's bits from C++17, not by the standard
+                // (CWG 2531).
                 let cxx17 = std >= Std::Cxx17;
-                assert!(r.init && !r.query && r.bits == cxx17, "{at}: CWG 2531 moved");
-                cwg2531 += usize::from(cxx17);
+                assert!(!r.query && r.bits == cxx17, "{at}: CWG 2531 moved");
+                if cxx17 && explicit {
+                    explicit_spec += 1;
+                } else if cxx17 {
+                    cwg2531 += 1;
+                }
                 continue;
             }
             assert!(!r.bits || r.query, "{at}: inline bits, query false");
@@ -5299,6 +5338,10 @@ fn inline_variable_query_matches_bits() {
     // exception in each unit that reads `OD<int>::x`.
     assert!(differ > 0);
     assert_eq!(out_of_class, 4);
-    // NC::y's definition and TC's pattern definition in every C++17 unit.
-    assert_eq!(cwg2531, 8);
+    // In every C++17 unit: the definitions of NC::y and M::m and the
+    // pattern definitions of TC and AM (16), M::m<long> and AM<int>::m<char>
+    // (8), M::m<int> where read (2).
+    assert_eq!(cwg2531, 26);
+    // TC2<char>::x and TC3<char>::x in every C++17 unit.
+    assert_eq!(explicit_spec, 8);
 }

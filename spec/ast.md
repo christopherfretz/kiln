@@ -701,7 +701,7 @@ then a C++17 `constexpr` or `inline` member of a class template
 specialization has neither. `Ast::is_inline_variable` (§29.7) answers as
 the standard does ([dcl.inline]/1, [dcl.constexpr]/1) for such a
 declaration too, reading its pattern; elsewhere it equals the bit, but for
-the two differences §29.7 names.
+the three differences §29.7 names.
 
 **Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
 - **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
@@ -21356,9 +21356,27 @@ declaration is `constexpr`; `inline` written on any declaration of the
 entity counts ([dcl.inline]). So a member declared `static const int y;`
 in its class and defined `constexpr int N::y = 2;` is not inline, nor is
 `template <class T> constexpr int S<T>::x = 1;` after `static const int
-x;` in its class, nor any instantiation of it. clang 19 and 22 and GCC
-still make such a definition inline (`weak_odr` in a comdat for the
-non-template, the AST printing `inline constexpr`), and kiln's bits follow
+x;` in its class, nor any instantiation of it.
+
+The first declaration decides. For a specialization of a variable
+template (implicit or explicit) and for a variable template's pattern, it
+is the pattern of the template's first declaration: a member variable
+template declared `template <class U> static const int m;` in its class
+and defined `template <class U> constexpr int M::m = 1;` is not inline,
+nor is any specialization `M::m<int>`, used or named only in `decltype`
+(kiln keeps one declaration per specialization, carrying the bits of the
+definition it was instantiated from, so the specialization's own first
+declaration cannot decide). For an explicit specialization of a member of
+a class template, it is the instantiated in-class declaration the
+specialization redeclares: `template <> constexpr int S<char>::x = 5;`
+after `static const int x;` in the class is not inline, whether `S<char>`
+was instantiated before the specialization or by it. A member variable
+template declared `constexpr` in its class, and an explicit specialization
+of a member declared `constexpr` in its class, stay inline from C++17.
+
+clang 19 and 22 and GCC still make each such declaration inline
+(`weak_odr` in a comdat for a non-template definition and for an explicit
+specialization, the AST printing `inline constexpr`), and kiln's bits follow
 clang (`inline` with `inline_implied` from C++17); the query follows the
 standard, and false is the safe answer for a client, which then never
 relies on a definition in every unit.
@@ -21380,8 +21398,9 @@ specialization whose definition is not instantiated, from its template's
 pattern; the pattern of a member variable template of a class template
 specialization, which never gets its initializer, from the pattern of the
 member template it was instantiated from), level by level. An explicit
-specialization written by the user answers from its own declaration (the
-in-class declaration it replaced keeps its own bits); one instantiated from
+specialization written by the user answers from its own bits, under the
+first-declaration rule above (the in-class declaration it replaced keeps
+its own bits); one instantiated from
 a class-scope explicit specialization of the pattern class
 ([temp.expl.spec]/2, CWG 727) answers from that one. The answer is per
 declaration, as the bits are: for an entity, ask its defining declaration.
@@ -21395,10 +21414,13 @@ final, and the query says what they say). PCH snapshots and module
 declaration images carry every input (the bits, the template links and
 tables), so the query needs no format change. Wherever the initializer was
 instantiated, or the declaration was written rather than instantiated, the
-query equals `VarSpec::is_inline`, with two differences. The first is the
-deliberate one above: a definition made `constexpr` after a first
-declaration that is not, inline in the bits from C++17 and not by the
-query. The second is a known gap in the bits: the
+query equals `VarSpec::is_inline`, with three differences. The first two
+are the deliberate ones above, inline in the bits from C++17 and not by
+the query: a declaration made `constexpr` after a first declaration that
+is not (a definition, a member variable template's pattern definition and
+its specializations), and a `constexpr` explicit specialization of a
+member not `constexpr` in its class. The third is a known gap in the
+bits: the
 instantiated out-of-class definition of a member written `inline` only
 there (`template <class T> struct S { static const int x; }; template
 <class T> inline const int S<T>::x = 1;`). clang 19 and 22 give that
@@ -21417,8 +21439,8 @@ member named only by a derived class's using-declaration, reduced from
 real code, and an initializer ill-formed if instantiated: inline, the
 initializer not instantiated; the control that reads the value; C++14),
 `inline_variable_query_matches_bits` (the sweep of every variable
-declaration of those units against the bits, both differences above
-pinned);
+declaration of those units against the bits, the three differences
+above pinned with exact row counts);
 `crates/kiln_driver/tests/inline_variable_carry.rs` (the member read in a
 module importer, module file kinds 1 and 2, the latter replayed and from a
 declaration image).
