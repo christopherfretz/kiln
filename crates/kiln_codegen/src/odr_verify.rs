@@ -12,7 +12,8 @@
 //! Exempt by construction: builtins and library builtins, runtime
 //! functions and the ABI's own objects (guard variables, vtables, type
 //! information, thunks), which have no declaration of the unit, and
-//! definitions emitted whether used or not (`Always`, `retained`). Not
+//! definitions emitted whether used or not (`Always`, `retained`, a
+//! variable with GNU `used` or `retain`). Not
 //! checked: variables with internal linkage and block-scope statics,
 //! whose definitions code generation emits with their initialization
 //! whether or not anything names them.
@@ -64,6 +65,8 @@ impl Cg<'_> {
             if self.m.is_declaration_value(Value::global(g)) {
                 faults.push((first, "declared by the module"));
             } else if !local
+                && !em.has_fn_attr(first, kiln_ast::attr::AttrKind::USED)
+                && !em.has_fn_attr(first, kiln_ast::attr::AttrKind::RETAIN)
                 && matches!(
                     self.m.global(g).linkage,
                     Linkage::LinkOnceOdr | Linkage::AvailableExternally

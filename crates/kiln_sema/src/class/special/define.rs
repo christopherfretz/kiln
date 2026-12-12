@@ -1880,6 +1880,8 @@ impl Sema<'_, '_> {
         let zero = self.builder().int_literal(size_t, 0, Radix::Decimal, loc);
         let _ = self.builder().set_var_init(v, zero);
         self.ast.decls.set_flags(v, DeclFlags::REFERENCED);
+        // The loop names its variable (clang `BuildDeclRefExpr`).
+        self.mark_used_as(v, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
         let init = self.builder().decl_stmt(&[v], loc);
         let iref = |s: &mut Self| {
             let r = s.builder().decl_ref(v, size_t, loc, None, NonOdrUse::None, ExprFlags::NONE);
