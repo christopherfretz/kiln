@@ -643,7 +643,15 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    let target = session.projected_ref_owner(row)?;
+    let whole = if session.opening_split {
+        split::whole_nomination_target(session, row, replaced)?
+    } else {
+        None
+    };
+    let target = match whole {
+        Some(nominee) => nominee,
+        None => session.projected_ref_owner(row)?,
+    };
     respell_admissible(session, row, replaced, target, rooted)
 }
 
@@ -672,6 +680,13 @@ fn check_spelling(
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
     let _certified = landing::certify(session, id, (replaced, target, rooted, declarative))?;
+    if declarative
+        && session.opening_split
+        && let Some(path) =
+            split::renamed_directive_spelling(session, id, replaced, target, rooted)?
+    {
+        return Ok(path);
+    }
     let path = check_row_spelling(session, id, replaced, target, rooted, declarative)?;
     let refs = &session.ast.written_refs;
     let row = refs.get(id);
