@@ -20,7 +20,7 @@ use kiln_lex::{Std, TokKind, is_identifier};
 use kiln_parse::keywords::{Keywords, alternative_token};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, Span};
+use kiln_source::{Loc, SourceManager, Span};
 
 use super::member::{
     MemberDeclarator, ReturnName, UnchangedDeclarator, check_return_type, declarator_edit,
@@ -1099,7 +1099,27 @@ enum ScopeSide {
 struct RetainedNameSet {
     names: HashSet<DeclName>,
     has_ops: bool,
-    has_udir: bool,
+    udir_locs: Vec<Loc>,
+    has_unpositioned_udir: bool,
+}
+
+impl RetainedNameSet {
+    /// True when any non-implicit retained `using namespace` directive could
+    /// affect lookup at `at` (`[namespace.udir]/2`): a directive written later
+    /// in translation-unit order does not apply to an earlier use.
+    fn has_udir_before(&self, sm: &SourceManager, at: Loc) -> bool {
+        if self.has_unpositioned_udir {
+            return true;
+        }
+        if self.udir_locs.is_empty() {
+            return false;
+        }
+        let site = sm.expansion_loc(at);
+        if !site.is_valid() || sm.entry_bounds(site).is_none() {
+            return true;
+        }
+        self.udir_locs.iter().any(|&u_loc| !is_before_in_tu(sm, site, u_loc))
+    }
 }
 
 struct RetainedUseChecker<'a, 'b, 'c> {
@@ -1114,7 +1134,7 @@ struct RetainedUseChecker<'a, 'b, 'c> {
     declared_type_ns_names: Option<DeclaredTypeNsNames>,
     scope_side_memo: HashMap<DeclId, ScopeSide>,
     moved_ool_memo: HashMap<DeclId, Option<(DeclId, DeclId)>>,
-    non_moved_qual_ns: HashSet<DeclId>,
+    non_moved_qual_ns: HashMap<DeclId, Vec<Option<Loc>>>,
     non_moved_udir_targets: HashSet<DeclId>,
     retained_ool_decls: Option<Vec<(DeclId, Loc)>>,
 }
@@ -1137,7 +1157,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             declared_type_ns_names: None,
             scope_side_memo: HashMap::new(),
             moved_ool_memo: HashMap::new(),
-            non_moved_qual_ns: HashSet::new(),
+            non_moved_qual_ns: HashMap::new(),
             non_moved_udir_targets: HashSet::new(),
             retained_ool_decls: None,
         };
@@ -1223,7 +1243,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         }
         for (nns_id, primary_ns) in nns_candidates {
             if !nns_consumed.contains(&nns_id) {
-                self.non_moved_qual_ns.insert(primary_ns);
+                self.non_moved_qual_ns.entry(primary_ns).or_default().push(None);
             }
         }
         Ok(())
@@ -1448,7 +1468,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         }
         if row.role == RefRole::Operator {
             let ret = self.retained_names.as_ref().expect("populated above");
-            if ret.has_udir {
+            if ret.has_udir_before(self.session.sm, row.range.lo) {
                 return Err(R::DependentName);
             }
             if !ret.has_ops && !self.split_adl_has_ops {
@@ -1496,7 +1516,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             NameProbe::NonAdl => {}
             NameProbe::Known(names) => {
                 let ret = self.retained_names.as_ref().expect("populated above");
-                if ret.has_udir
+                if ret.has_udir_before(self.session.sm, row.range.lo)
                     || names.iter().any(|n| {
                         ret.names.contains(n)
                             || (row.qualifier.link() == QualLink::None
@@ -2251,8 +2271,10 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
 
     fn collect_retained_names(&self) -> RetainedNameSet {
         let ast = self.session.ast;
+        let sm = self.session.sm;
         let mut names = HashSet::new();
-        let mut has_udir = false;
+        let mut udir_locs = Vec::new();
+        let mut has_unpositioned_udir = false;
         let mut stack: Vec<DeclId> = self
             .collect_openings_under_old_root()
             .into_iter()
@@ -2265,7 +2287,16 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
                     DeclKind::LinkageSpec | DeclKind::Export => stack.push(m),
                     DeclKind::UsingDirective => {
                         if !d.has(DeclFlags::IMPLICIT) {
-                            has_udir = true;
+                            let loc = ast.decl_extent(m).map_or(d.loc(), |e| e.full.lo);
+                            let exp = sm.expansion_loc(loc);
+                            if exp.is_valid()
+                                && sm.entry_bounds(exp).is_some()
+                                && ast.modules.owner(m).unit == 0
+                            {
+                                udir_locs.push(exp);
+                            } else {
+                                has_unpositioned_udir = true;
+                            }
                         }
                     }
                     DeclKind::Namespace => {
@@ -2309,7 +2340,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
             }
         }
         let has_ops = names.iter().any(|n| n.kind() == DeclNameKind::Operator);
-        RetainedNameSet { names, has_ops, has_udir }
+        RetainedNameSet { names, has_ops, udir_locs, has_unpositioned_udir }
     }
 
     fn probe_written_names(&mut self, id: WrittenRefId, row: &WrittenRef) -> NameProbe {
@@ -2566,9 +2597,13 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         let mut need_ool = false;
 
         for &target_ns in &chain {
-            if self.non_moved_qual_ns.contains(&target_ns)
-                || self.non_moved_udir_targets.contains(&target_ns)
-            {
+            let qual_can_observe = self.non_moved_qual_ns.get(&target_ns).is_some_and(|locs| {
+                locs.iter().any(|loc| {
+                    !u_loc.is_valid()
+                        || loc.is_none_or(|use_loc| !is_before_in_tu(sm, use_loc, u_loc))
+                })
+            });
+            if qual_can_observe || self.non_moved_udir_targets.contains(&target_ns) {
                 return Err(RequalReason::QualifierUnstable);
             }
             for op in ast.redecls_of(target_ns) {
@@ -2755,6 +2790,9 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
 
     fn record_qual_chain_ns(&mut self, mut id: WrittenRefId) {
         let refs = &self.session.ast.written_refs;
+        let sm = self.session.sm;
+        let use_exp = sm.expansion_loc(refs.get(id).range.lo);
+        let use_loc = (use_exp.is_valid() && sm.entry_bounds(use_exp).is_some()).then_some(use_exp);
         let mut chain = Vec::new();
         while let QualLink::Entry(q) = refs.get(id).qualifier.link() {
             if q.index() >= id.index() {
@@ -2766,7 +2804,7 @@ impl<'a, 'b, 'c> RetainedUseChecker<'a, 'b, 'c> {
         for q in chain {
             let qrow = *self.session.ast.written_refs.get(q);
             if let Some(ns) = self.non_moved_nns_target(&qrow) {
-                self.non_moved_qual_ns.insert(ns);
+                self.non_moved_qual_ns.entry(ns).or_default().push(use_loc);
             }
         }
     }

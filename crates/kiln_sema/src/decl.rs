@@ -4938,6 +4938,22 @@ impl Sema<'_, '_> {
         base: QualType,
         d: &Declarator,
     ) -> Option<DeclId> {
+        let made = self.act_on_declarator_inner(ds, base, d);
+        if d.noexcept_read_missed
+            && let Some(f) = made
+        {
+            // Its exception specification read a missed class (WP-5078).
+            self.note_exc_spec_read_miss(f);
+        }
+        made
+    }
+
+    fn act_on_declarator_inner(
+        &mut self,
+        ds: &DeclSpec,
+        base: QualType,
+        d: &Declarator,
+    ) -> Option<DeclId> {
         // Read before the declaration consumes them.
         let def = self.templ.fn_def_next;
         let explicit = self.has_explicit_spec_head()
@@ -13016,6 +13032,9 @@ impl Sema<'_, '_> {
                     if use_ == TagUse::Reference {
                         // clang's recovery: the tag found is the one named.
                         self.mark_type_referenced(p);
+                        let injected = (self.clang_compat < 22 || is_friend_ref)
+                            && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
+                        self.diagnose_type_name_use(p, nloc, injected);
                         return p;
                     }
                     // clang's recovery (`ActOnTag`): a declaration with the
@@ -13071,8 +13090,11 @@ impl Sema<'_, '_> {
                     // injected-class-names (own, enclosing, inherited, or
                     // class-qualified) to the attribute-less implicit record
                     // and emits no availability diagnostic; clang 22 diagnoses
-                    // non-friend tag references on the class itself. Explicit
-                    // instantiation tag lookup emits no availability warning.
+                    // the class itself for non-friend references, while
+                    // qualified friend tags (`friend struct C::C;`) keep the
+                    // injected-class-name suppression in both clang 19 and 22.
+                    // Explicit instantiation tag lookup emits no availability
+                    // warning.
                     if !is_explicit_inst_ref {
                         let injected = (self.clang_compat < 22 || is_friend_ref)
                             && self.is_injected_class_name_use_as(n, qualifier, p, LookupKind::Tag);
@@ -13557,7 +13579,7 @@ impl Sema<'_, '_> {
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
                 self.mark_type_referenced(p);
-                if !ambiguous {
+                if !ambiguous && !non_tag {
                     let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
                     self.diagnose_type_name_use(p, nloc, injected);
                 }
@@ -13572,7 +13594,8 @@ impl Sema<'_, '_> {
             }
             self.diag_wrong_tag(sym_str(self, n), loc, p);
             if !ambiguous {
-                self.diagnose_type_name_use(p, nloc, false);
+                let injected = self.is_injected_class_name_use_as(n, None, p, LookupKind::Tag);
+                self.diagnose_type_name_use(p, nloc, injected);
             }
         }
         let mut h = DeclHead::new(ns, DeclName::ident(n), nloc);
@@ -18695,6 +18718,15 @@ impl Sema<'_, '_> {
         };
         let resolved =
             self.nested_name_from_found_written(prefix, name, &found, loc, require_complete);
+        // A typedef found through a using-declaration (`found` holds the
+        // shadow beside the target, clang's `FoundDecl`).
+        self.nns_shadowed_typedef = resolved.map(|(_, d)| d).filter(|&d| {
+            found
+                .decls
+                .iter()
+                .zip(&found.found)
+                .any(|(&x, &f)| x == d && f != d && self.kind_of(f) == DeclKind::UsingShadow)
+        });
         if prefix.is_none()
             && let Some((_, d)) = resolved
             && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
@@ -20011,7 +20043,10 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 // [dcl.align]/3: as `alignas(alignof(type-id))`, so the
-                // type is complete (clang `CheckAlignasTypeArgument`).
+                // type is complete (clang `CheckAlignasTypeArgument`), and
+                // its layout is read as `alignof`'s is (a tag head's read
+                // scope, WP-5078).
+                self.note_var_init_type_read(t);
                 self.with_selection_place(
                     Some(crate::performer::Performer::unswept(
                         crate::performer::SiteKind::TypeHead,

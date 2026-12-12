@@ -12,11 +12,11 @@
 23:55-23:61  expr  'unused' -> unused@23:39 in=f(int)::(lambda)::operator()@23:18
 24:9-24:18  expr  'with_call' -> with_call@19:8 in=f@18:6
 25:9-25:16  expr  'no_call' -> no_call@23:8 in=f@18:6
-keys  key=partial:fn_ref@13:8<bool (int)> rows=0 unaccounted=0
+keys  key=partial:fn_ref@13:8<bool (int)> rows=0 unaccounted=0 cert=1
 keys  key=partial:fn_ref@13:8<bool (int)> place=written:operator@21:16
 keys  key=partial:fn_ref@13:8<bool (int)> place=written:template@19:31
 keys  key=partial:fn_ref@13:8<bool (int)> root[0]=bool (int)
-keys  key=partial:fn_ref@13:8<int (char)> rows=0 unaccounted=0
+keys  key=partial:fn_ref@13:8<int (char)> rows=0 unaccounted=0 cert=1
 keys  key=partial:fn_ref@13:8<int (char)> place=written:template@23:21
 keys  key=partial:fn_ref@13:8<int (char)> place=unplaced reason=unrecorded-selection
 keys  key=partial:fn_ref@13:8<int (char)> root[0]=int (char)

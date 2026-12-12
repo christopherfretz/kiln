@@ -66,7 +66,7 @@
 48:1-48:9  template  'UseChain' -> UseChain@47:27 in=chain@48:16
 51:65-51:66  type  'T' -> T@51:17 in=sz@51:44
 52:50-52:51  type  'T' -> T@52:17 in=Call::cap@52:41
-52:47-52:49  expr  'sz' -> (dependent) in=Call::cap@52:41 def=1+adl
+52:47-52:49  expr  'sz' -> (dependent) in=Call::cap@52:41 held def=1+adl
 52:47-52:49  expr  'sz' def=sz@51:44
 52:47-52:49  expr  'sz' -> sz<char>@51:44 found=sz@51:44 spec=Call<char>@52:27 adl-ns= routes=ord(::->sz@51:44)
 53:43-53:44  type  'T' -> T@53:17 in=UseCall@53:27
@@ -79,7 +79,7 @@
 54:1-54:8  template  'UseCall' -> UseCall@53:27 in=call@54:15
 58:55-58:56  type  'T' -> T@58:17 in=Sibling::a@58:44
 58:68-58:69  type  'T' -> T@58:17 in=Sibling::big@58:59
-58:65-58:67  expr  'sz' -> (dependent) in=Sibling::big@58:59 def=1+adl
+58:65-58:67  expr  'sz' -> (dependent) in=Sibling::big@58:59 held def=1+adl
 58:65-58:67  expr  'sz' def=sz@51:44
 58:65-58:67  expr  'sz' -> sz<char>@51:44 found=sz@51:44 spec=Sibling<char>@58:27 adl-ns= routes=ord(::->sz@51:44)
 59:46-59:47  type  'T' -> T@59:17 in=UseSibling@59:27
@@ -100,53 +100,53 @@
 64:57-64:60  expr  'cap' -> Fixed<char>::cap@63:46 key=base-clause:UseFixed@64:27<char> naming=Fixed<char>@63:27
 64:38-64:43  base  'Probe' -> Probe@12:44 in=UseFixed@64:27
 65:1-65:9  template  'UseFixed' -> UseFixed@64:27 in=fixed@65:16
-keys  key=base-clause:UseBoxCap@40:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseBoxCap@40:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBoxCap@40:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseBoxCap@40:27<char> root[0]=Probe<char, BoxCap<char>::cap>
 keys  key=base-clause:UseBoxCap@40:27<char> unaccounted-misses=1
-keys  key=base-clause:UseBoxCap@40:27<int> rows=1 unaccounted=1
+keys  key=base-clause:UseBoxCap@40:27<int> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseBoxCap@40:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseBoxCap@40:27<int> root[0]=Probe<int, BoxCap<int>::cap>
 keys  key=base-clause:UseBoxCap@40:27<int> unaccounted-misses=1
-keys  key=base-clause:UseCall@53:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseCall@53:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCall@53:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseCall@53:27<char> root[0]=Probe<char, Call<char>::cap>
 keys  key=base-clause:UseCall@53:27<char> unaccounted-misses=1
-keys  key=base-clause:UseCap@16:27<Box<int>> rows=1 unaccounted=1
+keys  key=base-clause:UseCap@16:27<Box<int>> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseCap@16:27<Box<int>> place=unplaced reason=class-definition
 keys  key=base-clause:UseCap@16:27<Box<int>> root[0]=Probe<Box<int>, Cap<Box<int>>::cap>
 keys  key=base-clause:UseCap@16:27<Box<int>> unaccounted-misses=1
-keys  key=base-clause:UseCap@16:27<Late> rows=1 unaccounted=0
+keys  key=base-clause:UseCap@16:27<Late> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<Late> place=unplaced reason=class-definition
 keys  key=base-clause:UseCap@16:27<Late> root[0]=Probe<Late, Cap<Late>::cap>
-keys  key=base-clause:UseCap@16:27<Plain> rows=1 unaccounted=0
+keys  key=base-clause:UseCap@16:27<Plain> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<Plain> place=unplaced reason=class-definition
 keys  key=base-clause:UseCap@16:27<Plain> root[0]=Probe<Plain, Cap<Plain>::cap>
-keys  key=base-clause:UseCap@16:27<char> rows=1 unaccounted=0
+keys  key=base-clause:UseCap@16:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseCap@16:27<char> root[0]=Probe<char, Cap<char>::cap>
-keys  key=base-clause:UseCap@16:27<int> rows=1 unaccounted=0
+keys  key=base-clause:UseCap@16:27<int> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseCap@16:27<int> place=unplaced reason=class-definition
 keys  key=base-clause:UseCap@16:27<int> root[0]=Probe<int, Cap<int>::cap>
-keys  key=base-clause:UseChain@47:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseChain@47:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseChain@47:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseChain@47:27<char> root[0]=Probe<char, Chain<char>::b>
 keys  key=base-clause:UseChain@47:27<char> unaccounted-misses=1
-keys  key=base-clause:UseFixed@64:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseFixed@64:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseFixed@64:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseFixed@64:27<char> root[0]=Probe<char, Fixed<char>::cap>
 keys  key=base-clause:UseFixed@64:27<char> unaccounted-misses=1
-keys  key=base-clause:UseNext@24:27<char> rows=1 unaccounted=0
+keys  key=base-clause:UseNext@24:27<char> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseNext@24:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseNext@24:27<char> root[0]=Probe<char, Next<char>::b>
-keys  key=base-clause:UseNext@24:27<double> rows=1 unaccounted=0
+keys  key=base-clause:UseNext@24:27<double> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:UseNext@24:27<double> place=unplaced reason=class-definition
 keys  key=base-clause:UseNext@24:27<double> root[0]=Probe<double, Next<double>::b>
-keys  key=base-clause:UseSibling@59:27<char> rows=1 unaccounted=1
+keys  key=base-clause:UseSibling@59:27<char> rows=1 unaccounted=1 cert=0
 keys  key=base-clause:UseSibling@59:27<char> place=unplaced reason=class-definition
 keys  key=base-clause:UseSibling@59:27<char> root[0]=Probe<char, Sibling<char>::a>
 keys  key=base-clause:UseSibling@59:27<char> unaccounted-misses=1
-keys  key=constexpr-body:sz@51:44<char> rows=0 unaccounted=0
+keys  key=constexpr-body:sz@51:44<char> rows=0 unaccounted=0 cert=1
 keys  key=constexpr-body:sz@51:44<char> place=unplaced reason=unswept:spec-replay
 token-less  15:46  builtin-conversion -> (builtin) in=Cap::cap@15:40 how=builtin
 token-less  15:49  builtin-conversion -> (builtin) in=Cap@15:27 spec=Cap<Box<int>>@15:27 how=builtin

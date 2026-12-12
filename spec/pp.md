@@ -1921,7 +1921,7 @@ the first query and rebuilt when the record has grown (it keeps, per
 delivered run, the previous run's last token in delivery order:
 `run_prev`, one location per run). Carried by a PCH snapshot with the
 record (WP-5043, `FORMAT_VERSION` 306; `pragma_ops` added in WP-4972,
-`FORMAT_VERSION` 308; the index is not carried, the first query builds
+`FORMAT_VERSION` 318; the index is not carried, the first query builds
 it): a record carried with the snapshot answers through the prefix
 exactly as the compile with the header as `-include` (the restore keeps
 every `Loc`, `FileId`, `Symbol` and row index, so the logs need no
@@ -1937,7 +1937,7 @@ and a run's ends in one buffer range or expansion entry, in order. A
 damaged log refuses the snapshot, which replays the header. A prefix
 restored without a record is `RESTORED` (cause `not-carried`,
 "Coverage"), so every list ends with `Unrecorded`. The logs add about
-21% to a recording PCH's record (spec/pch.md version 306/308).
+21% to a recording PCH's record (spec/pch.md version 306/318).
 Cost on the all-headers unit (every libc++ header, `-std=c++26
 -stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
 19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to
@@ -1972,7 +1972,13 @@ chain (`a` of `a ## b ## c`; `b` and `c` only as parameters; the `,` of
 another `tok`, a definition never expanded, or a `Structure` record the
 iterator is empty; otherwise it has exactly one entry per expansion of
 `def` (`exps_of`), in expansion order. A parameter used twice, or used
-both pasted and plain, is two positions. `carried_at(sm, def, tok, exp)
+both pasted and plain, is two positions. A plain replacement-list token
+is no position (`llvm` and `d` in `#define NS_BEGIN namespace llvm {
+namespace d {`): its fates are KM-1 `fates` of the written token, one
+`Delivered` per expansion at that expansion's own copy. The record keeps
+no syntactic role: that a copy names a namespace opening is learned from
+the declaration named at the delivered location (WP-5137, K-6).
+`carried_at(sm, def, tok, exp)
 -> Option<Carried>` is that iterator's entry for `exp` alone, found in
 O(log n) in the expansions of `def` (`None` exactly when the iterator
 has no entry for `exp`). `Carried` is:

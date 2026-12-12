@@ -11,8 +11,8 @@
 14:17-14:22  type  'Input' -> Input@8:8 in=static_assert@14:1
 14:15-14:16  nns  'E' -> E@9:33 in=static_assert@14:1
 14:30-14:37  expr  'present' -> E<Input, int>::present@12:24 q=14:15 in=static_assert@14:1
-keys  key=partial:E@11:8<Input, int> rows=3 unaccounted=0
+keys  key=partial:E@11:8<Input, int> rows=3 unaccounted=0 cert=1
 keys  key=partial:E@11:8<Input, int> place=written:nns@14:15
 keys  key=partial:E@11:8<Input, int> place=unplaced reason=unrecorded-selection
 keys  key=partial:E@11:8<Input, int> root[0]=Input
-keys  key=partial:E@11:8<Input, int> root[1]=typename E4<Input::X>::template E4<Input::X>::template Z<int>::type
+keys  key=partial:E@11:8<Input, int> root[1]=typename E4<Input::X>::template Z<int>::type

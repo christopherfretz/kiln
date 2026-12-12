@@ -18,16 +18,17 @@
 19:43-19:51  expr  'selected' -> S<X>::selected@16:66 key=sat:Selects@19:27<X> unsatisfied
 23:24-23:25  type  'X' -> X@9:8 in=static_assert@23:1
 23:16-23:23  concept  'Selects' -> Selects@19:27 in=static_assert@23:1
-keys  key=alias:En@8:24<false> rows=1 unaccounted=0 failed
+keys  key=alias:En@8:24<false> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:En@8:24<false> fail=sema_typename_nested_not_found_enable_if at=8:52
 keys  key=alias:En@8:24<false> place=subst:partial:S@17:26<X, void>
-keys  key=partial:S@17:26<X, void> rows=1 unaccounted=0 failed
+keys  key=partial:S@17:26<X, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:S@17:26<X, void> fail=child child=alias:En@8:24<false>
 keys  key=partial:S@17:26<X, void> delegation=alias:En@8:24<false>
 keys  key=partial:S@17:26<X, void> place=subst:sat:Selects@19:27<X>
 keys  key=partial:S@17:26<X, void> root[0]=X
 keys  key=partial:S@17:26<X, void> root[1]=failed
-keys  key=sat:Selects@19:27<X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Selects@19:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Selects@19:27<X> delegation=partial:S@17:26<X, void>
 keys  key=sat:Selects@19:27<X> place=written:concept@23:16
+keys  key=sat:Selects@19:27<X> made=spec:19:43-19:51 expr 'selected' -> S<X>::selected@16:66 spec=Selects@19:27
 keys  key=sat:Selects@19:27<X> root[0]=S<X>::selected

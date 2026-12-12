@@ -13,7 +13,9 @@
 9:29-9:30  expr  'N' -> N@9:14 in=V@9:23
 9:32-9:36  type  'List' -> List@6:8 in=V@9:23
 9:27-9:28  template  'A' -> A@7:32 in=V@9:23
-keys  key=alias:A@7:32<(int)value-parameter-0-0, List> rows=2 unaccounted=0
+keys  key=alias:A@7:32<(int)value-parameter-0-0, List> rows=2 unaccounted=0 cert=1
 keys  key=alias:A@7:32<(int)value-parameter-0-0, List> place=written:template@8:27
 keys  key=alias:A@7:32<(int)value-parameter-0-0, List> place=written:template@9:27
+keys  key=alias:A@7:32<(int)value-parameter-0-0, List> made=spec:7:46-7:47 operator '+' -> (builtin) spec=A@7:32 how=builtin routes=none
+keys  key=alias:A@7:32<(int)value-parameter-0-0, List> made=spec:7:51-7:55 expr 'size' -> List::size@6:36 spec=A@7:32
 keys  key=alias:A@7:32<(int)value-parameter-0-0, List> root[0]=Box<(int)value-parameter-0-0 + 1 + List::size>

@@ -816,6 +816,165 @@ fn syntax_only() {
     assert_eq!((o.code, o.stderr.as_str()), (0, ""));
 }
 
+#[test]
+fn wp4875_ast_dump_dependent_template_qualifier_compat() {
+    let src = "\
+template <class X> struct Outer {
+  template <class Q> struct In { using type = Q; };
+  struct Mid { template <class Q> struct Deep { using type = Q; }; };
+};
+template <class X> struct Top {
+  template <class Y> struct Level {
+    template <class Z> struct Leaf { using type = Z; };
+  };
+};
+template <class T> int f() {
+  typename Outer<T>::template In<int>::type x = 1;
+  typename Outer<T>::Mid::template Deep<int>::type y = 2;
+  typename Top<T>::template Level<short>::template Leaf<int>::type z = 3;
+  return x + y + z;
+}
+int r = f<char>();
+";
+    let o22 = kiln(
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fclang-compat=22",
+            "-fdump-ast",
+            "-fdump-ast-filter=f",
+            "-",
+        ],
+        src,
+    );
+    assert_eq!((o22.code, o22.stderr.as_str()), (0, ""));
+    for expected in [
+        "VarDecl used x 'typename Outer<char>::template In<int>::type':'int' cinit",
+        "VarDecl used y 'typename Outer<char>::Mid::template Deep<int>::type':'int' cinit",
+        "VarDecl used z 'typename Top<char>::template Level<short>::template Leaf<int>::type':'int' cinit",
+    ] {
+        assert!(o22.stdout.contains(expected), "compat=22 missing `{expected}`:\n{}", o22.stdout);
+    }
+    assert!(!o22.stdout.contains("template template"), "compat=22:\n{}", o22.stdout);
+    assert!(
+        !o22.stdout.contains("Outer<char>::template Outer<char>"),
+        "compat=22:\n{}",
+        o22.stdout
+    );
+
+    let o19 = kiln(
+        &[
+            "-std=c++26",
+            "-fsyntax-only",
+            "-fclang-compat=19",
+            "-fdump-ast",
+            "-fdump-ast-filter=f",
+            "-",
+        ],
+        src,
+    );
+    assert_eq!((o19.code, o19.stderr.as_str()), (0, ""));
+    for expected in [
+        "VarDecl used x 'typename Outer<char>::template template In<int>::type':'int' cinit",
+        "VarDecl used y 'typename Outer<char>::Mid::template template Deep<int>::type':'int' cinit",
+        "VarDecl used z 'typename Top<char>::template template Level<short>::template template Leaf<int>::type':'int' cinit",
+    ] {
+        assert!(o19.stdout.contains(expected), "compat=19 missing `{expected}`:\n{}", o19.stdout);
+    }
+    assert!(
+        !o19.stdout.contains("Outer<char>::template Outer<char>"),
+        "compat=19:\n{}",
+        o19.stdout
+    );
+}
+
+/// An alias template specialization before `::` that names a class
+/// template specialization through a member typedef (`SelA<long>::value`,
+/// `SelA` an alias of `typename Pick<..., IC<int, 1>, IC<int, 2>>::type`)
+/// names an ordinary class, instantiated before the lookup into it
+/// ([expr.prim.id.qual]/1, [temp.inst]/2); only the current instantiation
+/// nests without completion. Before, the class was used incomplete and the
+/// lookup said "no member named 'value' in 'IC<int, 2>'". clang 19 and 22
+/// accept it in every standard.
+#[test]
+fn alias_template_qualifier_instantiates_the_class_it_names() {
+    let src = "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, T V> struct IC {
+  static constexpr T value = V;
+  static constexpr T get() { return V; }
+  using value_type = T;
+};
+template <class U> using SelA = typename Pick<__is_same(U, int), IC<int, 1>, IC<int, 2>>::type;
+template <class U> using SelB = SelA<U *>;
+static_assert(SelA<long>::value == 2);
+static_assert(SelA<int>::value == 1);
+static_assert(SelA<char>::get() == 2);
+static_assert(__is_same(SelA<int>::value_type, int));
+static_assert(SelB<int>::value == 2);
+template <class T> struct E {
+  static constexpr int tag = sizeof(T);
+  template <class U> using SelfT = E<U>;
+  static constexpr int a = SelfT<T>::tag;
+};
+static_assert(E<short>::a == 2);
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for std in ["-std=c++17", "-std=c++20", "-std=c++23"] {
+            let o = kiln(&[std, compat, "-fsyntax-only", "-x", "c++", "-"], src);
+            assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{std} {compat}");
+        }
+    }
+    // Each shape alone, with a class nothing else instantiates: an alias
+    // with dependent arguments whose type does not depend on them (used in
+    // a function template and a class template), and non-dependent uses
+    // looked up at a class or function template's definition.
+    let prelude = "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+";
+    for shape in [
+        "template <class U> using K3 = typename Pick<true, IC<int, 9>, int>::type;
+template <class T> constexpr int k3() { return K3<T>::value; }
+template <class T> struct W { static const int v = K3<T>::value; };
+static_assert(k3<void>() == 9 && W<int>::v == 9);
+",
+        "template <class U> using S5 = typename Pick<__is_same(U, int), IC<int, 1>, IC<int, 2>>::type;
+template <class T> struct User { static constexpr long w = S5<double>::value; };
+static_assert(User<int>::w == 2);
+",
+        "template <class U> using S6 = typename Pick<__is_same(U, int), IC<int, 1>, IC<int, 2>>::type;
+template <class T> constexpr long f() { return S6<char>::value; }
+static_assert(f<int>() == 2);
+",
+    ] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let o = kiln(
+                &["-std=c++20", compat, "-fsyntax-only", "-x", "c++", "-"],
+                &format!("{prelude}{shape}"),
+            );
+            assert_eq!((o.code, o.stderr.as_str()), (0, ""), "{compat}\n{shape}");
+        }
+    }
+    // The class is instantiated, so an undefined one is diagnosed as such.
+    let bad = "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T> struct Inc;
+template <class U> using SelI = typename Pick<__is_same(U, int), int, Inc<U>>::type;
+int y = SelI<long>::value;
+";
+    let o = kiln(&["-std=c++20", "-fsyntax-only", "-x", "c++", "-"], bad);
+    assert_eq!(o.code, 1);
+    assert!(
+        o.stderr.contains("5:9: error: implicit instantiation of undefined template 'Inc<long>'"),
+        "{}",
+        o.stderr
+    );
+}
+
 /// `-flax-vector-conversions[=none|integer|all]`, `-fno-lax-vector-conversions`
 /// (clang's driver flags; GNU vector extension, spec/sema.md §5.8): which
 /// same-size vector bitcasts are implicit. clang is the oracle.

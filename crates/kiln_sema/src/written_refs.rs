@@ -1717,7 +1717,7 @@ impl Sema<'_, '_> {
             Some((d, _)) => {
                 let first = self.ast.using_shadows(d).next().map(|s| self.ast.strip_shadow(s));
                 let e = first.or_else(|| {
-                    let f = self.lookup_qualified_dn(qual?, name, crate::lookup::LookupKind::All);
+                    let f = self.lookup_using_target(qual?, name);
                     f.decls.first().map(|&x| self.ast.strip_shadow(x))
                 });
                 (e, false)
@@ -1837,6 +1837,10 @@ impl Sema<'_, '_> {
         self.report_unrowed_instantiated_dependent_type_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
+            for msg in self.ast.written_refs.subst_spelling_faults(&self.ast.types) {
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
+            self.verify_written_made_by();
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]
             self.report_stray_trait_reads();
@@ -2062,7 +2066,7 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
-            if refs.is_delegation_trivial(&self.ast, d) {
+            if self.delegation_trivial(d) {
                 continue;
             }
             let name = self.decl_name(d.template);
@@ -2125,6 +2129,69 @@ impl Sema<'_, '_> {
                 "incomplete Alias key for '{name}' has an uncovered row without a {mark} mark"
             );
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+        }
+    }
+
+    /// The made-by guarantees (§18.14.12, WP-5087): every chain of `Subst`
+    /// places ends at a construct or a `PLACE_INCOMPLETE` reason (no cycle,
+    /// no dead end), and every template-keyed row that binds has a maker or
+    /// an `unkeyed` mark.
+    fn verify_written_made_by(&self) {
+        use kiln_ast::written_refs::{NestedPlaceEnd, SPEC_BUILTIN};
+        let wr = &self.ast.written_refs;
+        let sm = self.diags.sm();
+        let emit_err = |at: Loc, msg: String| {
+            self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+        };
+        for (i, end) in wr.nested_place_ends().into_iter().enumerate() {
+            if let Some(end @ (NestedPlaceEnd::Cycle | NestedPlaceEnd::Dead)) = end
+                && let Some((_, k)) = wr.subst_keys().nth(i)
+            {
+                emit_err(
+                    sm.spelling_loc(self.ast.decls.get(k.template).loc()),
+                    format!("key {i}'s chain of enclosing attempts ends in a {}", end.spelling()),
+                );
+            }
+        }
+        for (row, _, keys) in wr.spec_made_by_rows() {
+            let r = wr.spec(row);
+            if keys.is_empty()
+                && r.unkeyed == 0
+                && (r.entity.is_some() || r.flags & SPEC_BUILTIN != 0)
+            {
+                emit_err(
+                    sm.spelling_loc(wr.get(r.entry).range.lo),
+                    format!(
+                        "template-keyed row {} has neither a maker nor an unkeyed mark",
+                        row.index()
+                    ),
+                );
+            }
+        }
+        // A row a template owns that no path noted as template-keyed is
+        // none of made, unkeyed or unattributed (§18.14.12).
+        let template_owner = |d: DeclId| kiln_ast::templates::is_template_kind(self.kind_of(d));
+        for row in wr.unnoted_template_rows(&template_owner) {
+            let r = wr.spec(row);
+            emit_err(
+                sm.spelling_loc(wr.get(r.entry).range.lo),
+                format!("row {} of a template was never noted as template-keyed", row.index()),
+            );
+        }
+        for (id, _, unkeyed, keys) in wr.token_less_made_by_rows() {
+            let r = wr.token_less(id);
+            if keys.is_empty()
+                && unkeyed == 0
+                && (r.entity.is_some() || r.how == RefLookup::Builtin)
+            {
+                emit_err(
+                    sm.spelling_loc(r.loc),
+                    format!(
+                        "template-held token-less row {} has neither a maker nor an unkeyed mark",
+                        id.index()
+                    ),
+                );
+            }
         }
     }
 
@@ -2495,7 +2562,7 @@ impl Sema<'_, '_> {
                     .iter()
                     .filter(|&&d| match wr.subst_delegation_key(d) {
                         Some(target) => wr.subst_key(target).unaccounted().is_none(),
-                        None => !wr.is_delegation_trivial(&self.ast, d),
+                        None => !self.delegation_trivial(d),
                     })
                     .count();
                 let misses = usize::from(wr.subst_misses(id));
@@ -2698,7 +2765,7 @@ impl Sema<'_, '_> {
                 .iter()
                 .filter(|&&d| match wr.subst_delegation_key(d) {
                     Some(target) => wr.subst_key(target).unaccounted().is_none(),
-                    None => !wr.is_delegation_trivial(&self.ast, d),
+                    None => !self.delegation_trivial(d),
                 })
                 .count();
             let misses = usize::from(wr.subst_misses(id));
@@ -3613,12 +3680,68 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Enters a construct whose expressions a type that can be mangled may
+    /// hold (spec/ast.md §18.12.8, WP-5114): a decl-specifier-seq, a
+    /// declarator, a type-id, a `decltype` or `typeof` operand, a template
+    /// argument list, a template head, a noexcept-specifier, a
+    /// requires-clause. Paired with [`Sema::leave_mangled_type`].
+    pub fn enter_mangled_type(&mut self) {
+        self.mangled_types += 1;
+    }
+
+    /// Leaves the construct [`Sema::enter_mangled_type`] entered.
+    pub fn leave_mangled_type(&mut self) {
+        self.mangled_types = self.mangled_types.saturating_sub(1);
+    }
+
+    /// Enters a region that starts the position record again (spec/ast.md
+    /// §18.12.8): `unmangled` for a function body with its
+    /// ctor-initializer, or a default member initializer, whose positions no
+    /// mangled type holds; else a class's member-specification, whose
+    /// positions are not known to be unmangled (fail closed). A function
+    /// body inside a mangled type (a lambda in a `decltype` operand) is a
+    /// held region, sticky through every region nested in it (a local
+    /// class's member-specification and member bodies there). Returns what
+    /// [`Sema::leave_mangle_region`] restores.
+    pub fn enter_mangle_region(&mut self, unmangled: bool) -> (u32, bool, bool) {
+        let saved = (self.mangled_types, self.unmangled_region, self.held_region);
+        if unmangled && self.mangled_types != 0 {
+            self.held_region = true;
+        } else {
+            self.mangled_types = 0;
+            self.unmangled_region = unmangled;
+        }
+        saved
+    }
+
+    /// Leaves the region [`Sema::enter_mangle_region`] entered.
+    pub fn leave_mangle_region(&mut self, saved: (u32, bool, bool)) {
+        (self.mangled_types, self.unmangled_region, self.held_region) = saved;
+    }
+
+    /// Records, for the dependent call of `callee` just formed at parse
+    /// time, whether a type that can be mangled holds it (spec/ast.md
+    /// §18.12.8, WP-5114): held unless the parser is in a region no
+    /// mangled type holds and outside every construct one may hold.
+    fn note_written_dependent_call(&mut self, callee: ExprId) {
+        if !self.inst.stack.is_empty() {
+            return;
+        }
+        let c = self.written_target_peeled(self.addr_operand(callee));
+        let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(c)) else {
+            return;
+        };
+        let held = self.held_region || self.mangled_types != 0 || !self.unmangled_region;
+        self.ast.written_refs.note_dependent_call(w, held);
+    }
+
     /// Computes and interns the route set for a direct (non-overloaded)
     /// unqualified call (`act_on_call`, WP-3885, WP-4789) when recording is on.
     pub(crate) fn note_written_direct_call(&mut self, callee: ExprId) {
         if !self.records_written_refs() {
             return;
         }
+        self.note_written_dependent_call(callee);
         if !self.inst.stack.is_empty() {
             let c = self.written_target_peeled(callee);
             let n = *self.ast.exprs.get(c);
@@ -4669,7 +4792,9 @@ impl Sema<'_, '_> {
         // An elaborated class name (`friend class TO;`, `friend class
         // TO<K, int>;`) is looked up through the class scopes too, and
         // finds an injected-class-name there ([dcl.type.elab]/4,
-        // [class.pre]/2; WP-5069 r2).
+        // [class.pre]/2; WP-5069 r2), and a using-declarator's name in a
+        // class qualifier finds a base's as a member (`using M::B;`,
+        // [class.member.lookup]).
         let may_inject = class.is_some()
             && matches!(
                 r.role,
@@ -4679,6 +4804,7 @@ impl Sema<'_, '_> {
                     | RefRole::Base
                     | RefRole::MemInit
                     | RefRole::Elaborated
+                    | RefRole::UsingDecl
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
         let qual_ns = self.written_namespace_qualifier(id, r);
@@ -4954,7 +5080,13 @@ impl Sema<'_, '_> {
             QualLink::Global => self.lookup_qualified_walk(self.ast.tu, name, kind, true),
             QualLink::Entry(q) => {
                 let ctx = self.written_qualifier_scope(self.ast.written_refs.get(q).entity?)?;
-                self.lookup_qualified_walk(ctx, name, kind, true)
+                if r.role == RefRole::UsingDecl {
+                    // As the declarator's own lookup: a base's
+                    // injected-class-name is found too.
+                    self.lookup_using_target_walk(ctx, name, true)
+                } else {
+                    self.lookup_qualified_walk(ctx, name, kind, true)
+                }
             }
         })
     }

@@ -57,37 +57,43 @@
 27:37-27:39  type  'No' -> No@15:8 in=static_assert@27:1
 27:34-27:36  nns  'AI' -> AI@22:26 in=static_assert@27:1
 27:42-27:47  expr  'value' -> IC<bool, false>::value@10:56 q=27:34 in=static_assert@27:1
-keys  key=alias:A@17:26<No> rows=0 unaccounted=0
+keys  key=alias:A@17:26<No> rows=0 unaccounted=0 cert=1
+keys  key=alias:A@17:26<No> delegation=var-init:base_of_v@11:44<Base, No>
 keys  key=alias:A@17:26<No> place=written:nns@24:33
 keys  key=alias:A@17:26<No> root[0]=IC<bool, base_of_v>
-keys  key=alias:A@17:26<Yes> rows=0 unaccounted=0
+keys  key=alias:A@17:26<Yes> rows=0 unaccounted=0 cert=1
+keys  key=alias:A@17:26<Yes> delegation=var-init:base_of_v@11:44<Base, Yes>
 keys  key=alias:A@17:26<Yes> place=written:nns@24:15
 keys  key=alias:A@17:26<Yes> root[0]=IC<bool, base_of_v>
-keys  key=alias:AI@22:26<No> rows=0 unaccounted=0
+keys  key=alias:AI@22:26<No> rows=0 unaccounted=0 cert=1
 keys  key=alias:AI@22:26<No> place=written:nns@27:34
 keys  key=alias:AI@22:26<No> root[0]=IC<bool, integral_v>
-keys  key=alias:AI@22:26<int> rows=0 unaccounted=0
+keys  key=alias:AI@22:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:AI@22:26<int> place=written:nns@27:15
 keys  key=alias:AI@22:26<int> root[0]=IC<bool, integral_v>
-keys  key=default:D@16:56<No>#1 rows=0 unaccounted=0
+keys  key=default:D@16:56<No>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:D@16:56<No>#1 delegation=var-init:base_of_v@11:44<Base, No>
 keys  key=default:D@16:56<No>#1 place=written:nns@23:33
 keys  key=default:D@16:56<No>#1 root[0]=false
-keys  key=default:D@16:56<Yes>#1 rows=0 unaccounted=0
+keys  key=default:D@16:56<Yes>#1 rows=0 unaccounted=0 cert=1
+keys  key=default:D@16:56<Yes>#1 delegation=var-init:base_of_v@11:44<Base, Yes>
 keys  key=default:D@16:56<Yes>#1 place=written:nns@23:15
 keys  key=default:D@16:56<Yes>#1 root[0]=true
-keys  key=default:DI@21:51<No>#1 rows=0 unaccounted=0
+keys  key=default:DI@21:51<No>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:DI@21:51<No>#1 place=written:nns@26:34
 keys  key=default:DI@21:51<No>#1 root[0]=false
-keys  key=default:DI@21:51<int>#1 rows=0 unaccounted=0
+keys  key=default:DI@21:51<int>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:DI@21:51<int>#1 place=written:nns@26:15
 keys  key=default:DI@21:51<int>#1 root[0]=true
-keys  key=nttp-type:N@18:64<No>#1 rows=0 unaccounted=0
+keys  key=nttp-type:N@18:64<No>#1 rows=0 unaccounted=0 cert=1
+keys  key=nttp-type:N@18:64<No>#1 delegation=var-init:base_of_v@11:44<Base, No>
 keys  key=nttp-type:N@18:64<No>#1 place=written:nns@25:33
 keys  key=nttp-type:N@18:64<No>#1 root[0]=IC<bool, base_of_v>
-keys  key=nttp-type:N@18:64<Yes>#1 rows=0 unaccounted=0
+keys  key=nttp-type:N@18:64<Yes>#1 rows=0 unaccounted=0 cert=1
+keys  key=nttp-type:N@18:64<Yes>#1 delegation=var-init:base_of_v@11:44<Base, Yes>
 keys  key=nttp-type:N@18:64<Yes>#1 place=written:nns@25:15
 keys  key=nttp-type:N@18:64<Yes>#1 root[0]=IC<bool, base_of_v>
-keys  key=var-init:base_of_v@11:44<Base, No> rows=0 unaccounted=0
+keys  key=var-init:base_of_v@11:44<Base, No> rows=0 unaccounted=0 cert=1
 keys  key=var-init:base_of_v@11:44<Base, No> place=unplaced reason=unswept:spec-replay
-keys  key=var-init:base_of_v@11:44<Base, Yes> rows=0 unaccounted=0
+keys  key=var-init:base_of_v@11:44<Base, Yes> rows=0 unaccounted=0 cert=1
 keys  key=var-init:base_of_v@11:44<Base, Yes> place=unplaced reason=unswept:spec-replay

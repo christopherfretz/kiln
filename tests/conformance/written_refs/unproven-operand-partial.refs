@@ -6,13 +6,13 @@
 15:12-15:15  type  'Yes' -> Yes@13:8 in=(anonymous)@15:15
 16:12-16:14  type  'No' -> No@14:8 in=(anonymous)@16:14
 18:23-18:24  type  'T' -> T@17:17 in=Inner::Inner<T>@18:26
-18:52-18:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@18:26 def=2+adl
+18:52-18:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@18:26 held def=2+adl
 18:52-18:57  expr  'probe' def=probe@15:6
 18:52-18:57  expr  'probe' def=probe@16:6
 18:52-18:57  expr  'probe' -> probe@15:6 spec=Inner<Yes>::Inner<Yes>@18:26 how=both adl-ns=:: adl-cls=Yes@13:8,Base@12:8 adl-bring=::<-Yes@13:8,Base@12:8 routes=ord(::->probe@15:6),adl-ns(::->probe@15:6)
 18:52-18:57  expr  'probe' -> probe@16:6 spec=Inner<No>::Inner<No>@18:26 how=both adl-ns=:: adl-cls=No@14:8 adl-bring=::<-No@14:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
 18:66-18:67  type  'U' -> U@18:19 in=Inner::Inner<T>@18:26
-18:58-18:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@18:26 def=1+adl
+18:58-18:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@18:26 held def=1+adl
 18:58-18:65  expr  'declval' def=declval@11:24
 18:58-18:65  expr  'declval' -> declval<No>@11:24 found=declval@11:24 spec=Inner<No>::Inner<No>@18:26 adl-ns= routes=ord(::->declval@11:24)
 18:58-18:65  expr  'declval' -> declval<Yes>@11:24 found=declval@11:24 spec=Inner<Yes>::Inner<Yes>@18:26 adl-ns= routes=ord(::->declval@11:24)
@@ -88,52 +88,52 @@
 35:37-35:39  type  'No' -> No@14:8 in=static_assert@35:1
 35:34-35:36  nns  'Rq' -> Rq@30:41 in=static_assert@35:1
 35:42-35:47  expr  'value' -> IC<bool, false>::value@10:56 q=35:34 in=static_assert@35:1
-keys  key=partial:N@25:27<No, void> rows=1 unaccounted=1 failed
+keys  key=partial:N@25:27<No, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:N@25:27<No, void> fail=sema_typename_nested_not_found at=25:63
 keys  key=partial:N@25:27<No, void> place=written:nns@32:33
 keys  key=partial:N@25:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:N@25:27<No, void> root[0]=No
 keys  key=partial:N@25:27<No, void> root[1]=failed
 keys  key=partial:N@25:27<No, void> unaccounted-misses=1
-keys  key=partial:N@25:27<Yes, void> rows=1 unaccounted=1
+keys  key=partial:N@25:27<Yes, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:N@25:27<Yes, void> place=written:nns@32:15
 keys  key=partial:N@25:27<Yes, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:N@25:27<Yes, void> root[0]=Yes
 keys  key=partial:N@25:27<Yes, void> root[1]=typename En<noexcept(W<Yes>())>::type
 keys  key=partial:N@25:27<Yes, void> unaccounted-misses=1
-keys  key=partial:Rq@31:27<No, void> rows=2 unaccounted=1 failed
+keys  key=partial:Rq@31:27<No, void> rows=2 unaccounted=1 failed cert=0
 keys  key=partial:Rq@31:27<No, void> fail=sema_typename_nested_not_found at=31:70
 keys  key=partial:Rq@31:27<No, void> place=written:nns@35:34
 keys  key=partial:Rq@31:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Rq@31:27<No, void> root[0]=No
 keys  key=partial:Rq@31:27<No, void> root[1]=failed
 keys  key=partial:Rq@31:27<No, void> unaccounted-misses=1
-keys  key=partial:Rq@31:27<Yes, void> rows=2 unaccounted=1
+keys  key=partial:Rq@31:27<Yes, void> rows=2 unaccounted=1 cert=0
 keys  key=partial:Rq@31:27<Yes, void> place=written:nns@35:15
 keys  key=partial:Rq@31:27<Yes, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Rq@31:27<Yes, void> root[0]=Yes
 keys  key=partial:Rq@31:27<Yes, void> root[1]=typename En<requires (Yes t) { }>::type
 keys  key=partial:Rq@31:27<Yes, void> unaccounted-misses=1
-keys  key=partial:S@27:27<No, void> rows=1 unaccounted=1 failed
+keys  key=partial:S@27:27<No, void> rows=1 unaccounted=1 failed cert=0
 keys  key=partial:S@27:27<No, void> fail=sema_typename_nested_not_found at=27:76
 keys  key=partial:S@27:27<No, void> place=written:nns@33:33
 keys  key=partial:S@27:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:S@27:27<No, void> root[0]=No
 keys  key=partial:S@27:27<No, void> root[1]=failed
 keys  key=partial:S@27:27<No, void> unaccounted-misses=1
-keys  key=partial:S@27:27<Yes, void> rows=1 unaccounted=1
+keys  key=partial:S@27:27<Yes, void> rows=1 unaccounted=1 cert=0
 keys  key=partial:S@27:27<Yes, void> place=written:nns@33:15
 keys  key=partial:S@27:27<Yes, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:S@27:27<Yes, void> root[0]=Yes
 keys  key=partial:S@27:27<Yes, void> root[1]=typename En<sizeof(Box<Yes>) == sizeof(int)>::type
 keys  key=partial:S@27:27<Yes, void> unaccounted-misses=1
-keys  key=partial:Tr@29:27<No, void> rows=1 unaccounted=0 failed
+keys  key=partial:Tr@29:27<No, void> rows=1 unaccounted=0 failed cert=1
 keys  key=partial:Tr@29:27<No, void> fail=sema_typename_nested_not_found at=29:74
 keys  key=partial:Tr@29:27<No, void> place=written:nns@34:34
 keys  key=partial:Tr@29:27<No, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Tr@29:27<No, void> root[0]=No
 keys  key=partial:Tr@29:27<No, void> root[1]=failed
-keys  key=partial:Tr@29:27<Yes, void> rows=1 unaccounted=0
+keys  key=partial:Tr@29:27<Yes, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:Tr@29:27<Yes, void> place=written:nns@34:15
 keys  key=partial:Tr@29:27<Yes, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:Tr@29:27<Yes, void> root[0]=Yes

@@ -12,12 +12,12 @@
 22:17-22:22  template  'tuple' -> tuple@9:28 in=static_assert@22:1
 22:15-22:16  nns  'X' -> X@15:36 in=static_assert@22:1
 22:42-22:43  expr  'v' -> X<tuple<n::S>, void (int)>::v@19:20 q=22:15 in=static_assert@22:1
-keys  key=partial:X@18:31<tuple<pack<>...>, void ()> rows=0 unaccounted=0
+keys  key=partial:X@18:31<tuple<pack<>...>, void ()> rows=0 unaccounted=0 cert=1
 keys  key=partial:X@18:31<tuple<pack<>...>, void ()> place=written:nns@21:15
 keys  key=partial:X@18:31<tuple<pack<>...>, void ()> place=unplaced reason=unrecorded-selection
 keys  key=partial:X@18:31<tuple<pack<>...>, void ()> root[0]=tuple<>
 keys  key=partial:X@18:31<tuple<pack<>...>, void ()> root[1]=void ()
-keys  key=partial:X@18:31<tuple<pack<n::S>...>, void (int)> rows=1 unaccounted=0
+keys  key=partial:X@18:31<tuple<pack<n::S>...>, void (int)> rows=1 unaccounted=0 cert=1
 keys  key=partial:X@18:31<tuple<pack<n::S>...>, void (int)> place=written:nns@22:15
 keys  key=partial:X@18:31<tuple<pack<n::S>...>, void (int)> place=unplaced reason=unrecorded-selection
 keys  key=partial:X@18:31<tuple<pack<n::S>...>, void (int)> root[0]=tuple<n::S>

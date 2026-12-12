@@ -378,7 +378,7 @@ impl Sema<'_, '_> {
     ) -> Option<kiln_ast::written_refs::TokenLessId> {
         let found = found.map(|f| self.ast.first(f)).filter(|&f| Some(f) != entity);
         let holder = Some(self.token_less_holder(cause, spec));
-        self.ast.written_refs.push_token_less(TokenLessSelection {
+        let id = self.ast.written_refs.push_token_less(TokenLessSelection {
             cause,
             loc,
             holder,
@@ -392,7 +392,17 @@ impl Sema<'_, '_> {
             role,
             how,
             flags,
-        })
+        })?;
+        // A row held by a template-keyed substitution's template is a
+        // made-by row (§18.14.12).
+        if let Some(s) = spec
+            && (entity.is_some() || how == RefLookup::Builtin)
+            && let Some((owner, Some(kind))) = self.written_spec_row()
+            && owner == s
+        {
+            self.note_key_scope_token_less(id, kind);
+        }
+        Some(id)
     }
 
     /// Pushes one token-less selection row after applying template/pattern

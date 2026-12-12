@@ -197,7 +197,10 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
-        let sig_eval = self.begin_extent(spec);
+        let sig_eval = self.begin_signature_extent(spec);
+        // The template's own declaration reads are the specialization's
+        // (spec/ast.md §18.14.11, WP-5062).
+        self.link_template_extent(tmpl);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -330,7 +333,7 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
-        let sig_eval = self.begin_extent(spec);
+        let sig_eval = self.begin_signature_extent(spec);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
@@ -533,6 +536,9 @@ impl Sema<'_, '_> {
                 sub.retype_params_from_pattern(&pp);
             }
             sub.sema.act_on_start_function_def(f);
+            // What the instantiated body of a `constexpr` function reads
+            // (spec/ast.md §18.14.11).
+            sub.sema.act_on_start_body_extent(f);
             let mut inits_failed = false;
             if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
                 // A constructor template's ctor-initializer, as a class
@@ -566,8 +572,9 @@ impl Sema<'_, '_> {
                 None
             };
             let b = sub.body(body);
+            sub.sema.act_on_finish_body_extent(f);
             if let Some(ks) = constexpr_body_key_scope {
-                sub.sema.close_constexpr_body_scope(ks, body, b);
+                sub.sema.close_constexpr_body_scope(ks, pdef, body, b);
                 sub.sema.key_scope_close_as(
                     ks,
                     true,

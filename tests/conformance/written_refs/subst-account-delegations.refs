@@ -74,51 +74,59 @@
 82:23-82:24  type  'S' -> S@22:8 in=static_assert@82:1
 82:15-82:22  nns  'PDefDep' -> PDefDep@69:41 in=static_assert@82:1
 82:27-82:28  expr  'v' -> PDefDep<S>::v@73:24 q=82:15 in=static_assert@82:1
-keys  key=alias:A1@12:26<S> rows=1 unaccounted=0
+keys  key=alias:A1@12:26<S> rows=1 unaccounted=0 cert=1
 keys  key=alias:A1@12:26<S> place=subst:alias:AOuter@13:26<S>
 keys  key=alias:A1@12:26<S> place=subst:partial:PAlias@37:27<S, int>
+keys  key=alias:A1@12:26<S> made=spec:12:43-12:44 type 'X' -> S::X@23:9 spec=A1@12:26
 keys  key=alias:A1@12:26<S> root[0]=typename S::X
-keys  key=alias:AOuter@13:26<S> rows=0 unaccounted=0
+keys  key=alias:AOuter@13:26<S> rows=0 unaccounted=0 cert=1
+keys  key=alias:AOuter@13:26<S> delegation=alias:A1@12:26<S>
 keys  key=alias:AOuter@13:26<S> place=subst:partial:PNestedAlias@44:27<S, int>
 keys  key=alias:AOuter@13:26<S> root[0]=A1<S>
-keys  key=default:DDep@19:52<S>#1 rows=1 unaccounted=0
+keys  key=default:DDep@19:52<S>#1 rows=1 unaccounted=0 cert=1
 keys  key=default:DDep@19:52<S>#1 place=subst:partial:PDefDep@72:27<S, void>
+keys  key=default:DDep@19:52<S>#1 made=spec:19:42-19:43 type 'X' -> S::X@23:9 spec=DDep@19:52
 keys  key=default:DDep@19:52<S>#1 root[0]=typename S::X
-keys  key=partial:PAlias@37:27<S, int> rows=0 unaccounted=0
+keys  key=partial:PAlias@37:27<S, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:PAlias@37:27<S, int> delegation=alias:A1@12:26<S>
 keys  key=partial:PAlias@37:27<S, int> place=written:nns@77:15
 keys  key=partial:PAlias@37:27<S, int> place=unplaced reason=unrecorded-selection
 keys  key=partial:PAlias@37:27<S, int> root[0]=S
 keys  key=partial:PAlias@37:27<S, int> root[1]=A1<S>
-keys  key=partial:PConceptDep@58:27<S, true> rows=0 unaccounted=0
+keys  key=partial:PConceptDep@58:27<S, true> rows=0 unaccounted=0 cert=1
+keys  key=partial:PConceptDep@58:27<S, true> delegation=sat:HasX@15:28<S>
 keys  key=partial:PConceptDep@58:27<S, true> place=written:nns@80:15
 keys  key=partial:PConceptDep@58:27<S, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PConceptDep@58:27<S, true> root[0]=S
 keys  key=partial:PConceptDep@58:27<S, true> root[1]=HasX<S>
-keys  key=partial:PConceptTriv@51:27<S, true> rows=0 unaccounted=0
+keys  key=partial:PConceptTriv@51:27<S, true> rows=0 unaccounted=0 cert=1
 keys  key=partial:PConceptTriv@51:27<S, true> place=written:nns@79:15
 keys  key=partial:PConceptTriv@51:27<S, true> place=unplaced reason=unrecorded-selection
 keys  key=partial:PConceptTriv@51:27<S, true> root[0]=S
 keys  key=partial:PConceptTriv@51:27<S, true> root[1]=TrueC<S>
-keys  key=partial:PDefDep@72:27<S, void> rows=1 unaccounted=0
+keys  key=partial:PDefDep@72:27<S, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:PDefDep@72:27<S, void> delegation=default:DDep@19:52<S>#1
 keys  key=partial:PDefDep@72:27<S, void> place=written:nns@82:15
 keys  key=partial:PDefDep@72:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PDefDep@72:27<S, void> root[0]=S
 keys  key=partial:PDefDep@72:27<S, void> root[1]=void_t<typename DDep<S>::type>
-keys  key=partial:PDefTriv@65:27<S, void> rows=1 unaccounted=0
+keys  key=partial:PDefTriv@65:27<S, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PDefTriv@65:27<S, void> place=written:nns@81:15
 keys  key=partial:PDefTriv@65:27<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PDefTriv@65:27<S, void> root[0]=S
 keys  key=partial:PDefTriv@65:27<S, void> root[1]=void_t<typename DTriv<S>::type>
-keys  key=partial:PNestedAlias@44:27<S, int> rows=0 unaccounted=0
+keys  key=partial:PNestedAlias@44:27<S, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:PNestedAlias@44:27<S, int> delegation=alias:AOuter@13:26<S>
 keys  key=partial:PNestedAlias@44:27<S, int> place=written:nns@78:15
 keys  key=partial:PNestedAlias@44:27<S, int> place=unplaced reason=unrecorded-selection
 keys  key=partial:PNestedAlias@44:27<S, int> root[0]=S
 keys  key=partial:PNestedAlias@44:27<S, int> root[1]=AOuter<S>
-keys  key=partial:PTriv@30:8<S, void> rows=1 unaccounted=0
+keys  key=partial:PTriv@30:8<S, void> rows=1 unaccounted=0 cert=1
 keys  key=partial:PTriv@30:8<S, void> place=written:nns@76:15
 keys  key=partial:PTriv@30:8<S, void> place=unplaced reason=unrecorded-selection
 keys  key=partial:PTriv@30:8<S, void> root[0]=S
 keys  key=partial:PTriv@30:8<S, void> root[1]=void_t<type_identity_t<typename S::X>>
-keys  key=sat:HasX@15:28<S> rows=1 unaccounted=0
+keys  key=sat:HasX@15:28<S> rows=1 unaccounted=0 cert=1
 keys  key=sat:HasX@15:28<S> place=subst:partial:PConceptDep@58:27<S, true>
+keys  key=sat:HasX@15:28<S> made=spec:15:58-15:59 type 'X' -> S::X@23:9 spec=HasX@15:28
 keys  key=sat:HasX@15:28<S> root[0]=requires { }

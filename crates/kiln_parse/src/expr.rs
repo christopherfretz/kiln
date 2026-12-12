@@ -495,6 +495,29 @@ impl Parser<'_, '_> {
         (Self::punct_of(self.tok_at(i + 1)) == Some(Punct::Ellipsis)).then_some(op)
     }
 
+    /// Runs `f` inside a construct whose expressions a type that can be
+    /// mangled may hold (spec/ast.md §18.12.8, WP-5114).
+    pub(crate) fn in_mangled_type<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.s.enter_mangled_type();
+        let r = f(self);
+        self.s.leave_mangled_type();
+        r
+    }
+
+    /// Runs `f` in a region that starts the position record of dependent
+    /// calls again (spec/ast.md §18.12.8): `unmangled` for a function body
+    /// or a default member initializer, else a class's member-specification.
+    pub(crate) fn in_mangle_region<T>(
+        &mut self,
+        unmangled: bool,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = self.s.enter_mangle_region(unmangled);
+        let r = f(self);
+        self.s.leave_mangle_region(saved);
+        r
+    }
+
     /// Runs `f` with `>` treated as an operator or not (clang's
     /// `GreaterThanIsOperatorScope`).
     pub(crate) fn with_greater_op<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {

@@ -5126,6 +5126,23 @@ here because the GCC cases reaching them are template tests:
   `ConstantExpr`, `ExprWithCleanups`, and `CXXBindTemporaryExpr`
   around written expressions (`CXXTemporaryObjectExpr`, `CallExpr`, etc.)
   stay intact because the shared inner expression is not rebuilt. The
+  full-expression of a `return` operand and of a default argument is the
+  exception: as clang's `TransformInitializer` does for them
+  (`TransformReturnStmt`, `SubstDefaultArgument`), the instantiation
+  strips the pattern's `ExprWithCleanups` before it substitutes the
+  operand (`Substituter::without_cleanups`), and the rebuilt `return` or
+  default argument finishes a full-expression of its own around the
+  operand's conversion. The pattern could not convert the operand to a
+  deduced or dependent return type or to a dependent parameter type, so
+  the instantiation does, and the operand's temporaries must outlive that
+  conversion ([class.temporary]/4). Before WP-5103 the conversion wrapped
+  the shared `ExprWithCleanups`: `return X(0).v;` in a generic lambda, a
+  lambda of a template or a function template with a deduced return type
+  read `v` after `X(0)` was destroyed, and constant evaluation rejected
+  it as a read outside its lifetime
+  (`tests/conformance/class.temporary/instantiated-return-temporary-constexpr-cxx17.cpp`,
+  `instantiated-return-temporary-constexpr.cpp`,
+  `instantiated-return-temporary-dangling.cpp`). The
   checks clang would redo by rebuilding it are replayed
   from what the definition recorded: designator warnings of a list
   (WP-196) and `-Wnull-dereference` (spec/sema.md §5.15, WP-235).

@@ -15,7 +15,7 @@
 22:39-22:46  type  'Partial' -> Partial@7:8 in=static_assert@22:1
 23:34-23:38  expr  'pick' -> pick<Complete, typename Complete::first, typename Complete::second>@16:5 found=pick@16:5 in=static_assert@23:1 how=both adl-ns=:: adl-cls=Complete@10:8 adl-bring=::<-Complete@10:8 routes=ord(::->pick@16:5),adl-ns(::->pick@16:5)
 23:39-23:47  type  'Complete' -> Complete@10:8 in=static_assert@23:1
-keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 rows=2 unaccounted=0 failed
+keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 fail=sema_typename_nested_not_found at=15:70
 keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 place=written:expr@21:20
 keys  key=deduce:pick(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Partial, int>#default2/e0 place=written:expr@22:34

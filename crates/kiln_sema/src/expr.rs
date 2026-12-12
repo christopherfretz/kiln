@@ -118,6 +118,15 @@ impl Sema<'_, '_> {
         n.kind() == ExprKind::RecoveryExpr || self.is_error_type(n.ty())
     }
 
+    /// Whether `x`, the result of a copy-initialization, failed in a
+    /// SFINAE context ([temp.deduct.general]/8): an error expression built
+    /// while the innermost trap is a SFINAE context, so the enclosing
+    /// expression fails the substitution in the immediate context instead
+    /// of being built over the recovery (WP-5119).
+    pub(crate) fn failed_in_sfinae(&self, x: ExprId) -> bool {
+        self.is_err_expr(x) && self.trap_now() == Some(crate::subst_failed::Trap::Sfinae)
+    }
+
     fn is_bitfield(&self, e: ExprId) -> bool {
         self.ast.exprs.get(e).object_kind() == ObjectKind::BitField
     }
@@ -7523,6 +7532,21 @@ impl Sema<'_, '_> {
                                 self.propagate_selection_attempts(probe_attempts);
                             }
                         }
+                        // [temp.deduct.general]/8: in a SFINAE context, an
+                        // argument whose copy-initialization failed (no
+                        // viable or a deleted converting constructor, an
+                        // inaccessible one) is a substitution failure in
+                        // the immediate context, so the call fails as the
+                        // class-source path's does, and no call is built
+                        // over the recovered argument for a partial
+                        // match's root to hold (a scoped enumeration
+                        // converted through a converting constructor,
+                        // WP-5119). Outside one the call is still built
+                        // over the recovery (clang keeps the call after an
+                        // access error).
+                        if self.failed_in_sfinae(x) {
+                            return None;
+                        }
                         conv_args.push(x);
                         continue;
                     }
@@ -8182,7 +8206,7 @@ impl Sema<'_, '_> {
         // a function body: its members declared so far are found (a
         // trailing return type naming `this->m`, [class.mem]/7).
         let collecting = self.push_attempt_collector();
-        if self.instantiation_fails(obj_ty, op_loc) {
+        if self.instantiation_fails_no_base_read(obj_ty, op_loc) {
             if collecting {
                 let attempts = self.pop_attempt_collector();
                 self.propagate_selection_attempts(attempts);
@@ -8208,8 +8232,10 @@ impl Sema<'_, '_> {
                 .iter()
                 .chain(&self.suspended_defining)
                 .any(|&d| self.ast.first(d) == self.ast.first(rec));
-        let complete =
-            resolved || self.this_outside_member_body(rec) || self.require_complete(obj_ty, op_loc);
+        // A lookup-only completion (rule B, spec/ast.md §18.14.11).
+        let complete = resolved
+            || self.this_outside_member_body(rec)
+            || self.require_complete_no_base_read(obj_ty, op_loc);
         if collecting {
             let attempts = self.pop_attempt_collector();
             if !attempts.is_empty() {
@@ -8348,6 +8374,8 @@ impl Sema<'_, '_> {
         loc: Loc,
         range: Option<kiln_source::Span>,
     ) -> bool {
+        // The layout read is a variable initialization's read (WP-5058).
+        self.note_var_init_type_read(ty);
         self.check_trait_operand_named(kind, Self::trait_name(kind), ty, loc, range)
     }
 

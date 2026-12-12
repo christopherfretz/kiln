@@ -206,6 +206,10 @@ impl Sema<'_, '_> {
         explain: bool,
     ) -> Option<AdlFacts> {
         let assoc = self.adl_associated_set_with(args, loc, explain);
+        // Rule B (spec/ast.md §18.14.11): the associated classes and
+        // namespaces, and so the hidden friends found, come from the
+        // base-specifier choice of each class whose bases were entered.
+        self.note_adl_bases_read(assoc.bases_expanded());
         let decls = self.ast.decls.len();
         let before = out.len();
         let (also, only) = self.adl_lookup_in(name, &assoc, out, explain, None);

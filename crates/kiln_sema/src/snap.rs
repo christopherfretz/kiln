@@ -91,13 +91,16 @@
 //! | `eval_replay` | transient | set inside `EvalSession::run` only (spec/eval-session.md §5.1) |
 //! | `key_scopes` | transient | the substitutions whose written-reference keys are being recorded (spec/ast.md §18.14.3); its buffer pool is scratch |
 //! | `alias_guide_scope` | transient | the written-reference owner during alias guide deduction |
+//! | `spec_key_kind` | transient | the made-by kind of the specialization key override (§18.14.12) |
 //! | `written_memos` | state | written lookups paired with the alias and constraint caches; active captures are transient |
 //! | `lmarks` | scratch | the lookup-time marks' switch and notes (spec/ast.md §18.17): the consumer sets its own, notes start empty |
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
 //! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `pending_friend_cmp`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
+//! | `mangled_types`, `unmangled_region`, `held_region` | transient | the constructs and region whose positions a mangled type may hold (spec/ast.md §18.12.8): zero and false at namespace scope |
 //! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
 //! | `agg_error_mark`, `agg_excess`, `agg_list_end`, `designator_pending`, `designated_depth`, `written_lists`, `init_entity`, `init_var`, `ctor_entity`, `ctor_diag_ty`, `direct_list_entity`, `list_param_note`, `list_ctor_active`, `ref_temp_note`, `mem_inits`, `initializing` | transient | the initialization being checked |
 //! | `cleanup`, `cleanup_saved`, `cleanup_marks` | transient | the cleanups of the full-expression being built |
+//! | `delayed_diag_seq` | scratch | monotonic sequence counter for interleaved delayed access and deprecation diagnostics |
 //! | `delayed_access`, `delayed_access_depth`, `delayed_deprecations`, `depr_points`, `depr_init`, `member_depr_init`, `exempt_next_delay` | transient | open access and deprecation delay points |
 //! | `explicit_conv`, `cast_ignores_base_access`, `speculative_friend`, `replaying_access`, `requires_access_replay`, `access_ctx`, `oper_override`, `arith_warning` | transient | set around one conversion or access check |
 //! | `trailing_notes`, `omitted_inits`, `diag_capture`, `subst_ledger`, `delayed_typos`, `typo_delay`, `open_specs`, `spec_failures`, `spec_exempt` | transient | diagnostics held for the construct being built |
@@ -252,7 +255,7 @@ macro_rules! sema_fields {
             order: [sections, ext_vector_typedefs, lambda_mangle, anon_namespaces,
                 typo_count, failures, access_checks, splice_fast, cfg_out, has_contracts],
             diag: [no_sanitize_not_global, attr_spellings, traits, exc_disabled_seen,
-                exc_disabled_pattern, call_recovery, nns_start, no_builtin_pending,
+                exc_disabled_pattern, call_recovery, nns_start, nns_shadowed_typedef, no_builtin_pending,
                 shadow_ctor, refs_minus_assign, attr_macros, handler_type_locs,
                 type_spec_locs, inline_fn_begin_locs, ref_locs, inner_chunk_locs,
                 pending_chunk_loc, constexpr_begin_locs, constinit_locs, empty_loop_bodies,
@@ -277,7 +280,7 @@ macro_rules! sema_fields {
                 requires_param_scopes, concept_uses, nsdmi_this, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
-                pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, immediate,
+                pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
                 decltype_calls, typeid_operands, pending_odr, ref_odr_at_build, potential_caps, misaligned,
                 deferred_call_refs, deferring_call_ref, deferring_template_id_use, classified_call_ref, extend_collector, agg_error_mark,
@@ -297,10 +300,10 @@ macro_rules! sema_fields {
                 friend_class_template, extraneous_tag_head, nested_tag, inst_enable_if,
                 declspec_nulls, image_texprs, bmi, extensions_silenced,
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
-                key_scopes, alias_guide_scope, nttp_resolve],
+                key_scopes, alias_guide_scope, spec_key_kind, nttp_resolve],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
-                written_walk_prov, lmarks, emitted_failures],
+                written_walk_prov, lmarks, emitted_failures, delayed_diag_seq],
             rebuilt: [spare_oven, classify_memo, begin_memo, imported_bodies_walked],
             reference: [diags],
             owned_root: [ast, oven],
@@ -653,6 +656,9 @@ macro_rules! root_impl {
                 self.inst.limits = limits;
                 self.inst.report.format = report_format;
                 self.inst.guard = guard;
+                // `templ` (its miss sets included) was replaced: advance
+                // the generation the trait-form memo is keyed by.
+                self.miss_sets_replaced();
                 self.sync_round_scope();
                 // The Oven's and these fields' ids index the AST decoded
                 // before them (spec/snap.md "Id ranges").

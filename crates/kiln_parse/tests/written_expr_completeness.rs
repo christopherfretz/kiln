@@ -1058,6 +1058,7 @@ fn regression_gate_written_refs_corpus_orphans() {
             let Some(ext) = extents.get(e) else { continue };
             if is_nttp_param_arg(&p.ast, e)
                 || is_synth_protocol_node(&p.ast, &p.sm, e, &protocol, &methods)
+                || is_implicit_list_element(&p.ast, &p.sm, e, ext)
             {
                 continue;
             }
@@ -1288,6 +1289,23 @@ fn is_synth_protocol_node(
         }
         _ => false,
     }
+}
+
+/// Whether `e` is an implicit element of a braced list: a value-initializing
+/// construction (no arguments) or a brace-elided sub-list whose whole extent
+/// is the `}` of the list it is an element of. Nothing of it is written, so
+/// no written node shares its extent; in a template's instantiation (a
+/// `T{}` whose `T` is an aggregate with a base or member that has a
+/// default constructor) no walk reaches it either, as the walks match an
+/// instantiated node by the extent of the pattern's written node.
+fn is_implicit_list_element(ast: &Ast, sm: &SourceManager, e: ExprId, ext: (Loc, Loc)) -> bool {
+    let empty_construct = ast.exprs.get(e).kind() == ExprKind::CXXConstructExpr
+        && ast.lists.iter::<ExprId>(ast.exprs.construct_args(e)).next().is_none();
+    (empty_construct || ast.exprs.get(e).kind() == ExprKind::InitListExpr)
+        && ext.0 == ext.1
+        && sm
+            .span_text(kiln_source::Span::new(ext.0, ext.0.with_offset(1)))
+            .is_some_and(|s| s == "}")
 }
 
 /// The name locations of the member functions that can be coroutines

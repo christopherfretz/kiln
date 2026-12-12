@@ -47,9 +47,9 @@
 41:53-41:55  using-decl  'IB' -> (dependent) q=41:46 in=ID::IB<type-parameter-0-0>@41:53 dep-lookup=type-member
 41:53-41:55  using-decl  'IB' -> IB<int>::IB@40:32 spec=ID<int>@41:27
 41:53-41:55  using-decl  'IB' -> IB<long>::IB@40:32 spec=ID<long>@41:27
-42:65-42:66  type  'T' -> T@42:17 in=Unk::tag@42:39
-42:63-42:64  template  'W' -> W@14:27 in=Unk::tag@42:39
-42:45-42:47  template  'IC' -> IC@13:32 in=Unk::tag@42:39
+42:53-42:54  type  'T' -> T@42:17 in=Unk::tag@42:60
+42:51-42:52  template  'W' -> W@14:27 in=Unk::tag@42:60
+42:33-42:35  template  'IC' -> IC@13:32 in=Unk::tag@42:60
 43:52-43:53  type  'T' -> T@43:17 in=DM::DM<T>@43:82
 43:75-43:76  type  'U' -> U@43:48 in=DM::DM<T>@43:82
 43:73-43:74  template  'W' -> W@14:27 in=DM::DM<T>@43:82
@@ -250,184 +250,185 @@
 152:24-152:29  template  'DDtor' -> DDtor@36:27 in=m9@152:7
 152:19-152:23  template  'Wrap' -> Wrap@52:27 in=m9@152:7
 152:12-152:18  template  'NtDtor' -> NtDtor@68:26 in=m9@152:7
-keys  key=alias:Asg@60:35<Plain &, const Plain &> rows=0 unaccounted=0
+keys  key=alias:Asg@60:35<Plain &, const Plain &> rows=0 unaccounted=0 cert=1
 keys  key=alias:Asg@60:35<Plain &, const Plain &> place=written:template@86:12
 keys  key=alias:Asg@60:35<Plain &, const Plain &> root[0]=IC<bool, __is_assignable(Plain &, const Plain &)>
-keys  key=alias:BaseOf@70:35<CleanBox<int>, Derived<int>> rows=0 unaccounted=0
+keys  key=alias:BaseOf@70:35<CleanBox<int>, Derived<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:BaseOf@70:35<CleanBox<int>, Derived<int>> place=written:template@94:13
 keys  key=alias:BaseOf@70:35<CleanBox<int>, Derived<int>> root[0]=IC<bool, __is_base_of(CleanBox<int>, Derived<int>)>
-keys  key=alias:Complete@73:26<CleanBox<int>> rows=0 unaccounted=1
+keys  key=alias:Complete@73:26<CleanBox<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Complete@73:26<CleanBox<int>> place=written:template@119:12
 keys  key=alias:Complete@73:26<CleanBox<int>> root[0]=IC<bool, __is_complete_type(CleanBox<int>)>
 keys  key=alias:Complete@73:26<CleanBox<int>> unaccounted-misses=1
-keys  key=alias:Conv@61:35<int, Plain> rows=0 unaccounted=0
+keys  key=alias:Conv@61:35<int, Plain> rows=0 unaccounted=0 cert=1
 keys  key=alias:Conv@61:35<int, Plain> place=written:template@87:12
 keys  key=alias:Conv@61:35<int, Plain> root[0]=IC<bool, __is_convertible(int, Plain)>
-keys  key=alias:Ctor0@56:26<HasDM<int>> rows=0 unaccounted=1
+keys  key=alias:Ctor0@56:26<HasDM<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor0@56:26<HasDM<int>> place=written:template@139:12
 keys  key=alias:Ctor0@56:26<HasDM<int>> root[0]=IC<bool, __is_constructible(HasDM<int>)>
 keys  key=alias:Ctor0@56:26<HasDM<int>> unaccounted-misses=1
-keys  key=alias:Ctor0b@57:26<HasDM<int>> rows=0 unaccounted=1
+keys  key=alias:Ctor0b@57:26<HasDM<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor0b@57:26<HasDM<int>> place=written:template@140:12
 keys  key=alias:Ctor0b@57:26<HasDM<int>> root[0]=IC<bool, __is_constructible(HasDM<int>)>
 keys  key=alias:Ctor0b@57:26<HasDM<int>> unaccounted-misses=1
-keys  key=alias:Ctor2@55:35<CleanBox<long>, long> rows=0 unaccounted=0
+keys  key=alias:Ctor2@55:35<CleanBox<long>, long> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor2@55:35<CleanBox<long>, long> place=written:template@127:12
 keys  key=alias:Ctor2@55:35<CleanBox<long>, long> root[0]=IC<bool, __is_constructible(CleanBox<long>, long)>
-keys  key=alias:Ctor2@55:35<IDm<int>, int> rows=0 unaccounted=1
+keys  key=alias:Ctor2@55:35<IDm<int>, int> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor2@55:35<IDm<int>, int> place=written:template@142:12
 keys  key=alias:Ctor2@55:35<IDm<int>, int> root[0]=IC<bool, __is_constructible(IDm<int>, int)>
 keys  key=alias:Ctor2@55:35<IDm<int>, int> unaccounted-misses=1
-keys  key=alias:Ctor2@55:35<Unk<int>, int> rows=0 unaccounted=1
+keys  key=alias:Ctor2@55:35<Unk<int>, int> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor2@55:35<Unk<int>, int> place=written:template@125:12
 keys  key=alias:Ctor2@55:35<Unk<int>, int> root[0]=IC<bool, __is_constructible(Unk<int>, int)>
 keys  key=alias:Ctor2@55:35<Unk<int>, int> unaccounted-misses=1
-keys  key=alias:Ctor@54:35<CleanBox<int>, int> rows=0 unaccounted=0
+keys  key=alias:Ctor@54:35<CleanBox<int>, int> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@54:35<CleanBox<int>, int> place=written:template@83:12
 keys  key=alias:Ctor@54:35<CleanBox<int>, int> root[0]=IC<bool, __is_constructible(CleanBox<int>, int)>
-keys  key=alias:Ctor@54:35<CleanBox<long>, long> rows=0 unaccounted=0
+keys  key=alias:Ctor@54:35<CleanBox<long>, long> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@54:35<CleanBox<long>, long> place=written:template@126:12
 keys  key=alias:Ctor@54:35<CleanBox<long>, long> root[0]=IC<bool, __is_constructible(CleanBox<long>, long)>
-keys  key=alias:Ctor@54:35<Del, int> rows=0 unaccounted=0
+keys  key=alias:Ctor@54:35<Del, int> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@54:35<Del, int> place=written:template@97:13
 keys  key=alias:Ctor@54:35<Del, int> root[0]=IC<bool, __is_constructible(Del, int)>
-keys  key=alias:Ctor@54:35<DelT<int>, int> rows=0 unaccounted=0
+keys  key=alias:Ctor@54:35<DelT<int>, int> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@54:35<DelT<int>, int> place=written:template@98:13
 keys  key=alias:Ctor@54:35<DelT<int>, int> root[0]=IC<bool, __is_constructible(DelT<int>, int)>
-keys  key=alias:Ctor@54:35<IDm<int>, int> rows=0 unaccounted=1
+keys  key=alias:Ctor@54:35<IDm<int>, int> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@54:35<IDm<int>, int> place=written:template@141:12
 keys  key=alias:Ctor@54:35<IDm<int>, int> root[0]=IC<bool, __is_constructible(IDm<int>, int)>
 keys  key=alias:Ctor@54:35<IDm<int>, int> unaccounted-misses=1
-keys  key=alias:Ctor@54:35<Plain, int> rows=0 unaccounted=0
+keys  key=alias:Ctor@54:35<Plain, int> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@54:35<Plain, int> place=written:template@82:12
 keys  key=alias:Ctor@54:35<Plain, int> root[0]=IC<bool, __is_constructible(Plain, int)>
-keys  key=alias:Ctor@54:35<Priv, int> rows=0 unaccounted=0
+keys  key=alias:Ctor@54:35<Priv, int> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@54:35<Priv, int> place=written:template@95:13
 keys  key=alias:Ctor@54:35<Priv, int> root[0]=IC<bool, __is_constructible(Priv, int)>
-keys  key=alias:Ctor@54:35<PrivT<int>, int> rows=0 unaccounted=0
+keys  key=alias:Ctor@54:35<PrivT<int>, int> rows=0 unaccounted=0 cert=1
 keys  key=alias:Ctor@54:35<PrivT<int>, int> place=written:template@96:13
 keys  key=alias:Ctor@54:35<PrivT<int>, int> root[0]=IC<bool, __is_constructible(PrivT<int>, int)>
-keys  key=alias:Ctor@54:35<Unk<int>, int> rows=0 unaccounted=1
+keys  key=alias:Ctor@54:35<Unk<int>, int> rows=0 unaccounted=1 cert=0
 keys  key=alias:Ctor@54:35<Unk<int>, int> place=written:template@124:12
 keys  key=alias:Ctor@54:35<Unk<int>, int> root[0]=IC<bool, __is_constructible(Unk<int>, int)>
 keys  key=alias:Ctor@54:35<Unk<int>, int> unaccounted-misses=1
-keys  key=alias:Empty2@65:26<CleanBox<short>> rows=0 unaccounted=0
+keys  key=alias:Empty2@65:26<CleanBox<short>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty2@65:26<CleanBox<short>> place=written:template@131:12
 keys  key=alias:Empty2@65:26<CleanBox<short>> root[0]=IC<bool, __is_empty(CleanBox<short>)>
-keys  key=alias:Empty2@65:26<Unk<long>> rows=0 unaccounted=1
+keys  key=alias:Empty2@65:26<Unk<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty2@65:26<Unk<long>> place=written:template@129:12
 keys  key=alias:Empty2@65:26<Unk<long>> root[0]=IC<bool, __is_empty(Unk<long>)>
 keys  key=alias:Empty2@65:26<Unk<long>> unaccounted-misses=1
-keys  key=alias:Empty@64:26<CleanBox<short>> rows=0 unaccounted=0
+keys  key=alias:Empty@64:26<CleanBox<short>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@64:26<CleanBox<short>> place=written:template@130:12
 keys  key=alias:Empty@64:26<CleanBox<short>> root[0]=IC<bool, __is_empty(CleanBox<short>)>
-keys  key=alias:Empty@64:26<Plain> rows=0 unaccounted=0
+keys  key=alias:Empty@64:26<Plain> rows=0 unaccounted=0 cert=1
 keys  key=alias:Empty@64:26<Plain> place=written:template@89:12
 keys  key=alias:Empty@64:26<Plain> root[0]=IC<bool, __is_empty(Plain)>
-keys  key=alias:Empty@64:26<Unk<long>> rows=0 unaccounted=1
+keys  key=alias:Empty@64:26<Unk<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Empty@64:26<Unk<long>> place=written:template@128:12
 keys  key=alias:Empty@64:26<Unk<long>> root[0]=IC<bool, __is_empty(Unk<long>)>
 keys  key=alias:Empty@64:26<Unk<long>> unaccounted-misses=1
-keys  key=alias:EqTriv@71:26<OL<int>> rows=0 unaccounted=1
+keys  key=alias:EqTriv@71:26<OL<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:EqTriv@71:26<OL<int>> place=written:template@143:12
 keys  key=alias:EqTriv@71:26<OL<int>> root[0]=IC<bool, __is_trivially_equality_comparable(OL<int>)>
 keys  key=alias:EqTriv@71:26<OL<int>> unaccounted-misses=1
-keys  key=alias:Final@66:26<CleanBox<int>> rows=0 unaccounted=0
+keys  key=alias:Final@66:26<CleanBox<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:Final@66:26<CleanBox<int>> place=written:template@90:12
 keys  key=alias:Final@66:26<CleanBox<int>> root[0]=IC<bool, __is_final(CleanBox<int>)>
-keys  key=alias:Inv@63:35<void (*)(Plain), int> rows=0 unaccounted=0
+keys  key=alias:Inv@63:35<void (*)(Plain), int> rows=0 unaccounted=0 cert=1
 keys  key=alias:Inv@63:35<void (*)(Plain), int> place=written:template@88:12
 keys  key=alias:Inv@63:35<void (*)(Plain), int> root[0]=IC<bool, __is_invocable(void (*)(Plain), int)>
-keys  key=alias:NdA@77:26<int> rows=0 unaccounted=1
+keys  key=alias:NdA@77:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:NdA@77:26<int> place=written:template@121:13
 keys  key=alias:NdA@77:26<int> root[0]=IC<bool, __is_constructible(Plain, int) && sizeof(int) != 0>
 keys  key=alias:NdA@77:26<int> unaccounted-misses=1
-keys  key=alias:NtConv@62:35<ConvOp<int>, int> rows=0 unaccounted=1
+keys  key=alias:NtConv@62:35<ConvOp<int>, int> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtConv@62:35<ConvOp<int>, int> place=written:template@112:12
 keys  key=alias:NtConv@62:35<ConvOp<int>, int> root[0]=IC<bool, __is_nothrow_convertible(ConvOp<int>, int)>
 keys  key=alias:NtConv@62:35<ConvOp<int>, int> unaccounted-misses=1
-keys  key=alias:NtCtor0@58:26<NoexMem<int>> rows=0 unaccounted=1
+keys  key=alias:NtCtor0@58:26<NoexMem<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<NoexMem<int>> place=written:template@111:12
 keys  key=alias:NtCtor0@58:26<NoexMem<int>> root[0]=IC<bool, __is_nothrow_constructible(NoexMem<int>)>
 keys  key=alias:NtCtor0@58:26<NoexMem<int>> unaccounted-misses=1
-keys  key=alias:NtCtor0@58:26<NoexMem<long>> rows=0 unaccounted=1
+keys  key=alias:NtCtor0@58:26<NoexMem<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<NoexMem<long>> place=written:template@149:12
 keys  key=alias:NtCtor0@58:26<NoexMem<long>> root[0]=IC<bool, __is_nothrow_constructible(NoexMem<long>)>
 keys  key=alias:NtCtor0@58:26<NoexMem<long>> unaccounted-misses=1
-keys  key=alias:NtCtor0@58:26<Nsdmi<int>> rows=0 unaccounted=1
+keys  key=alias:NtCtor0@58:26<Nsdmi<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<Nsdmi<int>> place=written:template@113:12
 keys  key=alias:NtCtor0@58:26<Nsdmi<int>> root[0]=IC<bool, __is_nothrow_constructible(Nsdmi<int>)>
 keys  key=alias:NtCtor0@58:26<Nsdmi<int>> unaccounted-misses=1
-keys  key=alias:NtCtor0@58:26<NsdmiClean<int>> rows=0 unaccounted=0
+keys  key=alias:NtCtor0@58:26<NsdmiClean<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor0@58:26<NsdmiClean<int>> place=written:template@99:13
 keys  key=alias:NtCtor0@58:26<NsdmiClean<int>> root[0]=IC<bool, __is_nothrow_constructible(NsdmiClean<int>)>
-keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> rows=0 unaccounted=1
+keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> place=written:template@114:12
 keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> root[0]=IC<bool, __is_nothrow_constructible(NsdmiFixed<int>)>
 keys  key=alias:NtCtor0@58:26<NsdmiFixed<int>> unaccounted-misses=1
-keys  key=alias:NtCtor0@58:26<UsesEqC> rows=0 unaccounted=0
+keys  key=alias:NtCtor0@58:26<UsesEqC> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor0@58:26<UsesEqC> place=written:template@100:13
 keys  key=alias:NtCtor0@58:26<UsesEqC> root[0]=IC<bool, __is_nothrow_constructible(UsesEqC)>
-keys  key=alias:NtCtor0@58:26<UsesEqD2> rows=0 unaccounted=1
+keys  key=alias:NtCtor0@58:26<UsesEqD2> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<UsesEqD2> place=written:template@150:12
 keys  key=alias:NtCtor0@58:26<UsesEqD2> root[0]=IC<bool, __is_nothrow_constructible(UsesEqD2)>
 keys  key=alias:NtCtor0@58:26<UsesEqD2> unaccounted-misses=1
-keys  key=alias:NtCtor0@58:26<UsesEqD> rows=0 unaccounted=1
+keys  key=alias:NtCtor0@58:26<UsesEqD> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor0@58:26<UsesEqD> place=written:template@116:12
 keys  key=alias:NtCtor0@58:26<UsesEqD> root[0]=IC<bool, __is_nothrow_constructible(UsesEqD)>
 keys  key=alias:NtCtor0@58:26<UsesEqD> unaccounted-misses=1
-keys  key=alias:NtCtor@59:35<CleanBox<int>, const CleanBox<int> &> rows=0 unaccounted=0
+keys  key=alias:NtCtor@59:35<CleanBox<int>, const CleanBox<int> &> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@59:35<CleanBox<int>, const CleanBox<int> &> place=written:template@85:12
 keys  key=alias:NtCtor@59:35<CleanBox<int>, const CleanBox<int> &> root[0]=IC<bool, __is_nothrow_constructible(CleanBox<int>, const CleanBox<int> &)>
-keys  key=alias:NtCtor@59:35<ID<int>, int> rows=0 unaccounted=1
+keys  key=alias:NtCtor@59:35<ID<int>, int> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor@59:35<ID<int>, int> place=written:template@117:12
 keys  key=alias:NtCtor@59:35<ID<int>, int> root[0]=IC<bool, __is_nothrow_constructible(ID<int>, int)>
 keys  key=alias:NtCtor@59:35<ID<int>, int> unaccounted-misses=1
-keys  key=alias:NtCtor@59:35<ID<long>, int> rows=0 unaccounted=1
+keys  key=alias:NtCtor@59:35<ID<long>, int> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtCtor@59:35<ID<long>, int> place=written:template@151:12
 keys  key=alias:NtCtor@59:35<ID<long>, int> root[0]=IC<bool, __is_nothrow_constructible(ID<long>, int)>
 keys  key=alias:NtCtor@59:35<ID<long>, int> unaccounted-misses=1
-keys  key=alias:NtCtor@59:35<IDc<int>, int> rows=0 unaccounted=0
+keys  key=alias:NtCtor@59:35<IDc<int>, int> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@59:35<IDc<int>, int> place=written:template@101:13
 keys  key=alias:NtCtor@59:35<IDc<int>, int> root[0]=IC<bool, __is_nothrow_constructible(IDc<int>, int)>
-keys  key=alias:NtCtor@59:35<Plain, int> rows=0 unaccounted=0
+keys  key=alias:NtCtor@59:35<Plain, int> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtCtor@59:35<Plain, int> place=written:template@84:12
 keys  key=alias:NtCtor@59:35<Plain, int> root[0]=IC<bool, __is_nothrow_constructible(Plain, int)>
-keys  key=alias:NtDtor@68:26<CleanBox<int>> rows=0 unaccounted=0
+keys  key=alias:NtDtor@68:26<CleanBox<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:NtDtor@68:26<CleanBox<int>> place=written:template@92:13
 keys  key=alias:NtDtor@68:26<CleanBox<int>> root[0]=IC<bool, __is_nothrow_destructible(CleanBox<int>)>
-keys  key=alias:NtDtor@68:26<DDtor<int>> rows=0 unaccounted=1
+keys  key=alias:NtDtor@68:26<DDtor<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtDtor@68:26<DDtor<int>> place=written:template@115:12
 keys  key=alias:NtDtor@68:26<DDtor<int>> root[0]=IC<bool, __is_nothrow_destructible(DDtor<int>)>
 keys  key=alias:NtDtor@68:26<DDtor<int>> unaccounted-misses=1
-keys  key=alias:NtDtor@68:26<Wrap<DDtor<long>>> rows=0 unaccounted=1
+keys  key=alias:NtDtor@68:26<Wrap<DDtor<long>>> rows=0 unaccounted=1 cert=0
 keys  key=alias:NtDtor@68:26<Wrap<DDtor<long>>> place=written:template@152:12
 keys  key=alias:NtDtor@68:26<Wrap<DDtor<long>>> root[0]=IC<bool, __is_nothrow_destructible(Wrap<DDtor<long>>)>
 keys  key=alias:NtDtor@68:26<Wrap<DDtor<long>>> unaccounted-misses=1
-keys  key=alias:PolyT@69:26<Poly<int>> rows=0 unaccounted=0
+keys  key=alias:PolyT@69:26<Poly<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:PolyT@69:26<Poly<int>> place=written:template@93:13
 keys  key=alias:PolyT@69:26<Poly<int>> root[0]=IC<bool, __is_polymorphic(Poly<int>)>
-keys  key=alias:ReadNtV@76:26<Nsdmi<long>> rows=0 unaccounted=1
+keys  key=alias:ReadNtV@76:26<Nsdmi<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:ReadNtV@76:26<Nsdmi<long>> place=written:template@120:13
 keys  key=alias:ReadNtV@76:26<Nsdmi<long>> root[0]=IC<bool, ntctor_v>
 keys  key=alias:ReadNtV@76:26<Nsdmi<long>> unaccounted-misses=1
-keys  key=alias:ReadNtV@76:26<NsdmiClean<long>> rows=0 unaccounted=0
+keys  key=alias:ReadNtV@76:26<NsdmiClean<long>> rows=0 unaccounted=0 cert=1
+keys  key=alias:ReadNtV@76:26<NsdmiClean<long>> delegation=var-init:ntctor_v@75:35<NsdmiClean<long>>
 keys  key=alias:ReadNtV@76:26<NsdmiClean<long>> place=written:template@102:13
 keys  key=alias:ReadNtV@76:26<NsdmiClean<long>> root[0]=IC<bool, ntctor_v>
-keys  key=alias:Struct@72:26<CleanBox<int>> rows=0 unaccounted=1
+keys  key=alias:Struct@72:26<CleanBox<int>> rows=0 unaccounted=1 cert=0
 keys  key=alias:Struct@72:26<CleanBox<int>> place=written:template@118:12
 keys  key=alias:Struct@72:26<CleanBox<int>> root[0]=IC<bool, __builtin_is_structural(CleanBox<int>)>
 keys  key=alias:Struct@72:26<CleanBox<int>> unaccounted-misses=1
-keys  key=alias:TrivCopy@67:26<CleanBox<int>> rows=0 unaccounted=0
+keys  key=alias:TrivCopy@67:26<CleanBox<int>> rows=0 unaccounted=0 cert=1
 keys  key=alias:TrivCopy@67:26<CleanBox<int>> place=written:template@91:13
 keys  key=alias:TrivCopy@67:26<CleanBox<int>> root[0]=IC<bool, __is_trivially_copyable(CleanBox<int>)>
-keys  key=base-clause:CtorBase@74:27<CleanBox<int>> rows=0 unaccounted=0
+keys  key=base-clause:CtorBase@74:27<CleanBox<int>> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:CtorBase@74:27<CleanBox<int>> place=unplaced reason=class-definition
 keys  key=base-clause:CtorBase@74:27<CleanBox<int>> root[0]=IC<bool, __is_constructible(CleanBox<int>, int)>
-keys  key=base-clause:CtorBase@74:27<Plain> rows=0 unaccounted=0
+keys  key=base-clause:CtorBase@74:27<Plain> rows=0 unaccounted=0 cert=1
 keys  key=base-clause:CtorBase@74:27<Plain> place=unplaced reason=class-definition
 keys  key=base-clause:CtorBase@74:27<Plain> root[0]=IC<bool, __is_constructible(Plain, int)>
-keys  key=var-init:ntctor_v@75:35<NsdmiClean<long>> rows=0 unaccounted=0
+keys  key=var-init:ntctor_v@75:35<NsdmiClean<long>> rows=0 unaccounted=0 cert=1
 keys  key=var-init:ntctor_v@75:35<NsdmiClean<long>> place=unplaced reason=unswept:spec-replay
 token-less  15:59  builtin-conversion -> (builtin) in=f@15:34 how=builtin
 token-less  26:45  defaulted-cmp-member[0] -> (builtin) in=EqC::operator==@26:45 spec=EqC<int>@26:27 how=builtin routes=none

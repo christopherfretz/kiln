@@ -14,7 +14,7 @@
 20:39-20:43  type  'Both' -> Both@13:8 in=static_assert@20:1
 21:34-21:38  expr  'pick' -> pick<Single>@16:36 found=pick@16:36 in=static_assert@21:1 how=both adl-ns=:: adl-cls=Single@14:8,BaseA@7:8 adl-bring=::<-Single@14:8,BaseA@7:8 routes=ord(::->pick@16:36),adl-ns(::->pick@16:36)
 21:39-21:45  type  'Single' -> Single@14:8 in=static_assert@21:1
-keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 fail=sema_ambiguous_member_types at=16:31
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 place=written:expr@19:20
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 place=written:expr@20:34

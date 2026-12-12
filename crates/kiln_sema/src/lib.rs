@@ -45,6 +45,7 @@ mod class_b_attrs;
 mod cleanup_attr;
 mod code_model;
 mod complex;
+mod concept_operands;
 mod const_init_attr;
 mod consteval;
 mod consteval_block;
@@ -226,10 +227,12 @@ pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};
 pub use template_id_typo::TemplateIdTypo;
 pub use vector_ops::LaxVectorConversions;
-pub use written_keys::{AttemptBuf, ShadowFailedRepeat};
+pub use written_keys::{AttemptBuf, PartRead, ShadowFailedRepeat, TagHeadReads};
 #[cfg(feature = "inst-work-counter")]
 #[doc(hidden)]
-pub use written_keys::{inst_event_work, reset_inst_event_work};
+pub use written_keys::{
+    inst_event_work, reset_inst_event_work, reset_trait_init_work, trait_init_work,
+};
 pub use written_refs::MeasuredName;
 
 /// A delayed-typo diagnostic held for the end of its full-expression
@@ -465,6 +468,10 @@ pub struct Sema<'a, 'sm> {
     /// 22's point of instantiation for a class or enumeration completed
     /// as a qualifier (`Sema::nns_poi`).
     pub nns_start: Option<Loc>,
+    /// The typedef or alias the last written nested-name-specifier
+    /// component's lookup found through a using-declaration, which that
+    /// component's use does not diagnose ([`Sema::act_on_nns_component_use`]).
+    pub(crate) nns_shadowed_typedef: Option<DeclId>,
     /// GCC's implicit library builtins (`-stdlib=libstdc++`, WP-380): a
     /// call of a recognized C library `ceil` / `floor` / `trunc` /
     /// `round` / `fabs` / `fmin` / `fmax` / `copysign` function folds in
@@ -625,6 +632,16 @@ pub struct Sema<'a, 'sm> {
     pub(crate) func: Option<stmt::FnState>,
     /// Depth of unevaluated operands (`sizeof`, `alignof`).
     pub(crate) unevaluated: u32,
+    /// Depth of the constructs being parsed whose expressions a type that
+    /// can be mangled may hold (spec/ast.md §18.12.8, WP-5114).
+    pub(crate) mangled_types: u32,
+    /// The innermost region being parsed is one no mangled type holds (a
+    /// function body, a default member initializer; spec/ast.md §18.12.8).
+    pub(crate) unmangled_region: bool,
+    /// A region being parsed was entered inside a mangled type (a lambda's
+    /// body in a `decltype` operand): everything in it is held, nested
+    /// regions included (spec/ast.md §18.12.8).
+    pub(crate) held_region: bool,
     /// The id-expression being built is a qualified name that is the
     /// whole operand of unary `&` ([`Sema::act_on_id_expression_in`]).
     pub(crate) address_operand: bool,
@@ -643,10 +660,15 @@ pub struct Sema<'a, 'sm> {
     /// there (`init_dtor.rs`).
     /// The unrecoverable error count when the outermost braced list
     /// being checked started: clang's `InitListChecker::hadError`, which
-    /// suppresses "excess elements" once an element failed (WP-420).
-    pub(crate) agg_error_mark: Option<u32>,
+    /// suppresses "excess elements" once an element failed (WP-420); and
+    /// the instantiation depth it started at. A list checked at another
+    /// depth (by an instantiation an element needed) saves this and
+    /// [`Sema::agg_excess`], starts its own, and restores them (WP-5119).
+    pub(crate) agg_error_mark: Option<(u32, usize)>,
     /// An initializer clause was left over in the outermost braced list
-    /// being checked: the initialization failed (clang's `hadError`).
+    /// being checked at this depth, or (despite the name) an element of
+    /// it failed in a SFINAE context, where its error is trapped, not
+    /// counted: the initialization failed (clang's `hadError`).
     pub(crate) agg_excess: std::cell::Cell<bool>,
     pub(crate) agg_list_end: Option<Loc>,
     /// Depth of immediate function contexts ([expr.const]/16) entered
@@ -1039,6 +1061,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) key_scopes: written_keys::KeyScopes,
     /// The written-reference owner while deducing an alias guide.
     pub(crate) alias_guide_scope: Option<written_specs::AliasGuideScope>,
+    /// The made-by kind of the rows recorded under the specialization key
+    /// override (`WrittenRefs::spec_key`) it was set with (§18.14.12).
+    pub(crate) spec_key_kind: Option<((u32, DeclId), kiln_ast::written_refs::SpecUnkeyedKind)>,
     /// Live-cache provenance for alias substitution and constraints.
     pub(crate) written_memos: written_memos::WrittenMemos,
     /// The lookup-time marks' notes (spec/ast.md §18.17); empty with the
@@ -1144,17 +1169,21 @@ pub struct Sema<'a, 'sm> {
     /// Special-member state (spec/sema-class.md §8.3).
     pub(crate) special: class::SpecialState,
     /// Access checks delayed until their declaration exists
-    /// (spec/sema-class.md §2.4).
-    pub(crate) delayed_access: Vec<class::AccessCheck>,
+    /// (spec/sema-class.md §2.4), tagged with a recording sequence number.
+    pub(crate) delayed_access: Vec<(u64, class::AccessCheck)>,
     /// `delayed_access.len()`, the context and whether the checks are
     /// dropped ([temp.spec.general]/6) at each open delay point,
     /// innermost last.
     pub(crate) delayed_access_depth: Vec<(usize, DeclId, bool)>,
     /// Deprecation warnings held by the open delay points (with the
-    /// 1-based depth of the point holding them), emitted when the
-    /// declaration they belong to is formed and is not deprecated
-    /// (spec/sema.md "Deprecation warnings").
-    pub(crate) delayed_deprecations: Vec<(usize, Diag, bool)>,
+    /// 1-based depth of the point holding them and a recording sequence
+    /// number), emitted when the declaration they belong to is formed
+    /// and is not deprecated (spec/sema.md "Deprecation warnings").
+    pub(crate) delayed_deprecations: Vec<(usize, Diag, bool, u64)>,
+    /// Monotonic sequence counter shared by `delayed_access` and
+    /// `delayed_deprecations` so interleaved delayed diagnostics flush in
+    /// recording order (clang's single `ParsingDeclRAIIObject` pool).
+    pub(crate) delayed_diag_seq: u64,
     /// The open deprecation delay points: the context each was opened in.
     pub(crate) depr_points: Vec<(DeclId, bool, Option<DeclId>)>,
     /// The declaration whose initializer is being parsed: a use in it is
@@ -1741,6 +1770,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             x86_features: Vec::new(),
             target_attr_features: |_, _, _| Vec::new(),
             nns_start: None,
+            nns_shadowed_typedef: None,
             gnu_lib_builtins: false,
             no_builtin: false,
             sized_deallocation: true,
@@ -1783,6 +1813,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             ctx: tu,
             func: None,
             unevaluated: 0,
+            mangled_types: 0,
+            unmangled_region: false,
+            held_region: false,
             address_operand: false,
             deref_after_amp: false,
             volatile_assigns: Vec::new(),
@@ -1877,6 +1910,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             eval_replay: None,
             key_scopes: written_keys::KeyScopes::default(),
             alias_guide_scope: None,
+            spec_key_kind: None,
             written_memos: written_memos::WrittenMemos::default(),
             lmarks: written_marks::LookupMarks::default(),
             nttp_resolve: templ::NttpResolveScratch::default(),
@@ -1905,6 +1939,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_access: Vec::new(),
             delayed_access_depth: Vec::new(),
             delayed_deprecations: Vec::new(),
+            delayed_diag_seq: 0,
             depr_points: Vec::new(),
             depr_init: None,
             member_depr_init: None,

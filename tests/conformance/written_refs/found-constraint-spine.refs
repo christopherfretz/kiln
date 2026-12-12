@@ -128,7 +128,7 @@
 60:47-60:49  operator  '&&' -> (dependent) in=ns_not@60:72 search=operator&&:unqualified+per-instantiation(member,adl) def=1+adl
 60:47-60:49  operator  '&&' def=operator&&@23:6
 60:30-60:31  operator  '!' -> (dependent) in=ns_not@60:72 search=operator!:unqualified+per-instantiation(member,adl) def=0+adl
-61:30-61:34  expr  'take' -> (dependent) in=ns_call@61:75 def=1+adl
+61:30-61:34  expr  'take' -> (dependent) in=ns_call@61:75 held def=1+adl
 61:30-61:34  expr  'take' def=take@20:16
 61:30-61:34  expr  'take' -> take@20:16 spec=ns_call@61:75 adl-ns= routes=ord(::->take@20:16)
 61:40-61:41  type  'T' -> T@61:17 in=ns_call@61:75

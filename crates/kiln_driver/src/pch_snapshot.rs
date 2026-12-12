@@ -412,9 +412,29 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `PpRecord::restored_why`: a carried `Full` record is complete.
 /// Version 307 (WP-5033) adds `TemplState::exc_spec_miss`, the functions
 /// whose computed exception specification read an unproved part.
-/// Version 308 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
+/// Version 308 (WP-5002) adds the Sema scratch field `delayed_diag_seq`,
+/// not written in snapshots, which changes only the schema hash.
+/// Version 309 (WP-5001) carries the passed `Deduction` step identities
+/// (`subst_deduction_passed`) in written references.
+/// Version 310 (WP-5071) adds the `sema_using_dependent_value_is_type`
+/// diagnostic id, which changes only the schema hash.
+/// Version 311 (WP-5087) carries the made-by links of template-keyed rows
+/// (`subst_spec_made_by`, `subst_token_less_made_by`) in written
+/// references; `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason.
+/// Version 312 (WP-5068) adds `TemplState::sat_memo_miss`, the cached
+/// satisfaction checks whose computation charged a holder.
+/// Version 313 (WP-5075) adds `TemplState::body_miss`, the `constexpr`
+/// functions whose parsed body read an unproved part.
+/// Version 314 (WP-5062) adds `Sema::nns_shadowed_typedef`, the typedef or
+/// alias a nested-name-specifier component found through a using-declaration.
+/// Version 315 (WP-5114) adds the transient `Sema::mangled_types` and
+/// `Sema::unmangled_region`, and the dependent-call record of written
+/// references (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
+/// Version 317 (WP-5118) carries the substitution keys' spelling records
+/// (`subst_key_spelling`) in written references.
+/// Version 318 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
 /// string-literal operands in the snapshot-carried fate logs.
-pub(crate) const FORMAT_VERSION: u32 = 308;
+pub(crate) const FORMAT_VERSION: u32 = 318;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -423,6 +443,7 @@ pub(crate) const HEADER_LEN: usize = 12;
 /// identity table, gives the argument for each): they cannot change the
 /// front end's state at the end of the prefix, or they are compared by
 /// their effect in a component of their own ([`identity`]).
+#[allow(clippy::too_many_lines, reason = "one line per field of Args")]
 fn excluded(args: &Args) -> Args {
     let d = Args::default();
     Args {
@@ -453,6 +474,7 @@ fn excluded(args: &Args) -> Args {
         dump_used_but_undefined: d.dump_used_but_undefined,
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
+        dump_written_ref_spellings: d.dump_written_ref_spellings,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
@@ -647,9 +669,11 @@ const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 /// The producer's policy for evidence from failed substitution attempts:
 /// `4` (WP-4981) links and `PLACE_INCOMPLETE` flags for keys of every kind,
 /// including `PlaceIncomplete::ClassDefinition`, not only `Deduction` and
-/// `PartialMatch` (the snapshot schema is unchanged).
+/// `PartialMatch` (the snapshot schema is unchanged); `5` (WP-5087) the
+/// made-by links of template-keyed rows, a keyless run's template-keyed
+/// rows marked `unkeyed`, and `PlaceIncomplete::ParentOmitted`.
 const ATTEMPT_EVIDENCE: &str = "written-reference attempt evidence";
-const ATTEMPT_EVIDENCE_POLICY: &str = "4";
+const ATTEMPT_EVIDENCE_POLICY: &str = "5";
 
 /// The producer always recorded origins of instantiated member-template defaults.
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";
