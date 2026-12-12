@@ -39591,21 +39591,82 @@ const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
     ("alias:GO2<char>", false),
 ];
 
-/// The known gaps of the head bits (WP-5106 round 4, F20 of
-/// `extent-head-gaps.cpp`, spec/ast.md §18.14.11 "Known limits"): each
-/// value flips, and the reader stays certified in the world where
-/// `SN<long>::type` is `Other`. Pinned as `(label, cert where Other, cert
-/// where Meta)`; WP-5142 and WP-5143 close them.
-const WP5106_HEAD_GAPS_KNOWN: [(&str, bool, bool); 8] = [
-    ("alias:GT1<GE1<Meta>>", true, true),
-    ("alias:GT3<GE3<Meta>>", true, false),
-    ("alias:GT5<GE5<Meta>>", true, true),
-    ("alias:GN1<(bool (*)())&GM1<Meta>::f()>", true, false),
-    ("alias:GN7<(bool (*)())&GM7<char, Meta>::f()>", true, true),
-    ("alias:GN12<GM12<char, Meta>::Al>", true, true),
-    ("alias:GI1s<char>", true, false),
-    ("alias:GI3s<char>", true, false),
+/// Rule S (WP-5142, F20 to F22 of `extent-head-gaps.cpp`, spec/ast.md
+/// §18.14.11): the readers of a class template's selection facts charge in
+/// both worlds while their values flip. F20 holds the former known gaps of
+/// the head bits (WP-5106 round 4); F21 the other P, N and I forms, and the
+/// readers of an enumerator of a member enumeration (whose definition is not
+/// instantiated with its class); F22 the order twin committed after the
+/// explicit specialization (`SO2`) and a second reader of a specialization
+/// (`SO3`).
+const WP5142_RULE_S_CHARGED: [&str; 34] = [
+    // F20.
+    "alias:GT1<GE1<Meta>>",
+    "alias:GT3<GE3<Meta>>",
+    "alias:GT5<GE5<Meta>>",
+    "alias:GN1<(bool (*)())&GM1<Meta>::f()>",
+    "alias:GN7<(bool (*)())&GM7<char, Meta>::f()>",
+    "alias:GN12<GM12<char, Meta>::Al>",
+    "alias:GI1s<char>",
+    // F21, P.
+    "alias:ST1b<SE1b<Meta>>",
+    "alias:ST4<SE4<Meta>>",
+    "alias:ST6<SE6<Meta>>",
+    "alias:ST10<SE10<Meta>::In<int>>",
+    "alias:SF7<SH7<Meta>>",
+    // F21, N.
+    "alias:SN2<(const bool &)SM2<Meta>::s>",
+    "alias:SN3<(bool (*)())&SM3<Meta>::f()>",
+    "alias:SN4<(bool (*)())&SM4<char, Meta>::f()>",
+    "alias:SN8<SM8<char, Meta>::In>",
+    "alias:SN9<(const bool &)SM9<char, Meta>::s>",
+    "alias:SN13<SM13<Meta>::Al>",
+    "alias:SN14<(bool (*)())&SM14<char, Meta>::f<int>() -> bool template<type-parameter-0-0>>",
+    "alias:SN15<SM15<char, Meta>::In>",
+    "alias:SN16<SM16<Meta>::In>",
+    // F21, I.
+    "alias:SI1f<char>",
+    "alias:SI1c<char>",
+    "alias:SI1m<char>",
+    "alias:SI2s<char>",
+    "alias:SI2f<char>",
+    "alias:SI5<char>",
+    // F21, member enumerations.
+    "alias:PC1<PCm<Meta>::K>",
+    "alias:PC1<PC3m<Meta>::K>",
+    "alias:PC1<PN1m<Meta>::In::K>",
+    "alias:PC2R<PC2m<char, Meta>::K>",
+    "alias:PU2R<PU2m<char, Meta>::K>",
+    // F22, order and a second reader.
+    "alias:SO2<(bool (*)())&SOM<char>::f()>",
+    "alias:SO3<SE4<Meta>>",
 ];
+
+/// The twins of rule S (WP-5142, F22 of `extent-head-gaps.cpp`), certified
+/// in both worlds: clean explicit and partial specializations, a reader of
+/// another specialization than one whose body misses, a key committed
+/// before the explicit specialization that misses (`SO1`), and the clean
+/// twins of the member enumeration rows.
+const WP5142_RULE_S_TWINS: [&str; 10] = [
+    "alias:SKC1<(bool (*)())&SK1<Meta>::f()>",
+    "alias:SKC1s<(const bool &)SK1<Meta>::s>",
+    "alias:SKC2<(bool (*)())&SK2<char, Meta>::f()>",
+    "alias:SKA4<char>",
+    "alias:SKA4b<SK4<char>>",
+    "alias:SKA5<SK5<Meta>>",
+    "alias:SO1<(bool (*)())&SOM<char>::f()>",
+    "alias:PK1<PK1m<Meta>::K>",
+    "alias:PK2R<PK2m<char, Meta>::K>",
+    "alias:PK3<PK3m<Meta>::K>",
+];
+
+/// The known limit of rule S (WP-5143, F20 of `extent-head-gaps.cpp`,
+/// spec/ast.md §18.14.11 "Known limits"): an out-of-line member definition
+/// whose owner, a non-template class, a missed read chose charges only the
+/// class that receives the member in this world, so the reader of the other
+/// class stays certified where `SN<long>::type` is `Other` while the value
+/// flips. Pinned as `(label, cert where Other, cert where Meta)`.
+const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 1] = [("alias:GI3s<char>", true, false)];
 
 /// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
 /// keys stay certified in both worlds; every other `X`/`O` row charges
@@ -39720,14 +39781,27 @@ static_assert(gf5::value == {o} && gd1::value == {o});
 static_assert(gt1::value == {m} && gt3::value == {m} && gt5::value == {m});
 static_assert(gn1::value == {m} && gn7::value == {m} && gn12::value == {m});
 static_assert(gi1s::value == {m} && gi3s::value == {m});
+static_assert(st1b::value == {m} && st4::value == {m});
+static_assert(st10::value == {m} && sf7::value == {m} && so3::value == {m});
+static_assert(sn2::value == {m} && sn3::value == {m} && sn4::value == {m});
+static_assert(sn8::value == {m} && sn9::value == {m} && sn13::value == {m});
+static_assert(sn14::value == {m} && sn15::value == {m} && sn16::value == {m});
+static_assert(si1f::value == {m} && si1c::value == {m} && si1m::value == {m});
+static_assert(si2s::value == {m} && si2f::value == {m} && si5::value == {m});
+static_assert(skc1::value && skc1s::value && skc2::value);
+static_assert(ska4::value && ska4b::value && ska5::value && !so1::value && !so2::value);
+static_assert((pc1::value == 1) == {m} && (pc3::value == 1) == {m} && (pn1::value == 1) == {m});
+static_assert((pc2r::value == 1) == {m} && (pu2r::value == 1) == {m});
+static_assert(pk1::value == 0 && pk2r::value == 0 && pk3::value == 0);
 ";
 
 /// WP-5068 round 6: the head gaps charge in both worlds at compat 19 and 22
 /// while their values flip: those the namespace-scope declaration extent
 /// closes (WP-5062), those the head bit closes (WP-5106), and the twin read
-/// in a member alias template of a non-template class (`NR::rd`). The head
-/// bit's clean and order twins keep their certificates; its known gaps
-/// (WP-5106 round 4) are pinned as they are, their values flipping.
+/// in a member alias template of a non-template class (`NR::rd`), and the
+/// readers of rule S's selection facts (WP-5142). The clean and order twins
+/// of the head bit and of rule S keep their certificates; the known limit of
+/// rule S (WP-5143) is pinned as it is, its value flipping.
 #[test]
 fn wp5068_head_gaps_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-head-gaps.cpp");
@@ -39753,7 +39827,21 @@ fn wp5068_head_gaps_charge() {
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for (label, other, meta) in WP5106_HEAD_GAPS_KNOWN {
+            for label in WP5142_RULE_S_CHARGED {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(false),
+                    "rule S {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5142_RULE_S_TWINS {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "rule S twin {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (label, other, meta) in WP5143_HEAD_GAPS_KNOWN {
                 let cert = if exp == "Other" { other } else { meta };
                 assert_eq!(
                     certs.get(label).copied(),

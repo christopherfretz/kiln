@@ -1,0 +1,6 @@
+odr-use not-used - "user()"
+odr-use used named "user()::g" witness 9:9 in "user()"
+odr-use not-used - "user()::(lambda at m09-closures-clean.cpp:8:12)::operator()(type-parameter-0-0) const"
+odr-use not-used - "user()::(lambda at m09-closures-clean.cpp:8:12)::operator auto (*)(type-parameter-0-0)() const"
+odr-use not-used - "user()::(lambda at m09-closures-clean.cpp:8:12)::__invoke(type-parameter-0-0)"
+odr-use unknown(trivial-destructor) - "user()::(lambda at m09-closures-clean.cpp:8:12)::~(lambda at m09-closures-clean.cpp:8:12)()"

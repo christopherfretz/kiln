@@ -239,7 +239,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 203 (WP-5121) carries `TemplState::late` in `refs`, after
 /// `body_miss`, as a graph: the vertices the pending bits and the waiting
 /// keys reach, each bit's vertex, and each key's edges.
-pub(crate) const IMAGE_VERSION: u32 = 203;
+/// Version 204 (WP-5142) carries `TemplState::selection_miss` in `refs`,
+/// after `late`: the selection bits of class templates and the selection
+/// marks of class template specializations (rule S).
+pub(crate) const IMAGE_VERSION: u32 = 204;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -7446,7 +7449,7 @@ impl Sema<'_, '_> {
             let loc =
                 self.ast.decls.get(f).ctx().map_or(Loc::INVALID, |c| self.ast.decls.get(c).loc());
             if flags & DeclFlags::USED.bits() != 0 {
-                self.mark_function_referenced(f, loc);
+                self.mark_function_referenced_as(f, loc, kiln_ast::odr_uses::OdrUseKind::Imported);
             } else if flags & DeclFlags::REFERENCED.bits() != 0 {
                 self.exc_spec_needed(f, loc);
             }
@@ -7838,11 +7841,15 @@ impl Sema<'_, '_> {
     }
 }
 
+/// Restores the monotone flags an image carries for `d`. A `USED` bit is
+/// the image's use mark, replayed on the declaration it marked
+/// (spec/sema.md §5.2 "Odr-use records": kind `Imported`).
 fn image_flags(s: &mut Sema<'_, '_>, d: DeclId, flags: u8) {
-    for f in [DeclFlags::USED, DeclFlags::REFERENCED] {
-        if flags & f.bits() != 0 {
-            s.ast.decls.set_flags(d, f);
-        }
+    if flags & DeclFlags::USED.bits() != 0 {
+        s.mark_used_on(d, None, kiln_ast::odr_uses::OdrUseKind::Imported);
+    }
+    if flags & DeclFlags::REFERENCED.bits() != 0 {
+        s.ast.decls.set_flags(d, DeclFlags::REFERENCED);
     }
 }
 

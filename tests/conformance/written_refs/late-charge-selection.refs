@@ -1,0 +1,562 @@
+25:20-25:21  type  'T' -> T@25:17 in=IC@25:32
+25:54-25:55  type  'T' -> T@25:17 in=IC::value@25:56
+25:64-25:65  expr  'V' -> V@25:22 in=IC::value@25:56
+27:36-27:37  type  'U' -> U@27:17 in=EI@27:27
+27:27-27:29  spec-target  'EI' -> EI@26:42 in=EI@27:27
+27:54-27:55  type  'U' -> U@27:17 in=EI::type@27:47
+28:64-28:65  nns  'T' -> T@28:17 in=HasF@28:28
+28:67-28:68  expr  'f' -> (dependent) q=28:64 in=HasF@28:28 dep-lookup=type-member held
+28:67-28:68  expr  'f' -> SD1<IC<long, 0>>::f@51:61 spec=HasF@28:28
+28:67-28:68  expr  'f' -> SD2<IC<long, 0>>::f@84:61 spec=HasF@28:28
+28:67-28:68  expr  'f' -> SD3<IC<long, 0>>::f@117:61 spec=HasF@28:28
+28:67-28:68  expr  'f' -> SD4<IC<long, 0>>::f@149:61 spec=HasF@28:28
+28:67-28:68  expr  'f' -> SD1<IC<long, 0>>::f@51:61 key=sat:HasF@28:28<SD1<IC<long, 0L>>> unsatisfied
+28:67-28:68  expr  'f' -> SD2<IC<long, 0>>::f@84:61 key=sat:HasF@28:28<SD2<IC<long, 0L>>> unsatisfied
+28:67-28:68  expr  'f' -> SD3<IC<long, 0>>::f@117:61 key=sat:HasF@28:28<SD3<IC<long, 0L>>> unsatisfied
+28:67-28:68  expr  'f' -> SD4<IC<long, 0>>::f@149:61 key=sat:HasF@28:28<SD4<IC<long, 0L>>> unsatisfied
+28:55-28:57  template  'IC' -> IC@25:32 in=HasF@28:28
+32:28-32:29  type  'T' -> T@32:17 in=t@32:30
+32:45-32:47  expr  'f1' -> (dependent) in=p1@32:25 held def=0+adl
+32:45-32:47  expr  'f1' -> n1::f1@60:20 spec=p1<n1::Tag>@32:25 how=adl adl-ns=n1@31:11 adl-cls=n1::Tag@31:23 adl-bring=n1@31:11<-n1::Tag@31:23 routes=adl-ns(n1@31:11->n1::f1@60:20)
+32:45-32:47  expr  'f1' -> (unresolved) key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 how=adl adl-ns=n1@31:11 adl-cls=n1::Tag@31:23 adl-bring=n1@31:11<-n1::Tag@31:23 routes=none failed
+32:48-32:49  expr  't' -> t@32:30 in=p1@32:25
+32:50-32:51  operator  ',' -> (dependent) in=p1@32:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+32:50-32:51  operator  ',' -> (builtin) spec=p1<n1::Tag>@32:25 how=builtin routes=none
+34:21-34:23  expr  'p1' -> p1@33:16 in=v1@34:16 adl-ns=n1@31:11 adl-cls=n1::Tag@31:23 adl-bring=n1@31:11<-n1::Tag@31:23 routes=ord(::->p1@33:16)
+34:24-34:26  nns  'n1' -> n1@31:11 in=v1@34:16 routes=ord(::->n1@31:11)
+34:28-34:31  type  'Tag' -> n1::Tag@31:23 q=34:24 in=v1@34:16 routes=qual(n1@31:11->n1::Tag@31:23)
+36:18-36:20  template  'IC' -> IC@25:32 in=sa1m@36:7
+36:14-36:17  template  'SA1' -> SA1@35:27 in=sa1m@36:7
+37:33-37:35  expr  'v1' -> v1@34:16 in=SA1@37:20
+37:24-37:26  template  'IC' -> IC@25:32 in=SA1@37:20
+37:20-37:23  spec-target  'SA1' -> SA1@35:27 in=SA1@37:20
+38:41-38:42  nns  'T' -> T@38:17 in=YA1@38:26
+38:44-38:45  expr  'f' -> (dependent) q=38:41 in=YA1@38:26 dep-lookup=type-member held
+38:44-38:45  expr  'f' -> SA1<IC<long, 0>>::f@35:55 spec=YA1@38:26
+38:44-38:45  expr  'f' -> SA1<IC<long, 0>>::f@35:55 key=alias:YA1@38:26<SA1<IC<long, 0L>>>
+38:32-38:34  template  'IC' -> IC@25:32 in=YA1@38:26
+40:39-40:40  type  'T' -> T@40:17 in=SB1::s@40:43
+40:35-40:38  nns  'SB1' -> SB1@39:27 in=SB1::s@40:43
+40:43-40:44  redecl  's' -> SB1::s@39:51 q=40:35 in=SB1::s@40:43
+41:33-41:35  template  'IC' -> IC@25:32 in=sb1z@41:15
+41:29-41:32  template  'SB1' -> SB1@39:27 in=sb1z@41:15
+42:41-42:43  expr  'v1' -> v1@34:16 in=SB1<IC<long, 1>>::s@42:47
+42:32-42:34  template  'IC' -> IC@25:32 in=SB1<IC<long, 1>>::s@42:47
+42:28-42:31  nns  'SB1' -> SB1@39:27 in=SB1<IC<long, 1>>::s@42:47
+42:47-42:48  redecl  's' -> SB1<IC<long, 1>>::s@39:51 q=42:28 in=SB1<IC<long, 1>>::s@42:47
+43:47-43:48  expr  'R' -> R@43:23 in=YB1@43:32
+43:38-43:40  template  'IC' -> IC@25:32 in=YB1@43:32
+45:31-45:32  type  'T' -> T@45:17 in=SC1@45:27
+45:46-45:48  expr  'v1' -> v1@34:16 in=SC1@45:27
+45:62-45:63  type  'T' -> T@45:17 in=SC1@45:27
+45:43-45:45  nns  'EI' -> EI@26:42 in=SC1@45:27
+45:72-45:76  type  'type' -> (dependent) q=45:43 in=SC1@45:27 dep-lookup=type-member
+45:72-45:76  type  'type' -> EI<true>::type@27:47 key=partial:SC1@45:27<char, void>
+45:27-45:30  spec-target  'SC1' -> SC1@44:41 in=SC1@45:27
+48:29-48:32  template  'SC1' -> SC1@44:41 in=sc1z@48:15
+49:41-49:42  nns  'T' -> T@49:17 in=YC1@49:26
+49:44-49:47  expr  'val' -> (dependent) q=49:41 in=YC1@49:26 dep-lookup=type-member
+49:44-49:47  expr  'val' -> SC1<char>::In::val@46:37 spec=YC1@49:26
+49:44-49:47  expr  'val' -> SC1<char>::In::val@46:37 key=alias:YC1@49:26<SC1<char, void>::In>
+49:32-49:34  template  'IC' -> IC@25:32 in=YC1@49:26
+51:24-51:26  template  'IC' -> IC@25:32 in=SD1@51:20
+51:20-51:23  spec-target  'SD1' -> SD1@50:27 in=SD1@51:20
+52:24-52:26  template  'IC' -> IC@25:32 in=SD1@52:20
+52:20-52:23  spec-target  'SD1' -> SD1@50:27 in=SD1@52:20
+53:29-53:31  expr  'v1' -> v1@34:16 in=SD1<IC<long, 1>>::f@53:35
+53:20-53:22  template  'IC' -> IC@25:32 in=SD1<IC<long, 1>>::f@53:35
+53:16-53:19  nns  'SD1' -> SD1@50:27 in=SD1<IC<long, 1>>::f@53:35
+53:35-53:36  redecl  'f' -> SD1<IC<long, 1>>::f@52:61 q=53:16 in=SD1<IC<long, 1>>::f@53:35
+54:70-54:71  type  'U' -> U@54:17 in=YD1@54:26
+54:50-54:52  template  'IC' -> IC@25:32 in=YD1@54:26
+54:46-54:49  template  'SD1' -> SD1@50:27 in=YD1@54:26
+54:41-54:45  concept  'HasF' -> HasF@28:28 in=YD1@54:26
+54:32-54:34  template  'IC' -> IC@25:32 in=YD1@54:26
+55:17-55:21  type  'sa1m' -> sa1m@36:7 in=ya1@55:7
+55:13-55:16  template  'YA1' -> YA1@38:26 in=ya1@55:7
+56:21-56:23  template  'IC' -> IC@25:32 in=yb1@56:7
+56:17-56:20  nns  'SB1' -> SB1@39:27 in=yb1@56:7
+56:35-56:36  expr  's' -> SB1<IC<long, 0>>::s@39:51 q=56:17 in=yb1@56:7
+56:13-56:16  template  'YB1' -> YB1@43:32 in=yb1@56:7
+57:17-57:20  nns  'SC1' -> SC1@44:41 in=yc1@57:7
+57:28-57:30  type  'In' -> SC1<char>::In@46:10 q=57:17 in=yc1@57:7
+57:13-57:16  template  'YC1' -> YC1@49:26 in=yc1@57:7
+58:13-58:16  template  'YD1' -> YD1@54:26 in=yd1@58:7
+59:15-59:18  nns  'ya1' -> ya1@55:7 in=static_assert@59:1
+59:20-59:25  expr  'value' -> IC<long, 0>::value@25:56 q=59:15 in=static_assert@59:1
+59:34-59:37  nns  'yb1' -> yb1@56:7 in=static_assert@59:1
+59:39-59:44  expr  'value' -> IC<long, 0>::value@25:56 q=59:34 in=static_assert@59:1
+59:53-59:56  nns  'yc1' -> yc1@57:7 in=static_assert@59:1
+59:58-59:63  expr  'value' -> IC<long, 1>::value@25:56 q=59:53 in=static_assert@59:1
+59:73-59:76  nns  'yd1' -> yd1@58:7 in=static_assert@59:1
+59:78-59:83  expr  'value' -> IC<bool, false>::value@25:56 q=59:73 in=static_assert@59:1
+60:23-60:26  type  'Tag' -> n1::Tag@31:23 in=(anonymous)@60:26
+61:11-61:13  expr  'p1' -> p1<n1::Tag>@32:25 found=p1@32:25 in=x1@61:6 adl-ns=n1@31:11 adl-cls=n1::Tag@31:23 adl-bring=n1@31:11<-n1::Tag@31:23 routes=ord(::->p1@32:25)
+61:14-61:16  nns  'n1' -> n1@31:11 in=x1@61:6 routes=ord(::->n1@60:11)
+61:18-61:21  type  'Tag' -> n1::Tag@31:23 q=61:14 in=x1@61:6 routes=qual(n1@31:11->n1::Tag@31:23)
+65:28-65:29  type  'T' -> T@65:17 in=t@65:30
+65:45-65:47  expr  'f2' -> (dependent) in=p2@65:25 held def=0+adl
+65:45-65:47  expr  'f2' -> n2::f2@88:20 spec=p2<n2::Tag>@65:25 how=adl adl-ns=n2@64:11 adl-cls=n2::Tag@64:23 adl-bring=n2@64:11<-n2::Tag@64:23 routes=adl-ns(n2@64:11->n2::f2@88:20)
+65:45-65:47  expr  'f2' -> (unresolved) key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 how=adl adl-ns=n2@64:11 adl-cls=n2::Tag@64:23 adl-bring=n2@64:11<-n2::Tag@64:23 routes=none failed
+65:48-65:49  expr  't' -> t@65:30 in=p2@65:25
+65:50-65:51  operator  ',' -> (dependent) in=p2@65:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+65:50-65:51  operator  ',' -> (builtin) spec=p2<n2::Tag>@65:25 how=builtin routes=none
+67:21-67:23  expr  'p2' -> p2@66:16 in=v2@67:16 adl-ns=n2@64:11 adl-cls=n2::Tag@64:23 adl-bring=n2@64:11<-n2::Tag@64:23 routes=ord(::->p2@66:16)
+67:24-67:26  nns  'n2' -> n2@64:11 in=v2@67:16 routes=ord(::->n2@64:11)
+67:28-67:31  type  'Tag' -> n2::Tag@64:23 q=67:24 in=v2@67:16 routes=qual(n2@64:11->n2::Tag@64:23)
+69:18-69:20  template  'IC' -> IC@25:32 in=sa2m@69:7
+69:14-69:17  template  'SA2' -> SA2@68:27 in=sa2m@69:7
+70:33-70:35  expr  'v2' -> v2@67:16 in=SA2@70:20
+70:24-70:26  template  'IC' -> IC@25:32 in=SA2@70:20
+70:20-70:23  spec-target  'SA2' -> SA2@68:27 in=SA2@70:20
+71:41-71:42  nns  'T' -> T@71:17 in=YA2@71:26
+71:44-71:45  expr  'f' -> (dependent) q=71:41 in=YA2@71:26 dep-lookup=type-member held
+71:44-71:45  expr  'f' -> SA2<IC<long, 0>>::f@68:55 spec=YA2@71:26
+71:44-71:45  expr  'f' -> SA2<IC<long, 0>>::f@68:55 key=alias:YA2@71:26<SA2<IC<long, 0L>>>
+71:32-71:34  template  'IC' -> IC@25:32 in=YA2@71:26
+73:39-73:40  type  'T' -> T@73:17 in=SB2::s@73:43
+73:35-73:38  nns  'SB2' -> SB2@72:27 in=SB2::s@73:43
+73:43-73:44  redecl  's' -> SB2::s@72:51 q=73:35 in=SB2::s@73:43
+74:33-74:35  template  'IC' -> IC@25:32 in=sb2z@74:15
+74:29-74:32  template  'SB2' -> SB2@72:27 in=sb2z@74:15
+75:41-75:43  expr  'v2' -> v2@67:16 in=SB2<IC<long, 1>>::s@75:47
+75:32-75:34  template  'IC' -> IC@25:32 in=SB2<IC<long, 1>>::s@75:47
+75:28-75:31  nns  'SB2' -> SB2@72:27 in=SB2<IC<long, 1>>::s@75:47
+75:47-75:48  redecl  's' -> SB2<IC<long, 1>>::s@72:51 q=75:28 in=SB2<IC<long, 1>>::s@75:47
+76:47-76:48  expr  'R' -> R@76:23 in=YB2@76:32
+76:38-76:40  template  'IC' -> IC@25:32 in=YB2@76:32
+78:31-78:32  type  'T' -> T@78:17 in=SC2@78:27
+78:46-78:48  expr  'v2' -> v2@67:16 in=SC2@78:27
+78:62-78:63  type  'T' -> T@78:17 in=SC2@78:27
+78:43-78:45  nns  'EI' -> EI@26:42 in=SC2@78:27
+78:72-78:76  type  'type' -> (dependent) q=78:43 in=SC2@78:27 dep-lookup=type-member
+78:72-78:76  type  'type' -> EI<true>::type@27:47 key=partial:SC2@78:27<char, void>
+78:27-78:30  spec-target  'SC2' -> SC2@77:41 in=SC2@78:27
+81:29-81:32  template  'SC2' -> SC2@77:41 in=sc2z@81:15
+82:41-82:42  nns  'T' -> T@82:17 in=YC2@82:26
+82:44-82:47  expr  'val' -> (dependent) q=82:41 in=YC2@82:26 dep-lookup=type-member
+82:44-82:47  expr  'val' -> SC2<char>::In::val@79:37 spec=YC2@82:26
+82:44-82:47  expr  'val' -> SC2<char>::In::val@79:37 key=alias:YC2@82:26<SC2<char, void>::In>
+82:32-82:34  template  'IC' -> IC@25:32 in=YC2@82:26
+84:24-84:26  template  'IC' -> IC@25:32 in=SD2@84:20
+84:20-84:23  spec-target  'SD2' -> SD2@83:27 in=SD2@84:20
+85:24-85:26  template  'IC' -> IC@25:32 in=SD2@85:20
+85:20-85:23  spec-target  'SD2' -> SD2@83:27 in=SD2@85:20
+86:29-86:31  expr  'v2' -> v2@67:16 in=SD2<IC<long, 1>>::f@86:35
+86:20-86:22  template  'IC' -> IC@25:32 in=SD2<IC<long, 1>>::f@86:35
+86:16-86:19  nns  'SD2' -> SD2@83:27 in=SD2<IC<long, 1>>::f@86:35
+86:35-86:36  redecl  'f' -> SD2<IC<long, 1>>::f@85:61 q=86:16 in=SD2<IC<long, 1>>::f@86:35
+87:70-87:71  type  'U' -> U@87:17 in=YD2@87:26
+87:50-87:52  template  'IC' -> IC@25:32 in=YD2@87:26
+87:46-87:49  template  'SD2' -> SD2@83:27 in=YD2@87:26
+87:41-87:45  concept  'HasF' -> HasF@28:28 in=YD2@87:26
+87:32-87:34  template  'IC' -> IC@25:32 in=YD2@87:26
+88:23-88:26  type  'Tag' -> n2::Tag@64:23 in=(anonymous)@88:26
+89:11-89:13  expr  'p2' -> p2<n2::Tag>@65:25 found=p2@65:25 in=x2@89:6 adl-ns=n2@64:11 adl-cls=n2::Tag@64:23 adl-bring=n2@64:11<-n2::Tag@64:23 routes=ord(::->p2@65:25)
+89:14-89:16  nns  'n2' -> n2@64:11 in=x2@89:6 routes=ord(::->n2@88:11)
+89:18-89:21  type  'Tag' -> n2::Tag@64:23 q=89:14 in=x2@89:6 routes=qual(n2@64:11->n2::Tag@64:23)
+90:17-90:21  type  'sa2m' -> sa2m@69:7 in=ya2@90:7
+90:13-90:16  template  'YA2' -> YA2@71:26 in=ya2@90:7
+91:21-91:23  template  'IC' -> IC@25:32 in=yb2@91:7
+91:17-91:20  nns  'SB2' -> SB2@72:27 in=yb2@91:7
+91:35-91:36  expr  's' -> SB2<IC<long, 0>>::s@72:51 q=91:17 in=yb2@91:7
+91:13-91:16  template  'YB2' -> YB2@76:32 in=yb2@91:7
+92:17-92:20  nns  'SC2' -> SC2@77:41 in=yc2@92:7
+92:28-92:30  type  'In' -> SC2<char>::In@79:10 q=92:17 in=yc2@92:7
+92:13-92:16  template  'YC2' -> YC2@82:26 in=yc2@92:7
+93:13-93:16  template  'YD2' -> YD2@87:26 in=yd2@93:7
+94:15-94:18  nns  'ya2' -> ya2@90:7 in=static_assert@94:1
+94:20-94:25  expr  'value' -> IC<long, 0>::value@25:56 q=94:15 in=static_assert@94:1
+94:34-94:37  nns  'yb2' -> yb2@91:7 in=static_assert@94:1
+94:39-94:44  expr  'value' -> IC<long, 0>::value@25:56 q=94:34 in=static_assert@94:1
+94:53-94:56  nns  'yc2' -> yc2@92:7 in=static_assert@94:1
+94:58-94:63  expr  'value' -> IC<long, 1>::value@25:56 q=94:53 in=static_assert@94:1
+94:73-94:76  nns  'yd2' -> yd2@93:7 in=static_assert@94:1
+94:78-94:83  expr  'value' -> IC<bool, false>::value@25:56 q=94:73 in=static_assert@94:1
+98:28-98:29  type  'T' -> T@98:17 in=t@98:30
+98:45-98:47  expr  'f3' -> (dependent) in=p3@98:25 held def=0+adl
+98:45-98:47  expr  'f3' -> (unresolved) key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 how=adl adl-ns=n3@97:11 adl-cls=n3::Tag@97:23 adl-bring=n3@97:11<-n3::Tag@97:23 routes=none failed
+98:48-98:49  expr  't' -> t@98:30 in=p3@98:25
+98:50-98:51  operator  ',' -> (dependent) in=p3@98:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+100:21-100:23  expr  'p3' -> p3@99:16 in=v3@100:16 adl-ns=n3@97:11 adl-cls=n3::Tag@97:23 adl-bring=n3@97:11<-n3::Tag@97:23 routes=ord(::->p3@99:16)
+100:24-100:26  nns  'n3' -> n3@97:11 in=v3@100:16 routes=ord(::->n3@97:11)
+100:28-100:31  type  'Tag' -> n3::Tag@97:23 q=100:24 in=v3@100:16 routes=qual(n3@97:11->n3::Tag@97:23)
+102:18-102:20  template  'IC' -> IC@25:32 in=sa3m@102:7
+102:14-102:17  template  'SA3' -> SA3@101:27 in=sa3m@102:7
+103:33-103:35  expr  'v3' -> v3@100:16 in=SA3@103:20
+103:24-103:26  template  'IC' -> IC@25:32 in=SA3@103:20
+103:20-103:23  spec-target  'SA3' -> SA3@101:27 in=SA3@103:20
+104:41-104:42  nns  'T' -> T@104:17 in=YA3@104:26
+104:44-104:45  expr  'f' -> (dependent) q=104:41 in=YA3@104:26 dep-lookup=type-member held
+104:44-104:45  expr  'f' -> SA3<IC<long, 0>>::f@101:55 spec=YA3@104:26
+104:44-104:45  expr  'f' -> SA3<IC<long, 0>>::f@101:55 key=alias:YA3@104:26<SA3<IC<long, 0L>>>
+104:32-104:34  template  'IC' -> IC@25:32 in=YA3@104:26
+106:39-106:40  type  'T' -> T@106:17 in=SB3::s@106:43
+106:35-106:38  nns  'SB3' -> SB3@105:27 in=SB3::s@106:43
+106:43-106:44  redecl  's' -> SB3::s@105:51 q=106:35 in=SB3::s@106:43
+107:33-107:35  template  'IC' -> IC@25:32 in=sb3z@107:15
+107:29-107:32  template  'SB3' -> SB3@105:27 in=sb3z@107:15
+108:41-108:43  expr  'v3' -> v3@100:16 in=SB3<IC<long, 1>>::s@108:47
+108:32-108:34  template  'IC' -> IC@25:32 in=SB3<IC<long, 1>>::s@108:47
+108:28-108:31  nns  'SB3' -> SB3@105:27 in=SB3<IC<long, 1>>::s@108:47
+108:47-108:48  redecl  's' -> SB3<IC<long, 1>>::s@105:51 q=108:28 in=SB3<IC<long, 1>>::s@108:47
+109:47-109:48  expr  'R' -> R@109:23 in=YB3@109:32
+109:38-109:40  template  'IC' -> IC@25:32 in=YB3@109:32
+111:31-111:32  type  'T' -> T@111:17 in=SC3@111:27
+111:46-111:48  expr  'v3' -> v3@100:16 in=SC3@111:27
+111:62-111:63  type  'T' -> T@111:17 in=SC3@111:27
+111:43-111:45  nns  'EI' -> EI@26:42 in=SC3@111:27
+111:72-111:76  type  'type' -> (dependent) q=111:43 in=SC3@111:27 dep-lookup=type-member
+111:72-111:76  type  'type' -> EI<true>::type@27:47 key=partial:SC3@111:27<char, void>
+111:27-111:30  spec-target  'SC3' -> SC3@110:41 in=SC3@111:27
+114:29-114:32  template  'SC3' -> SC3@110:41 in=sc3z@114:15
+115:41-115:42  nns  'T' -> T@115:17 in=YC3@115:26
+115:44-115:47  expr  'val' -> (dependent) q=115:41 in=YC3@115:26 dep-lookup=type-member
+115:44-115:47  expr  'val' -> SC3<char>::In::val@112:37 spec=YC3@115:26
+115:44-115:47  expr  'val' -> SC3<char>::In::val@112:37 key=alias:YC3@115:26<SC3<char, void>::In>
+115:32-115:34  template  'IC' -> IC@25:32 in=YC3@115:26
+117:24-117:26  template  'IC' -> IC@25:32 in=SD3@117:20
+117:20-117:23  spec-target  'SD3' -> SD3@116:27 in=SD3@117:20
+118:24-118:26  template  'IC' -> IC@25:32 in=SD3@118:20
+118:20-118:23  spec-target  'SD3' -> SD3@116:27 in=SD3@118:20
+119:29-119:31  expr  'v3' -> v3@100:16 in=SD3<IC<long, 1>>::f@119:35
+119:20-119:22  template  'IC' -> IC@25:32 in=SD3<IC<long, 1>>::f@119:35
+119:16-119:19  nns  'SD3' -> SD3@116:27 in=SD3<IC<long, 1>>::f@119:35
+119:35-119:36  redecl  'f' -> SD3<IC<long, 1>>::f@118:61 q=119:16 in=SD3<IC<long, 1>>::f@119:35
+120:70-120:71  type  'U' -> U@120:17 in=YD3@120:26
+120:50-120:52  template  'IC' -> IC@25:32 in=YD3@120:26
+120:46-120:49  template  'SD3' -> SD3@116:27 in=YD3@120:26
+120:41-120:45  concept  'HasF' -> HasF@28:28 in=YD3@120:26
+120:32-120:34  template  'IC' -> IC@25:32 in=YD3@120:26
+121:17-121:21  type  'sa3m' -> sa3m@102:7 in=ya3@121:7
+121:13-121:16  template  'YA3' -> YA3@104:26 in=ya3@121:7
+122:21-122:23  template  'IC' -> IC@25:32 in=yb3@122:7
+122:17-122:20  nns  'SB3' -> SB3@105:27 in=yb3@122:7
+122:35-122:36  expr  's' -> SB3<IC<long, 0>>::s@105:51 q=122:17 in=yb3@122:7
+122:13-122:16  template  'YB3' -> YB3@109:32 in=yb3@122:7
+123:17-123:20  nns  'SC3' -> SC3@110:41 in=yc3@123:7
+123:28-123:30  type  'In' -> SC3<char>::In@112:10 q=123:17 in=yc3@123:7
+123:13-123:16  template  'YC3' -> YC3@115:26 in=yc3@123:7
+124:13-124:16  template  'YD3' -> YD3@120:26 in=yd3@124:7
+125:15-125:18  nns  'ya3' -> ya3@121:7 in=static_assert@125:1
+125:20-125:25  expr  'value' -> IC<long, 0>::value@25:56 q=125:15 in=static_assert@125:1
+125:34-125:37  nns  'yb3' -> yb3@122:7 in=static_assert@125:1
+125:39-125:44  expr  'value' -> IC<long, 0>::value@25:56 q=125:34 in=static_assert@125:1
+125:53-125:56  nns  'yc3' -> yc3@123:7 in=static_assert@125:1
+125:58-125:63  expr  'value' -> IC<long, 1>::value@25:56 q=125:53 in=static_assert@125:1
+125:73-125:76  nns  'yd3' -> yd3@124:7 in=static_assert@125:1
+125:78-125:83  expr  'value' -> IC<bool, false>::value@25:56 q=125:73 in=static_assert@125:1
+126:11-126:13  expr  'p3' -> p3@99:16 in=x3@126:6 adl-ns=n3@97:11 adl-cls=n3::Tag@97:23 adl-bring=n3@97:11<-n3::Tag@97:23 routes=ord(::->p3@99:16)
+126:14-126:16  nns  'n3' -> n3@97:11 in=x3@126:6 routes=ord(::->n3@97:11)
+126:18-126:21  type  'Tag' -> n3::Tag@97:23 q=126:14 in=x3@126:6 routes=qual(n3@97:11->n3::Tag@97:23)
+130:28-130:29  type  'T' -> T@130:17 in=t@130:30
+130:45-130:47  expr  'f4' -> (dependent) in=p4@130:25 held def=0+adl
+130:45-130:47  expr  'f4' -> (unresolved) key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 how=adl adl-ns=n4@129:11 adl-cls=n4::Tag@129:23 adl-bring=n4@129:11<-n4::Tag@129:23 routes=none failed
+130:48-130:49  expr  't' -> t@130:30 in=p4@130:25
+130:50-130:51  operator  ',' -> (dependent) in=p4@130:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+132:21-132:23  expr  'p4' -> p4@131:16 in=v4@132:16 adl-ns=n4@129:11 adl-cls=n4::Tag@129:23 adl-bring=n4@129:11<-n4::Tag@129:23 routes=ord(::->p4@131:16)
+132:24-132:26  nns  'n4' -> n4@129:11 in=v4@132:16 routes=ord(::->n4@129:11)
+132:28-132:31  type  'Tag' -> n4::Tag@129:23 q=132:24 in=v4@132:16 routes=qual(n4@129:11->n4::Tag@129:23)
+134:18-134:20  template  'IC' -> IC@25:32 in=sa4m@134:7
+134:14-134:17  template  'SA4' -> SA4@133:27 in=sa4m@134:7
+135:33-135:35  expr  'v4' -> v4@132:16 in=SA4@135:20
+135:24-135:26  template  'IC' -> IC@25:32 in=SA4@135:20
+135:20-135:23  spec-target  'SA4' -> SA4@133:27 in=SA4@135:20
+136:41-136:42  nns  'T' -> T@136:17 in=YA4@136:26
+136:44-136:45  expr  'f' -> (dependent) q=136:41 in=YA4@136:26 dep-lookup=type-member held
+136:44-136:45  expr  'f' -> SA4<IC<long, 0>>::f@133:55 spec=YA4@136:26
+136:44-136:45  expr  'f' -> SA4<IC<long, 0>>::f@133:55 key=alias:YA4@136:26<SA4<IC<long, 0L>>>
+136:32-136:34  template  'IC' -> IC@25:32 in=YA4@136:26
+138:39-138:40  type  'T' -> T@138:17 in=SB4::s@138:43
+138:35-138:38  nns  'SB4' -> SB4@137:27 in=SB4::s@138:43
+138:43-138:44  redecl  's' -> SB4::s@137:51 q=138:35 in=SB4::s@138:43
+139:33-139:35  template  'IC' -> IC@25:32 in=sb4z@139:15
+139:29-139:32  template  'SB4' -> SB4@137:27 in=sb4z@139:15
+140:41-140:43  expr  'v4' -> v4@132:16 in=SB4<IC<long, 1>>::s@140:47
+140:32-140:34  template  'IC' -> IC@25:32 in=SB4<IC<long, 1>>::s@140:47
+140:28-140:31  nns  'SB4' -> SB4@137:27 in=SB4<IC<long, 1>>::s@140:47
+140:47-140:48  redecl  's' -> SB4<IC<long, 1>>::s@137:51 q=140:28 in=SB4<IC<long, 1>>::s@140:47
+141:47-141:48  expr  'R' -> R@141:23 in=YB4@141:32
+141:38-141:40  template  'IC' -> IC@25:32 in=YB4@141:32
+143:31-143:32  type  'T' -> T@143:17 in=SC4@143:27
+143:46-143:48  expr  'v4' -> v4@132:16 in=SC4@143:27
+143:62-143:63  type  'T' -> T@143:17 in=SC4@143:27
+143:43-143:45  nns  'EI' -> EI@26:42 in=SC4@143:27
+143:72-143:76  type  'type' -> (dependent) q=143:43 in=SC4@143:27 dep-lookup=type-member
+143:72-143:76  type  'type' -> EI<true>::type@27:47 key=partial:SC4@143:27<char, void>
+143:27-143:30  spec-target  'SC4' -> SC4@142:41 in=SC4@143:27
+146:29-146:32  template  'SC4' -> SC4@142:41 in=sc4z@146:15
+147:41-147:42  nns  'T' -> T@147:17 in=YC4@147:26
+147:44-147:47  expr  'val' -> (dependent) q=147:41 in=YC4@147:26 dep-lookup=type-member
+147:44-147:47  expr  'val' -> SC4<char>::In::val@144:37 spec=YC4@147:26
+147:44-147:47  expr  'val' -> SC4<char>::In::val@144:37 key=alias:YC4@147:26<SC4<char, void>::In>
+147:32-147:34  template  'IC' -> IC@25:32 in=YC4@147:26
+149:24-149:26  template  'IC' -> IC@25:32 in=SD4@149:20
+149:20-149:23  spec-target  'SD4' -> SD4@148:27 in=SD4@149:20
+150:24-150:26  template  'IC' -> IC@25:32 in=SD4@150:20
+150:20-150:23  spec-target  'SD4' -> SD4@148:27 in=SD4@150:20
+151:29-151:31  expr  'v4' -> v4@132:16 in=SD4<IC<long, 1>>::f@151:35
+151:20-151:22  template  'IC' -> IC@25:32 in=SD4<IC<long, 1>>::f@151:35
+151:16-151:19  nns  'SD4' -> SD4@148:27 in=SD4<IC<long, 1>>::f@151:35
+151:35-151:36  redecl  'f' -> SD4<IC<long, 1>>::f@150:61 q=151:16 in=SD4<IC<long, 1>>::f@151:35
+152:70-152:71  type  'U' -> U@152:17 in=YD4@152:26
+152:50-152:52  template  'IC' -> IC@25:32 in=YD4@152:26
+152:46-152:49  template  'SD4' -> SD4@148:27 in=YD4@152:26
+152:41-152:45  concept  'HasF' -> HasF@28:28 in=YD4@152:26
+152:32-152:34  template  'IC' -> IC@25:32 in=YD4@152:26
+153:11-153:13  expr  'p4' -> p4@131:16 in=x4@153:6 adl-ns=n4@129:11 adl-cls=n4::Tag@129:23 adl-bring=n4@129:11<-n4::Tag@129:23 routes=ord(::->p4@131:16)
+153:14-153:16  nns  'n4' -> n4@129:11 in=x4@153:6 routes=ord(::->n4@129:11)
+153:18-153:21  type  'Tag' -> n4::Tag@129:23 q=153:14 in=x4@153:6 routes=qual(n4@129:11->n4::Tag@129:23)
+154:17-154:21  type  'sa4m' -> sa4m@134:7 in=ya4@154:7
+154:13-154:16  template  'YA4' -> YA4@136:26 in=ya4@154:7
+155:21-155:23  template  'IC' -> IC@25:32 in=yb4@155:7
+155:17-155:20  nns  'SB4' -> SB4@137:27 in=yb4@155:7
+155:35-155:36  expr  's' -> SB4<IC<long, 0>>::s@137:51 q=155:17 in=yb4@155:7
+155:13-155:16  template  'YB4' -> YB4@141:32 in=yb4@155:7
+156:17-156:20  nns  'SC4' -> SC4@142:41 in=yc4@156:7
+156:28-156:30  type  'In' -> SC4<char>::In@144:10 q=156:17 in=yc4@156:7
+156:13-156:16  template  'YC4' -> YC4@147:26 in=yc4@156:7
+157:13-157:16  template  'YD4' -> YD4@152:26 in=yd4@157:7
+158:15-158:18  nns  'ya4' -> ya4@154:7 in=static_assert@158:1
+158:20-158:25  expr  'value' -> IC<long, 0>::value@25:56 q=158:15 in=static_assert@158:1
+158:34-158:37  nns  'yb4' -> yb4@155:7 in=static_assert@158:1
+158:39-158:44  expr  'value' -> IC<long, 0>::value@25:56 q=158:34 in=static_assert@158:1
+158:53-158:56  nns  'yc4' -> yc4@156:7 in=static_assert@158:1
+158:58-158:63  expr  'value' -> IC<long, 1>::value@25:56 q=158:53 in=static_assert@158:1
+158:73-158:76  nns  'yd4' -> yd4@157:7 in=static_assert@158:1
+158:78-158:83  expr  'value' -> IC<bool, false>::value@25:56 q=158:73 in=static_assert@158:1
+keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> rows=1 unaccounted=1 cert=0
+keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> place=written:template@55:13
+keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> made=spec:38:44-38:45 expr 'f' -> SA1<IC<long, 0>>::f@35:55 spec=YA1@38:26
+keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> root[0]=IC<long, SA1<IC<long, 0>>::f()>
+keys  key=alias:YA1@38:26<SA1<IC<long, 0L>>> unaccounted-misses=1
+keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> rows=1 unaccounted=1 cert=0
+keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> place=written:template@90:13
+keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> made=spec:71:44-71:45 expr 'f' -> SA2<IC<long, 0>>::f@68:55 spec=YA2@71:26
+keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> root[0]=IC<long, SA2<IC<long, 0>>::f()>
+keys  key=alias:YA2@71:26<SA2<IC<long, 0L>>> unaccounted-misses=1
+keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> rows=1 unaccounted=0 cert=1
+keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> place=written:template@121:13
+keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> made=spec:104:44-104:45 expr 'f' -> SA3<IC<long, 0>>::f@101:55 spec=YA3@104:26
+keys  key=alias:YA3@104:26<SA3<IC<long, 0L>>> root[0]=IC<long, SA3<IC<long, 0>>::f()>
+keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> rows=1 unaccounted=0 cert=1
+keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> place=written:template@154:13
+keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> made=spec:136:44-136:45 expr 'f' -> SA4<IC<long, 0>>::f@133:55 spec=YA4@136:26
+keys  key=alias:YA4@136:26<SA4<IC<long, 0L>>> root[0]=IC<long, SA4<IC<long, 0>>::f()>
+keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> rows=0 unaccounted=1 cert=0
+keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> place=written:template@56:13
+keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> root[0]=IC<long, s>
+keys  key=alias:YB1@43:32<(const long &)SB1<IC<long, 0L>>::s> unaccounted-misses=1
+keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> rows=0 unaccounted=1 cert=0
+keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> place=written:template@91:13
+keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> root[0]=IC<long, s>
+keys  key=alias:YB2@76:32<(const long &)SB2<IC<long, 0L>>::s> unaccounted-misses=1
+keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> rows=0 unaccounted=0 cert=1
+keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> place=written:template@122:13
+keys  key=alias:YB3@109:32<(const long &)SB3<IC<long, 0L>>::s> root[0]=IC<long, s>
+keys  key=alias:YB4@141:32<(const long &)SB4<IC<long, 0L>>::s> rows=0 unaccounted=0 cert=1
+keys  key=alias:YB4@141:32<(const long &)SB4<IC<long, 0L>>::s> place=written:template@155:13
+keys  key=alias:YB4@141:32<(const long &)SB4<IC<long, 0L>>::s> root[0]=IC<long, s>
+keys  key=alias:YC1@49:26<SC1<char, void>::In> rows=1 unaccounted=1 cert=0
+keys  key=alias:YC1@49:26<SC1<char, void>::In> place=written:template@57:13
+keys  key=alias:YC1@49:26<SC1<char, void>::In> made=spec:49:44-49:47 expr 'val' -> SC1<char>::In::val@46:37 spec=YC1@49:26
+keys  key=alias:YC1@49:26<SC1<char, void>::In> root[0]=IC<long, SC1<char>::In::val>
+keys  key=alias:YC1@49:26<SC1<char, void>::In> unaccounted-misses=1
+keys  key=alias:YC2@82:26<SC2<char, void>::In> rows=1 unaccounted=1 cert=0
+keys  key=alias:YC2@82:26<SC2<char, void>::In> place=written:template@92:13
+keys  key=alias:YC2@82:26<SC2<char, void>::In> made=spec:82:44-82:47 expr 'val' -> SC2<char>::In::val@79:37 spec=YC2@82:26
+keys  key=alias:YC2@82:26<SC2<char, void>::In> root[0]=IC<long, SC2<char>::In::val>
+keys  key=alias:YC2@82:26<SC2<char, void>::In> unaccounted-misses=1
+keys  key=alias:YC3@115:26<SC3<char, void>::In> rows=1 unaccounted=0 cert=1
+keys  key=alias:YC3@115:26<SC3<char, void>::In> place=written:template@123:13
+keys  key=alias:YC3@115:26<SC3<char, void>::In> made=spec:115:44-115:47 expr 'val' -> SC3<char>::In::val@112:37 spec=YC3@115:26
+keys  key=alias:YC3@115:26<SC3<char, void>::In> root[0]=IC<long, SC3<char>::In::val>
+keys  key=alias:YC4@147:26<SC4<char, void>::In> rows=1 unaccounted=0 cert=1
+keys  key=alias:YC4@147:26<SC4<char, void>::In> place=written:template@156:13
+keys  key=alias:YC4@147:26<SC4<char, void>::In> made=spec:147:44-147:47 expr 'val' -> SC4<char>::In::val@144:37 spec=YC4@147:26
+keys  key=alias:YC4@147:26<SC4<char, void>::In> root[0]=IC<long, SC4<char>::In::val>
+keys  key=alias:YD1@54:26<char> rows=0 unaccounted=0 cert=0
+keys  key=alias:YD1@54:26<char> delegation=sat:HasF@28:28<SD1<IC<long, 0L>>>
+keys  key=alias:YD1@54:26<char> place=written:template@58:13
+keys  key=alias:YD1@54:26<char> made=tokenless:54:61  builtin-conversion -> (builtin) in=YD1@54:26 spec=YD1@54:26 how=builtin
+keys  key=alias:YD1@54:26<char> root[0]=IC<bool, HasF<SD1<IC<long, 0 * sizeof(char)>>>>
+keys  key=alias:YD2@87:26<char> rows=0 unaccounted=0 cert=0
+keys  key=alias:YD2@87:26<char> delegation=sat:HasF@28:28<SD2<IC<long, 0L>>>
+keys  key=alias:YD2@87:26<char> place=written:template@93:13
+keys  key=alias:YD2@87:26<char> made=tokenless:87:61  builtin-conversion -> (builtin) in=YD2@87:26 spec=YD2@87:26 how=builtin
+keys  key=alias:YD2@87:26<char> root[0]=IC<bool, HasF<SD2<IC<long, 0 * sizeof(char)>>>>
+keys  key=alias:YD3@120:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:YD3@120:26<char> delegation=sat:HasF@28:28<SD3<IC<long, 0L>>>
+keys  key=alias:YD3@120:26<char> place=written:template@124:13
+keys  key=alias:YD3@120:26<char> made=tokenless:120:61  builtin-conversion -> (builtin) in=YD3@120:26 spec=YD3@120:26 how=builtin
+keys  key=alias:YD3@120:26<char> root[0]=IC<bool, HasF<SD3<IC<long, 0 * sizeof(char)>>>>
+keys  key=alias:YD4@152:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:YD4@152:26<char> delegation=sat:HasF@28:28<SD4<IC<long, 0L>>>
+keys  key=alias:YD4@152:26<char> place=written:template@157:13
+keys  key=alias:YD4@152:26<char> made=tokenless:152:61  builtin-conversion -> (builtin) in=YD4@152:26 spec=YD4@152:26 how=builtin
+keys  key=alias:YD4@152:26<char> root[0]=IC<bool, HasF<SD4<IC<long, 0 * sizeof(char)>>>>
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=32:45
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 place=written:expr@34:21
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 discarded-only=candidate:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@32:25 for=written:expr@34:21@34:21
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 fail=sema_undeclared_var_use at=65:45
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 place=written:expr@67:21
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 discarded-only=candidate:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@65:25 for=written:expr@67:21@67:21
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 fail=sema_undeclared_var_use at=98:45
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 place=written:expr@100:21
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 place=written:expr@126:11
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 discarded-only=candidate:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@98:25 for=written:expr@100:21@100:21
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 discarded-only=candidate:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@98:25 for=written:expr@126:11@126:11
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 fail=sema_undeclared_var_use at=130:45
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 place=written:expr@132:21
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 place=written:expr@153:11
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 discarded-only=candidate:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@130:25 for=written:expr@132:21@132:21
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 discarded-only=candidate:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0>@130:25 for=written:expr@153:11@153:11
+keys  key=partial:EI@27:27<true, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:EI@27:27<true, void> place=subst:partial:SC1@45:27<char, void>
+keys  key=partial:EI@27:27<true, void> place=subst:partial:SC2@78:27<char, void>
+keys  key=partial:EI@27:27<true, void> place=subst:partial:SC3@111:27<char, void>
+keys  key=partial:EI@27:27<true, void> place=subst:partial:SC4@143:27<char, void>
+keys  key=partial:EI@27:27<true, void> root[0]=true
+keys  key=partial:EI@27:27<true, void> root[1]=void
+keys  key=partial:SC1@45:27<char, void> rows=1 unaccounted=1 cert=0
+keys  key=partial:SC1@45:27<char, void> place=written:nns@57:17
+keys  key=partial:SC1@45:27<char, void> place=written:template@48:29
+keys  key=partial:SC1@45:27<char, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SC1@45:27<char, void> root[0]=char
+keys  key=partial:SC1@45:27<char, void> root[1]=typename EI<v1 + 0 * sizeof(char) == 1>::type
+keys  key=partial:SC1@45:27<char, void> unaccounted-misses=1
+keys  key=partial:SC2@78:27<char, void> rows=1 unaccounted=1 cert=0
+keys  key=partial:SC2@78:27<char, void> place=written:nns@92:17
+keys  key=partial:SC2@78:27<char, void> place=written:template@81:29
+keys  key=partial:SC2@78:27<char, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SC2@78:27<char, void> root[0]=char
+keys  key=partial:SC2@78:27<char, void> root[1]=typename EI<v2 + 0 * sizeof(char) == 1>::type
+keys  key=partial:SC2@78:27<char, void> unaccounted-misses=1
+keys  key=partial:SC3@111:27<char, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:SC3@111:27<char, void> place=written:nns@123:17
+keys  key=partial:SC3@111:27<char, void> place=written:template@114:29
+keys  key=partial:SC3@111:27<char, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SC3@111:27<char, void> root[0]=char
+keys  key=partial:SC3@111:27<char, void> root[1]=typename EI<v3 + 0 * sizeof(char) == 1>::type
+keys  key=partial:SC4@143:27<char, void> rows=1 unaccounted=0 cert=1
+keys  key=partial:SC4@143:27<char, void> place=written:nns@156:17
+keys  key=partial:SC4@143:27<char, void> place=written:template@146:29
+keys  key=partial:SC4@143:27<char, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:SC4@143:27<char, void> root[0]=char
+keys  key=partial:SC4@143:27<char, void> root[1]=typename EI<v4 + 0 * sizeof(char) == 1>::type
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> place=subst:alias:YD1@54:26<char>
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD1<IC<long, 0>>::f@51:61 spec=HasF@28:28
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> root[0]=requires { }
+keys  key=sat:HasF@28:28<SD1<IC<long, 0L>>> unaccounted-misses=1
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> place=subst:alias:YD2@87:26<char>
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD2<IC<long, 0>>::f@84:61 spec=HasF@28:28
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> root[0]=requires { }
+keys  key=sat:HasF@28:28<SD2<IC<long, 0L>>> unaccounted-misses=1
+keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> place=subst:alias:YD3@120:26<char>
+keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD3<IC<long, 0>>::f@117:61 spec=HasF@28:28
+keys  key=sat:HasF@28:28<SD3<IC<long, 0L>>> root[0]=requires { }
+keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> rows=1 unaccounted=0 unsatisfied cert=1
+keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> place=subst:alias:YD4@152:26<char>
+keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> made=spec:28:67-28:68 expr 'f' -> SD4<IC<long, 0>>::f@149:61 spec=HasF@28:28
+keys  key=sat:HasF@28:28<SD4<IC<long, 0L>>> root[0]=requires { }
+token-less  33:33  builtin-conversion -> (builtin) in=p1@33:16 how=builtin
+token-less  35:68  builtin-conversion -> (builtin) in=SA1::f@35:55 how=builtin
+token-less  36:27  builtin-conversion -> (builtin) in=sa1m@36:7 how=builtin
+token-less  37:75  builtin-conversion -> (builtin) in=SA1<IC<long, 1>>::f@37:62 how=builtin
+token-less  40:47  builtin-conversion -> (builtin) in=SB1::s@40:43 how=builtin
+token-less  41:22  builtin-conversion -> (builtin) in=sb1z@41:15 how=builtin
+token-less  41:42  builtin-conversion -> (builtin) in=sb1z@41:15 how=builtin
+token-less  42:51  builtin-conversion -> (builtin) in=SB1<IC<long, 1>>::s@42:47 how=builtin
+token-less  44:87  builtin-conversion -> (builtin) in=SC1::In::val@44:81 how=builtin
+token-less  45:46  builtin-conversion -> (builtin) in=SC1@45:27 how=builtin
+token-less  45:51  builtin-conversion -> (builtin) in=SC1@45:27 how=builtin
+token-less  45:68  builtin-conversion -> (builtin) in=SC1@45:27 how=builtin
+token-less  46:43  builtin-conversion -> (builtin) in=SC1::In::val@46:37 how=builtin
+token-less  48:22  builtin-conversion -> (builtin) in=sc1z@48:15 how=builtin
+token-less  51:33  builtin-conversion -> (builtin) in=SD1<IC<long, 0>>@51:20 how=builtin
+token-less  52:33  builtin-conversion -> (builtin) in=SD1<IC<long, 1>>@52:20 how=builtin
+token-less  53:48  builtin-conversion -> (builtin) in=SD1<IC<long, 1>>::f@53:35 how=builtin
+token-less  54:59  builtin-conversion -> (builtin) in=YD1@54:26 how=builtin
+token-less  54:61  builtin-conversion -> (builtin) in=YD1@54:26 spec=YD1@54:26 how=builtin
+token-less  56:30  builtin-conversion -> (builtin) in=yb1@56:7 how=builtin
+token-less  59:29  builtin-conversion -> (builtin) in=static_assert@59:1 how=builtin
+token-less  59:48  builtin-conversion -> (builtin) in=static_assert@59:1 how=builtin
+token-less  59:67  builtin-conversion -> (builtin) in=static_assert@59:1 how=builtin
+token-less  61:13  builtin-conversion -> (builtin) in=x1@61:6 how=builtin
+token-less  66:33  builtin-conversion -> (builtin) in=p2@66:16 how=builtin
+token-less  68:68  builtin-conversion -> (builtin) in=SA2::f@68:55 how=builtin
+token-less  69:27  builtin-conversion -> (builtin) in=sa2m@69:7 how=builtin
+token-less  70:75  builtin-conversion -> (builtin) in=SA2<IC<long, 1>>::f@70:62 how=builtin
+token-less  73:47  builtin-conversion -> (builtin) in=SB2::s@73:43 how=builtin
+token-less  74:22  builtin-conversion -> (builtin) in=sb2z@74:15 how=builtin
+token-less  74:42  builtin-conversion -> (builtin) in=sb2z@74:15 how=builtin
+token-less  75:51  builtin-conversion -> (builtin) in=SB2<IC<long, 1>>::s@75:47 how=builtin
+token-less  77:87  builtin-conversion -> (builtin) in=SC2::In::val@77:81 how=builtin
+token-less  78:46  builtin-conversion -> (builtin) in=SC2@78:27 how=builtin
+token-less  78:51  builtin-conversion -> (builtin) in=SC2@78:27 how=builtin
+token-less  78:68  builtin-conversion -> (builtin) in=SC2@78:27 how=builtin
+token-less  79:43  builtin-conversion -> (builtin) in=SC2::In::val@79:37 how=builtin
+token-less  81:22  builtin-conversion -> (builtin) in=sc2z@81:15 how=builtin
+token-less  84:33  builtin-conversion -> (builtin) in=SD2<IC<long, 0>>@84:20 how=builtin
+token-less  85:33  builtin-conversion -> (builtin) in=SD2<IC<long, 1>>@85:20 how=builtin
+token-less  86:48  builtin-conversion -> (builtin) in=SD2<IC<long, 1>>::f@86:35 how=builtin
+token-less  87:59  builtin-conversion -> (builtin) in=YD2@87:26 how=builtin
+token-less  87:61  builtin-conversion -> (builtin) in=YD2@87:26 spec=YD2@87:26 how=builtin
+token-less  89:13  builtin-conversion -> (builtin) in=x2@89:6 how=builtin
+token-less  91:30  builtin-conversion -> (builtin) in=yb2@91:7 how=builtin
+token-less  94:29  builtin-conversion -> (builtin) in=static_assert@94:1 how=builtin
+token-less  94:48  builtin-conversion -> (builtin) in=static_assert@94:1 how=builtin
+token-less  94:67  builtin-conversion -> (builtin) in=static_assert@94:1 how=builtin
+token-less  99:33  builtin-conversion -> (builtin) in=p3@99:16 how=builtin
+token-less  101:68  builtin-conversion -> (builtin) in=SA3::f@101:55 how=builtin
+token-less  102:27  builtin-conversion -> (builtin) in=sa3m@102:7 how=builtin
+token-less  103:75  builtin-conversion -> (builtin) in=SA3<IC<long, 1>>::f@103:62 how=builtin
+token-less  106:47  builtin-conversion -> (builtin) in=SB3::s@106:43 how=builtin
+token-less  107:22  builtin-conversion -> (builtin) in=sb3z@107:15 how=builtin
+token-less  107:42  builtin-conversion -> (builtin) in=sb3z@107:15 how=builtin
+token-less  108:51  builtin-conversion -> (builtin) in=SB3<IC<long, 1>>::s@108:47 how=builtin
+token-less  110:87  builtin-conversion -> (builtin) in=SC3::In::val@110:81 how=builtin
+token-less  111:46  builtin-conversion -> (builtin) in=SC3@111:27 how=builtin
+token-less  111:51  builtin-conversion -> (builtin) in=SC3@111:27 how=builtin
+token-less  111:68  builtin-conversion -> (builtin) in=SC3@111:27 how=builtin
+token-less  112:43  builtin-conversion -> (builtin) in=SC3::In::val@112:37 how=builtin
+token-less  114:22  builtin-conversion -> (builtin) in=sc3z@114:15 how=builtin
+token-less  117:33  builtin-conversion -> (builtin) in=SD3<IC<long, 0>>@117:20 how=builtin
+token-less  118:33  builtin-conversion -> (builtin) in=SD3<IC<long, 1>>@118:20 how=builtin
+token-less  119:48  builtin-conversion -> (builtin) in=SD3<IC<long, 1>>::f@119:35 how=builtin
+token-less  120:59  builtin-conversion -> (builtin) in=YD3@120:26 how=builtin
+token-less  120:61  builtin-conversion -> (builtin) in=YD3@120:26 spec=YD3@120:26 how=builtin
+token-less  122:30  builtin-conversion -> (builtin) in=yb3@122:7 how=builtin
+token-less  125:29  builtin-conversion -> (builtin) in=static_assert@125:1 how=builtin
+token-less  125:48  builtin-conversion -> (builtin) in=static_assert@125:1 how=builtin
+token-less  125:67  builtin-conversion -> (builtin) in=static_assert@125:1 how=builtin
+token-less  131:33  builtin-conversion -> (builtin) in=p4@131:16 how=builtin
+token-less  133:68  builtin-conversion -> (builtin) in=SA4::f@133:55 how=builtin
+token-less  134:27  builtin-conversion -> (builtin) in=sa4m@134:7 how=builtin
+token-less  135:75  builtin-conversion -> (builtin) in=SA4<IC<long, 1>>::f@135:62 how=builtin
+token-less  138:47  builtin-conversion -> (builtin) in=SB4::s@138:43 how=builtin
+token-less  139:22  builtin-conversion -> (builtin) in=sb4z@139:15 how=builtin
+token-less  139:42  builtin-conversion -> (builtin) in=sb4z@139:15 how=builtin
+token-less  140:51  builtin-conversion -> (builtin) in=SB4<IC<long, 1>>::s@140:47 how=builtin
+token-less  142:87  builtin-conversion -> (builtin) in=SC4::In::val@142:81 how=builtin
+token-less  143:46  builtin-conversion -> (builtin) in=SC4@143:27 how=builtin
+token-less  143:51  builtin-conversion -> (builtin) in=SC4@143:27 how=builtin
+token-less  143:68  builtin-conversion -> (builtin) in=SC4@143:27 how=builtin
+token-less  144:43  builtin-conversion -> (builtin) in=SC4::In::val@144:37 how=builtin
+token-less  146:22  builtin-conversion -> (builtin) in=sc4z@146:15 how=builtin
+token-less  149:33  builtin-conversion -> (builtin) in=SD4<IC<long, 0>>@149:20 how=builtin
+token-less  150:33  builtin-conversion -> (builtin) in=SD4<IC<long, 1>>@150:20 how=builtin
+token-less  151:48  builtin-conversion -> (builtin) in=SD4<IC<long, 1>>::f@151:35 how=builtin
+token-less  152:59  builtin-conversion -> (builtin) in=YD4@152:26 how=builtin
+token-less  152:61  builtin-conversion -> (builtin) in=YD4@152:26 spec=YD4@152:26 how=builtin
+token-less  155:30  builtin-conversion -> (builtin) in=yb4@155:7 how=builtin
+token-less  158:29  builtin-conversion -> (builtin) in=static_assert@158:1 how=builtin
+token-less  158:48  builtin-conversion -> (builtin) in=static_assert@158:1 how=builtin
+token-less  158:67  builtin-conversion -> (builtin) in=static_assert@158:1 how=builtin

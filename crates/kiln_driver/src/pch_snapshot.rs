@@ -438,7 +438,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 319 (WP-5121) adds `TemplState::late`, the graph of late-charge
 /// waits: its vertices, each pending extent bit's vertex, and each waiting
 /// key's edges.
-pub(crate) const FORMAT_VERSION: u32 = 319;
+/// Version 320 (WP-5142) adds `TemplState::selection_miss`, the selection
+/// bits of class templates and selection marks of their specializations
+/// (rule S).
+/// Version 321 (WP-5133) adds the odr-use options (`Args::odr_uses`,
+/// `Args::dump_odr_uses`), excluded from the identity.
+pub(crate) const FORMAT_VERSION: u32 = 321;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -491,11 +496,11 @@ fn excluded(args: &Args) -> Args {
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,
-        // The function-name span table is not carried (stage A): a
-        // consumer recording it marks the prefix unrecorded
-        // (spec/ast.md §24.6).
+        // Not carried; a consumer recording them marks the prefix unrecorded.
         fn_names: d.fn_names,
         dump_fn_names: d.dump_fn_names,
+        odr_uses: d.odr_uses,
+        dump_odr_uses: d.dump_odr_uses,
         dump_decl_extents: d.dump_decl_extents,
         dump_expr_extents: d.dump_expr_extents,
         dump_stmt_extents: d.dump_stmt_extents,
@@ -1817,6 +1822,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
+        (args.dump_odr_uses, "-fkiln-dump-odr-uses"),
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),
         (args.dump_stmt_extents, "-fkiln-dump-stmt-extents"),
         (args.dump_friend_forms, "-fkiln-dump-friend-forms"),
