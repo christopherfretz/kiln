@@ -461,7 +461,15 @@ impl Sema<'_, '_> {
             f.sfinae = Some(true);
         }
         self.push_sfinae_state();
-        let r = self.default_template_arg(tmpl, depth, p, def, loc, &elems[..i]);
+        let r = self.default_template_arg_from(
+            kiln_ast::written_refs::SpellingRest::Specialization,
+            tmpl,
+            depth,
+            p,
+            def,
+            loc,
+            &elems[..i],
+        );
         let failed = self.pop_sfinae_state().errors > 0;
         self.pop_inst_frame();
         let types = &self.ast.types;
@@ -619,7 +627,11 @@ impl Sema<'_, '_> {
         // Naming the alias reads its declaration (spec/ast.md §18.14.11,
         // WP-5062); its key reads it too, where it opens.
         self.probe_named_extent(tmpl);
+        self.templ.conv_done = None;
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        // The template-id's spelling (spec/ast.md §18.14.13): how many
+        // converted arguments it wrote, and whether substitution formed it.
+        let conv_spelling = self.templ.conv_done.filter(|c| c.template == tmpl);
         // [temp.names]/9: a non-dependent alias template-id requires the
         // alias's associated constraints satisfied (clang's
         // `CheckTemplateIdType`; a SFINAE failure in an immediate context,
@@ -729,6 +741,15 @@ impl Sema<'_, '_> {
         if let Some(k) = alias_key {
             self.key_scope_defer_parent(k, parent);
             self.link_member_alias_class(tmpl);
+            if let Some(c) = conv_spelling {
+                self.key_scope_set_spelling(
+                    k,
+                    conv.sugared,
+                    c.written,
+                    c.formed,
+                    kiln_ast::written_refs::SpellingRest::Default,
+                );
+            }
         }
         // Names in the aliased type are looked up from the alias's own
         // context, not from the use ([temp.res.general]/1): `f<int>(t)`
@@ -845,6 +866,9 @@ impl Sema<'_, '_> {
                     if let Some(root) = root {
                         self.replay_member_alias_type_rows(k, &pairs, false);
                         self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(root)]);
+                        if dependent_args {
+                            self.key_scope_set_spelling_root(k, u);
+                        }
                     } else {
                         self.key_scope_poison_missing_root(k);
                     }
@@ -855,6 +879,7 @@ impl Sema<'_, '_> {
                 && !sfinae_trapped
             {
                 self.check_skip_root_type(k, u);
+                self.key_scope_check_spelling_root(k, u, dependent_args);
             }
         }
         self.templ.dependent_subst_frame = saved_dep;
@@ -2999,6 +3024,9 @@ impl Sema<'_, '_> {
         let depth = std::mem::take(&mut self.ast.templates.dependent_depth);
         let d = self.builder().var(h, ty, spec_bits, Some(v));
         self.ast.templates.dependent_depth = depth;
+        // Not written: flagged and linked as the member's other
+        // redeclarations are (spec/ast.md §4.3, WP-5090).
+        self.builder().share_templ_link(d, first);
         self.ast.templates.set_instantiated_from(d, pdef);
         // clang `InstantiateAttrs`: a `#pragma clang section` of the
         // pattern's definition (WP-1744).
