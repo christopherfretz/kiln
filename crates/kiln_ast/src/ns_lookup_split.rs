@@ -9,6 +9,7 @@ use crate::lookup::{LookupFlags, LookupKind};
 use crate::names::DeclName;
 use crate::ns_lookup::{NsRef, NsViewError, semantic_namespace};
 use crate::templates::SpecKind;
+use crate::written_refs::WrittenRefId;
 use crate::{Ast, DeclId};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager};
@@ -163,6 +164,12 @@ pub(super) struct OpeningSplit {
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
+    /// Written using-directives whose renamed nominee the caller found no
+    /// certifiable respelling for: they resolve by their text (WP-5136).
+    dangling: HashSet<DeclId>,
+    /// Written using-directives that nominate their renamed nominee although
+    /// their text no longer finds it (WP-5136).
+    renamed: RefCell<HashSet<DeclId>>,
 }
 
 impl OpeningSplit {
@@ -199,6 +206,8 @@ impl OpeningSplit {
             inline: HashMap::new(),
             directives: HashMap::new(),
             written_targets: RefCell::new(HashMap::new()),
+            dangling: HashSet::new(),
+            renamed: RefCell::new(HashSet::new()),
         };
 
         let mut affected = HashSet::new();
@@ -1069,9 +1078,38 @@ impl OpeningSplit {
             .collect::<Option<_>>()
             .ok_or(refuse)?;
         let at = ast.decl_extent(decl).ok_or(refuse)?.name.lo;
-        let target =
-            lookup.resolve_split_nomination(scope, at, false, &path, global)?.ok_or(refuse)?;
-        (self.original(target) == original).then_some(target).ok_or(refuse)
+        if let Some(target) = lookup.resolve_split_nomination(scope, at, false, &path, global)?
+            && self.original(target) == original
+        {
+            return Ok(target);
+        }
+        // WP-5136: a using-directive whose nominee the split renames keeps
+        // nominating that namespace. The client respells it, so its text
+        // need not find the renamed namespace. Some respelling must certify
+        // on its row: the caller marks the directives it found none for as
+        // dangling, and the rooted path must nominate it here in any case.
+        if !alias
+            && at.is_file()
+            && !self.dangling.contains(&decl)
+            && let Some(renamed) = self.renamed_whole(original)
+        {
+            let full = lookup.path(renamed)?.ok_or(refuse)?;
+            if lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(renamed) {
+                self.renamed.borrow_mut().insert(decl);
+                return Ok(renamed);
+            }
+        }
+        Err(refuse)
+    }
+
+    /// The destination of namespace `primary` when the split moves every
+    /// opening and segment of it, so no part stays on the retained side.
+    fn renamed_whole(&self, primary: DeclId) -> Option<NsRef> {
+        let starts = |ns| self.ns_starts.get(&ns).is_some_and(|starts| !starts.is_empty());
+        if starts(NsRef::Real(primary)) {
+            return None;
+        }
+        self.by_original.get(&primary).copied().filter(|&ns| starts(ns))
     }
 
     pub(super) fn namespace(
@@ -1283,6 +1321,126 @@ fn lexical_namespace(ast: &Ast, mut d: DeclId) -> DeclId {
 }
 
 impl NamespaceLookupAt<'_, '_> {
+    /// The namespace that written using-directive `directive` nominates in
+    /// this split projection: by its text, or the renamed namespace when the
+    /// split renames its nominee and its text no longer finds it (WP-5136).
+    ///
+    /// # Errors
+    /// The view is not a split projection, `directive` is not a written
+    /// using-directive, or its nomination is unanswerable.
+    pub fn split_directive_nominee(&self, directive: DeclId) -> Result<NsRef, NsViewError> {
+        let split = self.split_directive(directive)?;
+        self.view.take_fail();
+        split.written_target(self, directive)
+    }
+
+    /// The renamed namespace that written using-directive `directive`
+    /// nominates in this split projection although its text no longer finds
+    /// it (WP-5136), or `None` when its text finds its nominee. The client
+    /// respells such a directive, and [`Self::split_directive_respelling`]
+    /// checks the spelling.
+    ///
+    /// # Errors
+    /// The view is not a split projection, `directive` is not a written
+    /// using-directive, or its nomination is unanswerable (its text finds no
+    /// namespace and it nominates no renamed one).
+    pub fn split_directive_renamed(&self, directive: DeclId) -> Result<Option<NsRef>, NsViewError> {
+        let split = self.split_directive(directive)?;
+        self.view.take_fail();
+        let nominee = split.written_target(self, directive)?;
+        Ok(split.renamed.borrow().contains(&directive).then_some(nominee))
+    }
+
+    /// The written using-directives whose original nominee this split
+    /// projection renames, because every opening and segment of it moves,
+    /// each with its `UsingDirective` written-reference row, in table order
+    /// (WP-5136). Only these can nominate a renamed namespace
+    /// ([`Self::split_directive_renamed`]). They are read from the table's
+    /// shared list of directive rows and filtered by one set lookup each,
+    /// without resolving any nomination. Empty when the view is not a split
+    /// projection or renames no namespace whole.
+    #[must_use]
+    pub fn split_renamed_directive_candidates(&self) -> Vec<(WrittenRefId, DeclId)> {
+        let Some(split) = &self.split else { return Vec::new() };
+        let renamed: HashSet<DeclId> = split
+            .by_original
+            .keys()
+            .copied()
+            .filter(|&primary| split.renamed_whole(primary).is_some())
+            .collect();
+        if renamed.is_empty() {
+            return Vec::new();
+        }
+        let view = &self.view;
+        let ast = view.ast;
+        ast.written_refs
+            .using_directive_rows()
+            .iter()
+            .filter_map(|&id| {
+                let directive = ast.written_refs.get(id).enclosing?;
+                view.check_decl(directive).ok()?;
+                let decl = ast.decls.get(directive);
+                if decl.kind() != DeclKind::UsingDirective || decl.has(DeclFlags::IMPLICIT) {
+                    return None;
+                }
+                let nominee = view.ns_primary(ast.using_target(directive)?);
+                renamed.contains(&nominee).then_some((id, directive))
+            })
+            .collect()
+    }
+
+    /// The namespace that the nomination `path` (after `::` when `rooted`)
+    /// finds when written in place of written using-directive `directive`'s
+    /// nomination in this split projection, or `None` when it finds none.
+    ///
+    /// # Errors
+    /// The view is not a split projection, `directive` is not a written
+    /// using-directive, or the lookup is unanswerable.
+    pub fn split_directive_respelling(
+        &self,
+        directive: DeclId,
+        path: &[Symbol],
+        rooted: bool,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let split = self.split_directive(directive)?;
+        let refuse = NsViewError::Unanswerable(directive);
+        let ast = self.view.ast;
+        let exact = self.view.exact.as_ref().ok_or(refuse)?;
+        let scope = split.decl_scope(ast, exact.sm, directive)?;
+        let at = ast.decl_extent(directive).ok_or(refuse)?.name.lo;
+        self.view.take_fail();
+        self.resolve_split_nomination(scope, at, false, path, rooted)
+    }
+
+    /// Marks written using-directives as dangling in this split projection:
+    /// each resolves by its text even when the split renames its nominee
+    /// (WP-5136), because the caller found no certifiable respelling for it.
+    /// Call this on a freshly built projection, before any query: answers
+    /// already given are not revisited.
+    #[must_use]
+    pub fn with_dangling_directives(
+        mut self,
+        directives: impl IntoIterator<Item = DeclId>,
+    ) -> Self {
+        if let Some(split) = &mut self.split {
+            split.dangling.extend(directives);
+        }
+        self
+    }
+
+    fn split_directive(&self, directive: DeclId) -> Result<&OpeningSplit, NsViewError> {
+        self.view.check_decl(directive)?;
+        let decl = self.view.ast.decls.get(directive);
+        match &self.split {
+            Some(split)
+                if decl.kind() == DeclKind::UsingDirective && !decl.has(DeclFlags::IMPLICIT) =>
+            {
+                Ok(split)
+            }
+            _ => Err(NsViewError::Unanswerable(directive)),
+        }
+    }
+
     pub(super) fn add_split_directives(
         &mut self,
         sm: &SourceManager,
