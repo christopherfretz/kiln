@@ -857,3 +857,49 @@ fn a_rule_rejects_non_namespace_paths_and_non_rename_shapes() {
         });
     }
 }
+
+#[test]
+fn each_macro_proposal_has_its_own_certificate() {
+    let src = "#define CALL legacy::f()\n\
+               namespace outer {\n\
+               namespace legacy { int f() { return 7; } }\n\
+               namespace wrong { int f() { return 0; } }\n\
+               int use() { return CALL; } }\n\
+               int main() { return outer::use() - 7; }\n";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let offset = src.find("legacy::f").unwrap() + "legacy::".len();
+            let (_, row) = fe
+                .ast
+                .written_refs
+                .iter()
+                .find_map(|(id, r)| {
+                    (r.role == Expr
+                        && r.range.lo.is_macro()
+                        && fe.sm.offset_of(fe.sm.spelling_loc(r.range.lo))
+                            == Some((fe.main_file.unwrap(), offset as u32)))
+                    .then_some((r, id))
+                })
+                .expect("macro-received call row");
+
+            for good_first in [false, true] {
+                let session = renamed(fe, &["outer", "legacy"], "acme").unwrap();
+                let target = projected_respell_target(&session, row, 1).unwrap();
+                let query = |spelling| {
+                    let (path, rooted) = syms(fe, spelling);
+                    respell_admissible_written(&session, row, 1, target, &path, rooted)
+                };
+                let choices = if good_first { ["acme", "wrong"] } else { ["wrong", "acme"] };
+                for spelling in choices.into_iter().chain(choices) {
+                    assert_eq!(query(spelling).is_ok(), spelling == "acme", "{compat} {spelling}");
+                }
+            }
+        });
+    }
+    let edited = src.replace("namespace legacy", "namespace acme");
+    oracle(&edited.replace("legacy::f", "acme::f"), None);
+    oracle(
+        &edited.replace("legacy::f", "wrong::f").replace("outer::use() - 7", "outer::use()"),
+        None,
+    );
+}
