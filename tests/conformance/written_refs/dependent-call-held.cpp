@@ -122,3 +122,16 @@ int use() {
   return in_body(0) + Holder<int>{}.v + adl_body(A{}) + lambdas(0) + vt<int> +
          with_default(0);
 }
+
+// Held: a lambda's body in a signature's `decltype`, and a local class's
+// member function body and default member initializer in such a body (the
+// count is sticky through every region inside a mangled type).
+template <class T> void lam(decltype([] { return y::g(T{}); }()));
+template <class T>
+void lc(decltype([] {
+  struct L {
+    int f() { return y::g(T{}); }
+    int k = y::g(T{});
+  };
+  return 0;
+}()));

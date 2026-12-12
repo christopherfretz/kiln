@@ -3696,11 +3696,15 @@ impl Sema<'_, '_> {
     /// ctor-initializer, or a default member initializer, whose positions no
     /// mangled type holds; else a class's member-specification, whose
     /// positions are not known to be unmangled (fail closed). A function
-    /// body inside a mangled type (a lambda in a `decltype` operand) stays
-    /// held. Returns what [`Sema::leave_mangle_region`] restores.
-    pub fn enter_mangle_region(&mut self, unmangled: bool) -> (u32, bool) {
-        let saved = (self.mangled_types, self.unmangled_region);
-        if !unmangled || self.mangled_types == 0 {
+    /// body inside a mangled type (a lambda in a `decltype` operand) is a
+    /// held region, sticky through every region nested in it (a local
+    /// class's member-specification and member bodies there). Returns what
+    /// [`Sema::leave_mangle_region`] restores.
+    pub fn enter_mangle_region(&mut self, unmangled: bool) -> (u32, bool, bool) {
+        let saved = (self.mangled_types, self.unmangled_region, self.held_region);
+        if unmangled && self.mangled_types != 0 {
+            self.held_region = true;
+        } else {
             self.mangled_types = 0;
             self.unmangled_region = unmangled;
         }
@@ -3708,8 +3712,8 @@ impl Sema<'_, '_> {
     }
 
     /// Leaves the region [`Sema::enter_mangle_region`] entered.
-    pub fn leave_mangle_region(&mut self, saved: (u32, bool)) {
-        (self.mangled_types, self.unmangled_region) = saved;
+    pub fn leave_mangle_region(&mut self, saved: (u32, bool, bool)) {
+        (self.mangled_types, self.unmangled_region, self.held_region) = saved;
     }
 
     /// Records, for the dependent call of `callee` just formed at parse
@@ -3724,7 +3728,7 @@ impl Sema<'_, '_> {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(c)) else {
             return;
         };
-        let held = self.mangled_types != 0 || !self.unmangled_region;
+        let held = self.held_region || self.mangled_types != 0 || !self.unmangled_region;
         self.ast.written_refs.note_dependent_call(w, held);
     }
 

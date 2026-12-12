@@ -42837,8 +42837,9 @@ fn constexpr_bodies_value_flip_twins() {
 /// lambda's body are held by none; the twins in a signature, a template
 /// argument, an alias, a noexcept-specifier, a requires-clause, a generic
 /// lambda's return type, a local `decltype`, and the positions that fail
-/// closed (a variable template's initializer, a default argument) are held.
-/// Entries that are no dependent call carry no record. Both compat modes.
+/// closed (a variable template's initializer, a default argument) are held,
+/// as is everything inside a mangled type (a lambda's body in a signature's
+/// `decltype`, a local class's members in that body). Entries that are no dependent call carry no record. Both compat modes.
 #[test]
 fn dependent_calls_record_whether_a_mangled_type_holds_them() {
     const SOURCE: &str =
@@ -42854,7 +42855,7 @@ fn dependent_calls_record_whether_a_mangled_type_holds_them() {
         (110, 47),
         (112, 56),
     ];
-    const HELD: [(u32, u32); 12] = [
+    const HELD: [(u32, u32); 15] = [
         (90, 49),
         (91, 32),
         (92, 57),
@@ -42867,6 +42868,9 @@ fn dependent_calls_record_whether_a_mangled_type_holds_them() {
         (113, 15),
         (118, 32),
         (119, 53),
+        (129, 53),
+        (133, 25),
+        (134, 16),
     ];
     for clang_compat in [19, 22] {
         let opts = ParseOptions {

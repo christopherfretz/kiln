@@ -11016,8 +11016,11 @@ trailing return type), a type-id, the operand of `decltype` or `typeof`,
 a template argument list, a template head, a noexcept-specifier and a
 requires-clause. A function body with its ctor-initializer, a lambda's
 body and a default member initializer start an unmangled region
-(`Sema::unmangled_region`, count reset to 0); a class's
-member-specification starts a region that is not known to be unmangled.
+(`Sema::unmangled_region`); a class's member-specification starts a
+region that is not known to be unmangled. An unmangled region started
+while the count is not 0 (a lambda's body in a `decltype` operand) keeps
+the count and is a held region (`Sema::held_region`): everything in it,
+the regions nested in it included, stays held.
 A call is held when the count is not 0 or the innermost region is not an
 unmangled one. So:
 
@@ -11031,9 +11034,12 @@ unmangled one. So:
   body, a default member initializer;
 - fail closed (held): every position not known to be unmangled, such as
   a variable template's initializer, a default argument, a static data
-  member's initializer and a namespace-scope initializer. A function
-  body inside a mangled type (a lambda in a `decltype` operand) stays
-  held.
+  member's initializer and a namespace-scope initializer. Every region
+  inside a mangled type stays held (the held region is sticky): a lambda's
+  body in a `decltype` operand, and a local class's member functions and
+  default member initializers in that body. Lambdas are never
+  equivalent ([temp.over.link]/5), so this over-reports; it is the
+  fail-closed answer for a rare position.
 
 **The dump.** A held call's entry line prints `held` after `in=` (and
 after `dep-lookup=`, §18.9.1), before `routes=` and `def=`; a call that is

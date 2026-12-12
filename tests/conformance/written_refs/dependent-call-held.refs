@@ -200,6 +200,20 @@
 122:57-122:64  expr  'lambdas' -> lambdas<int>@111:24 found=lambdas@111:24 in=use@121:5 adl-ns= routes=ord(::->lambdas@111:24)
 122:70-122:72  expr  'vt' -> vt@118:24 found=vt@118:24 in=use@121:5
 123:10-123:22  expr  'with_default' -> with_default<int>@119:24 found=with_default@119:24 in=use@121:5 adl-ns= routes=ord(::->with_default@119:24)
+129:50-129:51  nns  'y' -> y@80:11 in=(lambda)::operator()@129:38 routes=ord(::->y@80:11)
+129:53-129:54  expr  'g' -> (dependent) q=129:50 in=(lambda)::operator()@129:38 held routes=qual(y@80:11->y::g@81:24) def=1
+129:53-129:54  expr  'g' def=y::g@81:24
+129:55-129:56  type  'T' -> T@129:17 in=(lambda)::operator()@129:38
+129:62-129:63  operator  '(' -> (dependent) close=129:63 in=(anonymous)@129:65 search=operator():per-instantiation(member,conversions)
+134:13-134:14  nns  'y' -> y@80:11 in=(lambda at dependent-call-held.cpp:131:18)::L::k@134:9 routes=ord(::->y@80:11)
+134:16-134:17  expr  'g' -> (dependent) q=134:13 in=(lambda at dependent-call-held.cpp:131:18)::L::k@134:9 held routes=qual(y@80:11->y::g@81:24) def=1
+134:16-134:17  expr  'g' def=y::g@81:24
+134:18-134:19  type  'T' -> T@130:17 in=(lambda at dependent-call-held.cpp:131:18)::L::k@134:9
+133:22-133:23  nns  'y' -> y@80:11 in=(lambda)::operator()()::L::f@133:9 routes=ord(::->y@80:11)
+133:25-133:26  expr  'g' -> (dependent) q=133:22 in=(lambda)::operator()()::L::f@133:9 held routes=qual(y@80:11->y::g@81:24) def=1
+133:25-133:26  expr  'g' def=y::g@81:24
+133:27-133:28  type  'T' -> T@130:17 in=(lambda)::operator()()::L::f@133:9
+137:2-137:3  operator  '(' -> (dependent) close=137:3 in=(anonymous)@137:5 search=operator():per-instantiation(member,conversions)
 token-less  48:15  builtin-conversion -> (builtin) in=outer::fmt::Reader::readInt@47:32 spec=outer::fmt::Reader::readInt<char>@47:32 how=builtin
 token-less  48:36  builtin-conversion -> (builtin) in=outer::fmt::Reader::readInt@47:32 spec=outer::fmt::Reader::readInt<char>@47:32 how=builtin
 token-less  52:45  builtin-conversion -> (builtin) in=outer::fmt::Reader::readUInt@51:32 spec=outer::fmt::Reader::readUInt<char>@51:32 how=builtin

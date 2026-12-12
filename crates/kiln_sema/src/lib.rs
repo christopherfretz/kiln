@@ -637,6 +637,10 @@ pub struct Sema<'a, 'sm> {
     /// The innermost region being parsed is one no mangled type holds (a
     /// function body, a default member initializer; spec/ast.md §18.12.8).
     pub(crate) unmangled_region: bool,
+    /// A region being parsed was entered inside a mangled type (a lambda's
+    /// body in a `decltype` operand): everything in it is held, nested
+    /// regions included (spec/ast.md §18.12.8).
+    pub(crate) held_region: bool,
     /// The id-expression being built is a qualified name that is the
     /// whole operand of unary `&` ([`Sema::act_on_id_expression_in`]).
     pub(crate) address_operand: bool,
@@ -1805,6 +1809,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             unevaluated: 0,
             mangled_types: 0,
             unmangled_region: false,
+            held_region: false,
             address_operand: false,
             deref_after_amp: false,
             volatile_assigns: Vec::new(),
