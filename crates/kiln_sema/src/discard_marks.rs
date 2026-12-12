@@ -482,11 +482,17 @@ impl Sema<'_, '_> {
         self.key_scopes.dm.trials.get(trial as usize).is_some_and(|t| t.place.is_some())
     }
 
-    /// Rule F: an instantiation frame was pushed.
+    /// Rule F: an instantiation frame was pushed. Outside a trial (always
+    /// with keys or marks off) this is one branch.
+    #[inline]
     pub(crate) fn dm_frame_pushed(&mut self, kind: FrameKind, entity: DeclId) {
-        if self.key_scopes.dm.trial_depth == 0 {
-            return;
+        if self.key_scopes.dm.trial_depth != 0 {
+            self.dm_frame_pushed_in_trial(kind, entity);
         }
+    }
+
+    #[inline(never)]
+    fn dm_frame_pushed_in_trial(&mut self, kind: FrameKind, entity: DeclId) {
         match kind {
             FrameKind::ClassInstantiation | FrameKind::MemberClass => {
                 if self.dm_entity_begin(entity, ENTITY_CLASS)
@@ -513,13 +519,19 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Rule F: an instantiation frame was popped.
+    /// Rule F: an instantiation frame was popped. Outside a trial this is
+    /// one branch.
+    #[inline]
     pub(crate) fn dm_frame_popped(&mut self) {
+        if self.key_scopes.dm.trial_depth != 0 {
+            self.dm_frame_popped_in_trial();
+        }
+    }
+
+    #[inline(never)]
+    fn dm_frame_popped_in_trial(&mut self) {
         let depth = self.inst.stack.frames.len() as u32 + 1;
         let g = &mut self.key_scopes.dm;
-        if g.trial_depth == 0 {
-            return;
-        }
         if g.stack.last().is_some_and(|e| e.kind == EntryKind::Frame && e.frame_depth == depth) {
             let _ = g.stack.pop();
         }
@@ -893,10 +905,26 @@ impl Sema<'_, '_> {
 
     // The four funnels (spec/sema-overload.md §10.1): the only places a
     // candidate of a declared function is added to a set. Each is a trial
-    // of rule T around its body.
+    // of rule T around its body; with keys or marks off it is one flag
+    // check before the body, and the trial is out of line.
 
     /// A candidate function tried for `set`.
     pub(crate) fn add_candidate(
+        &mut self,
+        set: &mut OverloadCandidateSet,
+        f: DeclId,
+        found: DeclId,
+        kind: CandidateKind,
+        first_opts: IcsOptions,
+    ) {
+        if !self.dm_on() {
+            return self.add_candidate_body(set, f, found, kind, first_opts);
+        }
+        self.add_candidate_traced(set, f, found, kind, first_opts);
+    }
+
+    #[inline(never)]
+    fn add_candidate_traced(
         &mut self,
         set: &mut OverloadCandidateSet,
         f: DeclId,
@@ -925,6 +953,25 @@ impl Sema<'_, '_> {
         first_opts: IcsOptions,
         loc: Loc,
     ) {
+        if !self.dm_on() {
+            return self
+                .add_template_candidate_body(set, ft, found, explicit, kind, first_opts, loc);
+        }
+        self.add_template_candidate_traced(set, ft, found, explicit, kind, first_opts, loc);
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "add_template_candidate_body's")]
+    #[inline(never)]
+    fn add_template_candidate_traced(
+        &mut self,
+        set: &mut OverloadCandidateSet,
+        ft: DeclId,
+        found: DeclId,
+        explicit: Option<ArgListId>,
+        kind: CandidateKind,
+        first_opts: IcsOptions,
+        loc: Loc,
+    ) {
         let tag = if explicit.is_some() { "tx" } else { "t" };
         let t = self.dm_trial_begin(set, ft, None, explicit, tag);
         if t.as_ref().is_some_and(|t| t.skip) {
@@ -944,6 +991,21 @@ impl Sema<'_, '_> {
         to: kiln_ast::QualType,
         opts: IcsOptions,
     ) {
+        if !self.dm_on() {
+            return self.add_conversion_candidate_body(set, f, found, to, opts);
+        }
+        self.add_conversion_candidate_traced(set, f, found, to, opts);
+    }
+
+    #[inline(never)]
+    fn add_conversion_candidate_traced(
+        &mut self,
+        set: &mut OverloadCandidateSet,
+        f: DeclId,
+        found: DeclId,
+        to: kiln_ast::QualType,
+        opts: IcsOptions,
+    ) {
         let t = self.dm_trial_begin(set, f, Some(to), None, "c");
         if t.as_ref().is_some_and(|t| t.skip) {
             dm_placeholder(set, f, found, CandidateKind::ConvFn);
@@ -955,6 +1017,21 @@ impl Sema<'_, '_> {
 
     /// A candidate conversion function template tried for `set`.
     pub(crate) fn add_conversion_template_candidate(
+        &mut self,
+        set: &mut OverloadCandidateSet,
+        ft: DeclId,
+        found: DeclId,
+        to: kiln_ast::QualType,
+        opts: IcsOptions,
+    ) {
+        if !self.dm_on() {
+            return self.add_conversion_template_candidate_body(set, ft, found, to, opts);
+        }
+        self.add_conversion_template_candidate_traced(set, ft, found, to, opts);
+    }
+
+    #[inline(never)]
+    fn add_conversion_template_candidate_traced(
         &mut self,
         set: &mut OverloadCandidateSet,
         ft: DeclId,
