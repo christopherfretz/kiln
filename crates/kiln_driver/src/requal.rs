@@ -86,7 +86,7 @@ pub struct RequalSession<'a, 'c> {
     written_ref_coverage: OnceCell<WrittenRefCoverage>,
     sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
-    cast_operand_boundaries: OnceCell<HashSet<(Loc, Loc)>>,
+    cast_operand_boundaries: OnceCell<Box<[(Loc, Loc)]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
     #[cfg(test)]
@@ -2462,7 +2462,8 @@ fn check_root_boundary(
             if session
                 .cast_operand_boundaries
                 .get_or_init(|| cast_operand_boundaries(session.ast))
-                .contains(&(prev.span.lo, start)) =>
+                .binary_search(&(prev.span.lo, start))
+                .is_ok() =>
         {
             Ok(())
         }
@@ -2489,9 +2490,10 @@ fn check_root_boundary(
 
 /// A leading `::` can start the operand of a C-style cast ([expr.cast]).
 /// Compare the exact file locations of both sides of the parsed boundary.
-fn cast_operand_boundaries(ast: &Ast) -> HashSet<(Loc, Loc)> {
+fn cast_operand_boundaries(ast: &Ast) -> Box<[(Loc, Loc)]> {
     let extents = OnceCell::new();
-    ast.exprs
+    let mut boundaries: Vec<_> = ast
+        .exprs
         .c_style_cast_type_closes()
         .filter(|&(_, close)| close.is_file())
         .filter_map(|(cast, close)| {
@@ -2499,7 +2501,10 @@ fn cast_operand_boundaries(ast: &Ast) -> HashSet<(Loc, Loc)> {
             let (start, _) = extents.get_or_init(|| WrittenExtents::new(ast)).get(operand)?;
             start.is_file().then_some((close, start))
         })
-        .collect()
+        .collect();
+    boundaries.sort_unstable();
+    boundaries.dedup();
+    boundaries.into_boxed_slice()
 }
 
 /// A keyword after which an added leading `::` starts a new name.
