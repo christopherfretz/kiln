@@ -463,6 +463,11 @@ impl Sema<'_, '_> {
             if let Some(c) = self.param_copy(p) {
                 let cty = self.ast.decls.get(c).ty().unwrap_or(QualType::ERROR);
                 let nr = self.non_reference(cty);
+                // The promise's constructor arguments name the copies
+                // (clang `BuildDeclRefExpr` in `buildCoroutinePromise`).
+                if !self.in_template() {
+                    self.mark_used_as(c, Some(floc), kiln_ast::odr_uses::OdrUseKind::Implicit);
+                }
                 args.push(self.builder().decl_ref(
                     c,
                     nr,

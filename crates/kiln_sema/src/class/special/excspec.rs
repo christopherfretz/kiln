@@ -56,6 +56,7 @@ impl Sema<'_, '_> {
 
     fn resolve_exc_inner(&mut self, f: DeclId, depth: usize, at: Loc, observed: bool) -> bool {
         let first = self.ast.first(f);
+        self.mark_copied_exc_spec(first);
         // Keys off, nothing observes the reach: skip the pattern walk of
         // `ctor_dtor_has_written_exc_spec` (keys-off hygiene, WP-5026).
         let unobservable_implicit_ctor_dtor = self.ast.written_refs.subst_keys_on()

@@ -255,7 +255,7 @@ fn oracle(program: &str, error: Option<&str>) {
     }
 }
 
-use RefRole::{Expr, NamespaceAlias, Redecl, UsingDecl, UsingDirective};
+use RefRole::{Elaborated, Expr, NamespaceAlias, Redecl, SpecTarget, UsingDecl, UsingDirective};
 use RequalReason as R;
 
 const EXAMPLE: &str = "namespace outer { namespace legacy { int f16() { return 16; } } \

@@ -28,6 +28,21 @@ mod split;
 use split::OpeningSplit;
 pub use split::{BoundarySide, SplitSegment, SplitSide, SplitUsingDirective};
 
+/// A namespace's identity and structure in a checked lookup projection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectedNamespace {
+    /// Canonical namespace in this projection, after resolving aliases and merges.
+    pub namespace: NsRef,
+    /// Immediate enclosing namespace. Only the translation unit has no parent.
+    pub parent: Option<NsRef>,
+    /// The projected name. The translation unit and unnamed namespaces have none.
+    pub name: Option<Symbol>,
+    /// Whether the namespace itself is inline in this projection.
+    pub inline: bool,
+    /// Whether the namespace itself is unnamed. This is false for the translation unit.
+    pub anonymous: bool,
+}
+
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequalTag {
@@ -474,6 +489,33 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             return split.namespace(self, target);
         }
         self.view.check_ns(target)
+    }
+
+    /// Returns the canonical namespace's immediate parent, name and flags in the view.
+    /// Query successive parents to walk the projected namespace chain.
+    ///
+    /// # Errors
+    /// The target or its parent is outside the view, or its alias binding is uncertain.
+    pub fn projected_namespace(&self, target: NsRef) -> Result<ProjectedNamespace, NsViewError> {
+        let namespace = self.namespace(target)?;
+        let parent = self.parent(namespace);
+        let ast = self.view.ast;
+        if parent.is_none() && namespace != NsRef::Real(ast.tu) {
+            return Err(NsViewError::Unanswerable(self.view.real_above(namespace)));
+        }
+        let (inline, anonymous) = if let Some(split) = &self.split {
+            (split.is_inline(ast, namespace), ast.is_anonymous_namespace(split.original(namespace)))
+        } else {
+            let anonymous = matches!(namespace, NsRef::Real(d) if ast.is_anonymous_namespace(d));
+            (self.view.is_inline(namespace), anonymous)
+        };
+        Ok(ProjectedNamespace {
+            namespace,
+            parent,
+            name: self.namespace_name(namespace),
+            inline,
+            anonymous,
+        })
     }
 
     /// Whether `scope` is `owner` or lexically encloses it in this view.
@@ -952,11 +994,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let ast = self.view.ast;
         let mut names = Vec::new();
         while ns != NsRef::Real(ast.tu) {
-            let symbol = match (ns, &self.split) {
-                (NsRef::New(i), Some(split)) => split.name(i),
-                _ => self.view.namespace_name(ns).as_ident(),
-            };
-            let (Some(name), Some(parent)) = (symbol, self.parent(ns)) else {
+            let (Some(name), Some(parent)) = (self.namespace_name(ns), self.parent(ns)) else {
                 return Ok(None);
             };
             names.push(name);
@@ -977,11 +1015,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let ast = self.view.ast;
         let mut names = Vec::new();
         while ns != NsRef::Real(ast.tu) {
-            let symbol = match (ns, &self.split) {
-                (NsRef::New(i), Some(split)) => split.name(i),
-                _ => self.view.namespace_name(ns).as_ident(),
-            };
-            let (Some(name), Some(parent)) = (symbol, self.parent(ns)) else {
+            let (Some(name), Some(parent)) = (self.namespace_name(ns), self.parent(ns)) else {
                 break;
             };
             names.push(name);
@@ -989,6 +1023,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         names.reverse();
         Ok(Some(names))
+    }
+
+    fn namespace_name(&self, ns: NsRef) -> Option<Symbol> {
+        match (ns, &self.split) {
+            (NsRef::New(i), Some(split)) => split.name(i),
+            _ => self.view.namespace_name(ns).as_ident(),
+        }
     }
 
     /// Classifies an elaborated tag spelling when qualification could change
@@ -2169,6 +2210,19 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
         candidates.new.sort_unstable();
         candidates.new.dedup();
         let scope = |d| {
+            if let Some(lookup) = self.split
+                && let Some(split) = &lookup.split
+            {
+                // Declarations on different sides can share their original
+                // namespace. Only the projected scope determines tag hiding.
+                return match split.decl_scope(ast, self.exact().sm, d) {
+                    Ok(scope) => Some(scope),
+                    Err(error) => {
+                        view.refuse(error);
+                        None
+                    }
+                };
+            }
             scope_for_hiding(ast, d).map(|d| {
                 let ns = NsRef::Real(d);
                 if view.rename_layout.is_some() { view.norm(ns) } else { ns }

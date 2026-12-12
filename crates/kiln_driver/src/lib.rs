@@ -58,8 +58,8 @@ pub use requal::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use requal::{
     AddedUsingDirective, Before, BoundarySide, InPlaceMemberDeclaratorEdit, Landing, LandingReason,
     LanguageLinkage, LanguageLinkageRecord, LinkageLang, MemberDeclaratorEdit,
-    MemberDeclaratorForm, OpeningWrapSegment, PlacementCertificate, RenameRulePlan,
-    RenameRuleRefusal, RequalReason, RequalSession, SplitSegmentRefusal, SplitSide,
+    MemberDeclaratorForm, OpeningWrapSegment, PlacementCertificate, ProjectedNamespace,
+    RenameRulePlan, RenameRuleRefusal, RequalReason, RequalSession, SplitSegmentRefusal, SplitSide,
     UnchangedDeclarator, placement_certificate, projected_respell_target, rename_rule_plan,
     requal_admissible, respell_admissible, respell_admissible_projected,
     respell_admissible_written, respell_member_declarator_admissible,
