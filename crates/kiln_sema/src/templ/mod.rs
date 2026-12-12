@@ -478,6 +478,18 @@ pub struct TemplState {
     /// key of that entity, keyed by first declaration (spec/ast.md §18.14.11,
     /// WP-5026). Carried in PCH snapshots and module images.
     pub(crate) extent_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Rule S (spec/ast.md §18.14.11, WP-5142), keyed by first declaration:
+    /// the selection bits of class templates, set by a declaration whose
+    /// head part missed that declares an explicit specialization of the
+    /// template, an explicitly specialized member of one of its
+    /// specializations, or a member of one of its specializations outside
+    /// the class; and the selection marks of class template
+    /// specializations whose pattern was chosen while a partial
+    /// specialization's head bit was set. Read by a completion request and
+    /// by a use of a member that requests no completion of its class.
+    /// Templates and specializations never share a key. Carried in PCH
+    /// snapshots and module images.
+    pub(crate) selection_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Functions whose computed implicit or defaulted exception
     /// specification (a lazy member extent) read a part no written proof
     /// or key covers, keyed by first declaration (spec/ast.md §18.14.11,
@@ -512,6 +524,13 @@ pub struct TemplState {
     /// failure (clang marks only the `FunctionDecl` invalid, not its
     /// template, and an instantiation of it is invalid too). WP-414.
     pub(crate) body_invalid: kiln_source::fx::FxHashSet<DeclId>,
+    /// Friend functions of templated classes' patterns declared as
+    /// definitions (a body, `= delete` or `= default` follows the
+    /// declarator), from their declaration on: the body of a friend defined
+    /// in its class is attached only at the end of the class, and such a
+    /// friend never keys an entity (`Sema::is_pattern_friend_fn_definition`,
+    /// spec/ast.md §4.4). WP-5134.
+    pub(crate) pattern_friend_fn_defs: kiln_source::fx::FxHashSet<DeclId>,
     /// Function template specializations whose explicit-specifier is
     /// not substituted yet: deduction checks the associated constraints
     /// first ([`Sema::get_function_spec_signature`], §6.1).

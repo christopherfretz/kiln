@@ -860,6 +860,18 @@ impl Sema<'_, '_> {
         self.act_on_full_expr_in(e, cc, false)
     }
 
+    /// The checks of full-expression `e` once its cleanups are attached:
+    /// misaligned member references, and the pattern variables whose
+    /// odr-use the full-expression decides (spec/sema.md §5.2).
+    fn check_finished_full_expr(&mut self, e: ExprId) {
+        if !self.misaligned.is_empty() {
+            self.diagnose_misaligned_members(e);
+        }
+        if !self.odr_pattern_vars.is_empty() {
+            self.decide_odr_pattern_vars(e);
+        }
+    }
+
     /// [`Sema::act_on_full_expr_at`]; when `deferred_ret_l2r` is true, `e`
     /// is the operand of a `return` whose dependent non-reference return
     /// type deferred return-value conversion, so potential results of `e`
@@ -906,9 +918,7 @@ impl Sema<'_, '_> {
         // [intro.execution]/5: the temporaries of the full-expression are
         // destroyed at its end (spec/sema-class.md §5.3).
         let e = self.finish_cleanups(e);
-        if !self.misaligned.is_empty() {
-            self.diagnose_misaligned_members(e);
-        }
+        self.check_finished_full_expr(e);
         if self.pending_odr.is_empty() && self.potential_caps.is_empty() {
             return e;
         }
@@ -949,6 +959,7 @@ impl Sema<'_, '_> {
         let pending = std::mem::take(&mut self.pending_odr);
         for r in pending {
             let d = self.ast.exprs.decl(r);
+            let kind = self.pending_odr_kind(r);
             // A structured binding named through a by-copy capture
             // (pushed by `build_decl_ref`; already odr-used).
             if self.ast.decls.get(d).kind() == DeclKind::Binding {
@@ -969,7 +980,7 @@ impl Sema<'_, '_> {
             let at = self.eloc(r);
             if !self.in_discarded_statement() {
                 if !self.defer_default_use(d, at) {
-                    self.mark_used(d);
+                    self.mark_used_as(d, Some(at), kind);
                 }
                 self.module_note_odr_use(d, at);
                 self.note_undefined_use(d, at);
@@ -1405,13 +1416,6 @@ impl Sema<'_, '_> {
             )
     }
 
-    /// Marks `d` odr-used ([basic.def.odr]/5; clang's `markUsed`, kept on
-    /// the first declaration).
-    pub(crate) fn mark_used(&mut self, d: DeclId) {
-        let f = self.ast.first(d);
-        self.ast.decls.set_flags(f, DeclFlags::USED);
-    }
-
     /// Whether function `d` has an invalid parameter (a `void`
     /// parameter, an erroneous default argument), which made it invalid
     /// at its declaration.
@@ -1421,13 +1425,23 @@ impl Sema<'_, '_> {
 
     /// [`Sema::mark_used`] for a use at `loc`: a member function of a
     /// class template specialization is instantiated ([temp.inst]/5).
-    pub(crate) fn mark_used_at(&mut self, d: DeclId, loc: Loc) {
+    pub(crate) fn mark_used_at(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        kind: kiln_ast::odr_uses::OdrUseKind,
+    ) {
         if self.unevaluated > 0 || self.in_discarded_statement() {
             return;
         }
         let in_template = self.in_template();
         if !in_template && !self.defer_default_use(d, loc) {
-            self.mark_used(d);
+            self.mark_used_as(d, Some(loc), kind);
+        }
+        if in_template && self.ast.odr_uses.is_on() {
+            // The pattern witness of a mark a template definition holds
+            // back (spec/sema.md §5.2).
+            self.note_odr_pattern(d, loc, kind);
         }
         // An evaluated reflection can need a concrete function's definition
         // while the enclosing template pattern is being parsed.
@@ -3368,17 +3382,23 @@ impl Sema<'_, '_> {
                     if let Some(ule) = self.deferring_template_id_use {
                         self.defer_template_id_use(ule, e, d, at, true);
                     } else {
-                        self.mark_function_referenced(d, at);
+                        self.mark_function_named(d, at);
                         self.note_immediate_ref(e, d);
                     }
                 }
                 DeclKind::Var | DeclKind::ParmVar => {
-                    self.queue_var_odr_use(e, d, ref_init_missing);
+                    let at = self.eloc(e);
+                    self.mark_var_named(e, d, at, ref_init_missing);
                 }
                 _ => {}
             }
         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
             let at = self.eloc(e);
+            if self.unevaluated == 0 && self.ast.odr_uses.is_on() && !self.in_discarded_statement()
+            {
+                let kind = self.odr_name_kind();
+                self.note_odr_pattern(d, at, kind);
+            }
             self.exc_spec_needed(d, at);
             if let Some(ule) = self.deferring_template_id_use {
                 if self.unevaluated == 0 && self.in_template() {
@@ -3390,6 +3410,10 @@ impl Sema<'_, '_> {
         } else if self.unevaluated == 0
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
+            if n.kind() != DeclKind::Binding {
+                let at = self.eloc(e);
+                self.mark_var_named(e, d, at, ref_init_missing);
+            }
             self.note_potential_capture(e, d);
         }
         // A consteval-only leaf, also in a template definition: it is
@@ -3412,11 +3436,51 @@ impl Sema<'_, '_> {
             && !self.var_has_init(d)
     }
 
+    /// The record kind of the pending odr-use `r` ([`Sema::queue_var_odr_use`]).
+    fn pending_odr_kind(&mut self, r: ExprId) -> kiln_ast::odr_uses::OdrUseKind {
+        if !self.odr_implicit_refs.is_empty() && self.odr_implicit_refs.remove(&r) {
+            kiln_ast::odr_uses::OdrUseKind::Implicit
+        } else {
+            kiln_ast::odr_uses::OdrUseKind::Named
+        }
+    }
+
+    /// The mark site of a variable, parameter or static data member that
+    /// `e` names at `at` in a potentially-evaluated operand, by an
+    /// id-expression (`build_decl_ref`) or a class member access
+    /// (spec/sema.md §5.2). Outside a template definition the use is
+    /// queued for the end of its full-expression
+    /// ([`Sema::queue_var_odr_use`], whose only caller this is: lint
+    /// `odr_use_lint`); in one, a variable's pattern witness is queued
+    /// for the end of its full-expression too, where a constant that is
+    /// only read leaves none ([`Sema::queue_odr_pattern_var`]). The
+    /// witness is on the entity the variable declares whatever its scope.
+    /// An instantiation that keeps the node (a template argument in a
+    /// local's type, an array bound) uses the entity its own declaration
+    /// declares, which the declared-from edges give
+    /// (`Sema::note_odr_local_link`).
+    pub(crate) fn mark_var_named(&mut self, e: ExprId, d: DeclId, at: Loc, ref_init_missing: bool) {
+        if !self.in_template() {
+            self.queue_var_odr_use(e, d, ref_init_missing);
+        } else if self.kind_of(d) == DeclKind::Var
+            && self.ast.odr_uses.is_on()
+            && !self.in_discarded_statement()
+        {
+            let kind = self.odr_name_kind();
+            self.queue_odr_pattern_var(e, d, at, kind);
+        }
+    }
+
     /// Queues the use of a variable or static data member for the end of
     /// its full-expression, after instantiating the initializer if needed.
-    pub(crate) fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
+    fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
         if ref_init_missing && self.var_has_init(d) {
             self.ref_odr_at_build.insert(e);
+        }
+        if self.ast.odr_uses.is_on()
+            && self.odr_name_kind() == kiln_ast::odr_uses::OdrUseKind::Implicit
+        {
+            self.odr_implicit_refs.insert(e);
         }
         self.pending_odr.push(e);
     }
@@ -9022,14 +9086,19 @@ impl Sema<'_, '_> {
         self.note_vla_type_use(ty);
         // A named cast ends at its `)` (clang `CXXNamedCastExpr::
         // getEndLoc`; coverage regions measure it, WP-1003).
+        // For a C-style cast the `)` marks the end of the type-id,
+        // before the operand. Substitution can supply the opening
+        // location as a fallback when the source has no closing token.
         if matches!(
             self.ast.exprs.get(r).kind(),
-            ExprKind::CXXStaticCastExpr
+            ExprKind::CStyleCastExpr
+                | ExprKind::CXXStaticCastExpr
                 | ExprKind::CXXConstCastExpr
                 | ExprKind::CXXReinterpretCastExpr
         ) && self.ast.exprs.get(r).loc() == loc
             && rparen != Loc::INVALID
-            && self.ast.exprs.end_loc(r).is_none()
+            && (style != CastStyle::CStyle || rparen != loc)
+            && !self.ast.exprs.cold.end_loc.contains(r)
         {
             let _ = self.ast.exprs.cold.end_loc.insert(r, rparen);
         }

@@ -3380,6 +3380,10 @@ impl Sema<'_, '_> {
             }
             r?
         } else {
+            // A non-dependent default is used as written: what it names is
+            // odr-used by this specialization, as clang marks it during
+            // `TreeTransform` (spec/sema.md §5.2).
+            self.mark_used_default_template_arg(def);
             def
         };
         // Always capture when checking an expression default so resolved-expr

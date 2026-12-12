@@ -300,6 +300,31 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// Whether the associated constraints of function template `tmpl`
+    /// hold for its own level's arguments `args`, the outer levels being
+    /// its context's ([temp.names]/9, [over.over]/5: a template-id naming
+    /// a function template specialization without a call). Nothing is
+    /// diagnosed but a hard error in the check, after which it is `None`.
+    pub(crate) fn function_template_args_satisfied(
+        &mut self,
+        tmpl: DeclId,
+        args: ArgListId,
+        loc: Loc,
+    ) -> Option<bool> {
+        let constraints = self.associated_constraints(tmpl);
+        if constraints.is_empty() {
+            return Some(true);
+        }
+        let depth = self.template_param_depth(tmpl);
+        let a: Vec<TemplateArg> = self.ast.types.args(args).to_vec();
+        let levels = self.prior_levels(tmpl, depth, &a);
+        let sat = self.check_constraints(tmpl, &constraints, &levels, args, loc);
+        if self.sat_ok(sat) {
+            return Some(true);
+        }
+        (!self.sat_hard_error_diagnosed(sat)).then_some(false)
+    }
+
     /// [temp.names]/9 (clang's `EnsureTemplateArgumentListConstraints`):
     /// a template-id naming a class, variable or alias template
     /// specialization requires its associated constraints satisfied.

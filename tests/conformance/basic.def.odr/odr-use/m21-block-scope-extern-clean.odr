@@ -1,0 +1,16 @@
+odr-use not-used - "c1()"
+odr-use not-used pattern "c1()::hh" pattern 10:49
+odr-use not-used pattern "c1()::x" pattern 10:62
+odr-use not-used pattern,const-eval-definition "X<&c1()::hh>::X()" pattern 10:53
+odr-use unknown(trivial-destructor) - "X<&c1()::hh>::~X()"
+odr-use not-used - "hh"
+odr-use used via-specialization "M::c2()" witness 17:12 in "w"
+odr-use used via-specialization,pattern-instantiated,pattern "M::c2()::hr" witness 15:49 pattern 15:49
+odr-use used via-specialization,pattern-instantiated,pattern "M::c2()::x" witness 15:62 in "M::c2<int>()" pattern 15:62
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&M::c2()::hr>::X()" witness 15:53 in "M::c2<int>()" pattern 15:53
+odr-use unknown(trivial-destructor) - "X<&M::c2()::hr>::~X()"
+odr-use not-used - "w"
+odr-use used named "M::c2<int>()" witness 17:12 in "w"
+odr-use used pattern-instantiated "M::hr" witness 15:49
+odr-use not-used - "hr"
+odr-use used named,pattern-instantiated "M::c2<int>()::x" witness 15:62 in "M::c2<int>()"
