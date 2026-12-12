@@ -32,6 +32,10 @@ tests/conformance/basic.contract.eval/run-evaluation-exception.cpp unrecorded-se
 tests/conformance/basic.contract.eval/run-lambda-capture.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-quick-enforce.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-stacktrace-links-cxx26.cpp unrecorded-selection=574
+tests/conformance/basic.def.odr/odr-use/clang19/m08-protocols-clean.cpp unrecorded-selection=32
+tests/conformance/basic.def.odr/odr-use/clang19/m08-protocols-used.cpp unrecorded-selection=37
+tests/conformance/basic.def.odr/odr-use/m08-protocols-clean.cpp unrecorded-selection=32
+tests/conformance/basic.def.odr/odr-use/m08-protocols-used.cpp unrecorded-selection=37
 tests/conformance/basic.extended.fp/float-nx-builtins.cpp unrecorded-selection=31
 tests/conformance/basic.extended.fp/libstdcxx-stdfloat.cpp unrecorded-selection=61
 tests/conformance/basic.life/constexpr-library-optional-variant-expected.cpp unrecorded-selection=148

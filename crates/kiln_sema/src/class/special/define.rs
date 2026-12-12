@@ -898,7 +898,7 @@ impl Sema<'_, '_> {
     /// defined, as an lvalue of type `ty`.
     fn param_ref(&mut self, p: DeclId, ty: QualType, loc: Loc) -> ExprId {
         self.ast.decls.set_flags(p, DeclFlags::REFERENCED);
-        self.mark_used(p);
+        self.mark_used_as(p, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
         self.builder().decl_ref(p, ty, loc, None, NonOdrUse::None, ExprFlags::NONE)
     }
 
@@ -1972,7 +1972,7 @@ impl Sema<'_, '_> {
         let f = f
             .or_else(|| self.lazily_create_builtin(name, Loc::INVALID))
             .unwrap_or_else(|| unreachable!("__builtin_memcpy is in the builtin table"));
-        self.mark_used(f);
+        self.mark_used_as(f, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
         f
     }
 

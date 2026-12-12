@@ -85,8 +85,7 @@ pub enum Before {
     Start,
 }
 
-/// One copy of the edited bytes that the client received, or a copy that
-/// went elsewhere (refused).
+/// One copy of the edited bytes and the evidence for its disposition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Landing {
     /// The received location (invalid for a copy that was not delivered).
@@ -97,7 +96,12 @@ pub struct Landing {
     pub row: Option<WrittenRefId>,
     /// The token received before `at` (`None`: not delivered).
     pub before: Option<Before>,
-    /// The landing's verdict.
+    /// The stringized literal's location. An ordinary certificate gives
+    /// the made token. The stringized argument query gives the delivered
+    /// location.
+    pub stringized_at: Option<Loc>,
+    /// The landing's verdict. In the stringized argument query, a
+    /// stringized copy is accepted under the caller's literal check.
     pub verdict: Result<(), RequalReason>,
 }
 
@@ -145,6 +149,51 @@ pub fn placement_certificate(
     }
     let _mode = MacroMode::enter(session);
     certificate(session, &edit, (replaced, target, rooted, true))
+}
+
+/// Certifies a macro argument respelling while leaving the effects of its
+/// stringized copies to the caller. Each made literal must be delivered
+/// unchanged exactly once. The returned certificate identifies the
+/// received literal through [`Landing::stringized_at`].
+///
+/// # Errors
+/// The edit is outside argument text, has no delivered name, or fails
+/// a site or landing check.
+pub fn respell_stringized_argument_admissible(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+) -> Result<(Vec<Symbol>, PlacementCertificate), RequalReason> {
+    let mut cert = placement_certificate(session, row, replaced, target, rooted)?;
+    if !matches!(cert.site.place, Place::Arg { .. }) {
+        return Err(RequalReason::UnsupportedForm);
+    }
+    if cert.landings.iter().any(|landing| landing.at.is_valid()) {
+        for landing in &mut cert.landings {
+            let Some(made) = landing.stringized_at.take() else { continue };
+            let mut fates = session.pp.fates_of_made(session.sm, made);
+            let first = fates.next();
+            if let Some(Fate::Delivered { at }) = first
+                && fates.len() == 0
+            {
+                landing.stringized_at = Some(at);
+                landing.verdict = Ok(());
+            } else {
+                let reason = first
+                    .into_iter()
+                    .chain(fates)
+                    .find_map(|fate| fate_end(fate).err())
+                    .unwrap_or(LandingReason::Unrecorded);
+                landing.verdict = Err(RequalReason::Landing(reason));
+            }
+        }
+    }
+    cert.admissible()?;
+    let _mode = MacroMode::enter(session);
+    let path = check_spelling(session, row, replaced, target, rooted, true)?;
+    Ok((path, cert))
 }
 
 /// The memo key of a certificate: site bytes, replaced, target, rooted,
@@ -379,16 +428,25 @@ fn build(
     check_site(session, &site, w, (edit.rooted != rooted, rooted), &path)?;
     let mut landings = Vec::new();
     for (exp, fate) in pp.fates(sm, w) {
-        let refused = |reason| Landing {
+        let refused = |reason, stringized_at| Landing {
             at: Loc::INVALID,
             exp,
             row: None,
             before: None,
+            stringized_at,
             verdict: Err(RequalReason::Landing(reason)),
         };
         landings.push(match fate_end(fate) {
-            Ok(at) => Landing { at, exp, row: None, before: None, verdict: Ok(()) },
-            Err(reason) => refused(reason),
+            Ok(at) => {
+                Landing { at, exp, row: None, before: None, stringized_at: None, verdict: Ok(()) }
+            }
+            Err(reason) => {
+                let stringized_at = match (site.place, fate) {
+                    (Place::Arg { .. }, Fate::Stringized { made }) => Some(made),
+                    _ => None,
+                };
+                refused(reason, stringized_at)
+            }
         });
     }
     if landings.is_empty() {
@@ -810,12 +868,20 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
     for (exp, carried) in pp.carried(sm, def, tok) {
         let ends = follow_carried(carried, |first| pp.fates_of_copy(sm, first).collect());
         out.extend(ends.into_iter().map(|end| match end {
-            Ok(at) => Landing { at, exp: Some(exp), row: None, before: None, verdict: Ok(()) },
+            Ok(at) => Landing {
+                at,
+                exp: Some(exp),
+                row: None,
+                before: None,
+                stringized_at: None,
+                verdict: Ok(()),
+            },
             Err(reason) => Landing {
                 at: Loc::INVALID,
                 exp: Some(exp),
                 row: None,
                 before: None,
+                stringized_at: None,
                 verdict: Err(RequalReason::Landing(reason)),
             },
         }));
