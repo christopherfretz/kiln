@@ -643,8 +643,10 @@ impl Sema<'_, '_> {
     }
 
     /// Reserve the same atom slots as `sat_expr` for a short-circuited arm.
-    fn skip_constraint_roots(&self, e: ExprId, roots: &mut Option<Vec<RootSlot>>, depth: u32) {
-        let Some(saved) = roots.as_mut() else { return };
+    fn skip_constraint_roots(&mut self, e: ExprId, roots: &mut Option<Vec<RootSlot>>, depth: u32) {
+        if roots.is_none() {
+            return;
+        }
         if depth <= 256 {
             let node = self.ast.exprs.get(e);
             match node.kind() {
@@ -673,8 +675,12 @@ impl Sema<'_, '_> {
                 _ => {}
             }
         }
+        // Skipped atoms (spec/ast.md §18.14.11, WP-5146): the atom is not
+        // substituted, so its entries are marked skipped on the key.
         let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
-        saved.push(RootSlot::short_circuited(lookups));
+        if let Some(saved) = roots.as_mut() {
+            saved.push(RootSlot::short_circuited(lookups));
+        }
     }
 
     /// Whether atomic constraint `e` is satisfied
@@ -684,6 +690,27 @@ impl Sema<'_, '_> {
     /// result is ill-formed NDR, [temp.constr.atomic]/3). An evaluation
     /// that emitted an error, or whose arguments are dependent, is not
     /// cached, so its diagnostics are not lost on a later hit.
+    /// `sat_atom_uncached` with the atom marked on the recording key scope
+    /// for own-region trait reads (spec/ast.md §18.14.11, WP-5146).
+    fn sat_atom_in_scope(
+        &mut self,
+        entity: DeclId,
+        e: ExprId,
+        levels: &MultiLevelArgs,
+        recs: &mut Vec<SatRecord>,
+        root: Option<&mut RootSlot>,
+    ) -> bool {
+        let atom_scope = root.as_ref().and_then(|_| self.written_key_scope());
+        if let Some(scope) = atom_scope {
+            self.enter_sat_atom(scope, e);
+        }
+        let ok = self.sat_atom_uncached(entity, e, levels, recs, root);
+        if atom_scope.is_some() {
+            self.leave_sat_atom();
+        }
+        ok
+    }
+
     fn sat_atom(
         &mut self,
         entity: DeclId,
@@ -770,7 +797,7 @@ impl Sema<'_, '_> {
         let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
         let mark = (roots.is_some() && key.is_some()).then(|| self.key_scope_mark()).flatten();
         let mut root = RootSlot::FAILED;
-        let ok = self.sat_atom_uncached(
+        let ok = self.sat_atom_in_scope(
             entity,
             e,
             levels,

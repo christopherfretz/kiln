@@ -13350,6 +13350,60 @@ Over-reporting is acceptable; under-reporting is a defect.
   A definition-time binding for a would-be-dependent name, such as
   `ok` in `requires (ok)` on a member of the current instantiation, is
   unaccounted when the constraint has no qualifying row for it.
+  **Skipped atoms (WP-5146).** An entry of a `Satisfaction` key's own
+  `Constraint` region whose written range lies inside an atomic
+  constraint the check short-circuited needs no account: it is marked
+  not-reached (`subst_not_reached(K)`) instead. Satisfaction is
+  expression-based ([temp.constr.op]/2, /3): a conjunction checks its
+  right operand only when the left one is satisfied, a disjunction only
+  when it is not, and the associated constraints are checked left to
+  right as a conjunction, stopping at the first unsatisfied one. An atom
+  that is not checked is not substituted ([temp.constr.atomic]/3):
+  nothing in it is looked up, instantiated or evaluated, and it adds no
+  note. The argument:
+  - By induction on the constraint tree, which atoms are checked, in
+    which order, and the outcome are a function of the values of the
+    checked atoms alone: for `X && Y`, `X` is checked first; unsatisfied,
+    `Y` is skipped and the result is false whatever `Y` would give;
+    otherwise the result is `Y`'s; dually for `||`. So are the key's other
+    facts: failure notes come from checked atoms, and a skipped root slot
+    is `NotReached` with a count fixed by the template's own text.
+  - A program change that leaves every checked atom's value unchanged so
+    leaves the outcome unchanged, whatever a skipped atom's names would
+    now find. A change that alters which atom decides (the one that made
+    a conjunction false or a disjunction true), or makes a skipped atom
+    checked, changes the value of a checked atom: the deciding atom, or
+    one before it (true in a conjunction, false in a disjunction). Every
+    checked atom keeps its whole account (its entries' qualifying rows,
+    its evaluation's value reads, its concept-id delegations), so that
+    change is seen there. No separate test of the deciding atom is
+    needed: the account is a sum and a key certifies only at zero, so a
+    skipped atom is excused only in a key whose every checked atom, the
+    deciding one and each before it, is accounted; a key whose deciding
+    or earlier atom charges stays charged, with a smaller count.
+  - The outcome does not matter: the right operand of a satisfied
+    disjunction is skipped, and exempt, the same way.
+  - Nested trees: a skipped operand is walked through parentheses, `&&`,
+    `||` and contextual `bool` conversions, so every atom of a skipped
+    subtree is skipped; inside a checked operand the rule applies again.
+  - Fold expressions: satisfaction takes a fold expression (and any `&&`
+    or `||` inside a substituted atom) as one atom whose substitution
+    expands every element, so every element's entries are substituted and
+    need rows, and nothing inside it is exempt (the fold expanded normal
+    form, [temp.constr.fold], is used for subsumption only).
+  - Caches: the atom cache holds checked atoms only, and a recording key
+    replays a hit's keyed rows, so a checked atom's account is the same
+    on a hit; a skipped atom never reaches the cache. A satisfaction cache
+    hit with no committed key runs the recording check again, which marks
+    the same entries; an existing key keeps its account. The marks are
+    committed with the key in `subst_not_reached`, which PCH snapshots and
+    module images already carry with the account (no format change).
+  - Identification: an entry is the atom's when its range lies inside the
+    atom's direct, single-buffer written range (the filter of the WP-4529
+    census count). An atom spelled by a macro exempts nothing, and the
+    operands of `&&` and `||` never overlap. An entry the same key scope
+    also reached (the same text substituted again under the scope) is not
+    exempt: the mark counts only for an entry with no reach.
   A Satisfaction key also counts a miss for a resolved variable row
   when the variable was instantiated from a value-dependent
   initializer (WP-4618).
@@ -14761,7 +14815,29 @@ Over-reporting is acceptable; under-reporting is a defect.
   template's own non-pack parameters and every type operand naming one
   of its bare non-pack type parameters and substituting to one of the
   key's canonical type arguments) can be exempt when the variable
-  template has no partial specializations (WP-4629, WP-4712). The exempt
+  template has no partial specializations (WP-4629, WP-4712).
+  **Own-region trait reads (WP-5146).** In a `Satisfaction` key, a read
+  of a variable template specialization that would still charge (no
+  committed `VarInit` key to delegate to, and the exemption above refused
+  because a type operand substitutes to a type that is not one of the
+  key's own arguments, as `is_same_v<optional, remove_cvref_t<_Up>>` does
+  in libstdc++'s constrained `optional<int>` converting constructor) is
+  accounted when it is spelled in the atomic constraint the key is
+  checking: the key's scope is the evaluation's innermost holder and the
+  read expression's range lies inside that atom's direct single-buffer
+  written range. The specialization's identity is then the substitution
+  of that written template-id, whose dependent parts the key's own
+  `Constraint` region and delegations account (an alias argument through
+  its `Alias` key, a filled default through its `DefaultArg` key); its
+  value is a function of that identity when it was implicitly
+  instantiated from the primary template, the template has no partial
+  specializations, the object type is not dependent, and the primary
+  initializer is one of the pure forms above with every type operand a
+  bare non-pack parameter of the variable template (checked against the
+  specialization's own canonical arguments, not the key's). A read
+  reached any other way (spelled in an initializer, a default argument or
+  a function body the evaluation walks, spelled by a macro, or under
+  another holder) charges as before. The exempt
   traits are
   `__is_same`, `__is_void`, `__is_nullptr`,
   `__is_integral`, `__is_floating_point`, `__is_arithmetic`, `__is_array`,
@@ -14920,10 +14996,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
   The census also counts short-circuited dependent lookups whose written
-  ranges are inside skipped atoms. This diagnostic count leaves the
-  completeness account unchanged. In libstdc++, for example, callers of
-  `__unicode::operator==` link to four keys whose accounts include the
-  skipped `!=` in the right-hand requirement (WP-4529).
+  ranges are inside skipped atoms (WP-4529). The count is diagnostic:
+  since WP-5146 those entries are marked not-reached and need no account
+  (skipped atoms, above). Before, they were charged: in libstdc++, for
+  example, callers of `__unicode::operator==` linked to four keys whose
+  accounts included the skipped `!=` in the right-hand requirement.
   The census compares counts against tracked
   baselines in `tests/written_refs_census/` (including the opt-in
   `--suite llvm-support` C++17 `-fclang-compat=19` baseline

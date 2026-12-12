@@ -44578,3 +44578,38 @@ template <class T> struct Opt : Sel<and_v<T>> {};
         }
     }
 }
+
+/// WP-5146 (spec/ast.md §18.14.11, skipped atoms and own-region trait
+/// reads), the conformance case `sat-skipped-atoms.cpp` at both compats.
+/// Certified: the unsatisfied `Clean`, `Or`, `Nested` and `Long` (whose
+/// only lookups are in atoms the check short-circuited), the satisfied
+/// `Sat` (a true disjunction's skipped right operand) and `pick` (its
+/// requires-clause skipped after the failed type-constraint), each deciding
+/// at a `same_v<T, long>`-style read spelled in the checked atom. Charged:
+/// `Flip` (the deciding atom reads an unproved trait), `Earlier` (an
+/// earlier, true atom does), `Partial` (the deciding read's template has a
+/// partial specialization) and `Far` (the deciding read is spelled in a
+/// function body the evaluation walks, not in the atom).
+#[test]
+fn wp5146_skipped_atoms_and_own_region_reads() {
+    const SRC: &str = include_str!("../../../tests/conformance/written_refs/sat-skipped-atoms.cpp");
+    let certified = ["Clean", "Or", "Nested", "Sat", "Long", "pick"];
+    let charged = ["Flip", "Earlier", "Partial", "Far"];
+    for compat in [19, 22] {
+        let (_, _, dump) = parse_written_refs_checked("sat-skipped-atoms.cpp", SRC, compat, true);
+        for head in certified {
+            let line = wp5139_key(&dump, &format!("sat:{head}"), "<int>");
+            assert!(line.contains("unaccounted=0") && line.ends_with("cert=1"), "{compat}: {line}");
+        }
+        for head in charged {
+            let line = wp5139_key(&dump, &format!("sat:{head}"), "<int>");
+            assert!(line.contains("unaccounted=1") && line.ends_with("cert=0"), "{compat}: {line}");
+        }
+        // `Clean`'s second and third atoms were short-circuited.
+        let clean = wp5139_key(&dump, "sat:Clean", "<int>");
+        let head = clean.split(" rows=").next().unwrap();
+        for slot in ["root[0]=same_v", "root[1]=-", "root[2]=-"] {
+            assert!(dump.lines().any(|l| l == format!("{head} {slot}")), "{compat}: {slot}");
+        }
+    }
+}

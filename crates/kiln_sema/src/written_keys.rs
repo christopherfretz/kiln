@@ -651,6 +651,10 @@ pub(crate) enum ScopeEvent {
     Defer(WrittenRefId),
     /// Positively marked not-reached (e.g. `EmptySweep`).
     NotReached(WrittenRefId),
+    /// In an atomic constraint the satisfaction check short-circuited
+    /// (skipped atoms, §18.14.11, WP-5146): not-reached while the entry has no
+    /// reach on the scope.
+    Skipped(WrittenRefId),
     /// Multi-element pack expansion saw this entry in some element(s) and
     /// missed it in at least one other element (WP-4245 D8).
     ReachShort(WrittenRefId),
@@ -1811,6 +1815,11 @@ pub(crate) struct KeyScopes {
     /// `false` and I5 is not asserted, verifying that the sink rejects
     /// cross-home leaks on its own (WP-4790 D7).
     pub(crate) fault_no_boundary: bool,
+    /// The atomic constraints being checked by recording `Satisfaction`
+    /// scopes, innermost last: the scope, its serial, and the atom's
+    /// written single-buffer range (`None` for one without). Own-region
+    /// trait reads (§18.14.11, WP-5146) are found against the last one.
+    pub(crate) sat_atoms: Vec<(KeyScopeId, u32, Option<Span>)>,
     /// Committed/reused `PartialMatch` keys tried for a class or variable
     /// template specialization, for R3 completion linking (WP-4790).
     pub(crate) spec_partial_keys: FxHashMap<DeclId, Vec<SubstKeyId>>,
@@ -2332,10 +2341,14 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Counts dependent written lookups in a skipped atom for the census.
-    /// Count only a direct, single-buffer range, so an expansion's source
-    /// spelling cannot turn an unrelated entry into a short-circuited one.
-    pub(crate) fn short_circuited_constraint_lookups(&self, range: Span) -> u32 {
+    /// Marks the dependent written lookups of an atomic constraint the
+    /// satisfaction check short-circuited (`range`, the atom's written
+    /// range) as skipped on the owning key scope, and returns their count
+    /// for the census (skipped atoms, §18.14.11, WP-5146; the count since WP-4529).
+    /// Only a direct, single-buffer range counts, so an expansion's source
+    /// spelling cannot turn an unrelated entry into a short-circuited one:
+    /// an atom spelled by a macro exempts nothing.
+    pub(crate) fn short_circuited_constraint_lookups(&mut self, range: Span) -> u32 {
         let Some(owner) = self.written_key_scope() else { return 0 };
         let s = &self.key_scopes.scopes[owner.0 as usize];
         let Some(region) = self.written_key_pattern_region(s.region_decl, SubstKind::Satisfaction)
@@ -2347,14 +2360,18 @@ impl Sema<'_, '_> {
             return 0;
         }
         let refs = &self.ast.written_refs;
-        let count = refs
+        let skipped: Vec<WrittenRefId> = refs
             .subst_region_for(region, SubstKind::Satisfaction)
             .filter(|(entry, _, _)| {
                 let r = refs.get(*entry).range;
                 range.lo <= r.lo && r.lo <= r.hi && r.hi <= range.hi
             })
-            .count();
-        u32::try_from(count).unwrap_or(u32::MAX)
+            .map(|(entry, _, _)| entry)
+            .collect();
+        let count = u32::try_from(skipped.len()).unwrap_or(u32::MAX);
+        let events = &mut self.key_scopes.scopes[owner.0 as usize].events;
+        events.extend(skipped.into_iter().map(ScopeEvent::Skipped));
+        count
     }
 
     /// Collect the semantic outcomes for the independent key verifier.
@@ -5750,7 +5767,7 @@ impl Sema<'_, '_> {
                     let e = entry_stats.entry(w).or_default();
                     e.1 = e.1.saturating_add(1);
                 }
-                ScopeEvent::NotReached(w) => {
+                ScopeEvent::NotReached(w) | ScopeEvent::Skipped(w) => {
                     entry_stats.entry(w).or_default().2 = true;
                 }
                 ScopeEvent::ReachShort(w) => {
@@ -10417,7 +10434,9 @@ impl Sema<'_, '_> {
                                 }
                             }
                             VarInitAccount::Charge => {
-                                if !self.reevaluate_trait_initializer(decl) {
+                                if !self.reevaluate_trait_initializer(decl)
+                                    && !self.own_region_trait_read(e, holder)
+                                {
                                     charge = Some(ExtentChargeEvent::VarInit);
                                 }
                             }
@@ -11005,6 +11024,73 @@ impl Sema<'_, '_> {
             return VarInitAccount::Delegate(delegation);
         }
         VarInitAccount::Charge
+    }
+
+    /// Enters the check of atomic constraint `atom` by the recording
+    /// `Satisfaction` scope `scope` (own-region trait reads, §18.14.11,
+    /// WP-5146). Every call is paired with [`Self::leave_sat_atom`].
+    pub(crate) fn enter_sat_atom(&mut self, scope: KeyScopeId, atom: ExprId) {
+        let Some(s) = self.key_scopes.scopes.get(scope.0 as usize) else { return };
+        let serial = s.serial;
+        let range = self.expr_range(atom);
+        let range = (range.lo.is_file()
+            && range.hi.is_file()
+            && self.diags.sm().span_text(range).is_some())
+        .then_some(range);
+        self.key_scopes.sat_atoms.push((scope, serial, range));
+    }
+
+    /// Leaves the atom [`Self::enter_sat_atom`] entered.
+    pub(crate) fn leave_sat_atom(&mut self) {
+        let _ = self.key_scopes.sat_atoms.pop();
+    }
+
+    /// Own-region trait reads (§18.14.11, WP-5146): a constant evaluation
+    /// owned by a recording `Satisfaction` scope reads variable template
+    /// specialization `e` (whose `VarInit` account would charge) through
+    /// a template-id written in the atomic constraint that scope is
+    /// checking. The specialization's identity is then the substitution of
+    /// that written template-id, which the key's own Constraint region and
+    /// delegations account; its value is a function of that identity when
+    /// it was instantiated from the primary template, the template has no
+    /// partial specializations, the object type is not dependent, and the
+    /// primary initializer is one of the pure forms over the variable
+    /// template's own parameters (checked against the specialization's
+    /// own arguments, not the key's). A read spelled outside the atom (an
+    /// initializer, a default argument, a body), by a macro, or under any
+    /// other holder charges as before.
+    fn own_region_trait_read(&self, e: ExprId, holder: ExtentHolder) -> bool {
+        let ExtentHolder::Key(id) = holder else { return false };
+        let Some(scope) = self.key_scopes.scopes.get(id.0 as usize) else { return false };
+        let Some(&(atom_scope, serial, Some(atom))) = self.key_scopes.sat_atoms.last() else {
+            return false;
+        };
+        if scope.kind != SubstKind::Satisfaction || atom_scope != id || serial != scope.serial {
+            return false;
+        }
+        let r = self.expr_range(e);
+        let inside = atom.lo <= r.lo && r.lo <= r.hi && r.hi <= atom.hi;
+        if !(r.lo.is_file() && r.hi.is_file() && inside) {
+            return false;
+        }
+        let var = self.ast.exprs.decl(e);
+        let Some((_, info)) = self.ast.spec_info(var) else { return false };
+        if self.kind_of(var) != DeclKind::Var
+            || info.kind == SpecKind::ExplicitSpecialization
+            || info.from_args.is_some()
+            || !self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
+            || self.dependent_object_init_unproved(var, 0)
+        {
+            return false;
+        }
+        let pattern = self.var_pattern_def(var).unwrap_or(info.from);
+        let (Some(source), Some(concrete)) =
+            (self.written_var_initializer(pattern), self.written_var_initializer(var))
+        else {
+            return false;
+        };
+        let own = self.ast.types.canonical_args(info.args);
+        self.initializer_is_pure_own_expr(info.template, own, source, concrete)
     }
 
     fn written_var_initializer(&self, var: DeclId) -> Option<ExprId> {
@@ -16094,6 +16180,7 @@ impl Sema<'_, '_> {
         let mut bound = vec![false; r_len];
         let mut outer = vec![false; r_len];
         let mut not_reached = vec![false; r_len];
+        let mut skipped = vec![false; r_len];
         let mut reach_short_flag = vec![false; r_len];
         let mut reaches = vec![0u16; r_len];
         let mut credits = vec![0u16; r_len];
@@ -16130,6 +16217,11 @@ impl Sema<'_, '_> {
                 ScopeEvent::NotReached(w) => {
                     if let Ok(i) = region_entries.binary_search(&w) {
                         not_reached[i] = true;
+                    }
+                }
+                ScopeEvent::Skipped(w) => {
+                    if let Ok(i) = region_entries.binary_search(&w) {
+                        skipped[i] = true;
                     }
                 }
                 ScopeEvent::ReachShort(w) => {
@@ -16183,7 +16275,9 @@ impl Sema<'_, '_> {
                 unacc_region += 1;
             } else if bound[i] || outer[i] {
                 // Accounted (precedence: bound > outer > not-reached).
-            } else if not_reached[i] {
+            } else if not_reached[i] || (skipped[i] && reaches[i] == 0) {
+                // A skipped atom's entry is exempt only while nothing on
+                // the scope reached it (skipped atoms, WP-5146).
                 nr_out.push(region_entries[i]);
             } else if i >= reached_end {
                 after_failure.push(region_entries[i]);
@@ -16278,7 +16372,7 @@ impl Sema<'_, '_> {
             .filter(|row| row.flags & SUBST_EXPANDED == 0 && is_qualifying_subst_row(row))
             .map(|row| row.entry)
             .chain(scope.events.iter().filter_map(|event| match *event {
-                ScopeEvent::NotReached(entry) => Some(entry),
+                ScopeEvent::NotReached(entry) | ScopeEvent::Skipped(entry) => Some(entry),
                 _ => None,
             }))
             .collect();
@@ -17802,7 +17896,10 @@ impl Sema<'_, '_> {
             return;
         }
         let touched_entry = |ev: ScopeEvent| match ev {
-            ScopeEvent::Credit(w) | ScopeEvent::NotReached(w) | ScopeEvent::Defer(w) => Some(w),
+            ScopeEvent::Credit(w)
+            | ScopeEvent::NotReached(w)
+            | ScopeEvent::Skipped(w)
+            | ScopeEvent::Defer(w) => Some(w),
             ScopeEvent::Reach(_)
             | ScopeEvent::ReachShort(_)
             | ScopeEvent::ConstexprLookup(_)
