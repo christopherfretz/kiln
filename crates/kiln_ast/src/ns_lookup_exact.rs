@@ -26,7 +26,7 @@ use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 #[path = "ns_lookup_split.rs"]
 mod split;
 use split::OpeningSplit;
-pub use split::{BoundarySide, SplitSegment, SplitSide, SplitUsingDirective};
+pub use split::{BoundarySide, SplitNamespaceGuard, SplitSegment, SplitSide, SplitUsingDirective};
 
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

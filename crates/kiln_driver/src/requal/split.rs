@@ -6,8 +6,8 @@ use kiln_ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
-    BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitSegment, SplitSide,
-    SplitUsingDirective,
+    BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitNamespaceGuard,
+    SplitSegment, SplitSide, SplitUsingDirective,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -586,12 +586,18 @@ fn validate_added_directives<'d>(
         for word in [ast.symbols().intern("using"), ast.symbols().intern("namespace")]
             .into_iter()
             .chain(directive.written.iter().copied())
-            .chain(directive.target.iter().copied().filter(|_| directive.guard))
         {
             check_macro(session, word, at).map_err(|reason| {
                 SplitSegmentRefusal::new(seg_idx, Some(placement.opening), Some(at), None, reason)
             })?;
         }
+        let guard = if !directive.guard {
+            SplitNamespaceGuard::None
+        } else if directive.target.iter().all(|&word| check_macro(session, word, at).is_ok()) {
+            SplitNamespaceGuard::Empty
+        } else {
+            SplitNamespaceGuard::Uncertified
+        };
         directive_meta.entry(at).or_insert((seg_idx, placement.opening));
         directives.push(SplitUsingDirective {
             at,
@@ -599,7 +605,7 @@ fn validate_added_directives<'d>(
             written: directive.written,
             rooted: directive.rooted,
             target: directive.target,
-            guard: directive.guard,
+            guard,
             at_boundary: directive.at_boundary,
         });
     }

@@ -51,7 +51,7 @@ use crate::written_refs::{
 mod exact;
 pub use exact::{
     BoundarySide, DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup,
-    RequalTag, SplitSegment, SplitSide, SplitUsingDirective,
+    RequalTag, SplitNamespaceGuard, SplitSegment, SplitSide, SplitUsingDirective,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 

@@ -47,6 +47,17 @@ pub struct SplitSegment {
     pub side: SplitSide,
 }
 
+/// Source evidence for an empty namespace guard before an inserted directive.
+#[derive(Clone, Copy, Debug)]
+pub enum SplitNamespaceGuard {
+    /// No empty namespace definitions precede the directive.
+    None,
+    /// The caller certified the guard's spelling at the insertion boundary.
+    Empty,
+    /// The guard's source spelling cannot be certified.
+    Uncertified,
+}
+
 /// One namespace-scope using-directive inserted in an opening split.
 #[derive(Clone, Copy, Debug)]
 pub struct SplitUsingDirective<'a> {
@@ -62,7 +73,7 @@ pub struct SplitUsingDirective<'a> {
     pub target: &'a [Symbol],
     /// Open the target path immediately before the directive, with empty
     /// non-inline namespace definitions relative to the insertion scope.
-    pub guard: bool,
+    pub guard: SplitNamespaceGuard,
     /// Disambiguates an insertion point that coincides with a segment boundary.
     pub at_boundary: Option<BoundarySide>,
 }
@@ -1536,8 +1547,14 @@ impl NamespaceLookupAt<'_, '_> {
         directive: SplitUsingDirective<'_>,
     ) -> Result<NsRef, NsViewError> {
         let before_boundary = directive.at_boundary == Some(BoundarySide::EndsSegment);
-        if directive.guard {
-            self.add_namespace_guard(scope, directive, before_boundary)?;
+        match directive.guard {
+            SplitNamespaceGuard::None => {}
+            SplitNamespaceGuard::Empty => {
+                self.add_namespace_guard(scope, directive, before_boundary)?;
+            }
+            SplitNamespaceGuard::Uncertified => {
+                return Err(NsViewError::InvalidNamespaceGuard(directive.at));
+            }
         }
         let invalid = || NsViewError::InvalidAddedDirective(directive.at);
         let check = |path, rooted| {

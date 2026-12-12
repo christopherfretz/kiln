@@ -31,6 +31,7 @@ fn guarded_pair_nominates_a_later_subnamespace() {
       using namespace sys;
       namespace legacy { int owned_fn() { return 1; } namespace sys { int moving_sys() { return 2; } } }
       int user() { return owned_fn() + stays_sys() + moving_sys(); }
+      int independent() { return ::legacy::dep_anchor(); }
     ";
     let sources = Sources::new(OWN, SRC);
     std::fs::write(sources.0.join("keep.h"), KEEP).unwrap();
@@ -68,11 +69,13 @@ fn guarded_pair_nominates_a_later_subnamespace() {
             let rejected = retained(AddedUsingDirective { guard: false, ..directive });
             let kept = expr(fe, SRC, "stays_sys()");
             let moved = expr(fe, SRC, "moving_sys()");
+            let independent = expr(fe, SRC, "dep_anchor()");
             let tu = NsRef::Real(ast.tu);
             assert_eq!(
                 rejected.added_directive_nomination(0),
                 Err(RequalReason::DirectiveNomination)
             );
+            assert_eq!(respell_admissible(&rejected, independent, 0, tu, false), Ok(vec![]));
             assert_eq!(
                 respell_admissible(&rejected, moved, 0, tu, false),
                 Err(RequalReason::DirectiveNomination)
@@ -105,7 +108,7 @@ fn guarded_pair_nominates_a_later_subnamespace() {
         let program = SRC
             .replace("namespace legacy", "namespace acme")
             .replace("return owned_fn()", "return acme::owned_fn()")
-            + "\nint main() { return user() != 7; }\n";
+            + "\nint main() { return user() != 7 || independent() != 11; }\n";
         let unguarded = program
             .replace("using namespace sys;", "using namespace sys; using namespace ::acme::sys;");
         clang(&edited, compat, &unguarded, Some("no namespace named 'sys'"));
