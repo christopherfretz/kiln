@@ -6341,8 +6341,7 @@ impl Sema<'_, '_> {
         let missed = self.finish_read_scope(r, |s| {
             let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
             let dependent = s.var_pattern_type_dependent(var);
-            (dependent || !s.templ.extent_miss.is_empty())
-                && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
+            init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
         });
         if missed {
             let _ = self.insert_var_init_miss(self.ast.first(var));
@@ -6627,12 +6626,34 @@ impl Sema<'_, '_> {
     /// here or earlier, so its reads are not this initialization's to
     /// note). The namespace-scope declaration extent (WP-5062) holds both
     /// in a variable of non-dependent type.
+    ///
+    /// Whatever the variable's type, the walk also follows each
+    /// construction into its constexpr constructor's ctor-initializers (nested
+    /// constructions, base and member ones included), and so into the
+    /// default member initializers the constructor uses, and charges a
+    /// `noexcept` operator in a default member initializer however it is
+    /// reached (WP-5115): a class template's default member initializer is
+    /// resolved once at its definition, where neither the part's read
+    /// scope nor its declaration extent sees an exception specification
+    /// computed earlier, so `template <class T> constexpr int w =
+    /// Dk<int>().v;` over `int v = noexcept(W<long>()) ? 1 : 2;` would
+    /// otherwise prove a value that follows `W<long>`'s exception
+    /// specification. It fails closed, as the rule above does: a
+    /// `noexcept` over a clean exception specification charges too. The
+    /// ctor-initializers' other nodes are walked like the initializer's
+    /// own (a read of a variable carrying a bit charges; for a variable of
+    /// dependent type, so does a call above), but a `noexcept` in a written
+    /// mem-initializer is the constructor body's (WP-5105).
     fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
-        let mut pending = vec![init];
-        while let Some(e) = pending.pop() {
+        // Each entry carries whether it is part of a default member
+        // initializer (WP-5115).
+        let mut pending = vec![(init, false)];
+        let mut children = Vec::new();
+        let mut ctors: FxHashSet<DeclId> = FxHashSet::default();
+        while let Some((e, nsdmi)) = pending.pop() {
             match ex.get(e).kind() {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
@@ -6652,7 +6673,9 @@ impl Sema<'_, '_> {
                         return true;
                     }
                 }
-                ExprKind::CXXNoexceptExpr if dependent && !self.expr_is_value_dependent(e) => {
+                ExprKind::CXXNoexceptExpr
+                    if (dependent || nsdmi) && !self.expr_is_value_dependent(e) =>
+                {
                     return true;
                 }
                 ExprKind::CallExpr
@@ -6666,19 +6689,42 @@ impl Sema<'_, '_> {
                 }
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXInheritedCtorInitExpr
-                    if dependent && self.var_init_body_charges(ex.constructor(e)) =>
-                {
-                    return true;
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    let ctor = ex.constructor(e);
+                    if dependent && self.var_init_body_charges(ctor) {
+                        return true;
+                    }
+                    // A constexpr constructor's ctor-initializers, and
+                    // through them the default member initializers it uses
+                    // (WP-5115). A written mem-initializer is part of the
+                    // constructor's body, not of a default member
+                    // initializer.
+                    let def = ast.definition(ctor).unwrap_or(ctor);
+                    if ast
+                        .decls
+                        .function(def)
+                        .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::None)
+                        && ctors.insert(ast.first(def))
+                    {
+                        pending.extend(ast.ctor_inits(def).map(|i| (i.init, false)));
+                    }
                 }
                 ExprKind::CXXDefaultArgExpr => {
                     pending.extend(
-                        ast.decls.param(ex.default_arg_param(e)).and_then(|p| p.default_arg),
+                        ast.decls
+                            .param(ex.default_arg_param(e))
+                            .and_then(|p| p.default_arg)
+                            .map(|d| (d, nsdmi)),
                     );
                     continue;
                 }
                 ExprKind::CXXDefaultInitExpr => {
-                    pending.extend(ast.decls.field(ex.default_init_field(e)).and_then(|f| f.init));
+                    pending.extend(
+                        ast.decls
+                            .field(ex.default_init_field(e))
+                            .and_then(|f| f.init)
+                            .map(|d| (d, true)),
+                    );
                     continue;
                 }
                 ExprKind::UnaryExprOrTypeTraitExpr
@@ -6689,7 +6735,8 @@ impl Sema<'_, '_> {
                 | ExprKind::ConceptSpecializationExpr => continue,
                 _ => {}
             }
-            ex.children_into(e, &ast.lists, &mut pending);
+            ex.children_into(e, &ast.lists, &mut children);
+            pending.extend(children.drain(..).map(|c| (c, nsdmi)));
         }
         false
     }

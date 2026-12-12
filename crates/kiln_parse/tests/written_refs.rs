@@ -39685,6 +39685,54 @@ fn wp5058_var_init_structured_binding_size_charges() {
     }
 }
 
+/// WP-5115 (spec/ast.md §18.14.11): a variable's initialization follows a
+/// construction into its constexpr constructor's ctor-initializers and the
+/// default member initializers they use, and charges a `noexcept` operator
+/// in a default member initializer whatever the variable's type. With
+/// `W`'s `noexcept` over `sizeof(int)` and over `sizeof(long)` (computed
+/// first by `pre`), the `int` variable template over a class
+/// template's constructor (`E1`, complete before), through a base class
+/// (`E2`) and a member subobject (`E3`), flips its value and charges like
+/// the variable of type `T` (`T1`) and the key reading the construction
+/// directly (`K1`); so do a static data member (`E4`) and an aggregate's
+/// default member initializer (`E5`). The twin over a clean exception
+/// specification charges too (conservative, `CE1`); the twins whose
+/// default member initializer reads nothing or a clean constant keep their
+/// value and stay complete (`CE2`, `CE3`). At both compat levels, under
+/// the verifier.
+#[test]
+fn wp5115_var_init_nsdmi_noexcept_charges() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-nsdmi.cpp");
+    let charged = ["E1", "T1", "K1", "E2", "E3", "E4", "E5", "CE1"];
+    let complete = ["CE2", "CE3"];
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(e1::value == {v} && tt1::value == {v} && k1::value == {v});
+static_assert(e2::value == {v} && e3::value == {v} && e4::value == {v} && e5::value == {v});
+static_assert(ce1::value == 1 && ce2::value == 1 && ce3::value == 1);
+"
+            );
+            let (accounts, dump) = key_accounts("var_init_nsdmi.cpp", &twin, compat);
+            let at = |name: &str| format!("alias:{name}<int>");
+            let rows =
+                charged.iter().map(|n| (at(n), 1)).chain(complete.iter().map(|n| (at(n), 0)));
+            for (label, want) in rows {
+                assert_eq!(
+                    accounts.get(&label),
+                    Some(&Some(want)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
 /// The keys of `extent-part-reads.cpp` (WP-5078): the shapes the read set
 /// of a template definition part, a non-template default argument, member
 /// initializer or enumerator, or a class's array bound or bit-field width

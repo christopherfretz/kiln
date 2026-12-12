@@ -1,0 +1,119 @@
+21:51-21:52  type  'T' -> T@21:17 in=W::W<T>@21:31
+22:20-22:21  type  'T' -> T@22:17 in=IC@22:32
+22:54-22:55  type  'T' -> T@22:17 in=IC::value@22:56
+22:64-22:65  expr  'V' -> V@22:22 in=IC::value@22:56
+24:31-24:32  template  'W' -> W@21:27 in=pre@24:16
+27:20-27:21  template  'W' -> W@21:27 in=Dk::v@27:7
+32:39-32:41  template  'Dk' -> Dk@26:27 in=w1@32:34
+32:49-32:50  member  'v' -> Dk<int>::v@27:7 in=w1@32:34
+33:42-33:43  type  'T' -> T@33:17 in=E1@33:26
+33:39-33:41  expr  'w1' -> w1@32:34 in=E1@33:26
+33:31-33:33  template  'IC' -> IC@22:32 in=E1@33:26
+34:12-34:14  template  'E1' -> E1@33:26 in=e1@34:7
+35:30-35:31  type  'T' -> T@35:17 in=t1@35:32
+35:37-35:39  template  'Dk' -> Dk@26:27 in=t1@35:32
+35:47-35:48  member  'v' -> Dk<int>::v@27:7 in=t1@35:32
+36:34-36:35  type  'T' -> T@36:17 in=T1@36:26
+36:40-36:41  type  'T' -> T@36:17 in=T1@36:26
+36:37-36:39  expr  't1' -> t1@35:32 in=T1@36:26
+36:31-36:33  template  'IC' -> IC@22:32 in=T1@36:26
+37:13-37:15  template  'T1' -> T1@36:26 in=tt1@37:7
+38:39-38:41  template  'Dk' -> Dk@26:27 in=K1@38:26
+38:49-38:50  member  'v' -> Dk<int>::v@27:7 in=K1@38:26
+38:64-38:65  type  'T' -> T@38:17 in=K1@38:26
+38:31-38:33  template  'IC' -> IC@22:32 in=K1@38:26
+39:12-39:14  template  'K1' -> K1@38:26 in=k1@39:7
+40:32-40:34  base  'Dk' -> Dk@26:27 in=Db@40:27
+41:39-41:41  template  'Db' -> Db@40:27 in=w2@41:34
+41:49-41:50  member  'v' -> Dk<int>::v@27:7 in=w2@41:34
+42:42-42:43  type  'T' -> T@42:17 in=E2@42:26
+42:39-42:41  expr  'w2' -> w2@41:34 in=E2@42:26
+42:31-42:33  template  'IC' -> IC@22:32 in=E2@42:26
+43:12-43:14  template  'E2' -> E2@42:26 in=e2@43:7
+44:32-44:34  template  'Dk' -> Dk@26:27 in=Dm::m@44:40
+45:39-45:41  template  'Dm' -> Dm@44:27 in=w3@45:34
+45:49-45:50  member  'm' -> Dm<int>::m@44:40 in=w3@45:34
+45:51-45:52  member  'v' -> Dk<int>::v@27:7 in=w3@45:34
+46:42-46:43  type  'T' -> T@46:17 in=E3@46:26
+46:39-46:41  expr  'w3' -> w3@45:34 in=E3@46:26
+46:31-46:33  template  'IC' -> IC@22:32 in=E3@46:26
+47:12-47:14  template  'E3' -> E3@46:26 in=e3@47:7
+48:57-48:59  template  'Dk' -> Dk@26:27 in=Sm::k@48:53
+48:67-48:68  member  'v' -> Dk<int>::v@27:7 in=Sm::k@48:53
+49:42-49:43  type  'T' -> T@49:17 in=E4@49:26
+49:39-49:41  nns  'Sm' -> Sm@48:27 in=E4@49:26
+49:46-49:47  expr  'k' -> (dependent) q=49:39 in=E4@49:26 dep-lookup=type-member
+49:46-49:47  expr  'k' -> Sm<int>::k@48:53 spec=E4@49:26
+49:46-49:47  expr  'k' -> Sm<int>::k@48:53 key=alias:E4@49:26<int>
+49:31-49:33  template  'IC' -> IC@22:32 in=E4@49:26
+50:12-50:14  template  'E4' -> E4@49:26 in=e4@50:7
+51:49-51:50  template  'W' -> W@21:27 in=Da::v@51:36
+52:39-52:41  template  'Da' -> Da@51:27 in=w5@52:34
+52:49-52:50  member  'v' -> Da<int>::v@51:36 in=w5@52:34
+53:42-53:43  type  'T' -> T@53:17 in=E5@53:26
+53:39-53:41  expr  'w5' -> w5@52:34 in=E5@53:26
+53:31-53:33  template  'IC' -> IC@22:32 in=E5@53:26
+54:12-54:14  template  'E5' -> E5@53:26 in=e5@54:7
+60:20-60:22  type  'WN' -> WN@58:8 in=Dc::v@60:7
+63:40-63:42  template  'Dc' -> Dc@59:27 in=cw1@63:34
+63:50-63:51  member  'v' -> Dc<int>::v@60:7 in=cw1@63:34
+64:44-64:45  type  'T' -> T@64:17 in=CE1@64:26
+64:40-64:43  expr  'cw1' -> cw1@63:34 in=CE1@64:26
+64:32-64:34  template  'IC' -> IC@22:32 in=CE1@64:26
+65:13-65:16  template  'CE1' -> CE1@64:26 in=ce1@65:7
+70:40-70:42  template  'Dn' -> Dn@66:27 in=cw2@70:34
+70:50-70:51  member  'v' -> Dn<int>::v@67:7 in=cw2@70:34
+71:44-71:45  type  'T' -> T@71:17 in=CE2@71:26
+71:40-71:43  expr  'cw2' -> cw2@70:34 in=CE2@71:26
+71:32-71:34  template  'IC' -> IC@22:32 in=CE2@71:26
+72:13-72:16  template  'CE2' -> CE2@71:26 in=ce2@72:7
+75:11-75:14  expr  'one' -> one@73:15 in=Do::v@75:7
+78:40-78:42  template  'Do' -> Do@74:27 in=cw3@78:34
+78:50-78:51  member  'v' -> Do<int>::v@75:7 in=cw3@78:34
+79:44-79:45  type  'T' -> T@79:17 in=CE3@79:26
+79:40-79:43  expr  'cw3' -> cw3@78:34 in=CE3@79:26
+79:32-79:34  template  'IC' -> IC@22:32 in=CE3@79:26
+80:13-80:16  template  'CE3' -> CE3@79:26 in=ce3@80:7
+keys  key=alias:CE1@64:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:CE1@64:26<int> place=written:template@65:13
+keys  key=alias:CE1@64:26<int> root[0]=IC<int, cw1>
+keys  key=alias:CE1@64:26<int> unaccounted-misses=1
+keys  key=alias:CE2@71:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CE2@71:26<int> place=written:template@72:13
+keys  key=alias:CE2@71:26<int> root[0]=IC<int, cw2>
+keys  key=alias:CE3@79:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CE3@79:26<int> place=written:template@80:13
+keys  key=alias:CE3@79:26<int> root[0]=IC<int, cw3>
+keys  key=alias:E1@33:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:E1@33:26<int> place=written:template@34:12
+keys  key=alias:E1@33:26<int> root[0]=IC<int, w1>
+keys  key=alias:E1@33:26<int> unaccounted-misses=1
+keys  key=alias:E2@42:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:E2@42:26<int> place=written:template@43:12
+keys  key=alias:E2@42:26<int> root[0]=IC<int, w2>
+keys  key=alias:E2@42:26<int> unaccounted-misses=1
+keys  key=alias:E3@46:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:E3@46:26<int> place=written:template@47:12
+keys  key=alias:E3@46:26<int> root[0]=IC<int, w3>
+keys  key=alias:E3@46:26<int> unaccounted-misses=1
+keys  key=alias:E4@49:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:E4@49:26<int> place=written:template@50:12
+keys  key=alias:E4@49:26<int> made=spec:49:46-49:47 expr 'k' -> Sm<int>::k@48:53 spec=E4@49:26
+keys  key=alias:E4@49:26<int> root[0]=IC<int, Sm<int>::k>
+keys  key=alias:E4@49:26<int> unaccounted-misses=1
+keys  key=alias:E5@53:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:E5@53:26<int> place=written:template@54:12
+keys  key=alias:E5@53:26<int> root[0]=IC<int, w5>
+keys  key=alias:E5@53:26<int> unaccounted-misses=1
+keys  key=alias:K1@38:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:K1@38:26<int> place=written:template@39:12
+keys  key=alias:K1@38:26<int> made=tokenless:38:51  builtin-conversion -> (builtin) in=K1@38:26 spec=K1@38:26 how=builtin
+keys  key=alias:K1@38:26<int> root[0]=IC<int, Dk<int>().v + 0 * sizeof(int)>
+keys  key=alias:K1@38:26<int> unaccounted-misses=1
+keys  key=alias:T1@36:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:T1@36:26<int> place=written:template@37:13
+keys  key=alias:T1@36:26<int> root[0]=IC<int, t1>
+keys  key=alias:T1@36:26<int> unaccounted-misses=1
+token-less  38:49  builtin-conversion -> (builtin) in=K1@38:26 how=builtin
+token-less  38:51  builtin-conversion -> (builtin) in=K1@38:26 spec=K1@38:26 how=builtin
+token-less  38:53  builtin-conversion -> (builtin) in=K1@38:26 how=builtin

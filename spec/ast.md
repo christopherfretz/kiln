@@ -13583,7 +13583,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   function or constructor of a class template specialization), whether or not its body needs a
   dependent lookup, unless a complete `ConstexprBody` key accounts for its body; with no such key it
   charges. It fails closed: it proves neither an exception specification nor a body, so the same
-  shapes over clean parts charge too.
+  shapes over clean parts charge too. Whatever the variable's type, the walk also follows each
+  construction into its constexpr constructor's ctor-initializers (nested constructions, base and
+  member ones, included) and so into the default member initializers the constructor uses, and it
+  charges a `noexcept` operator in a default member initializer however it is reached (WP-5115): a
+  class template's default member initializer is resolved once at its definition, where neither the
+  part's read scope nor its declaration extent sees an exception specification computed earlier, so
+  `template <class T> constexpr int w = Dk<int>().v;` over `int v = noexcept(W<long>()) ? 1 : 2;`
+  in `Dk`'s definition charges its readers as the same initializer of type `T` does. This also fails
+  closed (a `noexcept` over a clean exception specification charges); a written mem-initializer is
+  the constructor's body, not followed for this rule (WP-5105).
   So a chain of variables of any kind (`constexpr int n = m;`, a static data member, a reference, an
   aggregate, a variable template or a class template's static data member instantiated here or
   earlier) charges each reader. The walk also charges for a read of an enumerator whose enumeration
