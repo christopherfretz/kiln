@@ -17,35 +17,42 @@ discard_mark.h:10:54-10:55  type  'C' -> C@discard_mark.h:10:17 in=dm::result_t@
 discard_mark.h:10:46-10:53  expr  'declval' -> (dependent) in=dm::result_t@discard_mark.h:10:26 held def=1+adl
 discard_mark.h:10:46-10:53  expr  'declval' def=dm::declval@discard_mark.h:3:24
 discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10:61 in=dm::result_t@discard_mark.h:10:26 search=operator():per-instantiation(member,conversions)
-8:17-8:19  using-directive  'dm' -> dm@discard_mark.h:2:11 in=using-directive@8:1 routes=ord(::->dm@discard_mark.h:2:11)
-10:39-10:40  type  'T' -> T@10:17 in=Info@10:27
-10:34-10:38  base  'Base' -> Base@9:27 in=Info@10:27
+9:17-9:19  using-directive  'dm' -> dm@discard_mark.h:2:11 in=using-directive@9:1 routes=ord(::->dm@discard_mark.h:2:11)
+10:49-10:50  type  'T' -> T@10:17 in=Info@10:27
+10:52-10:56  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=Info@10:27 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Meta@discard_mark.h:12:8)
+10:34-10:48  base  'is_convertible' -> dm::is_convertible@discard_mark.h:9:8 in=Info@10:27 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::is_convertible@discard_mark.h:9:8)
 11:45-11:46  type  'T' -> T@11:17 in=h@11:63
 11:40-11:44  nns  'Info' -> Info@10:27 in=h@11:63
 11:49-11:50  expr  'n' -> (dependent) q=11:40 in=h@11:63 dep-lookup=type-member
-11:49-11:50  expr  'n' -> Info<dm::Meta>::n@10:65 key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 failed
-11:49-11:50  expr  'n' -> Info<dm::Str>::n@10:65 key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 failed
+11:49-11:50  expr  'n' -> Info<dm::Meta>::n@10:81 key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 failed
+11:49-11:50  expr  'n' -> Info<dm::Str>::n@10:81 key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 failed
 11:51-11:53  operator  '==' -> (dependent) in=h@11:63 search=operator==:unqualified+per-instantiation(member,adl) def=0+adl
 11:51-11:53  operator  '==' -> (builtin) key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 how=builtin routes=none failed
 11:51-11:53  operator  '==' -> (builtin) key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 how=builtin routes=none failed
-11:28-11:39  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=h@11:63 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::enable_if_t@discard_mark.h:7:41)
+11:28-11:39  template  'enable_if_t' -> dm::enable_if_t@discard_mark.h:7:41 in=h@11:63 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::enable_if_t@discard_mark.h:7:41)
 11:65-11:66  type  'T' -> T@11:17 in=(anonymous)@11:66
 13:22-13:23  expr  'h' -> h@12:6 in=trial_first@13:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->h@12:6)
-13:24-13:27  type  'Str' -> dm::Str@discard_mark.h:11:8 in=trial_first@13:6 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Str@discard_mark.h:11:8)
-14:18-14:21  type  'Str' -> dm::Str@discard_mark.h:11:8 in=later@14:5 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Str@discard_mark.h:11:8)
+13:24-13:27  type  'Str' -> dm::Str@discard_mark.h:11:8 in=trial_first@13:6 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
+14:18-14:21  type  'Str' -> dm::Str@discard_mark.h:11:8 in=later@14:5 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Str@discard_mark.h:11:8)
 14:13-14:17  nns  'Info' -> Info@10:27 in=later@14:5
-14:24-14:25  expr  'n' -> Info<dm::Str>::n@10:65 q=14:13 in=later@14:5
-15:20-15:24  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=earlier@15:5 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Meta@discard_mark.h:12:8)
+14:24-14:25  expr  'n' -> Info<dm::Str>::n@10:81 q=14:13 in=later@14:5
+15:20-15:24  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=earlier@15:5 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Meta@discard_mark.h:12:8)
 15:15-15:19  nns  'Info' -> Info@10:27 in=earlier@15:5
-15:27-15:28  expr  'n' -> Info<dm::Meta>::n@10:65 q=15:15 in=earlier@15:5
+15:27-15:28  expr  'n' -> Info<dm::Meta>::n@10:81 q=15:15 in=earlier@15:5
 16:22-16:23  expr  'h' -> h@12:6 in=trial_after@16:6 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Meta@discard_mark.h:12:8 adl-bring=dm@discard_mark.h:2:11<-dm::Meta@discard_mark.h:12:8 routes=ord(::->h@12:6)
-16:24-16:28  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=trial_after@16:6 udir=dm@8:1 routes=ord(::,udir=dm@8:1->dm::Meta@discard_mark.h:12:8)
+16:24-16:28  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=trial_after@16:6 udir=dm@9:1 routes=ord(::,udir=dm@9:1->dm::Meta@discard_mark.h:12:8)
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccounted=0 failed cert=1
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:h(type-parameter-0-0)@11:63 for=written:expr@13:22@13:22
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:h(type-parameter-0-0)@11:63 for=written:expr@16:22@16:22
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Meta> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Meta> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Meta, dm::Meta)>
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=unplaced reason=class-definition
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Meta)>
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:h(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><dm::Meta>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>

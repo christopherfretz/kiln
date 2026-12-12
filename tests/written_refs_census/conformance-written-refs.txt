@@ -17,7 +17,7 @@ kind=alias keys=1547 complete=652 certified=634 no-account=0 rows=1150 unkeyed=1
   unaccounted by reason: silent 0  miss 894  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
-kind=base-clause keys=524 complete=207 certified=203 no-account=0 rows=488 unkeyed=0
+kind=base-clause keys=526 complete=209 certified=205 no-account=0 rows=488 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 317  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
