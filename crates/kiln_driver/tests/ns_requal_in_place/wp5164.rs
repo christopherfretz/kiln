@@ -700,7 +700,7 @@ fn an_added_directive_nominates_the_sibling_by_its_short_name() {
 fn a_nearer_namespace_can_hide_an_added_directives_nominee() {
     let src =
         ADDED.replace("int move()", "namespace acme { int keep() { return 20; } }\nint move()");
-    refused(&src, |fe| added_after_cut(fe, &src, "namespace acme"), R::DirectiveSite);
+    refused(&src, |fe| added_after_cut(fe, &src, "namespace acme"), R::DirectiveNomination);
     let edited = src
         .replace("namespace legacy {", "namespace acme {")
         .replace(
