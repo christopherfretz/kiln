@@ -171,6 +171,7 @@ pub fn with_designator_session<R>(
         written_ref_keys: false,
         written_ref_marks: false,
         verify_written_refs: false,
+        verify_odr_uses: false,
         decl_extents: false,
         clause_extents: false,
         decl_order_verify: false,

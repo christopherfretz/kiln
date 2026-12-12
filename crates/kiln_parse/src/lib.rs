@@ -255,6 +255,11 @@ pub struct ParseOptions {
     /// `KILN_VERIFY_WRITTEN_REFS=1`, `-fkiln-dump-written-refs`) and
     /// report each fault as an error. Effective only with `written_refs`.
     pub verify_written_refs: bool,
+    /// At the end of the unit, check the odr-use records against every
+    /// definition of the unit (V1 of `KILN_VERIFY_ODR_USES`, spec/ast.md
+    /// §29.6.10; `-fkiln-dump-odr-uses`) and report each fault as an
+    /// error. Implies [`Self::odr_uses`].
+    pub verify_odr_uses: bool,
     /// The unit is a prefix ([`kiln_sema::Sema::tu_prefix`]): a header
     /// being precompiled, or the PCH producer's snapshot pass.
     pub prefix: bool,
@@ -275,6 +280,7 @@ impl Default for ParseOptions {
             image_census: false,
             verify_subst_failed: false,
             verify_written_refs: false,
+            verify_odr_uses: false,
             prefix: false,
             exceptions: true,
             rtti: true,
@@ -568,7 +574,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_fault_no_boundary(opts.fault_no_boundary);
     s.set_written_ref_marks(opts.written_ref_marks);
     s.ast.static_init_facts = opts.static_init_facts;
-    if opts.odr_uses {
+    if opts.odr_uses || opts.verify_odr_uses {
         s.ast.odr_uses.enable();
     }
     s.ast.fn_names.set_on(opts.fn_names);
@@ -799,6 +805,9 @@ fn finish_tu<'a, 'sm>(
     if opts.decl_order_verify {
         s.report_decl_order_violations(src.source_manager());
     }
+    if opts.verify_odr_uses {
+        s.report_odr_use_faults();
+    }
     let name = main.rsplit('/').next().unwrap_or(main);
     let inst_report = s.instantiation_report(name);
     let cfg_dump = std::mem::take(&mut s.cfg_out);
@@ -987,11 +996,18 @@ pub fn continue_preprocessed<'a, 'sm>(
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;
     // The consumer records from its own options. A restored snapshot
-    // carries no records, and a prefix parsed here without recording has
-    // none: either way the prefix is unrecorded (spec/ast.md §29.6.6).
-    if opts.odr_uses && !p.s.ast.odr_uses.is_on() {
-        p.s.ast.odr_uses.enable();
-        p.s.ast.odr_uses.set_prefix_unrecorded();
+    // carries the producer's records, which a consumer that records
+    // continues and one that does not drops; a prefix without records
+    // (the driver refuses such a snapshot, but a prefix parsed in process
+    // without recording has none) leaves the prefix unrecorded
+    // (spec/ast.md §29.6.6, §29.6.9).
+    if opts.odr_uses || opts.verify_odr_uses {
+        if !p.s.ast.odr_uses.is_on() {
+            p.s.ast.odr_uses.enable();
+            p.s.ast.odr_uses.set_prefix_unrecorded();
+        }
+    } else if p.s.ast.odr_uses.is_on() {
+        p.s.ast.odr_uses = kiln_ast::odr_uses::OdrUses::default();
     }
     // The consumer's target decides availability (spec/sema.md
     // "Availability").

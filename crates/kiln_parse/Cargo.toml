@@ -21,4 +21,4 @@ workspace = true
 [dev-dependencies]
 # The WP-5039 scaling test and the WP-5059 bounded-work test in
 # tests/written_refs.rs read the work counters.
-kiln_sema = { workspace = true, features = ["inst-work-counter"] }
+kiln_sema = { workspace = true, features = ["inst-work-counter", "odr-verify-mutation"] }

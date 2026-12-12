@@ -6,6 +6,7 @@ use kiln_ast::decl::DeclFlags;
 use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::{DeclId, ExprId};
 use kiln_ast::odr_uses::{self, OdrUseKind};
+use kiln_diag::DiagId;
 use kiln_source::Loc;
 
 use crate::Sema;
@@ -51,6 +52,10 @@ impl Sema<'_, '_> {
         if !odr_uses::is_entity(&self.ast, f) {
             return;
         }
+        #[cfg(feature = "odr-verify-mutation")]
+        if self.odr_mutation_drops(f) {
+            return;
+        }
         let loc = loc.unwrap_or_else(|| self.ast.decls.get(f).loc());
         if kind.is_odr()
             && let Some(field) = self.odr_dmi_field()
@@ -69,6 +74,47 @@ impl Sema<'_, '_> {
         let p = odr_uses::pattern_end(&self.ast, f);
         if p != f {
             self.ast.odr_uses.note(p, loc, holder, None, OdrUseKind::ViaSpecialization);
+        }
+    }
+
+    /// The mutation of the verifier's test (feature
+    /// `odr-verify-mutation`, which only kiln_parse's and kiln_codegen's
+    /// tests enable): an entity named `odr_verify_dropped_mark` loses
+    /// every record, as if its mark site were missing, and
+    /// `KILN_VERIFY_ODR_USES` must report it (spec/ast.md §29.6.10).
+    #[cfg(feature = "odr-verify-mutation")]
+    fn odr_mutation_drops(&self, f: DeclId) -> bool {
+        self.ast
+            .decls
+            .get(f)
+            .name()
+            .as_ident()
+            .is_some_and(|s| self.ast.symbols().as_str(s) == "odr_verify_dropped_mark")
+    }
+
+    /// The odr-use check over the definitions of the unit (V1 of
+    /// `KILN_VERIFY_ODR_USES`, spec/ast.md §29.6.10): each entity that a
+    /// definition odr-uses while the query answers `NotUsed` is an error
+    /// `drv_verify_odr_uses` naming the entity, how the node carries it
+    /// and the definition. Skipped when the unit has errors (the query
+    /// answers `Unknown(invalid-unit)` then).
+    pub fn report_odr_use_faults(&self) {
+        if !self.ast.odr_uses.is_on() || self.diags.error_count() > 0 {
+            return;
+        }
+        let faults = kiln_abi::odr_verify::verify_definitions(&self.ast);
+        if faults.is_empty() {
+            return;
+        }
+        let names = kiln_ast::dump::AstNames::for_keys(&self.ast, self.diags.sm());
+        for f in faults {
+            let msg = format!(
+                "V1: {:?} ({}) in the definition of {:?} answers not-used",
+                names.decl_key(f.entity),
+                f.site.name(),
+                names.decl_key(f.holder)
+            );
+            self.diag(DiagId::drv_verify_odr_uses, f.loc).arg(msg).emit(self.diags);
         }
     }
 

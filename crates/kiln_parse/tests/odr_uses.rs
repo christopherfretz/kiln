@@ -244,3 +244,66 @@ fn probe_table_has_no_under_approximation() {
     eprint!("{table}");
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
+
+/// The messages of the `drv_verify_odr_uses` errors of `src` parsed at
+/// `version` with `KILN_VERIFY_ODR_USES` (`ParseOptions::verify_odr_uses`,
+/// spec/ast.md §29.6.10), and the count of the other errors.
+fn verify_faults(src: &str, version: u32) -> (Vec<String>, usize) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("verify.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let dopts = DiagOptions { clang_compat: version, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+    let opts = ParseOptions {
+        clang_compat: version,
+        std: Std::Cxx20,
+        verify_odr_uses: true,
+        ..ParseOptions::default()
+    };
+    let _ast = parse_file(&sm, &interner, file, &engine, Target::for_arch(Arch::X86_64), &opts);
+    let (faults, others): (Vec<_>, Vec<_>) = sink
+        .take()
+        .into_iter()
+        .filter(|d| matches!(d.level, Level::Error | Level::Fatal))
+        .partition(|d| d.id == Some(kiln_diag::DiagId::drv_verify_odr_uses));
+    (faults.into_iter().map(|d| d.message).collect(), others.len())
+}
+
+/// V1 is clean on the probe table: every entity a definition of the
+/// probes odr-uses answers `Used` or `Unknown`.
+#[test]
+fn verify_is_clean_on_the_probes() {
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(SOURCE, version);
+        assert_eq!(errors, 0, "kiln {version}: the probes have errors");
+        assert!(faults.is_empty(), "kiln {version}:\n{}", faults.join("\n"));
+    }
+}
+
+/// The verifier fails on a missed mark: the test-only mutation
+/// (`odr-verify-mutation`) drops every record of `odr_verify_dropped_mark`,
+/// and V1 reports each definition's use of it, with the node and the
+/// holder; the same unit without the mutated name is clean.
+#[test]
+fn verify_reports_a_dropped_mark() {
+    let src = "int odr_verify_dropped_mark();\n\
+               struct S { S(); };\n\
+               int caller() { S s; return odr_verify_dropped_mark(); }\n\
+               int (*const ptr)() = &odr_verify_dropped_mark;\n";
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(src, version);
+        assert_eq!(errors, 0);
+        assert_eq!(faults.len(), 1, "kiln {version}: one fault per entity:\n{}", faults.join("\n"));
+        assert!(
+            faults[0].starts_with(
+                "kiln internal check failed (odr-use records): V1: \"odr_verify_dropped_mark()\" (named) in the definition of \"caller()\""
+            ),
+            "kiln {version}: {}",
+            faults[0]
+        );
+        let clean = src.replace("odr_verify_dropped_mark", "kept_mark");
+        let (faults, errors) = verify_faults(&clean, version);
+        assert_eq!((faults.len(), errors), (0, 0), "kiln {version}: {faults:?}");
+    }
+}

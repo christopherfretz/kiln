@@ -28,7 +28,7 @@ use crate::{Ast, DeclId};
 /// [`OdrUseKinds`]. The spellings ([`OdrUseKind::name`]) are stable: they
 /// are printed by `-fkiln-dump-odr-uses` and listed in spec/ast.md
 /// §29.6.4, and a test pins them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum OdrUseKind {
     /// An id-expression, qualified name or class member access names
@@ -144,7 +144,7 @@ impl OdrUseKind {
 const ODR_KINDS: u16 = (1 << OdrUseKind::Pattern as u8) - 1;
 
 /// A set of [`OdrUseKind`]s.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct OdrUseKinds(u16);
 
 impl OdrUseKinds {
@@ -252,7 +252,7 @@ impl std::fmt::Display for OdrUseState {
 }
 
 /// Where a record was made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub struct OdrWitness {
     pub loc: Loc,
     /// The function or variable whose definition holds the use (the
@@ -278,7 +278,7 @@ pub struct OdrUse {
 }
 
 /// The record of one entity (its first declaration).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 struct Row {
     kinds: OdrUseKinds,
     witness: Option<OdrWitness>,
@@ -287,7 +287,7 @@ struct Row {
 
 /// A pattern witness: `entity` named at `loc` in the definition of the
 /// instantiation unit `unit` (spec/sema.md §5.2 "Pattern witnesses").
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 struct PatternRec {
     entity: DeclId,
     unit: Option<DeclId>,
@@ -297,7 +297,7 @@ struct PatternRec {
 /// A mark made directly in the default member initializer of `field`
 /// (spec/sema.md §5.2 "Default member initializers"): it counts only
 /// when an initialization consumes the initializer.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 struct DmiMark {
     field: DeclId,
     entity: DeclId,
@@ -317,8 +317,10 @@ struct Derived {
 }
 
 /// The odr-use records of a unit (`Ast::odr_uses`). Off by default; one
-/// branch per mark site when off.
-#[derive(Debug, Default)]
+/// branch per mark site when off. Written into PCH snapshots with the
+/// AST (spec/ast.md §29.6.9): a consumer that records continues the
+/// prefix's records.
+#[derive(Debug, Default, kiln_snap::Snap)]
 pub struct OdrUses {
     on: bool,
     /// The unit continues a PCH prefix that was not recorded.
@@ -339,6 +341,8 @@ pub struct OdrUses {
     dmi_consumed: FxHashSet<DeclId>,
     /// Records made, a measurement.
     marks: u64,
+    /// A cache of the records above, recomputed after a restore.
+    #[snap(skip)]
     derived: OnceLock<Derived>,
 }
 

@@ -27,6 +27,7 @@
 //! | `fn_names` | transient | not written; read back empty and off: the consumer sets recording from its own options and marks the prefix unrecorded (spec/ast.md §24.6; stage B carries it) |
 //! | `split_greaters` | state | as data (spec/ast.md §21.2) |
 //! | `builtin_literals` | transient | not written; read back empty: a consumer's table holds its own literals only (spec/ast.md §22.4) |
+//! | `odr_uses` | state | as data, its query cache left out: a consumer that records continues the prefix's records, and one that does not drops them; a consumer that records refuses a snapshot made without records (spec/ast.md §29.6.9) |
 
 use std::sync::Arc;
 
@@ -195,7 +196,7 @@ impl Snap for Ast {
             split_greaters,
             builtin_literals: _,
             static_init_facts: _,
-            odr_uses: _,
+            odr_uses,
             availability_target: _,
             eval_rejected,
             dependent_libraries,
@@ -236,6 +237,7 @@ impl Snap for Ast {
         eval_rejected.put(w);
         dependent_libraries.put(w);
         inst.put(w);
+        odr_uses.put(w);
     }
 
     fn get(r: &mut Reader<'_>) -> Result<Self, SnapError> {
@@ -270,6 +272,7 @@ impl Snap for Ast {
         let eval_rejected = timed(r, "Ast.eval_rejected")?;
         let dependent_libraries = timed(r, "Ast.dependent_libraries")?;
         let inst = timed(r, "Ast.inst")?;
+        let odr_uses = timed(r, "Ast.odr_uses")?;
         let restored_decls = u32::try_from(decls.len()).unwrap_or(u32::MAX);
         let ast = Ast {
             types,
@@ -305,7 +308,7 @@ impl Snap for Ast {
             split_greaters,
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
-            odr_uses: crate::odr_uses::OdrUses::default(),
+            odr_uses,
             availability_target: None,
             eval_rejected,
             dependent_libraries,
@@ -353,6 +356,7 @@ impl Snap for Ast {
         .field::<Option<Box<super::EvalRejected>>>("eval_rejected")
         .field::<Vec<crate::ids::StringLitId>>("dependent_libraries")
         .field::<InstantiationMeter>("inst")
+        .field::<crate::odr_uses::OdrUses>("odr_uses")
         .finish();
     fn schema(s: &mut Schema) {
         let d = Desc::new("root")
@@ -387,7 +391,8 @@ impl Snap for Ast {
             .field::<kiln_source::fx::FxHashSet<kiln_source::Loc>>("split_greaters")
             .field::<Option<Box<super::EvalRejected>>>("eval_rejected")
             .field::<Vec<crate::ids::StringLitId>>("dependent_libraries")
-            .field::<InstantiationMeter>("inst");
+            .field::<InstantiationMeter>("inst")
+            .field::<crate::odr_uses::OdrUses>("odr_uses");
         if s.register::<Self>(d) {
             Arc::<Interner>::schema(s);
             TypeContext::schema(s);
@@ -419,6 +424,7 @@ impl Snap for Ast {
             Option::<Box<super::EvalRejected>>::schema(s);
             Vec::<crate::ids::StringLitId>::schema(s);
             InstantiationMeter::schema(s);
+            crate::odr_uses::OdrUses::schema(s);
         }
     }
 }
