@@ -2027,35 +2027,35 @@ impl Sema<'_, '_> {
                 ))
             }
             DeclKind::VarTemplate => {
-                let mut converted_dependent = false;
-                let list = if !dep_args && !args.iter().any(|&a| self.is_pack_expansion_arg(a)) {
-                    let locs = self.take_template_arg_locs();
-                    let tmpl = self.ast.first(d);
-                    let conv = self.check_template_args(tmpl, args, &locs, l)?;
-                    if !conv.by_address {
-                        // [temp.names]/1, [temp.inst]/7: names the
-                        // specialization (§4.7).
-                        let v = self.var_spec_for_converted(tmpl, conv, args, l)?;
-                        let list = self.resolved_written_arg_list(args);
-                        let extra = kiln_ast::expr::DeclRefExtra {
-                            qualifier: None,
-                            template_args: Some(list),
-                            found_decl: Some(tmpl),
-                        };
-                        return Ok(TemplateIdRef::Value(self.build_decl_ref_extra(
-                            v,
-                            l,
-                            Some(extra),
-                        )));
-                    }
-                    converted_dependent = true;
-                    self.by_address_written_list(list)
-                } else {
-                    // Checked against the parameters even so (clang
-                    // `CheckTemplateArgumentList`, §3.2).
-                    self.check_dependent_template_args(d, args, l)?;
-                    self.by_address_written_list(list)
-                };
+                let (list, converted_dependent) =
+                    if !dep_args && !args.iter().any(|&a| self.is_pack_expansion_arg(a)) {
+                        let locs = self.take_template_arg_locs();
+                        let tmpl = self.ast.first(d);
+                        let conv = self.check_template_args(tmpl, args, &locs, l)?;
+                        if !conv.by_address {
+                            // [temp.names]/1, [temp.inst]/7: names the
+                            // specialization (§4.7).
+                            let v = self.var_spec_for_converted(tmpl, conv, args, l)?;
+                            let list = self.resolved_written_arg_list(args);
+                            let extra = kiln_ast::expr::DeclRefExtra {
+                                qualifier: None,
+                                template_args: Some(list),
+                                found_decl: Some(tmpl),
+                            };
+                            return Ok(TemplateIdRef::Value(self.build_decl_ref_extra(
+                                v,
+                                l,
+                                Some(extra),
+                            )));
+                        }
+                        self.discard_resolved_nttp_exprs(args);
+                        (self.by_address_written_list(list), true)
+                    } else {
+                        // Checked against the parameters even so (clang
+                        // `CheckTemplateArgumentList`, §3.2).
+                        self.check_dependent_template_args(d, args, l)?;
+                        (self.by_address_written_list(list), false)
+                    };
                 self.check_var_template_own_init(d, list, l)?;
                 let n = self.ast.decls.get(d).name();
                 let dep_name = converted_dependent

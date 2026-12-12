@@ -594,6 +594,7 @@ impl Sema<'_, '_> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
         if conv.by_address {
+            self.discard_resolved_nttp_exprs(written);
             let list = self.ast.types.arg_list(written);
             let list = self.by_address_written_list(list);
             let written = self.ast.types.args(list).to_vec();

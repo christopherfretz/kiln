@@ -2078,8 +2078,7 @@ impl Sema<'_, '_> {
                 out[i] = self.builder().template_arg_expr(expr);
             }
         }
-        let list = out.map_or(list, |args| self.ast.types.arg_list(&args));
-        self.resolved_written_arg_list_id(list)
+        out.map_or(list, |args| self.ast.types.arg_list(&args))
     }
 
     /// A converted list has one argument per parameter. A dependent

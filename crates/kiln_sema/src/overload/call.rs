@@ -266,8 +266,9 @@ impl Sema<'_, '_> {
     /// `UnresolvedLookupExpr`, possibly parenthesized and under one `&`) with
     /// `args` (`braced` the braced-init-list ones): the `DeclRefExpr` naming
     /// the best viable function and whether only argument-dependent lookup
-    /// found it (clang's `IsADLCandidate`, the call's `adl` flag; §2.2),
-    /// or `None` after diagnosing.
+    /// found it (clang's `IsADLCandidate`, the call's `adl` flag; §2.2).
+    /// ADL can also find a template whose explicit argument makes the
+    /// call dependent. Returns `None` after diagnosing.
     pub(crate) fn resolve_unresolved_call(
         &mut self,
         callee: ExprId,
@@ -339,7 +340,9 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.unwatch_spec_last(named);
             }
             self.retarget_written_ref(named, dep);
-            self.keep_template_id_end(named, dep);
+            if let Some(end) = self.ast.exprs.end_loc(named) {
+                self.set_template_id_end(dep, end);
+            }
             self.written_spec_call_dependent(dep);
             self.propagate_selection_attempts(attempts);
             return Some(UnresolvedCall::Dependent(dep));
@@ -475,7 +478,6 @@ impl Sema<'_, '_> {
         if let Some(list) = explicit {
             if adl
                 && !adl_found.is_empty()
-                && self.explicit_args_name_templated(list)
                 && let Some(list) = self.by_address_fn_args(&adl_found, list, n.loc())
             {
                 // Keep the ordinary found set. ADL is run again at
