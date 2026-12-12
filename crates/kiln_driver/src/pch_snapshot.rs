@@ -478,13 +478,11 @@ fn excluded(args: &Args) -> Args {
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,
-        // The function-name span table is not carried (stage A): a
-        // consumer recording it marks the prefix unrecorded
-        // (spec/ast.md §24.6).
+        // Neither the function-name spans nor the odr-use records are
+        // carried: a consumer recording them marks the prefix unrecorded
+        // (spec/ast.md §24.6, §29.6.6).
         fn_names: d.fn_names,
         dump_fn_names: d.dump_fn_names,
-        // The odr-use records are not carried: a consumer recording them
-        // marks the prefix unrecorded (spec/ast.md §29.6.6).
         odr_uses: d.odr_uses,
         dump_odr_uses: d.dump_odr_uses,
         dump_decl_extents: d.dump_decl_extents,

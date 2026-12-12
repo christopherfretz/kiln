@@ -5,6 +5,7 @@
 //! says.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use kiln_ast::dump::AstNames;
@@ -217,22 +218,24 @@ fn probe_table_has_no_under_approximation() {
             let mut all = [0; 3];
             for &(g, n) in GROUPS {
                 let c = counts.get(g).copied().unwrap_or_default();
-                table.push_str(&format!(
-                    "{g:<14} {n:>3} rows: {:>3} exact, {:>2} over, {:>2} unknown\n",
+                let _ = writeln!(
+                    table,
+                    "{g:<14} {n:>3} rows: {:>3} exact, {:>2} over, {:>2} unknown",
                     c[0], c[1], c[2]
-                ));
-                for i in 0..3 {
-                    all[i] += c[i];
+                );
+                for (a, x) in all.iter_mut().zip(c) {
+                    *a += x;
                 }
             }
-            table.push_str(&format!(
-                "{:<14} {:>3} rows: {:>3} exact, {:>2} over, {:>2} unknown\n",
+            let _ = writeln!(
+                table,
+                "{:<14} {:>3} rows: {:>3} exact, {:>2} over, {:>2} unknown",
                 "all",
                 rows.len(),
                 all[0],
                 all[1],
                 all[2]
-            ));
+            );
             // The design's numbers (§4): 263 exact, 4 over and 1 unknown
             // with the full plan. Until default member initializers and
             // template units are tracked, the seven `N~` rows
