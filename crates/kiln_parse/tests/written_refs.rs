@@ -44261,7 +44261,7 @@ fn wp5139_key<'a>(dump: &'a str, head: &str, args: &str) -> &'a str {
 ///   without either, certifies.
 #[test]
 fn wp5139_r4_inherited_static_member_initializer() {
-    const SRC: &str = r#"template <class T, T v> struct integral_constant { static constexpr T value = v; };
+    const SRC: &str = r"template <class T, T v> struct integral_constant { static constexpr T value = v; };
 using true_type = integral_constant<bool, true>;
 using false_type = integral_constant<bool, false>;
 template <bool, class T = void> struct enable_if {};
@@ -44305,7 +44305,7 @@ OptN<NsdmiClean<long>> o4;
 OptP<int> o5;
 OptQ<int> o6;
 OptP2<int> o7;
-"#;
+";
     let certified = [
         ("base-clause:Opt", "<A>"),
         ("var-init:and_v", "<pack<A, A>...>"),
