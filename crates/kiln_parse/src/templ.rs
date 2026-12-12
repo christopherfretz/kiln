@@ -1057,6 +1057,12 @@ impl Parser<'_, '_> {
     /// template-parameter-list `>` after the `<` ([temp.param]/1).
     /// Returns the `>`'s location; on an error, recovers to it.
     pub(crate) fn parse_template_param_list_tail(&mut self) -> Loc {
+        // A template head is mangled with its template (spec/ast.md
+        // §18.12.8).
+        self.in_mangled_type(Self::parse_template_param_list_tail_in)
+    }
+
+    fn parse_template_param_list_tail_in(&mut self) -> Loc {
         if !self.at_greater() {
             loop {
                 // A failed parameter is skipped to the next `,` or the
@@ -1628,7 +1634,9 @@ impl Parser<'_, '_> {
         // inside a base-specifier or mem-initializer are ordinary type-ids
         // or expressions, not the base-specifier's class-name.
         let saved = self.s.set_entering_context(false);
-        let r = self.without_base_type_name(Self::parse_template_arg_list_in);
+        // Template arguments are a type's (spec/ast.md §18.12.8).
+        let r =
+            self.in_mangled_type(|p| p.without_base_type_name(Self::parse_template_arg_list_in));
         self.s.set_entering_context(saved);
         r
     }
@@ -2867,6 +2875,11 @@ impl Parser<'_, '_> {
     /// `requires` ([temp.pre]/1, [temp.pre]/9): primary expressions
     /// joined by `&&` and `||`.
     pub(crate) fn parse_requires_clause(&mut self) -> Option<ExprId> {
+        // Mangled with a constrained template (spec/ast.md §18.12.8).
+        self.in_mangled_type(Self::parse_requires_clause_in)
+    }
+
+    fn parse_requires_clause_in(&mut self) -> Option<ExprId> {
         // A requires-clause's atomic constraints are manifestly
         // constant-evaluated at satisfaction time ([temp.constr.atomic],
         // [expr.const]/22): parse in a constant-evaluated context so immediate

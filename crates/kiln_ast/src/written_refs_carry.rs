@@ -48,10 +48,11 @@ use super::{
     AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion, DeduceRegions,
     DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     InstReach, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
-    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra,
-    RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
+    PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
+    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
     SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
     SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey,
     TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
@@ -845,6 +846,14 @@ impl WrittenRefs {
                     || !matches!(r.qualifier.link(), QualLink::Specifier | QualLink::Entry(_)))
             {
                 return Err("a dependent type member lookup without a dependent qualified name");
+            }
+            if r.extra_flags & REF_CALL_HELD != 0 && r.extra_flags & REF_DEPENDENT_CALL == 0 {
+                return Err("a held written-reference entry that is not a dependent call");
+            }
+            if r.extra_flags & REF_DEPENDENT_CALL != 0
+                && (r.flags & REF_DEPENDENT == 0 || r.entity.is_some())
+            {
+                return Err("a dependent-call flag on a resolved written-reference entry");
             }
             if let QualLink::Entry(q) = r.qualifier.link()
                 && q.index() >= i
@@ -1963,6 +1972,52 @@ mod tests {
             WrittenRef { entity: Some(ast.tu), ..e },
             WrittenRef { qualifier: RefQualifier::NONE, ..e },
             WrittenRef { qualifier: RefQualifier::GLOBAL, ..e },
+        ] {
+            let mut section = ast.written_refs.section();
+            section.entries[0] = bad;
+            assert!(WrittenRefs::from_section(section, true).is_err(), "{bad:?}");
+        }
+    }
+
+    /// spec/ast.md §18.12.8 (WP-5114): the dependent-call record
+    /// (`REF_DEPENDENT_CALL`, `REF_CALL_HELD`) is kept once, round-trips
+    /// through snapshots, is dropped when the entry is resolved, and a held
+    /// bit without the call bit or a call bit on a resolved entry is
+    /// rejected on restore.
+    #[test]
+    fn dependent_call_record_round_trips_and_validates() {
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let dep = WrittenRef { flags: REF_DEPENDENT, ..entry(RefQualifier::NONE) };
+        let held = ast.written_refs.push(dep).unwrap();
+        let free = ast.written_refs.push(dep).unwrap();
+        let plain = ast.written_refs.push(dep).unwrap();
+        ast.written_refs.note_dependent_call(held, true);
+        ast.written_refs.note_dependent_call(free, false);
+        // The first record stands.
+        ast.written_refs.note_dependent_call(free, true);
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), Some(true));
+        assert_eq!(ast.written_refs.get(free).held_by_mangled_type(), Some(false));
+        assert_eq!(ast.written_refs.get(plain).held_by_mangled_type(), None);
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).unwrap();
+        assert_eq!(back.written_refs.get(held).held_by_mangled_type(), Some(true));
+        assert_eq!(back.written_refs.get(free).held_by_mangled_type(), Some(false));
+        assert_eq!(back.written_refs.get(plain).held_by_mangled_type(), None);
+
+        // A resolved entry is no dependent call: no record, and none is made.
+        let tu = ast.tu;
+        ast.written_refs.set_target(held, Some(tu), None, 0);
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), None);
+        ast.written_refs.note_dependent_call(held, false);
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), None);
+
+        let e = WrittenRef { extra_flags: REF_DEPENDENT_CALL, ..dep };
+        for bad in [
+            WrittenRef { extra_flags: REF_CALL_HELD, ..dep },
+            WrittenRef { flags: 0, ..e },
+            WrittenRef { entity: Some(tu), ..e },
         ] {
             let mut section = ast.written_refs.section();
             section.entries[0] = bad;

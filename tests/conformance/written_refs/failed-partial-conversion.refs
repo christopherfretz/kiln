@@ -15,7 +15,7 @@
 49:65-49:69  type  'conv' -> (dependent) q=49:62 in=PMemDot@49:8 dep-lookup=type-member
 49:65-49:69  type  'conv' -> (unresolved) key=partial:PMemDot@49:8<X, void> naming=X@13:8 failed
 49:65-49:69  type  'conv' -> TypedefOnly::conv@28:9 key=partial:PMemDot@49:8<TypedefOnly, void> failed
-49:44-49:69  member  'operator typename T::conv' -> (dependent) in=PMemDot@49:8
+49:44-49:69  member  'operator typename T::conv' -> (dependent) in=PMemDot@49:8 held
 49:44-49:69  member  'operator typename T::conv' -> (unresolved) key=partial:PMemDot@49:8<TypedefOnly, void> naming=TypedefOnly@27:8 failed
 49:19-49:25  template  'void_t' -> void_t@9:26 in=PMemDot@49:8
 49:8-49:15  spec-target  'PMemDot' -> PMemDot@47:40 in=PMemDot@49:8
@@ -25,7 +25,7 @@
 56:67-56:71  type  'conv' -> (dependent) q=56:64 in=PMemArrow@56:8 dep-lookup=type-member
 56:67-56:71  type  'conv' -> (unresolved) key=partial:PMemArrow@56:8<X, void> naming=X@13:8 failed
 56:67-56:71  type  'conv' -> TypedefOnly::conv@28:9 key=partial:PMemArrow@56:8<TypedefOnly, void> failed
-56:46-56:71  member  'operator typename T::conv' -> (dependent) in=PMemArrow@56:8
+56:46-56:71  member  'operator typename T::conv' -> (dependent) in=PMemArrow@56:8 held
 56:46-56:71  member  'operator typename T::conv' -> (unresolved) key=partial:PMemArrow@56:8<TypedefOnly, void> naming=TypedefOnly@27:8 failed
 56:21-56:27  template  'void_t' -> void_t@9:26 in=PMemArrow@56:8
 56:8-56:17  spec-target  'PMemArrow' -> PMemArrow@54:40 in=PMemArrow@56:8
@@ -36,7 +36,7 @@
 63:72-63:73  nns  'T' -> T@62:16 in=PMemQual@63:8
 63:75-63:79  type  'conv' -> (dependent) q=63:72 in=PMemQual@63:8 dep-lookup=type-member
 63:75-63:79  type  'conv' -> (unresolved) key=partial:PMemQual@63:8<X, void> naming=X@13:8 failed
-63:54-63:79  member  'operator typename T::conv' -> (dependent) q=63:45 in=PMemQual@63:8 dep-lookup=type-member
+63:54-63:79  member  'operator typename T::conv' -> (dependent) q=63:45 in=PMemQual@63:8 dep-lookup=type-member held
 63:20-63:26  template  'void_t' -> void_t@9:26 in=PMemQual@63:8
 63:8-63:16  spec-target  'PMemQual' -> PMemQual@61:40 in=PMemQual@63:8
 70:17-70:18  type  'T' -> T@69:16 in=PDepTmpl@70:8

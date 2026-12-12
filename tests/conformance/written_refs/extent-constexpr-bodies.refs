@@ -15,7 +15,7 @@
 30:92-30:96  type  'type' -> (dependent) q=30:55 in=TrB::type@30:39 dep-lookup=type-member
 30:92-30:96  type  'type' -> Pick<false, Meta, Other>::type@26:64 spec=TrB<long>@30:27
 35:39-35:40  nns  'T' -> T@35:17 in=FX@35:26
-35:42-35:43  expr  'f' -> (dependent) q=35:39 in=FX@35:26 dep-lookup=type-member
+35:42-35:43  expr  'f' -> (dependent) q=35:39 in=FX@35:26 dep-lookup=type-member held
 35:42-35:43  expr  'f' -> D2<int>::f@44:53 spec=FX@35:26
 35:42-35:43  expr  'f' -> D4<int>::f@85:53 spec=FX@35:26
 35:42-35:43  expr  'f' -> DC<int>::f@99:53 spec=FX@35:26
@@ -64,7 +64,7 @@
 35:42-35:43  expr  'f' -> SA::f@82:34 key=alias:FX@35:26<SA>
 35:31-35:33  template  'IC' -> IC@23:32 in=FX@35:26
 36:39-36:40  type  'T' -> T@36:17 in=FY@36:26
-36:43-36:44  member  'g' -> (dependent) in=FY@36:26
+36:43-36:44  member  'g' -> (dependent) in=FY@36:26 held
 36:43-36:44  member  'g' -> N4::g@47:27 spec=FY@36:26
 36:43-36:44  member  'g' -> NC4::g@102:28 spec=FY@36:26
 36:43-36:44  member  'g' -> N4::g@47:27 key=alias:FY@36:26<N4>
@@ -161,7 +161,7 @@
 75:86-75:90  type  'type' -> TrB<long>::type@30:39 q=75:75 in=tg@75:34
 75:92-75:96  type  'Meta' -> Meta@27:8 in=tg@75:34
 76:42-76:43  type  'T' -> T@76:17 in=FT@76:26
-76:39-76:41  expr  'tg' -> (dependent) in=FT@76:26 def=1+adl
+76:39-76:41  expr  'tg' -> (dependent) in=FT@76:26 held def=1+adl
 76:39-76:41  expr  'tg' def=tg@75:34
 76:39-76:41  expr  'tg' -> tg<int>@75:34 found=tg@75:34 spec=FT@76:26 adl-ns= routes=ord(::->tg@75:34)
 76:39-76:41  expr  'tg' -> tg<int>@75:34 found=tg@75:34 key=alias:FT@76:26<int> adl-ns= routes=ord(::->tg@75:34)
@@ -375,7 +375,7 @@
 181:20-181:25  expr  'value' -> IC<int, 1>::value@23:56 q=181:15 in=static_assert@181:1
 182:57-182:58  type  'T' -> T@182:17 in=Len@182:26
 182:50-182:56  nns  'Traits' -> Traits@150:27 in=Len@182:26
-182:61-182:67  expr  'length' -> (dependent) q=182:50 in=Len@182:26 dep-lookup=type-member
+182:61-182:67  expr  'length' -> (dependent) q=182:50 in=Len@182:26 dep-lookup=type-member held
 182:61-182:67  expr  'length' -> Traits<char>::length@152:34 spec=Len@182:26
 182:61-182:67  expr  'length' -> Traits<char>::length@152:34 key=alias:Len@182:26<char>
 182:32-182:34  template  'IC' -> IC@23:32 in=Len@182:26

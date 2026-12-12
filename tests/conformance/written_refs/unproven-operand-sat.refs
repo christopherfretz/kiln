@@ -6,13 +6,13 @@
 16:12-16:15  type  'Yes' -> Yes@14:8 in=(anonymous)@16:15
 17:12-17:14  type  'No' -> No@15:8 in=(anonymous)@17:14
 19:23-19:24  type  'T' -> T@18:17 in=Inner::Inner<T>@19:26
-19:52-19:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@19:26 def=2+adl
+19:52-19:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@19:26 held def=2+adl
 19:52-19:57  expr  'probe' def=probe@16:6
 19:52-19:57  expr  'probe' def=probe@17:6
 19:52-19:57  expr  'probe' -> probe@16:6 spec=Inner<Yes>::Inner<Yes>@19:26 how=both adl-ns=:: adl-cls=Yes@14:8,Base@13:8 adl-bring=::<-Yes@14:8,Base@13:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)
 19:52-19:57  expr  'probe' -> probe@17:6 spec=Inner<No>::Inner<No>@19:26 how=both adl-ns=:: adl-cls=No@15:8 adl-bring=::<-No@15:8 routes=ord(::->probe@17:6),adl-ns(::->probe@17:6)
 19:66-19:67  type  'U' -> U@19:19 in=Inner::Inner<T>@19:26
-19:58-19:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@19:26 def=1+adl
+19:58-19:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@19:26 held def=1+adl
 19:58-19:65  expr  'declval' def=declval@12:24
 19:58-19:65  expr  'declval' -> declval<No>@12:24 found=declval@12:24 spec=Inner<No>::Inner<No>@19:26 adl-ns= routes=ord(::->declval@12:24)
 19:58-19:65  expr  'declval' -> declval<Yes>@12:24 found=declval@12:24 spec=Inner<Yes>::Inner<Yes>@19:26 adl-ns= routes=ord(::->declval@12:24)
@@ -27,7 +27,7 @@
 25:56-25:57  type  'T' -> T@25:17 in=Tr@25:28
 25:52-25:55  template  'Box' -> Box@22:27 in=Tr@25:28
 26:42-26:43  type  'T' -> T@26:17 in=Rq@26:28
-26:51-26:56  expr  'probe' -> (dependent) in=Rq@26:28 def=2+adl
+26:51-26:56  expr  'probe' -> (dependent) in=Rq@26:28 held def=2+adl
 26:51-26:56  expr  'probe' def=probe@16:6
 26:51-26:56  expr  'probe' def=probe@17:6
 26:51-26:56  expr  'probe' -> probe@16:6 spec=Rq@26:28 how=both adl-ns=:: adl-cls=Yes@14:8,Base@13:8 adl-bring=::<-Yes@14:8,Base@13:8 routes=ord(::->probe@16:6),adl-ns(::->probe@16:6)

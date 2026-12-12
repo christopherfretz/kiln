@@ -12,7 +12,7 @@
 15:69-15:70  template  'S' -> S@11:27 in=n@15:58
 15:85-15:86  expr  'n' -> n@15:58 in=fn_sizeof@15:39
 16:61-16:62  type  'T' -> T@16:17 in=b@16:48
-16:52-16:60  expr  'dep_flag' -> (dependent) in=b@16:48 def=1+adl
+16:52-16:60  expr  'dep_flag' -> (dependent) in=b@16:48 held def=1+adl
 16:52-16:60  expr  'dep_flag' def=dep_flag@12:35
 16:52-16:60  expr  'dep_flag' -> dep_flag<int>@12:35 found=dep_flag@12:35 spec=fn_call<int>@16:35 adl-ns= routes=ord(::->dep_flag@12:35)
 16:52-16:60  expr  'dep_flag' -> dep_flag<long>@12:35 found=dep_flag@12:35 spec=fn_call<long>@16:35 adl-ns= routes=ord(::->dep_flag@12:35)
@@ -32,7 +32,7 @@
 32:15-32:23  template  'CtorHost' -> CtorHost@22:27 in=static_assert@32:1
 32:31-32:32  member  'v' -> CtorHost<int>::v@23:8 in=static_assert@32:1
 35:41-35:42  type  'T' -> T@35:17 in=DefFnNoexcept@35:54
-35:29-35:40  expr  'fn_noexcept' -> (dependent) in=DefFnNoexcept@35:54 def=1+adl
+35:29-35:40  expr  'fn_noexcept' -> (dependent) in=DefFnNoexcept@35:54 held def=1+adl
 35:29-35:40  expr  'fn_noexcept' def=fn_noexcept@14:35
 35:29-35:40  expr  'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=DefFnNoexcept@35:54 adl-ns= routes=ord(::->fn_noexcept@14:35)
 35:29-35:40  expr  'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 spec=DefFnNoexcept@35:54 adl-ns= routes=ord(::->fn_noexcept@14:35)
@@ -40,7 +40,7 @@
 35:29-35:40  expr  'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 key=default:DefFnNoexcept@35:54<long>#1 adl-ns= routes=ord(::->fn_noexcept@14:35)
 36:33-36:34  expr  'V' -> V@35:25 in=DefFnNoexcept::value@36:25
 38:43-38:44  type  'T' -> T@38:17 in=DefFnSizeof@38:56
-38:33-38:42  expr  'fn_sizeof' -> (dependent) in=DefFnSizeof@38:56 def=1+adl
+38:33-38:42  expr  'fn_sizeof' -> (dependent) in=DefFnSizeof@38:56 held def=1+adl
 38:33-38:42  expr  'fn_sizeof' def=fn_sizeof@15:39
 38:33-38:42  expr  'fn_sizeof' -> fn_sizeof<int>@15:39 found=fn_sizeof@15:39 spec=DefFnSizeof@38:56 adl-ns= routes=ord(::->fn_sizeof@15:39)
 38:33-38:42  expr  'fn_sizeof' -> fn_sizeof<long>@15:39 found=fn_sizeof@15:39 spec=DefFnSizeof@38:56 adl-ns= routes=ord(::->fn_sizeof@15:39)
@@ -48,7 +48,7 @@
 38:33-38:42  expr  'fn_sizeof' -> fn_sizeof<long>@15:39 found=fn_sizeof@15:39 key=default:DefFnSizeof@38:56<long>#1 adl-ns= routes=ord(::->fn_sizeof@15:39)
 39:37-39:38  expr  'V' -> V@38:29 in=DefFnSizeof::value@39:29
 41:37-41:38  type  'T' -> T@41:17 in=DefFnCall@41:50
-41:29-41:36  expr  'fn_call' -> (dependent) in=DefFnCall@41:50 def=1+adl
+41:29-41:36  expr  'fn_call' -> (dependent) in=DefFnCall@41:50 held def=1+adl
 41:29-41:36  expr  'fn_call' def=fn_call@16:35
 41:29-41:36  expr  'fn_call' -> fn_call<int>@16:35 found=fn_call@16:35 spec=DefFnCall@41:50 adl-ns= routes=ord(::->fn_call@16:35)
 41:29-41:36  expr  'fn_call' -> fn_call<long>@16:35 found=fn_call@16:35 spec=DefFnCall@41:50 adl-ns= routes=ord(::->fn_call@16:35)
@@ -57,7 +57,7 @@
 42:33-42:34  expr  'V' -> V@41:25 in=DefFnCall::value@42:25
 44:40-44:41  type  'T' -> T@44:17 in=DefMember@44:59
 44:29-44:39  template  'MemberHost' -> MemberHost@18:27 in=DefMember@44:59
-44:45-44:48  member  'mem' -> (dependent) in=DefMember@44:59
+44:45-44:48  member  'mem' -> (dependent) in=DefMember@44:59 held
 44:45-44:48  member  'mem' -> MemberHost<int>::mem@19:18 spec=DefMember@44:59
 44:45-44:48  member  'mem' -> MemberHost<long>::mem@19:18 spec=DefMember@44:59
 44:45-44:48  member  'mem' -> MemberHost<int>::mem@19:18 key=default:DefMember@44:59<int>#1
@@ -72,7 +72,7 @@
 47:43-47:44  member  'v' -> CtorHost<long>::v@23:8 key=default:DefCtor@47:53<long>#1
 48:33-48:34  expr  'V' -> V@47:25 in=DefCtor::value@48:25
 52:57-52:58  type  'T' -> T@52:17 in=AliasFn@52:26
-52:45-52:56  expr  'fn_noexcept' -> (dependent) in=AliasFn@52:26 def=1+adl
+52:45-52:56  expr  'fn_noexcept' -> (dependent) in=AliasFn@52:26 held def=1+adl
 52:45-52:56  expr  'fn_noexcept' def=fn_noexcept@14:35
 52:45-52:56  expr  'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=AliasFn@52:26 adl-ns= routes=ord(::->fn_noexcept@14:35)
 52:45-52:56  expr  'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 spec=AliasFn@52:26 adl-ns= routes=ord(::->fn_noexcept@14:35)
@@ -88,7 +88,7 @@
 53:61-53:62  member  'v' -> CtorHost<long>::v@23:8 key=alias:AliasCtor@53:26<long>
 53:38-53:40  template  'IC' -> IC@9:32 in=AliasCtor@53:26
 56:57-56:58  type  'T' -> T@56:17 in=BaseFn@56:27
-56:45-56:56  expr  'fn_noexcept' -> (dependent) in=BaseFn@56:27 def=1+adl
+56:45-56:56  expr  'fn_noexcept' -> (dependent) in=BaseFn@56:27 held def=1+adl
 56:45-56:56  expr  'fn_noexcept' def=fn_noexcept@14:35
 56:45-56:56  expr  'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=BaseFn<int>@56:27 adl-ns= routes=ord(::->fn_noexcept@14:35)
 56:45-56:56  expr  'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 spec=BaseFn<long>@56:27 adl-ns= routes=ord(::->fn_noexcept@14:35)
@@ -97,14 +97,14 @@
 56:36-56:38  base  'IC' -> IC@9:32 in=BaseFn@56:27
 57:60-57:61  type  'T' -> T@57:17 in=BaseMember@57:27
 57:49-57:59  template  'MemberHost' -> MemberHost@18:27 in=BaseMember@57:27
-57:65-57:68  member  'mem' -> (dependent) in=BaseMember@57:27
+57:65-57:68  member  'mem' -> (dependent) in=BaseMember@57:27 held
 57:65-57:68  member  'mem' -> MemberHost<int>::mem@19:18 spec=BaseMember<int>@57:27
 57:65-57:68  member  'mem' -> MemberHost<long>::mem@19:18 spec=BaseMember<long>@57:27
 57:65-57:68  member  'mem' -> MemberHost<int>::mem@19:18 key=base-clause:BaseMember@57:27<int>
 57:65-57:68  member  'mem' -> MemberHost<long>::mem@19:18 key=base-clause:BaseMember@57:27<long>
 57:40-57:42  base  'IC' -> IC@9:32 in=BaseMember@57:27
 60:41-60:42  type  'T' -> T@60:17 in=NttpFn@60:62
-60:29-60:40  expr  'fn_noexcept' -> (dependent) in=NttpFn@60:62 def=1+adl
+60:29-60:40  expr  'fn_noexcept' -> (dependent) in=NttpFn@60:62 held def=1+adl
 60:29-60:40  expr  'fn_noexcept' def=fn_noexcept@14:35
 60:29-60:40  expr  'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=NttpFn@60:62 adl-ns= routes=ord(::->fn_noexcept@14:35)
 60:29-60:40  expr  'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 spec=NttpFn@60:62 adl-ns= routes=ord(::->fn_noexcept@14:35)
@@ -118,14 +118,14 @@
 65:28-65:30  template  'IC' -> IC@9:32 in=PartFn@65:51
 66:34-66:35  type  'T' -> T@66:17 in=PartFn@66:27
 66:58-66:59  type  'T' -> T@66:17 in=PartFn@66:27
-66:46-66:57  expr  'fn_noexcept' -> (dependent) in=PartFn@66:27 def=1+adl
+66:46-66:57  expr  'fn_noexcept' -> (dependent) in=PartFn@66:27 held def=1+adl
 66:46-66:57  expr  'fn_noexcept' def=fn_noexcept@14:35
 66:46-66:57  expr  'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 key=partial:PartFn@66:27<int, IC<bool, true>> adl-ns= routes=ord(::->fn_noexcept@14:35)
 66:46-66:57  expr  'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 key=partial:PartFn@66:27<long, IC<bool, true>> adl-ns= routes=ord(::->fn_noexcept@14:35) failed
 66:37-66:39  template  'IC' -> IC@9:32 in=PartFn@66:27
 66:27-66:33  spec-target  'PartFn' -> PartFn@65:51 in=PartFn@66:27
 69:48-69:49  type  'T' -> T@69:17 in=SatFn@69:28
-69:36-69:47  expr  'fn_noexcept' -> (dependent) in=SatFn@69:28 def=1+adl
+69:36-69:47  expr  'fn_noexcept' -> (dependent) in=SatFn@69:28 held def=1+adl
 69:36-69:47  expr  'fn_noexcept' def=fn_noexcept@14:35
 69:36-69:47  expr  'fn_noexcept' -> fn_noexcept<int>@14:35 found=fn_noexcept@14:35 spec=SatFn@69:28 adl-ns= routes=ord(::->fn_noexcept@14:35)
 69:36-69:47  expr  'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 spec=SatFn@69:28 adl-ns= routes=ord(::->fn_noexcept@14:35)
@@ -133,7 +133,7 @@
 69:36-69:47  expr  'fn_noexcept' -> fn_noexcept<long>@14:35 found=fn_noexcept@14:35 key=sat:SatFn@69:28<long> adl-ns= routes=ord(::->fn_noexcept@14:35) unsatisfied
 70:51-70:52  type  'T' -> T@70:17 in=SatMember@70:28
 70:40-70:50  template  'MemberHost' -> MemberHost@18:27 in=SatMember@70:28
-70:56-70:59  member  'mem' -> (dependent) in=SatMember@70:28
+70:56-70:59  member  'mem' -> (dependent) in=SatMember@70:28 held
 70:56-70:59  member  'mem' -> MemberHost<int>::mem@19:18 spec=SatMember@70:28
 70:56-70:59  member  'mem' -> MemberHost<long>::mem@19:18 spec=SatMember@70:28
 70:56-70:59  member  'mem' -> MemberHost<int>::mem@19:18 key=sat:SatMember@70:28<int>

@@ -16,7 +16,7 @@
 27:69-27:73  base  'type' -> Pick<false, Meta, Other>::type@18:64 spec=SN<long>@27:27
 27:69-27:73  base  'type' -> Pick<false, Meta, Other>::type@18:64 key=base-clause:SN@27:27<long>
 28:43-28:44  type  'T' -> T@28:17 in=Ret@28:26
-28:51-28:52  member  'f' -> (dependent) in=Ret@28:26
+28:51-28:52  member  'f' -> (dependent) in=Ret@28:26 held
 28:51-28:52  member  'f' -> U1::f@39:31 spec=Ret@28:26
 28:51-28:52  member  'f' -> U3::f@63:16 spec=Ret@28:26
 28:51-28:52  member  'f' -> U4::f@45:16 spec=Ret@28:26

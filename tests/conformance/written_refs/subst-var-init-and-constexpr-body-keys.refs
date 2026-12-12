@@ -56,7 +56,7 @@
 70:20-70:28  template  'SameType' -> SameType@43:8 in=(anonymous)@70:47
 75:36-75:43  type  'Decayed' -> has_format_provider::Decayed@66:9 in=has_format_provider::value@74:21
 75:20-75:35  template  'format_provider' -> format_provider@49:8 in=has_format_provider::value@74:21
-75:15-75:19  expr  'test' -> (dependent) in=has_format_provider::value@74:21 def=2
+75:15-75:19  expr  'test' -> (dependent) in=has_format_provider::value@74:21 held def=2
 75:15-75:19  expr  'test' def=has_format_provider::test@70:15
 75:15-75:19  expr  'test' def=has_format_provider::test@72:17
 75:15-75:19  expr  'test' -> has_format_provider<const Missing &>::test<format_provider<Missing>>@72:17 found=has_format_provider<const Missing &>::test@72:17 spec=has_format_provider<const Missing &>@64:7 routes=none
@@ -136,7 +136,7 @@
 106:32-106:33  operator  '(' -> ZeroArgNt::operator()@129:8 key=constexpr-body:call_is_nt@105:16<ZeroArgNt, pack<>...> how=member routes=none
 110:46-110:48  type  'Fn' -> Fn@109:17 in=call_is_nothrow@110:8
 110:50-110:54  type  'Args' -> Args@109:30 in=call_is_nothrow@110:8
-110:35-110:45  expr  'call_is_nt' -> (dependent) in=call_is_nothrow@110:8 def=1+adl
+110:35-110:45  expr  'call_is_nt' -> (dependent) in=call_is_nothrow@110:8 held def=1+adl
 110:35-110:45  expr  'call_is_nt' def=call_is_nt@105:16
 110:35-110:45  expr  'call_is_nt' -> call_is_nt<TwoArgNt, int, double>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow<TwoArgNt, int, double>@110:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
 110:35-110:45  expr  'call_is_nt' -> call_is_nt<ZeroArgNt>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow<ZeroArgNt>@110:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
@@ -150,7 +150,7 @@
 110:26-110:28  base  'IC' -> IC@11:8 in=call_is_nothrow@110:8
 113:47-113:49  type  'Fn' -> Fn@112:17 in=call_is_nothrow2@113:8
 113:51-113:55  type  'Args' -> Args@112:30 in=call_is_nothrow2@113:8
-113:36-113:46  expr  'call_is_nt' -> (dependent) in=call_is_nothrow2@113:8 def=1+adl
+113:36-113:46  expr  'call_is_nt' -> (dependent) in=call_is_nothrow2@113:8 held def=1+adl
 113:36-113:46  expr  'call_is_nt' def=call_is_nt@105:16
 113:36-113:46  expr  'call_is_nt' -> call_is_nt<const Hash<int> &, const int &>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow2<const Hash<int> &, const int &>@113:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)
 113:36-113:46  expr  'call_is_nt' -> call_is_nt<const Hash<long> &, const long &>@105:16 found=call_is_nt@105:16 spec=call_is_nothrow2<const Hash<long> &, const long &>@113:8 how=both adl-ns=:: adl-cls=InvokeOther@102:8 adl-bring=::<-InvokeOther@102:8 routes=ord(::->call_is_nt@105:16),adl-ns(::->call_is_nt@105:16)

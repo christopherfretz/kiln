@@ -109,7 +109,7 @@
 63:53-63:58  expr  'value' -> BoolBase<true>::value@16:58 key=default:HoldMember@63:67<int>#1 naming=OuterOwner<int>::MemberBase@61:10
 67:19-67:26  type  'TrueTag' -> TrueTag@45:8 in=pick_direct@67:27
 68:64-68:65  type  'T' -> T@68:16 in=DecltypeDirect@68:26
-68:52-68:63  expr  'pick_direct' -> (dependent) in=DecltypeDirect@68:26 def=1+adl
+68:52-68:63  expr  'pick_direct' -> (dependent) in=DecltypeDirect@68:26 held def=1+adl
 68:52-68:63  expr  'pick_direct' def=pick_direct@67:27
 68:52-68:63  expr  'pick_direct' -> pick_direct<int>@67:27 found=pick_direct@67:27 spec=DecltypeDirect<int>@68:26 adl-ns= routes=ord(::->pick_direct@67:27)
 68:52-68:63  expr  'pick_direct' -> pick_direct<int>@67:27 found=pick_direct@67:27 key=base-clause:DecltypeDirect@68:26<int> adl-ns= routes=ord(::->pick_direct@67:27)
@@ -127,7 +127,7 @@
 71:59-71:60  operator  ',' -> (builtin) spec=pick_sfinae<HasTag>@71:24 how=builtin adl-ns=:: adl-cls=TrueTag@45:8 adl-bring=::<-TrueTag@45:8 routes=none search=operator,:unqualified+adl()
 72:19-72:27  type  'FalseTag' -> FalseTag@46:8 in=pick_sfinae@72:28
 73:64-73:65  type  'T' -> T@73:16 in=DecltypeSfinae@73:26
-73:52-73:63  expr  'pick_sfinae' -> (dependent) in=DecltypeSfinae@73:26 def=2+adl
+73:52-73:63  expr  'pick_sfinae' -> (dependent) in=DecltypeSfinae@73:26 held def=2+adl
 73:52-73:63  expr  'pick_sfinae' def=pick_sfinae@71:24
 73:52-73:63  expr  'pick_sfinae' def=pick_sfinae@72:28
 73:52-73:63  expr  'pick_sfinae' -> pick_sfinae<HasTag>@71:24 found=pick_sfinae@71:24 spec=DecltypeSfinae<HasTag>@73:26 adl-ns= routes=ord(::->pick_sfinae@71:24)
@@ -166,7 +166,7 @@
 93:57-93:66  expr  'check_adl' -> (dependent) in=call_adl@93:34 def=0+adl
 93:57-93:66  expr  'check_adl' -> adl_ns::check_adl@91:16 spec=call_adl<adl_ns::S>@93:34 how=adl adl-ns=adl_ns@89:11 adl-cls=adl_ns::S@90:8 adl-bring=adl_ns@89:11<-adl_ns::S@90:8 routes=adl-ns(adl_ns@89:11->adl_ns::check_adl@91:16)
 93:67-93:68  expr  'x' -> x@93:45 in=call_adl@93:34
-94:51-94:59  expr  'call_adl' -> (dependent) in=ImpureAdlBase@94:26 def=1+adl
+94:51-94:59  expr  'call_adl' -> (dependent) in=ImpureAdlBase@94:26 held def=1+adl
 94:51-94:59  expr  'call_adl' def=call_adl@93:34
 94:51-94:59  expr  'call_adl' -> call_adl<adl_ns::S>@93:34 found=call_adl@93:34 spec=ImpureAdlBase<adl_ns::S>@94:26 adl-ns=adl_ns@89:11 adl-cls=adl_ns::S@90:8 adl-bring=adl_ns@89:11<-adl_ns::S@90:8 routes=ord(::->call_adl@93:34)
 94:51-94:59  expr  'call_adl' -> call_adl<adl_ns::S>@93:34 found=call_adl@93:34 key=base-clause:ImpureAdlBase@94:26<adl_ns::S> adl-ns=adl_ns@89:11 adl-cls=adl_ns::S@90:8 adl-bring=adl_ns@89:11<-adl_ns::S@90:8 routes=ord(::->call_adl@93:34)
