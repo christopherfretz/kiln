@@ -13924,6 +13924,24 @@ impl Sema<'_, '_> {
         self.unlist_pattern_friend_classes((ns, sym), &linked);
     }
 
+    /// WP-5134: `p`, the imported pattern of a friend class template of a
+    /// templated class that its module unit listed as the first declaration
+    /// of its entity (`list_pattern_friend_class_first`), is listed again
+    /// for a later class template of its namespace in this unit to join.
+    pub(crate) fn list_imported_pattern_friend_class(&mut self, p: DeclId) {
+        let t = self.ast.described_template(p).unwrap_or(p);
+        let n = *self.ast.decls.get(t);
+        let (Some(ns), Some(sym)) = (n.ctx(), n.name().as_ident()) else { return };
+        if n.kind() != DeclKind::ClassTemplate || self.ast.first(t) != t {
+            return;
+        }
+        let ns = self.ast.redecl_context(ns);
+        let v = self.pattern_friend_class_firsts.entry((ns, sym)).or_default();
+        if !v.contains(&t) {
+            v.push(t);
+        }
+    }
+
     /// Drops `linked` from [`Sema::pattern_friend_class_firsts`]`[key]`.
     fn unlist_pattern_friend_classes(&mut self, key: (DeclId, Symbol), linked: &[DeclId]) {
         if let Some(v) = self.pattern_friend_class_firsts.get_mut(&key) {

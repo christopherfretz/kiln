@@ -95,6 +95,11 @@ fn written(ast: &Ast, d: DeclId) -> bool {
 /// One line per written function, class (template) or friend declaration
 /// outside `use.cpp`: its key (first declaration), or the friend's entity.
 fn answers(cl: &[String]) -> Vec<String> {
+    answers_of(cl, false)
+}
+
+/// [`answers`], of `use.cpp` too when `with_use`.
+fn answers_of(cl: &[String], with_use: bool) -> Vec<String> {
     let cl: Vec<String> = cl.to_vec();
     let r = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| {
         let (ast, sm) = (fe.ast, fe.sm);
@@ -103,7 +108,7 @@ fn answers(cl: &[String]) -> Vec<String> {
                 .is_some_and(|lc| sm.file_name(lc.file).ends_with("use.cpp"))
         };
         let mut out = Vec::new();
-        for d in ast.decls.ids().filter(|&d| written(ast, d) && !in_use(d)) {
+        for d in ast.decls.ids().filter(|&d| written(ast, d) && (with_use || !in_use(d))) {
             let n = ast.decls.get(d);
             let mut name = String::new();
             match n.kind() {
@@ -301,5 +306,71 @@ fn pattern_friend_entities_survive_a_module_image() {
         ]));
         std::fs::write(&user, format!("import pf;\n{USE}")).unwrap();
         assert_eq!(imported, direct, "{compat}");
+    }
+}
+
+/// The first-declaration friends of a module interface's class template,
+/// from line 2 of the interface and of the header.
+const IFACE: &str = "\
+template <class T> class C { template <class U> friend class Fresh; friend void fresh(int); };
+";
+
+/// The later declarations, in the unit that imports the interface, from
+/// line 2.
+const IMPL: &str = "\
+template <class U> class Fresh {};
+void fresh(int);
+Fresh<int>* p; void g() { fresh(1); }
+";
+
+/// A module implementation unit's namespace-scope declarations join the
+/// groups of the first-declaration friends its interface declared, as in
+/// one unit, whether the interface is replayed (kind 1) or imported from
+/// its declaration image (kind 2).
+#[test]
+fn importing_units_join_first_declaration_friends() {
+    let dir = scratch("pattern-friend-impl");
+    std::fs::write(dir.join("pf.cppm"), format!("export module pf; export {{\n{IFACE}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("p.h"), format!("#pragma once\n{IFACE}")).unwrap();
+    std::fs::write(dir.join("impl.cpp"), format!("module pf;\n{IMPL}")).unwrap();
+    std::fs::write(dir.join("use.cpp"), format!("\n{IMPL}")).unwrap();
+    let path = |f: &str| dir.join(f).to_str().unwrap().to_owned();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let direct = answers_of(
+            &args(&[
+                "-fsyntax-only",
+                "-std=c++20",
+                compat,
+                "-include",
+                &path("p.h"),
+                &path("use.cpp"),
+            ]),
+            true,
+        );
+        for (kind, image) in [("-fkiln-bmi-kind=1", false), ("-fkiln-bmi-kind=2", true)] {
+            let mut common = vec!["-std=c++20", compat, "-v", kind];
+            if image {
+                common.push("-fkiln-bmi-image");
+            }
+            let (code, err) =
+                kiln(&dir, &[&common[..], &["--precompile", "pf.cppm", "-o", "pf.pcm"]].concat());
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(err.contains("with a declaration image of "), image, "{err}");
+            let module = format!("-fmodule-file=pf={}", path("pf.pcm"));
+            let (code, err) =
+                kiln(&dir, &[&common[..], &["-fsyntax-only", &module, "impl.cpp"]].concat());
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(err.contains("from its declaration image"), image, "{err}");
+            let mut cl = vec!["-fsyntax-only", "-std=c++20", compat, kind, &module];
+            if image {
+                cl.push("-fkiln-bmi-image");
+            }
+            let imported = answers_of(&args(&[&cl[..], &[&path("impl.cpp")]].concat()), true);
+            assert_eq!(imported, direct, "{compat} {kind}");
+        }
+        for key in ["Fresh 2:26: first 2:62", "fresh 3:6: first 2:81"] {
+            assert!(direct.iter().any(|l| l == key), "{compat}: {key} not in {direct:?}");
+        }
     }
 }

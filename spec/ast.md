@@ -4120,7 +4120,8 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     first declaration keeps two keys with the later namespace template: a
     function template's specializations are made from its first
     declaration's pattern, which, a friend's, is a level deeper than the
-    namespace template's (its parameters follow the enclosing class's). A
+    namespace template's (its parameters follow the enclosing class's);
+    linking them is follow-up WP-5145. A
     friend class template whose head names the class's parameters
     (`template <V v> friend struct Y;`) is matched only in each
     specialization (WP-3781), and a later `Y` keeps its own key too.
@@ -4150,7 +4151,10 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     202, spec/modules.md) writes a linked friend's record without `prev` and
     lists it in `pattern_friend_links`, lists a written namespace-scope
     declaration linked after a friend, with that friend, in
-    `pattern_friend_firsts`, and the importer links both again. Tested in `crates/kiln_parse/tests/pattern_friend_identity.rs`
+    `pattern_friend_firsts`, and the importer links both again; it lists the
+    friend class templates still unlinked in `pattern_friend_class_firsts`,
+    which the importer lists again in sema's table, so a later class template
+    in an importing unit (a module implementation unit) joins them too. Tested in `crates/kiln_parse/tests/pattern_friend_identity.rs`
     and `crates/kiln_driver/tests/pattern_friend_carry.rs`.
   - For a non-template friend class naming an already-declared class
     (`friend struct FC;`, `friend struct ns::FC;`), sema makes no new class
