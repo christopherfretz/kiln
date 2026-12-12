@@ -20873,7 +20873,7 @@ odr kinds: any of them makes the entity used.
 | kind | spelling | meaning |
 |---|---|---|
 | `Named` | `named` | The source writes the name: an id-expression, qualified name or class member access names the entity in a call, an address, a reference binding or an odr-use of a variable |
-| `Implicit` | `implicit` | A use sema builds and the source does not write: an overloaded operator, a conversion function (contextual, as in `if (c)` and `!s`, and the conversion of a surrogate call) or converting constructor, a literal operator, a constructor or destructor of an object, temporary, base, member, array element, by-value argument, or thrown or caught object, an assignment operator a defaulted one uses, an allocation or deallocation function of `new` or `delete` (the promise's `operator new` included), `begin` and `end` of a range-based `for` (members and non-members found by argument-dependent lookup) and the operators on its iterator, `get` of a structured binding, the coroutine protocol functions (the promise's functions and the awaiter's `await_ready`, `await_suspend` and `await_resume`), a `cleanup` function, a member a defaulted comparison selects, an inherited constructor |
+| `Implicit` | `implicit` | A use sema builds and the source does not write: an overloaded operator, a conversion function (contextual, as in `if (c)` and `!s`, and the conversion of a surrogate call) or converting constructor, a literal operator, a constructor or destructor of an object, temporary, base, member, array element, by-value argument, or thrown or caught object, an assignment operator a defaulted one uses, an allocation or deallocation function of `new` or `delete` (the promise's `operator new` included), `begin` and `end` of a range-based `for` (members and non-members found by argument-dependent lookup) and the operators on its iterator, `begin` and `end` of an iterating expansion statement ([stmt.expand]/5.2), `get` of a structured binding, the coroutine protocol functions (the promise's functions and the awaiter's `await_ready`, `await_suspend` and `await_resume`), a `cleanup` function, a member a defaulted comparison selects, an inherited constructor |
 | `DefaultArg` | `default-arg` | Named in a default argument that a call uses. The holder is the calling function. |
 | `DefaultMemberInit` | `default-member-init` | Named in a default member initializer that an initialization uses |
 | `Reflection` | `reflection` | A reflection operation took the address or the value |
@@ -20976,7 +20976,15 @@ odr kinds: any of them makes the entity used.
   can name a member of the current instantiation or of a local class.
   When the attribute is copied to an instantiated variable, the function
   the instantiation declared from the named one is recorded, with kind
-  `Implicit`.
+  `Implicit`. When the named function is a specialization of a member
+  template of the current instantiation (`cleanup(sf<int>)`,
+  `cleanup(P::sf<int>)`, `cleanup(P<T>::template sf<int>)`), the copied
+  attribute keeps that specialization and the instantiation declares no
+  specialization of its own member template: the use rolls up to the
+  instantiation's member template, with kind `ViaSpecialization`. In the
+  other kept positions (an array bound, a template argument) the
+  instantiation resolves such a name again and records the specialization
+  of its own member template.
 - **Roll-up.** A record with an odr kind is also made, with kind
   `ViaSpecialization`, on every templated entity of the entity's chain
   (`odr_uses::pattern_chain`). The derived clauses roll up the same way.

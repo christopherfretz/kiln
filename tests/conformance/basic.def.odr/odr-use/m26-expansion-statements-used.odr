@@ -1,8 +1,8 @@
 odr-use used named,pattern-instantiated,pattern "arr" witness 18:75 in "e2<int>()" pattern 18:75
 odr-use used named,pattern-instantiated,pattern "gp" witness 22:65 in "e5<int>()" pattern 22:65
 odr-use unknown(trivial-destructor) - "P::~P()"
-odr-use used named "R::begin() const" witness 29:72 in "e7<int>()"
-odr-use used named "R::end() const" witness 29:72 in "e7<int>()"
+odr-use used implicit "R::begin() const" witness 29:72 in "e7<int>()"
+odr-use used implicit "R::end() const" witness 29:72 in "e7<int>()"
 odr-use used named,pattern-instantiated,pattern "gr" witness 29:74 in "e7<int>()" pattern 29:74
 odr-use unknown(trivial-destructor) - "R::~R()"
 odr-use used via-specialization "e2()" witness 19:10 in "u2"

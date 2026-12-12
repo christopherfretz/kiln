@@ -467,13 +467,42 @@ impl Substituter<'_, '_, '_> {
                 continue;
             }
             let Some(f) = DeclId::from_raw(node.a) else { continue };
-            let Some(x) = self.declared_instantiation_of(f) else { continue };
-            let (x, f) = (self.sema.ast.first(x), self.sema.ast.first(f));
-            if x != f {
-                let loc = kiln_source::Loc::from_raw(node.b);
-                self.sema.note_odr_use(x, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
+            let loc = kiln_source::Loc::from_raw(node.b);
+            if let Some(x) = self.declared_instantiation_of(f) {
+                let (x, f) = (self.sema.ast.first(x), self.sema.ast.first(f));
+                if x != f {
+                    self.sema.note_odr_use(x, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
+                }
+            } else if let Some(t) = self.instantiated_member_template_of(f) {
+                // A specialization of a member template of the current
+                // instantiation (`cleanup(sf<int>)`): the copied attribute
+                // keeps it, and the instantiation declares no
+                // specialization of its own member template, so the use
+                // rolls up to that template (spec/ast.md §29.6.5).
+                self.sema.note_odr_use(
+                    t,
+                    Some(loc),
+                    kiln_ast::odr_uses::OdrUseKind::ViaSpecialization,
+                );
             }
         }
+    }
+
+    /// The templated function of the member template that the
+    /// instantiation declared from the template of `f`, a specialization
+    /// of a member template of a templated class, as a first declaration;
+    /// `None` when `f` is no such specialization or the template is its
+    /// own instantiation. A lookup only: nothing is declared.
+    fn instantiated_member_template_of(&self, f: DeclId) -> Option<DeclId> {
+        let ast = &self.sema.ast;
+        let (_, info) = ast.spec_info(ast.first(f))?;
+        let t = info.template;
+        let x = self.declared_instantiation_of(t)?;
+        if ast.first(x) == ast.first(t) {
+            return None;
+        }
+        let pattern = ast.template_info(ast.first(x)).and_then(|i| i.pattern)?;
+        Some(ast.first(pattern))
     }
 
     /// The attributes of pattern parameter `p` for its instantiation
