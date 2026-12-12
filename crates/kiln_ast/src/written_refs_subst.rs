@@ -629,12 +629,36 @@ impl WrittenRefs {
         self.subst.key_diverged.contains(&id)
     }
 
-    /// Mark this identity divergent, charging its account once.
+    /// Mark this identity divergent, charging its account once. A key some
+    /// extent already conserved as certified counts as a late charge
+    /// ([`Self::subst_late_charges`]).
     pub fn mark_subst_diverged(&mut self, id: SubstKeyId) {
         if self.subst.key_diverged.insert(id) {
             add_unaccounted(&mut self.subst.keys[id.index()], 1);
             self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+            if !self.subst.conserved_certified.is_empty()
+                && self.subst.conserved_certified.contains(&self.subst.keys[id.index()].identity())
+            {
+                self.subst.late_charges = self.subst.late_charges.saturating_add(1);
+            }
         }
+    }
+
+    /// Records that an extent conserved committed key `id` as certified
+    /// (rule K, spec/ast.md §18.14.11): the extent's bit stays clear for
+    /// it, so a later charge of the key does not reach the bit's readers
+    /// (parse-local, WP-5107).
+    pub fn note_subst_conserved_certified(&mut self, id: SubstKeyId) {
+        if self.subst_keys_on() {
+            let identity = self.subst.keys[id.index()].identity();
+            let _ = self.subst.conserved_certified.insert(identity);
+        }
+    }
+
+    /// The keys marked `diverged` after an extent conserved them as
+    /// certified (`census-late-charges`, parse-local, WP-5107).
+    pub fn subst_late_charges(&self) -> u64 {
+        self.subst.late_charges
     }
 
     /// Changes whenever a committed key's account changes, a key gains an
@@ -1741,6 +1765,7 @@ impl WrittenRefs {
         // with it (WP-5001).
         t.deduction_passed.retain(|d| d.template.index() <= m.decls);
         t.deduction_failed_regions.retain(|d| d.template.index() <= m.decls);
+        t.conserved_certified.retain(|d| d.1.index() <= m.decls);
         if !t.inst_caller_events.is_empty() {
             // An instantiation, attempt delegation, or linked instantiation
             // made after the mark is gone: its declaration ids are reused
@@ -1856,6 +1881,7 @@ impl WrittenRefs {
             let mut dspans = Vec::with_capacity(t.delegation_spans.len());
             let mut delegs = Vec::with_capacity(t.delegations.len());
             let mut key_region_decl = HashMap::new();
+            let mut key_spelling = FxHashMap::default();
             let mut key_foreign = HashMap::new();
             let mut key_misses = HashMap::new();
             let mut key_failures = HashMap::new();
@@ -1867,8 +1893,12 @@ impl WrittenRefs {
             let mut key_reach_short = Vec::new();
             let mut key_place_incomplete = FxHashMap::default();
             let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
+            // Per old key, how many keys before it are kept: a spelling's
+            // run start (§18.14.13) in new ids.
+            let mut kept_before: Vec<u32> = Vec::with_capacity(t.keys.len());
             for i in 0..t.keys.len() {
                 let k = &t.keys[i];
+                kept_before.push(keys.len() as u32);
                 if gone[i] {
                     continue;
                 }
@@ -1902,6 +1932,11 @@ impl WrittenRefs {
                 delegs.extend_from_slice(edges);
                 if let Some(&rd) = t.key_region_decl.get(&old_id) {
                     key_region_decl.insert(new_id, rd);
+                }
+                if let Some(&sp) = t.key_spelling.get(&old_id) {
+                    let run_start = kept_before.get(sp.run_start as usize).copied();
+                    let run_start = run_start.unwrap_or(new_id.index() as u32);
+                    key_spelling.insert(new_id, super::KeySpelling { run_start, ..sp });
                 }
                 if let Some(&f) = t.key_foreign.get(&old_id) {
                     key_foreign.insert(new_id, f);
@@ -1964,6 +1999,7 @@ impl WrittenRefs {
             t.delegation_spans = dspans;
             t.delegations = delegs;
             t.key_region_decl = key_region_decl;
+            t.key_spelling = key_spelling;
             t.key_foreign = key_foreign;
             t.key_misses = key_misses;
             t.key_failures = key_failures;
@@ -2071,6 +2107,7 @@ impl WrittenRefs {
         let ob = (size_of::<(DeclId, (u32, u32))>() as u64) * 2;
         let obe = size_of::<OuterBoundEntry>() as u64;
         let kdecl = (size_of::<(SubstKeyId, DeclId)>() as u64) * 2;
+        let kspelling = (size_of::<(SubstKeyId, super::KeySpelling)>() as u64) * 2;
         let ku16 = (size_of::<(SubstKeyId, u16)>() as u64) * 2;
         let kspan = (size_of::<(SubstKeyId, (u32, u32))>() as u64) * 2;
         let wid = size_of::<WrittenRefId>() as u64;
@@ -2118,6 +2155,7 @@ impl WrittenRefs {
             + t.outer_bound.len() as u64 * ob
             + t.outer_bound_entries.len() as u64 * obe
             + t.key_region_decl.len() as u64 * kdecl
+            + t.key_spelling.len() as u64 * kspelling
             + t.key_foreign.len() as u64 * ku16
             + t.key_misses.len() as u64 * ku16
             + t.key_not_reached_spans.len() as u64 * kspan
@@ -2150,6 +2188,7 @@ impl WrittenRefs {
             + t.outer_bound.capacity() as u64 * ob
             + t.outer_bound_entries.capacity() as u64 * obe
             + t.key_region_decl.capacity() as u64 * kdecl
+            + t.key_spelling.capacity() as u64 * kspelling
             + t.key_foreign.capacity() as u64 * ku16
             + t.key_misses.capacity() as u64 * ku16
             + t.key_not_reached_spans.capacity() as u64 * kspan
@@ -2597,6 +2636,9 @@ impl WrittenRefs {
                     Self::write_root_slot(slot, ast, root_names, &mut body);
                     body.push('\n');
                 }
+                if self.subst.spelling_dump {
+                    self.dump_spelling_lines(id, &key, ast, root_names, pos, &mut body);
+                }
                 if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
                     let mut named = 0usize;
                     let mut write_entry = |entry: WrittenRefId, short: bool| {
@@ -3043,6 +3085,7 @@ impl WrittenRefs {
             "census-extent-charges a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
             ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
         );
+        let _ = writeln!(out, "census-late-charges {}", self.subst_late_charges());
         out
     }
 
@@ -3488,6 +3531,38 @@ mod tests {
         assert!(census.contains("census-inert-key-commits 1\n"), "{census}");
         assert!(census.contains("census-dependent-no-account-commits 1\n"), "{census}");
         assert!(census.contains("census-failed-run-no-remark 1\n"), "{census}");
+        assert!(census.contains("census-late-charges 0\n"), "{census}");
+    }
+
+    /// §18.14.11 (WP-5107): a key marked `diverged` after an extent
+    /// conserved it as certified is one late charge, counted once; a key no
+    /// extent conserved is not counted.
+    #[test]
+    fn wp5107_late_charges_count_conserved_keys_that_diverge() {
+        let commit = |t: &mut WrittenRefs, template: u32| {
+            t.commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Substituted,
+                DeclId::new(template),
+                ArgListId::new(1),
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { unaccounted: 0, ..Default::default() },
+            )
+            .unwrap()
+        };
+        let mut t = table(true);
+        let conserved = commit(&mut t, 2);
+        let other = commit(&mut t, 3);
+        t.note_subst_conserved_certified(conserved);
+        assert_eq!(t.subst_late_charges(), 0);
+        t.mark_subst_diverged(other);
+        assert_eq!(t.subst_late_charges(), 0);
+        t.mark_subst_diverged(conserved);
+        t.mark_subst_diverged(conserved);
+        assert_eq!(t.subst_late_charges(), 1);
+        assert_eq!(t.subst_key(conserved).unaccounted(), Some(1));
     }
 
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is

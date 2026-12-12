@@ -313,6 +313,21 @@ const OPERAND_WALK_CAP: u32 = 16;
 /// the bodies it reaches, each body once. Past it the evaluation charges.
 const BODY_CLOSURE_BUDGET: usize = 4096;
 
+/// The state of one variable initialization's walk through the
+/// constructor runs it reaches (WP-5115, `Sema::var_init_expr_charges`).
+#[derive(Default)]
+struct VarInitRun {
+    /// The first declarations of the functions whose run was queued.
+    seen: FxHashSet<DeclId>,
+    /// The local destructors [`Sema::body_stmt_parts`] already queued.
+    dtors: FxHashSet<DeclId>,
+    /// The statements and expressions walked in constructor runs, bounded
+    /// by [`BODY_CLOSURE_BUDGET`]: past it the variable charges.
+    nodes: usize,
+    /// Scratch for an expression's children.
+    children: Vec<ExprId>,
+}
+
 /// A memoized M2 operand walk of a class (spec/ast.md §18.14.11, WP-5033
 /// r3 F5), keyed by first declaration in `KeyScopes::operand_walks`. Both
 /// are pure functions of the class's (fixed) subobject structure and of
@@ -975,6 +990,9 @@ pub(crate) struct KeyScope {
     pub(crate) rows: Vec<SubstRef>,
     /// The key's root (§18.14.10), set once by the opening site.
     pub(crate) root: Vec<RootSlot>,
+    /// The spelling of the template-id the opening site converted
+    /// (§18.14.13, WP-5118), when it converted one.
+    pub(crate) spelling: Option<kiln_ast::written_refs::KeySpelling>,
     /// Append-only accounting events (reaches, credits, not-reached, reach-short).
     pub(crate) events: Vec<ScopeEvent>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
@@ -1013,6 +1031,9 @@ pub(crate) struct KeyScope {
     open_collector: Option<usize>,
     /// For `Skip` scopes of an already-committed key, that committed key id.
     existing_key: Option<SubstKeyId>,
+    /// `WrittenRefs::subst_key_len()` when this scope opened: the keys
+    /// committed from here on were committed by its run (§18.14.13).
+    key_mark: u32,
     /// The instantiated entities whose caller events
     /// ([`WrittenRefs::inst_caller_events`]) this scope already visited or
     /// queued for lazy materialization (§18.9.3, WP-4987, WP-4999, WP-5039).
@@ -2343,6 +2364,7 @@ impl Sema<'_, '_> {
             KeyMode::Record
         };
         let open_collector = self.innermost_collector_index();
+        let key_mark = u32::try_from(self.ast.written_refs.subst_key_len()).unwrap_or(u32::MAX);
         let spec_mark = self.ast.written_refs.spec_len_raw();
         let tl_mark = self.ast.written_refs.token_less_len_raw();
         let index = self.key_scopes.scopes.len();
@@ -2365,6 +2387,7 @@ impl Sema<'_, '_> {
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
+            spelling: None,
             kind,
             template,
             region_decl,
@@ -2400,6 +2423,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key,
+            key_mark,
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
@@ -2433,6 +2457,7 @@ impl Sema<'_, '_> {
         let template = self.ast.first(template);
         let region_decl = self.inst_template(template);
         let open_collector = self.innermost_collector_index();
+        let key_mark = u32::try_from(self.ast.written_refs.subst_key_len()).unwrap_or(u32::MAX);
         let spec_mark = self.ast.written_refs.spec_len_raw();
         let tl_mark = self.ast.written_refs.token_less_len_raw();
         let index = self.key_scopes.scopes.len();
@@ -2455,6 +2480,7 @@ impl Sema<'_, '_> {
         let attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         let sfinae_attempt_keys = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         self.key_scopes.scopes.push(KeyScope {
+            spelling: None,
             kind: SubstKind::Deduction,
             template,
             region_decl,
@@ -2490,6 +2516,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key: None,
+            key_mark,
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
@@ -2595,6 +2622,101 @@ impl Sema<'_, '_> {
         let root = &mut self.key_scopes.scopes[id.0 as usize].root;
         root.clear();
         root.extend_from_slice(slots);
+    }
+
+    /// Sets the spelling of scope `id` (§18.14.13, WP-5118): the converted
+    /// arguments of the template-id its site converted, sugared, how many
+    /// came from the template-id's arguments, where the others came from,
+    /// and whether the template-id was formed by the compiler. Nothing for
+    /// arguments that do not line up with the scope's. A later run of a
+    /// committed key (not a silenced trial, not an image build) compares
+    /// its spelling with the key's record, which it marks order-dependent
+    /// when the sugar differs; a scope that does not record keeps nothing.
+    pub(crate) fn key_scope_set_spelling(
+        &mut self,
+        id: KeyScopeId,
+        args: ArgListId,
+        written: usize,
+        formed: bool,
+        rest: kiln_ast::written_refs::SpellingRest,
+    ) {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return };
+        if self.ast.types.canonical_args(args) != s.args {
+            return;
+        }
+        let sp = kiln_ast::written_refs::KeySpelling {
+            args,
+            written: u16::try_from(written.min(self.ast.types.args(args).len()))
+                .unwrap_or(u16::MAX),
+            rest,
+            formed,
+            root: None,
+            run_start: s.key_mark,
+            order_dependent: false,
+        };
+        if let Some(existing) = s.existing_key
+            && id.0 >= self.key_scopes.silenced()
+            && self.key_scopes.image_builds == 0
+            && let Some(rec) = self.ast.written_refs.subst_spelling(existing)
+        {
+            // The root as built comes later
+            // (`key_scope_check_spelling_root`).
+            let sp = kiln_ast::written_refs::KeySpelling { root: rec.root, ..sp };
+            if self.ast.written_refs.subst_spelling_differs(&self.ast, existing, &sp) {
+                self.ast.written_refs.mark_subst_spelling_order_dependent(existing);
+            }
+        }
+        if self.key_scope_records(id) {
+            self.key_scopes.scopes[id.0 as usize].spelling = Some(sp);
+        }
+    }
+
+    /// Sets the root type of scope `id`'s spelling (§18.14.13): the type
+    /// its run built before the root was canonicalized, when that changed
+    /// it.
+    pub(crate) fn key_scope_set_spelling_root(&mut self, id: KeyScopeId, built: QualType) {
+        if !self.key_scope_records(id) {
+            return;
+        }
+        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        let changed = match s.root.as_slice() {
+            [slot] => slot.as_type().is_some_and(|r| r != built),
+            _ => false,
+        };
+        if let Some(sp) = s.spelling.as_mut().filter(|_| changed) {
+            sp.root = Some(built);
+        }
+    }
+
+    /// For a later run of a committed key (scope `id` of an existing key,
+    /// not a silenced trial, not an image build), compares the root type
+    /// it built (`dependent`: its arguments are dependent, so the record
+    /// keeps a root that canonicalizing changed, as
+    /// [`Self::key_scope_set_spelling_root`] does) with the key's record,
+    /// which it marks order-dependent when they print differently
+    /// (§18.14.13).
+    pub(crate) fn key_scope_check_spelling_root(
+        &mut self,
+        id: KeyScopeId,
+        built: QualType,
+        dependent: bool,
+    ) {
+        if self.key_scopes.image_builds != 0 || id.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let Some(existing) = self.key_scopes.scopes.get(id.0 as usize).and_then(|s| s.existing_key)
+        else {
+            return;
+        };
+        let Some(&rec) = self.ast.written_refs.subst_spelling(existing) else { return };
+        let root = match self.ast.written_refs.subst_root(existing) {
+            [slot] if dependent => slot.as_type().filter(|&r| r != built).map(|_| built),
+            _ => None,
+        };
+        let run = kiln_ast::written_refs::KeySpelling { root, ..rec };
+        if self.ast.written_refs.subst_spelling_differs(&self.ast, existing, &run) {
+            self.ast.written_refs.mark_subst_spelling_order_dependent(existing);
+        }
     }
 
     /// Adds the non-type parameter type slots after a partial match's arguments.
@@ -2930,6 +3052,9 @@ impl Sema<'_, '_> {
             None => (false, false),
         };
         if certified {
+            if let Some(k) = key {
+                self.ast.written_refs.note_subst_conserved_certified(k);
+            }
             return;
         }
         if !settled {
@@ -2961,7 +3086,13 @@ impl Sema<'_, '_> {
                 Some(k) => self.key_certified(k),
                 None => self.delegation_trivial(d),
             });
-        if !certified {
+        if certified {
+            for &d in &pending {
+                if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+                    self.ast.written_refs.note_subst_conserved_certified(k);
+                }
+            }
+        } else {
             let index = self.key_scopes.extents.len() - 1;
             let target = ChargeTarget {
                 holder: ExtentHolder::Extent,
@@ -6373,8 +6504,7 @@ impl Sema<'_, '_> {
         let missed = self.finish_read_scope(r, |s| {
             let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
             let dependent = s.var_pattern_type_dependent(var);
-            (dependent || !s.templ.extent_miss.is_empty())
-                && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
+            init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
         });
         if missed {
             let _ = self.insert_var_init_miss(self.ast.first(var));
@@ -6659,20 +6789,65 @@ impl Sema<'_, '_> {
     /// here or earlier, so its reads are not this initialization's to
     /// note). The namespace-scope declaration extent (WP-5062) holds both
     /// in a variable of non-dependent type.
+    ///
+    /// Whatever the variable's type, the walk also follows each construction
+    /// (and each temporary's destructor) into the run of its constexpr
+    /// constructor (WP-5115), as the key path's body closure
+    /// ([`Self::body_closure`]) does: the ctor-initializers, written ones
+    /// and the implicit base and member constructions alike, the body, the
+    /// default arguments of the constructors these run, the default member
+    /// initializers they use, and the constexpr functions they call or name
+    /// (a lambda's call operator, a function template specialization, a
+    /// non-template constexpr function, a static member function, a virtual
+    /// member of a constructed class), each once
+    /// ([`Self::push_var_init_run`]). In a run, and in a default member
+    /// initializer the initializer uses directly (an aggregate's), a
+    /// `noexcept` operator that is not value-dependent charges, as for a
+    /// variable of dependent type; so does a function the key path would
+    /// charge: one whose body extent missed, or whose definition is
+    /// dependent with no complete `ConstexprBody` key over its body. A
+    /// class template's default member initializer, default argument or
+    /// ctor-initializer is resolved once at its definition, where neither
+    /// the part's read scope nor its declaration extent sees an exception
+    /// specification computed earlier, so `template <class T> constexpr
+    /// int w = Dk<int>().v;` over `int v = noexcept(W<long>()) ? 1 : 2;`
+    /// would otherwise prove a value that follows `W<long>`'s exception
+    /// specification. The run is bounded by [`BODY_CLOSURE_BUDGET`] nodes,
+    /// past which the variable charges. It fails closed, as the rule above
+    /// does: a `noexcept` over a clean exception specification charges
+    /// too, and so does a polymorphic class template specialization's
+    /// object.
+    #[allow(clippy::too_many_lines, reason = "closed initializer walk over ExprKind")]
     fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
-        let mut pending = vec![init];
-        while let Some(e) = pending.pop() {
+        // Each entry carries whether it is part of the run of a
+        // construction's constructor (WP-5115): its ctor-initializers,
+        // written or implicit, its body, the default member initializers
+        // and default arguments they use, and the bodies of the functions
+        // they call.
+        let mut pending = vec![(init, false)];
+        let mut run = VarInitRun::default();
+        while let Some((e, ctor_run)) = pending.pop() {
+            if ctor_run {
+                run.nodes += 1;
+                if run.nodes > BODY_CLOSURE_BUDGET {
+                    return true;
+                }
+            }
             match ex.get(e).kind() {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
                     let k = self.kind_of(d);
-                    if dependent && k.is_function() && self.var_init_body_charges(d) {
-                        return true;
-                    }
-                    if k == DeclKind::EnumConstant {
+                    if k.is_function() {
+                        if dependent && self.var_init_body_charges(d) {
+                            return true;
+                        }
+                        if ctor_run && !self.push_var_init_run(d, &mut run, &mut pending) {
+                            return true;
+                        }
+                    } else if k == DeclKind::EnumConstant {
                         if ast.decls.get(d).ctx().is_some_and(missed) {
                             return true;
                         }
@@ -6684,33 +6859,64 @@ impl Sema<'_, '_> {
                         return true;
                     }
                 }
-                ExprKind::CXXNoexceptExpr if dependent && !self.expr_is_value_dependent(e) => {
+                // In a constructor's run whatever the variable's type, as for
+                // a variable of dependent type.
+                ExprKind::CXXNoexceptExpr
+                    if (dependent || ctor_run) && !self.expr_is_value_dependent(e) =>
+                {
                     return true;
                 }
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
-                    if dependent
-                        && self.callee_decl(e).is_some_and(|f| self.var_init_body_charges(f)) =>
-                {
-                    return true;
+                | ExprKind::UserDefinedLiteral => {
+                    if let Some(f) = self.callee_decl(e) {
+                        if dependent && self.var_init_body_charges(f) {
+                            return true;
+                        }
+                        if ctor_run && !self.push_var_init_run(f, &mut run, &mut pending) {
+                            return true;
+                        }
+                    }
                 }
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXInheritedCtorInitExpr
-                    if dependent && self.var_init_body_charges(ex.constructor(e)) =>
-                {
-                    return true;
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    let ctor = ex.constructor(e);
+                    if dependent && self.var_init_body_charges(ctor) {
+                        return true;
+                    }
+                    // Every construction runs its constructor (WP-5115). As
+                    // in the key path's body closure, a polymorphic class
+                    // template specialization's object charges, and a virtual
+                    // call on the object can dispatch to any virtual member
+                    // of its class.
+                    let ty = ex.get(e).ty();
+                    if self.is_polymorphic_template_spec_type(ty) {
+                        return true;
+                    }
+                    let mut runs = vec![ctor];
+                    self.push_virtual_members(ty, &mut runs);
+                    if runs.into_iter().any(|f| !self.push_var_init_run(f, &mut run, &mut pending))
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::CXXBindTemporaryExpr => {
+                    let dtor = ex.bound_destructor(e);
+                    if dependent && self.var_init_body_charges(dtor) {
+                        return true;
+                    }
+                    if !self.push_var_init_run(dtor, &mut run, &mut pending) {
+                        return true;
+                    }
                 }
                 ExprKind::CXXDefaultArgExpr => {
-                    pending.extend(
-                        ast.decls.param(ex.default_arg_param(e)).and_then(|p| p.default_arg),
-                    );
+                    pending.extend(ast.default_arg_expr(e).map(|d| (d, ctor_run)));
                     continue;
                 }
                 ExprKind::CXXDefaultInitExpr => {
-                    pending.extend(ast.decls.field(ex.default_init_field(e)).and_then(|f| f.init));
+                    pending.extend(ast.default_init_expr(e).map(|d| (d, true)));
                     continue;
                 }
                 ExprKind::UnaryExprOrTypeTraitExpr
@@ -6721,9 +6927,71 @@ impl Sema<'_, '_> {
                 | ExprKind::ConceptSpecializationExpr => continue,
                 _ => {}
             }
-            ex.children_into(e, &ast.lists, &mut pending);
+            ex.children_into(e, &ast.lists, &mut run.children);
+            pending.extend(run.children.drain(..).map(|c| (c, ctor_run)));
         }
         false
+    }
+
+    /// Queues the run of constexpr function `f` that a variable's
+    /// initialization reaches through a construction (WP-5115,
+    /// [`Self::var_init_expr_charges`]), once per walk: its
+    /// ctor-initializers (written and implicit) and the expressions of its
+    /// body, each part of a constructor's run, and the destructors of its
+    /// local variables in turn. A function that is not constexpr runs in no
+    /// constant evaluation. `false` when the body has a statement form the
+    /// walk does not list ([`Self::body_stmt_parts`]): the variable charges.
+    fn push_var_init_run(
+        &self,
+        f: DeclId,
+        run: &mut VarInitRun,
+        pending: &mut Vec<(ExprId, bool)>,
+    ) -> bool {
+        let ast = &self.ast;
+        let constexpr = |g: DeclId| {
+            ast.decls.function(g).is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None)
+        };
+        let mut work = vec![f];
+        while let Some(g) = work.pop() {
+            if !self.kind_of(g).is_function() || !constexpr(g) {
+                continue;
+            }
+            if !run.seen.insert(ast.first(g)) {
+                continue;
+            }
+            // What the key path's body closure charges a function it names
+            // for: a body extent that missed, and a definition that is
+            // dependent with no complete `ConstexprBody` key over its body.
+            if self.body_missed(g)
+                || (self.has_dependent_constexpr_definition(g) && self.var_init_body_charges(g))
+            {
+                return false;
+            }
+            // A body not instantiated yet is its pattern's, as the key
+            // path's body closure takes it.
+            let def = Some(ast.definition(g).unwrap_or(g))
+                .filter(|&d| ast.decls.function(d).is_some_and(|x| x.body.is_some()))
+                .unwrap_or_else(|| {
+                    let p = ast.function_pattern(g);
+                    ast.definition(p).unwrap_or(p)
+                });
+            pending.extend(ast.ctor_inits(def).map(|i| (i.init, true)));
+            let mut stmts: Vec<kiln_ast::StmtId> =
+                ast.decls.function(def).and_then(|x| x.body).into_iter().collect();
+            let mut exprs = Vec::new();
+            let mut locals = Vec::new();
+            while let Some(s) = stmts.pop() {
+                run.nodes += 1;
+                if run.nodes > BODY_CLOSURE_BUDGET
+                    || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut locals, &mut run.dtors)
+                {
+                    return false;
+                }
+            }
+            pending.extend(exprs.into_iter().map(|e| (e, true)));
+            work.extend(locals);
+        }
+        true
     }
 
     /// Whether a variable initializer's call of, or reference to, function
@@ -14549,6 +14817,9 @@ impl Sema<'_, '_> {
             },
         );
         if let Some(key_id) = id {
+            if let Some(sp) = s.spelling {
+                self.ast.written_refs.set_subst_spelling(key_id, sp);
+            }
             if account.unaccounted != SUBST_NO_ACCOUNT {
                 for &d in &s.delegations {
                     if !self.ast.written_refs.is_delegation_linked(&self.ast, d) {

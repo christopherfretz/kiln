@@ -268,7 +268,7 @@ fn full_lookup_set_matters_even_if_the_selected_overload_stays() {
 }
 
 #[test]
-fn qualifying_a_call_cannot_remove_even_a_losing_adl_candidate() {
+fn qualifying_a_call_may_drop_a_losing_adl_candidate() {
     let src = concat!(
         "namespace assoc { struct Arg {}; long f(Arg, long); }\n",
         "int f(assoc::Arg, int);\n",
@@ -281,7 +281,9 @@ fn qualifying_a_call_cannot_remove_even_a_losing_adl_candidate() {
         let tu = NsRef::Real(fe.ast.tu);
         let session =
             RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
-        assert_eq!(requal_admissible(&session, plain, tu, true), Err(RequalReason::HiddenEntity));
+        // The qualified set keeps the winner and drops only the losing
+        // `assoc::f`: overload resolution selects `::f` again (WP-5135).
+        assert_eq!(requal_admissible(&session, plain, tu, true), Ok(vec![]));
         assert_eq!(respell_admissible(&session, qualified, 0, tu, true), Ok(vec![]));
     });
 }
@@ -3865,3 +3867,9 @@ mod wp4973;
 mod wp4984;
 #[path = "ns_requal/wp5025.rs"]
 mod wp5025;
+#[path = "ns_requal/wp5135.rs"]
+mod wp5135;
+#[path = "ns_requal/wp5132.rs"]
+mod wp5132;
+#[path = "ns_requal/wp5137.rs"]
+mod wp5137;

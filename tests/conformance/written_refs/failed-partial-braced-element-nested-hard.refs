@@ -1,0 +1,89 @@
+spec-miss  41:45 spec=QI::QI@41:48 frame=discarded-no-key
+25:20-25:21  type  'T' -> T@25:17 in=declval@25:24
+27:32-27:33  type  'T' -> T@27:17 in=Arr@27:26
+30:40-30:41  type  'T' -> T@30:17 in=B1@30:37
+30:43-30:45  type  'Ti' -> Ti@30:26 in=B1@30:37
+30:67-30:69  type  'Ti' -> Ti@30:26 in=B1@30:37
+30:63-30:66  template  'Arr' -> Arr@27:26 in=B1@30:37
+30:80-30:81  type  'T' -> T@30:17 in=B1@30:37
+30:72-30:79  expr  'declval' -> (dependent) in=B1@30:37 held def=1+adl
+30:72-30:79  expr  'declval' def=declval@25:24
+30:72-30:79  expr  'declval' -> declval<H1>@25:24 found=declval@25:24 key=partial:B1@30:37<H1, SV, void> adl-ns= routes=ord(::->declval@25:24) failed
+30:72-30:79  expr  'declval' -> declval<H2>@25:24 found=declval@25:24 key=partial:B1@30:37<H2, SV, void> adl-ns= routes=ord(::->declval@25:24) failed
+30:47-30:53  template  'void_t' -> void_t@26:27 in=B1@30:37
+30:37-30:39  spec-target  'B1' -> B1@29:51 in=B1@30:37
+32:20-32:22  spec-target  'En' -> En@31:24 in=En@32:20
+33:43-33:44  type  'T' -> T@33:29 in=QH::QH@33:89
+33:46-33:48  type  'SV' -> SV@28:8 in=QH::QH@33:89
+33:40-33:42  nns  'B1' -> B1@29:51 in=QH::QH@33:89
+33:51-33:52  expr  'v' -> (dependent) q=33:40 in=QH::QH@33:89 dep-lookup=type-member
+33:51-33:52  expr  'v' -> B1<H1, SV>::v@29:77 key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 failed
+33:51-33:52  expr  'v' -> B1<H2, SV>::v@29:77 key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 failed
+33:74-33:75  expr  'V' -> V@33:36 in=QH::QH@33:89
+33:71-33:73  nns  'En' -> En@31:24 in=QH::QH@33:89
+33:83-33:87  type  'type' -> (dependent) q=33:71 in=QH::QH@33:89 dep-lookup=type-member
+33:83-33:87  type  'type' -> (unresolved) key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 naming=En<false>@31:24 failed
+33:83-33:87  type  'type' -> (unresolved) key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 naming=En<false>@31:24 failed
+33:92-33:93  type  'T' -> T@33:29 in=(anonymous)@33:93
+35:1-35:3  type  'QH' -> QH@33:8 in=h1@35:4
+35:13-35:15  nns  'H1' -> H1@34:12 in=h1@35:4
+35:17-35:18  expr  'a' -> H1::a@34:17 q=35:13 in=h1@35:4
+36:1-36:3  type  'QH' -> QH@33:8 in=h2@36:4
+36:14-36:16  nns  'H2' -> H2@34:33 in=h2@36:4
+36:18-36:19  expr  'a' -> H2::a@34:38 q=36:14 in=h2@36:4
+36:21-36:23  nns  'H2' -> H2@34:33 in=h2@36:4
+36:25-36:26  expr  'a' -> H2::a@34:38 q=36:21 in=h2@36:4
+37:1-37:3  type  'SV' -> SV@28:8 in=h3@37:4
+37:13-37:15  nns  'H3' -> H3@34:54 in=h3@37:4
+37:17-37:18  expr  'a' -> H3::a@34:59 q=37:13 in=h3@37:4
+38:13-38:15  type  'QH' -> QH@33:8 in=SQ::m@38:16
+39:1-39:3  type  'SQ' -> SQ@38:8 in=h4@39:4
+39:7-39:9  nns  'H1' -> H1@34:12 in=h4@39:4
+39:11-39:12  expr  'a' -> H1::a@34:17 q=39:7 in=h4@39:4
+40:77-40:79  type  'SV' -> SV@28:8 in=HB::v@40:53
+40:73-40:76  template  'Arr' -> Arr@27:26 in=HB::v@40:53
+40:81-40:82  nns  'T' -> T@40:17 in=HB::v@40:53
+40:84-40:85  expr  'a' -> (dependent) q=40:81 in=HB::v@40:53 dep-lookup=type-member
+40:84-40:85  expr  'a' -> H4::a@42:17 spec=HB<H4>::v@40:53
+41:41-41:42  type  'T' -> T@41:29 in=QI::QI@41:48
+41:38-41:40  nns  'HB' -> HB@40:27 in=QI::QI@41:48
+41:45-41:46  expr  'v' -> (dependent) q=41:38 in=QI::QI@41:48 dep-lookup=type-member
+41:45-41:46  expr  'v' -> (unresolved) key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 naming=HB<H4>@40:27 failed
+41:51-41:52  type  'T' -> T@41:29 in=(anonymous)@41:52
+43:1-43:3  type  'QI' -> QI@41:8 in=qi@43:4
+43:13-43:15  nns  'H4' -> H4@42:12 in=qi@43:4
+43:17-43:18  expr  'a' -> H4::a@42:17 q=43:13 in=qi@43:4
+44:1-44:3  type  'QI' -> QI@41:8 in=qj@44:4
+44:14-44:16  nns  'H4' -> H4@42:12 in=qj@44:4
+44:18-44:19  expr  'a' -> H4::a@42:17 q=44:14 in=qj@44:4
+44:21-44:23  nns  'H4' -> H4@42:12 in=qj@44:4
+44:25-44:26  expr  'a' -> H4::a@42:17 q=44:21 in=qj@44:4
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 fail=sema_typename_nested_not_found at=33:83
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 delegation=partial:B1@30:37<H1, SV, void>
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 place=written:type@35:1
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 place=written:type@39:1
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 rows=2 unaccounted=0 failed cert=1
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 fail=sema_typename_nested_not_found at=33:83
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 delegation=partial:B1@30:37<H2, SV, void>
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 place=written:type@36:1
+keys  key=deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0 place=unplaced reason=unrecorded-selection
+keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 fail=mismatch at=41:45
+keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 place=written:type@44:1
+keys  key=deduce:QI::QI(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1><H4>#default1/e0 place=unplaced reason=unrecorded-selection
+keys  key=partial:B1@30:37<H1, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:37<H1, SV, void> fail=sema_ovl_no_viable_ctor
+keys  key=partial:B1@30:37<H1, SV, void> place=subst:deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H1, 0>#default2/e0
+keys  key=partial:B1@30:37<H1, SV, void> root[0]=H1
+keys  key=partial:B1@30:37<H1, SV, void> root[1]=SV
+keys  key=partial:B1@30:37<H1, SV, void> root[2]=failed
+keys  key=partial:B1@30:37<H2, SV, void> rows=1 unaccounted=0 failed cert=1
+keys  key=partial:B1@30:37<H2, SV, void> fail=sema_ovl_no_viable_ctor
+keys  key=partial:B1@30:37<H2, SV, void> place=subst:deduce:QH::QH(type-parameter-0-0) -> void template<type-parameter-0-0, (int)value-parameter-0-1, type-parameter-0-2><H2, 0>#default2/e0
+keys  key=partial:B1@30:37<H2, SV, void> root[0]=H2
+keys  key=partial:B1@30:37<H2, SV, void> root[1]=SV
+keys  key=partial:B1@30:37<H2, SV, void> root[2]=failed
+token-less  37:20  converting-ctor -> SV::SV@28:13 in=h3@37:4 how=member
+token-less  40:57  builtin-conversion -> (builtin) in=HB::v@40:53 how=builtin

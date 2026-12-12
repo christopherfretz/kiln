@@ -578,7 +578,16 @@ none of the last, GCC 16.1 does: docs/status/deviations.md,
 operand of `&` it forms a pointer to member, so [class.protected] wants the
 naming class, not `*this`'s, to be the context's class or derived from it
 (`resolve_single_template_id_in`, `finish_overload_ref`; WP-1522,
-`class.protected/member-template-id-pointer-to-member.cpp`).
+`class.protected/member-template-id-pointer-to-member.cpp`). A
+non-dependent overload set whose naming class is a templated class (`&D::m`
+in a member template of `D<X> : B`, `m` a protected member template of
+`B`, resolved only by a dependent target) is not shared with the pattern:
+each instantiation forms it again with the naming class instantiated
+(`Substituter::rebuilds_shared_overload_set`, `keep_ule_found`; clang's
+`TransformUnresolvedLookupExpr`), so the access check names `D<int>` and
+accepts it, while `&B::m` stays rejected; a naming class still dependent
+stays the pattern's (WP-5109,
+`class.protected/member-template-pointer-to-member-class-template.cpp`).
 
 **Delayed checks.** Checks raised while parsing the decl-specifiers,
 declarator, and variable initializer of a namespace- or block-scope
