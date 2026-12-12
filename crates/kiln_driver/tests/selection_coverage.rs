@@ -260,6 +260,7 @@ fn prefix_and_module_carry_the_twin_parts() {
     let dir = scratch("selection-coverage-carry");
     let (header, tail) =
         TWINS.split_once("template<class T> bool test(T) requires (T{} == T{}) {").unwrap();
+    let tail = tail.replace("#ifdef INSTANTIATE\n", "").replace("#endif\n", "");
     let main = format!(
         "namespace legacy {{\ntemplate<class T> bool test(T) requires (T{{}} == T{{}}) {{{tail}"
     );
@@ -286,7 +287,6 @@ fn prefix_and_module_carry_the_twin_parts() {
                     "-v",
                     "-fsyntax-only",
                     "-fkiln-dump-selection-coverage",
-                    "-DINSTANTIATE",
                     "-include-pch",
                     pch,
                     "main.cpp",

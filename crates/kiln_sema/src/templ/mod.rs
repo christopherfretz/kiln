@@ -3735,14 +3735,14 @@ impl Sema<'_, '_> {
 impl InstState {
     /// The first transient part not at rest at a snapshot point
     /// (spec/sema.md "Snapshots"), by field name.
-    pub(crate) fn not_at_rest(&self) -> Option<&'static str> {
+    pub(crate) fn not_at_rest(&self, end_of_unit_verifier: bool) -> Option<&'static str> {
         let open = [
             ("meta_calls", !self.meta_calls.is_empty()),
             ("sfinae", self.sfinae.try_borrow().map_or(true, |s| !s.is_empty())),
             ("selecting", !self.selecting.is_empty()),
             ("drain_capture", self.drain_capture.is_some()),
             ("default_arg_uses", self.default_arg_uses.is_some()),
-            ("at_end_of_tu", self.at_end_of_tu),
+            ("at_end_of_tu", self.at_end_of_tu && !end_of_unit_verifier),
             ("deferring_init", self.deferring_init),
             ("suppress_next_error", self.suppress_next_error.get()),
             ("suppress_access", self.suppress_access.get()),

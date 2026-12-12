@@ -19,6 +19,7 @@ use super::{
 };
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, FriendKind};
+use crate::expr::ExprKind;
 use crate::ids::{ArgListId, DeclId, ExprId, QualType, StmtId, TemplateParamListId};
 use crate::types::ExcSpec;
 
@@ -425,6 +426,10 @@ fn constraint_root(
     let mut matching = declared_constraints(ast, decl).filter(|&expr| {
         extent(ast.begin_loc(expr), ast.end_loc(expr))
             .is_some_and(|(root_file, start, end)| root_file == file && start <= lo && hi <= end)
+            // The implicit concept-id of a type-constraint does not always
+            // carry the extended location of its written argument list.
+            || ast.exprs.get(expr).kind() == ExprKind::ConceptSpecializationExpr
+                && sm.offset_of(sm.expansion_loc(ast.exprs.get(expr).loc())) == Some((file, lo))
     });
     let root = matching.next()?;
     matching.next().is_none().then_some(root)
@@ -521,27 +526,28 @@ impl WrittenRefs {
             decls.sort_unstable();
         }
         // Widest first, so that painting leaves each entry with its
-        // innermost span; at one extent a parameter's copy first, then a
-        // `Body` (a `ConstexprBody` of the same body is the inner one).
-        spans.sort_by_key(|&PatternPart { decl: d, span: s, .. }| {
-            (
-                std::cmp::Reverse(s.hi - s.lo),
-                s.lo,
-                !is_template_parm(ast, d),
-                s.part != RegionPart::Body,
-                d,
-                s.part,
-                s.index,
-            )
+        // innermost span. An enclosing region can have exactly the same
+        // entries as a single part within it.
+        let priority = |p: &PatternPart| match p.span.part {
+            _ if is_template_parm(ast, p.decl) => 0,
+            RegionPart::Members => 1,
+            RegionPart::Body => 2,
+            RegionPart::ConstexprBody => 3,
+            _ => 4,
+        };
+        spans.sort_by_key(|p| {
+            let s = p.span;
+            (std::cmp::Reverse(s.hi - s.lo), s.lo, priority(p), p.decl, s.part, s.index)
         });
         let mut shared = vec![false; spans.len()];
         let mut start = 0;
         for same_extent in spans.chunk_by(|a, b| a.span.lo == b.span.lo && a.span.hi == b.span.hi) {
             let end = start + same_extent.len();
             if same_extent.len() > 1 {
+                let highest = priority(&same_extent[same_extent.len() - 1]);
                 let mut entities = same_extent
                     .iter()
-                    .filter(|p| !is_template_parm(ast, p.decl))
+                    .filter(|p| highest != 0 && priority(p) == highest)
                     .map(|p| entity_of(ast, p.decl));
                 if let Some(first) = entities.next()
                     && entities.any(|d| d != first)

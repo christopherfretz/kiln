@@ -584,7 +584,7 @@ macro_rules! root_impl {
                     None => return Err("Sema.oven: an evaluation is running".to_owned()),
                     Some(o) => o.snap_ready().map_err(|why| format!("Sema.oven > {why}"))?,
                 }
-                self.state_ready()
+                self.state_ready(false)
             }
 
             /// Writes the state of a quiescent `Sema` and its AST and Oven
@@ -677,7 +677,10 @@ macro_rules! root_impl {
                 &self,
                 run: impl FnOnce(&mut Sema<'_, 'sm>) -> R,
             ) -> Result<R, String> {
-                self.state_ready()?;
+                // The completed unit keeps its end-of-TU phase bit. A
+                // verifier copy replays earlier points of instantiation and
+                // starts with that bit clear, like an ordinary restore.
+                self.state_ready(true)?;
                 let oven = self.oven.as_ref().ok_or("an evaluation is running")?;
                 let mut w = Writer::new();
                 w.put(&self.ast.symbols_arc());
@@ -783,14 +786,14 @@ impl Sema<'_, '_> {
     /// The parts of state fields that are transient (the instantiation
     /// stack, open template heads, the pending immediate invocations of a
     /// full-expression): at rest at the snapshot point.
-    fn state_ready(&self) -> Result<(), String> {
+    fn state_ready(&self, end_of_unit_verifier: bool) -> Result<(), String> {
         if !self.inst.stack.is_empty() {
             return Err("Sema.inst.stack: an instantiation is running".to_owned());
         }
         if !self.written_memos.at_rest() {
             return Err("Sema.written_memos: an alias lookup capture is open".to_owned());
         }
-        if let Some(why) = self.inst.not_at_rest() {
+        if let Some(why) = self.inst.not_at_rest(end_of_unit_verifier) {
             return Err(format!("Sema.inst.{why}: not at rest"));
         }
         if let Some(why) = self.templ.not_at_rest() {
