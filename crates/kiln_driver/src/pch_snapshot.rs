@@ -427,11 +427,13 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// functions whose parsed body read an unproved part.
 /// Version 314 (WP-5062) adds `Sema::nns_shadowed_typedef`, the typedef or
 /// alias a nested-name-specifier component found through a using-declaration.
-/// Version 315 (WP-5121) adds `TemplState::late`, the extent bits published
-/// clear that wait on a late charge and the keys that wait on one.
-/// Version 316 (WP-5121 r2) makes `TemplState::late` a graph of wait edges:
-/// its vertices, each pending bit's vertex, and each waiting key's edges.
-pub(crate) const FORMAT_VERSION: u32 = 316;
+/// Version 315 (WP-5114) adds the transient `Sema::mangled_types` and
+/// `Sema::unmangled_region`, and the dependent-call record of written
+/// references (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
+/// Version 317 (WP-5121) adds `TemplState::late`, the graph of late-charge
+/// waits: its vertices, each pending extent bit's vertex, and each waiting
+/// key's edges.
+pub(crate) const FORMAT_VERSION: u32 = 317;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

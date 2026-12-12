@@ -58,7 +58,7 @@
 81:8-81:13  spec-target  'PFold' -> PFold@77:35 in=PFold@81:8
 89:16-89:18  type  'Ts' -> Ts@88:20 in=PCall@89:8
 89:14-89:15  template  'L' -> L@72:28 in=PCall@89:8
-89:35-89:37  expr  'vf' -> (dependent) in=PCall@89:8 def=2+adl
+89:35-89:37  expr  'vf' -> (dependent) in=PCall@89:8 held def=2+adl
 89:35-89:37  expr  'vf' def=vf@74:6
 89:35-89:37  expr  'vf' def=vf@75:6
 89:35-89:37  expr  'vf' -> vf@74:6 key=partial:PCall@89:8<L<pack<S>...>, true> adl-ns= routes=ord(::->vf@74:6)
@@ -184,7 +184,7 @@
 195:39-195:40  nns  'A' -> D4::A@173:10 key=partial:PQualCallLast@195:8<D4, false>
 195:42-195:43  nns  'B' -> (dependent) q=195:39 in=PQualCallLast@195:8 dep-lookup=type-member
 195:42-195:43  nns  'B' -> D4::A::B@174:12 key=partial:PQualCallLast@195:8<D4, false>
-195:45-195:49  expr  'nope' -> (dependent) q=195:42 in=PQualCallLast@195:8 dep-lookup=type-member
+195:45-195:49  expr  'nope' -> (dependent) q=195:42 in=PQualCallLast@195:8 dep-lookup=type-member held
 195:45-195:49  expr  'nope' -> (unresolved) key=partial:PQualCallLast@195:8<D4, false>
 195:8-195:21  spec-target  'PQualCallLast' -> PQualCallLast@191:35 in=PQualCallLast@195:8
 203:22-203:23  type  'T' -> T@202:17 in=PQualAddrLast@203:8
@@ -282,7 +282,7 @@
 289:70-289:71  nns  'Z' -> H4U::Z@250:10 key=partial:PTidArgDecltype@289:8<H4, H4U, false>
 289:73-289:77  expr  'nope' -> (dependent) q=289:70 in=PTidArgDecltype@289:8 dep-lookup=type-member
 289:73-289:77  expr  'nope' -> (unresolved) key=partial:PTidArgDecltype@289:8<H4, H4U, false>
-289:56-289:57  expr  'g' -> (dependent) q=289:44 in=PTidArgDecltype@289:8 dep-lookup=type-member
+289:56-289:57  expr  'g' -> (dependent) q=289:44 in=PTidArgDecltype@289:8 dep-lookup=type-member held
 289:8-289:23  spec-target  'PTidArgDecltype' -> PTidArgDecltype@285:44 in=PTidArgDecltype@289:8
 297:19-297:20  type  'T' -> T@296:17 in=PMemTidArg@297:8
 297:22-297:23  type  'U' -> U@296:26 in=PMemTidArg@297:8
@@ -294,7 +294,7 @@
 297:73-297:74  nns  'U' -> U@296:26 in=PMemTidArg@297:8
 297:76-297:80  type  'Nope' -> (dependent) q=297:73 in=PMemTidArg@297:8 dep-lookup=type-member
 297:76-297:80  type  'Nope' -> (unresolved) key=partial:PMemTidArg@297:8<H4, H4U, false>
-297:62-297:63  template  'g' -> (dependent) q=297:50 in=PMemTidArg@297:8 dep-lookup=type-member
+297:62-297:63  template  'g' -> (dependent) q=297:50 in=PMemTidArg@297:8 dep-lookup=type-member held
 297:8-297:18  spec-target  'PMemTidArg' -> PMemTidArg@293:44 in=PMemTidArg@297:8
 305:27-305:28  type  'T' -> T@304:17 in=PNonTypeAsTypename@305:8
 305:50-305:51  nns  'T' -> T@304:17 in=PNonTypeAsTypename@305:8
@@ -374,7 +374,7 @@
 359:43-359:44  expr  't' -> t@359:38 in=PPseudoDtor@359:8
 359:45-359:46  nns  'T' -> T@358:17 in=PPseudoDtor@359:8
 359:48-359:49  nns  'A' -> (dependent) q=359:45 in=PPseudoDtor@359:8 dep-lookup=type-member
-359:52-359:56  type  'nope' -> (dependent) q=359:48 tilde=359:51 in=PPseudoDtor@359:8 dep-lookup=type-member
+359:52-359:56  type  'nope' -> (dependent) q=359:48 tilde=359:51 in=PPseudoDtor@359:8 dep-lookup=type-member held
 359:8-359:19  spec-target  'PPseudoDtor' -> PPseudoDtor@355:35 in=PPseudoDtor@359:8
 367:17-367:18  type  'T' -> T@366:17 in=PMemConv@367:8
 367:20-367:21  type  'U' -> U@366:26 in=PMemConv@367:8
@@ -384,7 +384,7 @@
 367:48-367:49  nns  'A' -> (dependent) q=367:45 in=PMemConv@367:8 dep-lookup=type-member
 367:69-367:70  nns  'U' -> U@366:26 in=PMemConv@367:8
 367:72-367:76  type  'Nope' -> (dependent) q=367:69 in=PMemConv@367:8 dep-lookup=type-member
-367:51-367:76  member  'operator typename U::Nope' -> (dependent) q=367:48 in=PMemConv@367:8 dep-lookup=type-member
+367:51-367:76  member  'operator typename U::Nope' -> (dependent) q=367:48 in=PMemConv@367:8 dep-lookup=type-member held
 367:8-367:16  spec-target  'PMemConv' -> PMemConv@363:44 in=PMemConv@367:8
 385:20-385:21  type  'T' -> T@384:17 in=PRelookFail@385:8
 385:32-385:33  type  'T' -> T@384:17 in=PRelookFail@385:8
@@ -437,7 +437,7 @@
 441:40-441:41  expr  't' -> t@440:20 in=PNestedReqInnerThenSilentOuter@438:8
 441:42-441:43  nns  'T' -> T@437:17 in=PNestedReqInnerThenSilentOuter@438:8
 441:45-441:46  nns  'A' -> (dependent) q=441:42 in=PNestedReqInnerThenSilentOuter@438:8 dep-lookup=type-member
-441:49-441:53  type  'nope' -> (dependent) q=441:45 tilde=441:48 in=PNestedReqInnerThenSilentOuter@438:8 dep-lookup=type-member
+441:49-441:53  type  'nope' -> (dependent) q=441:45 tilde=441:48 in=PNestedReqInnerThenSilentOuter@438:8 dep-lookup=type-member held
 441:38-441:39  operator  ',' -> (dependent) in=PNestedReqInnerThenSilentOuter@438:8 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 438:8-438:38  spec-target  'PNestedReqInnerThenSilentOuter' -> PNestedReqInnerThenSilentOuter@434:44 in=PNestedReqInnerThenSilentOuter@438:8
 446:18-446:20  type  'H4' -> H4@234:8 in=static_assert@446:1
@@ -473,25 +473,25 @@
 477:25-477:26  type  'T' -> T@476:17 in=PWrongArityExtra@477:8
 477:37-477:38  type  'T' -> T@476:17 in=PWrongArityExtra@477:8
 477:44-477:45  expr  't' -> t@477:39 in=PWrongArityExtra@477:8
-477:46-477:47  member  'g' -> (dependent) in=PWrongArityExtra@477:8
+477:46-477:47  member  'g' -> (dependent) in=PWrongArityExtra@477:8 held
 477:46-477:47  member  'g' -> H6Obj::g@460:7 key=partial:PWrongArityExtra@477:8<H6Obj, false>
 477:8-477:24  spec-target  'PWrongArityExtra' -> PWrongArityExtra@473:35 in=PWrongArityExtra@477:8
 485:23-485:24  type  'T' -> T@484:17 in=PWrongArityFew@485:8
 485:35-485:36  type  'T' -> T@484:17 in=PWrongArityFew@485:8
 485:42-485:43  expr  't' -> t@485:37 in=PWrongArityFew@485:8
-485:44-485:45  member  'f' -> (dependent) in=PWrongArityFew@485:8
+485:44-485:45  member  'f' -> (dependent) in=PWrongArityFew@485:8 held
 485:44-485:45  member  'f' -> H6Obj::f@459:7 key=partial:PWrongArityFew@485:8<H6Obj, false>
 485:8-485:22  spec-target  'PWrongArityFew' -> PWrongArityFew@481:35 in=PWrongArityFew@485:8
 493:24-493:25  type  'T' -> T@492:17 in=PCallDataMember@493:8
 493:36-493:37  type  'T' -> T@492:17 in=PCallDataMember@493:8
 493:43-493:44  expr  't' -> t@493:38 in=PCallDataMember@493:8
-493:45-493:49  member  'size' -> (dependent) in=PCallDataMember@493:8
+493:45-493:49  member  'size' -> (dependent) in=PCallDataMember@493:8 held
 493:45-493:49  member  'size' -> H6Obj::size@461:7 key=partial:PCallDataMember@493:8<H6Obj, false>
 493:8-493:23  spec-target  'PCallDataMember' -> PCallDataMember@489:35 in=PCallDataMember@493:8
 501:23-501:24  type  'T' -> T@500:17 in=PPrivateMember@501:8
 501:35-501:36  type  'T' -> T@500:17 in=PPrivateMember@501:8
 501:42-501:43  expr  't' -> t@501:37 in=PPrivateMember@501:8
-501:44-501:50  member  'secret' -> (dependent) in=PPrivateMember@501:8
+501:44-501:50  member  'secret' -> (dependent) in=PPrivateMember@501:8 held
 501:44-501:50  member  'secret' -> H6Priv::secret@466:7 key=partial:PPrivateMember@501:8<H6Priv, false>
 501:8-501:22  spec-target  'PPrivateMember' -> PPrivateMember@497:35 in=PPrivateMember@501:8
 509:21-509:22  type  'T' -> T@508:17 in=PDeletedCopy@509:8
@@ -513,14 +513,14 @@
 534:22-534:23  type  'T' -> T@533:17 in=PRetTypeFalse@534:8
 534:34-534:35  type  'T' -> T@533:17 in=PRetTypeFalse@534:8
 534:43-534:44  expr  't' -> t@534:36 in=PRetTypeFalse@534:8
-534:45-534:46  member  'g' -> (dependent) in=PRetTypeFalse@534:8
+534:45-534:46  member  'g' -> (dependent) in=PRetTypeFalse@534:8 held
 534:45-534:46  member  'g' -> H6Obj::g@460:7 key=partial:PRetTypeFalse@534:8<H6Obj, false>
 534:54-534:60  concept  'H6Same' -> H6Same@529:37 in=PRetTypeFalse@534:8
 534:8-534:21  spec-target  'PRetTypeFalse' -> PRetTypeFalse@530:35 in=PRetTypeFalse@534:8
 547:5-547:6  type  'T' -> T@545:17 in=PRetTypeArgFail@546:8
 548:14-548:15  type  'T' -> T@545:17 in=PRetTypeArgFail@546:8
 548:43-548:44  expr  't' -> t@548:16 in=PRetTypeArgFail@546:8
-548:45-548:46  member  'g' -> (dependent) in=PRetTypeArgFail@546:8
+548:45-548:46  member  'g' -> (dependent) in=PRetTypeArgFail@546:8 held
 548:63-548:64  nns  'T' -> T@545:17 in=PRetTypeArgFail@546:8
 548:66-548:67  nns  'A' -> (dependent) q=548:63 in=PRetTypeArgFail@546:8 dep-lookup=type-member
 548:78-548:82  template  'Nope' -> (dependent) q=548:66 in=PRetTypeArgFail@546:8 dep-lookup=type-member
@@ -596,13 +596,13 @@
 606:8-606:9  type  'U' -> U@604:26 in=R8@605:8
 607:14-607:15  type  'T' -> T@604:17 in=R8@605:8
 608:7-608:8  expr  't' -> t@607:16 in=R8@605:8
-608:9-608:10  member  'g' -> (dependent) in=R8@605:8
+608:9-608:10  member  'g' -> (dependent) in=R8@605:8 held
 608:9-608:10  member  'g' -> NXX::g@597:7 key=partial:R8@605:8<NXX, void, false>
 609:16-609:17  nns  'T' -> T@604:17 in=R8@605:8
 609:19-609:20  type  'X' -> (dependent) q=609:16 in=R8@605:8 dep-lookup=type-member
 609:19-609:20  type  'X' -> NXX::X@598:9 key=partial:R8@605:8<NXX, void, false>
 610:29-610:30  expr  't' -> t@607:16 in=R8@605:8
-610:31-610:32  member  'g' -> (dependent) in=R8@605:8
+610:31-610:32  member  'g' -> (dependent) in=R8@605:8 held
 610:31-610:32  member  'g' -> NXX::g@597:7 key=partial:R8@605:8<NXX, void, false>
 610:45-610:46  type  'U' -> U@604:26 in=R8@605:8
 610:40-610:44  concept  'Any2' -> Any2@595:37 in=R8@605:8
@@ -615,7 +615,7 @@
 628:8-628:9  type  'U' -> U@626:26 in=R9@627:8
 629:14-629:15  type  'T' -> T@626:17 in=R9@627:8
 629:43-629:44  expr  't' -> t@629:16 in=R9@627:8
-629:45-629:46  member  'g' -> (dependent) in=R9@627:8
+629:45-629:46  member  'g' -> (dependent) in=R9@627:8 held
 629:45-629:46  member  'g' -> NXX::g@597:7 key=partial:R9@627:8<NXX, int &, false>
 629:59-629:60  type  'U' -> U@626:26 in=R9@627:8
 629:54-629:58  concept  'Any2' -> Any2@595:37 in=R9@627:8
@@ -624,13 +624,13 @@
 638:8-638:9  type  'U' -> U@636:26 in=R8Top@637:8
 639:14-639:15  type  'T' -> T@636:17 in=R8Top@637:8
 640:7-640:8  expr  't' -> t@639:16 in=R8Top@637:8
-640:9-640:10  member  'g' -> (dependent) in=R8Top@637:8
+640:9-640:10  member  'g' -> (dependent) in=R8Top@637:8 held
 640:9-640:10  member  'g' -> NXX::g@597:7 key=partial:R8Top@637:8<NXX, void, false>
 641:16-641:17  nns  'T' -> T@636:17 in=R8Top@637:8
 641:19-641:20  type  'X' -> (dependent) q=641:16 in=R8Top@637:8 dep-lookup=type-member
 641:19-641:20  type  'X' -> NXX::X@598:9 key=partial:R8Top@637:8<NXX, void, false>
 642:9-642:10  expr  't' -> t@639:16 in=R8Top@637:8
-642:11-642:12  member  'g' -> (dependent) in=R8Top@637:8
+642:11-642:12  member  'g' -> (dependent) in=R8Top@637:8 held
 642:11-642:12  member  'g' -> NXX::g@597:7 key=partial:R8Top@637:8<NXX, void, false>
 642:25-642:26  type  'U' -> U@636:26 in=R8Top@637:8
 642:20-642:24  concept  'Any2' -> Any2@595:37 in=R8Top@637:8
@@ -639,7 +639,7 @@
 652:8-652:9  type  'U' -> U@650:26 in=PRetTypeNameFail@651:8
 653:14-653:15  type  'T' -> T@650:17 in=PRetTypeNameFail@651:8
 653:23-653:24  expr  't' -> t@653:16 in=PRetTypeNameFail@651:8
-653:25-653:26  member  'g' -> (dependent) in=PRetTypeNameFail@651:8
+653:25-653:26  member  'g' -> (dependent) in=PRetTypeNameFail@651:8 held
 653:25-653:26  member  'g' -> NXX::g@597:7 key=partial:PRetTypeNameFail@651:8<NXX, H4, false>
 653:48-653:49  nns  'U' -> U@650:26 in=PRetTypeNameFail@651:8
 653:51-653:55  type  'Nope' -> (dependent) q=653:48 in=PRetTypeNameFail@651:8 dep-lookup=type-member

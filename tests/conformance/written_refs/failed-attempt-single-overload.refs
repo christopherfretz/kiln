@@ -3,14 +3,14 @@
 15:13-15:17  type  'Good' -> n::Good@12:8 in=(anonymous)@15:17
 18:10-18:14  type  'Good' -> n::Good@12:8 in=(anonymous)@18:14
 24:19-24:20  type  'T' -> T@23:16 in=CanTakeAdl@24:8
-24:38-24:42  expr  'take' -> (dependent) in=CanTakeAdl@24:8 def=0+adl
+24:38-24:42  expr  'take' -> (dependent) in=CanTakeAdl@24:8 held def=0+adl
 24:38-24:42  expr  'take' -> (unresolved) key=partial:CanTakeAdl@24:8<n::Bad, void> how=adl adl-ns=n@11:11 adl-cls=n::Bad@13:8 adl-bring=n@11:11<-n::Bad@13:8 routes=adl-ns(n@11:11->n::take@18:5) failed
 24:43-24:44  type  'T' -> T@23:16 in=CanTakeAdl@24:8
 24:22-24:28  template  'void_t' -> void_t@8:26 in=CanTakeAdl@24:8
 24:8-24:18  spec-target  'CanTakeAdl' -> CanTakeAdl@22:8 in=CanTakeAdl@24:8
 31:24-31:25  type  'T' -> T@30:16 in=CanAcceptStatic@31:8
 31:43-31:44  nns  'T' -> T@30:16 in=CanAcceptStatic@31:8
-31:46-31:52  expr  'accept' -> (dependent) q=31:43 in=CanAcceptStatic@31:8 dep-lookup=type-member
+31:46-31:52  expr  'accept' -> (dependent) q=31:43 in=CanAcceptStatic@31:8 dep-lookup=type-member held
 31:46-31:52  expr  'accept' -> n::Bad::accept@14:14 key=partial:CanAcceptStatic@31:8<n::Bad, void> failed
 31:53-31:54  nns  'n' -> n@11:11 in=CanAcceptStatic@31:8 routes=ord(::->n@11:11)
 31:56-31:59  type  'Bad' -> n::Bad@13:8 q=31:53 in=CanAcceptStatic@31:8 routes=qual(n@11:11->n::Bad@13:8)
@@ -18,10 +18,10 @@
 31:8-31:23  spec-target  'CanAcceptStatic' -> CanAcceptStatic@29:8 in=CanAcceptStatic@31:8
 38:23-38:24  type  'T' -> T@37:16 in=CanApplyMember@38:8
 38:50-38:51  type  'T' -> T@37:16 in=CanApplyMember@38:8
-38:42-38:49  expr  'declval' -> (dependent) in=CanApplyMember@38:8 def=1+adl
+38:42-38:49  expr  'declval' -> (dependent) in=CanApplyMember@38:8 held def=1+adl
 38:42-38:49  expr  'declval' def=declval@9:23
 38:42-38:49  expr  'declval' -> declval<n::Bad>@9:23 found=declval@9:23 key=partial:CanApplyMember@38:8<n::Bad, void> adl-ns= routes=ord(::->declval@9:23) failed
-38:55-38:60  member  'apply' -> (dependent) in=CanApplyMember@38:8
+38:55-38:60  member  'apply' -> (dependent) in=CanApplyMember@38:8 held
 38:55-38:60  member  'apply' -> n::Bad::apply@15:7 key=partial:CanApplyMember@38:8<n::Bad, void> failed
 38:61-38:62  nns  'n' -> n@11:11 in=CanApplyMember@38:8 routes=ord(::->n@11:11)
 38:64-38:67  type  'Bad' -> n::Bad@13:8 q=38:61 in=CanApplyMember@38:8 routes=qual(n@11:11->n::Bad@13:8)
@@ -29,10 +29,10 @@
 38:8-38:22  spec-target  'CanApplyMember' -> CanApplyMember@36:8 in=CanApplyMember@38:8
 45:23-45:24  type  'T' -> T@44:16 in=CanMutateConst@45:8
 45:56-45:57  type  'T' -> T@44:16 in=CanMutateConst@45:8
-45:42-45:49  expr  'declval' -> (dependent) in=CanMutateConst@45:8 def=1+adl
+45:42-45:49  expr  'declval' -> (dependent) in=CanMutateConst@45:8 held def=1+adl
 45:42-45:49  expr  'declval' def=declval@9:23
 45:42-45:49  expr  'declval' -> declval<const n::Bad &>@9:23 found=declval@9:23 key=partial:CanMutateConst@45:8<n::Bad, void> adl-ns= routes=ord(::->declval@9:23) failed
-45:63-45:69  member  'mutate' -> (dependent) in=CanMutateConst@45:8
+45:63-45:69  member  'mutate' -> (dependent) in=CanMutateConst@45:8 held
 45:63-45:69  member  'mutate' -> n::Bad::mutate@16:7 key=partial:CanMutateConst@45:8<n::Bad, void> failed
 45:26-45:32  template  'void_t' -> void_t@8:26 in=CanMutateConst@45:8
 45:8-45:22  spec-target  'CanMutateConst' -> CanMutateConst@43:8 in=CanMutateConst@45:8

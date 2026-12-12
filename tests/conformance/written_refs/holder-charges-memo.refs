@@ -66,7 +66,7 @@
 45:43-45:48  expr  'value' -> PS<int, f5_two>::value@38:78 spec=f5_two_f<int>@45:50
 45:20-45:22  template  'IC' -> IC@27:32 in=f5_two_f@45:50
 45:59-45:60  type  'T' -> T@45:17 in=(anonymous)@45:60
-46:54-46:62  expr  'f5_two_f' -> (dependent) in=f5_two_A@46:26 def=1+adl
+46:54-46:62  expr  'f5_two_f' -> (dependent) in=f5_two_A@46:26 held def=1+adl
 46:54-46:62  expr  'f5_two_f' def=f5_two_f@45:50
 46:54-46:62  expr  'f5_two_f' -> f5_two_f<int>@45:50 found=f5_two_f@45:50 spec=f5_two_A@46:26 adl-ns= routes=ord(::->f5_two_f@45:50)
 46:54-46:62  expr  'f5_two_f' -> f5_two_f<int>@45:50 found=f5_two_f@45:50 key=alias:f5_two_A@46:26<int> adl-ns= routes=ord(::->f5_two_f@45:50)
@@ -78,7 +78,7 @@
 46:76-46:77  operator  '+' -> (builtin) spec=f5_two_A@46:26 how=builtin routes=none
 46:76-46:77  operator  '+' -> (builtin) key=alias:f5_two_A@46:26<int> how=builtin routes=none
 46:37-46:39  template  'IC' -> IC@27:32 in=f5_two_A@46:26
-47:55-47:63  expr  'f5_two_f' -> (dependent) in=f5_two_A2@47:26 def=1+adl
+47:55-47:63  expr  'f5_two_f' -> (dependent) in=f5_two_A2@47:26 held def=1+adl
 47:55-47:63  expr  'f5_two_f' def=f5_two_f@45:50
 47:55-47:63  expr  'f5_two_f' -> f5_two_f<int>@45:50 found=f5_two_f@45:50 spec=f5_two_A2@47:26 adl-ns= routes=ord(::->f5_two_f@45:50)
 47:55-47:63  expr  'f5_two_f' -> f5_two_f<int>@45:50 found=f5_two_f@45:50 key=alias:f5_two_A2@47:26<int> adl-ns= routes=ord(::->f5_two_f@45:50)
@@ -103,7 +103,7 @@
 53:47-53:52  expr  'value' -> PS<int, f5_two_rev>::value@38:78 spec=f5_two_rev_f<int>@53:54
 53:20-53:22  template  'IC' -> IC@27:32 in=f5_two_rev_f@53:54
 53:67-53:68  type  'T' -> T@53:17 in=(anonymous)@53:68
-54:58-54:70  expr  'f5_two_rev_f' -> (dependent) in=f5_two_rev_A@54:26 def=1+adl
+54:58-54:70  expr  'f5_two_rev_f' -> (dependent) in=f5_two_rev_A@54:26 held def=1+adl
 54:58-54:70  expr  'f5_two_rev_f' def=f5_two_rev_f@53:54
 54:58-54:70  expr  'f5_two_rev_f' -> f5_two_rev_f<int>@53:54 found=f5_two_rev_f@53:54 spec=f5_two_rev_A@54:26 adl-ns= routes=ord(::->f5_two_rev_f@53:54)
 54:58-54:70  expr  'f5_two_rev_f' -> f5_two_rev_f<int>@53:54 found=f5_two_rev_f@53:54 key=alias:f5_two_rev_A@54:26<int> adl-ns= routes=ord(::->f5_two_rev_f@53:54)
@@ -115,7 +115,7 @@
 54:84-54:85  operator  '+' -> (builtin) spec=f5_two_rev_A@54:26 how=builtin routes=none
 54:84-54:85  operator  '+' -> (builtin) key=alias:f5_two_rev_A@54:26<int> how=builtin routes=none
 54:41-54:43  template  'IC' -> IC@27:32 in=f5_two_rev_A@54:26
-55:59-55:71  expr  'f5_two_rev_f' -> (dependent) in=f5_two_rev_A2@55:26 def=1+adl
+55:59-55:71  expr  'f5_two_rev_f' -> (dependent) in=f5_two_rev_A2@55:26 held def=1+adl
 55:59-55:71  expr  'f5_two_rev_f' def=f5_two_rev_f@53:54
 55:59-55:71  expr  'f5_two_rev_f' -> f5_two_rev_f<int>@53:54 found=f5_two_rev_f@53:54 spec=f5_two_rev_A2@55:26 adl-ns= routes=ord(::->f5_two_rev_f@53:54)
 55:59-55:71  expr  'f5_two_rev_f' -> f5_two_rev_f<int>@53:54 found=f5_two_rev_f@53:54 key=alias:f5_two_rev_A2@55:26<int> adl-ns= routes=ord(::->f5_two_rev_f@53:54)
@@ -142,7 +142,7 @@
 61:69-61:70  type  'T' -> T@61:17 in=(anonymous)@61:70
 62:24-62:37  expr  'f5_explicit_f' -> f5_explicit_f<int>@61:55 found=f5_explicit_f@61:55 in=static_assert@62:1 adl-ns= routes=ord(::->f5_explicit_f@61:55)
 62:43-62:48  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:62:15 in=static_assert@62:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-63:59-63:72  expr  'f5_explicit_f' -> (dependent) in=f5_explicit_A@63:26 def=1+adl
+63:59-63:72  expr  'f5_explicit_f' -> (dependent) in=f5_explicit_A@63:26 held def=1+adl
 63:59-63:72  expr  'f5_explicit_f' def=f5_explicit_f@61:55
 63:59-63:72  expr  'f5_explicit_f' -> f5_explicit_f<int>@61:55 found=f5_explicit_f@61:55 spec=f5_explicit_A@63:26 adl-ns= routes=ord(::->f5_explicit_f@61:55)
 63:59-63:72  expr  'f5_explicit_f' -> f5_explicit_f<int>@61:55 found=f5_explicit_f@61:55 key=alias:f5_explicit_A@63:26<int> adl-ns= routes=ord(::->f5_explicit_f@61:55)
@@ -165,13 +165,13 @@
 68:20-68:22  template  'IC' -> IC@27:32 in=f5_warm_g_f@68:53
 68:65-68:66  type  'T' -> T@68:17 in=(anonymous)@68:66
 69:37-69:38  type  'T' -> T@69:17 in=t@69:39
-69:54-69:65  expr  'f5_warm_g_f' -> (dependent) in=f5_warm_g_g@69:25 def=1+adl
+69:54-69:65  expr  'f5_warm_g_f' -> (dependent) in=f5_warm_g_g@69:25 held def=1+adl
 69:54-69:65  expr  'f5_warm_g_f' def=f5_warm_g_f@68:53
 69:54-69:65  expr  'f5_warm_g_f' -> f5_warm_g_f<int>@68:53 found=f5_warm_g_f@68:53 spec=f5_warm_g_g<int>@69:25 adl-ns= routes=ord(::->f5_warm_g_f@68:53)
 69:66-69:67  expr  't' -> t@69:39 in=f5_warm_g_g@69:25
 70:24-70:35  expr  'f5_warm_g_g' -> f5_warm_g_g<int>@69:25 found=f5_warm_g_g@69:25 in=static_assert@70:1 adl-ns= routes=ord(::->f5_warm_g_g@69:25)
 70:41-70:46  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:70:15 in=static_assert@70:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-71:57-71:68  expr  'f5_warm_g_g' -> (dependent) in=f5_warm_g_A@71:26 def=1+adl
+71:57-71:68  expr  'f5_warm_g_g' -> (dependent) in=f5_warm_g_A@71:26 held def=1+adl
 71:57-71:68  expr  'f5_warm_g_g' def=f5_warm_g_g@69:25
 71:57-71:68  expr  'f5_warm_g_g' -> f5_warm_g_g<int>@69:25 found=f5_warm_g_g@69:25 spec=f5_warm_g_A@71:26 adl-ns= routes=ord(::->f5_warm_g_g@69:25)
 71:57-71:68  expr  'f5_warm_g_g' -> f5_warm_g_g<int>@69:25 found=f5_warm_g_g@69:25 key=alias:f5_warm_g_A@71:26<int> adl-ns= routes=ord(::->f5_warm_g_g@69:25)
@@ -317,7 +317,7 @@
 118:49-118:54  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:118:15 in=static_assert@118:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 119:67-119:68  type  'T' -> T@119:17 in=f5_memfn_A@119:26
 119:56-119:66  nns  'f5_memfn_B' -> f5_memfn_B@117:27 in=f5_memfn_A@119:26
-119:71-119:74  expr  'get' -> (dependent) q=119:56 in=f5_memfn_A@119:26 dep-lookup=type-member
+119:71-119:74  expr  'get' -> (dependent) q=119:56 in=f5_memfn_A@119:26 dep-lookup=type-member held
 119:71-119:74  expr  'get' -> f5_memfn_B<int>::get@117:52 spec=f5_memfn_A@119:26
 119:71-119:74  expr  'get' -> f5_memfn_B<int>::get@117:52 key=alias:f5_memfn_A@119:26<int>
 119:79-119:84  expr  'value' -> (dependent) q=specifier:119:47 in=f5_memfn_A@119:26 dep-lookup=type-member
@@ -357,7 +357,7 @@
 132:45-132:50  expr  'value' -> PS<int, f5_mixed>::value@38:78 spec=f5_mixed_f<int>@132:52
 132:20-132:22  template  'IC' -> IC@27:32 in=f5_mixed_f@132:52
 132:63-132:64  type  'T' -> T@132:17 in=(anonymous)@132:64
-133:56-133:66  expr  'f5_mixed_f' -> (dependent) in=f5_mixed_A@133:26 def=1+adl
+133:56-133:66  expr  'f5_mixed_f' -> (dependent) in=f5_mixed_A@133:26 held def=1+adl
 133:56-133:66  expr  'f5_mixed_f' def=f5_mixed_f@132:52
 133:56-133:66  expr  'f5_mixed_f' -> f5_mixed_f<int>@132:52 found=f5_mixed_f@132:52 spec=f5_mixed_A@133:26 adl-ns= routes=ord(::->f5_mixed_f@132:52)
 133:56-133:66  expr  'f5_mixed_f' -> f5_mixed_f<int>@132:52 found=f5_mixed_f@132:52 key=alias:f5_mixed_A@133:26<int> adl-ns= routes=ord(::->f5_mixed_f@132:52)
@@ -369,7 +369,7 @@
 133:80-133:81  operator  '+' -> (builtin) spec=f5_mixed_A@133:26 how=builtin routes=none
 133:80-133:81  operator  '+' -> (builtin) key=alias:f5_mixed_A@133:26<int> how=builtin routes=none
 133:39-133:41  template  'IC' -> IC@27:32 in=f5_mixed_A@133:26
-134:50-134:60  expr  'f5_mixed_f' -> (dependent) in=f5_mixed_C@134:28 def=1+adl
+134:50-134:60  expr  'f5_mixed_f' -> (dependent) in=f5_mixed_C@134:28 held def=1+adl
 134:50-134:60  expr  'f5_mixed_f' def=f5_mixed_f@132:52
 134:50-134:60  expr  'f5_mixed_f' -> f5_mixed_f<int>@132:52 found=f5_mixed_f@132:52 spec=f5_mixed_C@134:28 adl-ns= routes=ord(::->f5_mixed_f@132:52)
 134:50-134:60  expr  'f5_mixed_f' -> f5_mixed_f<int>@132:52 found=f5_mixed_f@132:52 key=sat:f5_mixed_C@134:28<int> adl-ns= routes=ord(::->f5_mixed_f@132:52) unsatisfied
@@ -392,7 +392,7 @@
 140:49-140:54  expr  'value' -> PS<int, f5_mixed_rev>::value@38:78 spec=f5_mixed_rev_f<int>@140:56
 140:20-140:22  template  'IC' -> IC@27:32 in=f5_mixed_rev_f@140:56
 140:71-140:72  type  'T' -> T@140:17 in=(anonymous)@140:72
-141:60-141:74  expr  'f5_mixed_rev_f' -> (dependent) in=f5_mixed_rev_A@141:26 def=1+adl
+141:60-141:74  expr  'f5_mixed_rev_f' -> (dependent) in=f5_mixed_rev_A@141:26 held def=1+adl
 141:60-141:74  expr  'f5_mixed_rev_f' def=f5_mixed_rev_f@140:56
 141:60-141:74  expr  'f5_mixed_rev_f' -> f5_mixed_rev_f<int>@140:56 found=f5_mixed_rev_f@140:56 spec=f5_mixed_rev_A@141:26 adl-ns= routes=ord(::->f5_mixed_rev_f@140:56)
 141:60-141:74  expr  'f5_mixed_rev_f' -> f5_mixed_rev_f<int>@140:56 found=f5_mixed_rev_f@140:56 key=alias:f5_mixed_rev_A@141:26<int> adl-ns= routes=ord(::->f5_mixed_rev_f@140:56)
@@ -404,7 +404,7 @@
 141:88-141:89  operator  '+' -> (builtin) spec=f5_mixed_rev_A@141:26 how=builtin routes=none
 141:88-141:89  operator  '+' -> (builtin) key=alias:f5_mixed_rev_A@141:26<int> how=builtin routes=none
 141:43-141:45  template  'IC' -> IC@27:32 in=f5_mixed_rev_A@141:26
-142:54-142:68  expr  'f5_mixed_rev_f' -> (dependent) in=f5_mixed_rev_C@142:28 def=1+adl
+142:54-142:68  expr  'f5_mixed_rev_f' -> (dependent) in=f5_mixed_rev_C@142:28 held def=1+adl
 142:54-142:68  expr  'f5_mixed_rev_f' def=f5_mixed_rev_f@140:56
 142:54-142:68  expr  'f5_mixed_rev_f' -> f5_mixed_rev_f<int>@140:56 found=f5_mixed_rev_f@140:56 spec=f5_mixed_rev_C@142:28 adl-ns= routes=ord(::->f5_mixed_rev_f@140:56)
 142:54-142:68  expr  'f5_mixed_rev_f' -> f5_mixed_rev_f<int>@140:56 found=f5_mixed_rev_f@140:56 key=sat:f5_mixed_rev_C@142:28<int> adl-ns= routes=ord(::->f5_mixed_rev_f@140:56) unsatisfied
@@ -428,18 +428,18 @@
 151:20-151:22  template  'IC' -> IC@27:32 in=w_f_f@151:47
 151:53-151:54  type  'T' -> T@151:17 in=(anonymous)@151:54
 152:31-152:32  type  'T' -> T@152:17 in=t@152:33
-152:48-152:53  expr  'w_f_f' -> (dependent) in=w_f_g@152:25 def=1+adl
+152:48-152:53  expr  'w_f_f' -> (dependent) in=w_f_g@152:25 held def=1+adl
 152:48-152:53  expr  'w_f_f' def=w_f_f@151:47
 152:48-152:53  expr  'w_f_f' -> w_f_f<int>@151:47 found=w_f_f@151:47 spec=w_f_g<int>@152:25 adl-ns= routes=ord(::->w_f_f@151:47)
 152:54-152:55  expr  't' -> t@152:33 in=w_f_g@152:25
 153:31-153:32  type  'T' -> T@153:17 in=t@153:33
-153:48-153:53  expr  'w_f_g' -> (dependent) in=w_f_h@153:25 def=1+adl
+153:48-153:53  expr  'w_f_g' -> (dependent) in=w_f_h@153:25 held def=1+adl
 153:48-153:53  expr  'w_f_g' def=w_f_g@152:25
 153:48-153:53  expr  'w_f_g' -> w_f_g<int>@152:25 found=w_f_g@152:25 spec=w_f_h<int>@153:25 adl-ns= routes=ord(::->w_f_g@152:25)
 153:54-153:55  expr  't' -> t@153:33 in=w_f_h@153:25
 154:24-154:29  expr  'w_f_f' -> w_f_f<int>@151:47 found=w_f_f@151:47 in=static_assert@154:1 adl-ns= routes=ord(::->w_f_f@151:47)
 154:35-154:40  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:154:15 in=static_assert@154:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-155:51-155:56  expr  'w_f_h' -> (dependent) in=w_f_A@155:26 def=1+adl
+155:51-155:56  expr  'w_f_h' -> (dependent) in=w_f_A@155:26 held def=1+adl
 155:51-155:56  expr  'w_f_h' def=w_f_h@153:25
 155:51-155:56  expr  'w_f_h' -> w_f_h<int>@153:25 found=w_f_h@153:25 spec=w_f_A@155:26 adl-ns= routes=ord(::->w_f_h@153:25)
 155:51-155:56  expr  'w_f_h' -> w_f_h<int>@153:25 found=w_f_h@153:25 key=alias:w_f_A@155:26<int> adl-ns= routes=ord(::->w_f_h@153:25)
@@ -451,7 +451,7 @@
 155:70-155:71  operator  '+' -> (builtin) spec=w_f_A@155:26 how=builtin routes=none
 155:70-155:71  operator  '+' -> (builtin) key=alias:w_f_A@155:26<int> how=builtin routes=none
 155:34-155:36  template  'IC' -> IC@27:32 in=w_f_A@155:26
-156:45-156:50  expr  'w_f_h' -> (dependent) in=w_f_C@156:28 def=1+adl
+156:45-156:50  expr  'w_f_h' -> (dependent) in=w_f_C@156:28 held def=1+adl
 156:45-156:50  expr  'w_f_h' def=w_f_h@153:25
 156:45-156:50  expr  'w_f_h' -> w_f_h<int>@153:25 found=w_f_h@153:25 spec=w_f_C@156:28 adl-ns= routes=ord(::->w_f_h@153:25)
 156:45-156:50  expr  'w_f_h' -> w_f_h<int>@153:25 found=w_f_h@153:25 key=sat:w_f_C@156:28<int> adl-ns= routes=ord(::->w_f_h@153:25) unsatisfied
@@ -475,18 +475,18 @@
 159:20-159:22  template  'IC' -> IC@27:32 in=w_g_f@159:47
 159:53-159:54  type  'T' -> T@159:17 in=(anonymous)@159:54
 160:31-160:32  type  'T' -> T@160:17 in=t@160:33
-160:48-160:53  expr  'w_g_f' -> (dependent) in=w_g_g@160:25 def=1+adl
+160:48-160:53  expr  'w_g_f' -> (dependent) in=w_g_g@160:25 held def=1+adl
 160:48-160:53  expr  'w_g_f' def=w_g_f@159:47
 160:48-160:53  expr  'w_g_f' -> w_g_f<int>@159:47 found=w_g_f@159:47 spec=w_g_g<int>@160:25 adl-ns= routes=ord(::->w_g_f@159:47)
 160:54-160:55  expr  't' -> t@160:33 in=w_g_g@160:25
 161:31-161:32  type  'T' -> T@161:17 in=t@161:33
-161:48-161:53  expr  'w_g_g' -> (dependent) in=w_g_h@161:25 def=1+adl
+161:48-161:53  expr  'w_g_g' -> (dependent) in=w_g_h@161:25 held def=1+adl
 161:48-161:53  expr  'w_g_g' def=w_g_g@160:25
 161:48-161:53  expr  'w_g_g' -> w_g_g<int>@160:25 found=w_g_g@160:25 spec=w_g_h<int>@161:25 adl-ns= routes=ord(::->w_g_g@160:25)
 161:54-161:55  expr  't' -> t@161:33 in=w_g_h@161:25
 162:24-162:29  expr  'w_g_g' -> w_g_g<int>@160:25 found=w_g_g@160:25 in=static_assert@162:1 adl-ns= routes=ord(::->w_g_g@160:25)
 162:35-162:40  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:162:15 in=static_assert@162:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-163:51-163:56  expr  'w_g_h' -> (dependent) in=w_g_A@163:26 def=1+adl
+163:51-163:56  expr  'w_g_h' -> (dependent) in=w_g_A@163:26 held def=1+adl
 163:51-163:56  expr  'w_g_h' def=w_g_h@161:25
 163:51-163:56  expr  'w_g_h' -> w_g_h<int>@161:25 found=w_g_h@161:25 spec=w_g_A@163:26 adl-ns= routes=ord(::->w_g_h@161:25)
 163:51-163:56  expr  'w_g_h' -> w_g_h<int>@161:25 found=w_g_h@161:25 key=alias:w_g_A@163:26<int> adl-ns= routes=ord(::->w_g_h@161:25)
@@ -498,7 +498,7 @@
 163:70-163:71  operator  '+' -> (builtin) spec=w_g_A@163:26 how=builtin routes=none
 163:70-163:71  operator  '+' -> (builtin) key=alias:w_g_A@163:26<int> how=builtin routes=none
 163:34-163:36  template  'IC' -> IC@27:32 in=w_g_A@163:26
-164:45-164:50  expr  'w_g_h' -> (dependent) in=w_g_C@164:28 def=1+adl
+164:45-164:50  expr  'w_g_h' -> (dependent) in=w_g_C@164:28 held def=1+adl
 164:45-164:50  expr  'w_g_h' def=w_g_h@161:25
 164:45-164:50  expr  'w_g_h' -> w_g_h<int>@161:25 found=w_g_h@161:25 spec=w_g_C@164:28 adl-ns= routes=ord(::->w_g_h@161:25)
 164:45-164:50  expr  'w_g_h' -> w_g_h<int>@161:25 found=w_g_h@161:25 key=sat:w_g_C@164:28<int> adl-ns= routes=ord(::->w_g_h@161:25) unsatisfied
@@ -522,18 +522,18 @@
 167:20-167:22  template  'IC' -> IC@27:32 in=w_h_f@167:47
 167:53-167:54  type  'T' -> T@167:17 in=(anonymous)@167:54
 168:31-168:32  type  'T' -> T@168:17 in=t@168:33
-168:48-168:53  expr  'w_h_f' -> (dependent) in=w_h_g@168:25 def=1+adl
+168:48-168:53  expr  'w_h_f' -> (dependent) in=w_h_g@168:25 held def=1+adl
 168:48-168:53  expr  'w_h_f' def=w_h_f@167:47
 168:48-168:53  expr  'w_h_f' -> w_h_f<int>@167:47 found=w_h_f@167:47 spec=w_h_g<int>@168:25 adl-ns= routes=ord(::->w_h_f@167:47)
 168:54-168:55  expr  't' -> t@168:33 in=w_h_g@168:25
 169:31-169:32  type  'T' -> T@169:17 in=t@169:33
-169:48-169:53  expr  'w_h_g' -> (dependent) in=w_h_h@169:25 def=1+adl
+169:48-169:53  expr  'w_h_g' -> (dependent) in=w_h_h@169:25 held def=1+adl
 169:48-169:53  expr  'w_h_g' def=w_h_g@168:25
 169:48-169:53  expr  'w_h_g' -> w_h_g<int>@168:25 found=w_h_g@168:25 spec=w_h_h<int>@169:25 adl-ns= routes=ord(::->w_h_g@168:25)
 169:54-169:55  expr  't' -> t@169:33 in=w_h_h@169:25
 170:24-170:29  expr  'w_h_h' -> w_h_h<int>@169:25 found=w_h_h@169:25 in=static_assert@170:1 adl-ns= routes=ord(::->w_h_h@169:25)
 170:35-170:40  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:170:15 in=static_assert@170:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-171:51-171:56  expr  'w_h_h' -> (dependent) in=w_h_A@171:26 def=1+adl
+171:51-171:56  expr  'w_h_h' -> (dependent) in=w_h_A@171:26 held def=1+adl
 171:51-171:56  expr  'w_h_h' def=w_h_h@169:25
 171:51-171:56  expr  'w_h_h' -> w_h_h<int>@169:25 found=w_h_h@169:25 spec=w_h_A@171:26 adl-ns= routes=ord(::->w_h_h@169:25)
 171:51-171:56  expr  'w_h_h' -> w_h_h<int>@169:25 found=w_h_h@169:25 key=alias:w_h_A@171:26<int> adl-ns= routes=ord(::->w_h_h@169:25)
@@ -545,7 +545,7 @@
 171:70-171:71  operator  '+' -> (builtin) spec=w_h_A@171:26 how=builtin routes=none
 171:70-171:71  operator  '+' -> (builtin) key=alias:w_h_A@171:26<int> how=builtin routes=none
 171:34-171:36  template  'IC' -> IC@27:32 in=w_h_A@171:26
-172:45-172:50  expr  'w_h_h' -> (dependent) in=w_h_C@172:28 def=1+adl
+172:45-172:50  expr  'w_h_h' -> (dependent) in=w_h_C@172:28 held def=1+adl
 172:45-172:50  expr  'w_h_h' def=w_h_h@169:25
 172:45-172:50  expr  'w_h_h' -> w_h_h<int>@169:25 found=w_h_h@169:25 spec=w_h_C@172:28 adl-ns= routes=ord(::->w_h_h@169:25)
 172:45-172:50  expr  'w_h_h' -> w_h_h<int>@169:25 found=w_h_h@169:25 key=sat:w_h_C@172:28<int> adl-ns= routes=ord(::->w_h_h@169:25) unsatisfied
@@ -572,16 +572,16 @@
 176:20-176:22  template  'IC' -> IC@27:32 in=w_ps_f@176:48
 176:55-176:56  type  'T' -> T@176:17 in=(anonymous)@176:56
 177:32-177:33  type  'T' -> T@177:17 in=t@177:34
-177:49-177:55  expr  'w_ps_f' -> (dependent) in=w_ps_g@177:25 def=1+adl
+177:49-177:55  expr  'w_ps_f' -> (dependent) in=w_ps_g@177:25 held def=1+adl
 177:49-177:55  expr  'w_ps_f' def=w_ps_f@176:48
 177:49-177:55  expr  'w_ps_f' -> w_ps_f<int>@176:48 found=w_ps_f@176:48 spec=w_ps_g<int>@177:25 adl-ns= routes=ord(::->w_ps_f@176:48)
 177:56-177:57  expr  't' -> t@177:34 in=w_ps_g@177:25
 178:32-178:33  type  'T' -> T@178:17 in=t@178:34
-178:49-178:55  expr  'w_ps_g' -> (dependent) in=w_ps_h@178:25 def=1+adl
+178:49-178:55  expr  'w_ps_g' -> (dependent) in=w_ps_h@178:25 held def=1+adl
 178:49-178:55  expr  'w_ps_g' def=w_ps_g@177:25
 178:49-178:55  expr  'w_ps_g' -> w_ps_g<int>@177:25 found=w_ps_g@177:25 spec=w_ps_h<int>@178:25 adl-ns= routes=ord(::->w_ps_g@177:25)
 178:56-178:57  expr  't' -> t@178:34 in=w_ps_h@178:25
-179:52-179:58  expr  'w_ps_h' -> (dependent) in=w_ps_A@179:26 def=1+adl
+179:52-179:58  expr  'w_ps_h' -> (dependent) in=w_ps_A@179:26 held def=1+adl
 179:52-179:58  expr  'w_ps_h' def=w_ps_h@178:25
 179:52-179:58  expr  'w_ps_h' -> w_ps_h<int>@178:25 found=w_ps_h@178:25 spec=w_ps_A@179:26 adl-ns= routes=ord(::->w_ps_h@178:25)
 179:52-179:58  expr  'w_ps_h' -> w_ps_h<int>@178:25 found=w_ps_h@178:25 key=alias:w_ps_A@179:26<int> adl-ns= routes=ord(::->w_ps_h@178:25)
@@ -593,7 +593,7 @@
 179:72-179:73  operator  '+' -> (builtin) spec=w_ps_A@179:26 how=builtin routes=none
 179:72-179:73  operator  '+' -> (builtin) key=alias:w_ps_A@179:26<int> how=builtin routes=none
 179:35-179:37  template  'IC' -> IC@27:32 in=w_ps_A@179:26
-180:46-180:52  expr  'w_ps_h' -> (dependent) in=w_ps_C@180:28 def=1+adl
+180:46-180:52  expr  'w_ps_h' -> (dependent) in=w_ps_C@180:28 held def=1+adl
 180:46-180:52  expr  'w_ps_h' def=w_ps_h@178:25
 180:46-180:52  expr  'w_ps_h' -> w_ps_h<int>@178:25 found=w_ps_h@178:25 spec=w_ps_C@180:28 adl-ns= routes=ord(::->w_ps_h@178:25)
 180:46-180:52  expr  'w_ps_h' -> w_ps_h<int>@178:25 found=w_ps_h@178:25 key=sat:w_ps_C@180:28<int> adl-ns= routes=ord(::->w_ps_h@178:25) unsatisfied
@@ -619,18 +619,18 @@
 184:24-184:30  expr  'w_fg_f' -> w_fg_f<int>@183:48 found=w_fg_f@183:48 in=static_assert@184:1 adl-ns= routes=ord(::->w_fg_f@183:48)
 184:36-184:41  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:184:15 in=static_assert@184:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 185:32-185:33  type  'T' -> T@185:17 in=t@185:34
-185:49-185:55  expr  'w_fg_f' -> (dependent) in=w_fg_g@185:25 def=1+adl
+185:49-185:55  expr  'w_fg_f' -> (dependent) in=w_fg_g@185:25 held def=1+adl
 185:49-185:55  expr  'w_fg_f' def=w_fg_f@183:48
 185:49-185:55  expr  'w_fg_f' -> w_fg_f<int>@183:48 found=w_fg_f@183:48 spec=w_fg_g<int>@185:25 adl-ns= routes=ord(::->w_fg_f@183:48)
 185:56-185:57  expr  't' -> t@185:34 in=w_fg_g@185:25
 186:24-186:30  expr  'w_fg_g' -> w_fg_g<int>@185:25 found=w_fg_g@185:25 in=static_assert@186:1 adl-ns= routes=ord(::->w_fg_g@185:25)
 186:36-186:41  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:186:15 in=static_assert@186:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 187:32-187:33  type  'T' -> T@187:17 in=t@187:34
-187:49-187:55  expr  'w_fg_g' -> (dependent) in=w_fg_h@187:25 def=1+adl
+187:49-187:55  expr  'w_fg_g' -> (dependent) in=w_fg_h@187:25 held def=1+adl
 187:49-187:55  expr  'w_fg_g' def=w_fg_g@185:25
 187:49-187:55  expr  'w_fg_g' -> w_fg_g<int>@185:25 found=w_fg_g@185:25 spec=w_fg_h<int>@187:25 adl-ns= routes=ord(::->w_fg_g@185:25)
 187:56-187:57  expr  't' -> t@187:34 in=w_fg_h@187:25
-188:52-188:58  expr  'w_fg_h' -> (dependent) in=w_fg_A@188:26 def=1+adl
+188:52-188:58  expr  'w_fg_h' -> (dependent) in=w_fg_A@188:26 held def=1+adl
 188:52-188:58  expr  'w_fg_h' def=w_fg_h@187:25
 188:52-188:58  expr  'w_fg_h' -> w_fg_h<int>@187:25 found=w_fg_h@187:25 spec=w_fg_A@188:26 adl-ns= routes=ord(::->w_fg_h@187:25)
 188:52-188:58  expr  'w_fg_h' -> w_fg_h<int>@187:25 found=w_fg_h@187:25 key=alias:w_fg_A@188:26<int> adl-ns= routes=ord(::->w_fg_h@187:25)
@@ -642,7 +642,7 @@
 188:72-188:73  operator  '+' -> (builtin) spec=w_fg_A@188:26 how=builtin routes=none
 188:72-188:73  operator  '+' -> (builtin) key=alias:w_fg_A@188:26<int> how=builtin routes=none
 188:35-188:37  template  'IC' -> IC@27:32 in=w_fg_A@188:26
-189:46-189:52  expr  'w_fg_h' -> (dependent) in=w_fg_C@189:28 def=1+adl
+189:46-189:52  expr  'w_fg_h' -> (dependent) in=w_fg_C@189:28 held def=1+adl
 189:46-189:52  expr  'w_fg_h' def=w_fg_h@187:25
 189:46-189:52  expr  'w_fg_h' -> w_fg_h<int>@187:25 found=w_fg_h@187:25 spec=w_fg_C@189:28 adl-ns= routes=ord(::->w_fg_h@187:25)
 189:46-189:52  expr  'w_fg_h' -> w_fg_h<int>@187:25 found=w_fg_h@187:25 key=sat:w_fg_C@189:28<int> adl-ns= routes=ord(::->w_fg_h@187:25) unsatisfied
@@ -666,20 +666,20 @@
 192:20-192:22  template  'IC' -> IC@27:32 in=w_gh_f@192:48
 192:55-192:56  type  'T' -> T@192:17 in=(anonymous)@192:56
 193:32-193:33  type  'T' -> T@193:17 in=t@193:34
-193:49-193:55  expr  'w_gh_f' -> (dependent) in=w_gh_g@193:25 def=1+adl
+193:49-193:55  expr  'w_gh_f' -> (dependent) in=w_gh_g@193:25 held def=1+adl
 193:49-193:55  expr  'w_gh_f' def=w_gh_f@192:48
 193:49-193:55  expr  'w_gh_f' -> w_gh_f<int>@192:48 found=w_gh_f@192:48 spec=w_gh_g<int>@193:25 adl-ns= routes=ord(::->w_gh_f@192:48)
 193:56-193:57  expr  't' -> t@193:34 in=w_gh_g@193:25
 194:24-194:30  expr  'w_gh_g' -> w_gh_g<int>@193:25 found=w_gh_g@193:25 in=static_assert@194:1 adl-ns= routes=ord(::->w_gh_g@193:25)
 194:36-194:41  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:194:15 in=static_assert@194:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 195:32-195:33  type  'T' -> T@195:17 in=t@195:34
-195:49-195:55  expr  'w_gh_g' -> (dependent) in=w_gh_h@195:25 def=1+adl
+195:49-195:55  expr  'w_gh_g' -> (dependent) in=w_gh_h@195:25 held def=1+adl
 195:49-195:55  expr  'w_gh_g' def=w_gh_g@193:25
 195:49-195:55  expr  'w_gh_g' -> w_gh_g<int>@193:25 found=w_gh_g@193:25 spec=w_gh_h<int>@195:25 adl-ns= routes=ord(::->w_gh_g@193:25)
 195:56-195:57  expr  't' -> t@195:34 in=w_gh_h@195:25
 196:24-196:30  expr  'w_gh_h' -> w_gh_h<int>@195:25 found=w_gh_h@195:25 in=static_assert@196:1 adl-ns= routes=ord(::->w_gh_h@195:25)
 196:36-196:41  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:196:15 in=static_assert@196:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-197:52-197:58  expr  'w_gh_h' -> (dependent) in=w_gh_A@197:26 def=1+adl
+197:52-197:58  expr  'w_gh_h' -> (dependent) in=w_gh_A@197:26 held def=1+adl
 197:52-197:58  expr  'w_gh_h' def=w_gh_h@195:25
 197:52-197:58  expr  'w_gh_h' -> w_gh_h<int>@195:25 found=w_gh_h@195:25 spec=w_gh_A@197:26 adl-ns= routes=ord(::->w_gh_h@195:25)
 197:52-197:58  expr  'w_gh_h' -> w_gh_h<int>@195:25 found=w_gh_h@195:25 key=alias:w_gh_A@197:26<int> adl-ns= routes=ord(::->w_gh_h@195:25)
@@ -691,7 +691,7 @@
 197:72-197:73  operator  '+' -> (builtin) spec=w_gh_A@197:26 how=builtin routes=none
 197:72-197:73  operator  '+' -> (builtin) key=alias:w_gh_A@197:26<int> how=builtin routes=none
 197:35-197:37  template  'IC' -> IC@27:32 in=w_gh_A@197:26
-198:46-198:52  expr  'w_gh_h' -> (dependent) in=w_gh_C@198:28 def=1+adl
+198:46-198:52  expr  'w_gh_h' -> (dependent) in=w_gh_C@198:28 held def=1+adl
 198:46-198:52  expr  'w_gh_h' def=w_gh_h@195:25
 198:46-198:52  expr  'w_gh_h' -> w_gh_h<int>@195:25 found=w_gh_h@195:25 spec=w_gh_C@198:28 adl-ns= routes=ord(::->w_gh_h@195:25)
 198:46-198:52  expr  'w_gh_h' -> w_gh_h<int>@195:25 found=w_gh_h@195:25 key=sat:w_gh_C@198:28<int> adl-ns= routes=ord(::->w_gh_h@195:25) unsatisfied
@@ -717,18 +717,18 @@
 202:24-202:30  expr  'w_fh_f' -> w_fh_f<int>@201:48 found=w_fh_f@201:48 in=static_assert@202:1 adl-ns= routes=ord(::->w_fh_f@201:48)
 202:36-202:41  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:202:15 in=static_assert@202:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 203:32-203:33  type  'T' -> T@203:17 in=t@203:34
-203:49-203:55  expr  'w_fh_f' -> (dependent) in=w_fh_g@203:25 def=1+adl
+203:49-203:55  expr  'w_fh_f' -> (dependent) in=w_fh_g@203:25 held def=1+adl
 203:49-203:55  expr  'w_fh_f' def=w_fh_f@201:48
 203:49-203:55  expr  'w_fh_f' -> w_fh_f<int>@201:48 found=w_fh_f@201:48 spec=w_fh_g<int>@203:25 adl-ns= routes=ord(::->w_fh_f@201:48)
 203:56-203:57  expr  't' -> t@203:34 in=w_fh_g@203:25
 204:32-204:33  type  'T' -> T@204:17 in=t@204:34
-204:49-204:55  expr  'w_fh_g' -> (dependent) in=w_fh_h@204:25 def=1+adl
+204:49-204:55  expr  'w_fh_g' -> (dependent) in=w_fh_h@204:25 held def=1+adl
 204:49-204:55  expr  'w_fh_g' def=w_fh_g@203:25
 204:49-204:55  expr  'w_fh_g' -> w_fh_g<int>@203:25 found=w_fh_g@203:25 spec=w_fh_h<int>@204:25 adl-ns= routes=ord(::->w_fh_g@203:25)
 204:56-204:57  expr  't' -> t@204:34 in=w_fh_h@204:25
 205:24-205:30  expr  'w_fh_h' -> w_fh_h<int>@204:25 found=w_fh_h@204:25 in=static_assert@205:1 adl-ns= routes=ord(::->w_fh_h@204:25)
 205:36-205:41  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:205:15 in=static_assert@205:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-206:52-206:58  expr  'w_fh_h' -> (dependent) in=w_fh_A@206:26 def=1+adl
+206:52-206:58  expr  'w_fh_h' -> (dependent) in=w_fh_A@206:26 held def=1+adl
 206:52-206:58  expr  'w_fh_h' def=w_fh_h@204:25
 206:52-206:58  expr  'w_fh_h' -> w_fh_h<int>@204:25 found=w_fh_h@204:25 spec=w_fh_A@206:26 adl-ns= routes=ord(::->w_fh_h@204:25)
 206:52-206:58  expr  'w_fh_h' -> w_fh_h<int>@204:25 found=w_fh_h@204:25 key=alias:w_fh_A@206:26<int> adl-ns= routes=ord(::->w_fh_h@204:25)
@@ -740,7 +740,7 @@
 206:72-206:73  operator  '+' -> (builtin) spec=w_fh_A@206:26 how=builtin routes=none
 206:72-206:73  operator  '+' -> (builtin) key=alias:w_fh_A@206:26<int> how=builtin routes=none
 206:35-206:37  template  'IC' -> IC@27:32 in=w_fh_A@206:26
-207:46-207:52  expr  'w_fh_h' -> (dependent) in=w_fh_C@207:28 def=1+adl
+207:46-207:52  expr  'w_fh_h' -> (dependent) in=w_fh_C@207:28 held def=1+adl
 207:46-207:52  expr  'w_fh_h' def=w_fh_h@204:25
 207:46-207:52  expr  'w_fh_h' -> w_fh_h<int>@204:25 found=w_fh_h@204:25 spec=w_fh_C@207:28 adl-ns= routes=ord(::->w_fh_h@204:25)
 207:46-207:52  expr  'w_fh_h' -> w_fh_h<int>@204:25 found=w_fh_h@204:25 key=sat:w_fh_C@207:28<int> adl-ns= routes=ord(::->w_fh_h@204:25) unsatisfied
@@ -766,20 +766,20 @@
 211:24-211:31  expr  'w_fgh_f' -> w_fgh_f<int>@210:49 found=w_fgh_f@210:49 in=static_assert@211:1 adl-ns= routes=ord(::->w_fgh_f@210:49)
 211:37-211:42  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:211:15 in=static_assert@211:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 212:33-212:34  type  'T' -> T@212:17 in=t@212:35
-212:50-212:57  expr  'w_fgh_f' -> (dependent) in=w_fgh_g@212:25 def=1+adl
+212:50-212:57  expr  'w_fgh_f' -> (dependent) in=w_fgh_g@212:25 held def=1+adl
 212:50-212:57  expr  'w_fgh_f' def=w_fgh_f@210:49
 212:50-212:57  expr  'w_fgh_f' -> w_fgh_f<int>@210:49 found=w_fgh_f@210:49 spec=w_fgh_g<int>@212:25 adl-ns= routes=ord(::->w_fgh_f@210:49)
 212:58-212:59  expr  't' -> t@212:35 in=w_fgh_g@212:25
 213:24-213:31  expr  'w_fgh_g' -> w_fgh_g<int>@212:25 found=w_fgh_g@212:25 in=static_assert@213:1 adl-ns= routes=ord(::->w_fgh_g@212:25)
 213:37-213:42  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:213:15 in=static_assert@213:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 214:33-214:34  type  'T' -> T@214:17 in=t@214:35
-214:50-214:57  expr  'w_fgh_g' -> (dependent) in=w_fgh_h@214:25 def=1+adl
+214:50-214:57  expr  'w_fgh_g' -> (dependent) in=w_fgh_h@214:25 held def=1+adl
 214:50-214:57  expr  'w_fgh_g' def=w_fgh_g@212:25
 214:50-214:57  expr  'w_fgh_g' -> w_fgh_g<int>@212:25 found=w_fgh_g@212:25 spec=w_fgh_h<int>@214:25 adl-ns= routes=ord(::->w_fgh_g@212:25)
 214:58-214:59  expr  't' -> t@214:35 in=w_fgh_h@214:25
 215:24-215:31  expr  'w_fgh_h' -> w_fgh_h<int>@214:25 found=w_fgh_h@214:25 in=static_assert@215:1 adl-ns= routes=ord(::->w_fgh_h@214:25)
 215:37-215:42  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:215:15 in=static_assert@215:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-216:53-216:60  expr  'w_fgh_h' -> (dependent) in=w_fgh_A@216:26 def=1+adl
+216:53-216:60  expr  'w_fgh_h' -> (dependent) in=w_fgh_A@216:26 held def=1+adl
 216:53-216:60  expr  'w_fgh_h' def=w_fgh_h@214:25
 216:53-216:60  expr  'w_fgh_h' -> w_fgh_h<int>@214:25 found=w_fgh_h@214:25 spec=w_fgh_A@216:26 adl-ns= routes=ord(::->w_fgh_h@214:25)
 216:53-216:60  expr  'w_fgh_h' -> w_fgh_h<int>@214:25 found=w_fgh_h@214:25 key=alias:w_fgh_A@216:26<int> adl-ns= routes=ord(::->w_fgh_h@214:25)
@@ -791,7 +791,7 @@
 216:74-216:75  operator  '+' -> (builtin) spec=w_fgh_A@216:26 how=builtin routes=none
 216:74-216:75  operator  '+' -> (builtin) key=alias:w_fgh_A@216:26<int> how=builtin routes=none
 216:36-216:38  template  'IC' -> IC@27:32 in=w_fgh_A@216:26
-217:47-217:54  expr  'w_fgh_h' -> (dependent) in=w_fgh_C@217:28 def=1+adl
+217:47-217:54  expr  'w_fgh_h' -> (dependent) in=w_fgh_C@217:28 held def=1+adl
 217:47-217:54  expr  'w_fgh_h' def=w_fgh_h@214:25
 217:47-217:54  expr  'w_fgh_h' -> w_fgh_h<int>@214:25 found=w_fgh_h@214:25 spec=w_fgh_C@217:28 adl-ns= routes=ord(::->w_fgh_h@214:25)
 217:47-217:54  expr  'w_fgh_h' -> w_fgh_h<int>@214:25 found=w_fgh_h@214:25 key=sat:w_fgh_C@217:28<int> adl-ns= routes=ord(::->w_fgh_h@214:25) unsatisfied
@@ -820,20 +820,20 @@
 222:24-222:31  expr  'w_all_f' -> w_all_f<int>@221:49 found=w_all_f@221:49 in=static_assert@222:1 adl-ns= routes=ord(::->w_all_f@221:49)
 222:37-222:42  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:222:15 in=static_assert@222:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 223:33-223:34  type  'T' -> T@223:17 in=t@223:35
-223:50-223:57  expr  'w_all_f' -> (dependent) in=w_all_g@223:25 def=1+adl
+223:50-223:57  expr  'w_all_f' -> (dependent) in=w_all_g@223:25 held def=1+adl
 223:50-223:57  expr  'w_all_f' def=w_all_f@221:49
 223:50-223:57  expr  'w_all_f' -> w_all_f<int>@221:49 found=w_all_f@221:49 spec=w_all_g<int>@223:25 adl-ns= routes=ord(::->w_all_f@221:49)
 223:58-223:59  expr  't' -> t@223:35 in=w_all_g@223:25
 224:24-224:31  expr  'w_all_g' -> w_all_g<int>@223:25 found=w_all_g@223:25 in=static_assert@224:1 adl-ns= routes=ord(::->w_all_g@223:25)
 224:37-224:42  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:224:15 in=static_assert@224:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 225:33-225:34  type  'T' -> T@225:17 in=t@225:35
-225:50-225:57  expr  'w_all_g' -> (dependent) in=w_all_h@225:25 def=1+adl
+225:50-225:57  expr  'w_all_g' -> (dependent) in=w_all_h@225:25 held def=1+adl
 225:50-225:57  expr  'w_all_g' def=w_all_g@223:25
 225:50-225:57  expr  'w_all_g' -> w_all_g<int>@223:25 found=w_all_g@223:25 spec=w_all_h<int>@225:25 adl-ns= routes=ord(::->w_all_g@223:25)
 225:58-225:59  expr  't' -> t@225:35 in=w_all_h@225:25
 226:24-226:31  expr  'w_all_h' -> w_all_h<int>@225:25 found=w_all_h@225:25 in=static_assert@226:1 adl-ns= routes=ord(::->w_all_h@225:25)
 226:37-226:42  expr  'value' -> IC<int, 2>::value@27:56 q=specifier:226:15 in=static_assert@226:1 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
-227:53-227:60  expr  'w_all_h' -> (dependent) in=w_all_A@227:26 def=1+adl
+227:53-227:60  expr  'w_all_h' -> (dependent) in=w_all_A@227:26 held def=1+adl
 227:53-227:60  expr  'w_all_h' def=w_all_h@225:25
 227:53-227:60  expr  'w_all_h' -> w_all_h<int>@225:25 found=w_all_h@225:25 spec=w_all_A@227:26 adl-ns= routes=ord(::->w_all_h@225:25)
 227:53-227:60  expr  'w_all_h' -> w_all_h<int>@225:25 found=w_all_h@225:25 key=alias:w_all_A@227:26<int> adl-ns= routes=ord(::->w_all_h@225:25)
@@ -845,7 +845,7 @@
 227:74-227:75  operator  '+' -> (builtin) spec=w_all_A@227:26 how=builtin routes=none
 227:74-227:75  operator  '+' -> (builtin) key=alias:w_all_A@227:26<int> how=builtin routes=none
 227:36-227:38  template  'IC' -> IC@27:32 in=w_all_A@227:26
-228:47-228:54  expr  'w_all_h' -> (dependent) in=w_all_C@228:28 def=1+adl
+228:47-228:54  expr  'w_all_h' -> (dependent) in=w_all_C@228:28 held def=1+adl
 228:47-228:54  expr  'w_all_h' def=w_all_h@225:25
 228:47-228:54  expr  'w_all_h' -> w_all_h<int>@225:25 found=w_all_h@225:25 spec=w_all_C@228:28 adl-ns= routes=ord(::->w_all_h@225:25)
 228:47-228:54  expr  'w_all_h' -> w_all_h<int>@225:25 found=w_all_h@225:25 key=sat:w_all_C@228:28<int> adl-ns= routes=ord(::->w_all_h@225:25) unsatisfied

@@ -34,7 +34,7 @@
 14:50-14:51  type  'T' -> T@14:16 in=Defaulted@14:27
 15:45-15:46  type  'T' -> T@15:16 in=Begins@15:27
 15:52-15:53  expr  'a' -> a@15:47 in=Begins@15:27
-15:54-15:59  member  'begin' -> (dependent) in=Begins@15:27
+15:54-15:59  member  'begin' -> (dependent) in=Begins@15:27 held
 15:54-15:59  member  'begin' -> S<Has>::begin@8:7 spec=Begins@15:27
 15:54-15:59  member  'begin' -> (unresolved) key=sat:Begins@15:27<S<Lacks>> unsatisfied
 15:54-15:59  member  'begin' -> (unresolved) key=sat:Begins@15:27<S<Missing>> unsatisfied

@@ -66,7 +66,7 @@
 46:63-46:65  template  'IC' -> IC@28:32 in=f4_fn_decl_B::get@46:54
 47:71-47:72  type  'T' -> T@47:17 in=f4_fn_decl_A@47:26
 47:58-47:70  nns  'f4_fn_decl_B' -> f4_fn_decl_B@46:27 in=f4_fn_decl_A@47:26
-47:75-47:78  expr  'get' -> (dependent) q=47:58 in=f4_fn_decl_A@47:26 dep-lookup=type-member
+47:75-47:78  expr  'get' -> (dependent) q=47:58 in=f4_fn_decl_A@47:26 dep-lookup=type-member held
 47:75-47:78  expr  'get' -> f4_fn_decl_B<int>::get@46:54 spec=f4_fn_decl_A@47:26
 47:75-47:78  expr  'get' -> f4_fn_decl_B<int>::get@46:54 key=alias:f4_fn_decl_A@47:26<int>
 47:83-47:88  expr  'value' -> (dependent) q=specifier:47:49 in=f4_fn_decl_A@47:26 dep-lookup=type-member
@@ -87,7 +87,7 @@
 52:51-52:53  template  'IC' -> IC@28:32 in=f4_fn_B::get@52:42
 53:61-53:62  type  'T' -> T@53:17 in=f4_fn_A@53:26
 53:53-53:60  template  'f4_fn_B' -> f4_fn_B@52:27 in=f4_fn_A@53:26
-53:66-53:69  member  'get' -> (dependent) in=f4_fn_A@53:26
+53:66-53:69  member  'get' -> (dependent) in=f4_fn_A@53:26 held
 53:66-53:69  member  'get' -> f4_fn_B<int>::get@52:42 spec=f4_fn_A@53:26
 53:66-53:69  member  'get' -> f4_fn_B<int>::get@52:42 key=alias:f4_fn_A@53:26<int>
 53:74-53:79  expr  'value' -> (dependent) q=specifier:53:44 in=f4_fn_A@53:26 dep-lookup=type-member
@@ -110,7 +110,7 @@
 59:44-59:46  template  'IC' -> IC@28:32 in=f4_memtmpl_B::get@59:34
 61:71-61:72  type  'T' -> T@61:17 in=f4_memtmpl_A@61:26
 61:58-61:70  nns  'f4_memtmpl_B' -> f4_memtmpl_B@58:27 in=f4_memtmpl_A@61:26
-61:75-61:78  expr  'get' -> (dependent) q=61:58 in=f4_memtmpl_A@61:26 dep-lookup=type-member
+61:75-61:78  expr  'get' -> (dependent) q=61:58 in=f4_memtmpl_A@61:26 dep-lookup=type-member held
 61:75-61:78  expr  'get' -> f4_memtmpl_B<int>::get<int>@59:34 found=f4_memtmpl_B<int>::get@59:34 spec=f4_memtmpl_A@61:26
 61:75-61:78  expr  'get' -> f4_memtmpl_B<int>::get<int>@59:34 found=f4_memtmpl_B<int>::get@59:34 key=alias:f4_memtmpl_A@61:26<int>
 61:84-61:89  expr  'value' -> (dependent) q=specifier:61:49 in=f4_memtmpl_A@61:26 dep-lookup=type-member
@@ -251,7 +251,7 @@
 105:70-105:71  expr  'x' -> x@105:32 in=f4_defarg_B::get@105:24
 107:60-107:61  type  'T' -> T@107:17 in=f4_defarg_A@107:26
 107:48-107:59  nns  'f4_defarg_B' -> f4_defarg_B@104:27 in=f4_defarg_A@107:26
-107:64-107:67  expr  'get' -> (dependent) q=107:48 in=f4_defarg_A@107:26 dep-lookup=type-member
+107:64-107:67  expr  'get' -> (dependent) q=107:48 in=f4_defarg_A@107:26 dep-lookup=type-member held
 107:64-107:67  expr  'get' -> f4_defarg_B<int>::get@105:24 spec=f4_defarg_A@107:26
 107:64-107:67  expr  'get' -> f4_defarg_B<int>::get@105:24 key=alias:f4_defarg_A@107:26<int>
 107:70-107:71  operator  '+' -> (dependent) in=f4_defarg_A@107:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
@@ -270,7 +270,7 @@
 112:94-112:96  operator  '==' -> (builtin) spec=f4_excspec_B<int>::get@112:54 how=builtin routes=none
 113:71-113:72  type  'T' -> T@113:17 in=f4_excspec_A@113:26
 113:58-113:70  nns  'f4_excspec_B' -> f4_excspec_B@112:27 in=f4_excspec_A@113:26
-113:75-113:78  expr  'get' -> (dependent) q=113:58 in=f4_excspec_A@113:26 dep-lookup=type-member
+113:75-113:78  expr  'get' -> (dependent) q=113:58 in=f4_excspec_A@113:26 dep-lookup=type-member held
 113:75-113:78  expr  'get' -> f4_excspec_B<int>::get@112:54 spec=f4_excspec_A@113:26
 113:75-113:78  expr  'get' -> f4_excspec_B<int>::get@112:54 key=alias:f4_excspec_A@113:26<int>
 113:41-113:43  template  'IC' -> IC@28:32 in=f4_excspec_A@113:26
@@ -286,9 +286,9 @@
 122:43-122:44  type  'T' -> T@122:17 in=(anonymous)@122:44
 122:76-122:77  type  'T' -> T@122:17 in=f4_fn_decl_call_g@122:25
 122:58-122:75  nns  'f4_fn_decl_call_B' -> f4_fn_decl_call_B@119:27 in=f4_fn_decl_call_g@122:25
-122:80-122:83  expr  'get' -> (dependent) q=122:58 in=f4_fn_decl_call_g@122:25 dep-lookup=type-member
+122:80-122:83  expr  'get' -> (dependent) q=122:58 in=f4_fn_decl_call_g@122:25 dep-lookup=type-member held
 122:80-122:83  expr  'get' -> f4_fn_decl_call_B<int>::get@120:15 spec=f4_fn_decl_call_g<int>@122:25
-123:63-123:80  expr  'f4_fn_decl_call_g' -> (dependent) in=f4_fn_decl_call_A@123:26 def=1+adl
+123:63-123:80  expr  'f4_fn_decl_call_g' -> (dependent) in=f4_fn_decl_call_A@123:26 held def=1+adl
 123:63-123:80  expr  'f4_fn_decl_call_g' def=f4_fn_decl_call_g@122:25
 123:63-123:80  expr  'f4_fn_decl_call_g' -> f4_fn_decl_call_g<int>@122:25 found=f4_fn_decl_call_g@122:25 spec=f4_fn_decl_call_A@123:26 adl-ns= routes=ord(::->f4_fn_decl_call_g@122:25)
 123:63-123:80  expr  'f4_fn_decl_call_g' -> f4_fn_decl_call_g<int>@122:25 found=f4_fn_decl_call_g@122:25 key=alias:f4_fn_decl_call_A@123:26<int> adl-ns= routes=ord(::->f4_fn_decl_call_g@122:25)
@@ -314,7 +314,7 @@
 128:51-128:55  type  'type' -> (dependent) q=128:29 in=f4_typedef_call_g@128:56 dep-lookup=type-member
 128:51-128:55  type  'type' -> f4_typedef_call_B<int>::type@127:53 spec=f4_typedef_call_g<int>@128:56
 128:74-128:75  type  'T' -> T@128:17 in=(anonymous)@128:75
-129:63-129:80  expr  'f4_typedef_call_g' -> (dependent) in=f4_typedef_call_A@129:26 def=1+adl
+129:63-129:80  expr  'f4_typedef_call_g' -> (dependent) in=f4_typedef_call_A@129:26 held def=1+adl
 129:63-129:80  expr  'f4_typedef_call_g' def=f4_typedef_call_g@128:56
 129:63-129:80  expr  'f4_typedef_call_g' -> f4_typedef_call_g<int>@128:56 found=f4_typedef_call_g@128:56 spec=f4_typedef_call_A@129:26 adl-ns= routes=ord(::->f4_typedef_call_g@128:56)
 129:63-129:80  expr  'f4_typedef_call_g' -> f4_typedef_call_g<int>@128:56 found=f4_typedef_call_g@128:56 key=alias:f4_typedef_call_A@129:26<int> adl-ns= routes=ord(::->f4_typedef_call_g@128:56)
@@ -339,7 +339,7 @@
 134:35-134:36  type  'T' -> T@134:17 in=f4_base_call_g@134:38
 134:20-134:34  template  'f4_base_call_B' -> f4_base_call_B@133:27 in=f4_base_call_g@134:38
 134:53-134:54  type  'T' -> T@134:17 in=(anonymous)@134:54
-135:60-135:74  expr  'f4_base_call_g' -> (dependent) in=f4_base_call_A@135:26 def=1+adl
+135:60-135:74  expr  'f4_base_call_g' -> (dependent) in=f4_base_call_A@135:26 held def=1+adl
 135:60-135:74  expr  'f4_base_call_g' def=f4_base_call_g@134:38
 135:60-135:74  expr  'f4_base_call_g' -> f4_base_call_g<int>@134:38 found=f4_base_call_g@134:38 spec=f4_base_call_A@135:26 adl-ns= routes=ord(::->f4_base_call_g@134:38)
 135:60-135:74  expr  'f4_base_call_g' -> f4_base_call_g<int>@134:38 found=f4_base_call_g@134:38 key=alias:f4_base_call_A@135:26<int> adl-ns= routes=ord(::->f4_base_call_g@134:38)
@@ -365,7 +365,7 @@
 140:56-140:71  nns  'f4_field_call_B' -> f4_field_call_B@139:27 in=f4_field_call_g@140:25
 140:76-140:77  expr  'f' -> (dependent) q=140:56 in=f4_field_call_g@140:25 dep-lookup=type-member
 140:76-140:77  expr  'f' -> f4_field_call_B<int>::f@139:82 spec=f4_field_call_g<int>@140:25
-141:61-141:76  expr  'f4_field_call_g' -> (dependent) in=f4_field_call_A@141:26 def=1+adl
+141:61-141:76  expr  'f4_field_call_g' -> (dependent) in=f4_field_call_A@141:26 held def=1+adl
 141:61-141:76  expr  'f4_field_call_g' def=f4_field_call_g@140:25
 141:61-141:76  expr  'f4_field_call_g' -> f4_field_call_g<int>@140:25 found=f4_field_call_g@140:25 spec=f4_field_call_A@141:26 adl-ns= routes=ord(::->f4_field_call_g@140:25)
 141:61-141:76  expr  'f4_field_call_g' -> f4_field_call_g<int>@140:25 found=f4_field_call_g@140:25 key=alias:f4_field_call_A@141:26<int> adl-ns= routes=ord(::->f4_field_call_g@140:25)
@@ -393,7 +393,7 @@
 148:54-148:58  type  'type' -> (dependent) q=148:50 in=f4_nested_call_g@148:59 dep-lookup=type-member
 148:54-148:58  type  'type' -> f4_nested_call_B<int>::In::type@146:21 spec=f4_nested_call_g<int>@148:59
 148:76-148:77  type  'T' -> T@148:17 in=(anonymous)@148:77
-149:62-149:78  expr  'f4_nested_call_g' -> (dependent) in=f4_nested_call_A@149:26 def=1+adl
+149:62-149:78  expr  'f4_nested_call_g' -> (dependent) in=f4_nested_call_A@149:26 held def=1+adl
 149:62-149:78  expr  'f4_nested_call_g' def=f4_nested_call_g@148:59
 149:62-149:78  expr  'f4_nested_call_g' -> f4_nested_call_g<int>@148:59 found=f4_nested_call_g@148:59 spec=f4_nested_call_A@149:26 adl-ns= routes=ord(::->f4_nested_call_g@148:59)
 149:62-149:78  expr  'f4_nested_call_g' -> f4_nested_call_g<int>@148:59 found=f4_nested_call_g@148:59 key=alias:f4_nested_call_A@149:26<int> adl-ns= routes=ord(::->f4_nested_call_g@148:59)
@@ -417,7 +417,7 @@
 154:39-154:40  type  'T' -> T@154:17 in=(anonymous)@154:40
 154:68-154:69  type  'T' -> T@154:17 in=f4_var_call_g@154:25
 154:54-154:67  expr  'f4_var_call_v' -> f4_var_call_v@153:55 in=f4_var_call_g@154:25
-155:59-155:72  expr  'f4_var_call_g' -> (dependent) in=f4_var_call_A@155:26 def=1+adl
+155:59-155:72  expr  'f4_var_call_g' -> (dependent) in=f4_var_call_A@155:26 held def=1+adl
 155:59-155:72  expr  'f4_var_call_g' def=f4_var_call_g@154:25
 155:59-155:72  expr  'f4_var_call_g' -> f4_var_call_g<int>@154:25 found=f4_var_call_g@154:25 spec=f4_var_call_A@155:26 adl-ns= routes=ord(::->f4_var_call_g@154:25)
 155:59-155:72  expr  'f4_var_call_g' -> f4_var_call_g<int>@154:25 found=f4_var_call_g@154:25 key=alias:f4_var_call_A@155:26<int> adl-ns= routes=ord(::->f4_var_call_g@154:25)
@@ -441,9 +441,9 @@
 160:38-160:39  type  'T' -> T@160:17 in=(anonymous)@160:39
 160:66-160:67  type  'T' -> T@160:17 in=f4_fn_call_g@160:25
 160:53-160:65  template  'f4_fn_call_B' -> f4_fn_call_B@159:27 in=f4_fn_call_g@160:25
-160:71-160:74  member  'get' -> (dependent) in=f4_fn_call_g@160:25
+160:71-160:74  member  'get' -> (dependent) in=f4_fn_call_g@160:25 held
 160:71-160:74  member  'get' -> f4_fn_call_B<int>::get@159:47 spec=f4_fn_call_g<int>@160:25
-161:58-161:70  expr  'f4_fn_call_g' -> (dependent) in=f4_fn_call_A@161:26 def=1+adl
+161:58-161:70  expr  'f4_fn_call_g' -> (dependent) in=f4_fn_call_A@161:26 held def=1+adl
 161:58-161:70  expr  'f4_fn_call_g' def=f4_fn_call_g@160:25
 161:58-161:70  expr  'f4_fn_call_g' -> f4_fn_call_g<int>@160:25 found=f4_fn_call_g@160:25 spec=f4_fn_call_A@161:26 adl-ns= routes=ord(::->f4_fn_call_g@160:25)
 161:58-161:70  expr  'f4_fn_call_g' -> f4_fn_call_g<int>@160:25 found=f4_fn_call_g@160:25 key=alias:f4_fn_call_A@161:26<int> adl-ns= routes=ord(::->f4_fn_call_g@160:25)
@@ -469,10 +469,10 @@
 168:43-168:44  type  'T' -> T@168:17 in=t@168:45
 168:78-168:79  type  'T' -> T@168:17 in=f4_memtmpl_call_g@168:25
 168:60-168:77  nns  'f4_memtmpl_call_B' -> f4_memtmpl_call_B@165:27 in=f4_memtmpl_call_g@168:25
-168:82-168:85  expr  'get' -> (dependent) q=168:60 in=f4_memtmpl_call_g@168:25 dep-lookup=type-member
+168:82-168:85  expr  'get' -> (dependent) q=168:60 in=f4_memtmpl_call_g@168:25 dep-lookup=type-member held
 168:82-168:85  expr  'get' -> f4_memtmpl_call_B<int>::get<int>@166:34 found=f4_memtmpl_call_B<int>::get@166:34 spec=f4_memtmpl_call_g<int>@168:25
 168:86-168:87  expr  't' -> t@168:45 in=f4_memtmpl_call_g@168:25
-169:63-169:80  expr  'f4_memtmpl_call_g' -> (dependent) in=f4_memtmpl_call_A@169:26 def=1+adl
+169:63-169:80  expr  'f4_memtmpl_call_g' -> (dependent) in=f4_memtmpl_call_A@169:26 held def=1+adl
 169:63-169:80  expr  'f4_memtmpl_call_g' def=f4_memtmpl_call_g@168:25
 169:63-169:80  expr  'f4_memtmpl_call_g' -> f4_memtmpl_call_g<int>@168:25 found=f4_memtmpl_call_g@168:25 spec=f4_memtmpl_call_A@169:26 adl-ns= routes=ord(::->f4_memtmpl_call_g@168:25)
 169:63-169:80  expr  'f4_memtmpl_call_g' -> f4_memtmpl_call_g<int>@168:25 found=f4_memtmpl_call_g@168:25 key=alias:f4_memtmpl_call_A@169:26<int> adl-ns= routes=ord(::->f4_memtmpl_call_g@168:25)
@@ -498,7 +498,7 @@
 174:77-174:78  expr  'v' -> (dependent) q=174:56 in=f4_static_call_g@174:25 dep-lookup=type-member
 174:77-174:78  expr  'v' -> f4_static_call_B<int>::v@173:67 spec=f4_static_call_g<int>@174:25
 174:48-174:50  template  'IC' -> IC@28:32 in=f4_static_call_g@174:25
-175:62-175:78  expr  'f4_static_call_g' -> (dependent) in=f4_static_call_A@175:26 def=1+adl
+175:62-175:78  expr  'f4_static_call_g' -> (dependent) in=f4_static_call_A@175:26 held def=1+adl
 175:62-175:78  expr  'f4_static_call_g' def=f4_static_call_g@174:25
 175:62-175:78  expr  'f4_static_call_g' -> f4_static_call_g<int>@174:25 found=f4_static_call_g@174:25 spec=f4_static_call_A@175:26 adl-ns= routes=ord(::->f4_static_call_g@174:25)
 175:62-175:78  expr  'f4_static_call_g' -> f4_static_call_g<int>@174:25 found=f4_static_call_g@174:25 key=alias:f4_static_call_A@175:26<int> adl-ns= routes=ord(::->f4_static_call_g@174:25)
@@ -522,10 +522,10 @@
 182:42-182:43  type  'T' -> T@182:17 in=(anonymous)@182:43
 182:73-182:74  type  'T' -> T@182:17 in=f4_defarg_call_g@182:25
 182:56-182:72  nns  'f4_defarg_call_B' -> f4_defarg_call_B@179:27 in=f4_defarg_call_g@182:25
-182:77-182:80  expr  'get' -> (dependent) q=182:56 in=f4_defarg_call_g@182:25 dep-lookup=type-member
+182:77-182:80  expr  'get' -> (dependent) q=182:56 in=f4_defarg_call_g@182:25 dep-lookup=type-member held
 182:77-182:80  expr  'get' -> f4_defarg_call_B<int>::get@180:24 spec=f4_defarg_call_g<int>@182:25
 182:48-182:50  template  'IC' -> IC@28:32 in=f4_defarg_call_g@182:25
-183:62-183:78  expr  'f4_defarg_call_g' -> (dependent) in=f4_defarg_call_A@183:26 def=1+adl
+183:62-183:78  expr  'f4_defarg_call_g' -> (dependent) in=f4_defarg_call_A@183:26 held def=1+adl
 183:62-183:78  expr  'f4_defarg_call_g' def=f4_defarg_call_g@182:25
 183:62-183:78  expr  'f4_defarg_call_g' -> f4_defarg_call_g<int>@182:25 found=f4_defarg_call_g@182:25 spec=f4_defarg_call_A@183:26 adl-ns= routes=ord(::->f4_defarg_call_g@182:25)
 183:62-183:78  expr  'f4_defarg_call_g' -> f4_defarg_call_g<int>@182:25 found=f4_defarg_call_g@182:25 key=alias:f4_defarg_call_A@183:26<int> adl-ns= routes=ord(::->f4_defarg_call_g@182:25)
@@ -550,10 +550,10 @@
 188:43-188:44  type  'T' -> T@188:17 in=(anonymous)@188:44
 188:84-188:85  type  'T' -> T@188:17 in=f4_excspec_call_g@188:25
 188:66-188:83  nns  'f4_excspec_call_B' -> f4_excspec_call_B@187:27 in=f4_excspec_call_g@188:25
-188:88-188:91  expr  'get' -> (dependent) q=188:66 in=f4_excspec_call_g@188:25 dep-lookup=type-member
+188:88-188:91  expr  'get' -> (dependent) q=188:66 in=f4_excspec_call_g@188:25 dep-lookup=type-member held
 188:88-188:91  expr  'get' -> f4_excspec_call_B<int>::get@187:59 spec=f4_excspec_call_g<int>@188:25
 188:49-188:51  template  'IC' -> IC@28:32 in=f4_excspec_call_g@188:25
-189:63-189:80  expr  'f4_excspec_call_g' -> (dependent) in=f4_excspec_call_A@189:26 def=1+adl
+189:63-189:80  expr  'f4_excspec_call_g' -> (dependent) in=f4_excspec_call_A@189:26 held def=1+adl
 189:63-189:80  expr  'f4_excspec_call_g' def=f4_excspec_call_g@188:25
 189:63-189:80  expr  'f4_excspec_call_g' -> f4_excspec_call_g<int>@188:25 found=f4_excspec_call_g@188:25 spec=f4_excspec_call_A@189:26 adl-ns= routes=ord(::->f4_excspec_call_g@188:25)
 189:63-189:80  expr  'f4_excspec_call_g' -> f4_excspec_call_g<int>@188:25 found=f4_excspec_call_g@188:25 key=alias:f4_excspec_call_A@189:26<int> adl-ns= routes=ord(::->f4_excspec_call_g@188:25)

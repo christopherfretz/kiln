@@ -5,21 +5,21 @@
 55:19-55:27  base  'AmbBase1' -> AmbBase1@49:8 in=AmbBases@55:8
 55:29-55:37  base  'AmbBase2' -> AmbBase2@52:8 in=AmbBases@55:8
 70:45-70:46  type  'T' -> T@70:16 in=ADtor@70:25
-70:52-70:53  type  'Q' -> (dependent) tilde=70:51 in=ADtor@70:25
+70:52-70:53  type  'Q' -> (dependent) tilde=70:51 in=ADtor@70:25 held
 70:52-70:53  type  'Q' -> (unresolved) found=NonType::Q@33:7 key=alias:ADtor@70:25<NonType> naming=NonType@29:8 failed
 70:52-70:53  type  'Q' -> (unresolved) found=SameBase1::Q@38:9 key=alias:ADtor@70:25<SameBases> naming=SameBases@43:8 failed
 70:52-70:53  type  'Q' -> (unresolved) found=WrongType::Q@25:9 key=alias:ADtor@70:25<WrongType> naming=WrongType@21:8 failed
 70:52-70:53  type  'Q' -> (unresolved) key=alias:ADtor@70:25<AmbBases> naming=AmbBases@55:8 failed
 70:52-70:53  type  'Q' -> (unresolved) key=alias:ADtor@70:25<Missing> naming=Missing@13:8 failed
 71:41-71:42  type  'T' -> T@71:16 in=WDtor@71:61
-71:48-71:49  type  'Q' -> (dependent) tilde=71:47 in=WDtor@71:61
+71:48-71:49  type  'Q' -> (dependent) tilde=71:47 in=WDtor@71:61 held
 71:48-71:49  type  'Q' -> (unresolved) found=SameBase1::Q@38:9 key=default:WDtor@71:61<SameBases>#1 naming=SameBases@43:8 failed
 71:48-71:49  type  'Q' -> (unresolved) found=WrongType::Q@25:9 key=default:WDtor@71:61<WrongType>#1 naming=WrongType@21:8 failed
 71:48-71:49  type  'Q' -> (unresolved) key=default:WDtor@71:61<AmbBases>#1 naming=AmbBases@55:8 failed
 71:48-71:49  type  'Q' -> (unresolved) key=default:WDtor@71:61<Missing>#1 naming=Missing@13:8 failed
 75:32-75:33  type  'T' -> T@75:16 in=PDtor@75:26
 75:54-75:55  type  'T' -> T@75:16 in=PDtor@75:26
-75:61-75:62  type  'Q' -> (dependent) tilde=75:60 in=PDtor@75:26
+75:61-75:62  type  'Q' -> (dependent) tilde=75:60 in=PDtor@75:26 held
 75:61-75:62  type  'Q' -> (unresolved) found=SameBase1::Q@38:9 key=partial:PDtor@75:26<SameBases, void> naming=SameBases@43:8 failed
 75:61-75:62  type  'Q' -> (unresolved) found=WrongType::Q@25:9 key=partial:PDtor@75:26<WrongType, void> naming=WrongType@21:8 failed
 75:61-75:62  type  'Q' -> (unresolved) key=partial:PDtor@75:26<AmbBases, void> naming=AmbBases@55:8 failed
@@ -27,7 +27,7 @@
 75:35-75:41  template  'void_t' -> void_t@8:26 in=PDtor@75:26
 75:26-75:31  spec-target  'PDtor' -> PDtor@72:40 in=PDtor@75:26
 78:49-78:50  type  'T' -> T@78:16 in=ADtorTmpl@78:25
-78:56-78:57  type  'M' -> (dependent) tilde=78:55 in=ADtorTmpl@78:25
+78:56-78:57  type  'M' -> (dependent) tilde=78:55 in=ADtorTmpl@78:25 held
 78:56-78:57  type  'M' -> (unresolved) found=WrongTmpl::M@65:26 key=alias:ADtorTmpl@78:25<WrongTmpl> naming=WrongTmpl@61:8 failed
 81:48-81:49  type  'T' -> T@81:16 in=AMemConv@81:25
 81:59-81:60  type  'T' -> T@81:16 in=AMemConv@81:25
@@ -35,14 +35,14 @@
 81:81-81:82  nns  'T' -> T@81:16 in=AMemConv@81:25
 81:84-81:85  type  'R' -> (dependent) q=81:81 in=AMemConv@81:25 dep-lookup=type-member
 81:84-81:85  type  'R' -> (unresolved) key=alias:AMemConv@81:25<Missing> naming=Missing@13:8 failed
-81:63-81:85  member  'operator typename T::R' -> (dependent) q=81:54 in=AMemConv@81:25 dep-lookup=type-member
+81:63-81:85  member  'operator typename T::R' -> (dependent) q=81:54 in=AMemConv@81:25 dep-lookup=type-member held
 82:41-82:42  type  'T' -> T@82:16 in=WMemConv@83:8
 82:52-82:53  type  'T' -> T@82:16 in=WMemConv@83:8
 82:47-82:51  nns  'Base' -> Base@9:26 in=WMemConv@83:8
 82:74-82:75  nns  'T' -> T@82:16 in=WMemConv@83:8
 82:77-82:78  type  'R' -> (dependent) q=82:74 in=WMemConv@83:8 dep-lookup=type-member
 82:77-82:78  type  'R' -> (unresolved) key=default:WMemConv@83:8<Missing>#1 naming=Missing@13:8 failed
-82:56-82:78  member  'operator typename T::R' -> (dependent) q=82:47 in=WMemConv@83:8 dep-lookup=type-member
+82:56-82:78  member  'operator typename T::R' -> (dependent) q=82:47 in=WMemConv@83:8 dep-lookup=type-member held
 86:47-86:48  nns  'T' -> T@86:16 in=AQualConv@86:25
 86:68-86:69  nns  'T' -> T@86:16 in=AQualConv@86:25
 86:71-86:72  type  'R' -> (dependent) q=86:68 in=AQualConv@86:25 dep-lookup=type-member

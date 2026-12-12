@@ -2,12 +2,12 @@
 11:15-11:16  nns  'n' -> n@7:11 in=Der2@11:8 routes=ord(::->n@7:11)
 11:18-11:19  base  'S' -> n::S@8:27 q=11:15 in=Der2@11:8 routes=qual(n@7:11->n::S@8:27)
 13:39-13:40  nns  'T' -> T@13:17 in=A@13:26
-13:42-13:43  expr  's' -> (dependent) q=13:39 in=A@13:26 dep-lookup=type-member
+13:42-13:43  expr  's' -> (dependent) q=13:39 in=A@13:26 dep-lookup=type-member held
 13:42-13:43  expr  's' -> n::S<int>::s@8:42 spec=A@13:26
 13:42-13:43  expr  's' -> n::S<int>::s@8:42 spec=A@13:26 naming=Der2@11:8
 13:42-13:43  expr  's' -> n::S<int>::s@8:42 spec=A@13:26 naming=Der<n::S<int>>@10:27
 14:44-14:45  nns  'T' -> T@14:17 in=call@14:25
-14:47-14:48  expr  's' -> (dependent) q=14:44 in=call@14:25 dep-lookup=type-member
+14:47-14:48  expr  's' -> (dependent) q=14:44 in=call@14:25 dep-lookup=type-member held
 14:47-14:48  expr  's' -> n::S<int>::s@8:42 spec=call<Der<n::S<int>>>@14:25 naming=Der<n::S<int>>@10:27
 14:47-14:48  expr  's' -> n::S<int>::s@8:42 spec=call<n::S<int>>@14:25
 20:18-20:26  base  'LeafBase' -> LeafBase@16:8 in=LeafDer@20:8
@@ -75,10 +75,10 @@
 37:48-37:49  operator  '+' -> (builtin) spec=Host<MidDer>::run@37:7 how=builtin routes=none
 40:50-40:51  type  'T' -> T@40:17 in=HasS@40:28
 40:58-40:59  nns  'T' -> T@40:17 in=HasS@40:28
-40:61-40:62  expr  's' -> (dependent) q=40:58 in=HasS@40:28 dep-lookup=type-member
+40:61-40:62  expr  's' -> (dependent) q=40:58 in=HasS@40:28 dep-lookup=type-member held
 40:61-40:62  expr  's' -> n::S<int>::s@8:42 spec=HasS@40:28 naming=Both@41:8
 40:66-40:67  expr  't' -> t@40:53 in=HasS@40:28
-40:68-40:69  member  'f' -> (dependent) in=HasS@40:28
+40:68-40:69  member  'f' -> (dependent) in=HasS@40:28 held
 40:68-40:69  member  'f' -> MidBase::f@23:7 spec=HasS@40:28 naming=Both@41:8
 41:15-41:16  nns  'n' -> n@7:11 in=Both@41:8 routes=ord(::->n@7:11)
 41:18-41:19  base  'S' -> n::S@8:27 q=41:15 in=Both@41:8 routes=qual(n@7:11->n::S@8:27)

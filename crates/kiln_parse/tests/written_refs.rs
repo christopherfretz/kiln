@@ -40107,7 +40107,8 @@ using u6 = Ctor<T6, Src2>;
 /// function's body read by a constant evaluation (`CF<int>`) and a generic
 /// lambda's body whose call operator is specialized after its declaration
 /// ended (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
-/// inline function), charged through the body closure (WP-4641).
+/// inline function), charged through the body closure (WP-4641) in every
+/// order (WP-5089).
 const WP5062_NS_CHARGED: [&str; 53] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
@@ -40288,8 +40289,8 @@ static_assert(k35::value == {yes} && k36::value == {yes} && k37::value == {yes})
 static_assert(k38::value == {yes} && k39::value == {yes} && k40::value == {yes});
 static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(o44, bool));
 static_assert(__is_same(c42, decltype(lamv)) && __is_same(c43, decltype(lamk)));
-static_assert(g45::value == {yes} && g46::value == {yes} && g47::value == {yes});
-static_assert(g48::value == {yes} && k49::value == {yes} && k50::value == {yes});
+static_assert(k45::value == {yes} && k46::value == {yes} && k47::value == {yes});
+static_assert(k48::value == {yes} && k49::value == {yes} && k50::value == {yes});
 static_assert(k51::value == {yes});
 static_assert(__is_same(k56, Meta) == {yes});
 static_assert(__is_same(k57, Meta) == {yes} && __is_same(k58, Meta) == {yes});
@@ -40334,11 +40335,13 @@ static_assert(k64::value == {yes});
 /// every extent, and, through the body closure (WP-4641), the readers of a
 /// class member's declaration, of a `constexpr` function's or generic
 /// lambda's body, and of a proved trait or `sizeof` over a class whose fact
-/// such a body formed. A variable whose initializer read a missed class
+/// such a body formed; a lambda in a default template argument whose body
+/// names a missed alias (`XB16I`..`XB16K`), through its call operator's
+/// pattern bit (WP-5089). A variable whose initializer read a missed class
 /// charges through its own bit (WP-5058) where it is read before its
 /// definition (`XA11`, `XA11S`) or by a template-head default argument
 /// (`XB4`).
-const WP5062_COVERAGE_CHARGED: [&str; 57] = [
+const WP5062_COVERAGE_CHARGED: [&str; 60] = [
     "alias:XA10<E9>",
     "alias:Ret<UA1>",
     "alias:Ret<UA2>",
@@ -40391,6 +40394,9 @@ const WP5062_COVERAGE_CHARGED: [&str; 57] = [
     "alias:XB16E<int>",
     "alias:XB16F<int>",
     "alias:XB16G<int>",
+    "alias:XB16I<int>",
+    "alias:XB16J<int>",
+    "alias:XB16K<int>",
     "alias:XS8<int>",
     "alias:XS9<int>",
     "alias:XS10<int>",
@@ -40441,9 +40447,10 @@ static_assert(gB1::value == {yes} && (gB2::value == 1) == {yes} && gB3::value ==
 static_assert((gB4b::value == 1) == {yes} && gB5::value == {yes} && __is_same(gB6, Meta) == {yes});
 static_assert(__is_same(gB7, Meta) == {yes} && gB8::value == {yes} && __is_same(gB9, Meta) == {yes});
 static_assert(__is_same(gB10, Meta) == {yes} && gB11::value == {yes} && gB12::value == {yes});
-static_assert(__is_same(gB13, Meta) == {yes} && gB16a::value == {yes} && gB16b::value == {yes});
-static_assert(gB16c::value == {yes} && gB16d::value == {yes} && gB16e::value == {yes} && gB16f::value == {yes});
-static_assert(gB16g::value == {yes} && gB16h::value == {yes} && kSG::value == {yes} && kLC::value == {yes});
+static_assert(__is_same(gB13, Meta) == {yes} && kB16a::value == {yes} && kB16b::value == {yes});
+static_assert(kB16c::value == {yes} && kB16d::value == {yes} && kB16e::value == {yes} && kB16f::value == {yes});
+static_assert(kB16g::value == {yes} && gB16h::value == {yes} && kSG::value == {yes} && kLC::value == {yes});
+static_assert(kB16i::value == {yes} && kB16j::value == {yes} && kB16k::value == {yes});
 static_assert(oO1::value && oO2::value && oO3::value && __is_same(oO4, IC<bool, true>));
 static_assert(kQ1::value == {yes} && kQ2::value == {yes} && kQ3::value == {yes});
 static_assert(kR1::value == {yes} && kR2::value == {yes} && kR3::value == {yes});
@@ -40477,6 +40484,164 @@ static_assert(oLCC::value);
                     Some(&Some(a12v)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
+            }
+        }
+    }
+}
+
+/// WP-5089: the eight positions of a generic lambda whose call operator is
+/// specialized after the declaration containing the lambda-expression has
+/// ended (design row B16), as `(declaration, call)`; `{L}` is the
+/// lambda-expression. The concept definition's reader is
+/// `IC<bool, C16<T>>`.
+const WP5089_POSITIONS: [(&str, &str); 8] = [
+    ("inline auto l16 = {L};", "l16()"),
+    ("struct SI16 { static inline auto sg = {L}; };", "SI16::sg()"),
+    ("struct NM16 { decltype({L}) f; };", "NM16{}.f()"),
+    ("struct AM16 { using L = decltype({L}); };", "AM16::L{}()"),
+    ("using LA16 = decltype({L});", "LA16{}()"),
+    ("inline auto mk16() { return {L}; }", "decltype(mk16()){}()"),
+    ("template <class L = decltype({L})> struct D16 { using type = L; };", "D16<>::type{}()"),
+    ("template <class U> concept C16 = ({L})() && sizeof(U) > 0;", "C16<int>"),
+];
+
+/// WP-5089 (spec/ast.md §18.14.11): a generic lambda's body is read by
+/// every specialization of its call operator, so the reader of a call is
+/// charged whatever came before it: nothing (cold), an earlier read of the
+/// body's part (a primer), an earlier call of the same specialization
+/// outside every key (a reuse), or both. In each of the eight positions,
+/// under a written and a deduced return type, for a body whose read a
+/// constant evaluation re-checks (`noexcept`) and one it does not (a
+/// missed alias named in a nested-name-specifier, which only the call
+/// operator template's pattern bit carries), at compat 19 and 22, with the
+/// value flipping with `W`'s `noexcept`, under the verifier. The clean
+/// twins stay complete. The concept definition's reader of a `noexcept`
+/// body is the concept-definition clause (as a non-generic lambda's or a
+/// plain constraint's, `gB12`): its satisfaction key charges in every
+/// order, the reader itself only cold (pinned).
+/// One WP-5089 source: the prelude in the `size` world (and `GT` when
+/// the declaration names it), then `primer` when given, the declaration `decl`, an earlier
+/// `static_assert` of `call` when `reuse`, and the reader `XB<int>` (of the
+/// concept `C16` when `concept`) asserted equal to `want`.
+fn wp5089_source(
+    size: &str,
+    primer: Option<&str>,
+    decl: &str,
+    call: &str,
+    reuse: bool,
+    concept: bool,
+    want: &str,
+) -> String {
+    use std::fmt::Write as _;
+    let mut src = format!(
+        "\
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct TrB {{ using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; }};
+template <class T> struct Box {{ T t; using type = T; }};
+"
+    );
+    if decl.contains("GT::") {
+        src.push_str("using GT = Box<TrB<long>::type>;\n");
+    }
+    if let Some(primer) = primer {
+        src.push_str(primer);
+        src.push('\n');
+    }
+    src.push_str(decl);
+    src.push('\n');
+    if reuse {
+        let _ = writeln!(src, "static_assert({call} || !{call});");
+    }
+    if concept {
+        src.push_str("template <class T> using XB = IC<bool, C16<T>>;\n");
+    } else {
+        let _ = writeln!(src, "template <class T> using XB = IC<bool, {call} && sizeof(T)>;");
+    }
+    let _ = writeln!(src, "using k = XB<int>;\nstatic_assert(k::value == {want});");
+    src
+}
+
+/// WP-5089 (spec/ast.md §18.14.11): a generic lambda's body is read by
+/// every specialization of its call operator, so the reader of a call is
+/// charged whatever came before it: nothing (cold), an earlier read of the
+/// body's part (a primer), an earlier call of the same specialization
+/// outside every key (a reuse), or both. In each of the eight positions,
+/// under a written and a deduced return type, for a body whose read a
+/// constant evaluation re-checks (`noexcept`) and one it does not (a
+/// missed alias named in a nested-name-specifier, which only the call
+/// operator template's pattern bit carries), at compat 19 and 22, with the
+/// value flipping with `W`'s `noexcept`, under the verifier. The clean
+/// twins stay complete. The concept definition's reader of a `noexcept`
+/// body after a primer is the concept-definition clause (as a non-generic
+/// lambda's or a plain constraint's, `gB12`): its satisfaction key charges
+/// in every order, the reader itself only without the primer (pinned).
+#[test]
+fn wp5089_generic_lambda_pattern_bits_order_independent() {
+    let heads = ["[](auto...) -> bool", "[](auto...)"];
+    // (body, primer, defines GT, clean)
+    let bodies = [
+        ("noexcept(W<long>())", "constexpr bool primer = noexcept(W<long>());", false, false),
+        ("__is_same(GT::type, Meta)", "using primer = GT::type;", true, false),
+        ("(sizeof(int) == 4)", "constexpr bool primer = noexcept(W<long>());", false, true),
+    ];
+    let orders = [(false, false), (true, false), (false, true), (true, true)];
+    let worlds = [("int", "false"), ("long", "true")];
+    let mut cases = Vec::new();
+    for (pos, &(decl, call)) in WP5089_POSITIONS.iter().enumerate() {
+        for head in heads {
+            for body in bodies {
+                for order in orders {
+                    for world in worlds {
+                        cases.push((pos, decl, call, head, body, order, world));
+                    }
+                }
+            }
+        }
+    }
+    for compat in [19, 22] {
+        for &(
+            pos,
+            decl,
+            call,
+            head,
+            (body, primer_decl, gt, clean),
+            (primer, reuse),
+            (size, yes),
+        ) in &cases
+        {
+            if clean && size == "long" {
+                continue;
+            }
+            let concept = pos == 7;
+            let decl = decl.replace("{L}", &format!("{head} {{ return {body}; }}"));
+            let want = if clean { "true" } else { yes };
+            let src = wp5089_source(
+                size,
+                primer.then_some(primer_decl),
+                &decl,
+                call,
+                reuse,
+                concept,
+                want,
+            );
+            let (accounts, dump) = key_accounts("wp5089.cpp", &src, compat);
+            let what = format!(
+                "position {pos} head `{head}` body `{body}` primer {primer} reuse {reuse} sizeof({size}) compat {compat}"
+            );
+            let reader = accounts.get("alias:XB<int>").copied().flatten();
+            if clean {
+                assert_eq!(reader, Some(0), "{what}:\n{src}\n{dump}");
+            } else if concept && !gt && primer {
+                // The concept-definition clause (WP-5095).
+                assert_eq!(reader, Some(0), "{what}:\n{src}\n{dump}");
+                assert_eq!(accounts.get("sat:C16<int>"), Some(&Some(1)), "{what}:\n{src}\n{dump}");
+            } else {
+                assert_eq!(reader, Some(1), "{what}:\n{src}\n{dump}");
             }
         }
     }
@@ -43215,5 +43380,221 @@ fn constexpr_bodies_value_flip_twins() {
                 );
             }
         }
+    }
+}
+
+/// Parses `src` (C++20) at `clang_compat`, recording written references
+/// (with keys and the end-of-unit verifier) when `recording`, and returns
+/// the errors as `(line, col, message)` with the dump (empty when not
+/// recording).
+fn wp5109_parse(
+    src: &str,
+    clang_compat: u32,
+    recording: bool,
+) -> (Vec<(u32, u32, String)>, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: recording,
+        written_ref_keys: recording,
+        verify_written_refs: recording,
+        clang_compat,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let errors = sink
+        .diagnostics()
+        .iter()
+        .filter(|d| d.level >= kiln_diag::Level::Error)
+        .map(|d| {
+            let (l, c) = line_col(&sm, d.span.lo);
+            (l, c, d.message.clone())
+        })
+        .collect();
+    drop(engine);
+    let dump =
+        if recording { tu.ast.written_refs.dump(&tu.ast, &sm, Some(file)) } else { String::new() };
+    (errors, dump)
+}
+
+/// WP-5109 order twins (`template-name-value-order.cpp`), at clang 19 and
+/// 22: an explicit specialization declared after the template definition
+/// but before the instantiation is what the per-specialization row names
+/// (a dependent call argument and a dependent initializer), a member
+/// template written as a pointer-to-member non-type template argument for
+/// a dependent parameter records its row and passes the verifier, and
+/// `&D::m` through the class template is accepted with and without
+/// recording.
+#[test]
+fn wp5109_template_name_value_order_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/template-name-value-order.cpp");
+    for compat in [19, 22] {
+        let (errors, _) = wp5109_parse(src, compat, false);
+        assert!(errors.is_empty(), "compat={compat} recording off: {errors:?}");
+        let (errors, dump) = wp5109_parse(src, compat, true);
+        assert!(errors.is_empty(), "compat={compat} recording on: {errors:?}");
+        for row in [
+            "20:12-20:18  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "20:12-20:18  expr  'Delete' -> lib::Delete<lib::A>@16:28 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::A>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "21:20-21:26  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "35:40-35:41  expr  'm' -> ptm::B::m<int>@32:27 found=ptm::B::m@32:27 \
+             spec=ptm::f<int>@35:25",
+            "45:57-45:58  expr  'm' -> prot::B::m<int>@42:27 found=prot::B::m@42:27 \
+             spec=prot::D<int>::r<int>@45:27 naming=prot::D<int>@44:27",
+        ] {
+            assert!(dump.lines().any(|l| l == row), "compat={compat}: missing {row:?}\n{dump}");
+        }
+    }
+}
+
+/// WP-5109 late-overload twins (`template-name-value-late-overload.cpp`):
+/// an overload declared after the template definition joins neither the
+/// single function nor the set the definition found, so both
+/// specializations stay errors, the same ones with and without recording.
+#[test]
+fn wp5109_late_overload_stays_an_error() {
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/template-name-value-late-overload.cpp"
+    );
+    let expected = [
+        (26, 38, "no matching function for call to 'Apply'"),
+        (29, 39, "no matching function for call to 'Apply'"),
+        (29, 69, "address of overloaded function 'h' does not match required type 'void (E *)'"),
+    ];
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(src, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(got, expected, "compat={compat} recording={recording}");
+        }
+    }
+}
+
+/// WP-5109 (rejects-valid): recording written references does not change a
+/// compile outcome. `&D::m` names a protected member template of the
+/// non-dependent base `B` through the class template `D<X>`, so each
+/// specialization checks access with `D<int>` as the naming class and
+/// accepts it ([class.protected]); `&B::m` stays rejected. The same
+/// diagnostics with and without recording, at clang 19 and 22.
+#[test]
+fn wp5109_protected_member_through_class_template_parity() {
+    let src = include_str!(
+        "../../../tests/conformance/class.protected/member-template-pointer-to-member-class-template.cpp"
+    );
+    let expected = [
+        (36, 29, "'m' is a protected member of 'B'"),
+        (37, 30, "'f' is a protected member of 'B'"),
+        (38, 14, "'m' is a protected member of 'B'"),
+    ];
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(src, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(got, expected, "compat={compat} recording={recording}");
+        }
+    }
+    let p9 = "class B {
+protected:
+  template <class T> void m(T *) {}
+};
+template <class X> struct D : B {
+  template <class T> void r() { void (D::*q)(T *) = &D::m; }
+};
+void i() { D<int>().r<int>(); }
+";
+    let p9b = p9.replace("(D::*q)(T *) = &D::m", "(B::*q)(T *) = &B::m");
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(p9, compat, recording);
+            assert!(errors.is_empty(), "&D::m compat={compat} recording={recording}: {errors:?}");
+            let (errors, _) = wp5109_parse(&p9b, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(
+                got,
+                [(6, 57, "'m' is a protected member of 'B'")],
+                "&B::m compat={compat} recording={recording}"
+            );
+        }
+    }
+}
+
+/// spec/ast.md §18.12.8 (WP-5114): whether a mangled type holds a
+/// dependent call. The five call shapes in member template bodies, a body,
+/// a default member initializer, an argument-dependent call in a body and a
+/// lambda's body are held by none; the twins in a signature, a template
+/// argument, an alias, a noexcept-specifier, a requires-clause, a generic
+/// lambda's return type, a local `decltype`, and the positions that fail
+/// closed (a variable template's initializer, a default argument) are held,
+/// as is everything inside a mangled type (a lambda's body in a signature's
+/// `decltype`, a local class's members in that body). Entries that are no dependent call carry no record. Both compat modes.
+#[test]
+fn dependent_calls_record_whether_a_mangled_type_holds_them() {
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/dependent-call-held.cpp");
+    const FREE: [(u32, u32); 9] = [
+        (48, 21),
+        (52, 30),
+        (57, 18),
+        (62, 15),
+        (67, 13),
+        (106, 49),
+        (108, 14),
+        (110, 47),
+        (112, 56),
+    ];
+    const HELD: [(u32, u32); 15] = [
+        (90, 49),
+        (91, 32),
+        (92, 57),
+        (93, 47),
+        (94, 42),
+        (96, 61),
+        (98, 22),
+        (101, 50),
+        (112, 38),
+        (113, 15),
+        (118, 32),
+        (119, 53),
+        (129, 53),
+        (133, 25),
+        (134, 16),
+    ];
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SOURCE, &opts, 0, |ast, sm| {
+            let t = &ast.written_refs;
+            let held = |at| t.get(entry_at(t, sm, at)).held_by_mangled_type();
+            for at in FREE {
+                assert_eq!(held(at), Some(false), "compat {clang_compat}: not held at {at:?}");
+            }
+            for at in HELD {
+                assert_eq!(held(at), Some(true), "compat {clang_compat}: held at {at:?}");
+            }
+            // Dependent operators and resolved names are no dependent calls.
+            for at in [(52, 7), (67, 33), (114, 11), (114, 15), (75, 10), (76, 29)] {
+                assert_eq!(held(at), None, "compat {clang_compat}: no record at {at:?}");
+            }
+            let marked: Vec<_> = t
+                .iter()
+                .filter_map(|(_, r)| {
+                    r.held_by_mangled_type().map(|h| (line_col(sm, r.range.lo), h))
+                })
+                .collect();
+            assert_eq!(marked.len(), FREE.len() + HELD.len(), "{marked:?}");
+        });
     }
 }

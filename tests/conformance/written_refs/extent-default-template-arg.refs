@@ -52,7 +52,7 @@
 40:50-40:55  expr  'value' -> (dependent) q=40:43 in=STT::value@40:35 dep-lookup=type-member
 40:50-40:55  expr  'value' -> IC<int, 2>::value@16:56 spec=STT<long>::value@40:35 naming=Sel<Other>::tt<long>@38:59
 41:28-41:29  nns  'T' -> T@41:17 in=SG@41:43
-41:31-41:32  expr  'g' -> (dependent) q=41:28 in=SG@41:43 dep-lookup=type-member
+41:31-41:32  expr  'g' -> (dependent) q=41:28 in=SG@41:43 dep-lookup=type-member held
 41:31-41:32  expr  'g' -> G<long>::g@25:24 spec=SG@41:43
 41:31-41:32  expr  'g' -> G<long>::g@25:24 key=default:SG@41:43<G<long>>#1
 41:77-41:78  expr  'V' -> V@41:24 in=SG::value@41:69
@@ -164,7 +164,7 @@
 64:39-64:41  expr  'vt' -> vt@51:48 in=AV@64:26
 64:31-64:33  template  'IC' -> IC@16:32 in=AV@64:26
 65:42-65:43  type  'T' -> T@65:17 in=AF@65:26
-65:39-65:41  expr  'fn' -> (dependent) in=AF@65:26 def=1+adl
+65:39-65:41  expr  'fn' -> (dependent) in=AF@65:26 held def=1+adl
 65:39-65:41  expr  'fn' def=fn@52:48
 65:39-65:41  expr  'fn' -> fn<long, 2>@52:48 found=fn@52:48 spec=AF@65:26 adl-ns= routes=ord(::->fn@52:48)
 65:39-65:41  expr  'fn' -> fn<long, 2>@52:48 found=fn@52:48 key=alias:AF@65:26<long> adl-ns= routes=ord(::->fn@52:48)

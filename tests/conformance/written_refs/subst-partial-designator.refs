@@ -28,7 +28,7 @@
 42:49-42:50  nns  'T' -> T@40:17 in=PDesig@41:8
 42:52-42:53  expr  'k' -> (dependent) q=42:49 in=PDesig@41:8 dep-lookup=type-member
 42:52-42:53  expr  'k' -> S::k@29:24 key=partial:PDesig@41:8<S, void>
-43:34-43:38  expr  'pick' -> (dependent) in=PDesig@41:8 def=2+adl
+43:34-43:38  expr  'pick' -> (dependent) in=PDesig@41:8 held def=2+adl
 43:34-43:38  expr  'pick' def=pick@32:5
 43:34-43:38  expr  'pick' def=pick@33:6
 43:34-43:38  expr  'pick' -> pick@33:6 key=partial:PDesig@41:8<S, void> adl-ns= routes=ord(::->pick@33:6)

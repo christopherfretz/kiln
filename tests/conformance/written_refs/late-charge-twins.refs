@@ -2,7 +2,7 @@
 21:54-21:55  type  'T' -> T@21:17 in=IC::value@21:56
 21:64-21:65  expr  'V' -> V@21:22 in=IC::value@21:56
 25:28-25:29  type  'T' -> T@25:17 in=t@25:30
-25:45-25:47  expr  'f1' -> (dependent) in=p1@25:25 def=0+adl
+25:45-25:47  expr  'f1' -> (dependent) in=p1@25:25 held def=0+adl
 25:45-25:47  expr  'f1' -> n1::f1@37:20 spec=p1<n1::Tag>@25:25 how=adl adl-ns=n1@24:11 adl-cls=n1::Tag@24:23 adl-bring=n1@24:11<-n1::Tag@24:23 routes=adl-ns(n1@24:11->n1::f1@37:20)
 25:45-25:47  expr  'f1' -> (unresolved) key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 how=adl adl-ns=n1@24:11 adl-cls=n1::Tag@24:23 adl-bring=n1@24:11<-n1::Tag@24:23 routes=none failed
 25:48-25:49  expr  't' -> t@25:30 in=p1@25:25
@@ -32,7 +32,7 @@
 38:14-38:16  nns  'n1' -> n1@24:11 in=x1@38:6 routes=ord(::->n1@37:11)
 38:18-38:21  type  'Tag' -> n1::Tag@24:23 q=38:14 in=x1@38:6 routes=qual(n1@24:11->n1::Tag@24:23)
 42:28-42:29  type  'T' -> T@42:17 in=t@42:30
-42:45-42:47  expr  'f2' -> (dependent) in=p2@42:25 def=0+adl
+42:45-42:47  expr  'f2' -> (dependent) in=p2@42:25 held def=0+adl
 42:45-42:47  expr  'f2' -> n2::f2@49:20 spec=p2<n2::Tag>@42:25 how=adl adl-ns=n2@41:11 adl-cls=n2::Tag@41:23 adl-bring=n2@41:11<-n2::Tag@41:23 routes=adl-ns(n2@41:11->n2::f2@49:20)
 42:45-42:47  expr  'f2' -> (unresolved) key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 how=adl adl-ns=n2@41:11 adl-cls=n2::Tag@41:23 adl-bring=n2@41:11<-n2::Tag@41:23 routes=none failed
 42:48-42:49  expr  't' -> t@42:30 in=p2@42:25
@@ -62,7 +62,7 @@
 54:31-54:33  template  'IC' -> IC@21:32 in=D2@54:26
 55:12-55:14  template  'D2' -> D2@54:26 in=d2@55:7
 59:28-59:29  type  'T' -> T@59:17 in=t@59:30
-59:45-59:47  expr  'f3' -> (dependent) in=p3@59:25 def=0+adl
+59:45-59:47  expr  'f3' -> (dependent) in=p3@59:25 held def=0+adl
 59:45-59:47  expr  'f3' -> (unresolved) key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 how=adl adl-ns=n3@58:11 adl-cls=n3::Tag@58:23 adl-bring=n3@58:11<-n3::Tag@58:23 routes=none failed
 59:48-59:49  expr  't' -> t@59:30 in=p3@59:25
 59:50-59:51  operator  ',' -> (dependent) in=p3@59:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
@@ -89,7 +89,7 @@
 71:14-71:16  nns  'n3' -> n3@58:11 in=x3@71:6 routes=ord(::->n3@58:11)
 71:18-71:21  type  'Tag' -> n3::Tag@58:23 q=71:14 in=x3@71:6 routes=qual(n3@58:11->n3::Tag@58:23)
 75:28-75:29  type  'T' -> T@75:17 in=t@75:30
-75:45-75:47  expr  'f4' -> (dependent) in=p4@75:25 def=0+adl
+75:45-75:47  expr  'f4' -> (dependent) in=p4@75:25 held def=0+adl
 75:45-75:47  expr  'f4' -> (unresolved) key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 how=adl adl-ns=n4@74:11 adl-cls=n4::Tag@74:23 adl-bring=n4@74:11<-n4::Tag@74:23 routes=none failed
 75:48-75:49  expr  't' -> t@75:30 in=p4@75:25
 75:50-75:51  operator  ',' -> (dependent) in=p4@75:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
