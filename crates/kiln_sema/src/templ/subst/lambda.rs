@@ -178,6 +178,12 @@ impl Substituter<'_, '_, '_> {
         let (closure, new_op) = (new.closure, new.call_op);
         self.locals.insert(data.closure, DeclOrPack::Decl(closure));
         self.sema.note_written_tl_pattern(closure, data.closure);
+        // Every member of the rebuilt closure rolls up to the pattern
+        // closure's member of the same role (spec/ast.md §29.6.5).
+        if self.sema.ast.odr_uses.is_on() {
+            let (i, p) = (self.sema.ast.first(closure), self.sema.ast.first(data.closure));
+            self.sema.ast.odr_uses.note_closure_pattern(i, p);
+        }
         let Some(new_op) = new_op else {
             self.sema.act_on_lambda_error(lambda);
             self.forget_pattern_params(call_op);
