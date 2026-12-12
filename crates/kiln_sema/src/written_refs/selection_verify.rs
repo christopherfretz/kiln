@@ -2,8 +2,8 @@
 
 use kiln_ast::types::TypeFlags;
 use kiln_ast::written_refs::{
-    PatternPart, PatternRoot, REF_DEPENDENT, SUBST_DEPENDENT, SelectionCoverage,
-    SelectionCoverageIndex, SelectionPlace, SubstKeyId, SubstKind, SubstRef, WrittenRefId,
+    AdlSetId, PatternPart, PatternRoot, REF_DEPENDENT, RouteSetId, SUBST_DEPENDENT,
+    SelectionCoverage, SelectionCoverageIndex, SelectionPlace, SubstKeyId, SubstKind, SubstRef,
 };
 use kiln_ast::{ArgListId, DeclId};
 use kiln_diag::DiagId;
@@ -36,6 +36,19 @@ struct CopyPart {
     root: PatternRoot,
     first: Loc,
     last: Loc,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct SelectionBinding {
+    offset: usize,
+    entity: Option<DeclId>,
+    found: Option<DeclId>,
+    flags: u8,
+    how: u8,
+    udir: Option<DeclId>,
+    naming_class: Option<DeclId>,
+    routes: Option<RouteSetId>,
+    adl: Option<AdlSetId>,
 }
 
 impl Sema<'_, '_> {
@@ -73,11 +86,12 @@ impl Sema<'_, '_> {
             }
             let Some(replay) = self.selection_replay(run, part) else { continue };
             let copy = |part: PatternPart| {
+                let entries = refs.slice(part.span.lo as usize..part.span.hi as usize);
                 Some(CopyPart {
                     part,
                     root: refs.pattern_part_root(ast, ix, &part)?,
-                    first: refs.get(WrittenRefId::from_index(part.span.lo as usize)).range.lo,
-                    last: refs.get(WrittenRefId::from_index(part.span.hi as usize - 1)).range.hi,
+                    first: entries.first()?.range.lo,
+                    last: entries.last()?.range.hi,
                 })
             };
             let Some(source) = copy(part) else { continue };
@@ -262,7 +276,11 @@ impl Sema<'_, '_> {
         Some((entity, levels, key.args))
     }
 
-    fn replay_selection_part(&mut self, run: &Replay, copy: CopyPart) -> (bool, Vec<SubstRef>) {
+    fn replay_selection_part(
+        &mut self,
+        run: &Replay,
+        copy: CopyPart,
+    ) -> (bool, Vec<SelectionBinding>) {
         let before = self.diags.error_count();
         let (ok, rows) = self.selection_replay_rows(|s| s.substitute_selection_part(run, copy));
         let ok = ok && self.diags.error_count() == before;
@@ -340,32 +358,25 @@ impl Sema<'_, '_> {
         &self,
         copy: CopyPart,
         rows: impl Iterator<Item = SubstRef>,
-    ) -> Vec<SubstRef> {
+    ) -> Vec<SelectionBinding> {
         let ast = &self.ast;
         let span = copy.part.span;
         let mut bindings: Vec<_> = rows
             .filter(|r| (span.lo as usize..span.hi as usize).contains(&r.entry.index()))
             .filter(|r| ast.written_refs.get(r.entry).flags & REF_DEPENDENT != 0)
-            .map(|mut row| {
-                row.entry = WrittenRefId::from_index(row.entry.index() - span.lo as usize);
-                row.entity = row.entity.map(|d| ast.first(d));
-                row.found = row.found.map(|d| ast.first(d));
-                row
+            .map(|row| SelectionBinding {
+                offset: row.entry.index() - span.lo as usize,
+                entity: row.entity.map(|d| ast.first(d)),
+                found: row.found.map(|d| ast.first(d)),
+                flags: row.flags,
+                how: row.how as u8,
+                udir: row.udir,
+                naming_class: row.naming_class,
+                routes: row.routes,
+                adl: row.adl,
             })
             .collect();
-        bindings.sort_by_key(|r| {
-            (
-                r.entry,
-                r.entity,
-                r.found,
-                r.flags,
-                r.how as u8,
-                r.udir,
-                r.naming_class,
-                r.routes,
-                r.adl,
-            )
-        });
+        bindings.sort_unstable();
         bindings.dedup();
         bindings
     }

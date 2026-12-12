@@ -3376,7 +3376,10 @@ impl Sema<'_, '_> {
 
     /// The out-of-line member's written copy of a class partial's argument
     /// list. Stored on the member, outside the partial match's key region.
-    fn member_partial_args_span(&self, d: &crate::Declarator) -> Option<RegionSpan> {
+    fn member_partial_args_span(
+        &self,
+        d: &crate::Declarator,
+    ) -> Option<kiln_ast::written_refs::RegionSpan> {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
 
         self.ast.partial_spec_info(d.qualifier?)?;
