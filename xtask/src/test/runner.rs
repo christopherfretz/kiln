@@ -679,6 +679,11 @@ impl Test<'_> {
         {
             c.arg("-fkiln-decl-extents");
         }
+        // A consumer that records odr-use records refuses a prefix built
+        // without them (spec/ast.md §29.6.11).
+        if self.is_kiln(program) && spec.odr_uses.is_some() && !self.cfg.written_ref_keys_sweep {
+            c.arg("-fkiln-odr-uses");
+        }
         let lang = if self.case.lang == Lang::C { "c-header" } else { "c++-header" };
         c.args(["-x", lang]).arg(&src).arg("-o").arg(&out);
         let o = self.exec(who, &c, self.cfg.compile_timeout)?;
