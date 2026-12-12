@@ -2430,6 +2430,20 @@ and read-only tooling queries on a finished `Ast`:
     is absent), and `Ast::lookup_ns_path` (resolves `NamespaceAlias` chains
     and equivalent namespace/alias sets along each path segment). Respects
     C++20 module visibility (`Ast::module_visibility()`).
+- **Unified class member lookup core (`[class.member.lookup]`, WP-5191):**
+  `kiln_ast::lookup` also owns the single class member lookup implementation
+  (`Ast::lookup_in_class_core`, `BasePath`, `MemberAmbiguity`,
+  `ClassLookupOptions`, `ClassLookupResult`, `Ast::has_virtual_base`,
+  `Ast::is_static_member_kind`, and `Ast::effective_base_access`), shared
+  directly by `Sema::lookup_in_class_with` (which retains lookup-mark and
+  base-choice read recording) and read-only class-scope shadow checks in
+  `NamespaceLookupAt`. It searches a class's own members (including its
+  injected-class-name per `[class.pre]/2`), walks direct and indirect bases
+  with barren/virtual-base memoization, applies virtual-base dominance and
+  type/subobject ambiguity rules (`[class.member.lookup]/6`), and when
+  `require_complete_bases` is set reports dependent, pack-expansion,
+  non-record, invalid, or incomplete bases via
+  `ClassLookupResult::unknown_base` without duplicating lookup logic.
 
 #### 4.3.3 Exact-path `DeclMap` and pre-image lookup annotation (WP-3994)
 When a tooling client applies a text edit for real and re-parses the edited
@@ -4263,6 +4277,60 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 `Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
+
+###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
+
+When `NamespaceLookupAt` checks local and enclosing class scopes before an
+unqualified name or an unrooted qualifier component (`prove_no_local_shadow`),
+a class with base-specifiers is no longer refused unconditionally. Instead,
+each enclosing class scope delegates to the unified `[class.member.lookup]`
+search (`Ast::lookup_in_class_core`, §4.3.2) with `require_complete_bases: true`
+and C++20 module visibility:
+
+- **(a) Dependent bases, incomplete bases, and base-clauses:** Any class that
+  lacks a complete valid definition (`!DefinitionBits::COMPLETE` or
+  `DeclFlags::INVALID`), or whose base search encounters a dependent base
+  (template parameter, dependent template-id, dependent member, pack expansion,
+  or a base declared in a `DEPENDENT_CTX`), a non-record base, an incomplete or
+  invalid base, or a depth/leaf-limit truncation, fails closed with
+  `NsViewError::Unanswerable` (reported by requalification as `NoEvidence`).
+  Concrete non-dependent complete bases — including concrete class-template
+  specializations and non-dependent bases of class templates — are searched
+  normally. When the queried location lies strictly before the class's opening
+  `{` (for example, in its base-clause, `[class.derived.general]/2`,
+  `[basic.scope.pdecl]/1`), the class's own body members and bases are not yet
+  in scope, so only its template parameters and its own class-name are checked
+  for that class (outer enclosing classes whose `{` precedes the location are
+  still searched with their bases).
+- **(b) Injected-class-names (`[class.pre]/2`):** A base's (or enclosing
+  class's) injected-class-name is found by `[class.member.lookup]`. When class
+  member lookup finds solely an unambiguous, concrete (non-template,
+  non-specialization, non-dependent) injected-class-name that is accessible
+  from the naming class along at least one base path (step 0 may have any
+  access; every subsequent step must be effectively `public` or `protected`,
+  accounting for `class` defaulting to `private`), and the class remains alive
+  and visible in the view, a terminal unqualified `NamespaceLookupAt::lookup`
+  stops at that class scope and resolves to that class entity directly. It
+  therefore certifies when the projection targets the same class entity and
+  mismatches (`QualifierUnstable` in requalification) when the target is a
+  different entity. Inaccessible indirect private paths, ambiguous
+  injected-class-names across distinct bases, templated/specialized
+  injected-class-names, namespace qualifier prefix components (where a class
+  shadows a namespace, forcing rooted `::`), and declarator trailing-return
+  scope-continuation checks (`check_declarator_type_scope`) all refuse with
+  `Unanswerable`.
+- **(c) `using`-declarations, inheritance topology, access, and ambiguity:**
+  Class-scope `using`-declarations and `using enum` shadows in bases are stored
+  in each base's `lookup_local` table and found by `Ast::lookup_in_class_core`;
+  virtual diamonds use virtual-base memoization and dominance
+  (`[class.member.lookup]/6`); repeated non-virtual bases follow subobject and
+  type ambiguity rules (`MemberAmbiguity::Subobjects` and
+  `MemberAmbiguity::Types`, both refused); and access control does not filter
+  lookup (`[basic.lookup.general]/1`), so private bases and private members in
+  bases still hide outer names and refuse.
+- **(d) Moved base classes:** Class member lookup operates purely on the record
+  hierarchy keyed by class `DeclId`, independent of which namespace any base
+  class moves to under a split, rename, or counterfactual view.
 
 ###### Projected semantic namespace ownership (WP-4735)
 
