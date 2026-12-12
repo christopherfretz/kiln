@@ -7523,6 +7523,23 @@ impl Sema<'_, '_> {
                                 self.propagate_selection_attempts(probe_attempts);
                             }
                         }
+                        // [temp.deduct.general]/8: in a SFINAE context, an
+                        // argument whose copy-initialization failed (no
+                        // viable or a deleted converting constructor, an
+                        // inaccessible one) is a substitution failure in
+                        // the immediate context, so the call fails as the
+                        // class-source path's does, and no call is built
+                        // over the recovered argument for a partial
+                        // match's root to hold (a scoped enumeration
+                        // converted through a converting constructor,
+                        // WP-5119). Outside one the call is still built
+                        // over the recovery (clang keeps the call after an
+                        // access error).
+                        if self.is_err_expr(x)
+                            && self.trap_now() == Some(crate::subst_failed::Trap::Sfinae)
+                        {
+                            return None;
+                        }
                         conv_args.push(x);
                         continue;
                     }

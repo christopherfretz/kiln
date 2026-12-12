@@ -4456,6 +4456,78 @@ fn assert_root_resolved(ast: &kiln_ast::Ast, slot: kiln_ast::written_refs::RootS
     }
 }
 
+/// WP-5119 ([temp.deduct.general]/8, [over.match.copy]/1): a scoped
+/// enumeration no converting constructor accepts, passed by value to a
+/// class parameter in a partial's written argument, fails the match in
+/// the immediate context. The failed key has the conversion as its reason,
+/// a `Failed` slot for that argument and the rest not reached; no root of
+/// either match holds a recovery node; the next printer matches. The same
+/// for a deleted and an inaccessible converting constructor, at clang 19
+/// and 22.
+#[test]
+fn partial_match_scoped_enum_converting_ctor_fails_cleanly() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::{ArgView, TypeView};
+    use kiln_ast::written_refs::{
+        RootTag::{Args, Failed, NotReached},
+        SubstKind, SubstOutcome,
+    };
+    use kiln_diag::DiagId;
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/failed-partial-converting-ctor.cpp");
+    for clang_compat in [19, 22] {
+        with_keys_in_compat(src, clang_compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let partial = ast.first(decl_at(ast, sm, (20, 8)));
+            let [p2, p1, p3, p4] = [24, 26, 32, 37].map(|line| decl_at(ast, sm, (line, 8)));
+            // The `F` matches, by printer (the third argument).
+            let keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|(_, k)| k.kind == SubstKind::PartialMatch && k.template == partial)
+                .map(|(id, k)| {
+                    let printer = match ast.types.args(k.args)[2].view() {
+                        ArgView::Type(q) => match ast.types.view(q.ty()) {
+                            TypeView::Record(d) => d,
+                            v => panic!("a class: {v:?}"),
+                        },
+                        v => panic!("a type: {v:?}"),
+                    };
+                    (id, k, printer)
+                })
+                .collect();
+            assert_eq!(keys.len(), 4, "P1, P3, P4 and P2 at compat {clang_compat}");
+            for &(id, k, printer) in &keys {
+                let root = refs.subst_root(id);
+                let tags: Vec<_> = root.iter().map(|s| s.tag).collect();
+                if printer == p2 {
+                    assert_eq!(k.outcome, SubstOutcome::Substituted, "compat {clang_compat}");
+                    assert_eq!(tags, [Args; 4], "compat {clang_compat}");
+                    for &slot in root {
+                        assert_root_resolved(ast, slot);
+                        for e in root_exprs(ast, slot) {
+                            assert_ne!(ast.exprs.get(e).kind(), ExprKind::RecoveryExpr);
+                        }
+                    }
+                    continue;
+                }
+                let want = if printer == p1 {
+                    DiagId::sema_no_viable_conversion
+                } else if printer == p3 {
+                    DiagId::sema_conv_deleted_ctor
+                } else {
+                    assert_eq!(printer, p4);
+                    DiagId::sema_access_ctor
+                };
+                assert_eq!(k.outcome, SubstOutcome::Failed, "compat {clang_compat}");
+                assert_eq!(tags, [Args, Failed, NotReached, NotReached], "compat {clang_compat}");
+                let fail = refs.subst_fail(id).expect("a failure point");
+                assert_eq!(fail.reason.diag(), Some(want), "compat {clang_compat}");
+            }
+        });
+    }
+}
+
 /// WP-4246 ([temp.spec.partial.match]/2): the type slots preserve the bound
 /// declarations in a substituted NTTP type, in order after written arguments.
 #[test]
