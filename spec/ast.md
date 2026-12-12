@@ -9467,7 +9467,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   §18.16.1) form it again for each specialization (the same
   declarations, qualifier, explicit arguments and found declarations), so
   the use that resolves it records the row as for any rebuilt set
-  (WP-5109). Recording off, the set is shared as before.
+  (WP-5109). Recording off, such a set is shared, except one whose
+  naming class is a templated class (`&D::m` through `D<X>`), which is
+  formed again in every mode so the access check sees the instantiated
+  naming class (spec/sema-class.md): recording does not change which
+  sets are accepted.
 - **Qualifiers.** After a qualified name's row, the dependent
   components of the entry's qualifier chain are paired from the right
   with the substituted nested-name-specifier's components, and each

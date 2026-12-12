@@ -1778,11 +1778,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 continue;
             }
             // A written non-dependent overload set resolved against a
-            // dependent parameter's type is formed again (WP-5109); a
-            // template parameter's default is not (its entry is patched by
-            // its first use, spec/ast.md §18.16.1).
+            // dependent parameter's type, or named through a templated
+            // class, is formed again (WP-5109); a template parameter's
+            // default is not (its entry is patched by its first use,
+            // spec/ast.md §18.16.1).
             let b = match a.view() {
-                ArgView::Expr { expr, .. } if self.rebuilds_written_overload_set(expr) => {
+                ArgView::Expr { expr, .. } if self.rebuilds_shared_overload_set(expr) => {
                     self.expr_template_arg(expr)?
                 }
                 _ => self.template_arg(a, loc)?,

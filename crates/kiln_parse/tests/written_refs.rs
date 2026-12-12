@@ -42830,3 +42830,147 @@ fn constexpr_bodies_value_flip_twins() {
         }
     }
 }
+
+/// Parses `src` (C++20) at `clang_compat`, recording written references
+/// (with keys and the end-of-unit verifier) when `recording`, and returns
+/// the errors as `(line, col, message)` with the dump (empty when not
+/// recording).
+fn wp5109_parse(
+    src: &str,
+    clang_compat: u32,
+    recording: bool,
+) -> (Vec<(u32, u32, String)>, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: recording,
+        written_ref_keys: recording,
+        verify_written_refs: recording,
+        clang_compat,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let errors = sink
+        .diagnostics()
+        .iter()
+        .filter(|d| d.level >= kiln_diag::Level::Error)
+        .map(|d| {
+            let (l, c) = line_col(&sm, d.span.lo);
+            (l, c, d.message.clone())
+        })
+        .collect();
+    drop(engine);
+    let dump =
+        if recording { tu.ast.written_refs.dump(&tu.ast, &sm, Some(file)) } else { String::new() };
+    (errors, dump)
+}
+
+/// WP-5109 order twins (`template-name-value-order.cpp`), at clang 19 and
+/// 22: an explicit specialization declared after the template definition
+/// but before the instantiation is what the per-specialization row names
+/// (a dependent call argument and a dependent initializer), a member
+/// template written as a pointer-to-member non-type template argument for
+/// a dependent parameter records its row and passes the verifier, and
+/// `&D::m` through the class template is accepted with and without
+/// recording.
+#[test]
+fn wp5109_template_name_value_order_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/template-name-value-order.cpp");
+    for compat in [19, 22] {
+        let (errors, _) = wp5109_parse(src, compat, false);
+        assert!(errors.is_empty(), "compat={compat} recording off: {errors:?}");
+        let (errors, dump) = wp5109_parse(src, compat, true);
+        assert!(errors.is_empty(), "compat={compat} recording on: {errors:?}");
+        for row in [
+            "20:12-20:18  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "20:12-20:18  expr  'Delete' -> lib::Delete<lib::A>@16:28 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::A>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "21:20-21:26  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "35:40-35:41  expr  'm' -> ptm::B::m<int>@32:27 found=ptm::B::m@32:27 \
+             spec=ptm::f<int>@35:25",
+            "45:57-45:58  expr  'm' -> prot::B::m<int>@42:27 found=prot::B::m@42:27 \
+             spec=prot::D<int>::r<int>@45:27 naming=prot::D<int>@44:27",
+        ] {
+            assert!(dump.lines().any(|l| l == row), "compat={compat}: missing {row:?}\n{dump}");
+        }
+    }
+}
+
+/// WP-5109 late-overload twins (`template-name-value-late-overload.cpp`):
+/// an overload declared after the template definition joins neither the
+/// single function nor the set the definition found, so both
+/// specializations stay errors, the same ones with and without recording.
+#[test]
+fn wp5109_late_overload_stays_an_error() {
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/template-name-value-late-overload.cpp"
+    );
+    let expected = [
+        (26, 38, "no matching function for call to 'Apply'"),
+        (29, 39, "no matching function for call to 'Apply'"),
+        (29, 69, "address of overloaded function 'h' does not match required type 'void (E *)'"),
+    ];
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(src, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(got, expected, "compat={compat} recording={recording}");
+        }
+    }
+}
+
+/// WP-5109 (rejects-valid): recording written references does not change a
+/// compile outcome. `&D::m` names a protected member template of the
+/// non-dependent base `B` through the class template `D<X>`, so each
+/// specialization checks access with `D<int>` as the naming class and
+/// accepts it ([class.protected]); `&B::m` stays rejected. The same
+/// diagnostics with and without recording, at clang 19 and 22.
+#[test]
+fn wp5109_protected_member_through_class_template_parity() {
+    let src = include_str!(
+        "../../../tests/conformance/class.protected/member-template-pointer-to-member-class-template.cpp"
+    );
+    let expected = [
+        (36, 29, "'m' is a protected member of 'B'"),
+        (37, 30, "'f' is a protected member of 'B'"),
+        (38, 14, "'m' is a protected member of 'B'"),
+    ];
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(src, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(got, expected, "compat={compat} recording={recording}");
+        }
+    }
+    let p9 = "class B {
+protected:
+  template <class T> void m(T *) {}
+};
+template <class X> struct D : B {
+  template <class T> void r() { void (D::*q)(T *) = &D::m; }
+};
+void i() { D<int>().r<int>(); }
+";
+    let p9b = p9.replace("(D::*q)(T *) = &D::m", "(B::*q)(T *) = &B::m");
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(p9, compat, recording);
+            assert!(errors.is_empty(), "&D::m compat={compat} recording={recording}: {errors:?}");
+            let (errors, _) = wp5109_parse(&p9b, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(
+                got,
+                [(6, 57, "'m' is a protected member of 'B'")],
+                "&B::m compat={compat} recording={recording}"
+            );
+        }
+    }
+}
