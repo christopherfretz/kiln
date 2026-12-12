@@ -231,7 +231,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// an unproved part.
 /// Version 201 (WP-5114) validates the dependent-call record of entries in
 /// `refs` (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
-pub(crate) const IMAGE_VERSION: u32 = 201;
+/// Version 202 (WP-5134) adds the `pattern_friend_links` section after
+/// `dependent_member_specs`: the friends of templated classes linked off
+/// their entity's chain (`Ast::link_pattern_friend`), whose records carry
+/// no previous declaration.
+pub(crate) const IMAGE_VERSION: u32 = 202;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -959,6 +963,12 @@ struct Image {
     /// as plain members (`TemplState::dependent_member_specs`),
     /// `(function_rec, member_template_rec)` ascending by function.
     dependent_member_specs: Vec<(u32, u32)>,
+    /// WP-5134: `(friend_rec, prev_rec)` ascending by friend: a friend of a
+    /// templated class (a class or function record, a template's pattern)
+    /// linked off the chain of the entity `prev_rec` declares
+    /// (`Ast::link_pattern_friend`, spec/ast.md §4.4). Its record's `prev`
+    /// is [`NONE`].
+    pattern_friend_links: Vec<(u32, u32)>,
     /// WP-1934: the written-reference table (spec/ast.md §18.10.2), the
     /// last section.
     refs: refs::Refs,
@@ -1897,6 +1907,7 @@ fn encode(img: &Image) -> Vec<u8> {
     splits::encode_splits(&mut w, &img.splits);
     encode_eval_rejected_decls(&mut w, &img.eval_rejected_decls);
     encode_dependent_member_specs(&mut w, &img.dependent_member_specs);
+    encode_dependent_member_specs(&mut w, &img.pattern_friend_links);
     refs::encode_refs(&mut w, &img.refs);
     w.0
 }
@@ -1927,6 +1938,20 @@ fn decode_dependent_member_specs(r: &mut Rd<'_>) -> Res<Vec<(u32, u32)>> {
     }
     if !out.windows(2).all(|w| w[0].0 < w[1].0) {
         return bad("dependent member specializations not ascending");
+    }
+    Ok(out)
+}
+
+fn decode_pattern_friend_links(r: &mut Rd<'_>) -> Res<Vec<(u32, u32)>> {
+    let n = r.count(8)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let f = r.u32()?;
+        let p = r.u32()?;
+        out.push((f, p));
+    }
+    if !out.windows(2).all(|w| w[0].0 < w[1].0) {
+        return bad("pattern friend links not ascending");
     }
     Ok(out)
 }
@@ -2777,6 +2802,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.splits = splits::decode_splits(&mut r)?;
     img.eval_rejected_decls = decode_eval_rejected_decls(&mut r)?;
     img.dependent_member_specs = decode_dependent_member_specs(&mut r)?;
+    img.pattern_friend_links = decode_pattern_friend_links(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
         return bad("trailing bytes");
@@ -3080,6 +3106,21 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
             || !matches!(tmpl, Some(Payload::Template { kind: 0, .. }))
         {
             return bad("bad dependent member specialization");
+        }
+    }
+    for &(f, p) in &img.pattern_friend_links {
+        let link_ok = p < f
+            && img.decls.get(f as usize).is_some_and(|d| d.prev == NONE)
+            && match (img.decls.get(f as usize), img.decls.get(p as usize)) {
+                (Some(a), Some(b)) => matches!(
+                    (&a.payload, &b.payload),
+                    (Payload::Function { .. }, Payload::Function { .. })
+                        | (Payload::Record { .. }, Payload::Record { .. })
+                ),
+                _ => false,
+            };
+        if !link_ok {
+            return bad("bad pattern friend link");
         }
     }
     refs::validate_refs(img, &|q| qref_ok(q, nt))?;
@@ -4755,6 +4796,8 @@ impl Writer<'_, '_, '_> {
         };
         let loc = self.loc(n.loc())?;
         let prev = match ast.decls.redecl(d).and_then(|r| r.prev) {
+            // Linked by `pattern_friend_links` instead (WP-5134).
+            Some(_) if ast.is_pattern_friend_link(d) => NONE,
             None if matches!(n.kind(), DeclKind::UsingShadow | DeclKind::NamespaceAlias) => {
                 self.using_prev(d)?
             }
@@ -5629,6 +5672,7 @@ impl Writer<'_, '_, '_> {
         self.refs_section()?;
         self.eval_rejected_section();
         self.dependent_member_specs_section()?;
+        self.pattern_friend_links_section()?;
         // Last: only locations the sections above carry.
         self.splits_section();
         Ok(())
@@ -5675,6 +5719,28 @@ impl Writer<'_, '_, '_> {
         }
         out.sort_unstable();
         self.img.dependent_member_specs = out;
+        Ok(())
+    }
+
+    /// The friends of templated classes linked off their entity's chain
+    /// (WP-5134): each record's previous declaration, which its own record
+    /// leaves out (`prev` is [`NONE`]) so that an importer builds it off the
+    /// chain too.
+    fn pattern_friend_links_section(&mut self) -> W<()> {
+        let ast = &self.s.ast;
+        let mut out = Vec::new();
+        for (&d, &rec) in &self.recs {
+            if kiln_ast::templates::is_template_kind(ast.decls.get(d).kind())
+                || !ast.is_pattern_friend_link(d)
+            {
+                continue;
+            }
+            let p = ast.prev(d).ok_or("a malformed redeclaration")?;
+            let rp = *self.recs.get(&p).ok_or("a redeclaration of an entity outside the image")?;
+            out.push((rec, rp));
+        }
+        out.sort_unstable();
+        self.img.pattern_friend_links = out;
         Ok(())
     }
 
@@ -7211,6 +7277,12 @@ impl Sema<'_, '_> {
             }
             debug_assert_eq!(ids.len(), i);
             ids.push(d);
+            // WP-5134: as sema links it, once declared.
+            if let Ok(k) = img.pattern_friend_links.binary_search_by_key(&(i as u32), |&(f, _)| f) {
+                let p = ids[img.pattern_friend_links[k].1 as usize];
+                let linked = self.ast.link_pattern_friend(d, p);
+                debug_assert!(linked, "an image's pattern friend link was refused");
+            }
             if late_nx.contains(&(i as u32)) {
                 self.image_defer_late_nx(d);
             }
@@ -8100,6 +8172,7 @@ mod tests {
             splits: Vec::new(),
             eval_rejected_decls: Vec::new(),
             dependent_member_specs: Vec::new(),
+            pattern_friend_links: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),
             patinits: patinit::PatInits::default(),

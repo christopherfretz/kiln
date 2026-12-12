@@ -83,6 +83,25 @@ impl FriendBinding {
     }
 }
 
+/// The entity a friend declaration declares, by its identity
+/// ([`Ast::friend_entity`], spec/ast.md §4.4 "Friend declarations";
+/// WP-5134).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FriendEntity {
+    /// The friend redeclares (or, qualified, names) an entity declared
+    /// before it: the entity's first declaration, which keys it.
+    Redeclares(DeclId),
+    /// The friend is the first declaration of a new entity, which ordinary
+    /// lookup does not find until a declaration outside the class
+    /// declares it ([namespace.memdef]/3): the friend's own declaration
+    /// (a template, for a friend template).
+    NewFriendOnly(DeclId),
+    /// The friend names a type and declares nothing (`friend T;`, a
+    /// qualified `friend class ns::C;`, or a class an earlier declaration
+    /// declared).
+    Type,
+}
+
 #[expect(clippy::disallowed_methods, reason = "position: friend-forms dump output")]
 fn friend_dump_loc(sm: &SourceManager, main: Option<FileId>, loc: Loc) -> String {
     match sm.line_col(sm.spelling_loc(loc)) {
@@ -104,6 +123,39 @@ impl Ast {
     pub fn friend_binding(&self, d: DeclId) -> FriendBinding {
         assert_eq!(self.decls.get(d).kind(), DeclKind::Friend);
         *self.decls.cold.friend_bindings.get(d).expect("a friend has a binding")
+    }
+
+    /// The entity `fd`, a `Friend` declaration, declares (WP-5134): the
+    /// entity it redeclares, keyed by [`Ast::first`] (a friend of a
+    /// templated class's pattern included, [`Ast::link_pattern_friend`]),
+    /// or a new entity it is the first declaration of. A friend function
+    /// definition in a templated class keeps a first declaration of its
+    /// own (it defines the function only where it is instantiated); its
+    /// binding names the entity it redeclares.
+    ///
+    /// # Panics
+    /// If `fd` is not a friend declaration.
+    pub fn friend_entity(&self, fd: DeclId) -> FriendEntity {
+        let t = match self.decls.friend_target(fd) {
+            FriendTarget::Decl(t) | FriendTarget::Type { owned_tag: Some(t), .. } => t,
+            FriendTarget::Type { owned_tag: None, .. } => return FriendEntity::Type,
+        };
+        // A template stands for its pattern, as for `first`.
+        let entity = |d: DeclId| {
+            let first = self.first(d);
+            self.described_template(first).unwrap_or(first)
+        };
+        let own = entity(t);
+        // A qualified friend names a declaration outside its class.
+        if own != self.described_template(t).unwrap_or(t)
+            || self.decls.lexical_ctx(t) != self.decls.lexical_ctx(fd)
+        {
+            return FriendEntity::Redeclares(own);
+        }
+        match self.friend_binding(fd).bound.map(entity) {
+            Some(b) if b != own => FriendEntity::Redeclares(b),
+            _ => FriendEntity::NewFriendOnly(own),
+        }
     }
 
     /// One line per friend binding, in declaration order.
