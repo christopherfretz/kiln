@@ -1,5 +1,5 @@
 // A key formed in a variable template's initializer during a discarded trial
-// (spec/ast.md §18.14.13 limit 1): the initializer is live, so its keys are
+// (spec/ast.md §18.14.14 limit 1): the initializer is live, so its keys are
 // unmarked; pinned so that lifting the limit shows here.
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys

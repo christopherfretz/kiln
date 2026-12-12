@@ -1,4 +1,4 @@
-// Memo twin through a class (spec/ast.md §18.14.13): `Box<Str>` is completed
+// Memo twin through a class (spec/ast.md §18.14.14): `Box<Str>` is completed
 // inside the discarded trial; the later use reaches `is_convertible<Str,
 // Meta>` only by reading `Box<Str>::ok`, a use of the completed class. Both
 // orders: `Str` with the trial first, `Meta2` with the use first.

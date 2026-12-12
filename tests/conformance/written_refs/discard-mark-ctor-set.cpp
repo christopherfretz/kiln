@@ -1,5 +1,5 @@
 // Constructor and conversion-function candidate sets (spec/ast.md
-// §18.14.13): copy-initialization and direct-initialization of `Target`, and
+// §18.14.14): copy-initialization and direct-initialization of `Target`, and
 // a conversion function template of `Src`, each discarded. No non-template
 // candidate matches exactly, so clang 22 does not defer the templates.
 //@ std: c++17

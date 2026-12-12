@@ -351,7 +351,7 @@ pub(crate) struct OverloadCandidateSet {
     /// added (they are appended to `cands` in that order).
     pub deferred: Vec<defer::Deferred>,
     /// Debug builds only: the candidates of trials the use graph recorded
-    /// as discarded (spec/ast.md §18.14.13), none of which may be viable
+    /// as discarded (spec/ast.md §18.14.14), none of which may be viable
     /// at selection.
     pub dm_discarded: Vec<u32>,
 }

@@ -978,7 +978,7 @@ impl WrittenRefs {
     }
 
     /// Sets the discarded-only marks the use graph decided at the end of
-    /// the unit (§18.14.13, WP-5127). Marks only add information: nothing
+    /// the unit (§18.14.14, WP-5127). Marks only add information: nothing
     /// else in the table changes.
     pub fn set_discard_marks(&mut self, mut m: DiscardMarks) {
         m.marks.sort_unstable();
@@ -993,7 +993,7 @@ impl WrittenRefs {
     }
 
     /// The named roots of key `id`'s discarded-only mark, as `(key, root)`
-    /// (§18.14.13); empty for an unmarked key.
+    /// (§18.14.14); empty for an unmarked key.
     pub fn subst_discard_marks(&self, id: SubstKeyId) -> &[(SubstKeyId, DiscardTrialId)] {
         let m = &self.subst.discard_marks;
         let lo = m.partition_point(|x| x.0 < id);
@@ -1002,19 +1002,19 @@ impl WrittenRefs {
     }
 
     /// The number of roots of key `id`'s mark beyond the named ones
-    /// (§18.14.13): a consumer that has to check every call treats a mark
+    /// (§18.14.14): a consumer that has to check every call treats a mark
     /// with unnamed roots as a gate.
     pub fn subst_discard_more(&self, id: SubstKeyId) -> u32 {
         let m = &self.subst.discard_more;
         m.binary_search_by_key(&id, |x| x.0).map_or(0, |i| m[i].1)
     }
 
-    /// Named root `id` of a discarded-only mark (§18.14.13).
+    /// Named root `id` of a discarded-only mark (§18.14.14).
     pub fn discard_trial(&self, id: DiscardTrialId) -> &DiscardTrial {
         &self.subst.discard_trials[id.index()]
     }
 
-    /// The number of marked keys (§18.14.13).
+    /// The number of marked keys (§18.14.14).
     pub fn subst_discard_marked_len(&self) -> usize {
         let mut n = 0;
         let mut last = None;
@@ -1027,7 +1027,7 @@ impl WrittenRefs {
         n
     }
 
-    /// The designator of root `id`'s candidate (§18.14.13): the function as
+    /// The designator of root `id`'s candidate (§18.14.14): the function as
     /// a function key prints it, with the position of its first
     /// declaration, comparable across two images of the edited unit.
     pub fn discard_candidate_designator(
@@ -1049,7 +1049,7 @@ impl WrittenRefs {
     }
 
     /// Candidate `d` as a function key names it, sugar-free: the two-pass
-    /// check's identity of a trial (§18.14.13).
+    /// check's identity of a trial (§18.14.14).
     #[must_use]
     pub fn discard_candidate_name(ast: &crate::Ast, d: DeclId) -> String {
         let mut s = String::new();
@@ -1060,7 +1060,7 @@ impl WrittenRefs {
         s
     }
 
-    /// `candidate` as a discarded-only mark names it (§18.14.13): exactly
+    /// `candidate` as a discarded-only mark names it (§18.14.14): exactly
     /// the function key form a `deduce:` key header prints (return type,
     /// template head and requires-clause included), then its position.
     fn write_discard_candidate(
@@ -1074,7 +1074,7 @@ impl WrittenRefs {
         let _ = write!(out, "@{}", pos(ast.decls.get(cand).loc()));
     }
 
-    /// Records a rollback (§18.14.5) for the use graph of §18.14.13: the
+    /// Records a rollback (§18.14.5) for the use graph of §18.14.14: the
     /// lowest key index it dropped (`u32::MAX` for none) and its mark,
     /// merged with any earlier one the graph has not read.
     pub(super) fn note_discard_rollback(&mut self, key_floor: u32, m: RefMark) {
@@ -1092,13 +1092,13 @@ impl WrittenRefs {
         });
     }
 
-    /// Takes the rollback noted since the last call, if any (§18.14.13).
+    /// Takes the rollback noted since the last call, if any (§18.14.14).
     pub fn take_discard_rollback(&mut self) -> Option<(u32, RefMark)> {
         self.subst.discard_rollback.take()
     }
 
     /// The verifier's checks of the discarded-only marks (§18.14.7,
-    /// §18.14.13): a marked key exists; every named root has a candidate
+    /// §18.14.14): a marked key exists; every named root has a candidate
     /// declaration and a live place; no key has unnamed roots and no
     /// named one; the marks are sorted and unique.
     pub fn discard_mark_faults(&self, decls: usize) -> Vec<String> {
@@ -1914,7 +1914,7 @@ impl WrittenRefs {
             let tl_len = self.token_less.len();
             self.truncate_made_by(None, tl_len);
         }
-        // The use graph of §18.14.13 forgets what the rollback can renumber
+        // The use graph of §18.14.14 forgets what the rollback can renumber
         // or reuse: the key floor is filled in below once the dropped keys
         // are known. Marks set at the end of the unit cannot survive a
         // later rollback.
@@ -2049,6 +2049,7 @@ impl WrittenRefs {
             let mut dspans = Vec::with_capacity(t.delegation_spans.len());
             let mut delegs = Vec::with_capacity(t.delegations.len());
             let mut key_region_decl = HashMap::new();
+            let mut key_spelling = FxHashMap::default();
             let mut key_foreign = HashMap::new();
             let mut key_misses = HashMap::new();
             let mut key_failures = HashMap::new();
@@ -2060,8 +2061,12 @@ impl WrittenRefs {
             let mut key_reach_short = Vec::new();
             let mut key_place_incomplete = FxHashMap::default();
             let mut lost_waiters: Vec<(SubstIdentity, SubstKeyId)> = Vec::new();
+            // Per old key, how many keys before it are kept: a spelling's
+            // run start (§18.14.13) in new ids.
+            let mut kept_before: Vec<u32> = Vec::with_capacity(t.keys.len());
             for i in 0..t.keys.len() {
                 let k = &t.keys[i];
+                kept_before.push(keys.len() as u32);
                 if gone[i] {
                     continue;
                 }
@@ -2095,6 +2100,11 @@ impl WrittenRefs {
                 delegs.extend_from_slice(edges);
                 if let Some(&rd) = t.key_region_decl.get(&old_id) {
                     key_region_decl.insert(new_id, rd);
+                }
+                if let Some(&sp) = t.key_spelling.get(&old_id) {
+                    let run_start = kept_before.get(sp.run_start as usize).copied();
+                    let run_start = run_start.unwrap_or(new_id.index() as u32);
+                    key_spelling.insert(new_id, super::KeySpelling { run_start, ..sp });
                 }
                 if let Some(&f) = t.key_foreign.get(&old_id) {
                     key_foreign.insert(new_id, f);
@@ -2157,6 +2167,7 @@ impl WrittenRefs {
             t.delegation_spans = dspans;
             t.delegations = delegs;
             t.key_region_decl = key_region_decl;
+            t.key_spelling = key_spelling;
             t.key_foreign = key_foreign;
             t.key_misses = key_misses;
             t.key_failures = key_failures;
@@ -2264,6 +2275,7 @@ impl WrittenRefs {
         let ob = (size_of::<(DeclId, (u32, u32))>() as u64) * 2;
         let obe = size_of::<OuterBoundEntry>() as u64;
         let kdecl = (size_of::<(SubstKeyId, DeclId)>() as u64) * 2;
+        let kspelling = (size_of::<(SubstKeyId, super::KeySpelling)>() as u64) * 2;
         let ku16 = (size_of::<(SubstKeyId, u16)>() as u64) * 2;
         let kspan = (size_of::<(SubstKeyId, (u32, u32))>() as u64) * 2;
         let wid = size_of::<WrittenRefId>() as u64;
@@ -2311,6 +2323,7 @@ impl WrittenRefs {
             + t.outer_bound.len() as u64 * ob
             + t.outer_bound_entries.len() as u64 * obe
             + t.key_region_decl.len() as u64 * kdecl
+            + t.key_spelling.len() as u64 * kspelling
             + t.key_foreign.len() as u64 * ku16
             + t.key_misses.len() as u64 * ku16
             + t.key_not_reached_spans.len() as u64 * kspan
@@ -2343,6 +2356,7 @@ impl WrittenRefs {
             + t.outer_bound.capacity() as u64 * ob
             + t.outer_bound_entries.capacity() as u64 * obe
             + t.key_region_decl.capacity() as u64 * kdecl
+            + t.key_spelling.capacity() as u64 * kspelling
             + t.key_foreign.capacity() as u64 * ku16
             + t.key_misses.capacity() as u64 * ku16
             + t.key_not_reached_spans.capacity() as u64 * kspan
@@ -2790,6 +2804,9 @@ impl WrittenRefs {
                     Self::write_root_slot(slot, ast, root_names, &mut body);
                     body.push('\n');
                 }
+                if self.subst.spelling_dump {
+                    self.dump_spelling_lines(id, &key, ast, root_names, pos, &mut body);
+                }
                 if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
                     let mut named = 0usize;
                     let mut write_entry = |entry: WrittenRefId, short: bool| {
@@ -2948,7 +2965,7 @@ impl WrittenRefs {
         for m in made {
             let _ = writeln!(body, "keys  {key} made={m}");
         }
-        // The discarded-only mark (§18.14.13): one line per named root,
+        // The discarded-only mark (§18.14.14): one line per named root,
         // the last one with the count of the unnamed ones.
         let marks = self.subst_discard_marks(id);
         if !marks.is_empty() {
@@ -3244,7 +3261,7 @@ impl WrittenRefs {
         }
         let _ = writeln!(out, "census-withheld-run {}", self.subst_withheld_runs());
         let _ = writeln!(out, "census-inert-key-commits {}", self.subst_inert_key_commits());
-        // The discarded-only marks (§18.14.13): marked keys, named
+        // The discarded-only marks (§18.14.14): marked keys, named
         // `(key, root)` pairs, keys with unnamed roots, roots dropped for a
         // place that never resolved.
         let _ = writeln!(out, "census-discarded-only-keys {}", self.subst_discard_marked_len());

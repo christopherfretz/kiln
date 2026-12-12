@@ -1,5 +1,5 @@
 // Discarded-only marks name the candidate in function key form (spec/ast.md
-// §18.14.13): two function templates that differ only in their return type
+// §18.14.14): two function templates that differ only in their return type
 // are both discarded for `f(Str("x"), 0)`, and their designators differ by
 // the return type the `deduce:` keys print, not only by position.
 //@ std: c++17

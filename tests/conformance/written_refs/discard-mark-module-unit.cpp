@@ -1,4 +1,4 @@
-// Discarded-only marks in a module unit (spec/ast.md §18.14.13): the unit
+// Discarded-only marks in a module unit (spec/ast.md §18.14.14): the unit
 // of discard-mark-module-image.cpp compiled on its own. `k(S{})` tries
 // `k(const W<S, int *, int> &)`, whose conversion selects the partial
 // specialization `W<T, int *, T::type>`, and discards it; the partial-match

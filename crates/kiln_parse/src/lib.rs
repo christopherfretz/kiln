@@ -173,7 +173,7 @@ pub struct ParseOptions {
     /// effective only with `written_refs`.
     pub written_ref_marks: bool,
     /// What the use graph of the discarded-only marks does
-    /// (spec/ast.md §18.14.13): marks by default; the hidden driver
+    /// (spec/ast.md §18.14.14): marks by default; the hidden driver
     /// switches turn it off or run a pass of the two-pass check.
     pub discard_check: kiln_sema::DiscardCheck,
     /// Record the static-initialization facts (`-fkiln-static-init-facts`;
@@ -786,7 +786,7 @@ fn finish_tu<'a, 'sm>(
     // The silent-failure marks are final now (spec/ast.md §4.1).
     s.flush_subst_failed();
     // No instantiation follows: the discarded-only marks are decided
-    // (spec/ast.md §18.14.13), before the verifier reads them.
+    // (spec/ast.md §18.14.14), before the verifier reads them.
     s.finalize_discard_marks();
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();

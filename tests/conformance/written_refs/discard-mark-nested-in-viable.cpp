@@ -1,4 +1,4 @@
-// A discarded trial inside a viable one (spec/ast.md §18.14.13): `q(Holder)`
+// A discarded trial inside a viable one (spec/ast.md §18.14.14): `q(Holder)`
 // is viable; converting its argument tries `Holder`'s constructor template,
 // which is discarded. The root is the inner candidate.
 //@ std: c++17

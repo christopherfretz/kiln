@@ -4,7 +4,7 @@
 // rows unchanged and the repeat compares the route to the definition with
 // the prefix's route to the declaration modulo redeclaration identity, so
 // the key is not diverged. attempt-redecl-repeat-pch-include.cpp includes the
-// prefix as text and has the same golden (§18.14.13 marks off).
+// prefix as text and has the same golden (§18.14.14 marks off).
 //@ pch: Inputs/attempt_redecl_pch.h
 //@ written-refs: attempt-redecl-repeat-pch.refs
 //@ args: -fkiln-written-ref-keys -fkiln-discard-marks=off

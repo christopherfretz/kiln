@@ -1,4 +1,4 @@
-// Discarded-only marks (spec/ast.md §18.14.13, WP-5127), reduced from real
+// Discarded-only marks (spec/ast.md §18.14.14, WP-5127), reduced from real
 // code: `begin(const char *, ref<Meta()>)` is tried for a callable that
 // returns `Str` and removed from the viable set. The `is_convertible<Str,
 // Meta>` base-clause key and the failed deduction of `ref<Meta()>::ref` are

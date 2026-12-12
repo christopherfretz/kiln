@@ -1,5 +1,5 @@
 // Candidates tried while deducing a template that is itself discarded
-// (spec/ast.md §18.14.13): `r`'s first default argument instantiates
+// (spec/ast.md §18.14.14): `r`'s first default argument instantiates
 // `Wrap<Str>`, whose member resolves `conv(Str)` and discards the `conv`
 // template; `r`'s second default argument then fails, so `r` is discarded.
 // The substitution frames are transparent and `Wrap<Str>` is completed

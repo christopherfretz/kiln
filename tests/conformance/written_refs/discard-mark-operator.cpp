@@ -1,4 +1,4 @@
-// Operator candidates (spec/ast.md §18.14.13): a binary operator found by
+// Operator candidates (spec/ast.md §18.14.14): a binary operator found by
 // argument-dependent lookup, with its rewritten and reversed candidates. The
 // template is discarded for `int`; its keys are marked, rooted at it. The
 // non-template candidates take `long`, so clang 22 does not defer it.

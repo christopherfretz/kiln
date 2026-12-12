@@ -1,5 +1,5 @@
 // A key formed in a member function body instantiated during a discarded
-// trial (spec/ast.md §18.14.13 limit 2): the body's frame is opaque, so its
+// trial (spec/ast.md §18.14.14 limit 2): the body's frame is opaque, so its
 // keys are live and unmarked; pinned so that lifting the limit shows here.
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys

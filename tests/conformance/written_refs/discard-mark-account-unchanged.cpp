@@ -1,4 +1,4 @@
-// Marks change no account (spec/ast.md §18.14.13): this unit's dump minus its
+// Marks change no account (spec/ast.md §18.14.14): this unit's dump minus its
 // `discarded-only=` lines equals its dump under -fkiln-discard-marks=off
 // (checked by kiln_driver's written_refs_carry for every discard-mark-*
 // test); its own golden pins the marks.

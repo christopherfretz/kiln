@@ -1,4 +1,4 @@
-// Class template argument deduction (spec/ast.md §18.14.13): the guide
+// Class template argument deduction (spec/ast.md §18.14.14): the guide
 // implied by `G`'s constructor template and a user-declared guide are each
 // discarded. No other guide matches exactly, so clang 22 does not
 // defer them.

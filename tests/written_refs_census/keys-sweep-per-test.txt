@@ -624,6 +624,9 @@ tests/conformance/templates/var/temp.var-array-extent.cpp unrecorded-selection=3
 tests/conformance/templates/var/temp.var-compose.cpp unrecorded-selection=2
 tests/conformance/vector.modifiers/constexpr-fill-insert-reserved-libcxx.cpp unswept:spec-replay=10 unrecorded-selection=329
 tests/conformance/vector.modifiers/constexpr-fill-insert-reserved.cpp unswept:spec-replay=5 unrecorded-selection=588
+tests/conformance/written_refs/addr-deduced-return-module-image.cpp unrecorded-selection=5
+tests/conformance/written_refs/addr-deduced-return-module-replay.cpp unrecorded-selection=5
+tests/conformance/written_refs/addr-deduced-return.cpp unrecorded-selection=11
 tests/conformance/written_refs/attempt-pass-region.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
@@ -660,6 +663,8 @@ tests/conformance/written_refs/failed-attempt-sole-auto-arity.cpp unrecorded-sel
 tests/conformance/written_refs/failed-attempt-unusable-found.cpp unrecorded-selection=7
 tests/conformance/written_refs/failed-deduction-reused-instantiation.cpp unrecorded-selection=1
 tests/conformance/written_refs/failed-member-alias-friend-adl-routes.cpp unrecorded-selection=3
+tests/conformance/written_refs/failed-partial-braced-element.cpp unrecorded-selection=21
+tests/conformance/written_refs/failed-partial-converting-ctor.cpp unrecorded-selection=4
 tests/conformance/written_refs/failed-subst-oper-routes.cpp unrecorded-selection=3
 tests/conformance/written_refs/failed-substitution-lookups.cpp unrecorded-selection=8
 tests/conformance/written_refs/holder-charges-entity.cpp unrecorded-selection=19
@@ -727,6 +732,7 @@ tests/conformance/written_refs/subst-partial-two.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-partial-type-occurrences.cpp unrecorded-selection=7
 tests/conformance/written_refs/subst-partial-zero-rows.cpp unrecorded-selection=2
 tests/conformance/written_refs/subst-pure-dependent-values.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-spelling-paths.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-var-init-closed-grammar-charge-values.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-var-init-owner-typedef-cast.cpp unswept:spec-replay=2 unrecorded-selection=6

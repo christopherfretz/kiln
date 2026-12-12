@@ -1,5 +1,5 @@
 // A class instantiated in a discarded trial whose member is used later from a
-// viable path, and the reverse order (spec/ast.md §18.14.13): `Info<Str>` and
+// viable path, and the reverse order (spec/ast.md §18.14.14): `Info<Str>` and
 // `Info<Meta>`'s base-clause keys (`is_convertible<Str, Meta>`,
 // `is_convertible<Meta, Meta>`) are not marked.
 //@ std: c++17

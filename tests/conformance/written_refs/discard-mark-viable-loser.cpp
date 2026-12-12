@@ -1,4 +1,4 @@
-// A viable candidate that loses (spec/ast.md §18.14.13): `g(int, int)` beats
+// A viable candidate that loses (spec/ast.md §18.14.14): `g(int, int)` beats
 // the template by its second argument's promotion; the template was viable,
 // so no key of its trial is marked. `g(int, int)` is not an exact match, so
 // clang 22 does not defer the template candidate.

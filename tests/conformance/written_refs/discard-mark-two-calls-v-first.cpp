@@ -1,5 +1,5 @@
 // One candidate, discarded in one call and viable in another (spec/ast.md
-// §18.14.13), the viable call first:
+// §18.14.14), the viable call first:
 // the keys both trials of `p<int>` form are not marked. `p(long, long)` is no
 // exact match, so clang 22 does not defer the template.
 //@ std: c++17

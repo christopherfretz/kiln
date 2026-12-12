@@ -1,5 +1,5 @@
 //! `cargo xtask written-refs discard-check`: the two-pass check of the
-//! discarded-only marks (spec/ast.md §18.14.13, WP-5127).
+//! discarded-only marks (spec/ast.md §18.14.14, WP-5127).
 //!
 //! Each input is compiled twice with `-fsyntax-only -fkiln-written-ref-keys
 //! -fkiln-dump-written-refs`: first with `-fkiln-discard-trials-log=<log>`,
@@ -20,7 +20,7 @@ use crate::util::{Profile, build_kiln_with, isolate_caches, repo_root, target_di
 
 pub(crate) const USAGE: &str = "\
 Subcommand `discard-check`:
-  The two-pass check of the discarded-only marks (spec/ast.md §18.14.13).
+  The two-pass check of the discarded-only marks (spec/ast.md §18.14.14).
   Each input is compiled with `-fkiln-discard-trials-log=` and then with
   `-fkiln-discard-trials-skip=`; a key the first pass marks must be absent
   from the second. Fails on any over-mark or verifier error.

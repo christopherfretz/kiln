@@ -1,4 +1,4 @@
-// Discarded-only marks through a PCH (spec/ast.md §18.14.13, WP-5127): the
+// Discarded-only marks through a PCH (spec/ast.md §18.14.14, WP-5127): the
 // prefix uses `is_convertible<Str, Meta>` from live code, and the unit's
 // `begin` call discards `begin(const char *, ref<Meta()>)`. The prefix's key
 // stays unmarked; the keys the unit's trial forms itself are marked.

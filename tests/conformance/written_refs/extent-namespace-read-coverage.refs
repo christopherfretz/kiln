@@ -669,10 +669,11 @@ keys  key=alias:XB11@152:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB11@152:26<int> place=written:template@153:14
 keys  key=alias:XB11@152:26<int> root[0]=IC<bool, D11<>::type{}() && sizeof(int)>
 keys  key=alias:XB11@152:26<int> unaccounted-misses=1
-keys  key=alias:XB12@155:26<int> rows=0 unaccounted=0 cert=0
+keys  key=alias:XB12@155:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB12@155:26<int> delegation=sat:C12@154:28<int>
 keys  key=alias:XB12@155:26<int> place=written:template@156:14
 keys  key=alias:XB12@155:26<int> root[0]=IC<bool, C12<int>>
+keys  key=alias:XB12@155:26<int> unaccounted-misses=1
 keys  key=alias:XB13@161:26<int> rows=1 unaccounted=0 cert=0
 keys  key=alias:XB13@161:26<int> delegation=sat:f13@158:6<int>
 keys  key=alias:XB13@161:26<int> place=written:template@162:14
@@ -706,10 +707,11 @@ keys  key=alias:XB16G@193:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16G@193:26<int> place=written:template@194:15
 keys  key=alias:XB16G@193:26<int> root[0]=IC<bool, D16<>::type{}() && sizeof(int)>
 keys  key=alias:XB16G@193:26<int> unaccounted-misses=1
-keys  key=alias:XB16H@196:26<int> rows=0 unaccounted=0 cert=0
+keys  key=alias:XB16H@196:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16H@196:26<int> delegation=sat:C16@195:28<int>
 keys  key=alias:XB16H@196:26<int> place=written:template@197:15
 keys  key=alias:XB16H@196:26<int> root[0]=IC<bool, C16<int>>
+keys  key=alias:XB16H@196:26<int> unaccounted-misses=1
 keys  key=alias:XB16I@322:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XB16I@322:26<int> place=written:template@323:15
 keys  key=alias:XB16I@322:26<int> root[0]=IC<bool, D16I<>::type{}() && sizeof(int)>

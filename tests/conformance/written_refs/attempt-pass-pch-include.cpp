@@ -2,7 +2,7 @@
 // §18.14.12): the same golden (the two files keep their code on the same
 // lines).
 // The discarded-only marks are off on both sides: a PCH does not carry
-// the use graph yet (spec/ast.md §18.14.13); the discard-mark-pch-* tests
+// the use graph yet (spec/ast.md §18.14.14); the discard-mark-pch-* tests
 // pin what a prefix's keys show meanwhile.
 //
 //@ written-refs: attempt-pass-pch.refs

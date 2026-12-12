@@ -1,4 +1,4 @@
-// Seventeen calls root one key (spec/ast.md §18.14.13): sixteen roots are
+// Seventeen calls root one key (spec/ast.md §18.14.14): sixteen roots are
 // named and `more=1` counts the rest.
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys

@@ -1,4 +1,4 @@
-// Memo twin through the alias memo (spec/ast.md §18.14.13): the discarded
+// Memo twin through the alias memo (spec/ast.md §18.14.14): the discarded
 // candidate substitutes `pick_t<T>`; live code names the same alias. Both
 // orders (`Str`: trial first, `Meta`: live use first). The alias key is not
 // marked.

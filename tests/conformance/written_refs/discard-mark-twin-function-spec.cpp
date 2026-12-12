@@ -1,5 +1,5 @@
 // Memo twin through a function template specialization (spec/ast.md
-// §18.14.13): the trial of `h<Str>` substitutes its signature (the alias
+// §18.14.14): the trial of `h<Str>` substitutes its signature (the alias
 // `ret_t<Str>`) and is discarded by its second argument; the later viable
 // call hits the specialization memo. Both orders (`Str`: trial first,
 // `Meta`: viable call first). Nothing of the signature is marked. The

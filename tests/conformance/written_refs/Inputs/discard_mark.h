@@ -1,4 +1,4 @@
-// The traits the discard-mark-* tests share (spec/ast.md §18.14.13).
+// The traits the discard-mark-* tests share (spec/ast.md §18.14.14).
 namespace dm {
 template <class T> T &&declval() noexcept;
 template <class T, T v> struct integral_constant { static constexpr T value = v; };

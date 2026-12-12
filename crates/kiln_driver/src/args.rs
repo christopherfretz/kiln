@@ -892,6 +892,10 @@ pub struct Args {
     /// written-reference table and substitution keys and print one
     /// machine-readable completeness-census line per committed key.
     pub dump_written_ref_census: bool,
+    /// `-fkiln-dump-written-ref-spellings`: `-fkiln-dump-written-refs`
+    /// with substitution keys, and each key's spelling lines (spec/ast.md
+    /// §18.14.13, WP-5118).
+    pub dump_written_ref_spellings: bool,
     /// `-fkiln-written-refs`: record the written-reference table
     /// (spec/ast.md §18) without printing it, for a PCH or module-file
     /// producer whose consumers record (§18.10); `-fkiln-dump-written-refs`
@@ -908,7 +912,7 @@ pub struct Args {
     /// implicit module's cache key (a module image carries no marks).
     pub written_ref_marks: bool,
     /// The hidden switches of the discarded-only marks' use graph
-    /// (spec/ast.md §18.14.13): `-fkiln-discard-marks=off` turns it off,
+    /// (spec/ast.md §18.14.14): `-fkiln-discard-marks=off` turns it off,
     /// `-fkiln-discard-trials-log=<path>` and
     /// `-fkiln-discard-trials-skip=<path>` run the two passes of the
     /// over-mark check. Outside a precompiled header's identity.
@@ -2576,6 +2580,12 @@ impl Args {
                 self.written_refs = true;
                 self.written_ref_keys = true;
                 self.dump_written_ref_census = true;
+            }
+            "-fkiln-dump-written-ref-spellings" => {
+                self.written_refs = true;
+                self.written_ref_keys = true;
+                self.dump_written_refs = true;
+                self.dump_written_ref_spellings = true;
             }
             "-fkiln-written-refs" => self.written_refs = true,
             "-fkiln-written-ref-keys" => {

@@ -33,6 +33,8 @@ mod marks;
 mod ns_layout;
 #[path = "written_refs_search.rs"]
 mod search;
+#[path = "written_refs_spelling.rs"]
+mod spelling;
 #[path = "written_refs_subst.rs"]
 mod subst;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
@@ -47,6 +49,9 @@ pub use search::{
     OperSearch, OperSearchId, SEARCH_ADL, SEARCH_ALL, SEARCH_CONVERSIONS, SEARCH_FLAGS,
     SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED,
     search_names, search_reversible,
+};
+pub use spelling::{
+    CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
 };
 
 /// The id of a table entry (index + 1).
@@ -1847,7 +1852,7 @@ impl<T: Copy + Eq> SmallIds<T> {
 /// The keyed table of spec/ast.md §18.14, part of [`WrittenRefs`].
 #[derive(Clone, Debug, Default)]
 struct SubstTable {
-    /// The named roots of the discarded-only marks (§18.14.13, WP-5127),
+    /// The named roots of the discarded-only marks (§18.14.14, WP-5127),
     /// set once at the end of the unit; empty before.
     discard_trials: Vec<DiscardTrial>,
     /// `(key, root)` for every named root of a marked key, sorted.
@@ -1859,12 +1864,15 @@ struct SubstTable {
     /// their place never resolved (fail closed).
     discard_unplaced: u32,
     /// The lowest key index and the table position a rollback dropped
-    /// since the use graph last read it (§18.14.13: the graph forgets by
+    /// since the use graph last read it (§18.14.14: the graph forgets by
     /// going live).
     discard_rollback: Option<(u32, RefMark)>,
     /// The sub-switch (`-fkiln-written-ref-keys`); effective only while
     /// the table is on.
     on: bool,
+    /// The dump prints each key's spelling lines (§18.14.13,
+    /// `-fkiln-dump-written-ref-spellings`). Never carried.
+    spelling_dump: bool,
     /// Bumped whenever a committed key's account grows or a key gains an
     /// attempt edge: a memo of certification verdicts
     /// ([`WrittenRefs::subst_certified`]) taken at another epoch is stale.
@@ -1901,6 +1909,9 @@ struct SubstTable {
     /// Sparse map for keys whose matched written/member declaration differs
     /// from `key.template` (e.g. a redeclaration of a partial specialization).
     key_region_decl: HashMap<SubstKeyId, DeclId>,
+    /// Sparse spelling records of the keys whose opening site converted a
+    /// template-id (§18.14.13, WP-5118). Empty when keys are off.
+    key_spelling: FxHashMap<SubstKeyId, KeySpelling>,
     /// Sparse count of foreign rows (outside region spans, not `expanded`)
     /// per key, stored only when non-zero.
     key_foreign: HashMap<SubstKeyId, u16>,
@@ -2608,7 +2619,7 @@ impl PlaceIncomplete {
     }
 }
 
-/// The id of a named root of a discarded-only mark (spec/ast.md §18.14.13,
+/// The id of a named root of a discarded-only mark (spec/ast.md §18.14.14,
 /// WP-5127): an index into [`WrittenRefs::discard_trial`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DiscardTrialId(u32);
@@ -2628,7 +2639,7 @@ impl DiscardTrialId {
     }
 }
 
-/// A root of a discarded-only mark (spec/ast.md §18.14.13, WP-5127): one
+/// A root of a discarded-only mark (spec/ast.md §18.14.14, WP-5127): one
 /// trial of a candidate that overload resolution removed from the viable
 /// set, with no live context above it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2646,7 +2657,7 @@ pub struct DiscardTrial {
 }
 
 /// The discarded-only marks of a unit as the use graph decides them at the
-/// end of the unit (spec/ast.md §18.14.13), for
+/// end of the unit (spec/ast.md §18.14.14), for
 /// [`WrittenRefs::set_discard_marks`].
 #[derive(Clone, Debug, Default)]
 pub struct DiscardMarks {
@@ -3730,6 +3741,12 @@ impl WrittenRefs {
     /// of the name's start (`KILN_WREF_RAW`, a developer switch).
     pub fn set_raw_dump(&mut self, raw: bool) {
         self.raw_dump = raw;
+    }
+
+    /// Makes [`dump`](Self::dump) print each key's spelling lines
+    /// (§18.14.13, `-fkiln-dump-written-ref-spellings`).
+    pub fn set_spelling_dump(&mut self, on: bool) {
+        self.subst.spelling_dump = on;
     }
 
     /// The sources this table has no entries for although it is on

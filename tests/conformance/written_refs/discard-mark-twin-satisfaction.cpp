@@ -1,4 +1,4 @@
-// Memo twin through the satisfaction cache (spec/ast.md §18.14.13): the
+// Memo twin through the satisfaction cache (spec/ast.md §18.14.14): the
 // discarded candidate's constraint `Conv<T>` is checked again from live code.
 // Both orders (`Str`: trial first, `Meta2`: live check first). The concept-id
 // key `sat:Conv<...>` is not marked; `h`'s own satisfaction key, which only

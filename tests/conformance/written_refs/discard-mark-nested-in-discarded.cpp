@@ -1,4 +1,4 @@
-// A trial inside a discarded one (spec/ast.md §18.14.13): `q(Holder, int *)`
+// A trial inside a discarded one (spec/ast.md §18.14.14): `q(Holder, int *)`
 // is discarded by its second argument after its first argument's conversion
 // tried `Holder`'s constructors. The root is the outer candidate.
 //@ std: c++17

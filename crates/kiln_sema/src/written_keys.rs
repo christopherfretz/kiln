@@ -990,6 +990,9 @@ pub(crate) struct KeyScope {
     pub(crate) rows: Vec<SubstRef>,
     /// The key's root (§18.14.10), set once by the opening site.
     pub(crate) root: Vec<RootSlot>,
+    /// The spelling of the template-id the opening site converted
+    /// (§18.14.13, WP-5118), when it converted one.
+    pub(crate) spelling: Option<kiln_ast::written_refs::KeySpelling>,
     /// Append-only accounting events (reaches, credits, not-reached, reach-short).
     pub(crate) events: Vec<ScopeEvent>,
     /// Explicit sub-substitution delegations run by this scope (WP-4245 D1a).
@@ -1032,6 +1035,9 @@ pub(crate) struct KeyScope {
     pub(crate) dm_node: u32,
     /// Prototype (WP-5127): the scope repeats an existing key.
     pub(crate) dm_skip: bool,
+    /// `WrittenRefs::subst_key_len()` when this scope opened: the keys
+    /// committed from here on were committed by its run (§18.14.13).
+    key_mark: u32,
     /// The instantiated entities whose caller events
     /// ([`WrittenRefs::inst_caller_events`]) this scope already visited or
     /// queued for lazy materialization (§18.9.3, WP-4987, WP-4999, WP-5039).
@@ -1121,7 +1127,7 @@ impl NotedAttempt {
     }
 }
 
-/// A discarded overload trial (spec/ast.md §18.14.13) carrying the home in
+/// A discarded overload trial (spec/ast.md §18.14.14) carrying the home in
 /// which it ended: it travels with the attempts of that home to their
 /// selection place, which becomes the trial's place. Created only by
 /// `stamp_trial` or a keyless key-scope close (`rehome_trial`).
@@ -1132,7 +1138,7 @@ pub struct NotedTrial {
 }
 
 /// Buffer of stamped selection attempts (WP-4790 D6). It dereferences to
-/// the attempts alone; the discarded trials of §18.14.13 ride beside them
+/// the attempts alone; the discarded trials of §18.14.14 ride beside them
 /// and never change what a site decides from the attempts. A trial a
 /// buffer drops on the way has no place, which leaves its keys unmarked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -2459,6 +2465,7 @@ impl Sema<'_, '_> {
             KeyMode::Record
         };
         let open_collector = self.innermost_collector_index();
+        let key_mark = u32::try_from(self.ast.written_refs.subst_key_len()).unwrap_or(u32::MAX);
         let spec_mark = self.ast.written_refs.spec_len_raw();
         let tl_mark = self.ast.written_refs.token_less_len_raw();
         let index = self.key_scopes.scopes.len();
@@ -2485,6 +2492,7 @@ impl Sema<'_, '_> {
         self.key_scopes.scopes.push(KeyScope {
             dm_node,
             dm_skip,
+            spelling: None,
             kind,
             template,
             region_decl,
@@ -2520,6 +2528,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key,
+            key_mark,
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
@@ -2553,6 +2562,7 @@ impl Sema<'_, '_> {
         let template = self.ast.first(template);
         let region_decl = self.inst_template(template);
         let open_collector = self.innermost_collector_index();
+        let key_mark = u32::try_from(self.ast.written_refs.subst_key_len()).unwrap_or(u32::MAX);
         let spec_mark = self.ast.written_refs.spec_len_raw();
         let tl_mark = self.ast.written_refs.token_less_len_raw();
         let index = self.key_scopes.scopes.len();
@@ -2579,6 +2589,7 @@ impl Sema<'_, '_> {
         self.key_scopes.scopes.push(KeyScope {
             dm_node,
             dm_skip,
+            spelling: None,
             kind: SubstKind::Deduction,
             template,
             region_decl,
@@ -2614,6 +2625,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key: None,
+            key_mark,
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
@@ -2719,6 +2731,101 @@ impl Sema<'_, '_> {
         let root = &mut self.key_scopes.scopes[id.0 as usize].root;
         root.clear();
         root.extend_from_slice(slots);
+    }
+
+    /// Sets the spelling of scope `id` (§18.14.13, WP-5118): the converted
+    /// arguments of the template-id its site converted, sugared, how many
+    /// came from the template-id's arguments, where the others came from,
+    /// and whether the template-id was formed by the compiler. Nothing for
+    /// arguments that do not line up with the scope's. A later run of a
+    /// committed key (not a silenced trial, not an image build) compares
+    /// its spelling with the key's record, which it marks order-dependent
+    /// when the sugar differs; a scope that does not record keeps nothing.
+    pub(crate) fn key_scope_set_spelling(
+        &mut self,
+        id: KeyScopeId,
+        args: ArgListId,
+        written: usize,
+        formed: bool,
+        rest: kiln_ast::written_refs::SpellingRest,
+    ) {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return };
+        if self.ast.types.canonical_args(args) != s.args {
+            return;
+        }
+        let sp = kiln_ast::written_refs::KeySpelling {
+            args,
+            written: u16::try_from(written.min(self.ast.types.args(args).len()))
+                .unwrap_or(u16::MAX),
+            rest,
+            formed,
+            root: None,
+            run_start: s.key_mark,
+            order_dependent: false,
+        };
+        if let Some(existing) = s.existing_key
+            && id.0 >= self.key_scopes.silenced()
+            && self.key_scopes.image_builds == 0
+            && let Some(rec) = self.ast.written_refs.subst_spelling(existing)
+        {
+            // The root as built comes later
+            // (`key_scope_check_spelling_root`).
+            let sp = kiln_ast::written_refs::KeySpelling { root: rec.root, ..sp };
+            if self.ast.written_refs.subst_spelling_differs(&self.ast, existing, &sp) {
+                self.ast.written_refs.mark_subst_spelling_order_dependent(existing);
+            }
+        }
+        if self.key_scope_records(id) {
+            self.key_scopes.scopes[id.0 as usize].spelling = Some(sp);
+        }
+    }
+
+    /// Sets the root type of scope `id`'s spelling (§18.14.13): the type
+    /// its run built before the root was canonicalized, when that changed
+    /// it.
+    pub(crate) fn key_scope_set_spelling_root(&mut self, id: KeyScopeId, built: QualType) {
+        if !self.key_scope_records(id) {
+            return;
+        }
+        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        let changed = match s.root.as_slice() {
+            [slot] => slot.as_type().is_some_and(|r| r != built),
+            _ => false,
+        };
+        if let Some(sp) = s.spelling.as_mut().filter(|_| changed) {
+            sp.root = Some(built);
+        }
+    }
+
+    /// For a later run of a committed key (scope `id` of an existing key,
+    /// not a silenced trial, not an image build), compares the root type
+    /// it built (`dependent`: its arguments are dependent, so the record
+    /// keeps a root that canonicalizing changed, as
+    /// [`Self::key_scope_set_spelling_root`] does) with the key's record,
+    /// which it marks order-dependent when they print differently
+    /// (§18.14.13).
+    pub(crate) fn key_scope_check_spelling_root(
+        &mut self,
+        id: KeyScopeId,
+        built: QualType,
+        dependent: bool,
+    ) {
+        if self.key_scopes.image_builds != 0 || id.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let Some(existing) = self.key_scopes.scopes.get(id.0 as usize).and_then(|s| s.existing_key)
+        else {
+            return;
+        };
+        let Some(&rec) = self.ast.written_refs.subst_spelling(existing) else { return };
+        let root = match self.ast.written_refs.subst_root(existing) {
+            [slot] if dependent => slot.as_type().filter(|&r| r != built).map(|_| built),
+            _ => None,
+        };
+        let run = kiln_ast::written_refs::KeySpelling { root, ..rec };
+        if self.ast.written_refs.subst_spelling_differs(&self.ast, existing, &run) {
+            self.ast.written_refs.mark_subst_spelling_order_dependent(existing);
+        }
     }
 
     /// Adds the non-type parameter type slots after a partial match's arguments.
@@ -3619,7 +3726,7 @@ impl Sema<'_, '_> {
         self.sink_link(place, a.key, owner);
     }
 
-    /// The use graph's sink for a discarded trial (spec/ast.md §18.14.13):
+    /// The use graph's sink for a discarded trial (spec/ast.md §18.14.14):
     /// stamps it with the current home and routes it like an attempt, so
     /// its place is the selection place its set's attempts reach.
     pub(crate) fn note_discarded_trial(&mut self, trial: u32) {
@@ -4941,7 +5048,7 @@ impl Sema<'_, '_> {
     /// associated constraints failed while its scope held no evidence: the
     /// table closes it as aborted (nothing committed), while the use graph
     /// keeps the scope a conduit, as for any failure that ran to its end
-    /// (spec/ast.md §18.14.13).
+    /// (spec/ast.md §18.14.14).
     pub(crate) fn close_deduction_key_unrecorded(&mut self, id: KeyScopeId) {
         let _ = self.close_deduction_key_as(id, DeductionClose::Aborted, true);
     }
@@ -15063,6 +15170,9 @@ impl Sema<'_, '_> {
             },
         );
         if let Some(key_id) = id {
+            if let Some(sp) = s.spelling {
+                self.ast.written_refs.set_subst_spelling(key_id, sp);
+            }
             if account.unaccounted != SUBST_NO_ACCOUNT {
                 for &d in &s.delegations {
                     if !self.ast.written_refs.is_delegation_linked(&self.ast, d) {
@@ -18599,6 +18709,117 @@ impl Sema<'_, '_> {
             .collect();
         for t in targets {
             let _ = self.insert_extent_miss(self.ast.first(t));
+        }
+    }
+
+    /// The end of a concept definition's constraint-expression `e`, under
+    /// the concept's namespace-scope declaration extent (spec/ast.md
+    /// §18.14.11 "Concept bits", WP-5125): the definition is the holder of
+    /// the constraint's non-dependent reads. The walk reaches every operand
+    /// of the constraint through the closed visitor
+    /// [`Self::constraint_operands`]: the sub-expressions of each node, the
+    /// expressions written in its types, names, explicit template
+    /// arguments, nested-name-specifiers and requirements, a lambda's
+    /// declarator and body, a statement-expression's body. Each
+    /// non-dependent operand is accounted as a constant evaluation's root is
+    /// (the default-deny root walk and its body closure), so a read that
+    /// raises no charge where it is written (an unproved form over a part an
+    /// earlier read already formed, such as `noexcept` over an exception
+    /// specification already instantiated) still charges the extent; the
+    /// root walk does not enter types, so the expressions written in the
+    /// types and names under a non-dependent operand are roots in turn. A
+    /// dependent operand is walked into, down to its non-dependent
+    /// operands: what depends on the concept's parameters is substituted
+    /// and evaluated by the satisfaction key that checks it, and charges
+    /// nothing here; an overload set's name reads nothing by itself (the
+    /// call's resolution is the key's), but its explicit template arguments
+    /// and qualifier are walked. The extent's miss puts the concept in
+    /// `extent_miss`, its bit: every concept-id naming it and every key
+    /// substituting it (a satisfaction key of the concept, or of a template
+    /// whose constraint names it) reads that bit, so their accounts do not
+    /// depend on whether the read was the first of its part. The extent is
+    /// charged (fail closed) at a part the visitor cannot enumerate, at a
+    /// statement or local declaration form the walk does not list, and past
+    /// [`BODY_CLOSURE_BUDGET`] nodes.
+    pub(crate) fn hold_concept_constraint(&mut self, e: ExprId) {
+        if !self.extent_events_possible()
+            || self.ns_decl_innermost().is_none()
+            || self.extent_holder() != ExtentHolder::Extent
+        {
+            return;
+        }
+        let missed = |this: &Self| this.key_scopes.extents.last().is_none_or(|x| x.missed);
+        let mut exprs = vec![e];
+        let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        // The nodes under a non-dependent operand, whose types and names
+        // the root walk does not enter, and the expressions they hold.
+        let (mut sub, mut held) = (Vec::new(), Vec::new());
+        let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
+        let mut nodes = 0usize;
+        let charge = |this: &mut Self| this.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+        loop {
+            while let Some(x) = exprs.pop() {
+                nodes += 1;
+                if missed(self) {
+                    return;
+                }
+                if nodes > BODY_CLOSURE_BUDGET {
+                    charge(self);
+                    return;
+                }
+                let node = self.ast.exprs.get(x);
+                let overload_set = matches!(
+                    node.kind(),
+                    ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr
+                );
+                if overload_set
+                    || node.is_instantiation_dependent()
+                    || node.is_type_dependent()
+                    || node.is_value_dependent()
+                {
+                    if !self.constraint_operands(x, true, &mut exprs, &mut held, &mut stmts) {
+                        charge(self);
+                        return;
+                    }
+                    exprs.append(&mut held);
+                    continue;
+                }
+                self.note_key_constexpr_eval(x);
+                if missed(self) {
+                    return;
+                }
+                sub.push(x);
+                while let Some(y) = sub.pop() {
+                    nodes += 1;
+                    if nodes > BODY_CLOSURE_BUDGET
+                        || !self.constraint_operands(y, false, &mut sub, &mut held, &mut stmts)
+                    {
+                        charge(self);
+                        return;
+                    }
+                }
+                exprs.append(&mut held);
+            }
+            let Some(s) = stmts.pop() else { break };
+            nodes += 1;
+            if nodes > BODY_CLOSURE_BUDGET
+                || !self.stmt_decl_operands(s, &mut exprs)
+                || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen)
+            {
+                charge(self);
+                return;
+            }
+        }
+        // The destructors of the class objects the bodies declare run where
+        // the bodies are evaluated: their bodies are a closure of their own.
+        if !work.is_empty() {
+            let mut ev = None;
+            self.with_body_extents_hidden(|this| {
+                ev = this.body_closure(work, Vec::new(), ExtentHolder::Extent);
+            });
+            if let Some(ev) = ev {
+                self.note_extent_miss(None, ev);
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-// The contrast of discard-mark-request (spec/ast.md §18.14.13): `Meta` is
+// The contrast of discard-mark-request (spec/ast.md §18.14.14): `Meta` is
 // constructible from `Str`, so both candidates are viable and the call picks
 // one by its last argument; no key is marked.
 //@ std: c++17

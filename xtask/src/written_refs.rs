@@ -152,7 +152,7 @@ pub(crate) struct CensusReport {
     /// Template-keyed operand rows: `made`, `unkeyed`, `unattributed`
     /// (spec/ast.md §18.14.12, WP-5087).
     pub operand_rows: [u64; 3],
-    /// Discarded-only marks (spec/ast.md §18.14.13, WP-5127): marked
+    /// Discarded-only marks (spec/ast.md §18.14.14, WP-5127): marked
     /// `keys`, named `roots`, keys with unnamed roots (`more`) and roots
     /// dropped without a place (`unplaced`). Informational, not ratcheted.
     pub discarded_only: [u64; 4],

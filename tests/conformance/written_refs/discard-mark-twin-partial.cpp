@@ -1,5 +1,5 @@
 // Memo twin through the partial-specialization match cache (spec/ast.md
-// §18.14.13): the discarded candidate selects a partial specialization of
+// §18.14.14): the discarded candidate selects a partial specialization of
 // `Sel` for `Sel<T *>`; live code instantiates the same specialization. Both
 // orders (`Str`: trial first, `Meta`: live use first). Not marked.
 //@ std: c++17

@@ -1,4 +1,4 @@
-//! Discarded-only marks on substitution keys (spec/ast.md §18.14.13,
+//! Discarded-only marks on substitution keys (spec/ast.md §18.14.14,
 //! WP-5127): a key formed only while overload resolution tried a candidate
 //! that it then removed from the viable set.
 //!
@@ -36,9 +36,9 @@ use crate::templ::stack::FrameKind;
 /// ([`WrittenRefs::subst_discard_more`](kiln_ast::written_refs::WrittenRefs::subst_discard_more)).
 const NAMED_ROOTS: usize = 16;
 
-/// What the use graph of §18.14.13 does in a unit. Everything but
+/// What the use graph of §18.14.14 does in a unit. Everything but
 /// [`DiscardCheck::Marks`] is a hidden driver switch for the two-pass check
-/// (spec/ast.md §18.14.13): pass 1 logs the outcome of every trial by
+/// (spec/ast.md §18.14.14): pass 1 logs the outcome of every trial by
 /// identity, pass 2 skips every trial whose identity was discarded each
 /// time it was tried.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -125,7 +125,7 @@ pub(crate) struct DmTrialMark {
     skip: bool,
 }
 
-/// The two-pass check's state (§18.14.13).
+/// The two-pass check's state (§18.14.14).
 #[derive(Debug, Default)]
 struct TwoPass {
     log: Option<PathBuf>,
@@ -134,7 +134,7 @@ struct TwoPass {
     skip: Option<FxHashSet<String>>,
 }
 
-/// The use graph of a unit (§18.14.13), a field of the key-scope state.
+/// The use graph of a unit (§18.14.14), a field of the key-scope state.
 #[derive(Debug, Default)]
 pub(crate) struct UseGraph {
     off: bool,
@@ -153,7 +153,7 @@ const ENTITY_CLASS: u8 = 0;
 const ENTITY_FN_SPEC: u8 = 1;
 
 impl Sema<'_, '_> {
-    /// Sets what the use graph does (§18.14.13). A skip file that cannot be
+    /// Sets what the use graph does (§18.14.14). A skip file that cannot be
     /// read skips nothing.
     pub fn set_discard_check(&mut self, c: DiscardCheck) {
         let g = &mut self.key_scopes.dm;
@@ -232,7 +232,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The rollback rule (§18.14.5, §18.14.13): every node bound to a key
+    /// The rollback rule (§18.14.5, §18.14.14): every node bound to a key
     /// at or above the lowest key a rollback dropped, and every entity node
     /// of a declaration above its mark, goes live and loses its binding; a
     /// trial whose candidate is above the mark goes live; a trial place the
@@ -287,7 +287,7 @@ impl Sema<'_, '_> {
     }
 
     /// The context given the stack prefix `..=idx` and the stamps
-    /// `(scopes, synth, const_eval)` (§18.14.13 rule "contexts").
+    /// `(scopes, synth, const_eval)` (§18.14.14 rule "contexts").
     fn dm_ctx_at(&mut self, idx: usize, scopes: u32, synth: u32, const_eval: u32) -> DmCtx {
         let e = &self.key_scopes.dm.stack[idx];
         if synth > e.synth || const_eval > e.const_eval {
@@ -437,7 +437,7 @@ impl Sema<'_, '_> {
         let discarded = !pushed.is_empty() && pushed.iter().all(|c| !c.viable);
         if discarded && cfg!(debug_assertions) {
             // Checked at selection (`best_viable`): an outcome flip would
-            // make this trial's marks wrong (§18.14.13).
+            // make this trial's marks wrong (§18.14.14).
             set.dm_discarded.extend(mark.cands as u32..set.cands.len() as u32);
         }
         let g = &mut self.key_scopes.dm;
@@ -1048,7 +1048,7 @@ impl Sema<'_, '_> {
         self.dm_trial_end(t, set);
     }
 
-    /// Debug check at selection (§18.14.13): no candidate a trial recorded
+    /// Debug check at selection (§18.14.14): no candidate a trial recorded
     /// as discarded became viable.
     pub(crate) fn dm_check_selection(set: &OverloadCandidateSet) {
         if cfg!(debug_assertions) {
@@ -1212,7 +1212,7 @@ mod tests {
         k
     }
 
-    /// The rollback rule (spec/ast.md §18.14.13, step 7 of WP-5127): a key
+    /// The rollback rule (spec/ast.md §18.14.14, step 7 of WP-5127): a key
     /// a rollback drops loses its node, so a live key that later reuses its
     /// index is not marked; without the rollback the trial's key is marked.
     #[test]
@@ -1263,7 +1263,7 @@ mod tests {
         });
     }
 
-    /// Step 3's check at selection (spec/ast.md §18.14.13): a candidate of
+    /// Step 3's check at selection (spec/ast.md §18.14.14): a candidate of
     /// a trial recorded as discarded that is viable at selection fails a
     /// debug assertion.
     #[test]

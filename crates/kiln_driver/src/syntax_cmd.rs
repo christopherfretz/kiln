@@ -765,6 +765,7 @@ impl SyntaxJob<'_> {
             crate::used_undefined::dump(&tu.ast, sm, &mut result.output);
         }
         if a.dump_written_refs {
+            tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
         if a.dump_written_ref_census {
