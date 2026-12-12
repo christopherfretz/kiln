@@ -372,20 +372,24 @@ keys  key=sat:CE@extent_concept_definitions_pch.h:20:28<int> root[1]=h<(sizeof(i
 keys  key=sat:f1@32:40<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f1@32:40<int> delegation=sat:C1@extent_concept_definitions_pch.h:9:28<int>
 keys  key=sat:f1@32:40<int> place=spec:expr@34:40 in=F1@34:26
+keys  key=sat:f1@32:40<int> discarded-only=candidate:f1(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C1<type-parameter-0-0>)@32:40 for=spec:expr@34:40 in=F1@34:26@34:40
 keys  key=sat:f1@32:40<int> root[0]=C1<int>
 keys  key=sat:f1@32:40<int> unaccounted-misses=1
 keys  key=sat:f2@36:22<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f2@36:22<int> delegation=sat:C2@extent_concept_definitions_pch.h:10:28<int>
 keys  key=sat:f2@36:22<int> place=spec:expr@38:40 in=F2@38:26
+keys  key=sat:f2@36:22<int> discarded-only=candidate:f2(type-parameter-0-0) -> Meta template<type-parameter-0-0 requires(C2<type-parameter-0-0>)>@36:22 for=spec:expr@38:40 in=F2@38:26@38:40
 keys  key=sat:f2@36:22<int> root[0]=C2<int>
 keys  key=sat:f2@36:22<int> unaccounted-misses=1
 keys  key=sat:f3@40:6<int> rows=0 unaccounted=? unsatisfied cert=0
 keys  key=sat:f3@40:6<int> delegation=sat:C3@extent_concept_definitions_pch.h:11:28<int>
 keys  key=sat:f3@40:6<int> place=spec:expr@42:40 in=F3@42:26
+keys  key=sat:f3@40:6<int> discarded-only=candidate:f3(type-parameter-0-0) -> Meta template<type-parameter-0-0 requires(C3<type-parameter-0-0>)>@40:6 for=spec:expr@42:40 in=F3@42:26@42:40
 keys  key=sat:f3@40:6<int> root[0]=C3<int>
 keys  key=sat:f7@61:40<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f7@61:40<int> delegation=sat:C7@extent_concept_definitions_pch.h:19:28<int>
 keys  key=sat:f7@61:40<int> place=spec:expr@63:40 in=F7@63:26
+keys  key=sat:f7@61:40<int> discarded-only=candidate:f7(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C7<type-parameter-0-0>)@61:40 for=spec:expr@63:40 in=F7@63:26@63:40
 keys  key=sat:f7@61:40<int> root[0]=C7<int>
 keys  key=sat:f7@61:40<int> unaccounted-misses=1
 keys  key=sat:fd@50:40<int> rows=0 unaccounted=0 cert=1

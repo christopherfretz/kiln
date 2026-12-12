@@ -215,6 +215,10 @@ impl Parser<'_, '_> {
         // Opt-in: every static variable's initialization and destruction
         // kinds, once nothing more is instantiated (spec/ast.md §25).
         self.s.record_static_init_facts();
+        // The written-ref keys that wait on a late charge are settled
+        // once nothing more is parsed or instantiated (spec/ast.md
+        // §18.14.11, WP-5121).
+        self.s.settle_late_charges();
         drop(phase);
         // No row comes after the parse: the declaration-extent table
         // gives back its spare capacity (spec/ast.md §19.8, WP-2092).
@@ -3567,7 +3571,7 @@ impl Parser<'_, '_> {
             } else if self.s.ast.prev(d).is_some() {
                 // An elaborated type specifier can redeclare a tag first
                 // introduced by a hidden friend, even in a parameter type.
-                let first = self.s.ast.first(d);
+                let first = self.s.ast.entity_key(d);
                 if let Some(id) = self.s.note_written_decl_name(
                     name_span,
                     Some(first),
@@ -3587,7 +3591,7 @@ impl Parser<'_, '_> {
             // `friend class F;` (`elaborated`) or a qualified
             // class-head-name (`struct C::In {}`, `redecl`); a first
             // declaration's own name is not recorded (spec/ast.md §18.4).
-            let first = self.s.ast.first(d);
+            let first = self.s.ast.entity_key(d);
             let existed = (first.index() <= m.decls).then_some(first);
             let has_qual = link != RefQualifier::NONE;
             let role = match use_ {
@@ -3907,7 +3911,8 @@ impl Parser<'_, '_> {
             kw_loc,
             (arg_lo, arg_hi),
         );
-        let tag_attempts = if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+        let tag_attempts =
+            if collecting { self.s.pop_attempt_collector() } else { kiln_sema::AttemptBuf::new() };
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
         let named = instantiation.or_else(|| r.as_ref().ok().and_then(|(d, _)| *d));
@@ -6791,8 +6796,11 @@ impl Parser<'_, '_> {
                 .or(ds_place);
             let collecting = decl_place.is_none() && self.s.push_attempt_collector();
             let v = self.s.with_selection_place(decl_place, |s| s.act_on_declarator(&ds, base, &d));
-            let decl_attempts =
-                if collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+            let decl_attempts = if collecting {
+                self.s.pop_attempt_collector()
+            } else {
+                kiln_sema::AttemptBuf::new()
+            };
             if let Some(vd) = v
                 && ds_place.is_some()
                 && (self.s.in_template()

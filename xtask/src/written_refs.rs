@@ -16,7 +16,7 @@ use crate::util::process;
 use crate::util::{Profile, build_kiln_with, isolate_caches, repo_root, target_dir};
 
 const USAGE: &str = "\
-usage: cargo xtask written-refs <census|llvm-support-cost> [options] [<input>...]
+usage: cargo xtask written-refs <census|llvm-support-cost|discard-check> [options] [<input>...]
 
 Subcommand `census`:
   Compiles inputs with `-fsyntax-only -fkiln-written-ref-keys -fkiln-dump-written-ref-census`
@@ -152,6 +152,10 @@ pub(crate) struct CensusReport {
     /// Template-keyed operand rows: `made`, `unkeyed`, `unattributed`
     /// (spec/ast.md §18.14.12, WP-5087).
     pub operand_rows: [u64; 3],
+    /// Discarded-only marks (spec/ast.md §18.14.14, WP-5127): marked
+    /// `keys`, named `roots`, keys with unnamed roots (`more`) and roots
+    /// dropped without a place (`unplaced`). Informational, not ratcheted.
+    pub discarded_only: [u64; 4],
     pub kinds: BTreeMap<String, KindStats>,
     /// Grouped by `(template, frame)`.
     pub spec_misses_by_template: BTreeMap<(String, String), SpecMissGroup>,
@@ -379,6 +383,9 @@ impl UnsweptRatchet {
 const NESTED_PLACE_FIELDS: [&str; 4] = ["construct", "reason", "cycle", "dead"];
 /// The `census-operand-rows` fields, in the order kiln prints them.
 const OPERAND_ROW_FIELDS: [&str; 3] = ["made", "unkeyed", "unattributed"];
+
+/// The fields of [`CensusReport::discarded_only`], in order.
+const DISCARDED_ONLY_FIELDS: [&str; 4] = ["keys", "roots", "more", "unplaced"];
 
 /// The nested-attempt counts that must be 0 in every run (spec/ast.md
 /// §18.14.12, WP-5087): a nested key whose `Subst` chain is a `cycle` or
@@ -921,6 +928,13 @@ impl CensusReport {
                 add_fields(rest, &NESTED_PLACE_FIELDS, &mut self.nested_place);
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("census-discarded-only-")
+                && let Some((field, count)) = rest.split_once(' ')
+                && let Some(i) = DISCARDED_ONLY_FIELDS.iter().position(|&f| f == field)
+            {
+                self.discarded_only[i] += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("census-operand-rows ") {
                 add_fields(rest, &OPERAND_ROW_FIELDS, &mut self.operand_rows);
                 continue;
@@ -1106,6 +1120,13 @@ impl CensusReport {
                 out,
                 "operand-rows: {}",
                 format_fields(&OPERAND_ROW_FIELDS, &self.operand_rows)
+            );
+        }
+        if self.discarded_only.iter().any(|&n| n != 0) {
+            let _ = writeln!(
+                out,
+                "discarded-only: {}",
+                format_fields(&DISCARDED_ONLY_FIELDS, &self.discarded_only)
             );
         }
         for (kind, st) in &self.kinds {
@@ -1388,6 +1409,8 @@ impl CensusReport {
                 parse_fields(rest, &NESTED_PLACE_FIELDS, &mut rep.nested_place)?;
             } else if let Some(rest) = line.strip_prefix("operand-rows:") {
                 parse_fields(rest, &OPERAND_ROW_FIELDS, &mut rep.operand_rows)?;
+            } else if let Some(rest) = line.strip_prefix("discarded-only:") {
+                parse_fields(rest, &DISCARDED_ONLY_FIELDS, &mut rep.discarded_only)?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -1596,8 +1619,9 @@ pub fn main(mut args: impl Iterator<Item = String>) -> ExitCode {
     match args.next().as_deref() {
         Some("census") => census_main(args),
         Some("llvm-support-cost") => llvm_support_cost_main(args),
+        Some("discard-check") => crate::written_refs_discard::main(args),
         Some("-h" | "--help") | None => {
-            eprint!("{USAGE}");
+            eprint!("{USAGE}\n{}", crate::written_refs_discard::USAGE);
             ExitCode::SUCCESS
         }
         Some(other) => {
@@ -2099,6 +2123,17 @@ fn resolve_llvm_support_paths(
         return Ok(None);
     }
     Ok(Some((llvm_src, llvm_bld)))
+}
+
+/// The LLVM 19 source and build trees from `KILN_LLVM19_SRC` and
+/// `KILN_LLVM19_BUILD`, or `None` when the tree is optional and missing.
+pub(crate) fn llvm19_paths() -> Result<Option<(PathBuf, PathBuf)>, String> {
+    resolve_llvm_support_paths_from_env()
+}
+
+/// The census's flags for LLVM 19 lib/Support file `rel` (C++17).
+pub(crate) fn llvm_support_unit_flags(llvm_src: &Path, llvm_bld: &Path, rel: &str) -> Vec<String> {
+    llvm_support_flags(llvm_src, llvm_bld, rel, "c++17")
 }
 
 fn resolve_llvm_support_paths_from_env() -> Result<Option<(PathBuf, PathBuf)>, String> {
@@ -2617,6 +2652,31 @@ census-nested-place construct=1 reason=0 cycle=0 dead=0
         assert!(errs[2].contains("3 `operand-rows unattributed`"), "{errs:?}");
         assert_eq!(UnsweptRatchet::check_gates_only("test", &bad).len(), 3);
         assert!(CensusReport::parse_text("nested-place: construct=1 loop=2\n").is_err());
+    }
+
+    /// WP-5127: the discarded-only counts are summed, printed, parsed
+    /// back and never fail `--check`.
+    #[test]
+    fn census_discarded_only_counts() {
+        let raw = "\
+census-discarded-only-keys 3
+census-discarded-only-roots 4
+census-discarded-only-more 1
+census-discarded-only-unplaced 0
+census-discarded-only-keys 2
+census-discarded-only-roots 2
+";
+        let mut rep = CensusReport { files: 2, ..Default::default() };
+        rep.ingest(raw);
+        assert_eq!(rep.discarded_only, [5, 6, 1, 0]);
+        let text = rep.format_text();
+        assert!(text.contains("discarded-only: keys=5 roots=6 more=1 unplaced=0\n"), "{text}");
+        let back = CensusReport::parse_text(&text).expect("parse");
+        assert_eq!(back, rep);
+        let mut more = rep.clone();
+        more.discarded_only = [9, 9, 9, 9];
+        assert!(more.check_regressions(&rep, "test").is_empty());
+        assert!(!CensusReport::default().format_text().contains("discarded-only"));
     }
 
     /// WP-5087: `unkeyed` operand rows and nested keys ending at a `reason`

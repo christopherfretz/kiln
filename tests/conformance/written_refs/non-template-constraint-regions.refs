@@ -144,6 +144,7 @@ keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typenam
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> delegation=sat:HasValue@5:27<Lacks>
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> place=subst:sat:Compares@16:27<S<Lacks>>
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> made=spec:9:62-9:63 type 'Q' -> Lacks::Q@12:22 spec=operator==@9:15
+keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> discarded-only=candidate:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15 for=subst:sat:Compares@16:27<S<Lacks>>@16:56
 keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> root[0]=HasValue<typename Lacks::Q>
 keys  key=sat:S<Missing>::S@7:3<Missing> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:S<Missing>::S@7:3<Missing> place=written:concept@19:16
@@ -156,5 +157,6 @@ keys  key=sat:S<Missing>::begin@8:7<Missing> root[0]=false
 keys  key=sat:S<Missing>::begin@8:7<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>
 keys  key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> place=subst:sat:Compares@16:27<S<Missing>>
+keys  key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> discarded-only=candidate:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15 for=subst:sat:Compares@16:27<S<Missing>>@16:56
 keys  key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> root[0]=false
 keys  key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>

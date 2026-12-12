@@ -96,6 +96,11 @@ struct DeductionScope {
 
 enum DeductionScopeOutcome {
     Aborted,
+    /// The associated constraints failed and the scope holds no evidence:
+    /// closed like `Aborted` (nothing committed), but the attempt ran to
+    /// its end, so the use graph keeps the scope a conduit (spec/ast.md
+    /// §18.14.14).
+    Unrecorded,
     Failed {
         args: ArgListId,
         step: DeductionStep,
@@ -141,6 +146,10 @@ impl DeductionScope {
         self.outcome = Some(DeductionScopeOutcome::Aborted);
     }
 
+    fn end_unrecorded(&mut self) {
+        self.outcome = Some(DeductionScopeOutcome::Unrecorded);
+    }
+
     /// The step `(args, step, index)` substituted without failure
     /// (§18.14.12, WP-5001): a committed key it contradicts is `diverged`.
     fn pass(&mut self, args: ArgListId, step: DeductionStep, index: usize) {
@@ -156,7 +165,7 @@ impl DeductionScope {
                 DeductionScopeOutcome::Failed { args, step, index, .. }
                 | DeductionScopeOutcome::Rejected { args, step, index, .. },
             ) => Some((args, step, index)),
-            Some(DeductionScopeOutcome::Aborted) | None => None,
+            Some(DeductionScopeOutcome::Aborted | DeductionScopeOutcome::Unrecorded) | None => None,
         }
     }
 
@@ -709,7 +718,7 @@ impl Sema<'_, '_> {
                 DeductionScopeOutcome::Failed { args, .. }
                 | DeductionScopeOutcome::Rejected { args, .. },
             ) => Some(args),
-            Some(DeductionScopeOutcome::Aborted) | None => None,
+            Some(DeductionScopeOutcome::Aborted | DeductionScopeOutcome::Unrecorded) | None => None,
         };
         let droppable = args.is_some() && self.key_scope_droppable(id, stable, args);
         match dscope.outcome {
@@ -748,6 +757,10 @@ impl Sema<'_, '_> {
             ),
             Some(DeductionScopeOutcome::Aborted) | None => {
                 let _ = self.close_deduction_key(id, DeductionClose::Aborted);
+                (None, false, false)
+            }
+            Some(DeductionScopeOutcome::Unrecorded) => {
+                self.close_deduction_key_unrecorded(id);
                 (None, false, false)
             }
         }
@@ -1986,7 +1999,7 @@ impl Sema<'_, '_> {
                 dscope.fail(sugared, DeductionStep::Deduce, 0, FailReason::CONSTRAINT, None);
                 dscope.fail_region = Some(DeduceRegion::Neutral);
             } else {
-                dscope.abort();
+                dscope.end_unrecorded();
             }
             return Err(f);
         }
@@ -2069,7 +2082,7 @@ impl Sema<'_, '_> {
                             Some(spec),
                         );
                     } else {
-                        dscope.abort();
+                        dscope.end_unrecorded();
                     }
                     return Err(f);
                 }

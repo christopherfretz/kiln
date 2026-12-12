@@ -1,0 +1,6 @@
+odr-use not-used - "P::f()"
+odr-use not-used - "P::operator=(const P &)"
+odr-use not-used - "P::operator=(P &&)"
+odr-use unknown(trivial-destructor) - "P::~P()"
+odr-use not-used - "call(P &)"
+odr-use used named "call(P &)::pm" witness 13:9 in "call(P &)"

@@ -478,6 +478,18 @@ pub struct TemplState {
     /// key of that entity, keyed by first declaration (spec/ast.md §18.14.11,
     /// WP-5026). Carried in PCH snapshots and module images.
     pub(crate) extent_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Rule S (spec/ast.md §18.14.11, WP-5142), keyed by first declaration:
+    /// the selection bits of class templates, set by a declaration whose
+    /// head part missed that declares an explicit specialization of the
+    /// template, an explicitly specialized member of one of its
+    /// specializations, or a member of one of its specializations outside
+    /// the class; and the selection marks of class template
+    /// specializations whose pattern was chosen while a partial
+    /// specialization's head bit was set. Read by a completion request and
+    /// by a use of a member that requests no completion of its class.
+    /// Templates and specializations never share a key. Carried in PCH
+    /// snapshots and module images.
+    pub(crate) selection_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Functions whose computed implicit or defaulted exception
     /// specification (a lazy member extent) read a part no written proof
     /// or key covers, keyed by first declaration (spec/ast.md §18.14.11,
@@ -501,12 +513,24 @@ pub struct TemplState {
     /// charges the reader as the first check did. Carried in PCH
     /// snapshots (module images do not carry the satisfaction cache).
     pub(crate) sat_memo_miss: kiln_source::fx::FxHashSet<(DeclId, ArgListId)>,
+    /// The extent bits published clear that still wait on a late charge,
+    /// and the keys that relied on one (spec/ast.md §18.14.11, WP-5121):
+    /// settled at the end of the unit. Carried in PCH snapshots and module
+    /// images.
+    pub(crate) late: crate::written_keys::LateBits,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution
     /// failure (clang marks only the `FunctionDecl` invalid, not its
     /// template, and an instantiation of it is invalid too). WP-414.
     pub(crate) body_invalid: kiln_source::fx::FxHashSet<DeclId>,
+    /// Friend functions of templated classes' patterns declared as
+    /// definitions (a body, `= delete` or `= default` follows the
+    /// declarator), from their declaration on: the body of a friend defined
+    /// in its class is attached only at the end of the class, and such a
+    /// friend never keys an entity (`Sema::is_pattern_friend_fn_definition`,
+    /// spec/ast.md §4.4). WP-5134.
+    pub(crate) pattern_friend_fn_defs: kiln_source::fx::FxHashSet<DeclId>,
     /// Function template specializations whose explicit-specifier is
     /// not substituted yet: deduction checks the associated constraints
     /// first ([`Sema::get_function_spec_signature`], §6.1).
@@ -1077,14 +1101,6 @@ impl Sema<'_, '_> {
 
     /// Leaves the template parameter scope of the innermost head.
     pub fn act_on_finish_template_decl(&mut self) {
-        if let Some(&(depth, pattern, t)) = self.key_scopes.head_vars.last()
-            && depth >= self.templ.heads.len()
-        {
-            let _ = self.key_scopes.head_vars.pop();
-            if depth == self.templ.heads.len() {
-                self.note_template_head_reads(pattern, t);
-            }
-        }
         if let Some(i) = self.scopes.iter().rposition(|s| s.kind == ScopeKind::TemplateParams) {
             self.scopes.truncate(i);
         }
@@ -1098,13 +1114,6 @@ impl Sema<'_, '_> {
         }
         self.templ.heads.pop();
         self.ast.templates.dependent_depth = self.ast.templates.dependent_depth.saturating_sub(1);
-        self.clear_head_reads();
-    }
-
-    /// The written-refs position where the innermost template head began
-    /// (`act_on_template_params_start`).
-    pub(crate) fn head_refs_start(&self) -> Option<u32> {
-        self.templ.heads.last().map(|h| h.refs.0)
     }
 
     fn param_head(&self, name: Option<(Symbol, Loc)>, loc: Loc) -> DeclHead {
@@ -2480,17 +2489,6 @@ impl Sema<'_, '_> {
         }
         if let (Some(old), true) = (old, heads_match) {
             self.record_inherited_defaults(list, old);
-        }
-        // The head's reads are the pattern's (spec/ast.md §18.14.11): a
-        // class template's extent takes them over when it opens, a variable
-        // template's with its initializer when its head ends.
-        match kind {
-            DeclKind::ClassTemplate => {}
-            DeclKind::VarTemplate => {
-                let depth = self.templ.heads.len();
-                self.key_scopes.head_vars.push((depth, pattern, t));
-            }
-            _ => self.note_template_head_reads(pattern, t),
         }
         Some(t)
     }

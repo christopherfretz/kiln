@@ -198,6 +198,8 @@ const COLD_MAP_NAMES: &[&str] = &[
     "overrides",
     "pack_index_origin",
     "pack_index_written",
+    "pattern_friend_key",
+    "pattern_friend_keyed",
     "pattern_mem_inits",
     "pseudo_dtor_first",
     "pseudo_dtor_name",

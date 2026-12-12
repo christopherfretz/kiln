@@ -56,7 +56,7 @@ impl Sema<'_, '_> {
     /// sequence per argument, stopping at the first bad one (/4).
     /// `first_opts` restricts the first argument's sequence
     /// ([over.best.ics]/4).
-    pub(crate) fn add_candidate(
+    pub(crate) fn add_candidate_body(
         &mut self,
         set: &mut OverloadCandidateSet,
         f: DeclId,
@@ -522,6 +522,7 @@ impl Sema<'_, '_> {
     /// `BestViableFunction`'s two passes); marks the candidates of an
     /// ambiguity.
     pub(crate) fn best_viable(&self, set: &mut OverloadCandidateSet) -> OvlOutcome {
+        Self::dm_check_selection(set);
         let r = self.best_viable_of(set);
         #[cfg(feature = "op-stats")]
         {

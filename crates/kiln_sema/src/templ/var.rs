@@ -219,7 +219,11 @@ impl Sema<'_, '_> {
     ) -> Result<DeclId, ()> {
         let collecting = self.push_attempt_collector();
         let matched = self.match_partial_args(tmpl, args, tmpl, poi);
-        let partial_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let partial_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         // A specialization of an instantiated member template is
         // instantiated from the member template's pattern ([temp.mem]);
         // it is listed with the instantiated one.
@@ -1127,7 +1131,7 @@ impl Sema<'_, '_> {
     /// The explicit instantiation definition of variable template
     /// specialization `v` at `name_loc`, once checked.
     fn explicit_var_spec_def(&mut self, v: DeclId, name_loc: Loc, anchor: Option<DeclId>) {
-        self.mark_used(v);
+        self.mark_used_as(v, Some(name_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
         if self.var_pattern_def(v).is_none() {
             // Defined later: instantiated, and emitted, at the end of the
             // TU (clang `PerformPendingInstantiations`), or an error at
@@ -1415,6 +1419,6 @@ impl Sema<'_, '_> {
         } else if let Some(after) = anchor {
             self.ast.templates.add_explicit_member_inst(after, m);
         }
-        self.mark_used(m);
+        self.mark_used_as(m, Some(name_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
     }
 }

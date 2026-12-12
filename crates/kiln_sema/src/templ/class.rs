@@ -2010,9 +2010,11 @@ impl Sema<'_, '_> {
             return self.instantiate_member_class(spec, poi);
         }
         let Some((tmpl, args)) = self.spec_args(spec) else { return false };
+        let dm = self.dm_class_begin(spec);
         let extent = self.begin_extent(spec);
         let ok = self.instantiate_class_spec_extent(spec, tmpl, args, poi, diagnose, implicit);
         self.end_extent(extent, Some(spec));
+        self.dm_bracket_end(dm);
         ok
     }
 
@@ -2026,7 +2028,17 @@ impl Sema<'_, '_> {
         implicit: bool,
     ) -> bool {
         let kind = self.ast.spec_info(spec).map(|(_, s)| s.kind);
-        let Ok(matched) = self.select_class_spec_partial(tmpl, spec, kind, poi) else {
+        let selected = self.select_class_spec_partial(tmpl, spec, kind, poi);
+        // Choosing the pattern matched `spec` against every partial
+        // specialization of its template, whatever came of it (accepted,
+        // rejected, ambiguous, or a chosen pattern with no definition):
+        // read here, where selection runs, not where a body is
+        // instantiated (spec/ast.md §18.14.11). A declared explicit
+        // specialization is matched against none.
+        if kind != Some(SpecKind::ExplicitSpecialization) {
+            self.note_partial_head_bits(spec);
+        }
+        let Ok(matched) = selected else {
             self.link_completion(spec, None);
             return false;
         };
@@ -2461,6 +2473,11 @@ impl Sema<'_, '_> {
         if self.suppressed_by_explicit_inst_declaration(f, pattern) {
             self.instantiate_declared_contracts(f, pdef, poi);
             return;
+        }
+        // The body is instantiated: the pattern witnesses of its unit are
+        // held (D3, spec/sema.md §5.2 "Pattern witnesses").
+        if self.ast.odr_uses.is_on() {
+            self.note_odr_instantiated(f);
         }
         // clang `InstantiateFunctionDefinition`: the function is located
         // at the definition it is instantiated from from now on.
@@ -3475,7 +3492,7 @@ impl Sema<'_, '_> {
         let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
         for (f, at) in uses {
-            self.mark_used(f);
+            self.mark_used_as(f, Some(at), kiln_ast::odr_uses::OdrUseKind::DefaultArg);
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }

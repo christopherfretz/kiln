@@ -235,6 +235,7 @@ keys  key=constexpr-body:fn@22:57<n::X, '\x05'> spelling arg[1]=canonical-only:s
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 fail=sema_undeclared_var_use at=28:36
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 place=written:expr@30:16
+keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 discarded-only=candidate:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@28:64 for=written:expr@30:16@30:16
 keys  key=deduce:r(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::Y>#default1/e1 spelling arg[0]=canonical-only:deduced
 keys  key=default:B3@32:58<n::X>#1 rows=2 unaccounted=0 cert=1
 keys  key=default:B3@32:58<n::X>#1 place=written:expr@34:15

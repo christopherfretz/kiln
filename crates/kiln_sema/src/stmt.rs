@@ -1932,7 +1932,7 @@ impl Sema<'_, '_> {
     /// `goto name;` ([stmt.goto]).
     pub fn act_on_goto(&mut self, name: Symbol, name_loc: Loc, loc: Loc) -> StmtId {
         let d = self.label_decl(name, name_loc);
-        self.ast.decls.set_flags(d, DeclFlags::USED);
+        self.mark_used_as(d, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
         if let Some(l) = self.func.as_mut().and_then(|f| f.labels.get_mut(d)) {
             l.first_use.get_or_insert(name_loc);
         }
@@ -2006,7 +2006,7 @@ impl Sema<'_, '_> {
     /// `ActOnAddrLabel`, which marks it used).
     pub fn act_on_asm_goto_label(&mut self, name: Symbol, name_loc: Loc) -> DeclId {
         let d = self.label_decl(name, name_loc);
-        self.ast.decls.set_flags(d, DeclFlags::USED);
+        self.mark_used_as(d, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
         if let Some(l) = self.func.as_mut().and_then(|f| f.labels.get_mut(d)) {
             l.first_use.get_or_insert(name_loc);
         }
@@ -2045,7 +2045,11 @@ impl Sema<'_, '_> {
             }
             let collecting = self.push_attempt_collector();
             ret = self.with_selection_place(None, |s| s.deduce_return(value, loc));
-            let ded_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let ded_attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if !ded_attempts.is_empty() {
                 self.finish_token_less_site_attempts(
                     loc,
@@ -2123,8 +2127,11 @@ impl Sema<'_, '_> {
                         (cand, final_e)
                     });
                     candidate = cand;
-                    let ret_attempts =
-                        if ret_collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let ret_attempts = if ret_collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     if !ret_attempts.is_empty() {
                         if let Some(place) = self.udc_performer_of_expr(final_e, e) {
                             self.attach_selection_attempts_held(place, ret_attempts);

@@ -911,6 +911,12 @@ pub struct Args {
     /// sets `written_refs`. Outside a precompiled header's identity and an
     /// implicit module's cache key (a module image carries no marks).
     pub written_ref_marks: bool,
+    /// The hidden switches of the discarded-only marks' use graph
+    /// (spec/ast.md §18.14.14): `-fkiln-discard-marks=off` turns it off,
+    /// `-fkiln-discard-trials-log=<path>` and
+    /// `-fkiln-discard-trials-skip=<path>` run the two passes of the
+    /// over-mark check. Outside a precompiled header's identity.
+    pub discard_check: kiln_sema::DiscardCheck,
     /// `-fkiln-static-init-facts`: record each static variable's
     /// static-initialization fact (spec/ast.md §25) for a tooling client;
     /// codegen then reads it. Outside a precompiled header's identity (a
@@ -934,6 +940,20 @@ pub struct Args {
     /// `-fkiln-dump-fn-names` (`-fsyntax-only` and codegen): record the
     /// function-name span table and print it (spec/ast.md §24.6).
     pub dump_fn_names: bool,
+    /// `-fkiln-odr-uses`: record the per-entity odr-use records
+    /// (spec/ast.md §29.6) for a tooling client; `-fkiln-dump-odr-uses`
+    /// sets it too. Not part of either identity: a snapshot and a module
+    /// image carry no records, so a consumer that records answers
+    /// `Unknown(not-recorded)` for what it cannot see.
+    pub odr_uses: bool,
+    /// `-fkiln-dump-odr-uses` (`-fsyntax-only` and codegen): record the
+    /// odr-use records and print the answer for every function and
+    /// variable of the main file (spec/ast.md §29.6.8).
+    pub dump_odr_uses: bool,
+    /// A module built in process for an importer: it records no odr-use
+    /// records and checks none, whatever the environment says
+    /// (spec/ast.md §29.6.6). Not a command-line option.
+    pub odr_uses_off: bool,
     /// `-fkiln-dump-decl-extents` (`-fsyntax-only` and codegen): print the
     /// declaration-extent table (spec/ast.md §19.6).
     pub dump_decl_extents: bool,
@@ -2592,6 +2612,11 @@ impl Args {
             }
             "-fkiln-static-init-facts" => self.static_init_facts = true,
             "-fkiln-fn-names" => self.fn_names = true,
+            "-fkiln-odr-uses" => self.odr_uses = true,
+            "-fkiln-dump-odr-uses" => {
+                self.odr_uses = true;
+                self.dump_odr_uses = true;
+            }
             "-fkiln-dump-fn-names" => {
                 self.fn_names = true;
                 self.dump_fn_names = true;
@@ -2675,6 +2700,18 @@ impl Args {
                             .errors
                             .push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned())),
                     }
+                } else if let Some(v) = arg.strip_prefix("-fkiln-discard-marks=") {
+                    match v {
+                        "on" => self.discard_check = kiln_sema::DiscardCheck::Marks,
+                        "off" => self.discard_check = kiln_sema::DiscardCheck::Off,
+                        _ => self
+                            .errors
+                            .push(ArgError::InvalidFlagValue(arg.to_owned(), v.to_owned())),
+                    }
+                } else if let Some(v) = arg.strip_prefix("-fkiln-discard-trials-log=") {
+                    self.discard_check = kiln_sema::DiscardCheck::Log(v.into());
+                } else if let Some(v) = arg.strip_prefix("-fkiln-discard-trials-skip=") {
+                    self.discard_check = kiln_sema::DiscardCheck::Skip(v.into());
                 } else if let Some(v) = arg.strip_prefix("-fkiln-backend=") {
                     match crate::hod::Backend::parse(v) {
                         Some(b) => self.backend = Some(b),
@@ -3055,6 +3092,22 @@ impl Args {
     #[must_use]
     pub fn complex_promoted(&self) -> bool {
         self.complex_range() == ComplexRange::Promoted
+    }
+
+    /// Whether the odr-use records are recorded: `-fkiln-odr-uses`,
+    /// `-fkiln-dump-odr-uses` or `KILN_VERIFY_ODR_USES=1` (spec/ast.md
+    /// §29.6.8), not in a module built in process for an importer.
+    #[must_use]
+    pub fn records_odr_uses(&self) -> bool {
+        !self.odr_uses_off && (self.odr_uses || self.verify_odr_uses())
+    }
+
+    /// Whether the odr-use records are checked at the end of the unit
+    /// and against the module: `-fkiln-dump-odr-uses` or
+    /// `KILN_VERIFY_ODR_USES=1` (spec/ast.md §29.6.10).
+    #[must_use]
+    pub fn verify_odr_uses(&self) -> bool {
+        !self.odr_uses_off && (self.dump_odr_uses || crate::env::verify_odr_uses(&self.env))
     }
 
     /// `-fno-builtin` or `-ffreestanding` is in effect: no library

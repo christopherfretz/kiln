@@ -636,6 +636,7 @@ impl Sema<'_, '_> {
         if is_explicit_read_owner_frame(kind) {
             self.push_explicit_reader(entity);
         }
+        self.dm_frame_pushed(kind, entity);
         true
     }
 
@@ -645,6 +646,7 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
+        self.dm_frame_popped();
         if let Some(part) = Self::on_demand_part_for_frame(f.kind) {
             // Not a read of the body being parsed: the evaluation that
             // reached the part accounts for it (spec/ast.md §18.14.11).

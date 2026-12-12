@@ -3581,7 +3581,12 @@ written name, including its `::` tokens, a comment or a phase-two line
 splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
 could attach to the new spelling or merge with its first token. The
-boundary check uses preprocessing tokens, skipping comments.
+boundary check uses preprocessing tokens, skipping comments. After
+`)`, an added root is allowed at a file-spelled name when the parser
+recorded that token as the close of a C-style cast's type-id and the
+name begins its operand ([expr.cast]). Other closing parentheses,
+including those in `decltype` specifiers and named and functional
+casts, keep the `QualifierGlues` refusal.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -3599,7 +3604,15 @@ macro, keeps the file-text refusals. The edit extent runs from
 the insertion point, or the replaced leading `::`, through the first kept
 component. It must be one written run (`PpRecord::written_range`). A run
 that straddles argument and body text gives `InsideMacroInvocation`. Made
-text gives `Landing(Pasted)`, and a directive gives `Landing(Directive)`.
+text gives `Landing(Pasted)`. When replacing a plain replacement-list
+qualifier before a terminal made by `##` ([cpp.concat]), the run may
+instead end just after the delivered `::` preceding that paste in the
+same expansion. The entire prefix through that separator must be one
+plain replacement-list run, free of parameter substitution ([cpp.subst]).
+The certificate reports this prefix as its site, leaving the paste and its
+operands in place. Each landing still checks the lookup of its own pasted
+terminal. Made tokens in the rewritten prefix still give
+`Landing(Pasted)`. A directive gives `Landing(Directive)`.
 Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
 `Full` (`Landing(NoRecord)`) and not restored from a PCH
 (`Landing(Restored)`). `TRUNCATED` or `LOC_SPACE_EXHAUSTED` gives
@@ -3662,6 +3675,19 @@ certified; the first refused landing, in landing order, is the answer.
 
 The certificate is lazy and memoized per site, edit and target, so the
 rows of one written site share it. File-text rows never build one.
+For an edit written in macro argument text,
+`respell_stringized_argument_admissible` returns the namespace path and a
+placement certificate that accepts stringized argument copies alongside
+the delivered name landings (WP-5161, [cpp.stringize]). It requires at
+least one delivered name, and every delivered landing must pass the
+ordinary checks. Each made literal must be delivered unchanged exactly
+once. `Landing::stringized_at` reports that delivered location. The
+caller checks the effects of changing the literal's contents. A
+non-delivery fate refuses by name, and an empty or multiple-delivery
+answer with no other fate gives `Landing(Unrecorded)`. The ordinary
+respell and certificate queries still refuse a stringized copy as
+`Landing(Stringized)`.
+
 Editing a replacement-list token before a parameter use is out of scope.
 The certificate is not a paste check. A paste between namespace members
 is `placement_admissible` ("Namespace paste positions"), which admits a
@@ -4037,6 +4063,14 @@ before an existing token at that position, in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
+Ordinary lookup applies tag hiding within each declaration's projected
+namespace, including its inline namespace, under [basic.lookup.general]/4.
+A class or enumeration in one nominated namespace and a non-type declaration
+of the same name in another are ambiguous, even if their declarations shared
+a namespace before the split ([namespace.udir]). Keeping such an unqualified
+spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
+uses tag lookup ([dcl.type.elab]).
+
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for a retained declaration. When `respell_admissible`
 is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
@@ -4153,6 +4187,87 @@ earliest unnamed opening or segment start, and inline namespaces require each
 side's first opening to be written `inline` and cannot be reopened at a cut
 boundary.
 
+Wrap segments move no member text: the projection closes and reopens braces at
+the boundaries and keeps every declaration at its position. As for an in-place
+rename (`rename_ns`), PP1, PP2 and PP3 do not examine opening bodies, so a
+naming question (`respell_admissible`, `requal_admissible`) never reads the text
+form or macro state of a member it does not edit, such as a member under
+`#ifndef NDEBUG` in the renamed namespace beside the target (WP-5136). The macro
+state the question itself reads is still checked: a new component that is a
+macro at the site refuses with `QualifierIsMacro`. Re-homing a namespace
+(`rehome_ns`) and `add`/`remove` moves are cut-and-paste edits and keep PP1-PP3
+for every moved opening or member (`NotPlainText` or `MacroStateDiffers`, which
+requalification reports as `NoEvidence`).
+
+A written `using namespace` directive whose nominee the split renames, because
+every opening and segment of the nominated namespace is on the `Moved` side,
+keeps nominating the renamed namespace (WP-5136, `[namespace.udir]/2`). Its
+written text no longer finds that namespace. The client respells its
+nomination, and the projection answers every other query as if it had: a call
+that found its target through the directive keeps that answer.
+
+The contract keeps one invariant. A lookup through such a directive certifies
+only if some respelling of that directive certifies on its row. The session
+checks this when it is built: for each such directive, it asks
+`respell_admissible` for the whole nomination, both rooted and unrooted. A
+directive for which neither certifies dangles, as before WP-5136: its text
+alone decides its nomination, so a lookup through it refuses. For example, the
+directive dangles when the new root is a macro at the directive. Marking a
+directive dangling can remove another directive's only respelling, so the
+check repeats until no directive is newly marked. The check visits only the
+directives whose original nominee the split renames
+(`split_renamed_directive_candidates`: the table's `UsingDirective` rows,
+collected once per unit, filtered by nominee) and resolves no other
+directive's nomination, so a session in which no directive nominates a renamed
+namespace costs about what it did before. A directive also dangles when
+it is written in a macro expansion, or when its nominee keeps a part on the
+`Retained` side (that part is then what its text finds). Namespace aliases keep
+resolving by their text.
+
+`NamespaceLookupAt::split_directive_nominee` returns the namespace a written
+directive nominates in the projection. `split_directive_renamed` returns the
+renamed nominee only when the directive's text no longer finds it.
+`split_renamed_directive_candidates` lists the written directives, with their
+rows, whose original nominee the split renames: the only ones
+`split_directive_renamed` can answer for.
+`split_directive_respelling` returns the namespace a proposed nomination would
+find in its place. `with_dangling_directives` marks directives as dangling on
+a freshly built projection.
+
+`respell_admissible` on the `UsingDirective` row of a directive whose nominee
+the split moves checks a proposed spelling:
+
+- A `replaced` value up to the number of named qualifier components replaces
+  those components with `target`'s path and keeps the nominee's name.
+- One more than that number replaces the whole nomination, nominee name
+  included, with `target`'s path; `target` is then the renamed nominee itself.
+  `respell_admissible_projected` picks the nominee for this form.
+
+The whole-nomination form is how a nominee whose own name changes is
+respelled. If every opening of the old root `llvm` moves to `acme`,
+`using namespace llvm;` certifies `using namespace acme;` with `replaced` 1.
+The spelling is certified only when it nominates the renamed namespace at the
+directive's position. A spelling that nominates a different namespace refuses
+with `QualifierUnstable`, and so does one that nominates no namespace, or the
+spelling as written when it no longer finds the nominee. For example, after
+`llvm::detail` moves to `acme::detail`:
+
+- From `llvm`, `acme::detail` refuses when `llvm::acme::detail` exists, and
+  `::acme::detail` is certified.
+- A global `::detail` that the written `detail` now finds refuses the spelling
+  as written.
+
+New components are checked for macro state (`QualifierIsMacro`), and an added
+or removed `::` is checked at its token boundary. A directive that dangles, or
+whose nominee the split does not move, keeps its earlier check.
+
+Other queries see the renamed nominee as well. A qualifier that finds the
+moved namespace through the directive no longer names a namespace that stays,
+so a target that stayed refuses with `QualifierUnstable` instead of
+`NoEvidence`. The in-place declarator queries (`respell_out_of_line_in_place`
+and the other two) still refuse a retained directive that would dangle. The
+edit they certify does not respell that directive.
+
 `AddedUsingDirective` carries `at_boundary: Option<BoundarySide>`
 (`EndsSegment` or `StartsSegment`). When `at` coincides with a segment boundary
 inside a split opening, `at_boundary: None` refuses with `DirectiveSite` naming
@@ -4176,6 +4291,21 @@ traversal order for split projections, or directly indexing
 `NsCounterfactual::new_ns`), and are scoped to the session that produced them;
 they can be passed directly to `requal_admissible` or `respell_admissible` on
 that session.
+
+`RequalSession::projected_namespace(&self, target)` reads the namespace's
+metadata through `NamespaceLookupAt::projected_namespace` in the same checked
+projection. It accepts `NsRef::Real` and `NsRef::New`, including IDs returned
+by projected ownership. The `ProjectedNamespace` record contains the canonical
+namespace ID, its immediate projected parent and name, and its own inline and
+anonymous flags. Query successive parents to walk the chain to the translation
+unit. The translation unit has no parent or name and both flags are false.
+An unnamed namespace has a parent and the anonymous flag and has no name
+(`[namespace.unnamed]`). The inline flag follows the first opening of the
+resulting namespace (`[namespace.def.general]`), including when the split
+separates an inline original from a plain reopening. Aliases and merged
+namespaces report the canonical target's metadata. Rehomes report the new
+parent. Invalid IDs and unprovable alias bindings or ancestry refuse. IDs
+belong to the session that assigned them.
 
 `RequalSession::projected_ref_owner(&self, row)` resolves written reference
 `row` to its target entity (and, when `RouteState::Complete`, every recorded
@@ -4291,7 +4421,157 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     and `Ast::prev(d) == None`; it declares a new entity in the innermost
     enclosing non-class scope (`Ast::enclosing_namespace(d)`), invisible to
     ordinary lookup until declared at namespace scope (a later namespace-scope
-    redeclaration links its `prev` back to it).
+    redeclaration links its `prev` back to it; a friend of a templated
+    class's pattern is no declaration of the namespace's chain and only keys
+    the entity: see below).
+  - **Friends of a templated class's pattern** (WP-5134; a class template,
+    its partial specializations, a member class template, or a class nested
+    in one): an unqualified friend function, function template or class
+    template that redeclares an entity declared before it is linked to that
+    entity *off its chain* (`Ast::link_pattern_friend`). `Ast::first(d)` is
+    the entity's first declaration and `Ast::prev(d)` the entity's latest
+    declaration when the friend was declared, so a client keying entities by
+    `Ast::entity_key` (below) sees one entity
+    (`template <class T> class Expected { template <class U> friend class Expected; };`
+    has one key), and the friend's name gets the `elaborated` row of §18.4
+    like any redeclaration's. The entity's group is unchanged: its latest
+    declaration and its definition stay the namespace-scope ones,
+    `Ast::redecls_of` never visits `d`, and `d` keeps `FriendKind::Undeclared`.
+    The friend redeclares the entity only in the specializations that
+    instantiate it ([temp.friend]/1), and lookup, instantiation and codegen
+    read the group, as in clang, which does not merge such a friend.
+    `Ast::is_pattern_friend_link(d)` tells these declarations apart; a
+    template is linked through its pattern. A friend function (template)
+    *definition* keeps a first declaration of its own: it defines the
+    function only where it is instantiated (linking it would make it the
+    entity's definition).
+  - A friend of a templated class's pattern that is the **first
+    declaration** of its entity (an unqualified friend function whose type
+    does not depend on the class's parameters, or friend class template
+    whose template head does not name them, found by no lookup) keys that
+    entity ([temp.friend]/1, [namespace.memdef]/3), unless it is a
+    definition: a friend function followed by a body, `= delete` or
+    `= default` keeps a first declaration of its own from its declaration
+    on, and nothing below is keyed by it.
+    The entity is identified by the friend's innermost enclosing namespace
+    and its name (and, for a function, its type). The namespace is the one
+    lookup keys (`Ast::primary_context(Ast::redecl_context(ctx))`): all
+    blocks of a reopened namespace are one namespace, `export` and
+    linkage-specification blocks are transparent, and it is the same
+    namespace in an importing translation unit and after a precompiled
+    prefix; an inline namespace, an unnamed namespace and a nested namespace
+    are namespaces of their own.
+    Every later declaration that introduces that name into that namespace,
+    that the friend, declared there, would redeclare (same name and type, or
+    the same class-key kind), and that is attached to the same module as the
+    friend ([module.unit]/7, [basic.link]/11) declares the friend's entity:
+    - The first declaration outside any templated class — at namespace
+      scope, or an unqualified friend of a non-templated class, which
+      declares the name in the namespace too — is *keyed by* the friend
+      (`Ast::link_after_pattern_friend`), in a side relation of the arena
+      (`ColdDeclData::pattern_friend_key`, with its inverse
+      `pattern_friend_keyed`). Nothing else changes. That declaration stays
+      the first declaration of its own redeclaration group: `Ast::first` of
+      it and of every later redeclaration is that declaration, its
+      `Ast::prev` is `None`, and its type is its own. The friend stays alone
+      in the group it was created with: `Ast::first` and `Ast::latest` of the
+      friend are the friend, it has no `Ast::definition`, and
+      `Ast::redecls_of` it yields the friend only. So everything that is read
+      from an entity's first declaration or from its chain — linkage and
+      language linkage (§4.5), module ownership, export and reachability,
+      mangling, visibility, the first-declaration rules
+      ([dcl.fct.def.delete], [dcl.contract.func], [dcl.inline], default
+      arguments), and the types and template keys that refer to `first` — is
+      that of the declarations outside the pattern, exactly as if the friend
+      had not been declared, and the friend stays invisible to ordinary
+      lookup.
+    - A specialization of the class instantiated before such a declaration
+      declares the entity first in the namespace (its instantiated friend):
+      that friend is keyed the same way, and the later declaration
+      then redeclares it.
+    - Another friend of a templated class's pattern (of another class, or of
+      the same class again) that would be a first declaration of the same
+      entity is linked to the first one off the chain
+      (`Ast::link_pattern_friend`) when it is declared, whether or not a
+      declaration outside the patterns ever follows; `Ast::friend_entity`
+      answers `Redeclares` of the first friend for it, and its instantiated
+      friend, when it is the first declaration outside the patterns, is keyed
+      by the first friend.
+
+    A declaration attached to another module declares another entity and
+    keeps its own key (the program is ill-formed only once a
+    specialization's friend would redeclare it). A declaration in another
+    namespace (the enclosing namespace of an inline one, a namespace
+    nominated by a using-directive, the unnamed namespace) and one of
+    another kind or class-key are not linked. `Ast::pattern_friend_first(d)`
+    names the friend that keys the entity of `d`, the first declaration
+    outside the patterns (a template for a template), and
+    `Ast::pattern_friend_declared(f)` names that declaration for the friend.
+    `Ast::is_pattern_friend_link` does not hold for a friend that keys its
+    entity: it is alone in its group.
+    A friend function template that is the
+    first declaration keeps two keys with the later namespace template: the
+    joining rule covers non-template functions and class templates only
+    (follow-up WP-5145). A
+    friend class template whose head names the class's parameters
+    (`template <V v> friend struct Y;`) is matched only in each
+    specialization (WP-3781), and a later `Y` keeps its own key too.
+  - **The entity key.** `Ast::entity_key(d)` is the declaration that
+    identifies `d`'s entity to a client that asks which entity a declaration
+    belongs to (downstream refactoring tooling keys its entities by it):
+    `Ast::first(d)`, or, when a friend of a templated class's pattern keys
+    the entity (above), that friend — a template for a template, the pattern
+    for a pattern, like `Ast::first`. It is O(1), idempotent, and equal for
+    all declarations of one entity, the friends of templated classes'
+    patterns linked to it included. `Ast::friend_entity`, the
+    declarative-name rows of §18.4 (`redecl`, `elaborated`) and a module
+    image's `pattern_friend_firsts` name it. A written-reference row holds
+    the declaration lookup or overload resolution selected; its entity is
+    `Ast::entity_key` of that declaration. No property of an entity is read
+    through `entity_key`: every property is the redeclaration chain's
+    (`Ast::first`), which a keying friend is never part of.
+  - **Invariant.** A friend that keys an entity is alone in its
+    redeclaration group, and a friend linked off a chain is never visited
+    from it: for a declaration `d` that is neither, none of `Ast::first(d)`,
+    `Ast::prev(d)`, `Ast::latest(d)`, `Ast::definition(d)` and
+    `Ast::redecls_of(d)` yields such a friend, and following `Ast::prev`
+    from `d` ends at `Ast::first(d)`.
+  - `Ast::friend_entity(fd)` answers, for a `Friend` declaration, which
+    entity it declares (`kiln_ast::friend_form::FriendEntity`):
+    `Redeclares(first)` for a friend that redeclares, or (qualified) names, an
+    entity declared before it, the entity's key (`Ast::entity_key`) (also for a
+    friend definition in a templated class, from its binding, §23.7, and for
+    a function template specialization friend that does not depend on the
+    class's parameters, `friend void h<int>(int);`, the specialization, as
+    in a non-template class); `NewFriendOnly(d)` for a friend that is the
+    first declaration of a new entity, invisible to ordinary lookup until
+    declared outside the class ([namespace.memdef]/3), also once a later
+    declaration is keyed by it; `NamedPerSpecialization(candidate)` for a
+    friend of a templated class whose target depends on the class's
+    parameters, so that it names an entity only in each specialization,
+    whose instantiated friend answers `Redeclares` ([temp.friend]/1): a
+    qualified friend with a dependent qualifier (`friend void W<T>::f();`,
+    no candidate), a dependent function template specialization
+    (`friend void h<>(T);`, the template its lookup found) or a special
+    member of a dependent class (`friend Z<T>::Z();`, `friend M::M(T);`,
+    the class template pattern's member); `Type` only for a friend that
+    names a type and declares nothing (`friend T;`, `friend class ns::C;`).
+    A PCH snapshot carries the links with the arena (and sema's table of
+    unlinked first-declaration friend class templates, which namespace
+    lookup does not hold); a module's declaration image (`IMAGE_VERSION`
+    206, spec/modules.md) writes a linked friend's record without `prev` and
+    lists it in `pattern_friend_links`, lists a written declaration
+    keyed by a friend (a namespace-scope declaration or a friend of a
+    non-templated class), with that friend, in
+    `pattern_friend_firsts`, and the importer records both relations again; it lists the
+    friend class templates still unlinked in `pattern_friend_class_firsts`,
+    which the importer lists again in sema's table, so a later class template
+    in an importing unit (a module implementation unit) is keyed by them too. Tested in `crates/kiln_parse/tests/pattern_friend_identity.rs`,
+    `crates/kiln_driver/tests/pattern_friend_carry.rs` (modules, header
+    units, the private module fragment, PCH snapshot and replay) and
+    `tests/conformance` (`written_refs/pattern-friend-joins.cpp`,
+    `temp.friend/deleted-friend-then-namespace-declaration*.cpp`,
+    `module.unit/pattern-friend-impl-later-declaration.cpp`).
   - For a non-template friend class naming an already-declared class
     (`friend struct FC;`, `friend struct ns::FC;`), sema makes no new class
     redeclaration: it reuses the existing `CXXRecord`, emits only a
@@ -12894,6 +13174,10 @@ target identity with a numeric account reverses the charge (§18.14.11,
 §18.14.12; WP-4998).
 No key is committed inside a tentative parse that is then rolled back
 past its template (debug-asserted).
+A rollback also makes the use graph of the discarded-only marks forget
+what it dropped or let be reused, by going live, and clears the marks
+(§18.14.14). The graph is not carried: a carried key has no node and is
+never marked.
 
 **PCH snapshot.** The section (§18.10.1) carries `keys_on` (whether the
 producer recorded keys), the keys and rows as they are, the roots (one
@@ -13040,6 +13324,13 @@ keys (<n> files)`, `unrecorded  module <key> keys (<main file's base
 name>, <n> files)`, `unrecorded  module <key> keys left out (<k> keys,
 <r> rows)`. With keys off the dump is byte-identical to the dump without
 the keyed table, and with keys on it differs only by these lines.
+A key with a discarded-only mark (§18.14.14) has one more line per named
+root after its other lines, `keys  key=<...> discarded-only=candidate:<the
+candidate exactly as a `deduce:` key header prints the function>@<its first declaration's
+position> for=<the place as an attempt line prints it>@<the call's
+position>`, the last one ending in ` more=<n>` when roots are not named;
+the census dump adds `census-discarded-only-keys`, `-roots`, `-more` and
+`-unplaced`.
 
 ```
 22:59-22:61  operator  '<<' -> a::operator<<@15:5 key=partial:shl@22:27<a::X, void> how=adl
@@ -13155,6 +13446,20 @@ validation, a unit without keys), `crates/kiln_parse/tests/written_refs.rs`
 snapshot made without keys is a `PrefixKeys` gap and one made with keys
 is none; a module unit compiled without keys is a `ModuleKeys` gap and
 one compiled with them is none).
+
+The discarded-only marks (§18.14.14) add the `discard-mark-*` files of
+`tests/conformance/written_refs/` (the reduced request and its contrast,
+a viable loser, memo twins in both orders through a class, a function
+template specialization, the satisfaction cache, an alias, a partial
+specialization match and a variable template, a candidate discarded in
+one call and viable in another in both orders, nesting both ways,
+candidates tried in a discarded template's default argument, a class
+instantiated in a trial and used later, operators, constructor and
+conversion sets, guides, seventeen roots, two candidates that differ
+only in their return type, the two pinned limits, the unchanged account,
+two PCH files and a module unit with its image), the rollback rule and the
+selection check in `crates/kiln_sema/src/discard_marks.rs`, and the
+two-pass harness (`cargo xtask written-refs discard-check`).
 
 Stage 1 adds: in `written_refs_subst.rs`, the slot size, roots committed
 with their keys (an empty root, a refused commit, truncation) and the
@@ -13536,7 +13841,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   reference) is built strictly from pure dependent value forms
   (`is_pure_dependent_value_expr` with `closed = Some(ks)`, which includes
   the cast rule **R3** and reads enumerators under **E1**, both WP-5061,
-  above) plus the closed proof rules **R1** and **R2** below; every other form, including any future
+  above) plus the closed proof rules **R1**, **R2** and **R4** below; every other form, including any future
   expression or statement form, charges one miss. Every predicate below is a
   closed grammar over written declarations (returning `false` for every
   unlisted node kind at every recursion level and at the depth limit); no
@@ -13618,6 +13923,34 @@ Over-reporting is acceptable; under-reporting is a defect.
     `X`, the pattern's explicit template argument passes `inert_type`, the
     call's canonical type and value category equal `X&&` after reference
     collapsing, and `exc_spec_is_fixed(g)` holds.
+  - **R4 (`VarInit` of a variable template, `C<P...>::name`; WP-5139):** the
+    pattern node (anywhere the pure-form walk reaches, under the same
+    wrappers) is a `DependentScopeDeclRefExpr` without explicit template
+    arguments whose qualifier is a class (never alias) template-id of class
+    template `C`, with at most a namespace-only prefix, and (1) `C` has no
+    constraint and its template parameters are unconstrained type
+    parameters, a pack only last, matched one for one by written arguments
+    that are, for each non-pack parameter, a non-pack type parameter of the
+    variable template and, for the final pack, `Q...` of a type parameter
+    pack `Q` of the variable template (no default argument is used); (2) the
+    concrete node is a `DeclRefExpr` to a static data member `w` (not a
+    variable template specialization) of arithmetic type, whose qualifier
+    names a specialization `R` of `C`; (3) `w`'s class is `R` or a class in
+    `R`'s base closure; and (4) every class of that closure is a plain class
+    (no `instantiated_from` link) or an implicit instantiation of a template
+    without partial specializations. Which pattern each class instantiated
+    and how the arguments convert are what (1) and (4) fix; the rest of the
+    lookup's dependence is charged to the key by rules B and L (the
+    closure's base-specifier choices, so a missed `BaseClause` key of `R`
+    charges, a certified one is linked) and rule M (member bits), and the
+    value of `w` by rule H5. A conjunct read elsewhere (for libstdc++'s
+    `__and_v = __and_<_Bn...>::value`, the `_Bn::value` of each conjunct in
+    `__and_fn`'s signature) is accounted where it is read, under the
+    `BaseClause` key of `R`: a conjunct whose value rests on a missed extent,
+    or that is proved only by delegation while read under a template's
+    extent (an extent holds no delegation), still misses there. Thus
+    `optional<T>`'s base clause, which reads `__and_v<is_copy_constructible<T>,
+    is_copy_assignable<T>>` and its move counterpart, certifies.
   - **Shared closed-grammar predicates:**
     - `inert_type(t, own, q)` (depth `<= 32`, rejecting `Invalid` and
       error-flagged types): accepts `Builtin`/`BitInt`, non-dependent
@@ -14020,7 +14353,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   and every delegation and attempt edge it records is certified in turn (rule K). A keyed substitution
   relied on with no recording key owner is a pending edge of the innermost extent, resolved when the
   extent ends; a succeeded deduction, which commits nothing, hands its delegations and misses to the
-  holder that ran it. The one exemption is the `BaseClause` key of the extent's own class. A key thus
+  holder that ran it. The one exemption is the `BaseClause` key of the extent's own class. A class's
+  declaration extent is such an extent (WP-5077): an alias key with misses committed or reused in a
+  member typedef of a non-template class (`struct Y { using t = NX<long>; };`) puts the class in
+  `extent_miss`, so a later key over it (`MT<Y>` reading `Y::t`) charges, whichever of the key and the
+  class came first; the class's bit is class-wide, so a sibling member that reads no miss charges too,
+  and a nested class defined in it charges its enclosing class. A nested class defined out of line
+  (`struct Q::In { using t = NX<long>; };`) charges only itself: `MT<Q::In>` and `MI<Q>` (which reads
+  `Q::In::t`) charge, while `MS<Q>` stays certified, since `Q`'s own extent closed before the key. In a
+  class template, a dependent member's miss is its own member extent's, so the instantiation's sibling
+  members stay complete, while a non-dependent member's miss is the pattern's and every instantiation
+  charges as a whole. A key certified when the class commits it and charged late keeps the class's bit
+  (or the dependent member's) pending, and its readers charge before or after the late charge; the bits,
+  pending ones included, are carried by a PCH and a module image (`extent-class-committed-keys.cpp`,
+  `extent-class-committed-keys-pch*.cpp`, `extent-class-committed-keys-module-*.cpp`). A key thus
   relies on other work only through an edge it records, an entity whose bit it reads, or a proved
   part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
@@ -14043,19 +14389,57 @@ Over-reporting is acceptable; under-reporting is a defect.
   memo, the holder is certified only if that key or entity is (an extent when its bit is clear). A
   bit carries no explanation: a key charged through one shows its own miss and no edge to the key
   behind it, and the edges that do appear can differ between orders and twins, so a consumer decides
-  on the verdict (`cert=`), never on the presence of an edge. A late charge does not reach a settled
-  bit: a key marked `diverged` (§18.14.12) after an extent conserved it as certified charges its own
-  account and its key consumers, not the extent's readers. This is a known limit, which WP-5121
-  fixes. Its general form is a failed attempt conserved as certified into the bit of an entity that
-  relied on it, then marked diverged by a later attempt at the same identity: a failed (SFINAE)
-  candidate in a function template specialization's declared return type (`template <class T> auto
-  g(T t) -> decltype(probe(t));`, whose `probe` candidate fails on a name that a later declaration
-  makes viable) is conserved into that specialization's bit, and so is a failed deduction in a
-  declaration's initializer. A consumer that finds the specialization in the function specialization
-  memo reads only the clear bit and stays certified, even when it is formed after the divergence, so
-  the order of consumers does not matter. The census counts late charges (`census-late-charges`) in
-  the unit that parses the divergence only: a unit that restores a PCH snapshot or imports a module
-  whose producer saw the divergence shows 0 (0 in the header TUs). **A charged child placed under its parent.** For a holder
+  on the verdict (`cert=`), never on the presence of an edge. **A late charge stays pending until
+  the end of the unit** (WP-5121). A committed key can be charged after an extent conserved it as
+  certified: a key marked `diverged` (§18.14.12) by a later, same-identity attempt, or one whose
+  delegation target is charged later. The forms WP-5107 listed as a known limit are of this kind: a
+  failed (SFINAE) candidate in a function template specialization's declared return type (`template
+  <class T> auto g(T t) -> decltype(probe(t));`, whose `probe` candidate fails on a name that a later
+  declaration makes viable) is conserved into that specialization's bit, which a consumer finding the
+  specialization in the function specialization memo reads, and a failed deduction in a
+  declaration's initializer is conserved into the declaration's bit. Its key consumers see the charge
+  through their edges; a bit has
+  none, so an extent that ends clear after it conserved a certified key publishes its bit as
+  *pending* on that key (the entity's declaration-extent bit, a function's exception-specification or
+  body bit, a cached satisfaction's bit). A head part that ends clear while it waited (a class
+  template's default template argument, a partial or explicit specialization's template-argument
+  list, WP-5106) leaves the head bits its miss would set pending on one vertex for its waits, and the
+  readers of a head bit (a specialization name formed, a pattern chosen) read a pending one, so a name
+  that selects an explicit specialization declared with a late-charged argument is charged with it. A read of a
+  class's base-specifier choice (rule B) that finds the class's `BaseClause` key certified waits on that key
+  (WP-5151): the key holds the choice's charge, never the class's own bit (D2), so a holder that read the
+  choice before a late charge of the key (a function template specialization whose signature reads
+  `and_<T>::value`, then found in the memo by a consumer) is charged with it, as a key holder that records
+  the delegation to the key is. The waits form a graph of edges, never copied lists: a
+  holder keeps one edge per thing it relied on directly, to a certified key it conserved or to the
+  *vertex* of a pending bit it read clear (where a set bit would have charged it). A key holder keeps
+  its edges with its key when it commits; an extent holder that ends clear publishes its bit as
+  pending on one new vertex with its edges; a holder that closes with no key of its own (a succeeded
+  deduction, a key scope that commits nothing, an observed extent that ends clear) gives the holder
+  below one edge for all of its own (the published vertex, or a new vertex that wraps them), as it
+  hands a charge; a deduced-default attempt gives its caller one edge for the signature's waits and
+  one for the default's (only when the deduction is accepted); a memoized computation keeps one edge
+  for every wait taken while it ran, which its readers take at each reuse (a cached satisfaction as
+  its bit's vertex, a trait-form re-evaluation (WP-5059) at the evaluation and at each reuse of its
+  memo, a `Clean` operand walk for the pending classes of its closure). A vertex never changes once
+  made and names only older vertices, so a reader that read a bit keeps the vertex it read; a bit
+  published again (an extent that runs again) is pending on a new vertex for both runs, and the
+  operand walks that kept the older one are walked again. The work is one edge per read and one
+  vertex per hand-off, linear in the unit however long a chain of readers is. At the end of the unit
+  one pass, linear in the keys, their delegations and the graph's edges, finds every key that is not
+  certified (on its own account, through a delegation, or through its own wait), and charges each
+  waiting key that reaches such a key other than itself one miss (`unaccounted-misses`), exactly as an
+  eager read of a set bit would have charged it; a wait that never receives a charge costs nothing, so
+  the readers stay certified. The verdict is therefore the same whichever comes first in the unit,
+  the read or the late charge. A PCH prefix does not settle (the unit that includes it does); the
+  graph is part of the template state, which a PCH snapshot carries whole and a module image carries
+  as the part its pending bits and waiting keys reach, renumbered in order, and a module unit settles
+  its own keys and carries the waits still open to the importer, whose end of unit settles them
+  again. A shadow replay or an image build records no wait (it commits no key). Known
+  approximations, all conservative or bounded: a wait taken inside a lambda body held out of a
+  namespace-scope declaration's extent stays on the declaration; a wait the module image cannot name
+  is dropped. The census counts the late charges a conserve could not keep as a wait
+  (`census-late-charges`; 0 by construction). **A charged child placed under its parent.** For a holder
   that is a key this is also visible as an edge. A recording key that
   closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
   delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
@@ -14272,30 +14656,133 @@ Over-reporting is acceptable; under-reporting is a defect.
   or, under the class's own open extent, when that extent has already missed. A member alias template
   that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
   helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
-  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. Head
-  reads: the rule L and rule M reads logged since the defining head of a template began (template heads
-  open, no instantiation running) are its pattern's, for a template formed through the
-  template-declaration path (`Sema::finish_template_pattern`) or a templated class whose extent
-  `begin_class_extent` opens. A class template's, member class template's or partial specialization's
-  are replayed into its class extent when that opens; a function or alias template's into an extent of
-  the pattern when the template is formed; a variable template's, with its initializer's, when its head
-  ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
-  P), by the lookups that find it (rule M) and by the instantiation of a variable template's
-  specialization. Most head reads that are not replayed are
-  still charged, since a namespace-scope declaration's extent (below, WP-5062) opens before its
-  template head: a default template argument written on an out-of-line member class template or a
-  function template redeclaration, rule K reads in a head, an aliased type, a declaration or a variable
-  initializer (a missed alias key committed under it), rule M reads at namespace scope (a member whose
-  own declaration missed, found from a namespace-scope template's head, aliased type or initializer), a
-  concept's constraint expression, a variable template partial specialization's initializer, and an
-  explicit specialization's template-argument list in a class.
-  Known limits of head reads, later work (WP-5106, the template head as a holder): a default template
-  argument written on a class template's forward declaration, a variable template partial
-  specialization's head, and the template-argument list of a class's explicit
-  specialization at namespace scope are not replayed and not charged. Not a head read, and also a known limit: a
+  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear, except a
+  class template's default argument: the class template's bit is its head bit, read where the
+  default is taken (forming the specialization name, or taking the default outside a template-id's
+  argument list) and charged to that reader, so that bit alone opens no key of the default (every
+  repeat of a default that substitutes to a new type each time, a lambda-expression's closure, stays
+  keyless); a key the default opens for another reason still reads it. Head
+  reads (rule H, WP-5106): what a template head reads while it is parsed (no instantiation running:
+  rules K, L, M and P, a completion) charges the extent open around its declaration, a
+  namespace-scope declaration's (below, WP-5062) or, in a class, the extent of the member-declaration
+  (a dependent class's per-member extent; in a non-dependent class an extent that only takes the head
+  and is observed by the class's). Where a class the declaration defines begins its own extent, what
+  was read before is the head's part and the class body's reads are its own extent's; a re-opening
+  of the class's extent (late-parsed member parts) is not. A missed head part sets bits, under the
+  first declaration, by what the declaration declared: a class template its own (its default template
+  arguments); a class template partial specialization its own only; a variable template partial
+  specialization its own and its primary template's; an explicit specialization
+  of a class, function or variable template its primary template's; an explicitly specialized member
+  of an implicit instantiation the template of the enclosing specialization's; a variable template
+  partial specialization's initializer only that partial specialization's own. A primary template's
+  bit covers its head and its explicit specializations (which specialization is explicit decides what
+  a name denotes). Readers: a key opening over a pattern (rule P: the template's and the pattern's
+  bits), a deduction key (the function template's), the instantiation of a variable template's
+  specialization (the variable template's), forming a specialization name of a class template
+  (checking its template arguments, `Sema::note_class_template_head_bit`): the template's bit and the
+  bit of each member template it was instantiated from, so an identity-only use (`In9<U>*`,
+  `__is_same(In9<U>, In9<U, Meta>)`) that opens no key over the template reads its default argument
+  too; and the choice of a class template specialization's pattern (`Sema::note_partial_head_bits`,
+  under the instantiation's extent): the own bit of each partial specialization of its template and
+  of each member template it was instantiated from, since choosing its pattern matches it against
+  every one of them. It is read where the pattern is chosen, whatever comes of it (accepted,
+  rejected, ambiguous, or chosen with no definition: a declared-only primary template or partial
+  specialization), not where a body is instantiated; a declared explicit specialization is matched
+  against none and reads none. A class partial specialization's head decides only which
+  pattern a specialization is instantiated from, not what its name denotes, so an identity-only use
+  does not read it. An extent that reaches a variable template specialization's initializer that nothing else
+  proves settles it against the initializer's key as rule K settles a child key (WP-5105 §4.4); a
+  trait-form initializer is left to its re-evaluation and work budget (WP-5059): a certified key proves the read, a verdict not final yet (or a
+  key not committed yet) stays pending until the extent ends, and a final uncertified one charges.
+  So a head that
+  reads `std::is_nothrow_move_constructible_v<S>` binds no bit, while one that reads an uncertified
+  satisfaction key (`std::ranges::range<M>`, whose own key is uncertified) does. A namespace-scope
+  declaration's extent resolves its pending rule K edges where its parts are accounted (the
+  decl-specifiers' end, each declarator and its initializer, where a class it defines begins, and
+  its end); they were dropped before. A key formed after a missed head charges,
+  whichever specialization it selects. A key formed before the declaration read a clear bit, and
+  keeps its certificate only for a use that caused an implicit instantiation the later declaration
+  would have matched: a class specialization instantiated before a partial or explicit
+  specialization that would have matched it makes the program ill-formed, no diagnostic required. A
+  name only formed, or a class whose members were not instantiated yet, fixes nothing: an explicit
+  specialization of the class or of one of its members may still follow (rule S, below). A
+  nested-name-specifier in a
+  namespace-scope declaration that names a class in `extent_miss` is held, not read, until the part
+  that wrote it is accounted, and is then excused when the class encloses the entity that part
+  declares (an out-of-line member definition, as inside the class); otherwise it charges the
+  declaration's extent. A qualifier in the decl-specifiers is read by every declarator: each
+  declarator settles the decl-specifiers' qualifiers and its own against its own entity, before its
+  initializer's or its part's state is taken, so `C::T C::a{}` is excused and the `n2` of
+  `C::T C::a{}, n2{};` charges. Where a class the declaration defines begins, and at the
+  declaration's end, the qualifiers still held are excused only when the class encloses every entity
+  the declaration declares. Under `KILN_VERIFY_WRITTEN_REFS=1`, a missed
+  namespace-scope declaration that declared a templated entity, bound no bit and charged no observer
+  is an internal-check failure. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
-  default argument read, so its reader is not charged by a missed base choice it found. A declaration at namespace scope is accounted the same way, through an
+  default argument read, so its reader is not charged by a missed base choice it found.
+
+  **Rule O, narrowed.** Only a use that caused an implicit instantiation fixes an answer. A class
+  specialization instantiated before a partial specialization was declared keeps its certificate: a
+  later partial specialization that would have matched it makes the program ill-formed, no diagnostic
+  required. A name that was only formed, and a class whose member definitions are not instantiated
+  yet, fix nothing: an explicit specialization of the class, or of one of its members, may still
+  follow.
+
+  **Rule S (selection facts, WP-5142).** Apart from its head bit (default arguments, read where a
+  specialization name is formed), a class template has a *selection bit*, and each of its
+  specializations a *selection mark*, both kept in `TemplState::selection_miss` under the first
+  declaration (a template and a specialization never share a key), which a PCH and a module image
+  carry.
+
+  - A declaration whose head part missed sets the selection bit of class template T when it declares
+    an explicit specialization of T; an explicit specialization of a member (class, function, static
+    data member, enumeration or member template) of a specialization of T; or, outside its class, a
+    member of a specialization of T, whether explicit, partial or implicit (which specialization
+    receives the member was read from the missed part). The same holds for each class template an
+    enclosing class is a specialization of. These declarations set the head bit too, as before.
+  - A specialization whose pattern was chosen while the head bit of a partial specialization of its
+    template was set (`Sema::note_partial_head_bits` charging) is marked.
+  - A completion request for class C (`link_completion`, so the first completion and every cached
+    reuse of the class specialization alike) reads the selection bit of C's template (and of the
+    member template it was instantiated from), and the selection bit and mark of every class
+    enclosing C, whenever C's name was formed. A qualifier at namespace scope is held and excused as
+    for a class in `extent_miss` (above).
+  - A use of a member of class C reads the selection bit and mark of C and of every class enclosing
+    it, so a use that requests no completion of C in the reader (a member passed as a template
+    argument) reads them too: every use that names a member other than a class or class template
+    (those are read through their completion; `Sema::probe_named_extent`: a member function or
+    function template, a static data member or variable template, a typedef or alias member, a member
+    alias template, a member enumeration, or an enumerator of a member enumeration), a function
+    reached through the call closure of a constant evaluation, and a static data member or an
+    enumerator of a member enumeration that a variable's initializer reads. A member enumeration's
+    definition is not instantiated with its class ([temp.inst]/3; an explicit specialization of it
+    may follow the class's instantiation), so the reader of one of its enumerators steps over the
+    enumeration to its class (`Sema::class_selection_missed`).
+  - A class specialization instantiated before a partial specialization was declared carries no mark
+    and is not charged by that partial specialization (rule O).
+  - Selection facts take part in late charges as the head bits do: a head part that ended clear while
+    it waited on a late charge leaves the bits its miss would set pending on one vertex for its waits
+    (`LateNode::Selection`), a specialization whose pattern was chosen while such a head was pending
+    leaves its mark pending on that head's vertex, and every reader above reads a clear pending fact
+    (`late-charge-selection.cpp`).
+
+  The selection bit is not the head bit: reading the head bit for these facts would also charge every
+  key that forms a name of the template after one of its explicit specializations missed (11 keys of
+  the conformance suite's alias census), while the selection bit is read only where the class is
+  completed or one of its members used. `extent-head-gaps.cpp` (F20 to F22) pins the readers, charged
+  in both worlds (the enumerator readers of F21: an explicit specialization of a scoped member
+  enumeration defined in or out of its class or in a member class, and a scoped or unscoped member
+  enumeration of a specialization a missed partial specialization head chose), and their clean and
+  order twins.
+
+  **Known limits of rule S (WP-5143).** An out-of-line member declaration whose qualifier is chosen by
+  a missed read among classes that are not specializations of one class template (non-template classes
+  named through an alias, as F20's `GI3s`, or specializations of different templates) charges only the
+  class that receives the member in this world: a reader of the other class stays certified while the
+  value flips.
+
+  A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
   decl-specifiers; a namespace definition, linkage specification or export block is not a declaration of
   its own, each declaration in it is) and is kept through its declarators and initializers. A function
@@ -14440,10 +14927,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
-  explicit or partial specialization declared by a missed argument (complete until that argument
-  selects it, then charged). Planned: pattern bits for the
-  remaining "not held" clauses (template members and heads). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
+  exists. (An explicit or partial specialization declared by a missed argument sets its primary
+  template's head bit, below, WP-5106.) Planned: pattern bits for the
+  remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
   template-head default argument), which no bit records, or in a concept definition, whose bit is the
@@ -14522,6 +15009,28 @@ Over-reporting is acceptable; under-reporting is a defect.
   work. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  **Body bits are late-read on every path** (WP-5131). A body that ends
+  clear while it waited on a late charge (it conserved a certified key, a
+  failed deduction in a call above all, or read a pending bit) leaves its
+  bit pending (WP-5121, below), and every reader of a body bit reads a
+  pending one through one accessor: the root walk and its body closure at
+  each function they name or reach (the function's own bit and its
+  patterns'), a variable initializer's constructor run, the static proof
+  of an on-demand body, and a `ConstexprBody` key's close (its pattern's
+  bit). A memoized computation that read one keeps the edge for its later
+  readers (a cached satisfaction, a trait-form re-evaluation). A body that
+  relied on a failed deduction that a later attempt marks diverged thus
+  charges every key that evaluates it, directly or through a nested call,
+  a lambda called in a body, a member function, a variable it initialized
+  or a cached satisfaction, whether the key reads it before or after the
+  late charge; a body whose own failed run commits a key already marked
+  diverged sets its bit at once. A body defined after the divergence makes
+  a deduction that succeeds there, relies on no failed key, and its
+  readers stay certified, as the readers of a variable initialized there
+  do. Before WP-5131 the root walk and the body closure read only a set
+  bit, so a body that relied on a late-charged key left every key that
+  evaluated it certified (`late-charge-constexpr-body.cpp`; the module
+  twins carry the pending bit through a declaration image).
   Not covered: a lambda's call operator defined outside every `constexpr`
   body (a namespace-scope lambda) has no body extent (its body's own miss
   is the pattern bit above, WP-5089), and a namespace-scope variable's
@@ -14533,7 +15042,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   and is charged when the choice is missed (rule L's definition), whether the class was first
   instantiated under the reader or before it (by `sizeof`, a member use, a PCH prefix or a module
   image): the completion link (`Sema::link_completion`) queues the read as a lookup does (one in a
-  template head is logged and replayed into the pattern's extent like a lookup's), for every
+  template head charges the extent around the head, rule H), for every
   caller, for the class and each of its direct and indirect bases (a class derived from a missed
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),
@@ -15308,9 +15817,16 @@ special-member, type-trait, and partial-specialization match attempts:
   `Key(scope)` (innermost recording key scope, disambiguated by stack index and
   monotonic `serial`), `Entity { entity, synth_class }` (innermost entity
   instantiation or synthesized special-member/inheriting-constructor home), or
-  `Unit` (top-level parsing/checking). In addition to synthesized member bodies,
-  lazy declaration of an implicit special member (`declare_implicit`,
-  `SynthKind::Declaring`) and an inheriting constructor's deletion check
+  `Unit` (top-level parsing/checking). A function template's default template
+  argument, substituted by a deduction, has that deduction's recording
+  `Deduction` scope as its home; a deduction without one (an implicit
+  deduction guide's, which records no key) is transparent, and the default's
+  home is the home the deduction runs in, so CTAD inside an alias template
+  places a partial specialization that a guide's default selects at the alias
+  key (WP-5110; the deduction's frames open no home boundary, I5; tests
+  `ctad-alias-default-partial`, `ctad-class-default-partial`). In addition to
+  synthesized member bodies, lazy declaration of an implicit special member
+  (`declare_implicit`, `SynthKind::Declaring`) and an inheriting constructor's deletion check
   (`find_inheriting_ctor`, `SynthKind::Inheriting`) push a `SynthContext` so
   selection attempts during lazy declaration stay owned by the class being
   declared rather than leaking to the triggering caller or enclosing template
@@ -15329,7 +15845,11 @@ special-member, type-trait, and partial-specialization match attempts:
   module-private `NotedAttempt { key, home }` (stamped only by `stamp_attempt`
   at note/completion time, or restamped by `rehome` at a keyless key-scope
   close). Propagation, stashing, taking, draining, and merging preserve that
-  stamp. A single sink `Sema::sink_attempt` (holding the only call to
+  stamp. A discarded trial of §18.14.14 rides the same buffers as a
+  `NotedTrial { trial, home }` beside the attempts (`AttemptBuf`), stamped
+  by `stamp_trial` or restamped by `rehome_trial`, and is placed by the
+  same sink rules (`sink_trial`); a site that drops its buffer drops the
+  trial, which leaves its keys unmarked. A single sink `Sema::sink_attempt` (holding the only call to
   `Ast::link_attempt(place, key, owner)` in `kiln_sema` outside tests) routes
   solely by the attempt's carried stamp and rejects any place whose owning
   entity does not match, any stale key scope, or any invalid restamp
@@ -15716,10 +16236,11 @@ special-member, type-trait, and partial-specialization match attempts:
   `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>`,
   `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`, and (WP-5107)
   `census-late-charges <count>`: the keys marked `diverged` after an extent
-  conserved them as certified (§18.14.11, a known limit until WP-5121;
-  parse-local, not carried by a snapshot or image, so a PCH or module
-  producer's late charges show 0 in its consumers), which the census reports as `late-charges=<n>` when
-  not zero and ratchets (it may only fall).
+  conserved them as certified without keeping a wait on them (§18.14.11;
+  parse-local, not carried by a snapshot or image; 0 since WP-5121, where
+  every such conserve keeps a wait settled at the end of the unit), which
+  the census reports as `late-charges=<n>` when not zero and ratchets (it
+  may only fall).
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links
@@ -16108,6 +16629,163 @@ pack with a `decltype` element and a root type, the run start and the
 `order_dependent` flag); and `kiln_ast`'s
 `subst_spellings_round_trip_and_validation` (carriage, the flag and the
 run start included, the keyless drop, classification, corrupt records).
+
+#### 18.14.14 Discarded-only marks (WP-5127)
+
+A **discarded-only mark** on a key says that every use of the key in the
+unit is inside the trial of an overload candidate that resolution then
+removed from the viable set (failed deduction or substitution,
+unsatisfied constraints, no conversion), and names the outermost such
+candidates and the calls they were tried for. Downstream refactoring
+tooling that compares the keys of a unit before and after an edit uses
+it to tell a key that only a discarded candidate formed from a real
+change. The mark adds information only: keys, rows, attempts, places,
+charges and certification are the same with and without it, and the
+dump with marks minus its `discarded-only=` lines and its
+`census-discarded-only-` lines is byte-identical to the dump with
+`-fkiln-discard-marks=off`.
+
+A mark never implies that the discarded trial had no effect beyond its
+keys: the instantiations a trial forced (a class completed, a
+specialization's signature built) stay real, and whatever they formed
+outside the marked keys is live. Comparing the outcomes of the two
+compilations stays the consumer's backstop.
+
+**The use graph.** The mark is decided once, at the end of the unit, by
+liveness over a use graph, so it does not depend on the order in which
+memoized work was first formed and later reused. A node is a trial (one
+attempt to add one candidate to one candidate set), a memoized entity (a
+class template specialization's definition, a function template
+specialization's signature) or a key scope, bound to the key it commits.
+A node is live or dead; it only goes from dead to live. An edge `a -> b`
+says that whatever uses `a` uses `b`. The **context** of a point is
+`Live` or a node, derived from a stack of entries (trial, frame,
+bracket) stamped with the depths of the instantiation frames, the key
+scopes, the implicit-member synthesis stack and the constant-evaluation
+stack at their push: no trial open is `Live`; a synthesis or
+constant-evaluation boundary above the top entry is `Live`; a key scope
+above the top entry is that scope's node (`Live` without one); otherwise
+the top entry's context. A use reported under `Live` makes its target
+live, with everything reachable from it; under a node it adds the edge.
+The graph is transient (no snapshot field).
+
+- **T (trials).** The four candidate funnels (`add_candidate`,
+  `add_template_candidate`, `add_conversion_candidate`,
+  `add_conversion_template_candidate`, spec/sema-overload.md §10.1)
+  each bracket their body with a trial; its node is made the first time
+  something is reported under it. At the close, a trial that pushed at
+  least one candidate, none of them viable, is **discarded**: nothing
+  uses its node. Otherwise (a viable candidate, a loser included, or
+  nothing pushed) it is a conduit: an edge from the context it opened in
+  to its node. In debug builds selection asserts that no candidate of a
+  trial recorded as discarded is viable (`best_viable`).
+- **F (frames).** An instantiation frame pushed inside a trial: a class
+  instantiation or member class is the class's entity node (rule E);
+  the substitution steps re-run at every use (deduced, explicit and
+  prior argument substitution, default template argument, partial
+  specialization deduction, alias template, constraint check and
+  substitution, concept check, requirement instantiation) are
+  transparent; every other kind (member function, function body,
+  exception specification, default member initializer, static data
+  member, variable template initializer, lambda, deduction guide,
+  enumeration, default function argument, and any kind added later) is
+  an opaque `Live` entry.
+- **E (entities).** Instantiating a class specialization's definition
+  (`instantiate_class_as`, before its extent opens) or a function
+  template specialization's signature (`get_function_spec_signature`,
+  `finish_function_spec_explicit`) inside a trial brackets the work
+  with the entity's node, found by declaration. Every completion request
+  (`link_completion_as`) and every specialization memo hit
+  (`probe_function_spec_memo`) reports a use of the entity. An entity
+  with no node is live.
+- **S (key scopes).** A scope opened inside a trial under a node context
+  gets a node, used by that context; a scope for an identity that has a
+  key uses the key's node (none: live); a variable-initializer or
+  constant-evaluation-body scope gets none. At the close a new key is
+  bound to the scope's node; an identity whose key was live makes the
+  node live; one whose key was dead joins the two nodes (an edge each
+  way); a close without a key makes the node live, except a deduction
+  that succeeded, failed, was rejected or ran to its end with failed
+  associated constraints and no evidence, which stays a conduit (an
+  aborted deduction is live). Every attempt stamp (`stamp_attempt`)
+  reports a use of its key.
+- **Z (end of unit).** After the unit's last instantiation, before the
+  table is verified, dumped or carried: a trial still open is live; the
+  **roots** are the discarded trials whose context is live (a discarded
+  trial under a dead context hangs under it, and its keys name the outer
+  root); a key whose node is dead and reached from a root is marked.
+
+Whatever the rules do not cover is live, and live means unmarked: a
+wrong mark would turn a real change into evidence, a missing one only
+loses precision. Candidates that do not go through the four funnels
+(built-in candidates, surrogate call functions, the address of an
+overload set, deduction outside a candidate set) open no trial; their
+keys belong to the enclosing context. Speculation that is not overload
+resolution (a failed partial specialization match, a false
+requires-expression) is not a discarded candidate. Two limits are pinned
+by tests so that lifting one shows: (1) the keys of a variable template's
+initializer and (2) those formed in an opaque frame (a member function
+body) are live even inside a discarded trial.
+
+**Roots and places.** A root is recorded as `DiscardTrial { candidate,
+place, at }`: the candidate's first declaration (for a function
+template, its pattern), the place of the call as attempts name it
+(§18.14.12) and the candidate set's location. The trial's place goes
+through the attempts' sink as a `NotedTrial` beside `NotedAttempt`
+(§18.14.12) and must resolve to the same `SelectionPlace` record the
+call's attempts use; a buffer that drops a trial leaves it without a
+place. A key reached by a root without a live place is not marked (fail
+closed) and the root is counted (`census-discarded-only-unplaced`). Up
+to 16 roots are named per key, in trial order; the rest are counted
+(` more=<n>`). A consumer that has to check every call treats a mark
+with unnamed roots as a gate.
+
+**Rollback.** At a rollback of the table (§18.14.5) every node bound to
+a key at or above the lowest key index the rollback dropped, and every
+entity node of a declaration above its mark, goes live and loses its
+binding; a trial whose candidate is above the mark goes live, and a
+trial place the rollback dropped is forgotten. A surviving key that was
+renumbered has no node, which reads as live. The graph forgets by going
+live; it never rebinds. Marks already set are cleared by a rollback.
+
+**Carriage.** A PCH or a module image does not carry the use graph yet:
+a key carried from a prefix or an image has no node, so it is live in
+the consumer and never marked (fail closed), and neither section holds
+marks. `discard-mark-pch-trial-in-prefix.cpp` and
+`discard-mark-pch-use-in-prefix.cpp` pin it for a PCH (the prefix's keys
+unmarked, the unit's own trial marked), and
+`discard-mark-module-image.cpp` for a module image (the importer shows
+the unit's partial-match key unmarked; `discard-mark-module-unit.cpp`
+pins the same unit's own dump, where it is marked), until the dead
+subgraph is carried. An import that replays the unit (a kind-1 module
+file, which has no image) re-forms its trials and marks the key as the
+unit's own dump does, so the image test is a SKIP under `--bmi-kind 1`
+(`requires: bmi-image`, spec/harness.md).
+
+**API.** `subst_discard_marks(key)` (the `(key, root)` pairs, empty when
+not marked), `subst_discard_more(key)` (roots not named),
+`discard_trial(id)`, `discard_candidate_designator(id)` (the candidate in
+exactly the function key form a `deduce:` key header prints, return
+type, template head and requires-clause included, then `@` and the
+position of its first declaration; two overloads that differ only in
+their return type get distinct designators,
+`discard-mark-return-type-designators.cpp`),
+`subst_discard_marked_len()`.
+
+**Driver.** On whenever keys are (`-fkiln-written-ref-keys`); the hidden
+`-fkiln-discard-marks=off` turns it off. The two-pass check runs with
+`-fkiln-discard-trials-log=<path>` (the first pass writes the identity
+of every trial, `D|` when it was discarded and `V|` when it was viable,
+sorted) and `-fkiln-discard-trials-skip=<path>` (the second pass reads
+the log and skips every trial that was discarded and never viable,
+leaving a non-viable placeholder candidate in its set); a key marked by
+the first pass must be absent from the second (`cargo xtask
+written-refs discard-check`).
+
+**Verifier.** A marked key exists; every named root has a candidate
+declaration at or below the table's declarations and a live place; no
+key has unnamed roots without a named one; the marks are sorted and
+unique.
 
 ### 18.15 Token-less selections (WP-3706)
 
@@ -20510,3 +21188,536 @@ tests). The constant evaluator's "declared here" note used a narrower copy
 of §29.1 that took an in-class static data member with an initializer for
 a definition:
 `tests/conformance/expr.const/declared-here-static-member-definition.cpp`.
+
+### 29.6 Is an entity odr-used by this unit (WP-5133)
+
+`Ast::odr_use(d) -> Option<OdrUse>` (`kiln_ast::odr_uses`, re-exported
+from `kiln_parse`) answers, on the finished unit, whether the function or
+variable `d` is odr-used by this translation unit ([basic.def.odr]/4-11).
+It is for a tooling client that unions the answer per entity across the
+units it compiles. `Used` and `Unknown` both count as used. The contract
+is that `NotUsed` is sound: no answer is `NotUsed` for an entity that the
+unit odr-uses. `Used` may over-approximate, and §29.6.7 lists every case
+where it does. The query reads records that sema makes at its one
+mark-used site (spec/sema.md §5.2 "Odr-use records (WP-5133)"). Recording
+is off by default. `ParseOptions::odr_uses`, `-fkiln-odr-uses`,
+`-fkiln-dump-odr-uses`, `KILN_VERIFY_ODR_USES=1` and
+`FrontEndOptions::odr_uses` turn it on. With recording off the query
+answers `Unknown(not-recorded)`. When no query runs, recording costs
+nothing: each mark site tests one flag. `KILN_VERIFY_ODR_USES` checks the
+answers against the unit's definitions and its module (§29.6.10).
+
+#### 29.6.1 Entities
+
+The query takes any declaration of a function or a variable and answers
+for the entity (`Ast::first`). Functions include:
+
+- member functions, constructors, destructors, conversion functions,
+  operator functions and literal operators;
+- the members of closure types;
+- implicitly declared members;
+- specializations.
+
+Deduction guides are excluded. Variables include static data members,
+variable template specializations and block-scope variables. Every other
+declaration answers `None`: types, templates as such, non-static data
+members, enumerators, parameters, labels and structured bindings (the
+variable a structured binding is bound to is answered). A templated
+entity is answered through its specializations (§29.6.5).
+
+#### 29.6.2 The answer
+
+```rust
+pub enum OdrUseState { NotUsed, Used, Unknown(OdrUnknown) }
+pub struct OdrWitness { pub loc: Loc, pub holder: Option<DeclId>, pub kind: OdrUseKind }
+pub struct OdrUse {
+    pub state: OdrUseState,
+    pub kinds: OdrUseKinds,          // union of the kinds of every record
+    pub witness: Option<OdrWitness>, // the first record that makes the entity used
+    pub pattern: Option<OdrWitness>, // the first naming in a template definition
+}
+```
+
+`OdrUnknown`, the reason for `Unknown`, is a closed list. Its spellings are
+**stable across versions**: the dump prints them, a client may count by
+them, and a test (`odr_uses::tests::unknown_reasons_are_stable`) pins the
+full list. A new reason is a new variant with a new spelling. A spelling
+is never renamed or reused.
+
+| variant | spelling | when |
+|---|---|---|
+| `NotRecorded` | `not-recorded` | Recording was off. Or part of the unit was parsed without records, and the entity has no record of this unit: a prefix parsed in process without recording (§29.6.6), or an entity owned by an imported unit. |
+| `TrivialDestructor` | `trivial-destructor` | A trivial destructor. Sema returns before the mark for a trivial destructor, and code generation never calls one. |
+| `InvalidUnit` | `invalid-unit` | The unit has errors and the entity has no record. Error recovery may have dropped the expression that held a use. |
+
+`OdrUseState` prints as `not-used`, `used` and `unknown(<spelling>)`.
+
+#### 29.6.3 Witnesses and holders
+
+One witness is kept per entity: the first record with an odr kind. The
+witness's `loc` is the token that caused the mark: the name, or for an
+implicit use the construct that selected the function. A mark with no
+location of its own is located at the entity. The holder follows the rule
+of §18.15. It is the function whose body, mem-initializers or default
+arguments are being analysed (for a lambda body, the call operator; for
+an implicitly defined member, that member). Otherwise it is the variable
+or static data member whose initializer is being analysed. The base and
+member destructors that a destructor definition uses, marked once its
+body is finished, are held by that destructor. It is `None` at namespace
+or class scope outside an initializer, and in a template-head. A derived clause's witness (D1, D2) has no holder. The
+`pattern` witness is the first naming in a template definition (§29.6.5),
+with the same holder rule.
+
+#### 29.6.4 Kinds
+
+`OdrUseKinds` is a 16-bit set of `OdrUseKind`. The spellings are stable
+and pinned by `odr_uses::tests::kinds_are_stable`. The first twelve are
+odr kinds: any of them makes the entity used.
+
+| kind | spelling | meaning |
+|---|---|---|
+| `Named` | `named` | The source writes the name: an id-expression, qualified name or class member access names the entity in a call, an address, a reference binding or an odr-use of a variable |
+| `Implicit` | `implicit` | A use sema builds and the source does not write: an overloaded operator, a conversion function (contextual, as in `if (c)` and `!s`, and the conversion of a surrogate call) or converting constructor, a literal operator, a constructor or destructor of an object, temporary, base, member, array element, by-value argument, or thrown or caught object, an assignment operator a defaulted one uses, an allocation or deallocation function of `new` or `delete` (the promise's `operator new` included), `begin` and `end` of a range-based `for` (members and non-members found by argument-dependent lookup) and the operators on its iterator, `begin` and `end` of an iterating expansion statement ([stmt.expand]/5.2), `get` of a structured binding, the coroutine protocol functions (the promise's functions and the awaiter's `await_ready`, `await_suspend` and `await_resume`), a `cleanup` function, a member a defaulted comparison selects, an inherited constructor |
+| `DefaultArg` | `default-arg` | Named in a default argument that a call uses. The holder is the calling function. |
+| `DefaultMemberInit` | `default-member-init` | Named in a default member initializer that an initialization uses |
+| `Reflection` | `reflection` | A reflection operation took the address or the value |
+| `Recursive` | `recursive` | Named by the entity's own definition, and by nothing else at that mark |
+| `Imported` | `imported` | Replayed from the use marks of a module or header-unit image |
+| `ViaSpecialization` | `via-specialization` | A specialization, or a member of one, instantiated from this templated entity has an odr kind (the roll-up, §29.6.5) |
+| `Virtual` | `virtual` | D1 |
+| `ClassAllocation` | `class-allocation` | D2 |
+| `PatternInstantiated` | `pattern-instantiated` | D3: a pattern witness whose unit was instantiated |
+| `PatternUnheld` | `pattern-unheld` | D3: a pattern witness whose unit is not tracked, so the witness counts as a use (fail-closed) |
+| `Pattern` | `pattern` | Not an odr-use: named in a template definition (the pattern witness) |
+| `UnconsumedDefault` | `unconsumed-default` | Not an odr-use: named in a default member initializer that no initialization uses |
+| `ConstEvalDefinition` | `const-eval-definition` | Not an odr-use: a constexpr special member defined because constant evaluation may need it, in a template definition or a discarded statement |
+| `DefinitionOnly` | `definition-only` | Not an odr-use: `USED` set by a definition rather than a use. This covers an explicit instantiation definition of a variable, a synthesized defaulted comparison, and a deduction guide that deduced. |
+
+#### 29.6.5 When an entity is used
+
+`Used` is the union of the recorded marks and three derived clauses.
+
+- **Recorded marks.** Sema records every mark made while recording is on,
+  with its kind. A mark is never retracted. A mark's location in a
+  discarded statement or an unevaluated operand is never reached, because
+  sema skips those before the mark.
+- **D1.** A virtual member function that is not pure is used
+  ([basic.def.odr]/8), whether or not anything names it. Templated
+  members are covered by their specializations.
+- **D2.** A member `operator new` or `operator delete` of class `C` is
+  used when the unit defines a constructor of `C` or of a class derived
+  from `C`. A deallocation function is also used when the unit defines
+  such a destructor. The witness is the first such definition, of `C`
+  or of a class derived from it. A replaceable global allocation or
+  deallocation function (namespace scope, no placement parameter) is used
+  when the unit defines any constructor (for deallocation, also any
+  destructor), with the first of the unit as the witness. Implicit and
+  instantiated definitions count. The clause does not run the lookup.
+- **D3.** A name resolved in a potentially-evaluated position of a
+  template definition is a pattern witness. The witness is formed in the
+  template-definition branch of every mark site (spec/sema.md §5.2; the
+  sites are the same set), outside a statement already known to be
+  discarded. Its unit is the outermost function that encloses the naming
+  (a member of a local class and a closure's call operator count with the
+  function that contains them), as the first declaration at the end of
+  its chain (`odr_uses::pattern_end`). A naming outside a function body
+  has no unit: a template-head, class scope, a default argument, a
+  default member initializer, a variable template's initializer. Nor
+  does a naming in the body of a lambda that is not generic, written in
+  one of those places (or in a lambda or local class nested in such a
+  body): its call operator is instantiated with the expression that holds
+  the lambda, never as a function definition of its own, so no unit
+  records its instantiation. A
+  witness whose unit's body this unit instantiated, or whose unit is not
+  itself templated, gives `PatternInstantiated`. A witness without a unit
+  gives `PatternUnheld` (fail-closed). Both are used, and roll up like a
+  record. A witness whose templated unit was never instantiated gives
+  nothing ([temp.inst]/11: the template odr-uses nothing until a
+  specialization is instantiated). A pattern witness alone sets `pattern`
+  and the kind `Pattern`. A variable's witness is decided at the end of
+  its full-expression, and a constant usable in constant expressions that
+  is only read there leaves none.
+
+  A witness is recorded on the entity that the named declaration
+  declares, whatever scope the declaration is in. A block-scope `extern`
+  declaration or function declaration names the entity with linkage that
+  it redeclares. A block-scope variable that the template defines names
+  itself.
+
+  An instantiation that keeps the position (a template argument in a
+  local's type, an array bound, an attribute argument) keeps the
+  declaration of the template definition in it. What the instantiation
+  uses is the entity that its own declaration declares. So each
+  block-scope declaration that an instantiation makes from a declaration
+  of the template definition records a *declared-from edge* between the
+  two entities, when they differ (`OdrUses::note_decl_edge`). The
+  instantiation's entity is its own (the copy of a block-scope variable
+  the template defines, one per specialization) or one with linkage (the
+  namespace-scope variable of a block-scope `extern` first declared in
+  the template; the function of a block-scope function declaration). An
+  entity with linkage has an edge to each template that declares it. D3
+  makes used every entity reachable from a witnessed entity along these
+  edges, with the kind of the witness it is reached from
+  (`PatternInstantiated` or `PatternUnheld`), through every level of
+  instantiation (a static local of a generic lambda's specialization in a
+  function template's specialization).
+
+  The variables an expansion statement declares when it is expanded
+  ([stmt.expand]/5) are not declared from a declaration of the template
+  definition: a template definition keeps the expansion statement
+  unexpanded, and each expansion declares them anew (also in a function
+  that is not a template). So they have no declared-from edge, and need
+  none: no written position can name them, and only code that the
+  expansion builds names them, whose marks are recorded on them
+  directly. The destructuring form's `[__u...]` is answered by its own
+  records (a reference usable in constant expressions is not odr-used by
+  naming it). The iterating form's variables are implicit declarations
+  and are not in the dump. Each element's copy of the
+  for-range-declaration is declared from the template definition's and
+  has its edge.
+
+  The function of a `cleanup` attribute is the one kept position that
+  can name a member of the current instantiation or of a local class.
+  When the attribute is copied to an instantiated variable, the function
+  the instantiation declared from the named one is recorded, with kind
+  `Implicit`. When the named function is a specialization of a member
+  template of the current instantiation (`cleanup(sf<int>)`,
+  `cleanup(P::sf<int>)`, `cleanup(P<T>::template sf<int>)`), the copied
+  attribute is resolved again to the specialization of the
+  instantiation's member template with the same arguments: the one that
+  already exists (an explicit specialization, one an unevaluated
+  `&P<int>::sf<int>` declared) or a new one. That specialization is
+  recorded `Implicit`, and rolls up to its templates. In the other kept
+  positions (an array bound, a template argument) the instantiation
+  likewise resolves such a name again and records the specialization of
+  its own member template.
+- **Roll-up.** A record with an odr kind is also made, with kind
+  `ViaSpecialization`, on every templated entity of the entity's chain
+  (`odr_uses::pattern_chain`). The derived clauses roll up the same way.
+  The chain follows, from each step:
+  - the `instantiated_from` link of a specialization or of a member of
+    one;
+  - the pattern of a specialization's own template, when
+    `instantiated_from` skips it (`A<int>::mt<char>` gives
+    `A<int>::mt<U>` as well as `A<T>::mt<U>`);
+  - for an entity that one block-scope declaration of an instantiation
+    declares (a variable local to a function that an instantiation
+    defined), the entity it was declared from (its declared-from edge);
+  - for a member of a closure type that an instantiation rebuilt, the
+    member of the pattern closure with the same role
+    (`OdrUses::note_closure_pattern`): the call operator, the
+    conversion function to pointer to function, the static invoker
+    `__invoke`, the conversion and invoker templates of a generic
+    lambda (by their patterns), and the implicitly declared special
+    members.
+
+  `instantiated_from` links none of the last two. A query on the
+  declaration that the source wrote (the function template's pattern,
+  the member of the class template, a local of either, the closure
+  written in either and each of its members) is then one lookup. So is
+  a query on an intermediate templated entity (the call operator
+  template of a closure rebuilt in a specialization). An explicit
+  specialization has no such link and is its own entity.
+
+  The roll-up also follows every declared-from edge: a used entity gives
+  `ViaSpecialization` to each entity it was declared from, and to that
+  entity's chain.
+
+- **Default member initializers.** A mark with an odr kind made
+  directly in a default member initializer (not in a lambda body written
+  there, not in an instantiation it triggers) counts as
+  `DefaultMemberInit` when an initialization of this unit uses the
+  initializer ([class.base.init]/9, [dcl.init.aggr]/5): aggregate or
+  designated initialization that leaves the member to it, an implicit or
+  defaulted constructor, a constructor without a mem-initializer for the
+  member. Otherwise the entity gets the non-odr kind `UnconsumedDefault`:
+  a member that every constructor initializes uses nothing through its
+  default member initializer. The witness of a consumed mark is its
+  location in the initializer, with no holder.
+
+**Kinds and the witness of a derived answer.** The kinds of an answer are
+the union of the kinds of its records and of every derived clause and
+roll-up that applies to the entity. The answer does not depend on the
+order in which the clauses are evaluated or in which instantiations were
+made, so it is the same at every clang level that accepts the unit in the
+same way. When no record has an odr kind, the witness is the derived one:
+a clause of the entity's own (a consumed default member initializer,
+D3, D1, then D2) goes before a roll-up.
+Inside D3 it is the first pattern witness in record order; an entity
+reached along edges takes the witness of the entity it is first reached
+from, breadth first, edges in the order they were made.
+
+A template definition odr-uses nothing ([temp.inst]). A use that only
+instantiations have is recorded when the specialization's definition is
+instantiated. Its holder is the specialization, and its location is the
+token in the template definition. An instantiation that keeps a
+non-dependent expression of the definition marks what it names again,
+with the kind the definition's mark had: a use that sema built at the
+definition (a literal operator, a conversion function, an overloaded
+operator) stays `Implicit` (`OdrUses::is_implicit_site`).
+
+#### 29.6.6 The fail-closed rule
+
+`NotUsed` is answered only when all of these hold:
+
+1. Recording was on from the first token of the unit.
+2. The entity has no record with an odr kind.
+3. No derived clause applies.
+4. The entity is in no `Unknown` class.
+5. The unit has no errors.
+
+The answer is formed in this order:
+
+| step | condition | answer |
+|---|---|---|
+| a | recording off | `Unknown(not-recorded)` |
+| b | an odr record | `Used` |
+| c | a derived clause applies | `Used` |
+| d | a trivial destructor | `Unknown(trivial-destructor)` |
+| e | the prefix is unrecorded, or a module unit other than this one owns the entity | `Unknown(not-recorded)` |
+| f | the unit has errors | `Unknown(invalid-unit)` |
+| g | otherwise | `NotUsed` |
+
+The prefix is unrecorded when it was parsed in process without
+recording and the consumer turns recording on at `continue_preprocessed`.
+A PCH snapshot carries the producer's records (§29.6.11): a consumer that
+records continues them, and one that does not drops them. A consumer
+that records refuses a snapshot made without records (spec/pch.md
+"Identity"), so a restored prefix is never unrecorded.
+
+A module image's use marks are replayed as `Imported` records
+(`bmi_image::image_flags`, `mark_function_referenced_as` at the replay of
+defaulted members and function specializations). An entity owned by an
+imported unit has no records of its own, so without a replayed mark it
+answers `Unknown(not-recorded)`, never `NotUsed`, and one the importing
+unit odr-uses has that unit's record, so it answers `Used`. The module
+image carries no records, and they are not part of the module cache key
+(spec/driver.md, spec/modules.md).
+
+#### 29.6.7 Where the answer is not the standard's
+
+These are the over-approximations: `Used` where the standard has no
+odr-use. Every one is safe for the consumer.
+
+| case | why |
+|---|---|
+| `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
+| the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
+| D3, `PatternUnheld` | a naming outside a function body (a body of a lambda that is not generic written there included) has no tracked unit |
+| D3, a name in a branch that every instantiation of the unit discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
+| D3, a variable named in a type-dependent full-expression of an instantiated unit | the conversion that would decide it is built only by the instantiation |
+| D3, a generic lambda's body or a local class member counted with the function that contains it | the lambda or the member may never be called |
+| D2, a base's allocation function when the derived class whose constructor is defined declares its own | the clause does not run the lookup |
+| a speculative mark (a tentative parse, or a trial rolled back after a mark) | marks are never retracted |
+| `Imported` | a use in the interface counts in the importer |
+| D3, a block-scope variable of a template definition that the definition names, when the instantiations of its unit use only their copies | the witness is on the entity the definition names, as for any other entity a template definition names |
+| D3, an entity declared from a witnessed one, when the instantiation that declared it does not keep the naming position (a nested generic lambda that is never called) | an edge says which declaration an entity came from, not which positions were kept |
+| the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
+| `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
+
+There is no known under-approximation.
+
+No other under-approximation is known. The verifier (§29.6.10) bounds
+where one could hide: V1 checks every position a definition of this unit keeps,
+the array bounds and template arguments of its block-scope declarations'
+types and their `cleanup` functions included, and that every block-scope
+declaration an instantiation made is linked to the declaration it was
+declared from; V2 checks the module. A position V1 does not walk (listed
+in §29.6.10) is not checked. V1 does not
+report the case above: the copied attribute names the template's
+specialization, which is used.
+
+#### 29.6.8 Recording and the dump
+
+`-fkiln-dump-odr-uses` implies `-fkiln-odr-uses`. With `-fsyntax-only` it
+prints to the output, and with codegen to standard output before the IR.
+It prints one line per first declaration of a function or variable entity
+that is declared in the main file, in declaration order. Builtins and
+implicit variables are skipped. The line is:
+
+```
+odr-use <state> <kinds|-> "<key>" [witness <pos> [in "<holder key>"]] [pattern <pos>]
+```
+
+- `<kinds>` is the comma-separated spellings in bit order.
+- `<pos>` is `line:col` in the main file, or `file:line:col` with the base
+  name elsewhere.
+- The keys are the declaration keys of spec/types.md §12.1, with the base
+  name of the file in a closure's or unnamed tag's location.
+
+The harness directive is `odr-uses: <golden>` (spec/harness.md); the
+producer of a test's `pch:` header records too (`-fkiln-odr-uses`). The
+dump flag is outside the PCH identity, and a producer with it takes two
+passes; whether the producer recorded is the identity component "odr-use
+records" (§29.6.11). A module built in process for an importer records
+nothing.
+
+#### 29.6.9 Tests
+
+- `kiln_ast::odr_uses::tests`: `unknown_reasons_are_stable`,
+  `kinds_are_stable` and `first_odr_record_is_the_witness`.
+- `tests/conformance/basic.def.odr/odr-use/`: the matrix rows M1-M20.
+  Each row has a used twin and a clean twin (M12 a used twin only, M13
+  and M17 a clean twin only). Each twin runs at `-fclang-compat=22` and,
+  in `clang19/`, at `-fclang-compat=19`, and both levels check one
+  golden. M15 pins the default member initializer rule (aggregate,
+  designated and implicit-constructor consumption; a member every
+  constructor initializes), M17 a templated unit never instantiated, M18
+  the D3 positions (names in instantiated bodies, template-heads of
+  instantiated templates, local types and lambdas). `pch-recorded.cpp`
+  and `include-recorded.cpp` check one golden through a recorded PCH and
+  through the header as text.
+- `crates/kiln_parse/tests/odr_uses.rs`: the probe table. Each annotated
+  entity of `odr_uses/probes.cpp` is checked against the standard's
+  answer. The test reports how many answers are exact, over-approximate
+  and `Unknown`, and fails on any under-approximation. The same file pins,
+  each at both levels:
+  - the roll-up of D3;
+  - the roll-up of every member of a rebuilt closure (call operator,
+    conversion function, invoker, generic lambda templates, nested and
+    member-template closures, a default member initializer's closure);
+  - the D3 witness of a local of a function that is not a template, and
+    of a static or `thread_local` local of a function template, a member
+    function template, a member of a class template, a local class and
+    an expansion statement, with the unevaluated operands that stay
+    `NotUsed`;
+  - the `Implicit` protocol uses, also when an instantiation keeps them;
+  - the per-class D2 witness.
+- `xtask` `odr_use_lint` (lint V3): `DeclFlags::USED` is written only in
+  `crates/kiln_sema/src/odr_uses.rs`.
+- `crates/kiln_parse/tests/odr_uses.rs` also holds the verifier's tests
+  (§29.6.10), `subobject_destructors_are_held_by_the_destructor`, and
+  `crates/kiln_parse/tests/odr_used` the `USED` cases of a used default
+  template argument and of instantiated `noexcept` operands (WP-5141):
+  one that does not depend, and a dependent one whose specification a
+  call or a `noexcept` query in an evaluated context needs, with the
+  twin no one needs. Matrix M12 has the same rows as answers.
+- `crates/kiln_codegen/tests/odr_verify.rs`: V1 and V2 on a mutated
+  unit and on its clean twin.
+- `crates/kiln_driver/tests/odr_use_carry.rs`: the carry of §29.6.11.
+
+#### 29.6.10 Verification (`KILN_VERIFY_ODR_USES`, WP-5141)
+
+`KILN_VERIFY_ODR_USES=1` (and `-fkiln-dump-odr-uses`) turns recording on
+and checks the answers. Each fault is the error `drv_verify_odr_uses`
+("kiln internal check failed (odr-use records): ..."). A fault is fixed
+at the mark site. A skip or an exemption below covers only a definition
+or an emission that no odr-use causes, whose `NotUsed` answer is right.
+A unit with errors is not
+checked. A module built in process for an importer is not checked.
+
+- **V1, the definitions** (`kiln_abi::odr_verify::verify_definitions`,
+  called by `Sema::report_odr_use_faults` at the end of the unit). It
+  walks every function body, mem-initializer list and namespace- or
+  class-scope variable initializer that is a definition of this unit
+  (not a template pattern; instantiated and implicitly defined ones
+  included), with the default arguments and default member initializers
+  it uses. Every function or variable that a node carries in a
+  potentially-evaluated position (a name sema did not mark as a
+  non-odr-use, a constructor, a destructor of a bound temporary, an
+  allocation or deallocation function) must not answer `NotUsed`. The
+  walk is its own, closed over expression and statement kinds. It skips
+  the unevaluated operands, the discarded branch of `if constexpr`,
+  lambda bodies (their call operators are definitions of their own),
+  reflections, a pure virtual function named without a qualified name or
+  to form a pointer to member, the trivial default constructor of a
+  value-initialization (zero-initialization only), the definition of an
+  implicitly defined function that answers `NotUsed` (sema defines the
+  conversion function of a lambda in a default argument, or in a default
+  member initializer, that nothing uses), and the forms it does
+  not model yet (`_Generic`, expansion statements, attribute arguments
+  other than the function of `cleanup`). A skip lowers coverage; it
+  cannot make a fault.
+
+  A block-scope declaration is walked with its initializer, the
+  positions its type keeps as written (an array bound, the bit width of
+  `_BitInt`, a vector size, each template argument of a
+  template-id: an expression, or a constant that points to a variable or
+  function or is a pointer to member) and the function of its `cleanup`
+  attribute. These are the positions an instantiation keeps from the
+  template definition (D3). In a constant expression of a type (a
+  template argument, an array bound) it checks the functions and what
+  the expression takes the address of: a variable named otherwise is
+  read as a constant or bound to a reference parameter, which the walk
+  does not tell apart. In a type it does not walk what was
+  substituted for a template parameter (written and checked where the
+  argument is), the operand of `decltype` or `typeof` (unevaluated), a
+  deduced type, a function type or a class's members.
+
+  In a definition an instantiation made (the function, or a function or
+  class around it, was instantiated or rebuilt from a pattern; not an
+  explicit specialization or a function whose pattern has no body, as a
+  befriended function defined outside the class template or a defaulted
+  function, whose bodies are written or synthesized), every
+  block-scope declaration that declares a new entity, not implicit, must
+  be linked to the declaration it was declared from: a declared-from edge
+  (`OdrUses::note_decl_edge`) or a pattern step
+  (`odr_uses::pattern_step`). A declaration that redeclares an entity
+  declared before it declares the same entity as its pattern and needs
+  no link. The variables an expansion statement declares are not walked
+  (§29.6.5).
+
+  The message names the entity, the node (`named`, `constructor`,
+  `destructor of a temporary`, `operator new`, `operator delete`, `in a
+  declared type`, `cleanup function`) and the definition, and ends
+  "answers not-used"; for a declaration without a link the node is
+  `declared by an instantiation` and the message ends "has no
+  declared-from edge".
+- **V2, the module** (`Cg::verify_odr_uses`, at the end of code
+  generation). Every function and global variable that code generation
+  created for a declaration of the unit is checked when the module only
+  declares it, or defines it because the unit used it (a function whose
+  emission is `OnUse`, a variable with `linkonce_odr` or
+  `available_externally` linkage). Exempt: builtins, runtime functions
+  and the ABI's objects (no declaration), definitions emitted whether
+  used or not (`Always`, a retained function, a variable with GNU `used`
+  or `retain`, a variable clang `DeclMustBeEmitted` keeps for its
+  initialization or destruction, such as a module's inline variable), a
+  symbol an `alias` or `ifunc` names (by string, not an odr-use),
+  variables usable in constant expressions by form ([expr.const]/4:
+  `constexpr`, a `const` non-volatile integral or enumeration, a
+  reference), whose named non-odr-uses code generation still emits as
+  references to the variable, as clang does (`vt<int>.v`, `S<T>::r[1]`,
+  a written redundant redeclaration), internal variables and block-scope
+  statics.
+- **The mutation test.** The `kiln_sema` feature `odr-verify-mutation`
+  (enabled only by the tests of `kiln_parse` and `kiln_codegen`) drops
+  every record of an entity named `odr_verify_dropped_mark`, as a
+  missing mark site would. `verify_reports_a_dropped_mark` and
+  `crates/kiln_codegen/tests/odr_verify.rs` require V1 and V2 to report
+  it, and the same unit with the name changed to be clean. The feature
+  also drops the instantiated unit of a function named
+  `odr_verify_dropped_unit` (its pattern witnesses give nothing, D3) and
+  the declared-from edge of a block-scope declaration named
+  `odr_verify_dropped_edge`: `verify_reports_a_dropped_instantiated_unit`
+  and `verify_reports_a_dropped_declared_from_edge` require V1 to report
+  each (the first through the array bound and template arguments of the
+  instantiation's locals).
+
+The verifier is clean on the conformance and codegen corpora and on
+`<bits/stdc++.h>` at C++20, at `-fclang-compat=19` and 22.
+
+#### 29.6.11 Carry: PCH and modules (WP-5141)
+
+- **PCH.** A prefix header is part of the unit's text: a use in it is
+  the unit's use. The records live on `Ast` and the snapshot saves them
+  (the table of `crates/kiln_ast/src/ast/snap.rs`, without the query
+  cache), the links from an instantiation to its pattern included: the
+  closure links, the local links and local pattern witnesses, and the
+  implicit sites (`records_survive_a_snapshot_round_trip`,
+  `a_restored_prefix_keeps_local_and_closure_links`).
+  Instantiations the prefix queued run at the end of the consuming unit
+  and are recorded then. The snapshot identity has the component
+  "odr-use records" (`1`, the record version, or `off`). A consumer that
+  records refuses a snapshot without records (`-Wpch-snapshot-unused`,
+  "odr-use records differ") and processes the header again, which
+  records everything. A consumer that does not record accepts either and
+  drops the records. A consumer that records and restores a recorded
+  snapshot answers as for the header included as text.
+- **Modules and header units.** A use in an imported unit counts for
+  the importer with kind `Imported` (its image's use marks, replayed).
+  An entity an imported unit owns has no records of its own: it answers
+  `Used` when the importer odr-uses it, else `Unknown(not-recorded)`,
+  never `NotUsed`. The module image carries no records (no
+  `IMAGE_VERSION` change), and pattern witnesses of an imported template
+  are not carried.

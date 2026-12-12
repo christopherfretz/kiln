@@ -54,9 +54,25 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
     Out {
         code: o.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
         stderr,
     }
+}
+
+/// A dump without its discarded-only marks and their census counts
+/// (spec/ast.md §18.14.14). A PCH or module image does not carry the use
+/// graph yet, so keys imported from one stay unmarked (fail closed) while
+/// a textual include marks them; every other line must still match, and
+/// the conformance goldens pin the marks.
+fn without_discard_marks(dump: &str) -> String {
+    let mut out = String::with_capacity(dump.len());
+    for l in dump.lines() {
+        if !l.contains(" discarded-only=") && !l.starts_with("census-discarded-only-") {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 #[test]
@@ -787,7 +803,6 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
         return false;
     }
     let Some((name, _)) = owner.rsplit_once('@') else { return false };
-    let deduce = format!("deduce:{name}(");
     let parents = |child: &str| -> Vec<&str> {
         dump.lines()
             .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=subst:"))
@@ -807,7 +822,7 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
         if !seen.insert(h) {
             continue;
         }
-        if h.starts_with(&deduce) {
+        if deduction_of(h, name) {
             let summary = format!("keys  key={h} rows=");
             if dump.lines().any(|l| {
                 l.starts_with(&summary)
@@ -817,6 +832,29 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
             }
         }
         todo.extend(parents(h));
+    }
+    false
+}
+
+/// Whether `header` is a deduction key of function template `name`
+/// (`ns::f`, `C::f`). A member template of a class template specialization
+/// is keyed with its class's arguments (`deduce:C<int>::f(`), which a
+/// keys-off miss's owner does not name (`C::f`).
+fn deduction_of(header: &str, name: &str) -> bool {
+    let Some(rest) = header.strip_prefix("deduce:") else { return false };
+    if rest.strip_prefix(name).is_some_and(|args| args.starts_with('(')) {
+        return true;
+    }
+    let mut depth = 0u32;
+    let mut pattern = String::new();
+    for ch in rest.chars() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            '(' if depth == 0 => return pattern == name,
+            _ if depth == 0 => pattern.push(ch),
+            _ => {}
+        }
     }
     false
 }
@@ -9562,7 +9600,7 @@ fn kiln_verified(dir: &Path, args: &[&str]) -> Out {
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
     Out {
         code: o.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
         stderr,
     }
 }
@@ -9829,7 +9867,7 @@ struct M {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -10409,7 +10447,7 @@ static_assert(UsingAndOwnAfter<BaseM>{}.dmi == 8);
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -10660,7 +10698,7 @@ fn wp4843_member_template_default_dependent_nns_pch_and_bmi_round_trip() {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -12872,7 +12910,7 @@ fn bmi_delegation_account_reconciles_and_reverses_on_commit() {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13436,7 +13474,7 @@ HoldSize<double> hs_cold;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13640,7 +13678,7 @@ HPack<double> hk_cold;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13853,7 +13891,7 @@ extern template legacy::Val legacy::vt<legacy::Alt>;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -14081,7 +14119,7 @@ static_assert(a && !b && !c && d && e && f && g && h);
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -14420,7 +14458,7 @@ static_assert(UseFn<int>::value && !UseFn<long>::value);
             .unwrap();
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
         }
     };
@@ -16887,13 +16925,15 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
 /// `in_place_t` constructors guarded by the variable template form
 /// `is_constructible_v<_Tp, _Args...>` under an entity extent. Evaluated
 /// again under its reader, it charges what the trait reads: nothing for
-/// `int`. Under holder totality (WP-5068 rule L) `std::__optional_eq_t<n::M,
-/// n::M>` and its siblings still charge: the lookups that conversion makes
-/// leave `MA` through `std::optional<int>`'s base set, whose `BaseClause`
-/// key carries an unaccounted miss of its own (as before WP-5068), so the
-/// lookups read an uncertified base choice (spec/ast.md §18.14.11) and the
-/// keys are pinned as charged in `pre`; `post` moves `M` out of `n`, so the
-/// `n::M` keys are absent.
+/// `int`. Under holder totality (WP-5068 rule L) the lookups that
+/// conversion makes leave `MA` through `std::optional<int>`'s base set and
+/// read its base choice; its `BaseClause` key, which reads
+/// `__and_v<is_copy_constructible<int>, is_copy_assignable<int>>` (and the
+/// move pair), certifies since WP-5139 (rule R4), so in `pre` (C++17, no
+/// constrained `optional` constructors) `std::__optional_eq_t<n::M, n::M>`
+/// and its siblings are pinned as complete; `post` moves `M` out of `n`,
+/// so the `n::M` keys are absent and its three `b::M` keys are pinned as
+/// complete too (two of them read `std::optional<b::M>`'s base choice).
 /// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
 /// constructible, `DT<long>` not, through `H<T>`'s unkeyed noexcept) still
 /// charges at both compats (at compat 22 the special member selection
@@ -16967,11 +17007,20 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
             continue;
         }
         for k in keys {
-            assert_eq!(pre.get(k).map(String::as_str), Some("3 unaccounted=1"), "{compat} pre {k}");
+            assert_eq!(pre.get(k).map(String::as_str), Some("3 unaccounted=0"), "{compat} pre {k}");
         }
         let post = run("post.cpp", "-std=c++17");
         assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post: {post:?}");
-        assert!(post.contains_key("std::__optional_eq_t<b::M, b::M>"), "{compat} post: {post:?}");
+        // The mixed keys compare `b::M` with `std::optional<b::M>`, which
+        // considers converting `b::M` to `std::optional<b::M>`: they read
+        // `_Optional_base<b::M>`'s `in_place_t` constructor selection and so
+        // `std::optional<b::M>`'s base choice, whose `BaseClause` key reads
+        // the `__and_v` pairs over `b::M` and certifies by rule R4 (charged
+        // before WP-5139). All three are complete at both compats.
+        for k in keys.map(|k| k.replace("n::M", "b::M")) {
+            let got = post.get(&k).map(String::as_str);
+            assert_eq!(got, Some("3 unaccounted=0"), "{compat} post {k}: {post:?}");
+        }
         for f in ["ctl_int.cpp", "ctl_long.cpp"] {
             let ctl = run(f, "-std=c++17");
             for k in keys {
@@ -18136,6 +18185,149 @@ static_assert(AF<int>::value == 2 && AFC<int>::value == 1);
     assert_eq!(consumer_lines(via_replay), want, "module consumer (replay)");
 }
 
+/// The prefix of `wp5142_selection_facts_carry_through_pch_and_bmi`: an
+/// explicit specialization whose argument list misses (`E1`: the selection
+/// bit of `E1`), a specialization instantiated while the head bit of a
+/// partial specialization was set (`E7<char, Meta>`: its selection mark), and
+/// clean twins (`K1`, `K7`).
+const WP5142_CARRY_SHARED: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB { using type = Meta; };
+struct OB { using type = Other; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB, OB>::type {};
+template <class X> struct E1 { static constexpr bool f() { return false; } };
+template <> struct E1<SN<long>::type> { static constexpr bool f() { return true; } };
+template <class A, class B> struct E7 { static constexpr bool f() { return false; } };
+template <class U> struct E7<U, SN<long>::type> { static constexpr bool f() { return true; } };
+constexpr int z7 = sizeof(E7<char, Meta>);
+template <class A, class B> struct R1 {};
+template <class U> struct R1<U, Meta> { static const int s; };
+template <class U> struct R1<U, Other> { static const int s; };
+template <class X> struct K1 { static constexpr bool f() { return true; } };
+template <> struct K1<Other> { static constexpr bool f() { return true; } };
+template <class A, class B> struct K7 { static constexpr bool f() { return true; } };
+template <class U> struct K7<U, Other> { static constexpr bool f() { return true; } };
+constexpr int k7z = sizeof(K7<char, Meta>);
+";
+/// The rest of that prefix, outside a module's export block: an out-of-line
+/// member definition whose owner a missed argument chose (the selection bit
+/// of `R1`).
+const WP5142_CARRY_TAIL: &str = "\
+template <class U> constexpr int R1<U, SN<long>::type>::s = 1;
+";
+/// Its consumer: members used without a completion request (`HN1`, `HN7`),
+/// a completion (`HI1`), and the clean twins.
+const WP5142_CARRY_CONSUMER: &str = "\
+template <auto F> using HN1 = IC<bool, F()>;
+using hn1 = HN1<&E1<Meta>::f>;
+template <auto F> using HN7 = IC<bool, F()>;
+using hn7 = HN7<&E7<char, Meta>::f>;
+template <class T> concept CE = requires { typename IC<int, T::s>; };
+template <class U> using HI1 = IC<bool, CE<R1<U, Meta>>>;
+using hi1 = HI1<char>;
+template <auto F> using HK1 = IC<bool, F()>;
+using hk1 = HK1<&K1<Meta>::f>;
+template <auto F> using HK7 = IC<bool, F()>;
+using hk7 = HK7<&K7<char, Meta>::f>;
+static_assert(hn1::value == {m} && hn7::value == {m} && hi1::value == {m});
+static_assert(hk1::value && hk7::value);
+";
+
+/// WP-5142 (spec/ast.md §18.14.11, rule S): the selection bits of class
+/// templates and the selection marks of their specializations live in
+/// `TemplState::selection_miss`, which a PCH and a module (image and
+/// replay) carry. A consumer that uses a member of such a class without a
+/// completion request, or completes a class whose template's bit is set,
+/// gives the accounts of one file in both worlds: charged; the clean twins
+/// stay certified. Without the carry, `HN1`, `HN7` and `HI1` stay certified
+/// in the world where `SN<long>::type` is `Other` (and `HN7` in both).
+#[test]
+fn wp5142_selection_facts_carry_through_pch_and_bmi() {
+    for (size, m) in [("int", "false"), ("long", "true")] {
+        let dir = scratch(&format!("wp5142-selection-carry-{size}"));
+        let shared = WP5142_CARRY_SHARED
+            .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+        let consumer = WP5142_CARRY_CONSUMER.replace("{m}", m);
+        let header = format!("{shared}{WP5142_CARRY_TAIL}");
+        std::fs::write(dir.join("one.cpp"), format!("{header}{consumer}")).unwrap();
+        std::fs::write(dir.join("h.h"), &header).unwrap();
+        std::fs::write(dir.join("use.cpp"), &consumer).unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{shared}}}\n{WP5142_CARRY_TAIL}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+        let run = |args: &[&str]| {
+            let o = Command::new(kilnpp())
+                .args(args)
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let (code, stderr) =
+                (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+            assert_eq!(code, 0, "{args:?}:\n{stderr}");
+            assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        let std = "-std=c++20";
+        let keys = "-fkiln-written-ref-keys";
+        let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let one = wp5142_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+        for k in ["HN1<(bool (*)())&E1<Meta>::f()>", "HN7<(bool (*)())&E7<char, Meta>::f()>"] {
+            let a = one.get(k).map(String::as_str).unwrap_or_default();
+            assert_eq!(a, "1 unaccounted=1 cert=0", "{k} sizeof({size}): {one:?}");
+        }
+        assert_eq!(
+            one.get("HI1<char>").map(String::as_str),
+            Some("0 unaccounted=0 cert=0"),
+            "sizeof({size}): {one:?}"
+        );
+        for k in ["HK1<(bool (*)())&K1<Meta>::f()>", "HK7<(bool (*)())&K7<char, Meta>::f()>"] {
+            let a = one.get(k).map(String::as_str).unwrap_or_default();
+            assert_eq!(a, "1 unaccounted=0 cert=1", "{k} sizeof({size}): {one:?}");
+        }
+        let include = wp5142_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+        assert_eq!(include, one, "-include sizeof({size})");
+        let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch =
+            wp5142_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+        assert_eq!(pch, one, "PCH consumer sizeof({size})");
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_image =
+            wp5142_accounts(&run(
+                &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+            ));
+        assert_eq!(via_image, one, "module consumer (image) sizeof({size})");
+        let via_replay =
+            wp5142_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+        assert_eq!(via_replay, one, "module consumer (replay) sizeof({size})");
+    }
+}
+
+/// The accounts of the consumer keys (`alias:H*`) of a dump, certified
+/// verdict included, by label with the location dropped.
+fn wp5142_accounts(dump: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for l in dump.lines() {
+        let Some(rest) = l.strip_prefix("keys  key=alias:H") else { continue };
+        let Some((head, account)) = rest.split_once(" rows=") else { continue };
+        let Some(at) = head.find('@') else { continue };
+        let Some(args) = head[at..].find('<').map(|i| at + i) else { continue };
+        let _ = out.insert(format!("H{}{}", &head[..at], &head[args..]), account.to_owned());
+    }
+    out
+}
+
 /// The declarations of [`holder_charges_warm_forms_carry_through_pch_and_bmi`]
 /// (a header or a module interface): the prelude of
 /// `tests/conformance/written_refs/holder-charges-*.cpp` and one producer
@@ -18296,6 +18488,124 @@ fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
             let one = verdicts(&run(&[&dump[..], &["one.cpp"]].concat()));
             let cert = if *world == "clean" { "1" } else { "0" };
             assert_eq!(one.len(), 11, "{world} {compat}: {one:#?}");
+            for line in &one {
+                assert!(line.ends_with(&format!(" cert={cert}")), "{world} {compat}: {one:#?}");
+            }
+            let _ = run(&[std, keys, compat, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let pch = verdicts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+            assert_eq!(pch, one, "{world} {compat}: PCH consumer");
+            let image = "-fkiln-bmi-image";
+            let _ = run(&[std, keys, compat, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            let via_image =
+                verdicts(&run(
+                    &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+                ));
+            assert_eq!(via_image, one, "{world} {compat}: module consumer (image)");
+            let via_replay =
+                verdicts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+            assert_eq!(via_replay, one, "{world} {compat}: module consumer (replay)");
+        }
+    }
+}
+
+/// Producer declarations for `late_charges_settle_through_pch_and_bmi`: a
+/// function template specialization whose declared return type makes a
+/// failed deduction (`lc_g<lc::Tag>`, reduced from real code) and a
+/// variable whose initializer makes one (`lc_v`).
+const LATE_DECLS: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+namespace lc { struct Tag {}; }
+template <class T> auto lc_probe(T t) -> decltype(lc_first(t), 0);
+long lc_probe(...);
+template <class T> auto lc_g(T t) -> decltype(lc_probe(t));
+template <class T> constexpr auto lc_p(T t) -> decltype(lc_first(t), 0) { return 0; }
+constexpr long lc_p(...) { return 1; }
+constexpr long lc_v = lc_p(lc::Tag{});
+";
+
+/// Forms `lc_g<lc::Tag>` (a module's non-exported use).
+const LATE_USES: &str = "static_assert(sizeof(lc_g(lc::Tag{})) == sizeof(long));\n";
+
+/// The consumer: two readers before the late charges, the declaration
+/// that makes them (both calls now pass the step their first attempts
+/// failed at), and two readers after.
+const LATE_CONSUMER: &str = "\
+template <class T> using lc_A1 = IC<int, sizeof(decltype(lc_g(T{})))>;
+template <class T> using lc_B1 = IC<long, lc_v + 0 * sizeof(T)>;
+using lc_a1 = lc_A1<lc::Tag>;
+using lc_b1 = lc_B1<char>;
+namespace lc { int lc_first(Tag); }
+int lc_after = lc_probe(lc::Tag{});
+long lc_after_v = lc_p(lc::Tag{});
+template <class T> using lc_A2 = IC<int, sizeof(decltype(lc_g(T{})))>;
+template <class T> using lc_B2 = IC<long, lc_v + 0 * sizeof(T)>;
+using lc_a2 = lc_A2<lc::Tag>;
+using lc_b2 = lc_B2<char>;
+";
+
+/// spec/ast.md §18.14.11 (WP-5121, a late charge stays pending until the
+/// end of the unit): the producer's bits are published clear but pending
+/// on a certified `Deduction` key, in a PCH prefix or a module interface.
+/// The importing unit marks both keys `diverged`; the consumers that read
+/// the carried bits, before the late charges and after them, are charged at
+/// its end of unit, and certified in the clean twin (no `lc_first`), at
+/// compat 19 and 22, the same verdict as one whole unit, through a PCH, a
+/// module image and a module replay.
+#[test]
+fn late_charges_settle_through_pch_and_bmi() {
+    let twins = [
+        ("charged", LATE_CONSUMER.to_owned()),
+        ("clean", LATE_CONSUMER.replace("namespace lc { int lc_first(Tag); }\n", "")),
+    ];
+    let verdicts = |dump: &str| -> Vec<String> {
+        let mut v: Vec<String> = dump
+            .lines()
+            .filter_map(|l| l.strip_prefix("keys  key=alias:lc_"))
+            .filter(|l| l.contains(" rows=") && l.contains(" cert="))
+            .map(|l| {
+                let (head, rest) = l.split_once('@').unwrap();
+                let args = &rest[rest.find('<').unwrap()..=rest.find('>').unwrap()];
+                let cert = l.rsplit_once(" cert=").unwrap().1;
+                format!("{head}{args} cert={cert}")
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (world, consumer) in &twins {
+            assert!(world == &"charged" || consumer != LATE_CONSUMER, "{world}");
+            let dir = scratch(&format!("late-charges-{world}{}", &compat[15..]));
+            let header = format!("{LATE_DECLS}{LATE_USES}");
+            std::fs::write(dir.join("one.cpp"), format!("{header}{consumer}")).unwrap();
+            std::fs::write(dir.join("h.h"), &header).unwrap();
+            std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport {{\n{LATE_DECLS}}}\n{LATE_USES}"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+            let run = |args: &[&str]| {
+                let o = Command::new(kilnpp())
+                    .args(args)
+                    .current_dir(&dir)
+                    .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                let (code, stderr) =
+                    (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+                assert_eq!(code, 0, "{world} {args:?}:\n{stderr}");
+                assert!(!stderr.contains("internal check failed"), "{world} {args:?}:\n{stderr}");
+                String::from_utf8_lossy(&o.stdout).into_owned()
+            };
+            let std = "-std=c++20";
+            let keys = "-fkiln-written-ref-keys";
+            let dump = [std, keys, compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
+            let one = verdicts(&run(&[&dump[..], &["one.cpp"]].concat()));
+            let cert = if *world == "clean" { "1" } else { "0" };
+            assert_eq!(one.len(), 4, "{world} {compat}: {one:#?}");
             for line in &one {
                 assert!(line.ends_with(&format!(" cert={cert}")), "{world} {compat}: {one:#?}");
             }

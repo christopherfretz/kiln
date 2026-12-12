@@ -204,7 +204,7 @@ impl Sema<'_, '_> {
             }
             return;
         }
-        self.mark_function_referenced(u.decl, u.loc);
+        self.mark_function_named(u.decl, u.loc);
         if u.imm == Some(false) {
             if u.shared {
                 self.note_shared_immediate_ref_if_fn(u.at, u.decl);
@@ -416,7 +416,11 @@ impl Sema<'_, '_> {
                 // [over.match.ctor] for no arguments, kept in `ovl.failed`.
                 let collecting = self.push_attempt_collector();
                 let sel = self.resolve_ctor(class, &[], CtorStyle::Direct);
-                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let attempts = if collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 if !attempts.is_empty() {
                     self.propagate_selection_attempts(attempts);
                 }

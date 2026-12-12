@@ -837,7 +837,7 @@ impl Sema<'_, '_> {
         &mut self,
         x: ExprId,
     ) -> crate::written_keys::AttemptBuf {
-        let mut out = Vec::new();
+        let mut out = crate::written_keys::AttemptBuf::new();
         if self.key_scopes.expr_attempts.is_empty() {
             return out;
         }
@@ -871,7 +871,7 @@ impl Sema<'_, '_> {
             }
             for link in [cur, c] {
                 let more = self.take_expr_attempts(link);
-                if !more.is_empty() {
+                if !more.is_unused() {
                     self.merge_attempts(&mut out, more);
                 }
             }

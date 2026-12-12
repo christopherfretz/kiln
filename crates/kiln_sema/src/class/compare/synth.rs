@@ -99,7 +99,7 @@ impl Sema<'_, '_> {
         match body {
             Some(b) => {
                 let _ = self.builder().set_body(d, b);
-                self.mark_used(d);
+                self.mark_used_as(d, Some(use_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
             }
             None => self.invalidate(d),
         }
@@ -157,7 +157,11 @@ impl Sema<'_, '_> {
         let expr_mark = self.ast.exprs.len();
         let collecting = self.push_attempt_collector();
         let out = body(self);
-        let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let mut attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if self.ast.written_refs.subst_keys_on() {
             self.drain_expr_attempts_since(expr_mark, &mut attempts);
             self.attach_cmp_attempts(f, index, attempts);
