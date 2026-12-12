@@ -244,7 +244,7 @@ macro_rules! sema_fields {
                 ovl, implicit_declared, special, dependent_access, std_meta_ns,
                 constant_outer_cleanups, vtable_uses, vtables_used, vtable_finals,
                 module_vtables, delegating, c_tentatives, delete_cxx26, unparsed_exc,
-                delayed_exc_equiv, unparsed_default_args, uninstantiated_exc,
+                delayed_exc_equiv, unparsed_default_args, uninstantiated_exc, copied_exc_marks,
                 implicit_exc_dtors, uninstantiated_annots, annot_of_attr, annot_copyable,
                 member_refs, splice_objects, elided_ctors, friend_late_exc, member_friends,
                 inherited_defaults, inherited_aligned, inh_ctors, inh_ctor_base,

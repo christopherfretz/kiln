@@ -1469,6 +1469,11 @@ pub struct Sema<'a, 'sm> {
     /// clang's `EST_Uninstantiated`): the first declaration maps to its
     /// pattern; its type carries `ExcSpec::Deferred(pattern)`.
     pub(crate) uninstantiated_exc: kiln_source::fx::FxHashMap<DeclId, DeclId>,
+    /// Specializations whose non-dependent `noexcept(expr)` was copied
+    /// from the pattern and is not resolved yet: the first declaration
+    /// maps to the operand, marked when resolved
+    /// ([`Sema::note_copied_exc_spec`]).
+    pub(crate) copied_exc_marks: kiln_source::fx::FxHashMap<DeclId, ExprId>,
     /// The `)` of each dynamic exception specification naming a
     /// dependent type, by its types (function types are interned, so a
     /// declaration's list may be an earlier one's): where clang reports a type its
@@ -2019,6 +2024,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             delayed_exc_equiv: Vec::new(),
             unparsed_default_args: kiln_source::fx::FxHashMap::default(),
             uninstantiated_exc: kiln_source::fx::FxHashMap::default(),
+            copied_exc_marks: kiln_source::fx::FxHashMap::default(),
             dyn_exc_rparen: kiln_source::fx::FxHashMap::default(),
             implicit_exc_dtors: kiln_source::fx::FxHashSet::default(),
             uninstantiated_annots: kiln_source::fx::FxHashMap::default(),
