@@ -1,0 +1,32 @@
+diff --git a/crates/kiln_sema/src/templ/class.rs b/crates/kiln_sema/src/templ/class.rs
+index 0dafe5628..49be3a9b4 100644
+--- a/crates/kiln_sema/src/templ/class.rs
++++ b/crates/kiln_sema/src/templ/class.rs
+@@ -2001,7 +2001,17 @@ impl Sema<'_, '_> {
+         implicit: bool,
+     ) -> bool {
+         let kind = self.ast.spec_info(spec).map(|(_, s)| s.kind);
+-        let Ok(matched) = self.select_class_spec_partial(tmpl, spec, kind, poi) else {
++        let selected = self.select_class_spec_partial(tmpl, spec, kind, poi);
++        // Choosing the pattern matched `spec` against every partial
++        // specialization of its template, whatever came of it (accepted,
++        // rejected, ambiguous, or a chosen pattern with no definition):
++        // read here, where selection runs, not where a body is
++        // instantiated (spec/ast.md §18.14.11). A declared explicit
++        // specialization is matched against none.
++        if kind != Some(SpecKind::ExplicitSpecialization) {
++            self.note_partial_head_bits(spec);
++        }
++        let Ok(matched) = selected else {
+             self.link_completion(spec, None);
+             return false;
+         };
+@@ -2287,8 +2297,6 @@ impl Sema<'_, '_> {
+         // The reads the pattern's definition made non-dependently
+         // (spec/ast.md §18.14.11).
+         self.note_pattern_extent_miss(def);
+-        // Its pattern was chosen among the partial specializations.
+-        self.note_partial_head_bits(spec);
+         let mut sub = Substituter::new(self, args);
+         sub.entity = Some(spec);
+         sub.map_contexts(outer);
