@@ -54,6 +54,10 @@ pub(crate) enum LateNode {
     Body(DeclId),
     /// A cached satisfaction's bit (`TemplState::sat_memo_miss`).
     Sat(DeclId, ArgListId),
+    /// A class template's selection bit or a specialization's selection
+    /// mark (`TemplState::selection_miss`, first declaration; rule S,
+    /// WP-5142).
+    Selection(DeclId),
 }
 
 /// One wait edge of the late-charge graph (spec/ast.md §18.14.11,
@@ -220,6 +224,19 @@ impl Sema<'_, '_> {
         set
     }
 
+    /// Rule S (spec/ast.md §18.14.11, WP-5142): whether selection fact `d`
+    /// (a class template's bit or a specialization's mark, `d` a first
+    /// declaration) is set; with `late`, a clear pending one is read
+    /// ([`Self::late_read`]).
+    #[inline]
+    pub(crate) fn selection_fact(&self, d: DeclId, late: bool) -> bool {
+        let set = self.templ.selection_miss.contains(&d);
+        if !set && late {
+            self.late_read(LateNode::Selection(d));
+        }
+        set
+    }
+
     /// Whether no body bit is set and none is pending: a reader of the
     /// body bits has nothing to read.
     #[inline]
@@ -265,6 +282,13 @@ impl Sema<'_, '_> {
             self.late_read(LateNode::Body(f));
         }
         set
+    }
+
+    /// Whether no selection fact is set and no bit is pending: a reader of
+    /// the selection facts has nothing to read.
+    #[inline]
+    pub(crate) fn no_selection_facts(&self) -> bool {
+        self.templ.selection_miss.is_empty() && self.templ.late.nodes.is_empty()
     }
 
     /// [`Self::extent_bit`] for a key scope `s` charged directly (not
