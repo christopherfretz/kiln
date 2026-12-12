@@ -435,18 +435,15 @@ impl WrittenRefs {
             self.find_written_decltypes(ast, id, rec, &mut open, &mut written_of, &mut shared);
         }
         for (site, q) in items {
-            let s = match types.view(q.ty()) {
-                TypeView::Decltype { .. } => Spelling::Written(SpellingForm::Type(q)),
-                _ => {
-                    let c = types.canonical(q).ty();
-                    match written_of.get(&c) {
-                        Some(&w) => Spelling::Written(SpellingForm::Type(w)),
-                        None if shared.contains(&c) => {
-                            Spelling::CanonicalOnly(CanonicalOnly::SharedDelegation)
-                        }
-                        None => Spelling::CanonicalOnly(CanonicalOnly::ProfileOnly),
-                    }
-                }
+            let c = types.canonical(q).ty();
+            let s = if let TypeView::Decltype { .. } = types.view(q.ty()) {
+                Spelling::Written(SpellingForm::Type(q))
+            } else if let Some(&w) = written_of.get(&c) {
+                Spelling::Written(SpellingForm::Type(w))
+            } else if shared.contains(&c) {
+                Spelling::CanonicalOnly(CanonicalOnly::SharedDelegation)
+            } else {
+                Spelling::CanonicalOnly(CanonicalOnly::ProfileOnly)
             };
             out.push((site, s));
         }
@@ -682,59 +679,67 @@ fn anchored(ast: &crate::Ast, own: &[crate::ids::DeclId], args: ArgListId) -> bo
                         }
                     }
                     TypeView::CanonTemplateTypeParm { .. } => return false,
-                    TypeView::Pointer(t)
-                    | TypeView::LValueRef(t)
-                    | TypeView::RValueRef(t)
-                    | TypeView::IncompleteArray(t)
-                    | TypeView::Paren(t)
-                    | TypeView::Complex(t)
-                    | TypeView::Atomic(t)
-                    | TypeView::ExtQual { base: t, .. }
-                    | TypeView::VariableArray { elem: t, .. }
-                    | TypeView::DependentSizedArray { elem: t, .. }
-                    | TypeView::Vector { elem: t, .. }
-                    | TypeView::DependentVector { elem: t, .. }
-                    | TypeView::DependentAddrSpace { pointee: t, .. }
-                    | TypeView::SubstTemplateTypeParm { replacement: t, .. }
-                    | TypeView::PackExpansion { pattern: t, .. }
-                    | TypeView::PackIndexing { pattern: t, .. }
-                    | TypeView::Attributed { modified: t, .. }
-                    | TypeView::Decayed { original: t, .. }
-                    | TypeView::UnaryTransform { base: t, .. }
-                    | TypeView::TypeOf { operand: TypeOfOperand::Type(t), .. } => {
-                        stack.push(Item::Ty(t));
-                    }
-                    TypeView::SubstTemplateTypeParmPack { pack, .. } => {
-                        stack.push(Item::Args(pack));
-                    }
-                    TypeView::ConstantArray(a) => stack.push(Item::Ty(a.elem)),
-                    TypeView::QualifiedArray { base, .. } => {
-                        stack.push(Item::Ty(QualType::unqual(base)));
-                    }
-                    TypeView::MemberPointer { pointee, class } => {
-                        stack.push(Item::Ty(QualType::unqual(class)));
-                        stack.push(Item::Ty(pointee));
-                    }
-                    TypeView::Function(p) => {
-                        stack.push(Item::Ty(p.ret()));
-                        stack.extend(types.params(&p).iter().map(|&t| Item::Ty(t)));
-                    }
-                    TypeView::Elaborated { nns, named, .. } => {
-                        stack.extend(nns.map(Item::Nns));
-                        stack.push(Item::Ty(named));
-                    }
-                    TypeView::DependentName { nns, .. } => stack.push(Item::Nns(nns)),
-                    TypeView::DependentTemplateSpecialization { nns, args, .. } => {
-                        stack.push(Item::Nns(nns));
-                        stack.push(Item::Args(args));
-                    }
-                    TypeView::TemplateSpecialization { args, .. } => stack.push(Item::Args(args)),
-                    _ => {}
+                    _ => push_type_parts(types, q, &mut stack),
                 }
             }
         }
     }
     named
+}
+
+/// Pushes the parts of type `q` [`anchored`] walks: its element, pointee,
+/// sugar, nested name and template arguments (not a `decltype`'s operand).
+fn push_type_parts(types: &TypeContext, q: QualType, stack: &mut Vec<Item>) {
+    match types.view(q.ty()) {
+        TypeView::Pointer(t)
+        | TypeView::LValueRef(t)
+        | TypeView::RValueRef(t)
+        | TypeView::IncompleteArray(t)
+        | TypeView::Paren(t)
+        | TypeView::Complex(t)
+        | TypeView::Atomic(t)
+        | TypeView::ExtQual { base: t, .. }
+        | TypeView::VariableArray { elem: t, .. }
+        | TypeView::DependentSizedArray { elem: t, .. }
+        | TypeView::Vector { elem: t, .. }
+        | TypeView::DependentVector { elem: t, .. }
+        | TypeView::DependentAddrSpace { pointee: t, .. }
+        | TypeView::SubstTemplateTypeParm { replacement: t, .. }
+        | TypeView::PackExpansion { pattern: t, .. }
+        | TypeView::PackIndexing { pattern: t, .. }
+        | TypeView::Attributed { modified: t, .. }
+        | TypeView::Decayed { original: t, .. }
+        | TypeView::UnaryTransform { base: t, .. }
+        | TypeView::TypeOf { operand: TypeOfOperand::Type(t), .. } => {
+            stack.push(Item::Ty(t));
+        }
+        TypeView::SubstTemplateTypeParmPack { pack, .. } => {
+            stack.push(Item::Args(pack));
+        }
+        TypeView::ConstantArray(a) => stack.push(Item::Ty(a.elem)),
+        TypeView::QualifiedArray { base, .. } => {
+            stack.push(Item::Ty(QualType::unqual(base)));
+        }
+        TypeView::MemberPointer { pointee, class } => {
+            stack.push(Item::Ty(QualType::unqual(class)));
+            stack.push(Item::Ty(pointee));
+        }
+        TypeView::Function(p) => {
+            stack.push(Item::Ty(p.ret()));
+            stack.extend(types.params(&p).iter().map(|&t| Item::Ty(t)));
+        }
+        TypeView::Elaborated { nns, named, .. } => {
+            stack.extend(nns.map(Item::Nns));
+            stack.push(Item::Ty(named));
+        }
+        TypeView::DependentName { nns, .. } => stack.push(Item::Nns(nns)),
+        TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+            stack.push(Item::Nns(nns));
+            stack.push(Item::Args(args));
+        }
+        TypeView::TemplateSpecialization { args, .. } => stack.push(Item::Args(args)),
+        _ => {}
+    }
 }
 
 /// The walk items of root slot `x`: its type or its argument list.

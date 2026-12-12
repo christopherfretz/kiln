@@ -15609,10 +15609,10 @@ default key, in both definition orders, the shared key `order-dependent`
 and, at compat 19, the second alias's root `decltype` `shared-delegation`),
 carried through the PCH corpus tests, and through a module's
 declaration image by `subst-spelling-module-image.cpp` (packs, `decltype`
-arguments, defaults, an `order-dependent` shared default key, partial
-mappings with a hole before a non-type parameter and a default before a
-hole; `subst-spelling-module-replay.cpp` replays the unit, the same
-golden); `kiln_parse`'s `variant_visit_keys_are_spelled` (the
+arguments, defaults, an `order-dependent` shared default key, and the
+importer's partial mappings of the unit's concepts with a hole before a
+non-type parameter and a default before a hole;
+`subst-spelling-module-replay.cpp` replays the unit, the same golden); `kiln_parse`'s `variant_visit_keys_are_spelled` (the
 host's `<variant>`, `std::visit`, every key's arguments covered, none
 unrecorded, the alias root's `decltype` written at compat 19 and 22);
 `kiln_driver`'s `corpus_keys_have_spelling_records` (above);

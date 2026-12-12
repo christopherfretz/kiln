@@ -9,8 +9,11 @@
 //@ std: c++20
 //
 //
+//
+//
 import spelling_mod;
 using U1 = id_t<long>;
 using U2 = first_t<short, id_t<long>>;
 using U3 = pair_t<char, decltype(declval<int>())>;
 Use<int> u;
+static_assert(MappedN<Z> && MappedD<Z>);

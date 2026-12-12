@@ -1,9 +1,10 @@
 // Module unit of subst-spelling-module-image.cpp (WP-5118): `w1_t` and
 // `w2_t` share `pair_t`'s default key (order-dependent); `MappedN` maps
 // `CN` with a hole before a non-type parameter's type and its default, and
-// `MappedD` `CD` with a default before the hole. The non-type parameter's
-// type is not a decltype: the image does not carry a dependent decltype in
-// a template parameter's declaration.
+// `MappedD` `CD` with a default before the hole, both checked by the
+// importer (the image leaves out satisfaction keys made in the unit). The
+// non-type parameter's type is not a decltype: the image does not carry a
+// dependent decltype in a template parameter's declaration.
 export module spelling_mod;
 export {
 template<class T> T &&declval();
@@ -20,11 +21,7 @@ struct Z { using type = int; };
 template<class T, class U, typename Id<T *>::type N = nullptr>
 concept CN = sizeof(T) == 1 || sizeof(U) == 0;
 template<class T> concept MappedN = CN<T, typename T::missing>;
-template<class T> requires MappedN<T> int f(T);
-using R = decltype(f(Z{}));
 template<class T, class D = Id<T *>, class U = typename T::missing>
 concept CD = sizeof(D) != 0 || sizeof(U) == 0;
 template<class T> concept MappedD = CD<T>;
-template<class T> requires MappedD<T> int h(T);
-using H = decltype(h(Z{}));
 }
