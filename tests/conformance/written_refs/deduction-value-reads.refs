@@ -73,7 +73,7 @@
 58:71-58:75  type  'type' -> (dependent) q=58:43 in=fo@58:25 dep-lookup=type-member
 58:71-58:75  type  'type' -> (unresolved) key=deduce:fo(type-parameter-0-0) -> typename EI<(<dependent type>)SV<type-parameter-0-0>::value == 1, int>::type template<type-parameter-0-0><long>#signature/e0 naming=EI<false, int>@35:35 failed
 59:31-59:32  type  'T' -> T@59:17 in=t@59:33
-59:48-59:50  expr  'fo' -> (dependent) in=outer@59:25 def=1+adl
+59:48-59:50  expr  'fo' -> (dependent) in=outer@59:25 held def=1+adl
 59:48-59:50  expr  'fo' def=fo@58:25
 59:48-59:50  expr  'fo' -> (unresolved) key=deduce:outer(type-parameter-0-0) -> decltype(fo(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><long>#signature/e0 how=adl adl-ns= routes=ord(::->fo@58:25) failed
 59:51-59:52  expr  't' -> t@59:33 in=outer@59:25
@@ -106,20 +106,20 @@
 71:72-71:73  type  'T' -> T@71:17 in=(anonymous)@71:73
 73:22-73:24  expr  'fb' -> fb@70:6 in=FB1@73:7 adl-ns= routes=ord(::->fb@70:6)
 74:23-74:26  expr  'fbd' -> fbd@72:6 in=FBD1@74:7 adl-ns= routes=ord(::->fbd@72:6)
-77:39-77:40  expr  'f' -> (dependent) in=R@77:26 def=2+adl
+77:39-77:40  expr  'f' -> (dependent) in=R@77:26 held def=2+adl
 77:39-77:40  expr  'f' def=f@40:25
 77:39-77:40  expr  'f' def=f@41:6
 77:39-77:40  expr  'f' -> f@41:6 spec=R@77:26 adl-ns= routes=ord(::->f@41:6)
 77:39-77:40  expr  'f' -> f@41:6 key=alias:R@77:26<long> adl-ns= routes=ord(::->f@41:6)
 77:41-77:42  type  'T' -> T@77:17 in=R@77:26
-78:40-78:41  expr  'g' -> (dependent) in=BR@78:26 def=2+adl
+78:40-78:41  expr  'g' -> (dependent) in=BR@78:26 held def=2+adl
 78:40-78:41  expr  'g' def=g@50:75
 78:40-78:41  expr  'g' def=g@51:6
 78:40-78:41  expr  'g' -> g@51:6 spec=BR@78:26 adl-ns= routes=ord(::->g@51:6)
 78:40-78:41  expr  'g' -> g@51:6 key=alias:BR@78:26<long> adl-ns= routes=ord(::->g@51:6)
 78:42-78:43  type  'T' -> T@78:17 in=BR@78:26
 80:29-80:30  type  'T' -> T@80:17 in=P@80:27
-80:41-80:42  expr  'g' -> (dependent) in=P@80:27 def=2+adl
+80:41-80:42  expr  'g' -> (dependent) in=P@80:27 held def=2+adl
 80:41-80:42  expr  'g' def=g@50:75
 80:41-80:42  expr  'g' def=g@51:6
 80:41-80:42  expr  'g' -> g@51:6 key=partial:P@80:27<long, int> adl-ns= routes=ord(::->g@51:6) failed
@@ -182,7 +182,7 @@
 100:59-100:60  type  'T' -> T@100:17 in=cfn@100:34
 101:28-101:29  type  'T' -> T@101:17 in=(anonymous)@101:29
 101:50-101:51  type  'T' -> T@101:17 in=b3@101:25
-101:46-101:49  expr  'cfn' -> (dependent) in=b3@101:25 def=1+adl
+101:46-101:49  expr  'cfn' -> (dependent) in=b3@101:25 held def=1+adl
 101:46-101:49  expr  'cfn' def=cfn@100:34
 101:46-101:49  expr  'cfn' -> cfn<int>@100:34 found=cfn@100:34 spec=b3<int>@101:25 adl-ns= routes=ord(::->cfn@100:34)
 101:46-101:49  expr  'cfn' -> cfn<long>@100:34 found=cfn@100:34 key=deduce:b3(type-parameter-0-0) -> typename EI<(<dependent type>)cfn<type-parameter-0-0>() == 1, int>::type template<type-parameter-0-0><long>#signature/e0 adl-ns= routes=ord(::->cfn@100:34) failed
@@ -232,7 +232,7 @@
 114:74-114:75  type  'T' -> T@114:17 in=(anonymous)@114:75
 116:34-116:37  expr  'fbp' -> fbp@113:6 in=static_assert@116:1 adl-ns= routes=ord(::->fbp@113:6)
 116:72-116:76  expr  'fbdp' -> fbdp@115:6 in=static_assert@116:1 adl-ns= routes=ord(::->fbdp@115:6)
-118:47-118:48  expr  'f' -> (dependent) in=Both@118:26 def=2+adl
+118:47-118:48  expr  'f' -> (dependent) in=Both@118:26 held def=2+adl
 118:47-118:48  expr  'f' def=f@40:25
 118:47-118:48  expr  'f' def=f@41:6
 118:47-118:48  expr  'f' -> f@41:6 spec=Both@118:26 adl-ns= routes=ord(::->f@41:6)

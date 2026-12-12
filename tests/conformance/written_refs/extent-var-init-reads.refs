@@ -303,7 +303,7 @@
 172:51-172:52  type  'S' -> S@46:8 in=f11@172:34
 172:56-172:57  member  'v' -> X::v@49:7 in=f11@172:34
 173:44-173:45  type  'T' -> T@173:17 in=G11@173:26
-173:40-173:43  expr  'f11' -> (dependent) in=G11@173:26 def=1+adl
+173:40-173:43  expr  'f11' -> (dependent) in=G11@173:26 held def=1+adl
 173:40-173:43  expr  'f11' def=f11@172:34
 173:40-173:43  expr  'f11' -> f11<int>@172:34 found=f11@172:34 spec=G11@173:26 adl-ns= routes=ord(::->f11@172:34)
 173:40-173:43  expr  'f11' -> f11<int>@172:34 found=f11@172:34 key=alias:G11@173:26<int> adl-ns= routes=ord(::->f11@172:34)
@@ -314,7 +314,7 @@
 175:51-175:52  type  'S' -> S@46:8 in=x@175:45
 175:56-175:57  member  'v' -> X::v@49:7 in=x@175:45
 175:68-175:69  expr  'x' -> x@175:45 in=f12@175:34
-176:40-176:43  expr  'f12' -> (dependent) in=G12@176:26 def=1+adl
+176:40-176:43  expr  'f12' -> (dependent) in=G12@176:26 held def=1+adl
 176:40-176:43  expr  'f12' def=f12@175:34
 176:40-176:43  expr  'f12' -> f12<int>@175:34 found=f12@175:34 spec=G12@176:26 adl-ns= routes=ord(::->f12@175:34)
 176:40-176:43  expr  'f12' -> f12<int>@175:34 found=f12@175:34 key=alias:G12@176:26<int> adl-ns= routes=ord(::->f12@175:34)
@@ -345,7 +345,7 @@
 184:52-184:54  type  'SC' -> SC@47:8 in=cf11@184:34
 184:58-184:59  member  'v' -> X::v@49:7 in=cf11@184:34
 185:46-185:47  type  'T' -> T@185:17 in=CG11@185:26
-185:41-185:45  expr  'cf11' -> (dependent) in=CG11@185:26 def=1+adl
+185:41-185:45  expr  'cf11' -> (dependent) in=CG11@185:26 held def=1+adl
 185:41-185:45  expr  'cf11' def=cf11@184:34
 185:41-185:45  expr  'cf11' -> cf11<int>@184:34 found=cf11@184:34 spec=CG11@185:26 adl-ns= routes=ord(::->cf11@184:34)
 185:41-185:45  expr  'cf11' -> cf11<int>@184:34 found=cf11@184:34 key=alias:CG11@185:26<int> adl-ns= routes=ord(::->cf11@184:34)
@@ -356,7 +356,7 @@
 187:52-187:54  type  'SC' -> SC@47:8 in=x@187:46
 187:58-187:59  member  'v' -> X::v@49:7 in=x@187:46
 187:70-187:71  expr  'x' -> x@187:46 in=cf12@187:34
-188:41-188:45  expr  'cf12' -> (dependent) in=CG12@188:26 def=1+adl
+188:41-188:45  expr  'cf12' -> (dependent) in=CG12@188:26 held def=1+adl
 188:41-188:45  expr  'cf12' def=cf12@187:34
 188:41-188:45  expr  'cf12' -> cf12<int>@187:34 found=cf12@187:34 spec=CG12@188:26 adl-ns= routes=ord(::->cf12@187:34)
 188:41-188:45  expr  'cf12' -> cf12<int>@187:34 found=cf12@187:34 key=alias:CG12@188:26<int> adl-ns= routes=ord(::->cf12@187:34)

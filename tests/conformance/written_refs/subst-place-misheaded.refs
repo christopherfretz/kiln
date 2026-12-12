@@ -3,7 +3,7 @@
 17:42-17:43  type  'T' -> T@15:17 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@17:18
 17:40-17:41  concept  'C' -> C@12:28 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@17:18
 17:59-17:60  expr  'y' -> y@17:27 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@17:18
-17:61-17:62  member  'm' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@17:18
+17:61-17:62  member  'm' -> (dependent) in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@17:18 held
 17:61-17:62  member  'm' -> A::m@13:16 spec=nested(A)::(lambda)::operator()(A)::(lambda)::operator()@17:18
 17:61-17:62  member  'm' -> A::m@13:16 key=sat:nested<A>(type-parameter-0-0) -> void template<type-parameter-0-0>::(lambda #1)::operator()<A>(type-parameter-0-0) const -> auto template<type-parameter-0-0>::(lambda #1)::operator()@17:18<A>
 18:14-18:15  expr  'y' -> y@17:27 in=nested(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@17:18

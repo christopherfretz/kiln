@@ -14,7 +14,7 @@
 22:52-22:53  type  'T' -> T@22:17 in=DirectConv@22:66
 22:47-22:51  template  'Conv' -> Conv@15:27 in=DirectConv@22:66
 23:33-23:34  expr  'V' -> V@22:25 in=DirectConv::value@23:25
-25:38-25:46  expr  'sig_conv' -> (dependent) in=SigConv@25:68 def=1+adl
+25:38-25:46  expr  'sig_conv' -> (dependent) in=SigConv@25:68 held def=1+adl
 25:38-25:46  expr  'sig_conv' def=sig_conv@18:59
 25:38-25:46  expr  'sig_conv' -> sig_conv<int>@18:59 found=sig_conv@18:59 spec=SigConv@25:68 adl-ns= routes=ord(::->sig_conv@18:59)
 25:38-25:46  expr  'sig_conv' -> sig_conv<long>@18:59 found=sig_conv@18:59 spec=SigConv@25:68 adl-ns= routes=ord(::->sig_conv@18:59)
@@ -58,7 +58,7 @@
 39:39-39:40  member  'b' -> Ctor<int>::b@32:8 key=default:DirectCtor@39:49<int>#1
 39:39-39:40  member  'b' -> Ctor<long>::b@32:8 key=default:DirectCtor@39:49<long>#1
 40:33-40:34  expr  'V' -> V@39:25 in=DirectCtor::value@40:25
-42:38-42:46  expr  'sig_ctor' -> (dependent) in=SigCtor@42:68 def=1+adl
+42:38-42:46  expr  'sig_ctor' -> (dependent) in=SigCtor@42:68 held def=1+adl
 42:38-42:46  expr  'sig_ctor' def=sig_ctor@35:42
 42:38-42:46  expr  'sig_ctor' -> sig_ctor<int>@35:42 found=sig_ctor@35:42 spec=SigCtor@42:68 adl-ns= routes=ord(::->sig_ctor@35:42)
 42:38-42:46  expr  'sig_ctor' -> sig_ctor<long>@35:42 found=sig_ctor@35:42 spec=SigCtor@42:68 adl-ns= routes=ord(::->sig_ctor@35:42)
@@ -101,7 +101,7 @@
 55:40-55:41  operator  '(' -> OpCall<int>::operator()@49:18 key=default:DirectOp@55:51<int>#1 how=member routes=none
 55:40-55:41  operator  '(' -> OpCall<long>::operator()@49:18 key=default:DirectOp@55:51<long>#1 how=member routes=none
 56:33-56:34  expr  'V' -> V@55:25 in=DirectOp::value@56:25
-58:38-58:44  expr  'sig_op' -> (dependent) in=SigOp@58:66 def=1+adl
+58:38-58:44  expr  'sig_op' -> (dependent) in=SigOp@58:66 held def=1+adl
 58:38-58:44  expr  'sig_op' def=sig_op@51:44
 58:38-58:44  expr  'sig_op' -> sig_op<int>@51:44 found=sig_op@51:44 spec=SigOp@58:66 adl-ns= routes=ord(::->sig_op@51:44)
 58:38-58:44  expr  'sig_op' -> sig_op<long>@51:44 found=sig_op@51:44 spec=SigOp@58:66 adl-ns= routes=ord(::->sig_op@51:44)
@@ -144,7 +144,7 @@
 71:40-71:41  member  'b' -> Nsdmi<int>::b@65:8 key=default:DirectNsdmi@71:50<int>#1
 71:40-71:41  member  'b' -> Nsdmi<long>::b@65:8 key=default:DirectNsdmi@71:50<long>#1
 72:33-72:34  expr  'V' -> V@71:25 in=DirectNsdmi::value@72:25
-74:38-74:47  expr  'sig_nsdmi' -> (dependent) in=SigNsdmi@74:69 def=1+adl
+74:38-74:47  expr  'sig_nsdmi' -> (dependent) in=SigNsdmi@74:69 held def=1+adl
 74:38-74:47  expr  'sig_nsdmi' def=sig_nsdmi@67:43
 74:38-74:47  expr  'sig_nsdmi' -> sig_nsdmi<int>@67:43 found=sig_nsdmi@67:43 spec=SigNsdmi@74:69 adl-ns= routes=ord(::->sig_nsdmi@67:43)
 74:38-74:47  expr  'sig_nsdmi' -> sig_nsdmi<long>@67:43 found=sig_nsdmi@67:43 spec=SigNsdmi@74:69 adl-ns= routes=ord(::->sig_nsdmi@67:43)
@@ -194,7 +194,7 @@
 90:62-90:63  type  'T' -> T@90:17 in=g_fn@90:35
 90:60-90:61  template  'W' -> W@12:27 in=g_fn@90:35
 91:48-91:50  expr  'fp' -> fp@91:32 in=apply_fn@91:16
-92:29-92:37  expr  'apply_fn' -> (dependent) in=DefFnPtr@92:56 def=1+adl
+92:29-92:37  expr  'apply_fn' -> (dependent) in=DefFnPtr@92:56 held def=1+adl
 92:29-92:37  expr  'apply_fn' def=apply_fn@91:16
 92:29-92:37  expr  'apply_fn' -> apply_fn@91:16 spec=DefFnPtr@92:56 adl-ns= routes=ord(::->apply_fn@91:16)
 92:29-92:37  expr  'apply_fn' -> apply_fn@91:16 key=default:DefFnPtr@92:56<int>#1 adl-ns= routes=ord(::->apply_fn@91:16)
@@ -211,7 +211,7 @@
 92:38-92:39  operator  '&' -> (builtin) key=default:DefFnPtr@92:56<int>#1 how=builtin routes=none
 92:38-92:39  operator  '&' -> (builtin) key=default:DefFnPtr@92:56<long>#1 how=builtin routes=none
 93:33-93:34  expr  'V' -> V@92:25 in=DefFnPtr::value@93:25
-95:48-95:56  expr  'apply_fn' -> (dependent) in=AliasFnPtr@95:26 def=1+adl
+95:48-95:56  expr  'apply_fn' -> (dependent) in=AliasFnPtr@95:26 held def=1+adl
 95:48-95:56  expr  'apply_fn' def=apply_fn@91:16
 95:48-95:56  expr  'apply_fn' -> apply_fn@91:16 spec=AliasFnPtr@95:26 adl-ns= routes=ord(::->apply_fn@91:16)
 95:48-95:56  expr  'apply_fn' -> apply_fn@91:16 key=alias:AliasFnPtr@95:26<int> adl-ns= routes=ord(::->apply_fn@91:16)
@@ -234,7 +234,7 @@
 104:32-104:40  type  'PolyBase' -> PolyBase@98:8 in=b@104:42
 104:54-104:55  expr  'b' -> b@104:42 in=call_virt@104:16
 104:56-104:61  member  'probe' -> PolyBase::probe@99:26 in=call_virt@104:16
-105:29-105:38  expr  'call_virt' -> (dependent) in=DefVirt@105:65 def=1+adl
+105:29-105:38  expr  'call_virt' -> (dependent) in=DefVirt@105:65 held def=1+adl
 105:29-105:38  expr  'call_virt' def=call_virt@104:16
 105:29-105:38  expr  'call_virt' -> call_virt@104:16 spec=DefVirt@105:65 how=both adl-ns=:: adl-cls=PolyDerived@101:27,PolyBase@98:8 adl-bring=::<-PolyDerived@101:27,PolyBase@98:8 routes=ord(::->call_virt@104:16),adl-ns(::->call_virt@104:16)
 105:29-105:38  expr  'call_virt' -> call_virt@104:16 key=default:DefVirt@105:65<int>#1 how=both adl-ns=:: adl-cls=PolyDerived@101:27,PolyBase@98:8 adl-bring=::<-PolyDerived@101:27,PolyBase@98:8 routes=ord(::->call_virt@104:16),adl-ns(::->call_virt@104:16)

@@ -1,5 +1,5 @@
 9:51-9:52  type  'K' -> s1::K@9:23 in=(anonymous)@9:54
-10:28-10:29  expr  'c' -> (dependent) in=p1@10:51 def=0+adl
+10:28-10:29  expr  'c' -> (dependent) in=p1@10:51 held def=0+adl
 10:28-10:29  expr  'c' -> s1::c@56:15 spec=p1<s1::K, 0>@10:51 how=adl adl-ns=s1@9:11 adl-cls=s1::K@9:23 adl-bring=s1@9:11<-s1::K@9:23 routes=adl-ns(s1@9:11->s1::c@56:15)
 10:28-10:29  expr  'c' -> s1::c@9:43 key=deduce:p1(int) -> bool template<type-parameter-0-0, (int)value-parameter-0-1><s1::K>#default1/e1 how=adl adl-ns=s1@9:11 adl-cls=s1::K@9:23 adl-bring=s1@9:11<-s1::K@9:23 routes=adl-ns(s1@9:11->s1::c@9:43) failed
 10:30-10:31  type  'T' -> T@10:17 in=p1@10:51
@@ -7,7 +7,7 @@
 12:23-12:24  type  'K' -> s1::K@9:23 q=12:19 in=static_assert@12:1 routes=qual(s1@9:11->s1::K@9:23)
 12:16-12:18  expr  'p1' -> p1<s1::K>@11:35 found=p1@11:35 in=static_assert@12:1 adl-ns= routes=ord(::->p1@11:35)
 13:42-13:43  type  'K' -> s2::K@13:23 in=(anonymous)@13:45
-14:37-14:38  expr  'r' -> (dependent) in=p2@14:77 def=0+adl
+14:37-14:38  expr  'r' -> (dependent) in=p2@14:77 held def=0+adl
 14:37-14:38  expr  'r' -> s2::r@62:6 spec=p2<s2::K, int>@14:77 how=adl adl-ns=s2@13:11 adl-cls=s2::K@13:23 adl-bring=s2@13:11<-s2::K@13:23 routes=adl-ns(s2@13:11->s2::r@62:6)
 14:37-14:38  expr  'r' -> s2::r@13:34 key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 how=adl adl-ns=s2@13:11 adl-cls=s2::K@13:23 adl-bring=s2@13:11<-s2::K@13:23 routes=adl-ns(s2@13:11->s2::r@13:34) failed
 14:47-14:48  type  'T' -> T@14:17 in=p2@14:77
@@ -15,7 +15,7 @@
 16:23-16:24  type  'K' -> s2::K@13:23 q=16:19 in=static_assert@16:1 routes=qual(s2@13:11->s2::K@13:23)
 16:16-16:18  expr  'p2' -> p2<s2::K>@15:35 found=p2@15:35 in=static_assert@16:1 adl-ns= routes=ord(::->p2@15:35)
 17:41-17:42  type  'K' -> s3::K@17:23 in=(anonymous)@17:44
-18:37-18:38  expr  'g' -> (dependent) in=p3@18:77 def=0+adl
+18:37-18:38  expr  'g' -> (dependent) in=p3@18:77 held def=0+adl
 18:37-18:38  expr  'g' -> s3::g@68:5 spec=p3<s3::K, int>@18:77 how=adl adl-ns=s3@17:11 adl-cls=s3::K@17:23 adl-bring=s3@17:11<-s3::K@17:23 routes=adl-ns(s3@17:11->s3::g@68:5)
 18:37-18:38  expr  'g' -> (unresolved) key=deduce:p3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s3::K>#default1/e1 how=adl adl-ns=s3@17:11 adl-cls=s3::K@17:23 adl-bring=s3@17:11<-s3::K@17:23 routes=adl-ns(s3@17:11->s3::g@17:33) failed
 18:47-18:48  type  'T' -> T@18:17 in=p3@18:77
@@ -24,7 +24,7 @@
 20:16-20:18  expr  'p3' -> p3<s3::K>@19:35 found=p3@19:35 in=static_assert@20:1 adl-ns= routes=ord(::->p3@19:35)
 21:99-21:100  type  'T' -> T@21:77 in=(anonymous)@21:103
 21:97-21:98  template  'O' -> s4::O@21:55 in=(anonymous)@21:103
-22:37-22:43  expr  'toJSON' -> (dependent) in=p4@22:82 def=0+adl
+22:37-22:43  expr  'toJSON' -> (dependent) in=p4@22:82 held def=0+adl
 22:37-22:43  expr  'toJSON' -> s4::toJSON@74:5 spec=p4<s4::K, int>@22:82 how=adl adl-ns=s4@21:11 adl-cls=s4::K@21:23 adl-bring=s4@21:11<-s4::K@21:23 routes=adl-ns(s4@21:11->s4::toJSON@74:5)
 22:37-22:43  expr  'toJSON' -> (unresolved) key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s4::K>#default1/e1 how=adl adl-ns=s4@21:11 adl-cls=s4::K@21:23 adl-bring=s4@21:11<-s4::K@21:23 routes=adl-ns(s4@21:11->s4::toJSON@21:84) failed
 22:52-22:53  type  'T' -> T@22:17 in=p4@22:82
@@ -32,7 +32,7 @@
 24:23-24:24  type  'K' -> s4::K@21:23 q=24:19 in=static_assert@24:1 routes=qual(s4@21:11->s4::K@21:23)
 24:16-24:18  expr  'p4' -> p4<s4::K>@23:35 found=p4@23:35 in=static_assert@24:1 adl-ns= routes=ord(::->p4@23:35)
 25:42-25:43  type  'K' -> s5::K@25:23 in=(anonymous)@25:45
-26:40-26:41  expr  'r' -> (dependent) in=A5@26:26 def=0+adl
+26:40-26:41  expr  'r' -> (dependent) in=A5@26:26 held def=0+adl
 26:40-26:41  expr  'r' -> s5::r@25:34 spec=A5@26:26 how=adl adl-ns=s5@25:11 adl-cls=s5::K@25:23 adl-bring=s5@25:11<-s5::K@25:23 routes=adl-ns(s5@25:11->s5::r@25:34)
 26:40-26:41  expr  'r' -> s5::r@81:6 spec=A5@26:26 how=adl adl-ns=s5@25:11 adl-cls=s5::K@25:23 adl-bring=s5@25:11<-s5::K@25:23 routes=adl-ns(s5@25:11->s5::r@81:6)
 26:40-26:41  expr  'r' -> s5::r@25:34 key=alias:A5@26:26<s5::K> how=adl adl-ns=s5@25:11 adl-cls=s5::K@25:23 adl-bring=s5@25:11<-s5::K@25:23 routes=adl-ns(s5@25:11->s5::r@25:34) failed
@@ -43,7 +43,7 @@
 29:23-29:24  type  'K' -> s5::K@25:23 q=29:19 in=static_assert@29:1 routes=qual(s5@25:11->s5::K@25:23)
 29:16-29:18  expr  'p5' -> p5<s5::K>@28:35 found=p5@28:35 in=static_assert@29:1 adl-ns= routes=ord(::->p5@28:35)
 30:41-30:42  type  'K' -> s6::K@30:23 in=(anonymous)@30:44
-31:40-31:41  expr  'g' -> (dependent) in=A6@31:26 def=0+adl
+31:40-31:41  expr  'g' -> (dependent) in=A6@31:26 held def=0+adl
 31:40-31:41  expr  'g' -> s6::g@85:5 spec=A6@31:26 how=adl adl-ns=s6@30:11 adl-cls=s6::K@30:23 adl-bring=s6@30:11<-s6::K@30:23 routes=adl-ns(s6@30:11->s6::g@85:5)
 31:40-31:41  expr  'g' -> (unresolved) key=alias:A6@31:26<s6::K> how=adl adl-ns=s6@30:11 adl-cls=s6::K@30:23 adl-bring=s6@30:11<-s6::K@30:23 routes=adl-ns(s6@30:11->s6::g@30:33) failed
 31:50-31:51  type  'T' -> T@31:17 in=A6@31:26
@@ -53,12 +53,12 @@
 34:23-34:24  type  'K' -> s6::K@30:23 q=34:19 in=static_assert@34:1 routes=qual(s6@30:11->s6::K@30:23)
 34:16-34:18  expr  'p6' -> p6<s6::K>@33:35 found=p6@33:35 in=static_assert@34:1 adl-ns= routes=ord(::->p6@33:35)
 35:42-35:43  type  'K' -> s7::K@35:23 in=(anonymous)@35:45
-36:29-36:30  expr  'r' -> (dependent) in=f7@36:53 def=0+adl
+36:29-36:30  expr  'r' -> (dependent) in=f7@36:53 held def=0+adl
 36:29-36:30  expr  'r' -> s7::r@91:6 spec=f7<s7::K>@36:53 how=adl adl-ns=s7@35:11 adl-cls=s7::K@35:23 adl-bring=s7@35:11<-s7::K@35:23 routes=adl-ns(s7@35:11->s7::r@91:6)
 36:29-36:30  expr  'r' -> s7::r@35:34 key=deduce:f7(type-parameter-0-0, int) -> decltype(r(*(const type-parameter-0-0 *)nullptr)) template<type-parameter-0-0><s7::K>#signature/e0 how=adl adl-ns=s7@35:11 adl-cls=s7::K@35:23 adl-bring=s7@35:11<-s7::K@35:23 routes=adl-ns(s7@35:11->s7::r@35:34) failed
 36:39-36:40  type  'T' -> T@36:17 in=f7@36:53
 36:56-36:57  type  'T' -> T@36:17 in=(anonymous)@36:57
-38:55-38:57  expr  'f7' -> (dependent) in=p7@38:35 def=1+adl
+38:55-38:57  expr  'f7' -> (dependent) in=p7@38:35 held def=1+adl
 38:55-38:57  expr  'f7' def=f7@36:53
 38:55-38:57  expr  'f7' -> f7<s7::K>@36:53 found=f7@36:53 spec=p7<s7::K>@38:35 adl-ns=s7@35:11 adl-cls=s7::K@35:23 adl-bring=s7@35:11<-s7::K@35:23 routes=ord(::->f7@36:53)
 38:55-38:57  expr  'f7' -> (unresolved) key=deduce:p7(int) -> decltype(f7(type-parameter-0-0{}, 0) , true) template<type-parameter-0-0><s7::K>#signature/e1 how=adl adl-ns=s7@35:11 adl-cls=s7::K@35:23 adl-bring=s7@35:11<-s7::K@35:23 routes=ord(::->f7@36:53) failed
@@ -69,7 +69,7 @@
 39:23-39:24  type  'K' -> s7::K@35:23 q=39:19 in=static_assert@39:1 routes=qual(s7@35:11->s7::K@35:23)
 39:16-39:18  expr  'p7' -> p7<s7::K>@37:35 found=p7@37:35 in=static_assert@39:1 adl-ns= routes=ord(::->p7@37:35)
 40:59-40:60  type  'J' -> s8::J@40:36 in=(anonymous)@40:62
-41:37-41:43  expr  'toJSON' -> (dependent) in=p8@41:82 def=0+adl
+41:37-41:43  expr  'toJSON' -> (dependent) in=p8@41:82 held def=0+adl
 41:37-41:43  expr  'toJSON' -> s8::toJSON@40:46 spec=p8<s8::J, int>@41:82 how=adl adl-ns=s8@40:11 adl-cls=s8::J@40:36 adl-bring=s8@40:11<-s8::J@40:36 routes=adl-ns(s8@40:11->s8::toJSON@40:46)
 41:37-41:43  expr  'toJSON' -> (unresolved) key=deduce:p8(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s8::K>#default1/e1 how=adl adl-ns=s8@40:11 adl-cls=s8::K@40:23 adl-bring=s8@40:11<-s8::K@40:23 routes=adl-ns(s8@40:11->s8::toJSON@40:46) failed
 41:52-41:53  type  'T' -> T@41:17 in=p8@41:82
@@ -80,7 +80,7 @@
 43:39-43:40  type  'J' -> s8::J@40:36 q=43:35 in=static_assert@43:1 routes=qual(s8@40:11->s8::J@40:36)
 43:32-43:34  expr  'p8' -> p8<s8::J, decltype(toJSON(*(const s8::J *)nullptr))>@41:82 found=p8@41:82 in=static_assert@43:1 adl-ns= routes=ord(::->p8@41:82)
 44:35-44:36  type  'K' -> s9::K@44:23 in=(anonymous)@44:36
-45:56-45:57  expr  'h' -> (dependent) in=(anonymous)@45:63 def=0+adl
+45:56-45:57  expr  'h' -> (dependent) in=(anonymous)@45:63 held def=0+adl
 45:56-45:57  expr  'h' -> s9::h@44:33 spec=p9<s9::K, int>@45:44 how=adl adl-ns=s9@44:11 adl-cls=s9::K@44:23 adl-bring=s9@44:11<-s9::K@44:23 routes=adl-ns(s9@44:11->s9::h@44:33)
 45:56-45:57  expr  'h' -> s9::h@44:33 key=deduce:p9(decltype(h(type-parameter-0-0{}))) -> bool template<type-parameter-0-0, type-parameter-0-1><s9::K>#default1/e1 how=adl adl-ns=s9@44:11 adl-cls=s9::K@44:23 adl-bring=s9@44:11<-s9::K@44:23 routes=adl-ns(s9@44:11->s9::h@44:33) rejected
 45:58-45:59  type  'T' -> T@45:17 in=(anonymous)@45:63
@@ -121,7 +121,7 @@
 93:18-93:20  nns  's7' -> s7@35:11 in=static_assert@93:1 routes=ord(::->s7@90:11)
 93:22-93:23  type  'K' -> s7::K@35:23 q=93:18 in=static_assert@93:1 routes=qual(s7@35:11->s7::K@35:23)
 93:15-93:17  expr  'p7' -> p7<s7::K>@38:35 found=p7@38:35 in=static_assert@93:1 adl-ns= routes=ord(::->p7@38:35)
-98:62-98:63  expr  'h' -> (dependent) in=(anonymous)@98:69 def=0+adl
+98:62-98:63  expr  'h' -> (dependent) in=(anonymous)@98:69 held def=0+adl
 98:62-98:63  expr  'h' -> s9::h@44:33 spec=p9<s9::K, int>@45:44 how=adl adl-ns=s9@44:11 adl-cls=s9::K@44:23 adl-bring=s9@44:11<-s9::K@44:23 routes=adl-ns(s9@44:11->s9::h@44:33)
 98:64-98:65  type  'T' -> T@98:17 in=(anonymous)@98:69
 98:50-98:52  redecl  'p9' -> p9@45:44 in=p9@98:50

@@ -11,13 +11,13 @@
 34:8-34:13  spec-target  'CondT' -> CondT@30:8 in=CondT@34:8
 35:16-35:17  type  'C' -> C@33:26 in=CondT::type@35:9
 40:23-40:24  type  'T' -> T@38:17 in=InnerCtor::InnerCtor<T>@41:3
-41:33-41:41  expr  'probe_fn' -> (dependent) in=InnerCtor::InnerCtor<T>@41:3 def=2+adl
+41:33-41:41  expr  'probe_fn' -> (dependent) in=InnerCtor::InnerCtor<T>@41:3 held def=2+adl
 41:33-41:41  expr  'probe_fn' def=probe_fn@19:6
 41:33-41:41  expr  'probe_fn' def=probe_fn@20:6
 41:33-41:41  expr  'probe_fn' -> probe_fn@19:6 spec=InnerCtor<int>::InnerCtor<int>@41:3 adl-ns= routes=ord(::->probe_fn@19:6)
 41:33-41:41  expr  'probe_fn' -> probe_fn@20:6 spec=InnerCtor<long>::InnerCtor<long>@41:3 adl-ns= routes=ord(::->probe_fn@20:6)
 41:50-41:51  type  'U' -> U@40:19 in=InnerCtor::InnerCtor<T>@41:3
-41:42-41:49  expr  'declval' -> (dependent) in=InnerCtor::InnerCtor<T>@41:3 def=1+adl
+41:42-41:49  expr  'declval' -> (dependent) in=InnerCtor::InnerCtor<T>@41:3 held def=1+adl
 41:42-41:49  expr  'declval' def=declval@17:5
 41:42-41:49  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=InnerCtor<int>::InnerCtor<int>@41:3 adl-ns= routes=ord(::->declval@17:5)
 41:42-41:49  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=InnerCtor<long>::InnerCtor<long>@41:3 adl-ns= routes=ord(::->declval@17:5)
@@ -54,7 +54,7 @@
 63:31-63:32  operator  '(' -> PlainFn::operator()@52:8 spec=nt_ov_g<const PlainFn &, long>@62:16 how=member routes=none search=operator():member+conversions
 66:40-66:47  type  'PlainFn' -> PlainFn@50:8 in=UseOvG@66:8
 66:51-66:52  type  'T' -> T@65:17 in=UseOvG@66:8
-66:26-66:33  expr  'nt_ov_g' -> (dependent) in=UseOvG@66:8 def=1+adl
+66:26-66:33  expr  'nt_ov_g' -> (dependent) in=UseOvG@66:8 held def=1+adl
 66:26-66:33  expr  'nt_ov_g' def=nt_ov_g@62:16
 66:26-66:33  expr  'nt_ov_g' -> nt_ov_g<const PlainFn &, int>@62:16 found=nt_ov_g@62:16 spec=UseOvG<int>@66:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_g@62:16),adl-ns(::->nt_ov_g@62:16)
 66:26-66:33  expr  'nt_ov_g' -> nt_ov_g<const PlainFn &, long>@62:16 found=nt_ov_g@62:16 spec=UseOvG<long>@66:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_g@62:16),adl-ns(::->nt_ov_g@62:16)
@@ -66,13 +66,13 @@
 67:28-67:33  expr  'value' -> IC<bool, true>::value@13:22 q=67:15 in=static_assert@67:1
 68:16-68:22  nns  'UseOvG' -> UseOvG@66:8 in=static_assert@68:1
 68:30-68:35  expr  'value' -> IC<bool, false>::value@13:22 q=68:16 in=static_assert@68:1
-73:42-73:50  expr  'probe_fn' -> (dependent) in=ValFlag::value@73:25 def=2+adl
+73:42-73:50  expr  'probe_fn' -> (dependent) in=ValFlag::value@73:25 held def=2+adl
 73:42-73:50  expr  'probe_fn' def=probe_fn@19:6
 73:42-73:50  expr  'probe_fn' def=probe_fn@20:6
 73:42-73:50  expr  'probe_fn' -> probe_fn@19:6 spec=ValFlag<int>::value@73:25 adl-ns= routes=ord(::->probe_fn@19:6)
 73:42-73:50  expr  'probe_fn' -> probe_fn@20:6 spec=ValFlag<long>::value@73:25 adl-ns= routes=ord(::->probe_fn@20:6)
 73:59-73:60  type  'T' -> T@71:17 in=ValFlag::value@73:25
-73:51-73:58  expr  'declval' -> (dependent) in=ValFlag::value@73:25 def=1+adl
+73:51-73:58  expr  'declval' -> (dependent) in=ValFlag::value@73:25 held def=1+adl
 73:51-73:58  expr  'declval' def=declval@17:5
 73:51-73:58  expr  'declval' -> declval<int>@17:5 found=declval@17:5 spec=ValFlag<int>::value@73:25 adl-ns= routes=ord(::->declval@17:5)
 73:51-73:58  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=ValFlag<long>::value@73:25 adl-ns= routes=ord(::->declval@17:5)
@@ -116,7 +116,7 @@
 82:31-82:32  operator  '(' -> PlainFn::operator()@52:8 spec=nt_ov_p<const PlainFn &, long>@81:16 how=member routes=none search=operator():member+conversions
 85:40-85:47  type  'PlainFn' -> PlainFn@50:8 in=UseOvP@85:8
 85:51-85:52  type  'T' -> T@84:17 in=UseOvP@85:8
-85:26-85:33  expr  'nt_ov_p' -> (dependent) in=UseOvP@85:8 def=1+adl
+85:26-85:33  expr  'nt_ov_p' -> (dependent) in=UseOvP@85:8 held def=1+adl
 85:26-85:33  expr  'nt_ov_p' def=nt_ov_p@81:16
 85:26-85:33  expr  'nt_ov_p' -> nt_ov_p<const PlainFn &, int>@81:16 found=nt_ov_p@81:16 spec=UseOvP<int>@85:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_p@81:16),adl-ns(::->nt_ov_p@81:16)
 85:26-85:33  expr  'nt_ov_p' -> nt_ov_p<const PlainFn &, long>@81:16 found=nt_ov_p@81:16 spec=UseOvP<long>@85:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_ov_p@81:16),adl-ns(::->nt_ov_p@81:16)
@@ -163,7 +163,7 @@
 103:31-103:32  operator  '(' -> PlainFn::operator()@52:8 spec=nt_using_g<const PlainFn &, long>@102:16 how=member routes=none search=operator():member+conversions
 106:46-106:53  type  'PlainFn' -> PlainFn@50:8 in=UseUsingG@106:8
 106:57-106:58  type  'T' -> T@105:17 in=UseUsingG@106:8
-106:29-106:39  expr  'nt_using_g' -> (dependent) in=UseUsingG@106:8 def=1+adl
+106:29-106:39  expr  'nt_using_g' -> (dependent) in=UseUsingG@106:8 held def=1+adl
 106:29-106:39  expr  'nt_using_g' def=nt_using_g@102:16
 106:29-106:39  expr  'nt_using_g' -> nt_using_g<const PlainFn &, int>@102:16 found=nt_using_g@102:16 spec=UseUsingG<int>@106:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_using_g@102:16),adl-ns(::->nt_using_g@102:16)
 106:29-106:39  expr  'nt_using_g' -> nt_using_g<const PlainFn &, long>@102:16 found=nt_using_g@102:16 spec=UseUsingG<long>@106:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_using_g@102:16),adl-ns(::->nt_using_g@102:16)
@@ -200,7 +200,7 @@
 121:31-121:32  operator  '(' -> PlainFn::operator()@52:8 spec=nt_def_parm_g<const PlainFn &, long>@120:16 how=member routes=none search=operator():member+conversions
 124:51-124:58  type  'PlainFn' -> PlainFn@50:8 in=UseDefParmG@124:8
 124:62-124:63  type  'T' -> T@123:17 in=UseDefParmG@124:8
-124:31-124:44  expr  'nt_def_parm_g' -> (dependent) in=UseDefParmG@124:8 def=1+adl
+124:31-124:44  expr  'nt_def_parm_g' -> (dependent) in=UseDefParmG@124:8 held def=1+adl
 124:31-124:44  expr  'nt_def_parm_g' def=nt_def_parm_g@120:16
 124:31-124:44  expr  'nt_def_parm_g' -> nt_def_parm_g<const PlainFn &, int>@120:16 found=nt_def_parm_g@120:16 spec=UseDefParmG<int>@124:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_def_parm_g@120:16),adl-ns(::->nt_def_parm_g@120:16)
 124:31-124:44  expr  'nt_def_parm_g' -> nt_def_parm_g<const PlainFn &, long>@120:16 found=nt_def_parm_g@120:16 spec=UseDefParmG<long>@124:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_def_parm_g@120:16),adl-ns(::->nt_def_parm_g@120:16)
@@ -244,7 +244,7 @@
 139:31-139:32  operator  '(' -> TwoArgFn::operator()@135:8 spec=nt_arg_h<const TwoArgFn &, long>@138:16 how=member routes=none search=operator():member+conversions
 142:42-142:50  type  'TwoArgFn' -> TwoArgFn@133:8 in=UseArgH@142:8
 142:54-142:55  type  'T' -> T@141:17 in=UseArgH@142:8
-142:27-142:35  expr  'nt_arg_h' -> (dependent) in=UseArgH@142:8 def=1+adl
+142:27-142:35  expr  'nt_arg_h' -> (dependent) in=UseArgH@142:8 held def=1+adl
 142:27-142:35  expr  'nt_arg_h' def=nt_arg_h@138:16
 142:27-142:35  expr  'nt_arg_h' -> nt_arg_h<const TwoArgFn &, int>@138:16 found=nt_arg_h@138:16 spec=UseArgH<int>@142:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_arg_h@138:16),adl-ns(::->nt_arg_h@138:16)
 142:27-142:35  expr  'nt_arg_h' -> nt_arg_h<const TwoArgFn &, long>@138:16 found=nt_arg_h@138:16 spec=UseArgH<long>@142:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_arg_h@138:16),adl-ns(::->nt_arg_h@138:16)
@@ -272,7 +272,7 @@
 149:43-149:50  expr  'declval' -> declval<long>@17:5 found=declval@17:5 spec=nt_memcall<const PlainFn &, long>@148:16 adl-ns= routes=ord(::->declval@17:5)
 152:47-152:54  type  'PlainFn' -> PlainFn@50:8 in=UseMemCall@152:8
 152:58-152:59  type  'T' -> T@151:17 in=UseMemCall@152:8
-152:30-152:40  expr  'nt_memcall' -> (dependent) in=UseMemCall@152:8 def=1+adl
+152:30-152:40  expr  'nt_memcall' -> (dependent) in=UseMemCall@152:8 held def=1+adl
 152:30-152:40  expr  'nt_memcall' def=nt_memcall@148:16
 152:30-152:40  expr  'nt_memcall' -> nt_memcall<const PlainFn &, int>@148:16 found=nt_memcall@148:16 spec=UseMemCall<int>@152:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_memcall@148:16),adl-ns(::->nt_memcall@148:16)
 152:30-152:40  expr  'nt_memcall' -> nt_memcall<const PlainFn &, long>@148:16 found=nt_memcall@148:16 spec=UseMemCall<long>@152:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_memcall@148:16),adl-ns(::->nt_memcall@148:16)
@@ -304,7 +304,7 @@
 163:31-163:32  operator  '(' -> TmplOpFn::operator()<int>@159:8 found=TmplOpFn::operator()@159:8 spec=nt_functor<const TmplOpFn &, int>@162:16 how=member routes=none search=operator():member+conversions
 166:41-166:42  type  'F' -> F@165:17 in=UseFunctor@166:8
 166:44-166:45  type  'T' -> T@165:26 in=UseFunctor@166:8
-166:30-166:40  expr  'nt_functor' -> (dependent) in=UseFunctor@166:8 def=1+adl
+166:30-166:40  expr  'nt_functor' -> (dependent) in=UseFunctor@166:8 held def=1+adl
 166:30-166:40  expr  'nt_functor' def=nt_functor@162:16
 166:30-166:40  expr  'nt_functor' -> nt_functor<const InheritedOpFn &, int>@162:16 found=nt_functor@162:16 spec=UseFunctor<const InheritedOpFn &, int>@166:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_functor@162:16),adl-ns(::->nt_functor@162:16)
 166:30-166:40  expr  'nt_functor' -> nt_functor<const TmplOpFn &, int>@162:16 found=nt_functor@162:16 spec=UseFunctor<const TmplOpFn &, int>@166:8 how=both adl-ns=:: adl-cls=Tag@48:8 adl-bring=::<-Tag@48:8 routes=ord(::->nt_functor@162:16),adl-ns(::->nt_functor@162:16)

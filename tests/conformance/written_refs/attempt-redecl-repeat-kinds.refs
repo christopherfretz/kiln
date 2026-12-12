@@ -1,5 +1,5 @@
 27:13-27:14  type  'W' -> a::W@26:8 in=(anonymous)@27:16
-29:37-29:38  expr  'g' -> (dependent) in=p1@29:77 def=0+adl
+29:37-29:38  expr  'g' -> (dependent) in=p1@29:77 held def=0+adl
 29:37-29:38  expr  'g' -> (unresolved) key=deduce:p1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><a::K>#default1/e1 how=adl adl-ns=a@24:11 adl-cls=a::K@25:8 adl-bring=a@24:11<-a::K@25:8 routes=adl-ns(a@24:11->a::g@27:5) failed
 29:47-29:48  type  'T' -> T@29:17 in=p1@29:77
 31:14-31:15  nns  'a' -> a@24:11 in=a1@31:6 routes=ord(::->a@24:11)
@@ -11,7 +11,7 @@
 33:17-33:18  type  'K' -> a::K@25:8 q=33:14 in=a2@33:6 routes=qual(a@24:11->a::K@25:8)
 33:11-33:13  expr  'p1' -> p1<a::K>@30:35 found=p1@30:35 in=a2@33:6 adl-ns= routes=ord(::->p1@30:35)
 36:37-36:38  nns  'T' -> T@36:17 in=p2@36:64
-36:40-36:41  expr  'm' -> (dependent) q=36:37 in=p2@36:64 dep-lookup=type-member
+36:40-36:41  expr  'm' -> (dependent) q=36:37 in=p2@36:64 dep-lookup=type-member held
 36:40-36:41  expr  'm' -> W2::m@35:24 key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><W2>#default1/e1 failed
 38:14-38:16  type  'W2' -> W2@35:8 in=b1@38:6
 38:11-38:13  expr  'p2' -> p2<W2>@37:35 found=p2@37:35 in=b1@38:6 adl-ns= routes=ord(::->p2@37:35)
@@ -21,9 +21,9 @@
 40:11-40:13  expr  'p2' -> p2<W2>@37:35 found=p2@37:35 in=b2@40:6 adl-ns= routes=ord(::->p2@37:35)
 42:46-42:47  type  'U' -> U@42:29 in=(anonymous)@42:47
 43:37-43:38  nns  'T' -> T@43:17 in=p3@43:90
-43:40-43:42  expr  'mt' -> (dependent) q=43:37 in=p3@43:90 dep-lookup=type-member
+43:40-43:42  expr  'mt' -> (dependent) q=43:37 in=p3@43:90 dep-lookup=type-member held
 43:40-43:42  expr  'mt' -> W3::mt<int>@42:43 found=W3::mt@42:43 key=deduce:p3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><W3>#default1/e1 failed
-43:47-43:51  expr  'fail' -> (dependent) in=p3@43:90 def=0+adl
+43:47-43:51  expr  'fail' -> (dependent) in=p3@43:90 held def=0+adl
 43:47-43:51  expr  'fail' -> (unresolved) key=deduce:p3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><W3>#default1/e1 how=adl adl-ns=:: adl-cls=W3@42:8 adl-bring=::<-W3@42:8 routes=none failed
 43:60-43:61  type  'T' -> T@43:17 in=p3@43:90
 43:45-43:46  operator  ',' -> (dependent) in=p3@43:90 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
@@ -36,7 +36,7 @@
 47:11-47:13  expr  'p3' -> p3<W3>@44:35 found=p3@44:35 in=c2@47:6 adl-ns= routes=ord(::->p3@44:35)
 51:13-51:14  type  'K' -> d::K@50:8 in=(anonymous)@51:16
 52:50-52:51  type  'K' -> d::K@50:8 in=(anonymous)@52:53
-54:37-54:38  expr  'f' -> (dependent) in=p4@54:82 def=0+adl
+54:37-54:38  expr  'f' -> (dependent) in=p4@54:82 held def=0+adl
 54:37-54:38  expr  'f' -> (unresolved) key=deduce:p4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><d::K>#default1/e1 how=adl adl-ns=d@49:11 adl-cls=d::K@50:8 adl-bring=d@49:11<-d::K@50:8 routes=adl-ns(d@49:11->d::f@51:5) failed
 54:47-54:48  type  'T' -> T@54:17 in=p4@54:82
 56:14-56:15  nns  'd' -> d@49:11 in=d1@56:6 routes=ord(::->d@49:11)
@@ -50,7 +50,7 @@
 60:41-60:42  type  'W' -> e0::W@60:23 in=(anonymous)@60:44
 61:34-61:36  nns  'e0' -> e0@60:11 in=e::u@61:38 routes=ord(::->e0@60:11)
 61:38-61:39  using-decl  'u' -> e0::u@60:33 q=61:34 in=e::u@61:38 routes=qual(e0@60:11->e0::u@60:33)
-62:37-62:38  expr  'u' -> (dependent) in=p5@62:77 def=0+adl
+62:37-62:38  expr  'u' -> (dependent) in=p5@62:77 held def=0+adl
 62:37-62:38  expr  'u' -> (unresolved) key=deduce:p5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><e::K>#default1/e1 how=adl adl-ns=e@61:11 adl-cls=e::K@61:22 adl-bring=e@61:11<-e::K@61:22 routes=adl-ns(e@61:11->e::u@61:38) failed
 62:47-62:48  type  'T' -> T@62:17 in=p5@62:77
 64:14-64:15  nns  'e' -> e@61:11 in=e1@64:6 routes=ord(::->e@61:11)
@@ -64,7 +64,7 @@
 71:34-71:35  type  'T' -> T@71:17 in=(anonymous)@71:38
 71:32-71:33  template  'O' -> f::O@70:27 in=(anonymous)@71:38
 73:37-73:38  nns  'f' -> f@68:11 in=p6@73:80 routes=ord(::->f@68:11)
-73:40-73:41  expr  'h' -> (dependent) q=73:37 in=p6@73:80 routes=qual(f@68:11->f::h@71:24) def=1
+73:40-73:41  expr  'h' -> (dependent) q=73:37 in=p6@73:80 held routes=qual(f@68:11->f::h@71:24) def=1
 73:40-73:41  expr  'h' def=f::h@71:24
 73:40-73:41  expr  'h' -> (unresolved) key=deduce:p6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><f::K>#default1/e1 routes=qual(f@68:11->f::h@71:24) failed
 73:50-73:51  type  'T' -> T@73:17 in=p6@73:80
@@ -79,7 +79,7 @@
 77:11-77:13  expr  'p6' -> p6<f::K>@74:35 found=p6@74:35 in=f2@77:6 adl-ns= routes=ord(::->p6@74:35)
 83:14-83:16  type  'W1' -> h::W1@81:8 in=(anonymous)@83:18
 84:14-84:16  type  'W2' -> h::W2@82:8 in=(anonymous)@84:18
-86:37-86:39  expr  'ov' -> (dependent) in=p7@86:78 def=0+adl
+86:37-86:39  expr  'ov' -> (dependent) in=p7@86:78 held def=0+adl
 86:37-86:39  expr  'ov' -> (unresolved) key=deduce:p7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><h::K>#default1/e1 how=adl adl-ns=h@79:11 adl-cls=h::K@80:8 adl-bring=h@79:11<-h::K@80:8 routes=adl-ns(h@79:11->h::ov@83:5),adl-ns(h@79:11->h::ov@84:5) failed
 86:48-86:49  type  'T' -> T@86:17 in=p7@86:78
 88:14-88:15  nns  'h' -> h@79:11 in=h1@88:6 routes=ord(::->h@79:11)

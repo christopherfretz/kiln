@@ -3,13 +3,13 @@
 10:64-10:65  expr  'v' -> v@10:22 in=IC::value@10:56
 11:20-11:21  type  'T' -> T@11:17 in=declval@11:24
 15:23-15:24  type  'T' -> T@14:17 in=Inner::Inner<T>@15:26
-15:52-15:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@15:26 def=2+adl
+15:52-15:57  expr  'probe' -> (dependent) in=Inner::Inner<T>@15:26 held def=2+adl
 15:52-15:57  expr  'probe' def=probe@12:6
 15:52-15:57  expr  'probe' def=probe@13:6
 15:52-15:57  expr  'probe' -> probe@12:6 spec=Inner<int>::Inner<int>@15:26 adl-ns= routes=ord(::->probe@12:6)
 15:52-15:57  expr  'probe' -> probe@13:6 spec=Inner<long>::Inner<long>@15:26 adl-ns= routes=ord(::->probe@13:6)
 15:66-15:67  type  'U' -> U@15:19 in=Inner::Inner<T>@15:26
-15:58-15:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@15:26 def=1+adl
+15:58-15:65  expr  'declval' -> (dependent) in=Inner::Inner<T>@15:26 held def=1+adl
 15:58-15:65  expr  'declval' def=declval@11:24
 15:58-15:65  expr  'declval' -> declval<int>@11:24 found=declval@11:24 spec=Inner<int>::Inner<int>@15:26 adl-ns= routes=ord(::->declval@11:24)
 15:58-15:65  expr  'declval' -> declval<long>@11:24 found=declval@11:24 spec=Inner<long>::Inner<long>@15:26 adl-ns= routes=ord(::->declval@11:24)
@@ -29,7 +29,7 @@
 23:58-23:59  expr  'B' -> B@23:25 in=g@23:61
 23:49-23:51  template  'IC' -> IC@10:32 in=g@23:61
 23:63-23:64  type  'T' -> T@23:17 in=(anonymous)@23:64
-24:38-24:39  expr  'f' -> (dependent) in=F@24:61 def=1+adl
+24:38-24:39  expr  'f' -> (dependent) in=F@24:61 held def=1+adl
 24:38-24:39  expr  'f' def=f@22:59
 24:38-24:39  expr  'f' -> f<int, true>@22:59 found=f@22:59 spec=F@24:61 adl-ns= routes=ord(::->f@22:59)
 24:38-24:39  expr  'f' -> f<long, false>@22:59 found=f@22:59 spec=F@24:61 adl-ns= routes=ord(::->f@22:59)
@@ -43,7 +43,7 @@
 24:47-24:52  expr  'value' -> IC<bool, true>::value@10:56 key=default:F@24:61<int>#1 routes=member(IC<bool, true>@10:32->IC<bool, true>::value@10:56)
 24:74-24:75  expr  'V' -> V@24:25 in=F@24:61
 24:65-24:67  base  'IC' -> IC@10:32 in=F@24:61
-25:38-25:39  expr  'g' -> (dependent) in=G@25:61 def=1+adl
+25:38-25:39  expr  'g' -> (dependent) in=G@25:61 held def=1+adl
 25:38-25:39  expr  'g' def=g@23:61
 25:38-25:39  expr  'g' -> g<No, false>@23:61 found=g@23:61 spec=G@25:61 how=both adl-ns=:: adl-cls=No@21:8 adl-bring=::<-No@21:8 routes=ord(::->g@23:61),adl-ns(::->g@23:61)
 25:38-25:39  expr  'g' -> g<Yes, true>@23:61 found=g@23:61 spec=G@25:61 how=both adl-ns=:: adl-cls=Yes@20:8,Base@19:8 adl-bring=::<-Yes@20:8,Base@19:8 routes=ord(::->g@23:61),adl-ns(::->g@23:61)

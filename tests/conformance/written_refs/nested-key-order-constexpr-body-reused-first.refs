@@ -8,7 +8,7 @@
 17:46-17:50  type  'type' -> (dependent) q=17:43 in=h@17:24 dep-lookup=type-member
 17:46-17:50  type  'type' -> (unresolved) key=deduce:h(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><int>#signature/e1 failed
 18:51-18:52  type  'T' -> T@18:16 in=X::t@18:36
-18:49-18:50  expr  'h' -> (dependent) in=X::t@18:36 def=2+adl
+18:49-18:50  expr  'h' -> (dependent) in=X::t@18:36 held def=2+adl
 18:49-18:50  expr  'h' def=h@17:24
 18:49-18:50  expr  'h' def=h@17:75
 18:49-18:50  expr  'h' -> h<int>@17:75 found=h@17:75 spec=X<int>@18:26 adl-ns= routes=ord(::->h@17:75)
@@ -30,7 +30,7 @@
 23:51-23:52  expr  'g' def=g@16:75
 23:51-23:52  expr  'g' -> g<int>@16:75 found=g@16:75 spec=cf<int>@22:34 adl-ns= routes=ord(::->g@16:75)
 25:42-25:43  type  'T' -> T@25:16 in=W@25:26
-25:39-25:41  expr  'cf' -> (dependent) in=W@25:26 def=1+adl
+25:39-25:41  expr  'cf' -> (dependent) in=W@25:26 held def=1+adl
 25:39-25:41  expr  'cf' def=cf@22:34
 25:39-25:41  expr  'cf' -> cf<int>@22:34 found=cf@22:34 spec=W<int>@25:26 how=both adl-ns=:: adl-cls=Tag@21:8 adl-bring=::<-Tag@21:8 routes=ord(::->cf@22:34),adl-ns(::->cf@22:34)
 25:39-25:41  expr  'cf' -> cf<int>@22:34 found=cf@22:34 key=base-clause:W@25:26<int> how=both adl-ns=:: adl-cls=Tag@21:8 adl-bring=::<-Tag@21:8 routes=ord(::->cf@22:34),adl-ns(::->cf@22:34)
