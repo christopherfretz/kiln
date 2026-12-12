@@ -124,6 +124,30 @@ impl Frame {
             ScopeRule::Both
         }
     }
+
+    fn nominated_scope(
+        self,
+        session: &RequalSession<'_, '_>,
+        enclosing: DeclId,
+        unrooted_leaders: &[Option<Symbol>],
+    ) -> Result<DeclId, RequalReason> {
+        let target = self.nominated.ok_or(RequalReason::NoEvidence)?;
+        let ast = session.ast;
+        if function_parameter_shadow(ast, self.declarator, unrooted_leaders) {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        if scope_reaches(ast, enclosing, target) {
+            Ok(enclosing)
+        } else if !session.opening_split {
+            Ok(target)
+        } else if scope_reaches(ast, self.declarator, target) {
+            // Rule Q projects the declarator and its owner. A bare
+            // namespace would lose which side of a split the entity uses.
+            Ok(self.declarator)
+        } else {
+            Err(RequalReason::NoEvidence)
+        }
+    }
 }
 
 /// The end of the written declarator qualifier, with aliases resolved and
@@ -339,23 +363,7 @@ pub(super) fn scope_set(
     if both_rooted && !session.opening_split {
         return Ok(ScopeSet::one(enclosing));
     }
-    let nominated = || {
-        let target = frame.nominated.ok_or(R::NoEvidence)?;
-        if function_parameter_shadow(ast, frame.declarator, unrooted_leaders) {
-            return Err(R::QualifierUnstable);
-        }
-        if scope_reaches(ast, enclosing, target) {
-            Ok(enclosing)
-        } else if !session.opening_split {
-            Ok(target)
-        } else if scope_reaches(ast, frame.declarator, target) {
-            // Rule Q projects the declarator and its owner. A bare
-            // namespace would lose which side of a split the entity uses.
-            Ok(frame.declarator)
-        } else {
-            Err(R::NoEvidence)
-        }
-    };
+    let nominated = || frame.nominated_scope(session, enclosing, unrooted_leaders);
     match frame.lookup_rule(ast, sm, at) {
         ScopeRule::Lexical => Ok(ScopeSet::one(lexical()?)),
         ScopeRule::Nominated => Ok(ScopeSet::one(nominated()?)),
