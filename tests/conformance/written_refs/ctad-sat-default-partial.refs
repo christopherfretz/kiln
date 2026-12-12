@@ -1,0 +1,34 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@11:32
+11:54-11:55  type  'T' -> T@11:17 in=IC::value@11:56
+11:64-11:65  expr  'V' -> V@11:22 in=IC::value@11:56
+13:30-13:31  type  'T' -> T@13:17 in=PS@13:27
+13:27-13:29  spec-target  'PS' -> PS@12:41 in=PS@13:27
+14:31-14:32  type  'T' -> T@14:17 in=CT@14:49
+14:28-14:30  nns  'PS' -> PS@12:41 in=CT@14:49
+14:35-14:40  expr  'value' -> (dependent) q=14:28 in=CT@14:49 dep-lookup=type-member
+14:35-14:40  expr  'value' -> PS<int>::value@13:62 spec=<deduction guide for CT><int, 1>@14:54
+14:57-14:58  type  'T' -> T@14:17 in=(anonymous)@14:58
+14:90-14:91  expr  'V' -> V@14:24 in=CT::value@14:82
+15:41-15:43  template  'CT' -> CT@14:49 in=C@15:28
+15:44-15:45  type  'T' -> T@15:17 in=C@15:28
+15:51-15:56  expr  'value' -> (dependent) q=specifier:15:32 in=C@15:28 dep-lookup=type-member
+15:51-15:56  expr  'value' -> CT<int, 1>::value@14:82 spec=C@15:28 routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+15:51-15:56  expr  'value' -> CT<int, 1>::value@14:82 key=sat:C@15:28<int> routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+15:57-15:59  operator  '==' -> (dependent) in=C@15:28 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+15:57-15:59  operator  '==' -> (builtin) spec=C@15:28 how=builtin routes=none
+15:57-15:59  operator  '==' -> (builtin) key=sat:C@15:28<int> how=builtin routes=none
+16:11-16:12  concept  'C' -> C@15:28 in=S@16:23
+17:1-17:2  template  'S' -> S@16:23 in=s@17:8
+keys  key=partial:PS@13:27<int, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:PS@13:27<int, void> place=subst:sat:C@15:28<int>
+keys  key=partial:PS@13:27<int, void> root[0]=int
+keys  key=partial:PS@13:27<int, void> root[1]=void
+keys  key=sat:C@15:28<int> rows=2 unaccounted=0 cert=1
+keys  key=sat:C@15:28<int> place=subst:sat:S@16:23<int>
+keys  key=sat:C@15:28<int> made=spec:15:51-15:56 expr 'value' -> CT<int, 1>::value@14:82 spec=C@15:28 routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+keys  key=sat:C@15:28<int> made=spec:15:57-15:59 operator '==' -> (builtin) spec=C@15:28 how=builtin routes=none
+keys  key=sat:C@15:28<int> root[0]=decltype(CT<int, 1>(int()))::value == 1
+keys  key=sat:S@16:23<int> rows=0 unaccounted=0 cert=1
+keys  key=sat:S@16:23<int> delegation=sat:C@15:28<int>
+keys  key=sat:S@16:23<int> place=written:template@17:1
+keys  key=sat:S@16:23<int> root[0]=C<int>
