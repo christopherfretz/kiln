@@ -1285,11 +1285,10 @@ pub(crate) struct View<'a, 'c> {
     visible: VisibleMemo,
     /// [`View::visible_from_at`]'s `(namespace, limit)` pairs being answered.
     visible_busy: RefCell<HashSet<(NsRef, Option<LookupLimit>)>>,
-    /// The written-reference entries of using-directives' namespace names
-    /// and namespace aliases' targets, when the table has grown since the
-    /// shared index ([`WrittenRefs`](crate::written_refs::WrittenRefs)'s)
-    /// was built: built on first use.
-    ref_index: RefCell<Option<RefIndex>>,
+    /// The private index when the written-reference table has grown since
+    /// its shared index was built. Allocate it on first use to keep the
+    /// index out of the view's inline storage.
+    ref_index: RefCell<Option<Box<RefIndex>>>,
     /// Fallback expansion-mapped written-reference coverage index when
     /// `NsLayout::coverage` is unavailable or stale.
     coverage: RefCell<Option<WrittenRefCoverage>>,
@@ -9026,7 +9025,7 @@ impl<'a, 'c> View<'a, 'c> {
             return f(shared);
         }
         let mut own = self.ref_index.borrow_mut();
-        f(own.get_or_insert_with(|| RefIndex::build(self.ast)))
+        f(own.get_or_insert_with(|| Box::new(RefIndex::build(self.ast))))
     }
 
     /// The `UsingDirective` declarations of namespace `y` (primary), read
