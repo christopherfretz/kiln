@@ -29,6 +29,7 @@ mod diag_map;
 mod directive;
 mod expand;
 mod features;
+mod guard_proof;
 mod ifeval;
 mod include;
 mod localtime;

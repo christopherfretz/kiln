@@ -871,7 +871,7 @@ pub enum SkippedIncResolution {
 
 /// One inclusion directive (`#include`, `#include_next`, `#import`, `#embed`)
 /// met inside a skipped conditional group (56 bytes plus its written operand;
-/// spec/pp.md "Preprocessing record", WP-3728, WP-3865).
+/// spec/pp.md "Preprocessing record", WP-3728, WP-3865, WP-5183).
 #[derive(Clone, Debug, Snap)]
 pub struct SkippedInclusion {
     /// The directive's `#`: its key.
@@ -891,6 +891,17 @@ pub struct SkippedInclusion {
     pub kind: IncKind,
     /// Whether `written` is a header-name, a macro operand, or malformed.
     pub operand_kind: SkippedIncOperandKind,
+    /// Whether an enclosing conditional group's condition was locally proven to
+    /// require a positive `__has_include` (for `#include`) or
+    /// `__has_include_next` (for `#include_next`) check with the exact same
+    /// literal header-name operand (including quotes vs angle brackets) and the
+    /// same search start (`includer` file and `include_next` start index) as
+    /// this directive (spec/pp.md "Preprocessing record", WP-5183).
+    ///
+    /// Always `false` for non-`HeaderName` operands, `#import`, `#embed`,
+    /// macro-form `__has_include(MACRO)` operands, or any condition where the
+    /// local Boolean proof fails closed.
+    pub guarded_by_has_include: bool,
     /// Would-be header/resource resolution under the TU's search state when
     /// [`crate::PpOptions::pp_record_resolve_skipped`] is on;
     /// [`SkippedIncResolution::Unresolved`] otherwise (WP-3865).
@@ -928,6 +939,15 @@ impl SkippedInclusion {
             SkippedIncResolution::Found(f) => Some(f),
             SkippedIncResolution::NotFound | SkippedIncResolution::Unresolved => None,
         }
+    }
+
+    /// True iff this skipped `#include` / `#include_next` is both locally
+    /// proven to require a matching positive `__has_include` /
+    /// `__has_include_next` guard ([`Self::guarded_by_has_include`]) and
+    /// probed as [`SkippedIncResolution::NotFound`]: its controlling group
+    /// cannot be entered in this search configuration (WP-5183).
+    pub fn is_settled_missing(&self) -> bool {
+        self.guarded_by_has_include && self.resolution == SkippedIncResolution::NotFound
     }
 
     /// `<...>` (`Some(true)`) or `"..."` (`Some(false)`) when `operand_kind`
@@ -2212,7 +2232,7 @@ record_methods! {
     }
 
     /// Records an inclusion directive met inside a skipped conditional group
-    /// (WP-3728, WP-3865).
+    /// (WP-3728, WP-3865, WP-5183).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_skipped_inc(
         &mut self,
@@ -2222,6 +2242,7 @@ record_methods! {
         operand: Span,
         written: String,
         operand_kind: SkippedIncOperandKind,
+        guarded_by_has_include: bool,
         resolution: SkippedIncResolution,
         cond: u32,
         parent: u32,
@@ -2238,6 +2259,7 @@ record_methods! {
             written: written.into_boxed_str(),
             kind,
             operand_kind,
+            guarded_by_has_include,
             resolution,
             cond,
             parent,
@@ -3102,6 +3124,9 @@ impl<'r, 's> Dumper<'r, 's> {
                     out.push_str(" not-found");
                 }
                 SkippedIncResolution::Unresolved => {}
+            }
+            if x.guarded_by_has_include {
+                out.push_str(" has-include-guard");
             }
             if r.scope.is_full() {
                 Self::write_prov(out, r.skipped_inclusion_provenance(SkippedIncIx(i as u32)));

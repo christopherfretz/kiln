@@ -1429,7 +1429,7 @@ row with `file` set, and no inclusion row.
 
 **Skipped inclusions** (`skipped_inclusions()`, `skipped_inclusion(i)`,
 `skipped_inclusions_in(span)`, dense `SkippedIncIx`; stage 2, WP-3728,
-WP-3865). One row per `#include`, `#include_next`, `#import` and `#embed`
+WP-3865, WP-5183). One row per `#include`, `#include_next`, `#import` and `#embed`
 met inside a skipped conditional group, in the order met. A
 `SkippedInclusion` has `kind` (`IncKind`: `Include`, `IncludeNext`,
 `Import` or `Embed`), `hash` (the `#`; the row's key), `end` (the end of
@@ -1437,6 +1437,7 @@ its logical line, defined as `Conditional::end`; `directive()` is
 `hash..end`), `operand` (the file span of the operand as written; an
 empty span right after the directive name when missing), `written` (the
 spelled operand text), `operand_kind` (`SkippedIncOperandKind`),
+`guarded_by_has_include` (`bool`, WP-5183; with helper `is_settled_missing()`),
 `resolution` (`SkippedIncResolution`, with helper `resolved_file()`),
 `angled()`, `cond()` (`Option<CondIx>`, the innermost enclosing skipped
 conditional directive whose group holds it) and `parent()`
@@ -1445,6 +1446,88 @@ semantics). By default (`PpOptions::pp_record_resolve_skipped == false`)
 no macro expansion, header lookup or evaluation takes place and every row
 has `resolution == SkippedIncResolution::Unresolved`; the live inclusion
 table (`incs()`) and its consumers are unchanged.
+
+*Local `__has_include` / `__has_include_next` guard proof (WP-5183).* For
+every skipped `#include` and `#include_next` directive with a literal
+`HeaderName` operand, kiln computes `guarded_by_has_include: bool` (in both
+`Full` and `Structure` scopes, whether or not `pp_record_resolve_skipped`
+is enabled; zero extra filesystem lookups or diagnostics): `true` iff an
+enclosing conditional group's controlling condition is locally proven to
+require a positive `__has_include` (for `#include`) or `__has_include_next`
+(for `#include_next`) check with the exact same literal header-name operand
+(including `"..."` vs `<...>`) and the exact same search start (same
+physical `includer` file and same `include_next` start directory index) as
+the skipped directive. When paired with `pp_record_resolve_skipped`,
+`is_settled_missing()` (`guarded_by_has_include && resolution ==
+SkippedIncResolution::NotFound`) certifies that the controlling group
+cannot be entered in the TU's header-search configuration (for example,
+GCC 14 `<cstdint>`'s `#if !_GLIBCXX_HOSTED && __has_include(<stdint-gcc.h>)`
+wrapping `#include <stdint-gcc.h>`, where `!_GLIBCXX_HOSTED` short-circuits
+`&&` to false and `<stdint-gcc.h>` probes `NotFound`).
+
+*Proof rules (sound; fail closed on anything not proven).* Every condition
+expression $E$ is abstracted over the set of distinct literal-operand
+guard atoms $g = (\text{next}, \text{written}, \text{includer},
+\text{lookup\_from})$ appearing in $E$ (capped at 64 distinct atoms per
+directive) by two sets:
+
+- $T(E)$ (`must_true`): atoms $g$ such that $g = 0 \implies E = 0$
+  (equivalently $E \neq 0 \implies g \neq 0$);
+- $F(E)$ (`must_false`): atoms $g$ such that $g = 0 \implies E \neq 0$
+  (equivalently $E = 0 \implies g \neq 0$).
+
+Transfer rules:
+
+1. A valid literal-operand `__has_include` / `__has_include_next` atom $g$
+   yields $T(g) = \{g\}, F(g) = \emptyset$. Any other primary (`defined(...)`,
+   identifiers, literals, other builtins, macro-form `__has_include(MACRO)`)
+   yields $(\emptyset, \emptyset)$.
+2. Parentheses `(E)` and unary `+E` preserve $(T(E), F(E))$.
+3. Logical negation `!E` (`not E` in C++) swaps $(T(!E), F(!E)) = (F(E), T(E))$.
+4. Logical conjunction `A && B` (`and` in C++) yields
+   $T(A \land B) = T(A) \cup T(B)$ and $F(A \land B) = F(A) \cap F(B)$.
+   Because `IfEval` parses the right-hand side even when the left-hand side
+   is `0` (short-circuiting only liveness/diagnostics), a required conjunct
+   to the right of a false operand is still proven.
+5. Logical disjunction `A || B` (`or` in C++) yields
+   $T(A \lor B) = T(A) \cap T(B)$ and $F(A \lor B) = F(A) \cup F(B)$.
+   A guard present in only one disjunct (`FOO || __has_include(...)`) has
+   empty intersection and is refused; factored disjunctions
+   `(A && g) || (B && g)` with the same atom retain $g$.
+6. Every other operator (arithmetic, bitwise, shift, relational, equality,
+   ternary `?:`, comma, unary `-` and `~`) and any expression with a parse
+   or evaluation error or trailing tokens fails closed to $(\emptyset, \emptyset)$.
+7. Conditional chains and nesting: branch $k$ of `#if E_1 ... #elif E_k`
+   (or `#else` with $T = \emptyset$) requires
+   $\left(\bigcup_{j < k} F(E_j)\right) \cup T(E_k)$ (so `#if !g ... #else`
+   proves $g$ for the `#else` branch, while `#if g ... #else` or a sibling
+   `#elif` drops $T(E_1)$). Malformed directives after `#else` fail closed.
+   A skipped directive is guarded iff its atom appears in the active
+   required set of any enclosing open conditional in the same file.
+8. Evaluated `#if` / `#elif` conditions run the proof inside `IfEval` on
+   the macro-expanded token stream (so macros expanding to conjuncts or
+   operators, e.g. `!_GLIBCXX_HOSTED && HAS_HDR` or `BOTH(a, __has_include(...))`,
+   are proven while macro-form operands `__has_include(MACRO)`,
+   `#define H(X) __has_include(X)`, pasted/stringized operands, and
+   `#include MACRO` are refused by checking that no macro expanded inside
+   `__has_include(...)` and no header-name token came from `MacroArg` or
+   `<scratch space>`).
+9. Unevaluated `#elif` directives (`CondOutcome::NotEvaluated`, after a
+   taken branch) and nested `#if` / `#elif` directives inside skipped groups
+   (`CondOutcome::Dead`) run a read-only, side-effect-free syntactic check
+   on the raw condition slice without expanding macros or interning symbols:
+   only `&&`, `||`, `!`, `(...)`, `defined(...)`, `and`/`or`/`not` (in C++),
+   plain integer literals, and intact `__has_include` / `__has_include_next`
+   builtins with literal header names are admitted; any other identifier or
+   operator fails closed (preventing unexpanded macros such as
+   `#define A 1 || 0` from producing an unsound proof).
+10. Refused (always `false`): guard in a disjunction, negated guard
+    (`!__has_include(...)` in its own branch), different operand,
+    quoted-vs-angled mismatch (`"a.h"` vs `<a.h>`), directive-kind /
+    `include_next` start mismatch (`__has_include` vs `#include_next` or
+    `__has_include_next` vs `#include`), `#import`, `#embed`, macro-form
+    operands (`#include MACRO` and `__has_include(MACRO)`), and malformed
+    operands.
 
 *Opt-in resolution (WP-3865).* With `PpOptions::pp_record_resolve_skipped`
 (`FrontEndOptions::pp_record_resolve_skipped`, driver flag
@@ -1486,8 +1569,11 @@ never perturbs preprocessor or driver state:
    miss-triggered directory-listing (`list_dir`) caches, which cannot
    change lookup results unless the filesystem changes mid-TU.
 
-Carried through PCH snapshots (`FORMAT_VERSION` 216; module declaration
-images do not carry `PpRecord`, so `IMAGE_VERSION` is unchanged at 118);
+Carried through PCH snapshots (`FORMAT_VERSION` 216 for `resolution`,
+`FORMAT_VERSION` 324 for `guarded_by_has_include`, validated on restore so
+`guarded_by_has_include` is only set for `HeaderName` `Include`/`IncludeNext`
+rows; module declaration images do not carry `PpRecord`, so `IMAGE_VERSION`
+is unchanged);
 `pp_record_resolve_skipped` is excluded from PCH identity like `pp_record`.
 Because it is excluded from PCH identity, a consumer running with
 `-fkiln-pp-record-resolve-skipped` on top of a PCH built without that flag
@@ -2111,7 +2197,7 @@ line per output token at a macro location comes first (an `#embed`'s bytes too, 
 `inc <key> <kind> <written> [macro <exp>] [name <lo>..<hi>] <outcome>
 [file <name>] [dir <n>] [guard <def>] [prov <flags>] [ctx i<n>]`,
 `skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
-operand <lo>..<hi> [file <name>|not-found] [prov <flags>] [cond <cond-key>]`, `cond <key> <kind>
+operand <lo>..<hi> [file <name>|not-found] [has-include-guard] [prov <flags>] [cond <cond-key>]`, `cond <key> <kind>
 <outcome> [guard] [unterminated] [prov <flags>] [open <key>|stray] cond <lo>..<hi>
 [group <lo>..<hi>]`, `once <key> [spelling <loc> [at <origin>]]` (when the
 `_Pragma("once")` came from a macro, `<key>` is its expansion location, `<loc>`

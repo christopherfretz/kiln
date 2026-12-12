@@ -6341,3 +6341,341 @@ fn wp4075_once_macro_locs_survive_snapshot_roundtrip() {
         assert_eq!(once_lines, expected);
     }
 }
+
+/// WP-5183: local Boolean `__has_include` / `__has_include_next` guard proof on
+/// `SkippedInclusion` across `ClangCompat::Clang19` & `Clang22` and both `Full`
+/// and `Structure` scopes: GCC 14 `<cstdint>` short-circuited `&&`, nested
+/// conjunctions, parentheses, `defined(...)`, C++ `and`/`not`, macro-expanded
+/// conjuncts, `#elif` chains (evaluated and unevaluated), enclosing skipped
+/// `#if` groups, `__has_include_next` + `#include_next` start matching, ALL
+/// refused twins, opt-in off independence, and snapshot round-trip.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5183_has_include_guard_proof_positive_and_refused() {
+    use kiln_pp::{ClangCompat, MemoryFs, PredefConfig, build_predefines};
+
+    let build_fs = || {
+        MemoryFs::new()
+            .with_file("d1/stdint.h", "typedef int fake_int32_t;\n")
+            .with_file(
+                "d1/chain.h",
+                "\
+#if 0 && __has_include_next(<next_missing.h>)
+#include_next <next_missing.h>
+#endif
+#if 0 && __has_include_next(\"next_quoted.h\")
+#include_next \"next_quoted.h\"
+#endif
+#if 0 && __has_include(<wrong_next1.h>)
+#include_next <wrong_next1.h>
+#endif
+#if 0 && __has_include_next(<wrong_next2.h>)
+#include <wrong_next2.h>
+#endif
+int from_chain;
+",
+            )
+            .with_file("d2/found_next.h", "int found_next;\n")
+    };
+
+    let main_src = "\
+#define _GLIBCXX_HOSTED 1
+#define HAS_MACRO_CONJ __has_include(<macro_conj.h>)
+#define BOTH(a, b) ((a) && (b))
+#define UNSAFE_OR 1 || 0
+#define HDR_A <mac_op1.h>
+#define HDR_Q \"mac_op2.h\"
+#define HDR_INC <mac_inc.h>
+#define CHECK_PARAM(H) __has_include(H)
+#define FOO 0
+
+#include <chain.h>
+
+// 1. GCC 14 <cstdint> shape: `!_GLIBCXX_HOSTED` is 0, short-circuiting `&&`.
+#if ! _GLIBCXX_HOSTED && __has_include(<stdint-gcc.h>)
+# include <stdint-gcc.h>
+#elif __has_include(<stdint.h>)
+# include <stdint.h>
+#endif
+
+// 2. Unevaluated `#elif __has_include(...)` after a taken `#if`.
+#if 1
+int taken_branch;
+#elif __has_include(<uneval_elif.h>)
+# include <uneval_elif.h>
+#endif
+
+// 3. Nested conjunctions, parens, `defined(...)`, C++ `and`, arithmetic conjunct.
+#if (defined(UNDEF_A) && (__has_include(<nested1.h>) && !defined(UNDEF_B)))
+#include <nested1.h>
+#endif
+#if 0 && ((__has_include(\"quoted_ok.h\") && 1))
+#include \"quoted_ok.h\"
+#endif
+#if __cplusplus >= 202002L && 0 && __has_include(<cmp_conj.h>)
+#include <cmp_conj.h>
+#endif
+#if !1 and __has_include(<alt_and.h>)
+#include <alt_and.h>
+#endif
+#if (0 && __has_include(<factored.h>)) || (0 && __has_include(<factored.h>))
+#include <factored.h>
+#endif
+#if 0 && HAS_MACRO_CONJ
+#include <macro_conj.h>
+#endif
+#if BOTH(0, __has_include(<both_arg.h>))
+#include <both_arg.h>
+#endif
+#if !__has_include(<neg_else.h>)
+int neg_else_taken;
+#else
+#include <neg_else.h>
+#endif
+
+// 4. Evaluated `#elif` chain + non-leakage across `#elif` / `#else`.
+#if 0
+int dead0;
+#elif 0 && __has_include(<elif_eval.h>)
+#include <elif_eval.h>
+#endif
+
+#if __has_include(<first_only.h>)
+#include <first_only.h>
+#elif 0
+#include <first_only.h>
+#else
+int fallback_first_only;
+#endif
+
+#if 1
+int taken_for_else_leak;
+#elif __has_include(<elif_no_leak.h>)
+#include <elif_no_leak.h>
+#else
+#include <elif_no_leak.h>
+#endif
+
+// 5. Enclosing skipped `#if` groups (outer evaluated + inner dead; outer `#if 0` + inner dead).
+#if 0 && __has_include(<outer_guard.h>)
+  #if SOME_INNER
+    #include <outer_guard.h>
+  #endif
+#endif
+
+#if 0
+  #if defined(X) && __has_include(<inner_dead.h>)
+    #include <inner_dead.h>
+  #endif
+  #if UNSAFE_OR && __has_include(<inner_dead_macro.h>)
+    #include <inner_dead_macro.h>
+  #endif
+#endif
+
+// 6. ALL REFUSED TWINS (must all have `guarded_by_has_include == false`).
+#if 0 || __has_include(<disj1.h>)
+#include <disj1.h>
+#endif
+#if FOO || __has_include(<disj2.h>)
+#include <disj2.h>
+#endif
+#if !__has_include(<neg_guard.h>) && 0
+#include <neg_guard.h>
+#endif
+#if __has_include(<other_name.h>)
+#include <different_name.h>
+#endif
+#if __has_include(\"qa_mismatch.h\")
+#include <qa_mismatch.h>
+#endif
+#if __has_include(<aq_mismatch.h>)
+#include \"aq_mismatch.h\"
+#endif
+#if __has_include(HDR_A)
+#include <mac_op1.h>
+#endif
+#if __has_include(HDR_Q)
+#include \"mac_op2.h\"
+#endif
+#if __has_include(<mac_inc.h>)
+#include HDR_INC
+#endif
+#if CHECK_PARAM(<mac_param.h>)
+#include <mac_param.h>
+#endif
+#if __has_include(\"imp_skip.h\")
+#import \"imp_skip.h\"
+#endif
+#if __has_include(\"emb_skip.bin\")
+#embed \"emb_skip.bin\"
+#endif
+#if (__has_include(<arith_guard.h>) + 0) && 0
+#include <arith_guard.h>
+#endif
+";
+
+    let expected: &[(&str, IncKind, bool)] = &[
+        // From d1/chain.h:
+        ("<next_missing.h>", IncKind::IncludeNext, true),
+        ("\"next_quoted.h\"", IncKind::IncludeNext, true),
+        ("<wrong_next1.h>", IncKind::IncludeNext, false),
+        ("<wrong_next2.h>", IncKind::Include, false),
+        // From main:
+        ("<stdint-gcc.h>", IncKind::Include, true),
+        ("<uneval_elif.h>", IncKind::Include, true),
+        ("<nested1.h>", IncKind::Include, true),
+        ("\"quoted_ok.h\"", IncKind::Include, true),
+        ("<cmp_conj.h>", IncKind::Include, true),
+        ("<alt_and.h>", IncKind::Include, true),
+        ("<factored.h>", IncKind::Include, true),
+        ("<macro_conj.h>", IncKind::Include, true),
+        ("<both_arg.h>", IncKind::Include, true),
+        ("<neg_else.h>", IncKind::Include, true),
+        ("<elif_eval.h>", IncKind::Include, true),
+        ("<first_only.h>", IncKind::Include, true),
+        ("<first_only.h>", IncKind::Include, false),
+        ("<elif_no_leak.h>", IncKind::Include, true),
+        ("<elif_no_leak.h>", IncKind::Include, false),
+        ("<outer_guard.h>", IncKind::Include, true),
+        ("<inner_dead.h>", IncKind::Include, true),
+        ("<inner_dead_macro.h>", IncKind::Include, false),
+        // Refused twins:
+        ("<disj1.h>", IncKind::Include, false),
+        ("<disj2.h>", IncKind::Include, false),
+        ("<neg_guard.h>", IncKind::Include, false),
+        ("<different_name.h>", IncKind::Include, false),
+        ("<qa_mismatch.h>", IncKind::Include, false),
+        ("\"aq_mismatch.h\"", IncKind::Include, false),
+        ("<mac_op1.h>", IncKind::Include, false),
+        ("\"mac_op2.h\"", IncKind::Include, false),
+        ("HDR_INC", IncKind::Include, false),
+        ("<mac_param.h>", IncKind::Include, false),
+        ("\"imp_skip.h\"", IncKind::Import, false),
+        ("\"emb_skip.bin\"", IncKind::Embed, false),
+        ("<arith_guard.h>", IncKind::Include, false),
+    ];
+
+    for compat in ClangCompat::ALL {
+        for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+            for resolve_skipped in [false, true] {
+                let interner = Interner::new();
+                let sm = SourceManager::new();
+                let main = sm.add_virtual("t.cpp", main_src.to_owned()).unwrap();
+                let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+                let mut opts = PpOptions::new(Std::Cxx26);
+                let mut cfg = PredefConfig::new(true);
+                cfg.clang_compat = compat;
+                opts.predefines = build_predefines(PREDEFINES, &cfg, &[]);
+                opts.clang19_escapes = compat == ClangCompat::Clang19;
+                opts.pp_record = true;
+                opts.pp_record_scope = scope;
+                opts.pp_record_resolve_skipped = resolve_skipped;
+                let mut fs = build_fs();
+                let specs = [
+                    SearchDirSpec::new("d1", DirGroup::Angled),
+                    SearchDirSpec::new("d2", DirGroup::Angled),
+                ];
+                let list = SearchList::build(&specs, true, &mut fs);
+                let hs = HeaderSearch::new(fs, list);
+                let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+                pp.set_include_resolver(Box::new(hs));
+                let features =
+                    ClangFeatures::new("x86_64-unknown-linux-gnu", Std::Cxx26, &[]).unwrap();
+                pp.set_feature_queries(Box::new(features.with_compat(compat)));
+                pp.enter_main_file(main);
+                while pp.next().kind != TokKind::Eof {}
+                assert_eq!(
+                    engine.error_count(),
+                    0,
+                    "compat={compat:?} scope={scope:?} resolve={resolve_skipped}"
+                );
+                let rec = pp.record().unwrap();
+                let rows = rec.skipped_inclusions();
+                assert_eq!(
+                    rows.len(),
+                    expected.len(),
+                    "compat={compat:?} scope={scope:?}: got {:?}",
+                    rows.iter()
+                        .map(|r| (&*r.written, r.guarded_by_has_include))
+                        .collect::<Vec<_>>()
+                );
+                for (i, (row, &(want_w, want_kind, want_guard))) in
+                    rows.iter().zip(expected.iter()).enumerate()
+                {
+                    assert_eq!(
+                        (&*row.written, row.kind, row.guarded_by_has_include),
+                        (want_w, want_kind, want_guard),
+                        "row {i} ({want_w}) compat={compat:?} scope={scope:?} resolve={resolve_skipped}"
+                    );
+                    if resolve_skipped && row.is_header_name() {
+                        assert_eq!(
+                            row.resolution,
+                            SkippedIncResolution::NotFound,
+                            "row {i} ({want_w})"
+                        );
+                        assert_eq!(row.is_settled_missing(), want_guard, "row {i} ({want_w})");
+                    } else {
+                        assert_eq!(
+                            row.resolution,
+                            SkippedIncResolution::Unresolved,
+                            "row {i} ({want_w})"
+                        );
+                        assert!(!row.is_settled_missing(), "row {i} ({want_w})");
+                    }
+                }
+
+                // Dump format carries `has-include-guard` iff `guarded_by_has_include`.
+                let dump = rec.dump(&sm, &interner, &[]);
+                let dump_skipped: Vec<_> =
+                    dump.lines().filter(|l| l.starts_with("skipped-inc ")).collect();
+                assert_eq!(dump_skipped.len(), expected.len());
+                for (line, &(want_w, _, want_guard)) in dump_skipped.iter().zip(expected.iter()) {
+                    assert_eq!(
+                        line.contains(" has-include-guard"),
+                        want_guard,
+                        "dump line for {want_w}: {line}"
+                    );
+                }
+
+                let orig: Vec<(String, bool, SkippedIncResolution)> = rows
+                    .iter()
+                    .map(|s| (s.written.to_string(), s.guarded_by_has_include, s.resolution))
+                    .collect();
+
+                // Snapshot round-trip (including Full -> Structure narrowing).
+                pp.end_main_file().unwrap();
+                let mut w = Writer::new();
+                w.put(&sm);
+                w.put(&interner);
+                pp.snap_put(&mut w).unwrap();
+                pp.snap_put_record(&mut w);
+                let bytes = w.into_bytes();
+
+                let mut r = Reader::new(&bytes);
+                let sm2: SourceManager = r.get().unwrap();
+                let interner2: Interner = r.get().unwrap();
+                let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+                let mut opts2 = PpOptions::new(Std::Cxx26);
+                opts2.pp_record = true;
+                opts2.pp_record_scope = if scope.is_full() && resolve_skipped {
+                    PpRecordScope::Structure
+                } else {
+                    scope
+                };
+                opts2.pp_record_resolve_skipped = resolve_skipped;
+                let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+                pp2.snap_restore(&mut r).unwrap();
+                assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+                r.finish().unwrap();
+                let restored: Vec<(String, bool, SkippedIncResolution)> = pp2
+                    .record()
+                    .unwrap()
+                    .skipped_inclusions()
+                    .iter()
+                    .map(|s| (s.written.to_string(), s.guarded_by_has_include, s.resolution))
+                    .collect();
+                assert_eq!(restored, orig, "snapshot round-trip compat={compat:?} scope={scope:?}");
+            }
+        }
+    }
+}

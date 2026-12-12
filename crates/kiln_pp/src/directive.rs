@@ -13,7 +13,9 @@ use crate::callbacks::FileChange;
 use crate::cond::{IfContext, IfEvaluator};
 use crate::include::{EmbedRequest, IncludeKind, IncludeRequest, ResolvedInclude};
 use crate::macros::{Flag, MacroDef};
-use crate::preprocessor::{Cond, Frame, Marker, ObservedDirectiveKind, Preprocessor};
+use crate::preprocessor::{
+    Cond, CondGuards, Frame, IncludeGuardAtom, Marker, ObservedDirectiveKind, Preprocessor,
+};
 use crate::record::{
     CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
     SkippedIncResolution, SkippedMacroKind,
@@ -1027,6 +1029,10 @@ struct IfCx<'p, 'a, 'd> {
     /// While recording: the last identifier `next_unexpanded` returned
     /// (the operand of `defined`).
     last_name: Loc,
+    /// Local Boolean `__has_include*` guard proof masks reported by `IfEval`
+    /// (WP-5183).
+    guard_true: u64,
+    guard_false: u64,
 }
 
 impl<'p, 'a, 'd> IfCx<'p, 'a, 'd> {
@@ -1040,6 +1046,8 @@ impl<'p, 'a, 'd> IfCx<'p, 'a, 'd> {
             rec_len: Some(0),
             saw_end: false,
             last_name: Loc::INVALID,
+            guard_true: 0,
+            guard_false: 0,
         }
     }
 
@@ -1233,6 +1241,40 @@ impl IfContext for IfCx<'_, '_, '_> {
     fn undef_prefixes(&self) -> &[String] {
         self.pp.diags.undef_prefixes()
     }
+
+    fn has_include_guard(&self, tok: &Token) -> Option<u8> {
+        if self.pp.if_guard_locs.is_empty() {
+            return None;
+        }
+        let mut loc = tok.span.lo;
+        while let Some(info) = self.pp.sm.expansion_info(loc) {
+            if matches!(info.kind, ExpansionKind::MacroArg) {
+                let off = loc.to_raw().saturating_sub(info.base.to_raw());
+                loc = info.spelling.with_offset(off);
+            } else {
+                break;
+            }
+        }
+        self.pp.if_guard_locs.iter().find_map(|&(l, idx)| (l == loc).then_some(idx))
+    }
+
+    fn report_include_guards(&mut self, must_true: u64, must_false: u64) {
+        self.guard_true = must_true;
+        self.guard_false = must_false;
+    }
+}
+
+/// Folds a previous branch's `current_false` guards into its `prior_false` list
+/// when moving to the next `#elif` or `#else` branch of the same conditional
+/// (WP-5183).
+fn fold_prior_false(prev: Option<Box<CondGuards>>) -> Vec<IncludeGuardAtom> {
+    let Some(mut g) = prev else { return Vec::new() };
+    for atom in g.current_false {
+        if !g.prior_false.contains(&atom) {
+            g.prior_false.push(atom);
+        }
+    }
+    g.prior_false
 }
 
 impl Preprocessor<'_, '_> {
@@ -1247,6 +1289,9 @@ impl Preprocessor<'_, '_> {
         let old_q = std::mem::replace(&mut self.quiet_lex, false);
         let mut ev = self.evaluator.take();
         let mut nested = self.nested_eval;
+        self.if_guard_atoms.clear();
+        self.if_guard_locs.clear();
+        self.if_guard_result = None;
         if let Some(r) = self.record.as_deref_mut()
             && r.is_full()
         {
@@ -1263,6 +1308,18 @@ impl Preprocessor<'_, '_> {
             };
             let ndef = cx.ifndef_macro();
             cx.pp.if_ndef = ndef;
+            if cx.guard_true != 0 || cx.guard_false != 0 {
+                let guards = crate::guard_proof::materialize_guards(
+                    &cx.pp.if_guard_atoms,
+                    cx.guard_true,
+                    cx.guard_false,
+                );
+                if !guards.0.is_empty() || !guards.1.is_empty() {
+                    cx.pp.if_guard_result = Some(guards);
+                }
+            }
+            cx.pp.if_guard_atoms.clear();
+            cx.pp.if_guard_locs.clear();
             // The evaluator returned before the end of the line: an error
             // cut the condition off.
             let partial = !cx.saw_end;
@@ -1283,14 +1340,101 @@ impl Preprocessor<'_, '_> {
         v
     }
 
-    fn push_cond(&mut self, c: Cond) {
+    /// Registers a literal-operand `__has_include*` result token `loc` for the
+    /// active `#if` / `#elif` expression (WP-5183).
+    pub(crate) fn register_if_guard_atom(&mut self, loc: Loc, atom: IncludeGuardAtom) {
+        if !self.parsing_if || self.record.is_none() {
+            return;
+        }
+        let idx = if let Some(i) = self.if_guard_atoms.iter().position(|a| a == &atom) {
+            i
+        } else {
+            if self.if_guard_atoms.len() >= 64 {
+                return;
+            }
+            let i = self.if_guard_atoms.len();
+            self.if_guard_atoms.push(atom);
+            i
+        };
+        self.if_guard_locs.push((loc, idx as u8));
+    }
+
+    /// Runs the read-only macro-free syntactic guard proof on an unevaluated
+    /// `#if` / `#elif` condition slice (WP-5183).
+    fn unevaluated_if_guards(
+        &self,
+        cond_start: Loc,
+    ) -> (Vec<IncludeGuardAtom>, Vec<IncludeGuardAtom>) {
+        if !cond_start.is_valid() || !self.dir_end.is_valid() || self.dir_end <= cond_start {
+            return (Vec::new(), Vec::new());
+        }
+        let Some(text) = self.sm.span_text(Span::new(cond_start, self.dir_end)) else {
+            return (Vec::new(), Vec::new());
+        };
+        let has_inc_ok = self
+            .interner
+            .get("__has_include")
+            .and_then(|s| self.macros.get(s))
+            .is_some_and(MacroDef::is_builtin);
+        let has_inc_next_ok = self
+            .interner
+            .get("__has_include_next")
+            .and_then(|s| self.macros.get(s))
+            .is_some_and(MacroDef::is_builtin);
+        let includer = self.includer();
+        let lookup_from = self.cur_file_ref().and_then(|f| f.lookup);
+        crate::guard_proof::parse_unevaluated_if_guards(
+            text,
+            self.opts.c.is_none(),
+            has_inc_ok,
+            has_inc_next_ok,
+            includer,
+            lookup_from,
+        )
+    }
+
+    /// True iff an enclosing open conditional in the current file locally
+    /// requires a positive `__has_include` (for `#include`) or
+    /// `__has_include_next` (for `#include_next`) with the exact same literal
+    /// operand and search start (WP-5183).
+    fn is_guarded_by_has_include(
+        &self,
+        kind: IncKind,
+        written: &str,
+        includer: Option<FileId>,
+        lookup_from: Option<u32>,
+    ) -> bool {
+        let next = match kind {
+            IncKind::Include => false,
+            IncKind::IncludeNext => true,
+            _ => return false,
+        };
+        let Some(f) = self.cur_file_ref() else { return false };
+        let matches = |a: &IncludeGuardAtom| {
+            a.next == next
+                && a.includer == includer
+                && a.lookup_from == lookup_from
+                && a.written.as_ref() == written
+        };
+        f.cond_guards
+            .iter()
+            .flatten()
+            .any(|cg| cg.current_required.iter().any(matches) || cg.prior_false.iter().any(matches))
+    }
+
+    fn push_cond(&mut self, c: Cond, guards: Option<Box<CondGuards>>) {
         if let Some(f) = self.cur_file() {
             f.conds.push(c);
+            f.cond_guards.push(guards);
         }
     }
 
-    fn pop_cond(&mut self) -> Option<Cond> {
-        self.cur_file().and_then(|f| f.conds.pop())
+    fn pop_cond(&mut self) -> Option<(Cond, Option<Box<CondGuards>>)> {
+        self.cur_file().and_then(|f| {
+            let c = f.conds.pop()?;
+            let g = f.cond_guards.pop().flatten();
+            Some((c, g))
+        })
     }
 
     /// Include-guard detection for a conditional directive at the top
@@ -1399,6 +1543,8 @@ impl Preprocessor<'_, '_> {
     /// `#if` ([cpp.cond]).
     fn do_if(&mut self, name: PpTok, read_before: bool) {
         let v = self.eval_if();
+        let guards =
+            self.if_guard_result.take().and_then(|(t, f)| CondGuards::from_parts(Vec::new(), t, f));
         if self.opts.record_directives
             && let Some(ev) = self.observed_directives.last_mut()
             && ev.kind == ObservedDirectiveKind::If
@@ -1410,15 +1556,18 @@ impl Preprocessor<'_, '_> {
         let rec = self.rec_cond(CondKind::If, outcome, self.dir_hash, &name, u32::MAX);
         self.mi_enter(if v && !read_before { ndef } else { None }, rec);
         if v {
-            self.push_cond(Cond {
-                span: name.tok.span,
-                found_non_skip: true,
-                found_else: false,
-                was_skipping: false,
-                rec,
-            });
+            self.push_cond(
+                Cond {
+                    span: name.tok.span,
+                    found_non_skip: true,
+                    found_else: false,
+                    was_skipping: false,
+                    rec,
+                },
+                guards,
+            );
         } else {
-            self.skip_excluded(name.tok.span, false, false, rec);
+            self.skip_excluded(name.tok.span, false, false, rec, guards);
         }
     }
 
@@ -1437,7 +1586,7 @@ impl Preprocessor<'_, '_> {
             self.rec_tested(None);
             let rec = self.rec_cond(kind, CondOutcome::NotTaken, self.dir_hash, &name, u32::MAX);
             self.mi_enter(None, rec);
-            self.skip_excluded(name.tok.span, false, false, rec);
+            self.skip_excluded(name.tok.span, false, false, rec, None);
             return;
         };
         self.rec_tested(Some((s, st.tok.span.lo)));
@@ -1459,15 +1608,18 @@ impl Preprocessor<'_, '_> {
         let rec = self.rec_cond(kind, outcome, self.dir_hash, &name, u32::MAX);
         self.mi_enter((ndef && !defined && !read_before).then_some(s), rec);
         if defined == ndef {
-            self.skip_excluded(name.tok.span, false, false, rec);
+            self.skip_excluded(name.tok.span, false, false, rec, None);
         } else {
-            self.push_cond(Cond {
-                span: name.tok.span,
-                found_non_skip: true,
-                found_else: false,
-                was_skipping: false,
-                rec,
-            });
+            self.push_cond(
+                Cond {
+                    span: name.tok.span,
+                    found_non_skip: true,
+                    found_else: false,
+                    was_skipping: false,
+                    rec,
+                },
+                None,
+            );
         }
     }
 
@@ -1500,11 +1652,11 @@ impl Preprocessor<'_, '_> {
         {
             ev.taken = false;
         }
-        let c = self.pop_cond();
-        let prev = c.map_or(u32::MAX, |c| c.rec);
+        let popped = self.pop_cond();
+        let prev = popped.as_ref().map_or(u32::MAX, |(c, _)| c.rec);
         let rec =
             self.rec_cond(cond_kind(d), CondOutcome::NotEvaluated, self.dir_hash, &name, prev);
-        let Some(c) = c else {
+        let Some((c, prev_guards)) = popped else {
             if d == Dir::Elif {
                 self.emit(Diag::new(DiagId::pp_elif_without_if, name.tok.span));
             } else {
@@ -1515,8 +1667,19 @@ impl Preprocessor<'_, '_> {
         if c.found_else {
             self.emit(Diag::new(DiagId::pp_elif_after_else, name.tok.span).arg(n));
         }
+        let next_guards = if c.found_else {
+            None
+        } else {
+            let prior_false = fold_prior_false(prev_guards);
+            let (cur_req, cur_false) = if d == Dir::Elif && self.record.is_some() {
+                self.unevaluated_if_guards(name.tok.span.hi)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            CondGuards::from_parts(prior_false, cur_req, cur_false)
+        };
         self.mi_exit(false);
-        self.skip_excluded(c.span, true, c.found_else, rec);
+        self.skip_excluded(c.span, true, c.found_else, rec, next_guards);
     }
 
     /// `#else` after an included group.
@@ -1528,27 +1691,32 @@ impl Preprocessor<'_, '_> {
         {
             ev.taken = false;
         }
-        let c = self.pop_cond();
-        let prev = c.map_or(u32::MAX, |c| c.rec);
+        let popped = self.pop_cond();
+        let prev = popped.as_ref().map_or(u32::MAX, |(c, _)| c.rec);
         let rec = self.rec_cond(CondKind::Else, CondOutcome::NotTaken, self.dir_hash, &name, prev);
-        let Some(c) = c else {
+        let Some((c, prev_guards)) = popped else {
             self.emit(Diag::new(DiagId::pp_else_without_if, name.tok.span));
             return;
         };
         if c.found_else {
             self.emit(Diag::new(DiagId::pp_else_after_else, name.tok.span));
         }
+        let next_guards = if c.found_else {
+            None
+        } else {
+            CondGuards::from_parts(fold_prior_false(prev_guards), Vec::new(), Vec::new())
+        };
         self.mi_exit(false);
-        self.skip_excluded(c.span, true, true, rec);
+        self.skip_excluded(c.span, true, true, rec, next_guards);
     }
 
     /// `#endif`.
     fn do_endif(&mut self, name: PpTok) {
         self.check_eod("endif", false);
-        let c = self.pop_cond();
-        let prev = c.map_or(u32::MAX, |c| c.rec);
+        let popped = self.pop_cond();
+        let prev = popped.as_ref().map_or(u32::MAX, |(c, _)| c.rec);
         self.rec_cond(CondKind::Endif, CondOutcome::Closes, self.dir_hash, &name, prev);
-        if c.is_none() {
+        if popped.is_none() {
             self.emit(Diag::new(DiagId::pp_endif_without_if, name.tok.span));
         } else {
             self.mi_exit(true);
@@ -1563,11 +1731,19 @@ impl Preprocessor<'_, '_> {
             self.emit(Diag::new(DiagId::pp_else_after_else, name.tok.span));
         }
         let enter = !c.was_skipping && !c.found_non_skip;
-        if let Some(f) = self.cur_file()
-            && let Some(c) = f.conds.last_mut()
-        {
-            c.found_else = true;
-            c.found_non_skip |= enter;
+        if let Some(f) = self.cur_file() {
+            if let Some(c_mut) = f.conds.last_mut() {
+                c_mut.found_else = true;
+                c_mut.found_non_skip |= enter;
+            }
+            if let Some(slot) = f.cond_guards.last_mut() {
+                if c.found_else {
+                    *slot = None;
+                } else {
+                    let prior = fold_prior_false(slot.take());
+                    *slot = CondGuards::from_parts(prior, Vec::new(), Vec::new());
+                }
+            }
         }
         if enter {
             self.quiet_lex = false;
@@ -1609,15 +1785,13 @@ impl Preprocessor<'_, '_> {
         found_non_skip: bool,
         found_else: bool,
         rec: u32,
+        guards: Option<Box<CondGuards>>,
     ) {
         crate::profile::time!(t_skip_ns);
-        self.push_cond(Cond {
-            span: if_span,
-            found_non_skip,
-            found_else,
-            was_skipping: false,
-            rec,
-        });
+        self.push_cond(
+            Cond { span: if_span, found_non_skip, found_else, was_skipping: false, rec },
+            guards,
+        );
         self.shadow_skip();
         // clang reports the range from the `#` of the directive that
         // started skipping (`HashTokenLoc`).
@@ -1663,19 +1837,28 @@ impl Preprocessor<'_, '_> {
                 Dir::If | Dir::Ifdef | Dir::Ifndef => {
                     self.finish_directive();
                     let rec = self.rec_cond(cond_kind(d), CondOutcome::Dead, hash, &name, u32::MAX);
-                    self.push_cond(Cond {
-                        span: name.tok.span,
-                        found_non_skip: false,
-                        found_else: false,
-                        was_skipping: true,
-                        rec,
-                    });
+                    let nested_guards = if d == Dir::If && self.record.is_some() {
+                        let (t, f) = self.unevaluated_if_guards(name.tok.span.hi);
+                        CondGuards::from_parts(Vec::new(), t, f)
+                    } else {
+                        None
+                    };
+                    self.push_cond(
+                        Cond {
+                            span: name.tok.span,
+                            found_non_skip: false,
+                            found_else: false,
+                            was_skipping: true,
+                            rec,
+                        },
+                        nested_guards,
+                    );
                     false
                 }
                 Dir::Endif => {
-                    let c = self.pop_cond();
-                    let prev = c.map_or(u32::MAX, |c| c.rec);
-                    if c.is_some_and(|c| !c.was_skipping) {
+                    let popped = self.pop_cond();
+                    let prev = popped.as_ref().map_or(u32::MAX, |(c, _)| c.rec);
+                    if popped.is_some_and(|(c, _)| !c.was_skipping) {
                         if let Some((_, _, active)) = &mut self.pending_dir_obs {
                             *active = true;
                         }
@@ -1818,18 +2001,21 @@ impl Preprocessor<'_, '_> {
         let end = self.dir_end;
         let cond = self.cur_file_ref().and_then(|f| f.conds.last()).map_or(u32::MAX, |c| c.rec);
         let parent = self.cur_file_ref().map_or(u32::MAX, |f| f.rec_inc);
+        let includer = self.includer();
+        let lookup_from = if kind == IncKind::IncludeNext {
+            self.cur_file_ref().and_then(|f| f.lookup)
+        } else {
+            None
+        };
+        let guarded_by_has_include = operand_kind == SkippedIncOperandKind::HeaderName
+            && matches!(kind, IncKind::Include | IncKind::IncludeNext)
+            && self.is_guarded_by_has_include(kind, &written, includer, lookup_from);
         let resolution = if self.opts.pp_record_resolve_skipped
             && operand_kind == SkippedIncOperandKind::HeaderName
             && !self.in_module_replay()
         {
             let angled = written.starts_with('<');
             let inner = &written[1..written.len() - 1];
-            let includer = self.includer();
-            let lookup_from = if kind == IncKind::IncludeNext {
-                self.cur_file_ref().and_then(|f| f.lookup)
-            } else {
-                None
-            };
             self.resolver.probe_skipped(self.sm, kind, inner, angled, includer, lookup_from)
         } else {
             SkippedIncResolution::Unresolved
@@ -1842,6 +2028,7 @@ impl Preprocessor<'_, '_> {
                 operand,
                 written,
                 operand_kind,
+                guarded_by_has_include,
                 resolution,
                 cond,
                 parent,
@@ -1901,7 +2088,31 @@ impl Preprocessor<'_, '_> {
             return false;
         };
         let enter = self.skipped_elif_eval(name, d, c);
+        let eval_guards = self.if_guard_result.take();
         if self.record.is_some() {
+            let (cur_req, cur_false) = if c.found_else {
+                (Vec::new(), Vec::new())
+            } else if !c.was_skipping && !c.found_non_skip {
+                if d == Dir::Elif {
+                    eval_guards.unwrap_or_default()
+                } else {
+                    (Vec::new(), Vec::new())
+                }
+            } else if d == Dir::Elif {
+                self.unevaluated_if_guards(name.tok.span.hi)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            if let Some(f) = self.cur_file()
+                && let Some(slot) = f.cond_guards.last_mut()
+            {
+                if c.found_else {
+                    *slot = None;
+                } else {
+                    let prior = fold_prior_false(slot.take());
+                    *slot = CondGuards::from_parts(prior, cur_req, cur_false);
+                }
+            }
             let outcome = if c.was_skipping {
                 CondOutcome::Dead
             } else if c.found_non_skip {
@@ -1969,6 +2180,19 @@ impl Preprocessor<'_, '_> {
 }
 
 impl Preprocessor<'_, '_> {
+    /// True if `loc` came from a macro argument, `#embed`, `<scratch space>`
+    /// (e.g. token pasting or stringizing), or an unresolvable location: used
+    /// to refuse macro-form operands inside `__has_include*` (WP-5183).
+    fn tok_from_macro_arg_or_scratch(&self, mut loc: Loc) -> bool {
+        while let Some(info) = self.sm.expansion_info(loc) {
+            if matches!(info.kind, ExpansionKind::MacroArg | ExpansionKind::Embed) {
+                return true;
+            }
+            loc = info.spelling;
+        }
+        self.sm.offset_of(loc).is_none_or(|(f, _)| self.sm.file_name(f) == SCRATCH_BUFFER_NAME)
+    }
+
     /// Lexes a header name (clang `LexHeaderName`): from a file, the lexer
     /// tries header-name tokenization first; a macro-expanded `<` ... `>`
     /// sequence is glued into one header-name token (tokens joined by
@@ -1976,6 +2200,14 @@ impl Preprocessor<'_, '_> {
     /// ordinary string literal `"..."` is retagged as a header name.
     /// `Err`: an error was reported, holding the token that ended it.
     pub(crate) fn lex_header_name(&mut self) -> Result<PpTok, PpTok> {
+        self.lex_header_name_checked().map(|(t, _)| t)
+    }
+
+    /// Like [`Self::lex_header_name`], also returning whether every token that
+    /// formed the header name came directly from source or an object-like
+    /// macro body (never from a macro argument, paste, or scratch buffer;
+    /// WP-5183).
+    fn lex_header_name_checked(&mut self) -> Result<(PpTok, bool), PpTok> {
         if self.dir_eod.is_none()
             && let Some(Frame::File(f)) = self.frames.last_mut()
             && f.back.is_empty()
@@ -1988,6 +2220,7 @@ impl Preprocessor<'_, '_> {
         }
         if t.is_punct(Punct::Less) {
             let start = t.tok.span;
+            let mut literal = !self.tok_from_macro_arg_or_scratch(start.lo);
             let mut end;
             let mut buf = String::from("<");
             loop {
@@ -1999,6 +2232,9 @@ impl Preprocessor<'_, '_> {
                             .with_note(Diag::new(DiagId::note_matching, start).arg("'<'")),
                     );
                     return Err(n);
+                }
+                if literal && self.tok_from_macro_arg_or_scratch(n.tok.span.lo) {
+                    literal = false;
                 }
                 end = n.tok.span;
                 if n.has(TokFlags::LEADING_SPACE) {
@@ -2018,15 +2254,16 @@ impl Preprocessor<'_, '_> {
             ));
             h.set_flag(TokFlags::START_OF_LINE, t.has(TokFlags::START_OF_LINE));
             h.set_flag(TokFlags::LEADING_SPACE, t.has(TokFlags::LEADING_SPACE));
-            return Ok(h);
+            return Ok((h, literal));
         }
+        let literal = !self.tok_from_macro_arg_or_scratch(t.tok.span.lo);
         if t.kind() == TokKind::StringLit(Encoding::Ordinary) && !t.has(TokFlags::UD_SUFFIX) {
             let sp = self.spelling(&t.tok);
             if sp.len() >= 2 && sp.starts_with('"') && sp.ends_with('"') {
                 t.tok.kind = TokKind::HeaderName;
             }
         }
-        Ok(t)
+        Ok((t, literal))
     }
 
     /// The name inside a header-name token and whether it is `<...>`
@@ -2394,8 +2631,8 @@ impl Preprocessor<'_, '_> {
 
     /// The `(` of `__has_include` / `__has_embed` and the header name after
     /// it (clang `EvaluateHasIncludeCommon` / `EvaluateHasEmbed`, up to the
-    /// header name). `Ok((lparen, header))`.
-    fn has_open(&mut self, t: PpTok, lenient: bool) -> Result<(Span, PpTok), PpTok> {
+    /// header name). `Ok((lparen, header, header_is_literal))`.
+    fn has_open(&mut self, t: PpTok, lenient: bool) -> Result<(Span, PpTok, bool), PpTok> {
         if !self.parsing_if {
             let name = self.spelling(&t.tok).into_owned();
             self.emit(Diag::new(DiagId::pp_has_include_outside_directive, t.tok.span).arg(&name));
@@ -2410,10 +2647,11 @@ impl Preprocessor<'_, '_> {
             }
             n
         };
-        let lparen = if h.is_punct(Punct::LParen) {
+        let (lparen, literal) = if h.is_punct(Punct::LParen) {
             let l = h.tok.span;
-            h = self.lex_header_name()?;
-            l
+            let (hdr, lit) = self.lex_header_name_checked()?;
+            h = hdr;
+            (l, lit)
         } else {
             let at = if lenient { Span::new(t.tok.span.hi, t.tok.span.hi) } else { h.tok.span };
             let quoted = format!("'{}'", self.spelling(&t.tok));
@@ -2421,23 +2659,28 @@ impl Preprocessor<'_, '_> {
             if !lenient || h.kind() != TokKind::HeaderName {
                 return Err(h);
             }
-            at
+            (at, false)
         };
         if h.kind() != TokKind::HeaderName {
             self.emit(Diag::new(DiagId::pp_include_expects_file, h.tok.span));
             return Err(h);
         }
-        Ok((lparen, h))
+        Ok((lparen, h, literal))
     }
 
     /// `__has_include(header)` / `__has_include_next(header)`
-    /// ([cpp.cond]/4): `Ok((exists, rparen))`; `Err(tok)` after an error,
-    /// `tok` replacing the builtin.
-    pub(crate) fn eval_has_include(&mut self, t: PpTok, next: bool) -> Result<(bool, Span), PpTok> {
+    /// ([cpp.cond]/4): `Ok((exists, rparen, guard_atom))`; `Err(tok)` after an
+    /// error, `tok` replacing the builtin.
+    pub(crate) fn eval_has_include(
+        &mut self,
+        t: PpTok,
+        next: bool,
+    ) -> Result<(bool, Span, Option<IncludeGuardAtom>), PpTok> {
+        let exp0 = self.macro_exp_count;
         let lookup_from = if next { self.include_next_start(t.tok.span) } else { None };
         let e0 =
             self.record.as_deref().filter(|r| r.is_full()).map(crate::record::PpRecord::exp_count);
-        let (lparen, h) = self.has_open(t, true)?;
+        let (lparen, h, h_literal) = self.has_open(t, true)?;
         let mut close = self.lex();
         while close.kind() == TokKind::Comment {
             close = self.lex();
@@ -2453,8 +2696,14 @@ impl Preprocessor<'_, '_> {
             return Err(close);
         }
         let Some((fname, angled)) = self.include_name(&h.tok, close.tok.span) else {
-            return Ok((false, close.tok.span));
+            return Ok((false, close.tok.span, None));
         };
+        let includer = self.includer();
+        let atom =
+            (self.record.is_some() && h_literal && self.macro_exp_count == exp0).then(|| {
+                let written = self.spelling(&h.tok).into_owned().into_boxed_str();
+                IncludeGuardAtom { next, written, includer, lookup_from }
+            });
         if let Some(e0) = e0 {
             let written = self.spelling(&h.tok).into_owned();
             let name = self.rec_file_span(h.tok.span);
@@ -2468,7 +2717,7 @@ impl Preprocessor<'_, '_> {
             kind: if next { IncludeKind::HasIncludeNext } else { IncludeKind::HasInclude },
             name: fname,
             angled,
-            includer: self.includer(),
+            includer,
             lookup_from,
             name_span: h.tok.span,
             directive_span: t.tok.span,
@@ -2484,7 +2733,7 @@ impl Preprocessor<'_, '_> {
             }
             r.is_some()
         };
-        Ok((found, close.tok.span))
+        Ok((found, close.tok.span, atom))
     }
 }
 
@@ -2736,7 +2985,7 @@ impl Preprocessor<'_, '_> {
     /// `__has_embed(resource params...)` (C23 6.10.2): `Ok((value,
     /// rparen))` with 0 = not found, 1 = found, 2 = empty.
     pub(crate) fn eval_has_embed(&mut self, t: PpTok) -> Result<(u32, Span), PpTok> {
-        let (lparen, h) = self.has_open(t, false)?;
+        let (lparen, h, _) = self.has_open(t, false)?;
         let (params, cur) = self.lex_embed_params(true);
         let Some(params) = params else { return Err(cur) };
         if params.unknown > 0 {
