@@ -306,7 +306,7 @@ impl Sema<'_, '_> {
         self.lend_oven(oven, |s| {
             let unevaluated = std::mem::take(&mut s.unevaluated);
             let discarded = s.func.as_mut().map(|f| std::mem::take(&mut f.discarded));
-            s.mark_used_at(d, loc);
+            s.mark_used_at(d, loc, kiln_ast::odr_uses::OdrUseKind::Reflection);
             s.unevaluated = unevaluated;
             if let (Some(f), Some(n)) = (s.func.as_mut(), discarded) {
                 f.discarded = n;

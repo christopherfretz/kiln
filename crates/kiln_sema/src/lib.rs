@@ -117,6 +117,7 @@ mod nonnull;
 mod null_compare;
 mod null_deref;
 mod nullability;
+mod odr_uses;
 mod oven_bridge;
 pub mod overload;
 mod packed;

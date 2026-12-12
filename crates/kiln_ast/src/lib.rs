@@ -51,6 +51,7 @@ mod neon_builtins;
 pub mod ns_lookup;
 #[doc(hidden)]
 pub mod ns_placement;
+pub mod odr_uses;
 pub mod oper_lookup;
 pub mod reach;
 pub mod redecl;

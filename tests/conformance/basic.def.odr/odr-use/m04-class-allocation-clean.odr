@@ -1,0 +1,4 @@
+odr-use not-used - "N::N()"
+odr-use not-used - "N::~N()"
+odr-use not-used - "N::operator new(unsigned long)"
+odr-use not-used - "N::operator delete(void *)"

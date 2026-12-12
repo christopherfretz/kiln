@@ -235,6 +235,7 @@ fn seed_corpus_exercises_every_directive() {
         flag(s.written_refs.is_some(), "written-refs");
         flag(s.decl_extents.is_some(), "decl-extents");
         flag(s.fn_names.is_some(), "fn-names");
+        flag(s.odr_uses.is_some(), "odr-uses");
         flag(s.pp_record.is_some(), "pp-record");
         flag(s.requires_target.is_some(), "requires");
         let clang_req = s.requires_clang.is_some() || s.requires_clang_below.is_some();
@@ -261,6 +262,7 @@ fn seed_corpus_exercises_every_directive() {
         "ir",
         "layout",
         "no-crash",
+        "odr-uses",
         "oracle",
         "oven",
         "pp",

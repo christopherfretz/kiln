@@ -904,9 +904,13 @@ impl Sema<'_, '_> {
             }
             if used {
                 if func {
-                    self.mark_function_referenced(d, loc);
+                    self.mark_function_referenced_as(
+                        d,
+                        loc,
+                        kiln_ast::odr_uses::OdrUseKind::Imported,
+                    );
                 } else {
-                    self.mark_used(d);
+                    self.mark_used_as(d, Some(loc), kiln_ast::odr_uses::OdrUseKind::Imported);
                 }
             } else if r.flags & DeclFlags::REFERENCED.bits() != 0 {
                 self.ast.decls.set_flags(d, DeclFlags::REFERENCED);

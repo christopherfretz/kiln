@@ -126,6 +126,10 @@ pub struct FrontEndOptions {
     /// and print nothing: the closure reads it as `fe.ast.fn_names`
     /// (WP-3280). Off by default.
     pub fn_names: bool,
+    /// Record the per-entity odr-use records (`ParseOptions::odr_uses`,
+    /// spec/ast.md §29.6), as `-fkiln-odr-uses` on the command line does:
+    /// the closure asks `fe.ast.odr_use(d)` (WP-5133). Off by default.
+    pub odr_uses: bool,
     /// Record which builtin macro each literal came from (the
     /// builtin-macro literal table, spec/ast.md §22), as
     /// `-fkiln-builtin-literals` on the command line does: the closure
@@ -186,6 +190,7 @@ impl Default for FrontEndOptions {
             clause_extents: false,
             static_init_facts: false,
             fn_names: false,
+            odr_uses: false,
             builtin_literals: false,
             token_table: false,
             consulted_bytes: false,
@@ -215,6 +220,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("clause_extents", &self.clause_extents)
             .field("static_init_facts", &self.static_init_facts)
             .field("fn_names", &self.fn_names)
+            .field("odr_uses", &self.odr_uses)
             .field("builtin_literals", &self.builtin_literals)
             .field("token_table", &self.token_table)
             .field("consulted_bytes", &self.consulted_bytes)
@@ -972,6 +978,7 @@ fn run_here<R>(
     args.clause_extents |= options.clause_extents;
     args.static_init_facts |= options.static_init_facts;
     args.fn_names |= options.fn_names;
+    args.odr_uses |= options.odr_uses;
     args.builtin_literals |= options.builtin_literals;
     if crate::unsupported_clang_command(&args).is_none() {
         structural_checks(&args)?;

@@ -16,6 +16,7 @@ use kiln_ast::decl::{
 use kiln_ast::expr::{
     BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, StorageDuration, ValueCategory,
 };
+use kiln_ast::odr_uses::OdrUseKind;
 use kiln_ast::types::Quals;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
@@ -219,17 +220,40 @@ impl Sema<'_, '_> {
     /// constexpr defaulted special member can be defined and marked used
     /// for constant evaluation (clang's `NeededForConstantEvaluation`).
     pub(crate) fn mark_function_referenced(&mut self, f: DeclId, loc: Loc) {
+        self.mark_function_referenced_as(f, loc, OdrUseKind::Implicit);
+    }
+
+    /// [`Sema::mark_function_referenced`] for a use that names `f` (an
+    /// id-expression, a qualified name, a class member access, a
+    /// template-id): the record's kind is `Named` (spec/sema.md §5.2).
+    pub(crate) fn mark_function_named(&mut self, f: DeclId, loc: Loc) {
+        self.mark_function_referenced_as(f, loc, OdrUseKind::Named);
+    }
+
+    /// [`Sema::mark_function_referenced`] with the kind of the odr-use
+    /// record its mark makes.
+    pub(crate) fn mark_function_referenced_as(&mut self, f: DeclId, loc: Loc, kind: OdrUseKind) {
         self.note_function_reference(f, loc);
         if self.unevaluated > 0 {
             return;
         }
         if self.in_template() {
+            // A pattern witness (spec/sema.md §5.2): not an odr-use, but
+            // an instantiation of the definition may keep the naming.
+            if self.ast.odr_uses.is_on() && !self.in_discarded_statement() {
+                self.note_odr_pattern(f, loc);
+            }
             self.define_constexpr_special_in_template(f, loc);
             return;
         }
         let first = self.ast.first(f);
         if self.func.as_ref().is_some_and(|s| self.ast.first(s.decl) == first) {
-            // A recursive use from the function's own body.
+            // A recursive use from the function's own body: recorded,
+            // `USED` stays as it is ([basic.def.odr]/4 still makes it an
+            // odr-use).
+            if self.ast.odr_uses.is_on() && !self.in_discarded_statement() {
+                self.note_odr_use(first, Some(loc), OdrUseKind::Recursive);
+            }
             return;
         }
         let discarded = self.in_discarded_statement();
@@ -249,7 +273,7 @@ impl Sema<'_, '_> {
                     && self.ast.definition(first).is_some()
                     && !self.defer_default_use(f, loc)
                 {
-                    self.mark_used(f);
+                    self.mark_used_as(f, Some(loc), OdrUseKind::ConstEvalDefinition);
                 }
             }
         }
@@ -263,7 +287,7 @@ impl Sema<'_, '_> {
         self.note_imported_body_used(first);
         // A member function of a class template specialization is
         // instantiated ([temp.inst]/5).
-        self.mark_used_at(f, loc);
+        self.mark_used_at(f, loc, kind);
     }
 
     /// Defines and marks a constexpr defaulted special member of a
@@ -286,7 +310,7 @@ impl Sema<'_, '_> {
         let Some(class) = self.ast.decls.get(first).ctx() else { return };
         self.in_inst_context(class, |s| s.define_implicit_special(first, kind, loc));
         if self.ast.definition(first).is_some() && !self.defer_default_use(f, loc) {
-            self.mark_used(f);
+            self.mark_used_as(f, Some(loc), OdrUseKind::ConstEvalDefinition);
         }
     }
 

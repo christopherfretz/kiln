@@ -1,0 +1,7 @@
+odr-use not-used - "K::K()"
+odr-use not-used - "K::~K()"
+odr-use not-used - "K::operator new(unsigned long)"
+odr-use not-used - "K::operator delete(void *)"
+odr-use not-used - "K::operator new[](unsigned long)"
+odr-use not-used - "K::operator delete[](void *)"
+odr-use not-used - "user(K *)"

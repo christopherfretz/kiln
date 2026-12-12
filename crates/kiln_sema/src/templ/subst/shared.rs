@@ -56,6 +56,8 @@ impl Sema<'_, '_> {
         {
             if let Some(ule) = defer_ule {
                 self.defer_shared_template_id_use(ule, x, d, loc, kind == ExprKind::DeclRefExpr);
+            } else if matches!(kind, ExprKind::DeclRefExpr | ExprKind::MemberExpr) {
+                self.mark_function_named(d, loc);
             } else {
                 self.mark_function_referenced(d, loc);
             }

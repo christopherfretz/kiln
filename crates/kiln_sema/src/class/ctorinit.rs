@@ -1333,6 +1333,11 @@ impl Sema<'_, '_> {
             s.report_no_builtin_declarations();
             s.flush_dangling_expr_attempts_at_eof();
         });
+        // Error recovery may have dropped an expression that held a use:
+        // an entity with no record is not `NotUsed` (spec/ast.md §29.6.6).
+        if self.ast.odr_uses.is_on() && self.diags.error_count() > 0 {
+            self.ast.odr_uses.set_invalid_unit();
+        }
     }
 
     /// The end of the translation unit: clang `CheckDelegatingCtorCycles`

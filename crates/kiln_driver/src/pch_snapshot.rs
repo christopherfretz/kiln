@@ -483,6 +483,10 @@ fn excluded(args: &Args) -> Args {
         // (spec/ast.md §24.6).
         fn_names: d.fn_names,
         dump_fn_names: d.dump_fn_names,
+        // The odr-use records are not carried: a consumer recording them
+        // marks the prefix unrecorded (spec/ast.md §29.6.6).
+        odr_uses: d.odr_uses,
+        dump_odr_uses: d.dump_odr_uses,
         dump_decl_extents: d.dump_decl_extents,
         dump_expr_extents: d.dump_expr_extents,
         dump_stmt_extents: d.dump_stmt_extents,
@@ -1804,6 +1808,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
+        (args.dump_odr_uses, "-fkiln-dump-odr-uses"),
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),
         (args.dump_stmt_extents, "-fkiln-dump-stmt-extents"),
         (args.dump_friend_forms, "-fkiln-dump-friend-forms"),

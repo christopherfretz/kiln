@@ -1,0 +1,7 @@
+odr-use used implicit "A::operator=(const A &)" witness 8:8 in "B::operator=(const B &)"
+odr-use not-used - "B::B(B &&)"
+odr-use not-used - "A::A(const A &)"
+odr-use unknown(trivial-destructor) - "A::~A()"
+odr-use used implicit "B::operator=(const B &)" witness 9:33 in "user(B &, const B &)"
+odr-use not-used - "B::operator=(B &&)"
+odr-use not-used - "user(B &, const B &)"

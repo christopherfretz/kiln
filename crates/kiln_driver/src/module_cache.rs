@@ -432,6 +432,9 @@ impl StdCache {
         // A module file carries no function-name spans (stage A).
         a.fn_names = false;
         a.dump_fn_names = false;
+        // A module file carries no odr-use records (spec/ast.md §29.6.6).
+        a.odr_uses = false;
+        a.dump_odr_uses = false;
         // `written_refs` and `written_ref_keys` stay: the module file
         // carries the table its build records (spec/ast.md §18.10.2,
         // §18.14.5), keyed apart below.

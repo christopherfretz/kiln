@@ -473,6 +473,7 @@ impl CodegenJob<'_> {
             written_ref_marks: a.written_ref_marks,
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
+            odr_uses: a.odr_uses,
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             decl_extents: a.decl_extents,
@@ -602,6 +603,9 @@ impl CodegenJob<'_> {
         out.dumps.push_str(&tu.cfg_dump);
         if a.dump_used_but_undefined {
             crate::used_undefined::dump(&tu.ast, sm, &mut out.dumps);
+        }
+        if a.dump_odr_uses {
+            out.dumps.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));
         }
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));

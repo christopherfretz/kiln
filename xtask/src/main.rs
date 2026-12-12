@@ -28,6 +28,7 @@ mod layout_lint;
 mod libcxx;
 mod libstdcxx;
 mod local_paths;
+mod odr_use_lint;
 mod oracle;
 mod pgo;
 mod position_lint;

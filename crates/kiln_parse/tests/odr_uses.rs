@@ -1,0 +1,245 @@
+//! The odr-use probe table (WP-5133, spec/ast.md §29.6.9): every annotated
+//! entity of `odr_uses/probes.cpp` against the standard's answer, at
+//! `-fclang-compat=19` and `22`. No row may be an under-approximation
+//! (`NotUsed` for an odr-used entity), and each row must answer as its tag
+//! says.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use kiln_ast::dump::AstNames;
+use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
+use kiln_lex::Std;
+use kiln_parse::{OdrUnknown, OdrUse, OdrUseKind, OdrUseState, ParseOptions, parse_file};
+use kiln_sema::target::{Arch, Target};
+use kiln_source::SourceManager;
+use kiln_source::symbol::Interner;
+
+const SOURCE: &str = include_str!("odr_uses/probes.cpp");
+
+/// The design's group sizes (docs/design/wp-5133-odr-use-contract.md §4).
+const GROUPS: &[(&str, usize)] = &[
+    ("variables", 36),
+    ("functions", 62),
+    ("implicit", 75),
+    ("coroutines", 16),
+    ("templated", 21),
+    ("instantiated", 49),
+    ("recursion", 9),
+];
+
+/// The totals at compat 22: exact, over-approximate, unknown.
+const EXPECTED: [usize; 3] = [256, 11, 1];
+
+/// One annotated row: its group, tag and the entity's key (as the dump
+/// prints it, escapes included).
+struct Row<'a> {
+    group: &'a str,
+    tag: &'a str,
+    key: String,
+}
+
+fn rows() -> Vec<Row<'static>> {
+    let mut out = Vec::new();
+    let mut group = "";
+    for (i, line) in SOURCE.lines().enumerate() {
+        if let Some(g) = line.strip_prefix("//# group ") {
+            group = g.trim();
+            continue;
+        }
+        let mut rest = line;
+        while let Some(k) = rest.find(" @") {
+            rest = &rest[k + 2..];
+            let Some((tag, after)) = rest.split_once(" \"") else { break };
+            if !matches!(tag, "Y" | "N" | "N+" | "N~" | "Y?") {
+                continue;
+            }
+            let mut end = 0;
+            let bytes = after.as_bytes();
+            while end < bytes.len() && bytes[end] != b'"' {
+                end += if bytes[end] == b'\\' { 2 } else { 1 };
+            }
+            let key = after[..end].replace("@LINE", &(i + 1).to_string());
+            out.push(Row { group, tag, key });
+            rest = &after[end..];
+        }
+    }
+    out
+}
+
+/// The dump's state per key (`odr-use <state> <kinds> "<key>" ...`).
+fn answers(dump: &str) -> BTreeMap<String, (String, String)> {
+    let mut out = BTreeMap::new();
+    for line in dump.lines() {
+        let Some(rest) = line.strip_prefix("odr-use ") else { continue };
+        let Some((state, rest)) = rest.split_once(' ') else { continue };
+        let Some((kinds, rest)) = rest.split_once(" \"") else { continue };
+        let bytes = rest.as_bytes();
+        let mut end = 0;
+        while end < bytes.len() && bytes[end] != b'"' {
+            end += if bytes[end] == b'\\' { 2 } else { 1 };
+        }
+        out.insert(rest[..end].to_owned(), (state.to_owned(), kinds.to_owned()));
+    }
+    out
+}
+
+/// Parses `src` at `version`, recording when `record`; returns the
+/// answer per entity key and the error count.
+fn parse_at(
+    src: &str,
+    version: u32,
+    record: bool,
+) -> (BTreeMap<String, Option<OdrUse>>, String, usize) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("probes.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let dopts = DiagOptions { clang_compat: version, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+    let opts = ParseOptions {
+        clang_compat: version,
+        std: Std::Cxx20,
+        odr_uses: record,
+        ..ParseOptions::default()
+    };
+    let ast = parse_file(&sm, &interner, file, &engine, Target::for_arch(Arch::X86_64), &opts);
+    let errors =
+        sink.take().into_iter().filter(|d| matches!(d.level, Level::Error | Level::Fatal)).count();
+    let names = AstNames::for_keys(&ast, &sm);
+    let mut by_key = BTreeMap::new();
+    for d in ast.decls.ids() {
+        if ast.first(d) == d {
+            by_key.insert(names.decl_key(d), ast.odr_use(d));
+        }
+    }
+    (by_key, kiln_ast::odr_uses::dump(&ast, &sm, Some(file)), errors)
+}
+
+fn dump_at(version: u32) -> String {
+    let (_, dump, errors) = parse_at(SOURCE, version, true);
+    assert_eq!(errors, 0, "kiln {version}: the probes have errors");
+    dump
+}
+
+fn state(answers: &BTreeMap<String, Option<OdrUse>>, key: &str) -> Option<OdrUseState> {
+    answers.get(key).unwrap_or_else(|| panic!("no entity {key}")).map(|a| a.state)
+}
+
+/// The fail-closed rule (spec/ast.md §29.6.6) at the query: recording off
+/// answers `Unknown(not-recorded)` for every entity, a unit with errors
+/// answers `Unknown(invalid-unit)` for an entity without a record, and a
+/// declaration that is no entity answers `None`.
+#[test]
+fn fail_closed_answers() {
+    let src = "void used(); void unused(); struct S { int field; };\n\
+               void user() { used(); }\n";
+    for version in [19, 22] {
+        let (on, _, errors) = parse_at(src, version, true);
+        assert_eq!(errors, 0);
+        assert_eq!(state(&on, "used()"), Some(OdrUseState::Used));
+        assert_eq!(state(&on, "unused()"), Some(OdrUseState::NotUsed));
+        assert_eq!(state(&on, "S::field"), None, "a non-static data member is no entity");
+        let w = on["used()"].and_then(|a| a.witness).expect("a witness");
+        assert_eq!(w.kind, OdrUseKind::Named);
+        let (off, _, _) = parse_at(src, version, false);
+        for key in ["used()", "unused()", "user()"] {
+            assert_eq!(
+                state(&off, key),
+                Some(OdrUseState::Unknown(OdrUnknown::NotRecorded)),
+                "{key} with recording off"
+            );
+        }
+        let bad = format!("{src}int broken = undeclared_name;\n");
+        let (inv, _, errors) = parse_at(&bad, version, true);
+        assert!(errors > 0);
+        assert_eq!(state(&inv, "used()"), Some(OdrUseState::Used), "a record still answers");
+        assert_eq!(state(&inv, "unused()"), Some(OdrUseState::Unknown(OdrUnknown::InvalidUnit)));
+    }
+}
+
+#[test]
+fn probe_table_has_no_under_approximation() {
+    let rows = rows();
+    let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in &rows {
+        *sizes.entry(r.group).or_default() += 1;
+    }
+    for &(g, n) in GROUPS {
+        assert_eq!(sizes.get(g).copied().unwrap_or(0), n, "rows in group {g}");
+    }
+    assert_eq!(rows.len(), 268);
+    let mut problems = Vec::new();
+    let mut table = String::new();
+    for version in [19, 22] {
+        let dump = dump_at(version);
+        let got = answers(&dump);
+        // Per group: exact, over-approximate, unknown.
+        let mut counts: BTreeMap<&str, [usize; 3]> = BTreeMap::new();
+        for r in &rows {
+            let Some((state, kinds)) = got.get(&r.key) else {
+                problems.push(format!("kiln {version}: no entity \"{}\"", r.key));
+                continue;
+            };
+            let c = counts.entry(r.group).or_default();
+            let std_used = matches!(r.tag, "Y" | "Y?");
+            let used = state == "used";
+            let unknown = state.starts_with("unknown");
+            if std_used && !used && !unknown {
+                problems.push(format!(
+                    "kiln {version}: UNDER-APPROXIMATION \"{}\": {state} {kinds}",
+                    r.key
+                ));
+                continue;
+            }
+            let want_ok = match r.tag {
+                "Y" => used,
+                "N" => state == "not-used",
+                "N+" | "N~" => used || unknown,
+                "Y?" => unknown,
+                _ => false,
+            };
+            if !want_ok {
+                problems.push(format!(
+                    "kiln {version}: \"{}\" tagged {} answers {state} {kinds}",
+                    r.key, r.tag
+                ));
+            }
+            if unknown {
+                c[2] += 1;
+            } else if used == std_used {
+                c[0] += 1;
+            } else {
+                c[1] += 1;
+            }
+        }
+        if version == 22 {
+            let mut all = [0; 3];
+            for &(g, n) in GROUPS {
+                let c = counts.get(g).copied().unwrap_or_default();
+                table.push_str(&format!(
+                    "{g:<14} {n:>3} rows: {:>3} exact, {:>2} over, {:>2} unknown\n",
+                    c[0], c[1], c[2]
+                ));
+                for i in 0..3 {
+                    all[i] += c[i];
+                }
+            }
+            table.push_str(&format!(
+                "{:<14} {:>3} rows: {:>3} exact, {:>2} over, {:>2} unknown\n",
+                "all",
+                rows.len(),
+                all[0],
+                all[1],
+                all[2]
+            ));
+            // The design's numbers (§4): 263 exact, 4 over and 1 unknown
+            // with the full plan. Until default member initializers and
+            // template units are tracked, the seven `N~` rows
+            // over-approximate as well.
+            assert_eq!(all, EXPECTED, "exact, over, unknown at compat 22\n{table}");
+        }
+    }
+    eprint!("{table}");
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}

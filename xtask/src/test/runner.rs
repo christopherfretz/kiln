@@ -514,6 +514,8 @@ impl Test<'_> {
                 "decl-extents:"
             } else if spec.fn_names.is_some() {
                 "fn-names:"
+            } else if spec.odr_uses.is_some() {
+                "odr-uses:"
             } else {
                 "pp-record:"
             };
@@ -1670,6 +1672,9 @@ impl Test<'_> {
         if spec.fn_names.is_some() && reports {
             cmd.arg("-fkiln-dump-fn-names");
         }
+        if spec.odr_uses.is_some() && reports {
+            cmd.arg("-fkiln-dump-odr-uses");
+        }
         if !spec.oven.is_empty() && reports {
             // Only kiln gets here (`evaluate` skips the rest). A stale report
             // must not pass for this compile's.
@@ -1688,7 +1693,10 @@ impl Test<'_> {
         if spec.inst_report.is_some() && reports {
             self.inst_report = Some(inst_report::extract(&stderr));
         }
-        if (spec.written_refs.is_some() || spec.decl_extents.is_some() || spec.fn_names.is_some())
+        if (spec.written_refs.is_some()
+            || spec.decl_extents.is_some()
+            || spec.fn_names.is_some()
+            || spec.odr_uses.is_some())
             && reports
         {
             self.written_refs = Some(o.stdout_str());
@@ -2369,6 +2377,9 @@ impl Test<'_> {
         }
         if let Some(rel) = &spec.fn_names {
             return self.check_dump(rel, "fn-names", "function-name span", false);
+        }
+        if let Some(rel) = &spec.odr_uses {
+            return self.check_dump(rel, "odr-uses", "odr-use", false);
         }
         Ok(())
     }
@@ -3647,6 +3658,8 @@ const KEYS_SWEEP_DROPPED: &[&[&str]] = &[
     &["-fkiln-dump-written-ref-census"],
     &["-fkiln-dump-decl-extents"],
     &["-fkiln-dump-fn-names"],
+    &["-fkiln-dump-odr-uses"],
+    &["-fkiln-odr-uses"],
     &["-fkiln-dump-expr-extents"],
     &["-fkiln-dump-stmt-extents"],
     &["-fkiln-written-refs"],
@@ -3749,6 +3762,7 @@ fn keys_sweep_spec(spec: &TestSpec) -> TestSpec {
     out.written_refs = None;
     out.decl_extents = None;
     out.fn_names = None;
+    out.odr_uses = None;
     out.inst_report = None;
     out.oven.clear();
     let mut args = Vec::with_capacity(spec.args.len());

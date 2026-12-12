@@ -20040,3 +20040,231 @@ tests). The constant evaluator's "declared here" note used a narrower copy
 of §29.1 that took an in-class static data member with an initializer for
 a definition:
 `tests/conformance/expr.const/declared-here-static-member-definition.cpp`.
+
+### 29.6 Is an entity odr-used by this unit (WP-5133)
+
+`Ast::odr_use(d) -> Option<OdrUse>` (`kiln_ast::odr_uses`, re-exported
+from `kiln_parse`) answers, on the finished unit, whether the function or
+variable `d` is odr-used by this translation unit ([basic.def.odr]/4-11).
+It is for a tooling client that unions the answer per entity across the
+units it compiles. `Used` and `Unknown` both count as used. The contract
+is that `NotUsed` is sound: no answer is `NotUsed` for an entity that the
+unit odr-uses. `Used` may over-approximate, and §29.6.7 lists every case
+where it does. The query reads records that sema makes at its one
+mark-used site (spec/sema.md §5.2 "Odr-use records (WP-5133)"). Recording
+is off by default. `ParseOptions::odr_uses`, `-fkiln-odr-uses`,
+`-fkiln-dump-odr-uses` and `FrontEndOptions::odr_uses` turn it on. With
+recording off the query answers `Unknown(not-recorded)`. When no query
+runs, recording costs nothing: each mark site tests one flag.
+
+#### 29.6.1 Entities
+
+The query takes any declaration of a function or a variable and answers
+for the entity (`Ast::first`). Functions include:
+
+- member functions, constructors, destructors, conversion functions,
+  operator functions and literal operators;
+- the members of closure types;
+- implicitly declared members;
+- specializations.
+
+Deduction guides are excluded. Variables include static data members,
+variable template specializations and block-scope variables. Every other
+declaration answers `None`: types, templates as such, non-static data
+members, enumerators, parameters, labels and structured bindings (the
+variable a structured binding is bound to is answered). A templated
+entity is answered through its specializations (§29.6.5).
+
+#### 29.6.2 The answer
+
+```rust
+pub enum OdrUseState { NotUsed, Used, Unknown(OdrUnknown) }
+pub struct OdrWitness { pub loc: Loc, pub holder: Option<DeclId>, pub kind: OdrUseKind }
+pub struct OdrUse {
+    pub state: OdrUseState,
+    pub kinds: OdrUseKinds,          // union of the kinds of every record
+    pub witness: Option<OdrWitness>, // the first record that makes the entity used
+    pub pattern: Option<OdrWitness>, // the first naming in a template definition
+}
+```
+
+`OdrUnknown`, the reason for `Unknown`, is a closed list. Its spellings are
+**stable across versions**: the dump prints them, a client may count by
+them, and a test (`odr_uses::tests::unknown_reasons_are_stable`) pins the
+full list. A new reason is a new variant with a new spelling. A spelling
+is never renamed or reused.
+
+| variant | spelling | when |
+|---|---|---|
+| `NotRecorded` | `not-recorded` | Recording was off. Or part of the unit came from a PCH prefix or module image without records, and the entity has no record of this unit: a restored or unrecorded prefix (§29.6.6), or an entity owned by an imported unit. |
+| `TrivialDestructor` | `trivial-destructor` | A trivial destructor. Sema returns before the mark for a trivial destructor, and code generation never calls one. |
+| `InvalidUnit` | `invalid-unit` | The unit has errors and the entity has no record. Error recovery may have dropped the expression that held a use. |
+
+`OdrUseState` prints as `not-used`, `used` and `unknown(<spelling>)`.
+
+#### 29.6.3 Witnesses and holders
+
+One witness is kept per entity: the first record with an odr kind. The
+witness's `loc` is the token that caused the mark: the name, or for an
+implicit use the construct that selected the function. A mark with no
+location of its own is located at the entity. The holder follows the rule
+of §18.15. It is the function whose body, mem-initializers or default
+arguments are being analysed (for a lambda body, the call operator; for
+an implicitly defined member, that member). Otherwise it is the variable
+or static data member whose initializer is being analysed. It is `None`
+at namespace or class scope outside an initializer, and in a
+template-head. A derived clause's witness (D1, D2) has no holder. The
+`pattern` witness is the first naming in a template definition (§29.6.5),
+with the same holder rule.
+
+#### 29.6.4 Kinds
+
+`OdrUseKinds` is a 16-bit set of `OdrUseKind`. The spellings are stable
+and pinned by `odr_uses::tests::kinds_are_stable`. The first twelve are
+odr kinds: any of them makes the entity used.
+
+| kind | spelling | meaning |
+|---|---|---|
+| `Named` | `named` | An id-expression, qualified name or member access names the entity: a call, an address, a reference binding, an odr-use of a variable. Member calls that sema builds for a protocol (range-`for` members, coroutine promise functions, a contextual conversion) carry it too. |
+| `Implicit` | `implicit` | Selected with no name of its own: an operator function, a conversion, a constructor or destructor of an object, temporary, base, member, array element, argument, or thrown or caught object, an allocation or deallocation function, a `cleanup` function, an inherited constructor, a member a defaulted function uses |
+| `DefaultArg` | `default-arg` | Named in a default argument that a call uses. The holder is the calling function. |
+| `DefaultMemberInit` | `default-member-init` | Named in a default member initializer that an initialization uses |
+| `Reflection` | `reflection` | A reflection operation took the address or the value |
+| `Recursive` | `recursive` | Named by the entity's own definition, and by nothing else at that mark |
+| `Imported` | `imported` | Replayed from the use marks of a module or header-unit image |
+| `ViaSpecialization` | `via-specialization` | A specialization, or a member of one, instantiated from this templated entity has an odr kind (the roll-up, §29.6.5) |
+| `Virtual` | `virtual` | D1 |
+| `ClassAllocation` | `class-allocation` | D2 |
+| `PatternInstantiated` | `pattern-instantiated` | D3: a pattern witness whose unit was instantiated |
+| `PatternUnheld` | `pattern-unheld` | D3: a pattern witness whose unit is not tracked, so the witness counts as a use (fail-closed) |
+| `Pattern` | `pattern` | Not an odr-use: named in a template definition (the pattern witness) |
+| `UnconsumedDefault` | `unconsumed-default` | Not an odr-use: named in a default member initializer that no initialization uses |
+| `ConstEvalDefinition` | `const-eval-definition` | Not an odr-use: a constexpr special member defined because constant evaluation may need it, in a template definition or a discarded statement |
+| `DefinitionOnly` | `definition-only` | Not an odr-use: `USED` set by a definition rather than a use. This covers an explicit instantiation definition of a variable, a synthesized defaulted comparison, and a deduction guide that deduced. |
+
+#### 29.6.5 When an entity is used
+
+`Used` is the union of the recorded marks and three derived clauses.
+
+- **Recorded marks.** Sema records every mark made while recording is on,
+  with its kind. A mark is never retracted. A mark's location in a
+  discarded statement or an unevaluated operand is never reached, because
+  sema skips those before the mark.
+- **D1.** A virtual member function that is not pure is used
+  ([basic.def.odr]/8), whether or not anything names it. Templated
+  members are covered by their specializations.
+- **D2.** A member `operator new` or `operator delete` of class `C` is
+  used when the unit defines a constructor of `C` or of a class derived
+  from `C`. A deallocation function is also used when the unit defines
+  such a destructor. A replaceable global allocation or deallocation
+  function (namespace scope, no placement parameter) is used when the
+  unit defines any constructor (for deallocation, also any destructor).
+  Implicit and instantiated definitions count. The clause does not run
+  the lookup.
+- **D3.** A name resolved in a potentially-evaluated position of a
+  template definition is a pattern witness. The witness is formed in the
+  template-definition branch of the mark site, outside a statement
+  already known to be discarded. Its unit is the outermost function that
+  encloses the naming. Until the units are tracked, every pattern witness
+  gives `PatternUnheld`, which is used. A pattern witness alone sets
+  `pattern` and the kind `Pattern`.
+- **Roll-up.** A record with an odr kind on a specialization, or on a
+  member of one, is also made on the end of its `instantiated_from`
+  chain, with kind `ViaSpecialization`. A query on the declaration that
+  the source wrote (the function template's pattern, the member of the
+  class template) is then one lookup. An explicit specialization has no
+  such link and is its own entity.
+
+A template definition odr-uses nothing ([temp.inst]). A use that only
+instantiations have is recorded when the specialization's definition is
+instantiated. Its holder is the specialization, and its location is the
+token in the template definition.
+
+#### 29.6.6 The fail-closed rule
+
+`NotUsed` is answered only when all of these hold:
+
+1. Recording was on from the first token of the unit.
+2. The entity has no record with an odr kind.
+3. No derived clause applies.
+4. The entity is in no `Unknown` class.
+5. The unit has no errors.
+
+The answer is formed in this order:
+
+| step | condition | answer |
+|---|---|---|
+| a | recording off | `Unknown(not-recorded)` |
+| b | an odr record | `Used` |
+| c | a derived clause applies | `Used` |
+| d | a trivial destructor | `Unknown(trivial-destructor)` |
+| e | the prefix is unrecorded, or a module unit other than this one owns the entity | `Unknown(not-recorded)` |
+| f | the unit has errors | `Unknown(invalid-unit)` |
+| g | otherwise | `NotUsed` |
+
+The prefix is unrecorded in two cases:
+
+- A PCH snapshot is restored. The snapshot carries no records.
+- The prefix was parsed in process without recording, and the consumer
+  turns recording on at `continue_preprocessed`.
+
+A module image's use marks are replayed as `Imported` records
+(`bmi_image::image_flags`, `mark_function_referenced_as` at the replay of
+defaulted members and function specializations). An entity owned by an
+imported unit has no records of its own, so without a replayed mark it
+answers `Unknown(not-recorded)`. The records are not part of a precompiled
+header's identity or of the module cache key (spec/driver.md).
+
+#### 29.6.7 Where the answer is not the standard's
+
+These are the over-approximations: `Used` where the standard has no
+odr-use. Every one is safe for the consumer.
+
+| case | why |
+|---|---|
+| `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
+| the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
+| D3, `PatternUnheld` | the unit kind is not tracked |
+| D2, a base's allocation function when the derived class whose constructor is defined declares its own | the clause does not run the lookup |
+| a speculative mark (a tentative parse, or a trial rolled back after a mark) | marks are never retracted |
+| a default member initializer's mark, made when the initializer is checked | the per-initializer consumed rule is not implemented yet |
+| `Imported` | a use in the interface counts in the importer |
+
+There is no known under-approximation.
+
+#### 29.6.8 Recording and the dump
+
+`-fkiln-dump-odr-uses` implies `-fkiln-odr-uses`. With `-fsyntax-only` it
+prints to the output, and with codegen to standard output before the IR.
+It prints one line per first declaration of a function or variable entity
+that is declared in the main file, in declaration order. Builtins and
+implicit variables are skipped. The line is:
+
+```
+odr-use <state> <kinds|-> "<key>" [witness <pos> [in "<holder key>"]] [pattern <pos>]
+```
+
+- `<kinds>` is the comma-separated spellings in bit order.
+- `<pos>` is `line:col` in the main file, or `file:line:col` with the base
+  name elsewhere.
+- The keys are the declaration keys of spec/types.md §12.1, with the base
+  name of the file in a closure's or unnamed tag's location.
+
+The harness directive is `odr-uses: <golden>` (spec/harness.md). The flag
+is outside the PCH identity, and a producer with the dump flag takes two
+passes. A module built in process for an importer records nothing.
+
+#### 29.6.9 Tests
+
+- `kiln_ast::odr_uses::tests`: `unknown_reasons_are_stable`,
+  `kinds_are_stable` and `first_odr_record_is_the_witness`.
+- `tests/conformance/basic.def.odr/odr-use/`: the matrix rows M1-M14, M16,
+  M19 and M20. Each row has a used twin and a clean twin. Each twin runs
+  at `-fclang-compat=22` and, in `clang19/`, at `-fclang-compat=19`, and
+  both levels check one golden.
+- `crates/kiln_parse/tests/odr_uses.rs`: the probe table. Each annotated
+  entity of `odr_uses/probes.cpp` is checked against the standard's
+  answer. The test reports how many answers are exact, over-approximate
+  and `Unknown`, and fails on any under-approximation.
+- `xtask` `odr_use_lint` (lint V3): `DeclFlags::USED` is written only in
+  `crates/kiln_sema/src/odr_uses.rs`.
