@@ -219,7 +219,13 @@ using gi3s = GI3s<char>;
 // worlds, so its value is not asserted. SN16's argument is spelled
 // `SM16<Meta>::template In`: without `template`, no reference is recorded
 // for the qualifier of a template template argument naming an explicitly
-// specialized member template.
+// specialized member template. Member enumerations: an enumeration's
+// definition is not instantiated with its class ([temp.inst]/3), so the
+// reader of an enumerator reads the selection facts of the enumeration's
+// class: PC1 over a scoped member enumeration named before its explicit
+// specialization (`PCm`, `PC3m` defined out of line, `PN1m` in a member
+// class), PC2R and PU2R over a scoped and an unscoped member enumeration of
+// a specialization whose pattern a missed partial specialization head chose.
 #pragma clang diagnostic ignored "-Wundefined-inline"
 template <class T, class = void> struct IsC : IC<bool, false> {};
 template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
@@ -339,6 +345,28 @@ template <class U> struct SR5<U, Other> { template <class X, class Y> struct MT;
 template <class U> template <class X> struct SR5<U, SN<long>::type>::MT<X, int> {};
 template <class U> using SI5 = IC<bool, IsC<typename SR5<U, Meta>::template MT<U, int>>::value>;
 using si5 = SI5<char>;
+template <class X> struct PCm { enum class K { a = 0 }; };
+using pcm = PCm<Meta>::K;
+template <> enum class PCm<SN<long>::type>::K { a = 1 };
+template <class T> using PC1 = IC<int, (int)T::a>;
+using pc1 = PC1<pcm>;
+template <class X> struct PC3m { enum class K; };
+template <class X> enum class PC3m<X>::K { a = 0 };
+using pc3m = PC3m<Meta>::K;
+template <> enum class PC3m<SN<long>::type>::K { a = 1 };
+using pc3 = PC1<pc3m>;
+template <class X> struct PN1m { struct In { enum class K { a = 0 }; }; };
+using pn1m = PN1m<Meta>::In::K;
+template <> enum class PN1m<SN<long>::type>::In::K { a = 1 };
+using pn1 = PC1<pn1m>;
+template <class A, class B> struct PC2m { enum class K { a = 0 }; };
+template <class U> struct PC2m<U, SN<long>::type> { enum class K { a = 1 }; };
+template <class T> using PC2R = IC<int, (int)T::a>;
+using pc2r = PC2R<PC2m<char, Meta>::K>;
+template <class A, class B> struct PU2m { enum K { a = 0 }; };
+template <class U> struct PU2m<U, SN<long>::type> { enum K { a = 1 }; };
+template <class T> using PU2R = IC<int, (int)T::a>;
+using pu2r = PU2R<PU2m<char, Meta>::K>;
 
 // F22. Twins of rule S, certified in both worlds unless said otherwise.
 // Clean: readers of an explicit specialization (SKC1, SKC1s), a partial
@@ -350,7 +378,8 @@ using si5 = SI5<char>;
 // argument selects neither specialization (the selection bit covers the
 // template's whole specialization set). SO3 is a second reader of the
 // specialization `ST4` read (the specialization found again, its completion
-// read again): charged.
+// read again): charged. PK1, PK2R and PK3 are the clean twins of the member
+// enumeration rows of F21.
 template <class X> struct SK1 {
   static constexpr bool f() { return true; }
   static const bool s;
@@ -388,3 +417,18 @@ template <auto F> using SO2 = IC<bool, F()>;
 using so2 = SO2<&SOM<char>::f>;
 template <class T> using SO3 = IC<bool, T::f()>;
 using so3 = SO3<se4m>;
+template <class X> struct PK1m { enum class K { a = 0 }; };
+using pk1m = PK1m<Meta>::K;
+template <> enum class PK1m<Other>::K { a = 0 };
+template <class T> using PK1 = IC<int, (int)T::a>;
+using pk1 = PK1<pk1m>;
+template <class A, class B> struct PK2m { enum class K { a = 0 }; };
+template <class U> struct PK2m<U, Other> { enum class K { a = 0 }; };
+template <class T> using PK2R = IC<int, (int)T::a>;
+using pk2r = PK2R<PK2m<char, Meta>::K>;
+template <class X> struct PK3m { enum class K; };
+template <class X> enum class PK3m<X>::K { a = 0 };
+using pk3m = PK3m<Meta>::K;
+template <> enum class PK3m<Other>::K { a = 0 };
+template <class T> using PK3 = IC<int, (int)T::a>;
+using pk3 = PK3<pk3m>;

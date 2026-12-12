@@ -14422,11 +14422,17 @@ Over-reporting is acceptable; under-reporting is a defect.
     member template it was instantiated from), and the selection bit and mark of every class
     enclosing C, whenever C's name was formed. A qualifier at namespace scope is held and excused as
     for a class in `extent_miss` (above).
-  - A use of a member of class C that requests no completion of C in the reader reads the selection
-    bit and mark of C and of every class enclosing it: a member function, static data member, member
-    template or member alias template passed as a template argument (`Sema::probe_named_extent`), a
-    function reached through the call closure of a constant evaluation, and a static data member a
-    variable's initializer reads.
+  - A use of a member of class C reads the selection bit and mark of C and of every class enclosing
+    it, so a use that requests no completion of C in the reader (a member passed as a template
+    argument) reads them too: every use that names a member other than a class or class template
+    (those are read through their completion; `Sema::probe_named_extent`: a member function or
+    function template, a static data member or variable template, a typedef or alias member, a member
+    alias template, a member enumeration, or an enumerator of a member enumeration), a function
+    reached through the call closure of a constant evaluation, and a static data member or an
+    enumerator of a member enumeration that a variable's initializer reads. A member enumeration's
+    definition is not instantiated with its class ([temp.inst]/3; an explicit specialization of it
+    may follow the class's instantiation), so the reader of one of its enumerators steps over the
+    enumeration to its class (`Sema::class_selection_missed`).
   - A class specialization instantiated before a partial specialization was declared carries no mark
     and is not charged by that partial specialization (rule O).
   - Selection facts take part in late charges as the head bits do: a head part that ended clear while
@@ -14439,7 +14445,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   key that forms a name of the template after one of its explicit specializations missed (11 keys of
   the conformance suite's alias census), while the selection bit is read only where the class is
   completed or one of its members used. `extent-head-gaps.cpp` (F20 to F22) pins the readers, charged
-  in both worlds, and their clean and order twins.
+  in both worlds (the enumerator readers of F21: an explicit specialization of a scoped member
+  enumeration defined in or out of its class or in a member class, and a scoped or unscoped member
+  enumeration of a specialization a missed partial specialization head chose), and their clean and
+  order twins.
 
   **Known limits of rule S (WP-5143).** An out-of-line member declaration whose qualifier is chosen by
   a missed read among classes that are not specializations of one class template (non-template classes

@@ -8691,12 +8691,15 @@ impl Sema<'_, '_> {
     /// Rule S: whether what selects the definition of a member of class
     /// `c` missed: for `c` and each class enclosing it, its selection mark
     /// and, for a specialization of a class template, the template's
-    /// selection bit ([`Self::template_selection_bit`]). Read by a use of a
-    /// member that requests no completion of `c` (a member function, static
-    /// data member, member template or member alias template passed as a
-    /// template argument, a function reached through the call closure of a
-    /// constant evaluation, a static data member a variable's initializer
-    /// reads) and, for the classes enclosing a class, by its completion.
+    /// selection bit ([`Self::template_selection_bit`]). A member
+    /// enumeration `c` (the parent of an enumerator) is stepped over to its
+    /// class. Read by a use of a member that requests no completion of `c`
+    /// (a member function, static data member, enumerator of a member
+    /// enumeration, member template or member alias template a use names,
+    /// [`Self::probe_named_extent`]; a function reached through the call
+    /// closure of a constant evaluation; a static data member or enumerator
+    /// a variable's initializer reads) and, for the classes enclosing a
+    /// class, by its completion.
     fn class_selection_missed(&self, c: Option<DeclId>, late: bool) -> bool {
         if self.no_selection_facts() {
             return false;
@@ -8704,6 +8707,13 @@ impl Sema<'_, '_> {
         let mut cur = c;
         for _ in 0..16 {
             let Some(p) = cur else { return false };
+            // A member enumeration (an enumerator's parent) is not
+            // instantiated with its class ([temp.inst]/3): what selects its
+            // definition is its enclosing class's.
+            if self.kind_of(p) == DeclKind::Enum {
+                cur = self.ast.semantic_parent(p);
+                continue;
+            }
             if !matches!(
                 self.kind_of(p),
                 DeclKind::CXXRecord

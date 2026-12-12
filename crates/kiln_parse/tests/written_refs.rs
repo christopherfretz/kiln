@@ -39589,10 +39589,12 @@ const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
 /// Rule S (WP-5142, F20 to F22 of `extent-head-gaps.cpp`, spec/ast.md
 /// §18.14.11): the readers of a class template's selection facts charge in
 /// both worlds while their values flip. F20 holds the former known gaps of
-/// the head bits (WP-5106 round 4); F21 the other P, N and I forms; F22 the
-/// order twin committed after the explicit specialization (`SO2`) and a
-/// second reader of a specialization (`SO3`).
-const WP5142_RULE_S_CHARGED: [&str; 29] = [
+/// the head bits (WP-5106 round 4); F21 the other P, N and I forms, and the
+/// readers of an enumerator of a member enumeration (whose definition is not
+/// instantiated with its class); F22 the order twin committed after the
+/// explicit specialization (`SO2`) and a second reader of a specialization
+/// (`SO3`).
+const WP5142_RULE_S_CHARGED: [&str; 34] = [
     // F20.
     "alias:GT1<GE1<Meta>>",
     "alias:GT3<GE3<Meta>>",
@@ -39624,6 +39626,12 @@ const WP5142_RULE_S_CHARGED: [&str; 29] = [
     "alias:SI2s<char>",
     "alias:SI2f<char>",
     "alias:SI5<char>",
+    // F21, member enumerations.
+    "alias:PC1<PCm<Meta>::K>",
+    "alias:PC1<PC3m<Meta>::K>",
+    "alias:PC1<PN1m<Meta>::In::K>",
+    "alias:PC2R<PC2m<char, Meta>::K>",
+    "alias:PU2R<PU2m<char, Meta>::K>",
     // F22, order and a second reader.
     "alias:SO2<(bool (*)())&SOM<char>::f()>",
     "alias:SO3<SE4<Meta>>",
@@ -39631,9 +39639,10 @@ const WP5142_RULE_S_CHARGED: [&str; 29] = [
 
 /// The twins of rule S (WP-5142, F22 of `extent-head-gaps.cpp`), certified
 /// in both worlds: clean explicit and partial specializations, a reader of
-/// another specialization than one whose body misses, and a key committed
-/// before the explicit specialization that misses (`SO1`).
-const WP5142_RULE_S_TWINS: [&str; 7] = [
+/// another specialization than one whose body misses, a key committed
+/// before the explicit specialization that misses (`SO1`), and the clean
+/// twins of the member enumeration rows.
+const WP5142_RULE_S_TWINS: [&str; 10] = [
     "alias:SKC1<(bool (*)())&SK1<Meta>::f()>",
     "alias:SKC1s<(const bool &)SK1<Meta>::s>",
     "alias:SKC2<(bool (*)())&SK2<char, Meta>::f()>",
@@ -39641,6 +39650,9 @@ const WP5142_RULE_S_TWINS: [&str; 7] = [
     "alias:SKA4b<SK4<char>>",
     "alias:SKA5<SK5<Meta>>",
     "alias:SO1<(bool (*)())&SOM<char>::f()>",
+    "alias:PK1<PK1m<Meta>::K>",
+    "alias:PK2R<PK2m<char, Meta>::K>",
+    "alias:PK3<PK3m<Meta>::K>",
 ];
 
 /// The known limit of rule S (WP-5143, F20 of `extent-head-gaps.cpp`,
@@ -39773,6 +39785,9 @@ static_assert(si1f::value == {m} && si1c::value == {m} && si1m::value == {m});
 static_assert(si2s::value == {m} && si2f::value == {m} && si5::value == {m});
 static_assert(skc1::value && skc1s::value && skc2::value);
 static_assert(ska4::value && ska4b::value && ska5::value && !so1::value && !so2::value);
+static_assert((pc1::value == 1) == {m} && (pc3::value == 1) == {m} && (pn1::value == 1) == {m});
+static_assert((pc2r::value == 1) == {m} && (pu2r::value == 1) == {m});
+static_assert(pk1::value == 0 && pk2r::value == 0 && pk3::value == 0);
 ";
 
 /// WP-5068 round 6: the head gaps charge in both worlds at compat 19 and 22
