@@ -118,6 +118,15 @@ impl Sema<'_, '_> {
         n.kind() == ExprKind::RecoveryExpr || self.is_error_type(n.ty())
     }
 
+    /// Whether `x`, the result of a copy-initialization, failed in a
+    /// SFINAE context ([temp.deduct.general]/8): an error expression built
+    /// while the innermost trap is a SFINAE context, so the enclosing
+    /// expression fails the substitution in the immediate context instead
+    /// of being built over the recovery (WP-5119).
+    pub(crate) fn failed_in_sfinae(&self, x: ExprId) -> bool {
+        self.is_err_expr(x) && self.trap_now() == Some(crate::subst_failed::Trap::Sfinae)
+    }
+
     fn is_bitfield(&self, e: ExprId) -> bool {
         self.ast.exprs.get(e).object_kind() == ObjectKind::BitField
     }
@@ -7522,6 +7531,21 @@ impl Sema<'_, '_> {
                             } else {
                                 self.propagate_selection_attempts(probe_attempts);
                             }
+                        }
+                        // [temp.deduct.general]/8: in a SFINAE context, an
+                        // argument whose copy-initialization failed (no
+                        // viable or a deleted converting constructor, an
+                        // inaccessible one) is a substitution failure in
+                        // the immediate context, so the call fails as the
+                        // class-source path's does, and no call is built
+                        // over the recovered argument for a partial
+                        // match's root to hold (a scoped enumeration
+                        // converted through a converting constructor,
+                        // WP-5119). Outside one the call is still built
+                        // over the recovery (clang keeps the call after an
+                        // access error).
+                        if self.failed_in_sfinae(x) {
+                            return None;
                         }
                         conv_args.push(x);
                         continue;
