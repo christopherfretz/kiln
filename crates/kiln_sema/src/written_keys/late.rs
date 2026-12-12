@@ -12,8 +12,9 @@
 //! So a charge that can still arrive late stays pending until the end of
 //! the unit, in a graph of wait edges ([`LateBits`]). A holder (key scope,
 //! extent, deduced-default attempt) keeps the edges of what it relied on
-//! directly: a certified key its extent conserved (`Key`), or the vertex of
-//! a pending bit it read clear (`Vertex`). A holder that closes clear
+//! directly: a certified key its extent conserved or whose base-specifier
+//! choice it read (`Key`), or the vertex of a pending bit it read clear
+//! (`Vertex`). A holder that closes clear
 //! without a key of its own gives the holder below one edge for all of
 //! them: an extent publishes its bit as a pending vertex, and any other
 //! holder wraps its edges in a vertex. A key holder keeps its edges with

@@ -14084,7 +14084,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   template's default template argument, a partial or explicit specialization's template-argument
   list, WP-5106) leaves the head bits its miss would set pending on one vertex for its waits, and the
   readers of a head bit (a specialization name formed, a pattern chosen) read a pending one, so a name
-  that selects an explicit specialization declared with a late-charged argument is charged with it. The waits form a graph of edges, never copied lists: a
+  that selects an explicit specialization declared with a late-charged argument is charged with it. A read of a
+  class's base-specifier choice (rule B) that finds the class's `BaseClause` key certified waits on that key
+  (WP-5151): the key holds the choice's charge, never the class's own bit (D2), so a holder that read the
+  choice before a late charge of the key (a function template specialization whose signature reads
+  `and_<T>::value`, then found in the memo by a consumer) is charged with it, as a key holder that records
+  the delegation to the key is. The waits form a graph of edges, never copied lists: a
   holder keeps one edge per thing it relied on directly, to a certified key it conserved or to the
   *vertex* of a pending bit it read clear (where a set bit would have charged it). A key holder keeps
   its edges with its key when it commits; an extent holder that ends clear publishes its bit as
