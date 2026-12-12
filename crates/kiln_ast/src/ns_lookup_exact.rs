@@ -48,7 +48,7 @@ pub struct ProjectedNamespace {
 pub enum RequalTag {
     /// This spelling introduced a tag.
     DeclaresTag,
-    /// This spelling found a tag declared only by elaborated specifiers that move.
+    /// At this spelling, the tag depends on an elaborated declaration that moves.
     FindsMovedTag,
 }
 
@@ -1000,7 +1000,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// whether its declaration exists.
     ///
     /// # Errors
-    /// The location or the elaborated-use table is unavailable.
+    /// The location, the elaborated-use table, or the tag's projected owner
+    /// is unavailable.
     pub fn tag_at(&self, at: Loc) -> Result<Option<RequalTag>, NsViewError> {
         let view = &self.view;
         let (table, site) = self.tag_evidence_at(at)?;
@@ -1010,21 +1011,53 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         };
         let ast = view.ast;
         let entity = ast.strip_shadow(found);
+        let introductions = |d| {
+            table.by_name.get(&row.name).into_iter().flatten().map(|&i| i as usize).filter(
+                move |&index| {
+                    matches!(
+                        table.uses[index].outcome,
+                        ElaboratedOutcome::Declared(declared) if declared == d
+                    )
+                },
+            )
+        };
         if let Some(split) = &self.split {
-            let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+            let refuse = NsViewError::Unanswerable(entity);
+            let exact = view.exact.as_ref().ok_or(refuse)?;
+            let mut moves = false;
             for d in ast.redecls_of(entity) {
-                if matches!(split.decl_scope(ast, exact.sm, d)?, NsRef::New(_)) {
-                    return Err(NsViewError::Unanswerable(entity));
+                moves |= matches!(split.decl_scope(ast, exact.sm, d)?, NsRef::New(_));
+            }
+            if moves {
+                let Some(owner @ NsRef::New(_)) = self.projected_owner(entity)? else {
+                    return Err(refuse);
+                };
+                // A moved unqualified elaborated specifier can find a tag
+                // it used to declare. Only an independent declaration already
+                // visible at this use supports the projected lookup.
+                for d in ast.redecls_of(entity) {
+                    let decl = ast.decls.get(d);
+                    if d.index() <= row.before
+                        && !decl.flags().intersects(DeclFlags::INVALID | DeclFlags::IMPLICIT)
+                        && decl.misc().friend() == FriendKind::None
+                        && ast.module_visible_redecl(d, self.module_visibility()) == Some(d)
+                        && ast
+                            .decl_extent(d)
+                            .is_some_and(|extent| is_before_in_tu(exact.sm, extent.name.lo, site))
+                        && split.decl_scope(ast, exact.sm, d)? == owner
+                        && introductions(d).next().is_none()
+                    {
+                        return Ok(None);
+                    }
                 }
+                return Ok(Some(RequalTag::FindsMovedTag));
             }
         }
         let edits = view.tag_edits(table);
         let moved_elaborated_decl = |d: DeclId| {
-            table.by_name.get(&row.name).into_iter().flatten().any(|&index| {
-                let site = &table.uses[index as usize];
-                matches!(site.outcome, ElaboratedOutcome::Declared(declared) if declared == d)
-                    && (edits.removed.contains(&(index as usize))
-                        || !view.rehomed_around(site.context).is_empty())
+            introductions(d).any(|index| {
+                edits.removed.contains(&index)
+                    || !view.rehomed_around(table.uses[index].context).is_empty()
             })
         };
         Ok(ast.redecls_of(entity).all(moved_elaborated_decl).then_some(RequalTag::FindsMovedTag))

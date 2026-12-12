@@ -4029,6 +4029,17 @@ path certifies the program produced by applying all of the proposed
 edits, including effects on preprocessing
 and declaration identity.
 
+An elaborated type-specifier may name a tag in a namespace that the split
+creates (WP-5192). A tag that moves into that namespace needs one projected
+owner and an independent declaration in that owner before the use. A tag
+that relies on a moved elaborated specifier to introduce it at that point
+gives `FindsMovedTag`, including when a standalone declaration comes later.
+The proposed spelling still has to find the original tag by elaborated
+type lookup, which ignores non-type names ([basic.lookup.elab],
+[dcl.type.elab]). An opaque enum declaration has its own declarator
+rules. Adding qualification to its name gives `DeclaratorId`
+([dcl.enum]).
+
 ###### Retained openings after a namespace split (WP-4697)
 
 `RequalSession::with_retained_openings` projects the retained side of an in-place
