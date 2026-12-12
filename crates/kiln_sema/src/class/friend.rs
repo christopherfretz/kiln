@@ -330,6 +330,38 @@ impl Sema<'_, '_> {
         cs.iter().any(|&c| self.expr_names_enclosing(c, max_depth, &enclosing_records, 0))
     }
 
+    /// Whether the template head of `t`, a friend template of a templated
+    /// class, names the enclosing class's template parameters
+    /// (`template <V v> friend struct Y;`): it is then checked against the
+    /// template it redeclares only in each specialization ([temp.friend]/1).
+    pub(crate) fn friend_head_names_enclosing(&self, t: DeclId) -> bool {
+        let Some(info) = self.ast.template_info(t).copied() else { return false };
+        let l = *self.ast.templates.param_list(info.params);
+        if l.depth == 0 {
+            return false;
+        }
+        let mut enclosing_records = Vec::new();
+        let mut cur = info.pattern.and_then(|p| self.ast.decls.lexical_ctx(p));
+        while let Some(c) = cur {
+            match self.kind_of(c) {
+                DeclKind::CXXRecord | DeclKind::ClassTemplatePartialSpecialization => {
+                    if self.in_templated_class(Some(c)) {
+                        enclosing_records.push(self.ast.first(c));
+                    }
+                }
+                DeclKind::TranslationUnit | DeclKind::Namespace => break,
+                _ => {}
+            }
+            cur = self.ast.decls.get(c).ctx();
+        }
+        self.template_param_list_names_enclosing(
+            info.params,
+            u32::from(l.depth),
+            &enclosing_records,
+            0,
+        )
+    }
+
     fn parm_names_enclosing(&self, p: DeclId, max_depth: u32) -> bool {
         self.ast.template_parm(p).is_some_and(|i| u32::from(i.depth) < max_depth)
     }

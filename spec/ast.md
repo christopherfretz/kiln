@@ -4096,8 +4096,9 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     entity's definition).
   - A friend of a templated class's pattern that is the **first
     declaration** of its entity (an unqualified friend function whose type
-    does not depend on the class's parameters, or friend class template,
-    not a definition, found by no lookup) keys that entity
+    does not depend on the class's parameters, or friend class template
+    whose template head does not name them, not a definition, found by no
+    lookup) keys that entity
     ([temp.friend]/1, [namespace.memdef]/3): the first namespace-scope
     declaration that redeclares it (one the friend, declared there, would
     redeclare: same name and type, or the same class-key kind) joins the
@@ -4119,7 +4120,10 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     first declaration keeps two keys with the later namespace template: a
     function template's specializations are made from its first
     declaration's pattern, which, a friend's, is a level deeper than the
-    namespace template's (its parameters follow the enclosing class's).
+    namespace template's (its parameters follow the enclosing class's). A
+    friend class template whose head names the class's parameters
+    (`template <V v> friend struct Y;`) is matched only in each
+    specialization (WP-3781), and a later `Y` keeps its own key too.
   - `Ast::friend_entity(fd)` answers, for a `Friend` declaration, which
     entity it declares (`kiln_ast::friend_form::FriendEntity`):
     `Redeclares(first)` for a friend that redeclares, or (qualified) names, an

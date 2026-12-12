@@ -14029,9 +14029,11 @@ impl Sema<'_, '_> {
         self.friend_class_template = self.finish_template_pattern(d);
         if dependent {
             self.link_pattern_friend_class_template(d, prev, keyword);
-            // A first declaration: a later class template of `ns` joins it.
+            // A first declaration: a later class template of `ns` joins it,
+            // unless its head is matched only per specialization (WP-3781).
             if let Some(t) = self.friend_class_template
                 && self.ast.first(t) == t
+                && !self.friend_head_names_enclosing(t)
             {
                 let ns = self.ast.redecl_context(ns);
                 self.pattern_friend_class_firsts.entry((ns, n)).or_default().push(t);
