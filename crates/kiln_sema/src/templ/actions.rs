@@ -1917,8 +1917,10 @@ impl Sema<'_, '_> {
     /// none. An argument is bound by address when it is a glvalue
     /// designating a templated entity with static storage duration
     /// (`AstBuilder::designates_templated_static`: `s`, `arr[1]`, `st.b`)
-    /// and its parameter has reference type, or pointer type and the
-    /// argument is an array or function. The parameter needs the entity,
+    /// and its parameter has reference type, or pointer or placeholder
+    /// (`auto`, `decltype(auto)`) type and the argument is an array or
+    /// function that decays. The parameters of a template template
+    /// parameter `TT` decide for `TT<s>`. The parameter needs the entity,
     /// and each specialization of the enclosing template has its own
     /// ([temp.dep.constexpr]/5; clang's `Declaration` argument is
     /// dependent when the declaration's context is), whatever its type or
@@ -1941,8 +1943,23 @@ impl Sema<'_, '_> {
         if !args.iter().any(|&a| candidate(self, a).is_some()) {
             return None;
         }
-        let d = self.ast.types.template_decl(name)?;
-        let params = self.template_params(self.head_template(d));
+        // `TT<s>` for a template template parameter `TT`: its own
+        // parameters decide, and substituting `TT` forms the
+        // specialization again with that specialization's entity.
+        let d = match self.ast.types.template_decl(name) {
+            Some(d) => d,
+            None => match self.ast.types.template_name_view(name) {
+                TemplateName::TemplateTemplateParm { decl, .. } => decl,
+                _ => return None,
+            },
+        };
+        let params = if self.kind_of(d) == DeclKind::TemplateTemplateParm {
+            let list = self.ast.template_parm(d).and_then(|x| x.params)?;
+            let l = *self.ast.templates.param_list(list);
+            self.ast.lists.iter::<DeclId>(l.params).collect()
+        } else {
+            self.template_params(self.head_template(d))
+        };
         let pack_at =
             params.iter().position(|&p| self.ast.template_parm(p).is_some_and(|x| x.pack));
         let mut out: Option<Vec<TemplateArg>> = None;
@@ -1963,10 +1980,10 @@ impl Sema<'_, '_> {
                 pty = pattern;
             }
             let ety = self.ety(expr);
+            let decays = self.ast.types.is_array(ety) || self.ast.types.is_function(ety);
             let by_address = self.ast.types.is_reference(pty)
-                || (self.ast.types.is_pointer(pty)
-                    && (self.ast.types.is_array(ety) || self.ast.types.is_function(ety)))
-                || self.reference_after_prior_args(d, &params, &args[..i], p, pty, expr);
+                || (decays && (self.ast.types.is_pointer(pty) || self.is_undeduced_auto(pty)))
+                || self.address_after_prior_args(d, &params, &args[..i], p, pty, expr, decays);
             if by_address {
                 let arg = self.builder().template_arg_by_address(expr);
                 out.get_or_insert_with(|| args.to_vec())[i] = arg;
@@ -1977,7 +1994,8 @@ impl Sema<'_, '_> {
 
     /// Whether the type `pty` of non-type parameter `p` of template
     /// `tmpl`, which is not a reference as declared, is one for argument
-    /// `expr` given the written arguments `prior` before it: a type
+    /// `expr` (or a pointer, when `expr` is an array or function that
+    /// `decays`) given the written arguments `prior` before it: a type
     /// parameter of the same list given a reference type (`D<int &, s>`
     /// for `template<class U, U v>`), `decltype(auto)` given a
     /// parenthesized lvalue (`DA<(s)>`, [dcl.type.decltype]/1), or a type
@@ -1986,7 +2004,8 @@ impl Sema<'_, '_> {
     /// dependent or follows a parameter pack. That substitution runs in a
     /// SFINAE frame: a failure is diagnosed where the argument is
     /// converted, as before.
-    fn reference_after_prior_args(
+    #[allow(clippy::too_many_arguments, reason = "the parameter, its list and the argument")]
+    fn address_after_prior_args(
         &mut self,
         tmpl: DeclId,
         params: &[DeclId],
@@ -1994,12 +2013,18 @@ impl Sema<'_, '_> {
         p: DeclId,
         pty: QualType,
         expr: ExprId,
+        decays: bool,
     ) -> bool {
+        let binds = |s: &Self, t: QualType| {
+            s.ast.types.is_reference(t) || (decays && s.ast.types.is_pointer(t))
+        };
         match self.ast.types.view(pty.ty()) {
             TypeView::TemplateTypeParm(d) => {
-                return params.iter().position(|&q| q == d).and_then(|j| prior.get(j)).is_some_and(
-                    |&a| matches!(a.view(), ArgView::Type(t) if self.ast.types.is_reference(t)),
-                );
+                return params
+                    .iter()
+                    .position(|&q| q == d)
+                    .and_then(|j| prior.get(j))
+                    .is_some_and(|&a| matches!(a.view(), ArgView::Type(t) if binds(self, t)));
             }
             TypeView::Auto { keyword: kiln_ast::types::AutoKeyword::DecltypeAuto, .. } => {
                 return self.ignore_parens(expr) != expr;
@@ -2007,6 +2032,7 @@ impl Sema<'_, '_> {
             _ => {}
         }
         if !self.is_instantiation_dependent_type(pty)
+            || self.kind_of(tmpl) == DeclKind::TemplateTemplateParm
             || prior.len() > params.len()
             || prior.iter().any(|&a| {
                 !matches!(a.view(), ArgView::Type(_) | ArgView::Expr { .. } | ArgView::Template(_))
@@ -2023,9 +2049,7 @@ impl Sema<'_, '_> {
         let loc = self.eloc(expr);
         let kind = crate::templ::stack::FrameKind::DefaultArgChecking;
         self.in_sfinae(kind, head, None, loc, |s| s.nttp_type(head, depth, p, prior, loc))
-            .is_some_and(|(r, failed)| {
-                failed.is_ok() && r.is_ok_and(|t| self.ast.types.is_reference(t))
-            })
+            .is_some_and(|(r, failed)| failed.is_ok() && r.is_ok_and(|t| binds(self, t)))
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of template named")]

@@ -1765,6 +1765,9 @@ impl<'a> AstBuilder<'a> {
             let n = x.get(e);
             match n.kind() {
                 ExprKind::ParenExpr => e = x.operand(e),
+                // A parameter substituted with such an entity (an alias
+                // template's `R<r>` with `r` := `s`).
+                ExprKind::SubstNonTypeTemplateParmExpr => e = x.subst_replacement(e),
                 ExprKind::ImplicitCastExpr
                     if matches!(
                         x.cast_kind(e),
