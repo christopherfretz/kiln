@@ -21,7 +21,9 @@
 //! references sema marked as not an odr-use, a pure virtual function not
 //! named by a qualified name or named to form a pointer to member, a
 //! trivial default constructor of a value-initialization (zero-initialization
-//! only), the discarded branch of an
+//! only), the definition of an implicitly defined function that answers
+//! `NotUsed` (sema defines a lambda's conversion function where a default
+//! argument no call uses names it), the discarded branch of an
 //! `if constexpr`, lambda bodies (their call operators are definitions of
 //! their own), reflections (naming is not an odr-use), and the forms the
 //! walk does not model yet: `_Generic` (a C form), expansion statements
@@ -103,7 +105,7 @@ pub fn verify_definitions(ast: &Ast) -> Vec<OdrFault> {
         let kind = n.kind();
         if kind.is_function() {
             let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
-            if is_templated(ast, d) {
+            if is_templated(ast, d) || implicit_unused(ast, d) {
                 continue;
             }
             v.holder = d;
@@ -120,6 +122,15 @@ pub fn verify_definitions(ast: &Ast) -> Vec<OdrFault> {
         }
     }
     v.faults
+}
+
+/// Whether function `d` is implicitly defined and answers `NotUsed`: sema
+/// defined it eagerly from a context whose marks do not count (the
+/// conversion function of a lambda in a default argument no call uses),
+/// so the names its definition carries need not count either.
+fn implicit_unused(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.get(d).has(DeclFlags::IMPLICIT)
+        && ast.odr_use(ast.first(d)).is_some_and(|a| a.state == OdrUseState::NotUsed)
 }
 
 /// Whether variable `d` is declared at block scope (its initializer is

@@ -58,23 +58,25 @@ fn faults(src: &str) -> (Vec<String>, Vec<String>) {
 const SRC: &str = "int odr_verify_dropped_mark(int);\n\
                    inline int odr_verify_dropped_mark() { return 1; }\n\
                    namespace n { extern int odr_verify_dropped_mark; }\n\
+                   namespace m { inline int odr_verify_dropped_mark = 3; }\n\
                    static int unused_internal() { return 0; }\n\
                    int defined_unused() { return 2; }\n\
                    int caller() {\n\
                    \x20 return odr_verify_dropped_mark(0) + odr_verify_dropped_mark()\n\
-                   \x20   + n::odr_verify_dropped_mark;\n\
+                   \x20   + n::odr_verify_dropped_mark + m::odr_verify_dropped_mark;\n\
                    }\n";
 
 #[test]
 fn v2_reports_each_dropped_mark_the_module_refers_to() {
     let (v1, v2) = faults(SRC);
-    assert_eq!(v1.len(), 3, "V1 reports each entity:\n{}", v1.join("\n"));
+    assert_eq!(v1.len(), 4, "V1 reports each entity:\n{}", v1.join("\n"));
     assert_eq!(
         v2,
         [
             "V2: 'odr_verify_dropped_mark' is declared by the module but answers not-used",
             "V2: 'odr_verify_dropped_mark' is defined by the module on use but answers not-used",
             "V2: 'n::odr_verify_dropped_mark' is declared by the module but answers not-used",
+            "V2: 'm::odr_verify_dropped_mark' is defined by the module on use but answers not-used",
         ],
     );
 }

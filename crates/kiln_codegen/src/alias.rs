@@ -44,6 +44,10 @@ pub(crate) struct AliasState {
     /// `GetOrCreateLLVMFunction` sets them once, from the alias's
     /// `GlobalDecl`; an `extern "C"` alias gives no `noundef` return).
     pub(crate) declared_for: FxHashMap<FuncId, DeclId>,
+    /// Every symbol named as an aliasee or resolver: its definition is
+    /// emitted for the name, which is not an odr-use (the odr-use check,
+    /// [`Cg::verify_odr_uses`]).
+    pub(crate) named: FxHashSet<String>,
 }
 
 impl Cg<'_> {
@@ -187,6 +191,7 @@ impl Cg<'_> {
     /// `first` with value type `vt` (clang `GetOrCreateLLVMFunction` /
     /// `GetOrCreateLLVMGlobal` by name).
     fn aliasee(&mut self, target: &str, first: DeclId, ifunc: bool, vt: TypeId) -> R<Value> {
+        self.alias.named.insert(target.to_owned());
         if let Some(v) = self.m.lookup(target) {
             return Ok(v);
         }

@@ -13,7 +13,13 @@
 //! functions and the ABI's own objects (guard variables, vtables, type
 //! information, thunks), which have no declaration of the unit, and
 //! definitions emitted whether used or not (`Always`, `retained`, a
-//! variable with GNU `used` or `retain`). Not
+//! variable with GNU `used` or `retain`, a variable clang
+//! `DeclMustBeEmitted` keeps for its initialization or destruction, a
+//! symbol an `alias` or `ifunc` names), and variables usable in constant
+//! expressions ([expr.const]/4 by form: `constexpr`, a `const`
+//! non-volatile integral or enumeration, a reference), whose named uses
+//! that are not odr-uses code generation still emits as references to
+//! the variable, as clang does (`vt<int>.v`, `S<T>::r[1]`). Not
 //! checked: variables with internal linkage and block-scope statics,
 //! whose definitions code generation emits with their initialization
 //! whether or not anything names them.
@@ -47,6 +53,9 @@ impl Cg<'_> {
             {
                 continue;
             }
+            if self.alias.named.contains(self.m.func(f).name()) {
+                continue;
+            }
             if self.m.func(f).is_declaration() {
                 faults.push((first, "declared by the module"));
             } else if matches!(em.function(first), Emission::OnUse(_)) && !em.retained(first) {
@@ -65,6 +74,9 @@ impl Cg<'_> {
             if self.m.is_declaration_value(Value::global(g)) {
                 faults.push((first, "declared by the module"));
             } else if !local
+                && !self.alias.named.contains(self.m.global(g).name())
+                && !self.constant_usable_form(first)
+                && !self.var_must_emit(first)
                 && !em.has_fn_attr(first, kiln_ast::attr::AttrKind::USED)
                 && !em.has_fn_attr(first, kiln_ast::attr::AttrKind::RETAIN)
                 && matches!(
@@ -81,5 +93,23 @@ impl Cg<'_> {
             let at = Span::empty(ast.decls.get(d).loc());
             self.diags.push(Diag::new(DiagId::drv_verify_odr_uses, at).arg(msg));
         }
+    }
+
+    /// Whether variable `first` has the form of a variable usable in
+    /// constant expressions ([expr.const]/4): `constexpr` on a
+    /// declaration, a `const` non-volatile integral or enumeration type,
+    /// or a reference (module comment).
+    fn constant_usable_form(&self, first: DeclId) -> bool {
+        let ast = self.ast;
+        if ast.redecls_of(first).any(|r| ast.decls.var(r).is_some_and(|v| v.spec.is_constexpr())) {
+            return true;
+        }
+        let Some(ty) = ast.decls.get(first).ty() else { return false };
+        let quals = ast.types.effective_quals(ty);
+        ast.types.is_reference(ty)
+            || (quals.is_const()
+                && !quals.is_volatile()
+                && (ast.types.is_integral(ty)
+                    || matches!(ast.types.canonical_view(ty), kiln_ast::types::TypeView::Enum(_))))
     }
 }

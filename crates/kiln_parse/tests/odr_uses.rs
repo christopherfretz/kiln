@@ -286,6 +286,21 @@ fn verify_is_clean_on_the_probes() {
     }
 }
 
+/// V1 skips the definition of an implicitly defined function that
+/// answers `NotUsed`: sema defines the conversion function of a lambda in
+/// a default argument no call uses (or in a default member initializer
+/// no initialization consumes), and the `__invoke` it names answers
+/// `NotUsed` too.
+#[test]
+fn verify_skips_an_unused_implicit_definition() {
+    let src = "void m(int (*p)() = [] { return 1; });\n\
+               struct M { int (*fp)(int) = [](int a) { return a - 1; }; };\n";
+    for version in [19, 22] {
+        let (faults, errors) = verify_faults(src, version);
+        assert_eq!((faults.len(), errors), (0, 0), "kiln {version}: {faults:?}");
+    }
+}
+
 /// The verifier fails on a missed mark: the test-only mutation
 /// (`odr-verify-mutation`) drops every record of `odr_verify_dropped_mark`,
 /// and V1 reports each definition's use of it, with the node and the
