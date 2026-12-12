@@ -888,6 +888,50 @@ fn a_rule_rejects_non_namespace_paths_and_non_rename_shapes() {
 }
 
 #[test]
+fn proposed_prefixes_work_in_an_ordinary_session() {
+    let src = "namespace one { int f() { return 7; } }\n\
+               namespace wrong { int f() { return 3; } }\n\
+               namespace via = one;\n\
+               namespace via_macro = one;\n\
+               #define via_macro wrong\n\
+               using namespace one;\n\
+               int qualify() { return one::f(); }\n\
+               int insert() { return f(); }\n\
+               int main() { return !(qualify() == 7 && insert() == 7); }\n";
+    check(
+        src,
+        |fe| {
+            Ok(RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE))
+        },
+        &[("one::f", Expr, 1, "via", "ok via"), ("return ^f();", Expr, 0, "via", "ok via")],
+    );
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let row = row_at(fe, src, "one::f", Expr);
+            let symbol = fe.ast.symbols().intern("via_macro");
+            assert_eq!(
+                respell_admissible_written(
+                    &session,
+                    row,
+                    1,
+                    NsRef::Real(namespace(fe, &["one"])),
+                    &[symbol],
+                    false,
+                ),
+                Err(R::QualifierIsMacro(symbol)),
+            );
+        });
+    }
+    oracle(&src.replace("one::f", "via::f").replace("return f();", "return via::f();"), None);
+    oracle(
+        &src.replace("one::f", "via_macro::f").replace("qualify() == 7", "qualify() == 3"),
+        None,
+    );
+}
+
+#[test]
 fn each_macro_proposal_has_its_own_certificate() {
     let src = "#define CALL legacy::f()\n\
                namespace outer {\n\
