@@ -1766,9 +1766,7 @@ impl<'a> AstBuilder<'a> {
                 ExprKind::ImplicitCastExpr
                     if matches!(
                         x.cast_kind(e),
-                        CastKind::NoOp
-                            | CastKind::DerivedToBase
-                            | CastKind::UncheckedDerivedToBase
+                        CastKind::NoOp | CastKind::DerivedToBase | CastKind::UncheckedDerivedToBase
                     ) =>
                 {
                     e = x.operand(e);
