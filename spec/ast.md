@@ -14068,19 +14068,52 @@ Over-reporting is acceptable; under-reporting is a defect.
   memo, the holder is certified only if that key or entity is (an extent when its bit is clear). A
   bit carries no explanation: a key charged through one shows its own miss and no edge to the key
   behind it, and the edges that do appear can differ between orders and twins, so a consumer decides
-  on the verdict (`cert=`), never on the presence of an edge. A late charge does not reach a settled
-  bit: a key marked `diverged` (§18.14.12) after an extent conserved it as certified charges its own
-  account and its key consumers, not the extent's readers. This is a known limit, which WP-5121
-  fixes. Its general form is a failed attempt conserved as certified into the bit of an entity that
-  relied on it, then marked diverged by a later attempt at the same identity: a failed (SFINAE)
-  candidate in a function template specialization's declared return type (`template <class T> auto
-  g(T t) -> decltype(probe(t));`, whose `probe` candidate fails on a name that a later declaration
-  makes viable) is conserved into that specialization's bit, and so is a failed deduction in a
-  declaration's initializer. A consumer that finds the specialization in the function specialization
-  memo reads only the clear bit and stays certified, even when it is formed after the divergence, so
-  the order of consumers does not matter. The census counts late charges (`census-late-charges`) in
-  the unit that parses the divergence only: a unit that restores a PCH snapshot or imports a module
-  whose producer saw the divergence shows 0 (0 in the header TUs). **A charged child placed under its parent.** For a holder
+  on the verdict (`cert=`), never on the presence of an edge. **A late charge stays pending until
+  the end of the unit** (WP-5121). A committed key can be charged after an extent conserved it as
+  certified: a key marked `diverged` (§18.14.12) by a later, same-identity attempt, or one whose
+  delegation target is charged later. The forms WP-5107 listed as a known limit are of this kind: a
+  failed (SFINAE) candidate in a function template specialization's declared return type (`template
+  <class T> auto g(T t) -> decltype(probe(t));`, whose `probe` candidate fails on a name that a later
+  declaration makes viable) is conserved into that specialization's bit, which a consumer finding the
+  specialization in the function specialization memo reads, and a failed deduction in a
+  declaration's initializer is conserved into the declaration's bit. Its key consumers see the charge
+  through their edges; a bit has
+  none, so an extent that ends clear after it conserved a certified key publishes its bit as
+  *pending* on that key (the entity's declaration-extent bit, a function's exception-specification or
+  body bit, a cached satisfaction's bit). A head part that ends clear while it waited (a class
+  template's default template argument, a partial or explicit specialization's template-argument
+  list, WP-5106) leaves the head bits its miss would set pending on one vertex for its waits, and the
+  readers of a head bit (a specialization name formed, a pattern chosen) read a pending one, so a name
+  that selects an explicit specialization declared with a late-charged argument is charged with it. The waits form a graph of edges, never copied lists: a
+  holder keeps one edge per thing it relied on directly, to a certified key it conserved or to the
+  *vertex* of a pending bit it read clear (where a set bit would have charged it). A key holder keeps
+  its edges with its key when it commits; an extent holder that ends clear publishes its bit as
+  pending on one new vertex with its edges; a holder that closes with no key of its own (a succeeded
+  deduction, a key scope that commits nothing, an observed extent that ends clear) gives the holder
+  below one edge for all of its own (the published vertex, or a new vertex that wraps them), as it
+  hands a charge; a deduced-default attempt gives its caller one edge for the signature's waits and
+  one for the default's (only when the deduction is accepted); a memoized computation keeps one edge
+  for every wait taken while it ran, which its readers take at each reuse (a cached satisfaction as
+  its bit's vertex, a trait-form re-evaluation (WP-5059) at the evaluation and at each reuse of its
+  memo, a `Clean` operand walk for the pending classes of its closure). A vertex never changes once
+  made and names only older vertices, so a reader that read a bit keeps the vertex it read; a bit
+  published again (an extent that runs again) is pending on a new vertex for both runs, and the
+  operand walks that kept the older one are walked again. The work is one edge per read and one
+  vertex per hand-off, linear in the unit however long a chain of readers is. At the end of the unit
+  one pass, linear in the keys, their delegations and the graph's edges, finds every key that is not
+  certified (on its own account, through a delegation, or through its own wait), and charges each
+  waiting key that reaches such a key other than itself one miss (`unaccounted-misses`), exactly as an
+  eager read of a set bit would have charged it; a wait that never receives a charge costs nothing, so
+  the readers stay certified. The verdict is therefore the same whichever comes first in the unit,
+  the read or the late charge. A PCH prefix does not settle (the unit that includes it does); the
+  graph is part of the template state, which a PCH snapshot carries whole and a module image carries
+  as the part its pending bits and waiting keys reach, renumbered in order, and a module unit settles
+  its own keys and carries the waits still open to the importer, whose end of unit settles them
+  again. A shadow replay or an image build records no wait (it commits no key). Known
+  approximations, all conservative or bounded: a wait taken inside a lambda body held out of a
+  namespace-scope declaration's extent stays on the declaration; a wait the module image cannot name
+  is dropped. The census counts the late charges a conserve could not keep as a wait
+  (`census-late-charges`; 0 by construction). **A charged child placed under its parent.** For a holder
   that is a key this is also visible as an edge. A recording key that
   closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
   delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
@@ -15799,10 +15832,11 @@ special-member, type-trait, and partial-specialization match attempts:
   `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>`,
   `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`, and (WP-5107)
   `census-late-charges <count>`: the keys marked `diverged` after an extent
-  conserved them as certified (§18.14.11, a known limit until WP-5121;
-  parse-local, not carried by a snapshot or image, so a PCH or module
-  producer's late charges show 0 in its consumers), which the census reports as `late-charges=<n>` when
-  not zero and ratchets (it may only fall).
+  conserved them as certified without keeping a wait on them (§18.14.11;
+  parse-local, not carried by a snapshot or image; 0 since WP-5121, where
+  every such conserve keeps a wait settled at the end of the unit), which
+  the census reports as `late-charges=<n>` when not zero and ratchets (it
+  may only fall).
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links

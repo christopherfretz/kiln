@@ -96,13 +96,16 @@ impl Sema<'_, '_> {
         }
         let account = self.begin_memo_account(key.0);
         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
-        let charged = self.end_memo_account(account);
+        let (charged, waits) = self.end_memo_account(account);
         if cacheable && should_cache {
             if charged {
                 let _ = self.templ.sat_memo_miss.insert(key);
             } else {
                 let _ = self.templ.sat_memo_miss.remove(&key);
             }
+            // A clear answer that waits on a late charge is pending
+            // (WP-5121).
+            self.late_memo_node(crate::written_keys::LateNode::Sat(key.0, key.1), waits);
             self.inst.concepts.sat_cache.0.insert(key, id);
             if let Some(facts) = facts {
                 self.written_memos.satisfaction.insert(key, facts);
@@ -118,7 +121,9 @@ impl Sema<'_, '_> {
     /// computation charged charges its reader, unless a committed
     /// `Satisfaction` key carries the answer (the reader's edge to it).
     fn read_sat_memo_bit(&mut self, key: (DeclId, ArgListId)) {
-        if self.templ.sat_memo_miss.is_empty() || !self.templ.sat_memo_miss.contains(&key) {
+        let node = crate::written_keys::LateNode::Sat(key.0, key.1);
+        let set = !self.templ.sat_memo_miss.is_empty() && self.templ.sat_memo_miss.contains(&key);
+        if !set && !self.late_pending(node) {
             return;
         }
         let target = SubstDelegation {
@@ -128,7 +133,15 @@ impl Sema<'_, '_> {
             extra: 0,
         };
         if self.ast.written_refs.subst_delegation_key(target).is_none() {
-            self.note_extent_miss(None, kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary);
+            if set {
+                self.note_extent_miss(
+                    None,
+                    kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary,
+                );
+            } else {
+                // A clear answer that waits on a late charge (WP-5121).
+                self.late_read(node);
+            }
         }
     }
 
