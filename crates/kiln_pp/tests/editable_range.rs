@@ -550,3 +550,301 @@ fn token_range_from_token_starts() {
         assert_eq!(range(("d", 0), ("c", 0)), None);
     });
 }
+
+/// `(body, first, fnth, last, lnth, want)` case for [`assert_editable_cases`].
+type EditCase<'a> = (&'a str, &'a str, usize, &'a str, usize, Option<&'a str>);
+
+/// Checks `editable_file_range` and `kiln_lex::token_range` for each case
+/// under `head` + `body` + `tail`.
+fn assert_editable_cases(head: &str, tail: &str, cases: &[EditCase<'_>]) {
+    for &(body, first, fnth, last, lnth, want) in cases {
+        let src = format!("{head}{body}{tail}");
+        with_run(&src, &[], |r| {
+            let (i, j) = (r.nth(first, fnth), r.nth(last, lnth));
+            assert_eq!(r.edit(i, j).as_deref(), want, "editable_file_range: {body}");
+            let tr = kiln_lex::token_range(
+                r.sm,
+                r.interner,
+                r.toks[i].span.lo,
+                r.toks[j].span.lo,
+                LexOptions::default(),
+            )
+            .map(|(f, lo, hi)| &r.sm.text(f)[lo as usize..hi as usize]);
+            assert_eq!(tr, want, "token_range: {body}");
+        });
+    }
+}
+
+const PRAGMA_HEAD: &str = "\
+#define X 1
+#define PU _Pragma(\"push_macro(\\\"X\\\")\")
+#define PO _Pragma(\"pop_macro(\\\"X\\\")\")
+#define S_PUSH \"push_macro(\\\"X\\\")\"
+#define PU_S _Pragma(S_PUSH)
+#define INNER_PU PU
+#define OUTER_PU INNER_PU
+#define M_HEAD _Pragma(\"push_macro(\\\"X\\\")\") b
+#define M_TAIL a _Pragma(\"push_macro(\\\"X\\\")\")
+#define M_MID a _Pragma(\"push_macro(\\\"X\\\")\") , b
+#define M_PRE(x) _Pragma(\"push_macro(\\\"X\\\")\") x
+#define M_POST(x) x _Pragma(\"push_macro(\\\"X\\\")\")
+#define ID(x) x
+#define F(x) (x)
+#define G(x, y) (x + y)
+#define T(x) x + x
+#define CALL(f, a) f(a)
+#define CAT(a, b) a ## b
+#define DROP(x)
+#define STR(x) #x
+#define ONE 1
+int a, b, c;
+";
+
+/// [cpp.pragma.op] (WP-4976): `editable_range`, `editable_file_range` and
+/// `kiln_lex::token_range` refuse any non-empty span whose file bytes take in
+/// a `_Pragma` that ran (written directly, from an object-like or
+/// function-like macro, nested, computed, token-pasted, or inside an
+/// argument), across rules 1-4. A `_Pragma` that never ran (dropped or
+/// stringized argument), an unrelated argument, and surrounding tokens stay
+/// editable.
+#[test]
+fn volatile_pragma_refused_across_rules() {
+    let tail = "#undef X\n#define X 2\n#pragma pop_macro(\"X\")\nint w = X;\n";
+    assert_editable_cases(
+        PRAGMA_HEAD,
+        tail,
+        &[
+            // Rule 1: direct and macro-expanded _Pragma.
+            ("int v[] = {a _Pragma(\"push_macro(\\\"X\\\")\") , b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a _Pragma(\"pop_macro(\\\"X\\\")\") , b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a _Pragma(\"message(\\\"m\\\")\") , b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a _Pragma(S_PUSH) , b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a PU , b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a PO , b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a PU_S , b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a OUTER_PU , b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a CAT(P, U) , b};\n", "a", 1, "b", 1, None),
+            (
+                "int v[] = {a CAT(_, Pragma)(\"push_macro(\\\"X\\\")\") , b};\n",
+                "a",
+                1,
+                "b",
+                1,
+                None,
+            ),
+            // Rule 2 (file -> macro and macro -> file).
+            ("int v[] = {a, M_HEAD};\n", "a", 1, "b", 1, None),
+            ("int v[] = {c, M_MID};\n", "c", 1, "b", 1, None),
+            ("int v = a + M_PRE(b);\n", "a", 1, "b", 1, None),
+            ("int v[] = {M_TAIL, b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {M_MID, c};\n", "a", 1, "c", 1, None),
+            ("int v = M_POST(a) + b;\n", "a", 1, "b", 1, None),
+            // Rule 3 (whole invocation) and Rule 4 (inside one argument).
+            ("int v[] = {M_MID};\n", "a", 1, "b", 1, None),
+            ("int v[] = {ID(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};\n", "a", 1, "b", 1, None),
+            ("int v[] = {ID(a PU + b)};\n", "a", 1, "b", 1, None),
+            ("int v[] = {F(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};\n", "(", 0, ")", 0, None),
+            ("int v[] = {F(a PU + b)};\n", "(", 0, ")", 0, None),
+            ("int v[] = {F(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};\n", "a", 1, "b", 1, None),
+            ("int v[] = {F(a PU + b)};\n", "a", 1, "b", 1, None),
+            ("int v = T(a _Pragma(\"push_macro(\\\"X\\\")\") + b);\n", "a", 1, "b", 2, None),
+            ("int v = T(a _Pragma(\"push_macro(\\\"X\\\")\") + b);\n", "a", 1, "b", 1, None),
+            ("int v = T(a _Pragma(\"push_macro(\\\"X\\\")\") + b);\n", "a", 2, "b", 2, None),
+            ("int v = a + CALL(M_PRE, b);\n", "a", 1, "b", 1, None),
+            ("int v = G(a, _Pragma(\"push_macro(\\\"X\\\")\") b);\n", "(", 0, ")", 0, None),
+            // Positive controls: unexpanded / stringized _Pragma, unrelated args, plain macros.
+            (
+                "int v[] = {a, DROP(_Pragma(\"push_macro(\\\"X\\\")\")) b};\n",
+                "a",
+                1,
+                "b",
+                1,
+                Some("a, DROP(_Pragma(\"push_macro(\\\"X\\\")\")) b"),
+            ),
+            (
+                "const char *s = STR(_Pragma(\"push_macro(\\\"X\\\")\"));\n",
+                "\"_Pragma(\\\"push_macro(\\\\\\\"X\\\\\\\")\\\")\"",
+                0,
+                "\"_Pragma(\\\"push_macro(\\\\\\\"X\\\\\\\")\\\")\"",
+                0,
+                Some("STR(_Pragma(\"push_macro(\\\"X\\\")\"))"),
+            ),
+            ("int v = M_PRE(a);\n", "a", 1, "a", 1, Some("a")),
+            ("int v = M_POST(a);\n", "a", 1, "a", 1, Some("a")),
+            ("int v = CALL(M_PRE, a);\n", "a", 1, "a", 1, Some("a")),
+            (
+                "int v[] = {F(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};\n",
+                "a",
+                1,
+                "a",
+                1,
+                Some("a"),
+            ),
+            (
+                "int v[] = {F(a _Pragma(\"push_macro(\\\"X\\\")\") + b)};\n",
+                "b",
+                1,
+                "b",
+                1,
+                Some("b"),
+            ),
+            ("int v = G(a, _Pragma(\"push_macro(\\\"X\\\")\") b);\n", "a", 1, "a", 1, Some("a")),
+            ("int v = G(a, _Pragma(\"push_macro(\\\"X\\\")\") b);\n", "b", 1, "b", 1, Some("b")),
+            ("int v = a + ONE + b;\n", "a", 1, "b", 1, Some("a + ONE + b")),
+            ("int v[] = {a PU , b};\n", "a", 1, "a", 1, Some("a")),
+            ("int v[] = {a PU , b};\n", "b", 1, "b", 1, Some("b")),
+        ],
+    );
+}
+
+/// Deeply nested argument wrappers and empty insertion points around `_Pragma`
+/// and `__COUNTER__` (WP-4976).
+#[test]
+fn volatile_deep_nesting_and_insertion_points() {
+    let mut deep_pr = String::from("#define W0(x) (x)\n");
+    for k in 1..=25 {
+        use std::fmt::Write as _;
+        let _ = writeln!(deep_pr, "#define W{k}(x) W{}(x)", k - 1);
+    }
+    let mut deep_ctr = deep_pr.clone();
+    deep_pr.push_str("int a, b;\nint v = W25(a _Pragma(\"message(\\\"m\\\")\") + b);\n");
+    with_run(&deep_pr, &[], |r| {
+        assert_eq!(r.edit(r.nth("(", 0), r.nth(")", 0)), None, "deep pragma whole invocation");
+        assert_eq!(r.edit(r.nth("a", 1), r.nth("b", 1)), None, "deep pragma arg span");
+        assert_eq!(r.edit(r.nth("a", 1), r.nth("a", 1)), Some("a".to_owned()), "deep pragma arg a");
+        assert_eq!(r.edit(r.nth("b", 1), r.nth("b", 1)), Some("b".to_owned()), "deep pragma arg b");
+    });
+    deep_ctr.push_str("int a, b;\nint v = W25(a + __COUNTER__ + b);\n");
+    with_run(&deep_ctr, &[], |r| {
+        assert_eq!(r.edit(r.nth("(", 0), r.nth(")", 0)), None, "deep counter whole invocation");
+        assert_eq!(r.edit(r.nth("a", 1), r.nth("b", 1)), None, "deep counter arg span");
+        assert_eq!(r.edit(r.nth("0", 0), r.nth("0", 0)), None, "deep counter token");
+        assert_eq!(
+            r.edit(r.nth("a", 1), r.nth("a", 1)),
+            Some("a".to_owned()),
+            "deep counter arg a"
+        );
+        assert_eq!(
+            r.edit(r.nth("b", 1), r.nth("b", 1)),
+            Some("b".to_owned()),
+            "deep counter arg b"
+        );
+    });
+
+    // Empty insertion points replace no bytes, so they remain valid.
+    let ins_pr = "#define PU _Pragma(\"message(\\\"m\\\")\")\nint a;\nint v[] = {PU a};\n";
+    with_run(ins_pr, &[], |r| {
+        assert_eq!(r.insert_at(r.nth("a", 1)), Some(ins_pr.find("a};").unwrap() as u32));
+    });
+    let ins_ctr = "#define NEXT __COUNTER__\nint x = __COUNTER__; int y = NEXT;\n";
+    with_run(ins_ctr, &[], |r| {
+        assert_eq!(r.insert_at(r.nth("0", 0)), Some(ins_ctr.find("__COUNTER__;").unwrap() as u32));
+        assert_eq!(r.insert_at(r.nth("1", 0)), Some(ins_ctr.find("NEXT;").unwrap() as u32));
+    });
+}
+
+/// [cpp.predefined] (WP-4976): `editable_range`, `editable_file_range` and
+/// `kiln_lex::token_range` refuse any non-empty span whose file bytes take in
+/// an expanded `__COUNTER__` (direct, macro-expanded, nested, token-pasted,
+/// inside an argument, or expanded in an argument and then dropped), across
+/// rules 1-4. An unexpanded `__COUNTER__` (dropped, stringized, pasted
+/// operand), `__LINE__`, plain macros, and unrelated tokens stay editable.
+#[test]
+fn volatile_counter_refused_across_rules() {
+    let head = "\
+#define NEXT __COUNTER__
+#define NEXT2 NEXT
+#define K(x) 0
+#define USE(x) K(x)
+#define WRAP() USE(__COUNTER__)
+#define M_C a + __COUNTER__
+#define M_C2 a, __COUNTER__, b
+#define ID(x) x
+#define F(x) (x)
+#define G(x, y) (x + y)
+#define T(x) x + x
+#define M2(x, y) x + K(y)
+#define DROP(x)
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define CAT(a, b) a ## b
+#define XCAT(a, b) CAT(a, b)
+#define ONE 1
+int a, b, __COUNTER__0, _0_s;
+";
+    assert_editable_cases(
+        head,
+        "",
+        &[
+            // Rule 1 (both file ends).
+            ("int v[] = {a, __COUNTER__, b};\n", "a", 1, "b", 1, None),
+            ("int v[] = {a, NEXT, b};\n", "a", 1, "b", 1, None),
+            ("int v = (NEXT + 0);\n", "(", 0, ")", 0, None),
+            ("int v[] = {a, USE(__COUNTER__), b};\n", "a", 1, "b", 1, None),
+            // Rule 2 (file -> macro and macro -> file).
+            ("int v = a + __COUNTER__;\n", "a", 1, "0", 0, None),
+            ("int v = __COUNTER__ + b;\n", "0", 0, "b", 1, None),
+            ("int v = a + NEXT;\n", "a", 1, "0", 0, None),
+            ("int v = NEXT + b;\n", "0", 0, "b", 1, None),
+            ("int v = b + M_C;\n", "b", 1, "0", 0, None),
+            ("int v = M_C + b;\n", "a", 1, "b", 1, None),
+            // Rule 3 (whole invocation).
+            ("int v = __COUNTER__;\n", "0", 0, "0", 0, None),
+            ("int v = NEXT;\n", "0", 0, "0", 0, None),
+            ("int v = NEXT2;\n", "0", 0, "0", 0, None),
+            ("int v = M_C;\n", "a", 1, "0", 0, None),
+            ("int v[] = {M_C2};\n", "a", 1, "b", 1, None),
+            ("int v = ID(__COUNTER__);\n", "0", 0, "0", 0, None),
+            ("int v = ID(a + NEXT);\n", "a", 1, "0", 0, None),
+            ("int v = F(a + __COUNTER__);\n", "(", 0, ")", 0, None),
+            ("int v = USE(__COUNTER__);\n", "0", 0, "0", 0, None),
+            ("int v = WRAP();\n", "0", 0, "0", 0, None),
+            ("const char *s = XSTR(__COUNTER__);\n", "\"0\"", 0, "\"0\"", 0, None),
+            ("int v = T(__COUNTER__);\n", "0", 0, "0", 1, None),
+            ("int v = T(__COUNTER__);\n", "0", 0, "0", 0, None),
+            ("int v = T(__COUNTER__);\n", "0", 1, "0", 1, None),
+            ("int v = CAT(__, COUNTER__);\n", "0", 0, "0", 0, None),
+            ("int v = XCAT(_, XCAT(__COUNTER__, _s));\n", "_0_s", 1, "_0_s", 1, None),
+            // Rule 4 (inside macro argument).
+            ("int v = F(a + __COUNTER__ + b);\n", "a", 1, "b", 1, None),
+            ("int v = F(a + __COUNTER__ + b);\n", "0", 0, "0", 0, None),
+            ("int v = G(a, __COUNTER__);\n", "(", 0, ")", 0, None),
+            ("int v = G(a, __COUNTER__);\n", "0", 0, "0", 0, None),
+            ("int v = M2(a, __COUNTER__);\n", "a", 1, "0", 0, None),
+            // Positive controls: argument tokens not taking in __COUNTER__.
+            ("int v = F(a + __COUNTER__ + b);\n", "a", 1, "a", 1, Some("a")),
+            ("int v = F(a + __COUNTER__ + b);\n", "b", 1, "b", 1, Some("b")),
+            ("int v = G(a, __COUNTER__);\n", "a", 1, "a", 1, Some("a")),
+            ("int v = M2(a, __COUNTER__);\n", "a", 1, "a", 1, Some("a")),
+            // Positive controls: unexpanded __COUNTER__, __LINE__, plain macros, adjacent tokens.
+            (
+                "int v[] = {a, DROP(__COUNTER__) b};\n",
+                "a",
+                1,
+                "b",
+                1,
+                Some("a, DROP(__COUNTER__) b"),
+            ),
+            (
+                "const char *s = STR(__COUNTER__);\n",
+                "\"__COUNTER__\"",
+                0,
+                "\"__COUNTER__\"",
+                0,
+                Some("STR(__COUNTER__)"),
+            ),
+            (
+                "int v[] = {a, CAT(__COUNTER__, 0), b};\n",
+                "a",
+                1,
+                "b",
+                1,
+                Some("a, CAT(__COUNTER__, 0), b"),
+            ),
+            ("int v[] = {a, USE(__LINE__), b};\n", "a", 1, "b", 1, Some("a, USE(__LINE__), b")),
+            ("int v = a + ONE + b;\n", "a", 1, "b", 1, Some("a + ONE + b")),
+            ("int v[] = {a, __COUNTER__, b};\n", "a", 1, "a", 1, Some("a")),
+            ("int v[] = {a, __COUNTER__, b};\n", "b", 1, "b", 1, Some("b")),
+        ],
+    );
+}

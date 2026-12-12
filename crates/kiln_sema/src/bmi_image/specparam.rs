@@ -156,7 +156,13 @@ impl Sema<'_, '_> {
                 }
                 (f, p)
             };
+            // No declaration of the importer reads it: its exact-path
+            // answers (a `sizeof(X)` default's layout) are the
+            // specialization's, as an instantiation's are (spec/ast.md
+            // §4.3.3, WP-5042; there was no reader frame at all).
+            self.push_explicit_reader(f);
             let _ = self.instantiate_lazy_default(f, p, main.get(e.loc));
+            self.pop_explicit_reader();
         }
     }
 

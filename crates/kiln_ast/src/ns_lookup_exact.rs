@@ -28,6 +28,21 @@ mod split;
 use split::OpeningSplit;
 pub use split::{BoundarySide, SplitSegment, SplitSide, SplitUsingDirective};
 
+/// A namespace's identity and structure in a checked lookup projection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectedNamespace {
+    /// Canonical namespace in this projection, after resolving aliases and merges.
+    pub namespace: NsRef,
+    /// Immediate enclosing namespace. Only the translation unit has no parent.
+    pub parent: Option<NsRef>,
+    /// The projected name. The translation unit and unnamed namespaces have none.
+    pub name: Option<Symbol>,
+    /// Whether the namespace itself is inline in this projection.
+    pub inline: bool,
+    /// Whether the namespace itself is unnamed. This is false for the translation unit.
+    pub anonymous: bool,
+}
+
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequalTag {
@@ -101,10 +116,12 @@ pub struct PositionedLookup {
 }
 
 /// The declaration order constraint on a lookup. A declaration limit is
-/// used during using-declaration recomputation, a site limit for a rewrite.
+/// used during using-declaration recomputation, a decl-index ceiling for
+/// kept elaborated uses, and a site limit for a rewrite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum LookupLimit {
     Decl(DeclId),
+    BeforeDeclIndex(u32),
     Site(ExactSite),
     EndOfTu,
 }
@@ -118,10 +135,18 @@ pub(crate) struct ExactSite {
     before_boundary: bool,
 }
 
-#[cfg(test)]
 impl ExactSite {
-    pub(super) fn test_site(at: Loc) -> Self {
+    pub(super) fn moved_at(paste: Loc, written: Loc, moved: DeclId) -> Self {
+        Self { at: paste, written, moved: Some(moved), member_owner: None, before_boundary: false }
+    }
+
+    pub(super) fn kept_at(at: Loc) -> Self {
         Self { at, written: at, moved: None, member_owner: None, before_boundary: false }
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_site(at: Loc) -> Self {
+        Self::kept_at(at)
     }
 }
 
@@ -445,6 +470,33 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             return split.namespace(self, target);
         }
         self.view.check_ns(target)
+    }
+
+    /// Returns the canonical namespace's immediate parent, name and flags in the view.
+    /// Query successive parents to walk the projected namespace chain.
+    ///
+    /// # Errors
+    /// The target or its parent is outside the view, or its alias binding is uncertain.
+    pub fn projected_namespace(&self, target: NsRef) -> Result<ProjectedNamespace, NsViewError> {
+        let namespace = self.namespace(target)?;
+        let parent = self.parent(namespace);
+        let ast = self.view.ast;
+        if parent.is_none() && namespace != NsRef::Real(ast.tu) {
+            return Err(NsViewError::Unanswerable(self.view.real_above(namespace)));
+        }
+        let (inline, anonymous) = if let Some(split) = &self.split {
+            (split.is_inline(ast, namespace), ast.is_anonymous_namespace(split.original(namespace)))
+        } else {
+            let anonymous = matches!(namespace, NsRef::Real(d) if ast.is_anonymous_namespace(d));
+            (self.view.is_inline(namespace), anonymous)
+        };
+        Ok(ProjectedNamespace {
+            namespace,
+            parent,
+            name: self.namespace_name(namespace),
+            inline,
+            anonymous,
+        })
     }
 
     /// Whether `scope` is `owner` or lexically encloses it in this view.
@@ -927,11 +979,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let ast = self.view.ast;
         let mut names = Vec::new();
         while ns != NsRef::Real(ast.tu) {
-            let symbol = match (ns, &self.split) {
-                (NsRef::New(i), Some(split)) => split.name(i),
-                _ => self.view.namespace_name(ns).as_ident(),
-            };
-            let (Some(name), Some(parent)) = (symbol, self.parent(ns)) else {
+            let (Some(name), Some(parent)) = (self.namespace_name(ns), self.parent(ns)) else {
                 return Ok(None);
             };
             names.push(name);
@@ -941,6 +989,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         Ok(Some(names))
     }
 
+    fn namespace_name(&self, ns: NsRef) -> Option<Symbol> {
+        match (ns, &self.split) {
+            (NsRef::New(i), Some(split)) => split.name(i),
+            _ => self.view.namespace_name(ns).as_ident(),
+        }
+    }
+
     /// Classifies an elaborated tag spelling when qualification could change
     /// whether its declaration exists.
     ///
@@ -948,8 +1003,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The location or the elaborated-use table is unavailable.
     pub fn tag_at(&self, at: Loc) -> Result<Option<RequalTag>, NsViewError> {
         let view = &self.view;
-        let table = self.tag_evidence_at(at)?;
-        let Some(row) = Self::elaborated_at(table, at) else { return Ok(None) };
+        let (table, site) = self.tag_evidence_at(at)?;
+        let Some(row) = Self::elaborated_at(table, site, at) else { return Ok(None) };
         let ElaboratedOutcome::Found { found, .. } = row.outcome else {
             return Ok(Some(RequalTag::DeclaresTag));
         };
@@ -981,21 +1036,25 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// # Errors
     /// The location or the elaborated-use table is unavailable.
     pub fn is_elaborated_at(&self, at: Loc) -> Result<bool, NsViewError> {
-        Ok(Self::elaborated_at(self.tag_evidence_at(at)?, at).is_some())
+        let (table, site) = self.tag_evidence_at(at)?;
+        Ok(Self::elaborated_at(table, site, at).is_some())
     }
 
-    fn tag_evidence_at(&self, at: Loc) -> Result<&NsLayout, NsViewError> {
-        if !at.is_file()
-            || self.view.exact.as_ref().is_none_or(|exact| exact.sm.offset_of(at).is_none())
-        {
+    /// The table and the use's site: `at`, or for a token received from a
+    /// macro expansion (KM-3) the file location of its outermost invocation.
+    fn tag_evidence_at(&self, at: Loc) -> Result<(&NsLayout, Loc), NsViewError> {
+        let site = self.view.exact.as_ref().map(|exact| (exact.sm.expansion_loc(at), exact.sm));
+        let Some((site, sm)) = site else { return Err(NsViewError::MacroStateUnknown) };
+        if !site.is_file() || sm.offset_of(site).is_none() {
             return Err(NsViewError::MacroStateUnknown);
         }
-        self.view.layout_evidence().ok_or(NsViewError::MacroStateUnknown)
+        let table = self.view.layout_evidence().ok_or(NsViewError::MacroStateUnknown)?;
+        Ok((table, site))
     }
 
-    fn elaborated_at(table: &NsLayout, at: Loc) -> Option<&ElaboratedUse> {
-        let first = table.uses.partition_point(|u| u.site < at);
-        table.uses[first..].iter().take_while(|u| u.site == at).find(|u| u.token == at)
+    fn elaborated_at(table: &NsLayout, site: Loc, token: Loc) -> Option<&ElaboratedUse> {
+        let first = table.uses.partition_point(|u| u.site < site);
+        table.uses[first..].iter().take_while(|u| u.site == site).find(|u| u.token == token)
     }
 
     /// Looks up `qualifier::name` at `at` in the enclosing declaration's
@@ -1041,10 +1100,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let refuse = NsViewError::Unanswerable(member);
         let extent = ast.decl_extent(member).ok_or(refuse)?;
         let decl = ast.decls.get(member);
+        // A qualifier received from a macro expansion is looked up at its
+        // outermost invocation (KM-3).
+        let qual =
+            self.view.exact.as_ref().map_or(extent.qual, |e| e.sm.expansion_loc(extent.qual));
         if !(decl.kind().is_function()
             || matches!(decl.kind(), DeclKind::FunctionTemplate | DeclKind::Var))
             || !extent.qual.is_valid()
-            || at != extent.qual
+            || (at != extent.qual && at != qual)
         {
             return Err(refuse);
         }
@@ -2107,6 +2170,19 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
         candidates.new.sort_unstable();
         candidates.new.dedup();
         let scope = |d| {
+            if let Some(lookup) = self.split
+                && let Some(split) = &lookup.split
+            {
+                // Declarations on different sides can share their original
+                // namespace. Only the projected scope determines tag hiding.
+                return match split.decl_scope(ast, self.exact().sm, d) {
+                    Ok(scope) => Some(scope),
+                    Err(error) => {
+                        view.refuse(error);
+                        None
+                    }
+                };
+            }
             scope_for_hiding(ast, d).map(|d| {
                 let ns = NsRef::Real(d);
                 if view.rename_layout.is_some() { view.norm(ns) } else { ns }
@@ -2227,6 +2303,13 @@ impl View<'_, '_> {
     pub(super) fn before_limit(&self, d: DeclId, limit: LookupLimit) -> bool {
         match limit {
             LookupLimit::Decl(l) => self.precedes(d, l),
+            LookupLimit::BeforeDeclIndex(max_idx) => {
+                if !self.cf.rehome_ns.is_empty() && !self.rehomed_around(d).is_empty() {
+                    self.refuse(NsViewError::Unanswerable(d));
+                    return false;
+                }
+                d.index() <= max_idx
+            }
             LookupLimit::Site(site) => {
                 if !self.rehomed_around(d).is_empty() {
                     self.refuse(NsViewError::Unanswerable(d));

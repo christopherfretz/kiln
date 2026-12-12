@@ -1,0 +1,228 @@
+extent_concept_definitions_mod.cppm:2:27-2:28  type  'T' -> T@extent_concept_definitions_mod.cppm:2:24 in=IC@extent_concept_definitions_mod.cppm:2:39
+extent_concept_definitions_mod.cppm:2:61-2:62  type  'T' -> T@extent_concept_definitions_mod.cppm:2:24 in=IC::value@extent_concept_definitions_mod.cppm:2:63
+extent_concept_definitions_mod.cppm:2:71-2:72  expr  'V' -> V@extent_concept_definitions_mod.cppm:2:29 in=IC::value@extent_concept_definitions_mod.cppm:2:63
+extent_concept_definitions_mod.cppm:3:58-3:59  type  'T' -> T@extent_concept_definitions_mod.cppm:3:24 in=W::W<T>@extent_concept_definitions_mod.cppm:3:38
+extent_concept_definitions_mod.cppm:6:37-6:38  template  'W' -> W@extent_concept_definitions_mod.cppm:3:34 in=vb@extent_concept_definitions_mod.cppm:6:23
+extent_concept_definitions_mod.cppm:7:49-7:50  template  'W' -> W@extent_concept_definitions_mod.cppm:3:34 in=C1@extent_concept_definitions_mod.cppm:7:35
+extent_concept_definitions_mod.cppm:7:70-7:71  type  'U' -> U@extent_concept_definitions_mod.cppm:7:24 in=C1@extent_concept_definitions_mod.cppm:7:35
+extent_concept_definitions_mod.cppm:8:71-8:72  template  'W' -> W@extent_concept_definitions_mod.cppm:3:34 in=(lambda)::operator()@extent_concept_definitions_mod.cppm:8:40
+extent_concept_definitions_mod.cppm:8:84-8:85  operator  '(' -> (dependent) close=extent_concept_definitions_mod.cppm:8:85 in=C2@extent_concept_definitions_mod.cppm:8:35 search=operator():per-instantiation(member,conversions)
+extent_concept_definitions_mod.cppm:8:84-8:85  operator  '(' -> (lambda)::operator()@extent_concept_definitions_mod.cppm:8:40 spec=C2@extent_concept_definitions_mod.cppm:8:35 how=member routes=none search=operator():member+conversions
+extent_concept_definitions_mod.cppm:8:84-8:85  operator  '(' -> (lambda)::operator()@extent_concept_definitions_mod.cppm:8:40 key=sat:C2@extent_concept_definitions_mod.cppm:8:35<int> how=member routes=none unsatisfied
+extent_concept_definitions_mod.cppm:8:97-8:98  type  'U' -> U@extent_concept_definitions_mod.cppm:8:24 in=C2@extent_concept_definitions_mod.cppm:8:35
+extent_concept_definitions_mod.cppm:9:71-9:72  template  'W' -> W@extent_concept_definitions_mod.cppm:3:34 in=(lambda)::operator()@extent_concept_definitions_mod.cppm:9:41
+extent_concept_definitions_mod.cppm:9:85-9:86  operator  '(' -> (dependent) close=extent_concept_definitions_mod.cppm:9:86 in=C3@extent_concept_definitions_mod.cppm:9:35 search=operator():per-instantiation(member,conversions)
+extent_concept_definitions_mod.cppm:9:85-9:86  operator  '(' -> (lambda)::operator()<>@extent_concept_definitions_mod.cppm:9:41 found=(lambda)::operator()@extent_concept_definitions_mod.cppm:9:41 spec=C3@extent_concept_definitions_mod.cppm:9:35 how=member routes=none search=operator():member+conversions
+extent_concept_definitions_mod.cppm:9:85-9:86  operator  '(' -> (lambda)::operator()<>@extent_concept_definitions_mod.cppm:9:41 found=(lambda)::operator()@extent_concept_definitions_mod.cppm:9:41 key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> how=member routes=none unsatisfied
+extent_concept_definitions_mod.cppm:9:98-9:99  type  'U' -> U@extent_concept_definitions_mod.cppm:9:24 in=C3@extent_concept_definitions_mod.cppm:9:35
+extent_concept_definitions_mod.cppm:10:47-10:48  type  'U' -> U@extent_concept_definitions_mod.cppm:10:24 in=CD@extent_concept_definitions_mod.cppm:10:35
+extent_concept_definitions_mod.cppm:10:66-10:67  type  'U' -> U@extent_concept_definitions_mod.cppm:10:24 in=CD@extent_concept_definitions_mod.cppm:10:35
+extent_concept_definitions_mod.cppm:10:73-10:74  expr  'u' -> u@extent_concept_definitions_mod.cppm:10:68 in=CD@extent_concept_definitions_mod.cppm:10:35
+extent_concept_definitions_mod.cppm:10:75-10:76  operator  '+' -> (dependent) in=CD@extent_concept_definitions_mod.cppm:10:35 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+extent_concept_definitions_mod.cppm:10:75-10:76  operator  '+' -> (builtin) spec=CD@extent_concept_definitions_mod.cppm:10:35 how=builtin routes=none
+extent_concept_definitions_mod.cppm:10:75-10:76  operator  '+' -> (builtin) key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> how=builtin routes=none
+extent_concept_definitions_mod.cppm:10:92-10:93  expr  'g' -> (dependent) in=CD@extent_concept_definitions_mod.cppm:10:35 held def=2+adl
+extent_concept_definitions_mod.cppm:10:92-10:93  expr  'g' def=g@extent_concept_definitions_mod.cppm:5:36
+extent_concept_definitions_mod.cppm:10:92-10:93  expr  'g' def=g@extent_concept_definitions_mod.cppm:5:56
+extent_concept_definitions_mod.cppm:10:92-10:93  expr  'g' -> g@extent_concept_definitions_mod.cppm:5:36 spec=CD@extent_concept_definitions_mod.cppm:10:35 adl-ns= routes=ord(::->g@extent_concept_definitions_mod.cppm:5:36)
+extent_concept_definitions_mod.cppm:10:92-10:93  expr  'g' -> g@extent_concept_definitions_mod.cppm:5:36 key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> adl-ns= routes=ord(::->g@extent_concept_definitions_mod.cppm:5:36)
+extent_concept_definitions_mod.cppm:10:94-10:95  type  'U' -> U@extent_concept_definitions_mod.cppm:10:24 in=CD@extent_concept_definitions_mod.cppm:10:35
+extent_concept_definitions_mod.cppm:11:52-11:53  type  'X' -> X@extent_concept_definitions_mod.cppm:11:32 in=(anonymous)@extent_concept_definitions_mod.cppm:11:53
+extent_concept_definitions_mod.cppm:11:64-11:65  expr  'B' -> B@extent_concept_definitions_mod.cppm:11:23 in=h@extent_concept_definitions_mod.cppm:11:50
+extent_concept_definitions_mod.cppm:12:50-12:51  type  'U' -> U@extent_concept_definitions_mod.cppm:12:24 in=C5@extent_concept_definitions_mod.cppm:12:35
+extent_concept_definitions_mod.cppm:12:75-12:76  template  'W' -> W@extent_concept_definitions_mod.cppm:3:34 in=C5@extent_concept_definitions_mod.cppm:12:35
+extent_concept_definitions_mod.cppm:12:96-12:97  expr  'u' -> u@extent_concept_definitions_mod.cppm:12:52 in=C5@extent_concept_definitions_mod.cppm:12:35
+extent_concept_definitions_mod.cppm:13:51-13:52  template  'W' -> W@extent_concept_definitions_mod.cppm:3:34 in=C6@extent_concept_definitions_mod.cppm:13:35
+extent_concept_definitions_mod.cppm:13:40-13:41  expr  'h' -> (dependent) in=C6@extent_concept_definitions_mod.cppm:13:35 held def=1+adl
+extent_concept_definitions_mod.cppm:13:40-13:41  expr  'h' def=h@extent_concept_definitions_mod.cppm:11:50
+extent_concept_definitions_mod.cppm:13:40-13:41  expr  'h' -> h<false, int>@extent_concept_definitions_mod.cppm:11:50 found=h@extent_concept_definitions_mod.cppm:11:50 spec=C6@extent_concept_definitions_mod.cppm:13:35 adl-ns= routes=ord(::->h@extent_concept_definitions_mod.cppm:11:50)
+extent_concept_definitions_mod.cppm:13:40-13:41  expr  'h' -> h<false, int>@extent_concept_definitions_mod.cppm:11:50 found=h@extent_concept_definitions_mod.cppm:11:50 key=sat:C6@extent_concept_definitions_mod.cppm:13:35<int> adl-ns= routes=ord(::->h@extent_concept_definitions_mod.cppm:11:50) unsatisfied
+extent_concept_definitions_mod.cppm:13:63-13:64  type  'U' -> U@extent_concept_definitions_mod.cppm:13:24 in=C6@extent_concept_definitions_mod.cppm:13:35
+extent_concept_definitions_mod.cppm:14:50-14:51  type  'U' -> U@extent_concept_definitions_mod.cppm:14:24 in=CE@extent_concept_definitions_mod.cppm:14:35
+extent_concept_definitions_mod.cppm:14:73-14:74  expr  'u' -> u@extent_concept_definitions_mod.cppm:14:52 in=CE@extent_concept_definitions_mod.cppm:14:35
+extent_concept_definitions_mod.cppm:14:96-14:97  type  'U' -> U@extent_concept_definitions_mod.cppm:14:24 in=CE@extent_concept_definitions_mod.cppm:14:35
+extent_concept_definitions_mod.cppm:14:86-14:87  expr  'h' -> (dependent) in=CE@extent_concept_definitions_mod.cppm:14:35 held def=1+adl
+extent_concept_definitions_mod.cppm:14:86-14:87  expr  'h' def=h@extent_concept_definitions_mod.cppm:11:50
+extent_concept_definitions_mod.cppm:14:86-14:87  expr  'h' -> h<true, int>@extent_concept_definitions_mod.cppm:11:50 found=h@extent_concept_definitions_mod.cppm:11:50 spec=CE@extent_concept_definitions_mod.cppm:14:35 adl-ns= routes=ord(::->h@extent_concept_definitions_mod.cppm:11:50)
+extent_concept_definitions_mod.cppm:14:86-14:87  expr  'h' -> h<true, int>@extent_concept_definitions_mod.cppm:11:50 found=h@extent_concept_definitions_mod.cppm:11:50 key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> adl-ns= routes=ord(::->h@extent_concept_definitions_mod.cppm:11:50)
+extent_concept_definitions_mod.cppm:14:105-14:106  type  'U' -> U@extent_concept_definitions_mod.cppm:14:24 in=CE@extent_concept_definitions_mod.cppm:14:35
+extent_concept_definitions_mod.cppm:15:16-15:18  concept  'C1' -> C1@extent_concept_definitions_mod.cppm:7:35 in=static_assert@extent_concept_definitions_mod.cppm:15:1
+extent_concept_definitions_mod.cppm:15:28-15:30  concept  'C2' -> C2@extent_concept_definitions_mod.cppm:8:35 in=static_assert@extent_concept_definitions_mod.cppm:15:1
+extent_concept_definitions_mod.cppm:15:40-15:42  concept  'C3' -> C3@extent_concept_definitions_mod.cppm:9:35 in=static_assert@extent_concept_definitions_mod.cppm:15:1
+extent_concept_definitions_mod.cppm:15:51-15:53  concept  'CD' -> CD@extent_concept_definitions_mod.cppm:10:35 in=static_assert@extent_concept_definitions_mod.cppm:15:1
+extent_concept_definitions_mod.cppm:16:16-16:18  concept  'C5' -> C5@extent_concept_definitions_mod.cppm:12:35 in=static_assert@extent_concept_definitions_mod.cppm:16:1
+extent_concept_definitions_mod.cppm:16:28-16:30  concept  'C6' -> C6@extent_concept_definitions_mod.cppm:13:35 in=static_assert@extent_concept_definitions_mod.cppm:16:1
+extent_concept_definitions_mod.cppm:16:39-16:41  concept  'CE' -> CE@extent_concept_definitions_mod.cppm:14:35 in=static_assert@extent_concept_definitions_mod.cppm:16:1
+17:43-17:44  type  'T' -> T@17:17 in=R1@17:26
+17:40-17:42  concept  'C1' -> C1@extent_concept_definitions_mod.cppm:7:35 in=R1@17:26
+17:31-17:33  template  'IC' -> IC@extent_concept_definitions_mod.cppm:2:39 in=R1@17:26
+18:12-18:14  template  'R1' -> R1@17:26 in=r1@18:7
+19:32-19:33  type  'T' -> T@19:17 in=f2@19:40
+19:29-19:31  concept  'C2' -> C2@extent_concept_definitions_mod.cppm:8:35 in=f2@19:40
+19:35-19:39  type  'Meta' -> Meta@extent_concept_definitions_mod.cppm:4:15 in=f2@19:40
+19:43-19:44  type  'T' -> T@19:17 in=(anonymous)@19:44
+20:1-20:6  type  'Other' -> Other@extent_concept_definitions_mod.cppm:5:15 in=f2@20:7
+21:40-21:42  expr  'f2' -> (dependent) in=F2@21:26 held def=2+adl
+21:40-21:42  expr  'f2' def=f2@19:40
+21:40-21:42  expr  'f2' def=f2@20:7
+21:40-21:42  expr  'f2' -> f2@20:7 spec=F2@21:26 adl-ns= routes=ord(::->f2@20:7)
+21:40-21:42  expr  'f2' -> f2@20:7 key=alias:F2@21:26<int> adl-ns= routes=ord(::->f2@20:7)
+21:43-21:44  type  'T' -> T@21:17 in=F2@21:26
+22:12-22:14  template  'F2' -> F2@21:26 in=q2@22:7
+23:1-23:5  type  'Meta' -> Meta@extent_concept_definitions_mod.cppm:4:15 in=f3@23:6
+23:9-23:11  concept  'C3' -> C3@extent_concept_definitions_mod.cppm:9:35 in=(anonymous)@23:16
+24:1-24:6  type  'Other' -> Other@extent_concept_definitions_mod.cppm:5:15 in=f3@24:7
+25:40-25:42  expr  'f3' -> (dependent) in=F3@25:26 held def=2+adl
+25:40-25:42  expr  'f3' def=f3@23:6
+25:40-25:42  expr  'f3' def=f3@24:7
+25:40-25:42  expr  'f3' -> f3@24:7 spec=F3@25:26 adl-ns= routes=ord(::->f3@24:7)
+25:40-25:42  expr  'f3' -> f3@24:7 key=alias:F3@25:26<int> adl-ns= routes=ord(::->f3@24:7)
+25:43-25:44  type  'T' -> T@25:17 in=F3@25:26
+26:12-26:14  template  'F3' -> F3@25:26 in=q3@26:7
+27:43-27:44  type  'T' -> T@27:17 in=RD@27:26
+27:40-27:42  concept  'CD' -> CD@extent_concept_definitions_mod.cppm:10:35 in=RD@27:26
+27:31-27:33  template  'IC' -> IC@extent_concept_definitions_mod.cppm:2:39 in=RD@27:26
+28:12-28:14  template  'RD' -> RD@27:26 in=rd@28:7
+29:16-29:18  nns  'r1' -> r1@18:7 in=static_assert@29:1
+29:20-29:25  expr  'value' -> IC<bool, false>::value@extent_concept_definitions_mod.cppm:2:63 q=29:16 in=static_assert@29:1
+29:39-29:41  type  'q2' -> q2@22:7 in=static_assert@29:1
+29:43-29:48  type  'Other' -> Other@extent_concept_definitions_mod.cppm:5:15 in=static_assert@29:1
+29:63-29:65  type  'q3' -> q3@26:7 in=static_assert@29:1
+29:67-29:72  type  'Other' -> Other@extent_concept_definitions_mod.cppm:5:15 in=static_assert@29:1
+29:77-29:79  nns  'rd' -> rd@28:7 in=static_assert@29:1
+29:81-29:86  expr  'value' -> IC<bool, true>::value@extent_concept_definitions_mod.cppm:2:63 q=29:77 in=static_assert@29:1
+30:43-30:44  type  'T' -> T@30:17 in=R5@30:26
+30:40-30:42  concept  'C5' -> C5@extent_concept_definitions_mod.cppm:12:35 in=R5@30:26
+30:31-30:33  template  'IC' -> IC@extent_concept_definitions_mod.cppm:2:39 in=R5@30:26
+31:12-31:14  template  'R5' -> R5@30:26 in=r5@31:7
+32:32-32:33  type  'T' -> T@32:17 in=f6@32:40
+32:29-32:31  concept  'C6' -> C6@extent_concept_definitions_mod.cppm:13:35 in=f6@32:40
+32:35-32:39  type  'Meta' -> Meta@extent_concept_definitions_mod.cppm:4:15 in=f6@32:40
+32:43-32:44  type  'T' -> T@32:17 in=(anonymous)@32:44
+33:1-33:6  type  'Other' -> Other@extent_concept_definitions_mod.cppm:5:15 in=f6@33:7
+34:40-34:42  expr  'f6' -> (dependent) in=F6@34:26 held def=2+adl
+34:40-34:42  expr  'f6' def=f6@32:40
+34:40-34:42  expr  'f6' def=f6@33:7
+34:40-34:42  expr  'f6' -> f6@33:7 spec=F6@34:26 adl-ns= routes=ord(::->f6@33:7)
+34:40-34:42  expr  'f6' -> f6@33:7 key=alias:F6@34:26<int> adl-ns= routes=ord(::->f6@33:7)
+34:43-34:44  type  'T' -> T@34:17 in=F6@34:26
+35:12-35:14  template  'F6' -> F6@34:26 in=q6@35:7
+36:43-36:44  type  'T' -> T@36:17 in=RE@36:26
+36:40-36:42  concept  'CE' -> CE@extent_concept_definitions_mod.cppm:14:35 in=RE@36:26
+36:31-36:33  template  'IC' -> IC@extent_concept_definitions_mod.cppm:2:39 in=RE@36:26
+37:12-37:14  template  'RE' -> RE@36:26 in=re@37:7
+38:16-38:18  nns  'r5' -> r5@31:7 in=static_assert@38:1
+38:20-38:25  expr  'value' -> IC<bool, false>::value@extent_concept_definitions_mod.cppm:2:63 q=38:16 in=static_assert@38:1
+38:39-38:41  type  'q6' -> q6@35:7 in=static_assert@38:1
+38:43-38:48  type  'Other' -> Other@extent_concept_definitions_mod.cppm:5:15 in=static_assert@38:1
+38:53-38:55  nns  're' -> re@37:7 in=static_assert@38:1
+38:57-38:62  expr  'value' -> IC<bool, true>::value@extent_concept_definitions_mod.cppm:2:63 q=38:53 in=static_assert@38:1
+keys  key=alias:F2@21:26<int> rows=1 unaccounted=0 cert=0
+keys  key=alias:F2@21:26<int> delegation=sat:f2@19:40<int>
+keys  key=alias:F2@21:26<int> place=written:template@22:12
+keys  key=alias:F2@21:26<int> made=spec:21:40-21:42 expr 'f2' -> f2@20:7 spec=F2@21:26 adl-ns= routes=ord(::->f2@20:7)
+keys  key=alias:F2@21:26<int> root[0]=decltype(f2(int{}))
+keys  key=alias:F3@25:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:F3@25:26<int> delegation=sat:f3@23:6<int>
+keys  key=alias:F3@25:26<int> place=written:template@26:12
+keys  key=alias:F3@25:26<int> made=spec:25:40-25:42 expr 'f3' -> f3@24:7 spec=F3@25:26 adl-ns= routes=ord(::->f3@24:7)
+keys  key=alias:F3@25:26<int> root[0]=decltype(f3(int{}))
+keys  key=alias:F3@25:26<int> unaccounted-delegation=sat:f3@23:6<int>
+keys  key=alias:F6@34:26<int> rows=1 unaccounted=0 cert=0
+keys  key=alias:F6@34:26<int> delegation=sat:f6@32:40<int>
+keys  key=alias:F6@34:26<int> place=written:template@35:12
+keys  key=alias:F6@34:26<int> made=spec:34:40-34:42 expr 'f6' -> f6@33:7 spec=F6@34:26 adl-ns= routes=ord(::->f6@33:7)
+keys  key=alias:F6@34:26<int> root[0]=decltype(f6(int{}))
+keys  key=alias:R1@17:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R1@17:26<int> delegation=sat:C1@extent_concept_definitions_mod.cppm:7:35<int>
+keys  key=alias:R1@17:26<int> place=written:template@18:12
+keys  key=alias:R1@17:26<int> root[0]=IC<bool, C1<int>>
+keys  key=alias:R1@17:26<int> unaccounted-misses=1
+keys  key=alias:R5@30:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:R5@30:26<int> delegation=sat:C5@extent_concept_definitions_mod.cppm:12:35<int>
+keys  key=alias:R5@30:26<int> place=written:template@31:12
+keys  key=alias:R5@30:26<int> root[0]=IC<bool, C5<int>>
+keys  key=alias:R5@30:26<int> unaccounted-misses=1
+keys  key=alias:RD@27:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:RD@27:26<int> delegation=sat:CD@extent_concept_definitions_mod.cppm:10:35<int>
+keys  key=alias:RD@27:26<int> place=written:template@28:12
+keys  key=alias:RD@27:26<int> root[0]=IC<bool, CD<int>>
+keys  key=alias:RE@36:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:RE@36:26<int> delegation=sat:CE@extent_concept_definitions_mod.cppm:14:35<int>
+keys  key=alias:RE@36:26<int> place=written:template@37:12
+keys  key=alias:RE@36:26<int> root[0]=IC<bool, CE<int>>
+keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<false, int> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<false, int> place=unplaced reason=unswept:spec-replay
+keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<true, int> rows=0 unaccounted=0 cert=1
+keys  key=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<true, int> place=unplaced reason=unswept:spec-replay
+keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> place=subst:alias:R1@17:26<int>
+keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> place=written:concept@extent_concept_definitions_mod.cppm:15:16
+keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> root[0]=noexcept(W<long>())
+keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> root[1]=-
+keys  key=sat:C1@extent_concept_definitions_mod.cppm:7:35<int> unaccounted-misses=1
+keys  key=sat:C2@extent_concept_definitions_mod.cppm:8:35<int> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C2@extent_concept_definitions_mod.cppm:8:35<int> place=subst:sat:f2@19:40<int>
+keys  key=sat:C2@extent_concept_definitions_mod.cppm:8:35<int> place=written:concept@extent_concept_definitions_mod.cppm:15:28
+keys  key=sat:C2@extent_concept_definitions_mod.cppm:8:35<int> made=spec:extent_concept_definitions_mod.cppm:8:84-extent_concept_definitions_mod.cppm:8:85 operator '(' -> (lambda)::operator()@extent_concept_definitions_mod.cppm:8:40 spec=C2@extent_concept_definitions_mod.cppm:8:35 how=member routes=none search=operator():member+conversions
+keys  key=sat:C2@extent_concept_definitions_mod.cppm:8:35<int> root[0]=...()
+keys  key=sat:C2@extent_concept_definitions_mod.cppm:8:35<int> root[1]=-
+keys  key=sat:C2@extent_concept_definitions_mod.cppm:8:35<int> unaccounted-misses=1
+keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> place=subst:sat:f3@23:6<int>
+keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> place=written:concept@extent_concept_definitions_mod.cppm:15:40
+keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> made=spec:extent_concept_definitions_mod.cppm:9:85-extent_concept_definitions_mod.cppm:9:86 operator '(' -> (lambda)::operator()<>@extent_concept_definitions_mod.cppm:9:41 found=(lambda)::operator()@extent_concept_definitions_mod.cppm:9:41 spec=C3@extent_concept_definitions_mod.cppm:9:35 how=member routes=none search=operator():member+conversions
+keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> root[0]=(...)()
+keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> root[1]=-
+keys  key=sat:C3@extent_concept_definitions_mod.cppm:9:35<int> unaccounted-misses=1
+keys  key=sat:C5@extent_concept_definitions_mod.cppm:12:35<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C5@extent_concept_definitions_mod.cppm:12:35<int> place=subst:alias:R5@30:26<int>
+keys  key=sat:C5@extent_concept_definitions_mod.cppm:12:35<int> place=written:concept@extent_concept_definitions_mod.cppm:16:16
+keys  key=sat:C5@extent_concept_definitions_mod.cppm:12:35<int> root[0]=requires (int u) { }
+keys  key=sat:C5@extent_concept_definitions_mod.cppm:12:35<int> unaccounted-misses=1
+keys  key=sat:C6@extent_concept_definitions_mod.cppm:13:35<int> rows=1 unaccounted=1 unsatisfied cert=0
+keys  key=sat:C6@extent_concept_definitions_mod.cppm:13:35<int> delegation=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<false, int>
+keys  key=sat:C6@extent_concept_definitions_mod.cppm:13:35<int> place=subst:sat:f6@32:40<int>
+keys  key=sat:C6@extent_concept_definitions_mod.cppm:13:35<int> place=written:concept@extent_concept_definitions_mod.cppm:16:28
+keys  key=sat:C6@extent_concept_definitions_mod.cppm:13:35<int> made=spec:extent_concept_definitions_mod.cppm:13:40-extent_concept_definitions_mod.cppm:13:41 expr 'h' -> h<false, int>@extent_concept_definitions_mod.cppm:11:50 found=h@extent_concept_definitions_mod.cppm:11:50 spec=C6@extent_concept_definitions_mod.cppm:13:35 adl-ns= routes=ord(::->h@extent_concept_definitions_mod.cppm:11:50)
+keys  key=sat:C6@extent_concept_definitions_mod.cppm:13:35<int> root[0]=h<noexcept(W<long>())>(int{})
+keys  key=sat:C6@extent_concept_definitions_mod.cppm:13:35<int> unaccounted-misses=1
+keys  key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> rows=2 unaccounted=0 cert=1
+keys  key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> place=subst:alias:RD@27:26<int>
+keys  key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> place=written:concept@extent_concept_definitions_mod.cppm:15:51
+keys  key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> made=spec:extent_concept_definitions_mod.cppm:10:75-extent_concept_definitions_mod.cppm:10:76 operator '+' -> (builtin) spec=CD@extent_concept_definitions_mod.cppm:10:35 how=builtin routes=none
+keys  key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> made=spec:extent_concept_definitions_mod.cppm:10:92-extent_concept_definitions_mod.cppm:10:93 expr 'g' -> g@extent_concept_definitions_mod.cppm:5:36 spec=CD@extent_concept_definitions_mod.cppm:10:35 adl-ns= routes=ord(::->g@extent_concept_definitions_mod.cppm:5:36)
+keys  key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> root[0]=sizeof(int) > 0
+keys  key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> root[1]=requires (int u) { }
+keys  key=sat:CD@extent_concept_definitions_mod.cppm:10:35<int> root[2]=sizeof (g(int{})) == sizeof(int)
+keys  key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> rows=1 unaccounted=0 cert=1
+keys  key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> delegation=constexpr-body:h@extent_concept_definitions_mod.cppm:11:50<true, int>
+keys  key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> place=subst:alias:RE@36:26<int>
+keys  key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> place=written:concept@extent_concept_definitions_mod.cppm:16:39
+keys  key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> made=spec:extent_concept_definitions_mod.cppm:14:86-extent_concept_definitions_mod.cppm:14:87 expr 'h' -> h<true, int>@extent_concept_definitions_mod.cppm:11:50 found=h@extent_concept_definitions_mod.cppm:11:50 spec=CE@extent_concept_definitions_mod.cppm:14:35 adl-ns= routes=ord(::->h@extent_concept_definitions_mod.cppm:11:50)
+keys  key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> root[0]=requires (int u) { }
+keys  key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> root[1]=h<(sizeof(int) > 0)>(int{})
+keys  key=sat:f2@19:40<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:f2@19:40<int> delegation=sat:C2@extent_concept_definitions_mod.cppm:8:35<int>
+keys  key=sat:f2@19:40<int> place=spec:expr@21:40 in=F2@21:26
+keys  key=sat:f2@19:40<int> discarded-only=candidate:f2(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C2<type-parameter-0-0>)@19:40 for=spec:expr@21:40 in=F2@21:26@21:40
+keys  key=sat:f2@19:40<int> root[0]=C2<int>
+keys  key=sat:f2@19:40<int> unaccounted-misses=1
+keys  key=sat:f3@23:6<int> rows=0 unaccounted=? unsatisfied cert=0
+keys  key=sat:f3@23:6<int> delegation=sat:C3@extent_concept_definitions_mod.cppm:9:35<int>
+keys  key=sat:f3@23:6<int> place=spec:expr@25:40 in=F3@25:26
+keys  key=sat:f3@23:6<int> discarded-only=candidate:f3(type-parameter-0-0) -> Meta template<type-parameter-0-0 requires(C3<type-parameter-0-0>)>@23:6 for=spec:expr@25:40 in=F3@25:26@25:40
+keys  key=sat:f3@23:6<int> root[0]=C3<int>
+keys  key=sat:f6@32:40<int> rows=0 unaccounted=1 unsatisfied cert=0
+keys  key=sat:f6@32:40<int> delegation=sat:C6@extent_concept_definitions_mod.cppm:13:35<int>
+keys  key=sat:f6@32:40<int> place=spec:expr@34:40 in=F6@34:26
+keys  key=sat:f6@32:40<int> discarded-only=candidate:f6(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C6<type-parameter-0-0>)@32:40 for=spec:expr@34:40 in=F6@34:26@34:40
+keys  key=sat:f6@32:40<int> root[0]=C6<int>
+keys  key=sat:f6@32:40<int> unaccounted-misses=1
+token-less  extent_concept_definitions_mod.cppm:7:75  builtin-conversion -> (builtin) in=C1@extent_concept_definitions_mod.cppm:7:35 how=builtin
+token-less  extent_concept_definitions_mod.cppm:8:102  builtin-conversion -> (builtin) in=C2@extent_concept_definitions_mod.cppm:8:35 how=builtin
+token-less  extent_concept_definitions_mod.cppm:9:103  builtin-conversion -> (builtin) in=C3@extent_concept_definitions_mod.cppm:9:35 how=builtin
+token-less  extent_concept_definitions_mod.cppm:10:52  builtin-conversion -> (builtin) in=CD@extent_concept_definitions_mod.cppm:10:35 how=builtin
+token-less  extent_concept_definitions_mod.cppm:12:101  builtin-conversion -> (builtin) in=C5@extent_concept_definitions_mod.cppm:12:35 how=builtin
+token-less  extent_concept_definitions_mod.cppm:14:78  builtin-conversion -> (builtin) in=CE@extent_concept_definitions_mod.cppm:14:35 how=builtin
+token-less  extent_concept_definitions_mod.cppm:14:101  builtin-conversion -> (builtin) in=CE@extent_concept_definitions_mod.cppm:14:35 how=builtin

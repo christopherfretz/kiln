@@ -118,6 +118,15 @@ impl Sema<'_, '_> {
         n.kind() == ExprKind::RecoveryExpr || self.is_error_type(n.ty())
     }
 
+    /// Whether `x`, the result of a copy-initialization, failed in a
+    /// SFINAE context ([temp.deduct.general]/8): an error expression built
+    /// while the innermost trap is a SFINAE context, so the enclosing
+    /// expression fails the substitution in the immediate context instead
+    /// of being built over the recovery (WP-5119).
+    pub(crate) fn failed_in_sfinae(&self, x: ExprId) -> bool {
+        self.is_err_expr(x) && self.trap_now() == Some(crate::subst_failed::Trap::Sfinae)
+    }
+
     fn is_bitfield(&self, e: ExprId) -> bool {
         self.ast.exprs.get(e).object_kind() == ObjectKind::BitField
     }
@@ -851,6 +860,18 @@ impl Sema<'_, '_> {
         self.act_on_full_expr_in(e, cc, false)
     }
 
+    /// The checks of full-expression `e` once its cleanups are attached:
+    /// misaligned member references, and the pattern variables whose
+    /// odr-use the full-expression decides (spec/sema.md §5.2).
+    fn check_finished_full_expr(&mut self, e: ExprId) {
+        if !self.misaligned.is_empty() {
+            self.diagnose_misaligned_members(e);
+        }
+        if !self.odr_pattern_vars.is_empty() {
+            self.decide_odr_pattern_vars(e);
+        }
+    }
+
     /// [`Sema::act_on_full_expr_at`]; when `deferred_ret_l2r` is true, `e`
     /// is the operand of a `return` whose dependent non-reference return
     /// type deferred return-value conversion, so potential results of `e`
@@ -897,9 +918,7 @@ impl Sema<'_, '_> {
         // [intro.execution]/5: the temporaries of the full-expression are
         // destroyed at its end (spec/sema-class.md §5.3).
         let e = self.finish_cleanups(e);
-        if !self.misaligned.is_empty() {
-            self.diagnose_misaligned_members(e);
-        }
+        self.check_finished_full_expr(e);
         if self.pending_odr.is_empty() && self.potential_caps.is_empty() {
             return e;
         }
@@ -940,6 +959,7 @@ impl Sema<'_, '_> {
         let pending = std::mem::take(&mut self.pending_odr);
         for r in pending {
             let d = self.ast.exprs.decl(r);
+            let kind = self.pending_odr_kind(r);
             // A structured binding named through a by-copy capture
             // (pushed by `build_decl_ref`; already odr-used).
             if self.ast.decls.get(d).kind() == DeclKind::Binding {
@@ -960,7 +980,7 @@ impl Sema<'_, '_> {
             let at = self.eloc(r);
             if !self.in_discarded_statement() {
                 if !self.defer_default_use(d, at) {
-                    self.mark_used(d);
+                    self.mark_used_as(d, Some(at), kind);
                 }
                 self.module_note_odr_use(d, at);
                 self.note_undefined_use(d, at);
@@ -1396,13 +1416,6 @@ impl Sema<'_, '_> {
             )
     }
 
-    /// Marks `d` odr-used ([basic.def.odr]/5; clang's `markUsed`, kept on
-    /// the first declaration).
-    pub(crate) fn mark_used(&mut self, d: DeclId) {
-        let f = self.ast.first(d);
-        self.ast.decls.set_flags(f, DeclFlags::USED);
-    }
-
     /// Whether function `d` has an invalid parameter (a `void`
     /// parameter, an erroneous default argument), which made it invalid
     /// at its declaration.
@@ -1412,13 +1425,23 @@ impl Sema<'_, '_> {
 
     /// [`Sema::mark_used`] for a use at `loc`: a member function of a
     /// class template specialization is instantiated ([temp.inst]/5).
-    pub(crate) fn mark_used_at(&mut self, d: DeclId, loc: Loc) {
+    pub(crate) fn mark_used_at(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        kind: kiln_ast::odr_uses::OdrUseKind,
+    ) {
         if self.unevaluated > 0 || self.in_discarded_statement() {
             return;
         }
         let in_template = self.in_template();
         if !in_template && !self.defer_default_use(d, loc) {
-            self.mark_used(d);
+            self.mark_used_as(d, Some(loc), kind);
+        }
+        if in_template && self.ast.odr_uses.is_on() {
+            // The pattern witness of a mark a template definition holds
+            // back (spec/sema.md §5.2).
+            self.note_odr_pattern(d, loc, kind);
         }
         // An evaluated reflection can need a concrete function's definition
         // while the enclosing template pattern is being parsed.
@@ -3359,24 +3382,38 @@ impl Sema<'_, '_> {
                     if let Some(ule) = self.deferring_template_id_use {
                         self.defer_template_id_use(ule, e, d, at, true);
                     } else {
-                        self.mark_function_referenced(d, at);
+                        self.mark_function_named(d, at);
                         self.note_immediate_ref(e, d);
                     }
                 }
                 DeclKind::Var | DeclKind::ParmVar => {
-                    self.queue_var_odr_use(e, d, ref_init_missing);
+                    let at = self.eloc(e);
+                    self.mark_var_named(e, d, at, ref_init_missing);
                 }
                 _ => {}
             }
         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
             let at = self.eloc(e);
+            if self.unevaluated == 0 && self.ast.odr_uses.is_on() && !self.in_discarded_statement()
+            {
+                let kind = self.odr_name_kind();
+                self.note_odr_pattern(d, at, kind);
+            }
             self.exc_spec_needed(d, at);
-            if self.deferring_template_id_use.is_none() {
+            if let Some(ule) = self.deferring_template_id_use {
+                if self.unevaluated == 0 && self.in_template() {
+                    self.defer_template_def_id_use(ule, e, d, at, true);
+                }
+            } else {
                 self.note_immediate_ref(e, d);
             }
         } else if self.unevaluated == 0
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
+            if n.kind() != DeclKind::Binding {
+                let at = self.eloc(e);
+                self.mark_var_named(e, d, at, ref_init_missing);
+            }
             self.note_potential_capture(e, d);
         }
         // A consteval-only leaf, also in a template definition: it is
@@ -3399,11 +3436,51 @@ impl Sema<'_, '_> {
             && !self.var_has_init(d)
     }
 
+    /// The record kind of the pending odr-use `r` ([`Sema::queue_var_odr_use`]).
+    fn pending_odr_kind(&mut self, r: ExprId) -> kiln_ast::odr_uses::OdrUseKind {
+        if !self.odr_implicit_refs.is_empty() && self.odr_implicit_refs.remove(&r) {
+            kiln_ast::odr_uses::OdrUseKind::Implicit
+        } else {
+            kiln_ast::odr_uses::OdrUseKind::Named
+        }
+    }
+
+    /// The mark site of a variable, parameter or static data member that
+    /// `e` names at `at` in a potentially-evaluated operand, by an
+    /// id-expression (`build_decl_ref`) or a class member access
+    /// (spec/sema.md §5.2). Outside a template definition the use is
+    /// queued for the end of its full-expression
+    /// ([`Sema::queue_var_odr_use`], whose only caller this is: lint
+    /// `odr_use_lint`); in one, a variable's pattern witness is queued
+    /// for the end of its full-expression too, where a constant that is
+    /// only read leaves none ([`Sema::queue_odr_pattern_var`]). The
+    /// witness is on the entity the variable declares whatever its scope.
+    /// An instantiation that keeps the node (a template argument in a
+    /// local's type, an array bound) uses the entity its own declaration
+    /// declares, which the declared-from edges give
+    /// (`Sema::note_odr_local_link`).
+    pub(crate) fn mark_var_named(&mut self, e: ExprId, d: DeclId, at: Loc, ref_init_missing: bool) {
+        if !self.in_template() {
+            self.queue_var_odr_use(e, d, ref_init_missing);
+        } else if self.kind_of(d) == DeclKind::Var
+            && self.ast.odr_uses.is_on()
+            && !self.in_discarded_statement()
+        {
+            let kind = self.odr_name_kind();
+            self.queue_odr_pattern_var(e, d, at, kind);
+        }
+    }
+
     /// Queues the use of a variable or static data member for the end of
     /// its full-expression, after instantiating the initializer if needed.
-    pub(crate) fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
+    fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
         if ref_init_missing && self.var_has_init(d) {
             self.ref_odr_at_build.insert(e);
+        }
+        if self.ast.odr_uses.is_on()
+            && self.odr_name_kind() == kiln_ast::odr_uses::OdrUseKind::Implicit
+        {
+            self.odr_implicit_refs.insert(e);
         }
         self.pending_odr.push(e);
     }
@@ -3998,7 +4075,11 @@ impl Sema<'_, '_> {
             let collecting = self.push_attempt_collector();
             let res =
                 self.try_overloaded_operator(OperForm::Unary(op), &[e], &[], loc, Loc::INVALID);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             let out = match res {
                 OperResult::Done(x) => x,
                 OperResult::Converted(v) => self.builtin_unary(op, v[0], loc),
@@ -4647,7 +4728,11 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let res =
             self.try_overloaded_operator(OperForm::Binary(op), &[l, r], &br, loc, Loc::INVALID);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let unswept_builtin = (!self.has_open_declared_performer()
             && !self.has_local_attempt_sink())
         .then_some(crate::performer::Performer::unswept(crate::performer::SiteKind::Hook));
@@ -5803,7 +5888,7 @@ impl Sema<'_, '_> {
                 Err(res) => return res,
             }
         } else {
-            (t, f, [Vec::new(), Vec::new()])
+            (t, f, [crate::written_keys::AttemptBuf::new(), crate::written_keys::AttemptBuf::new()])
         };
         let ops = CondOps { c, c2, t, f, loc };
         if let Some(res) = self.same_category_conditional(ops) {
@@ -6021,7 +6106,11 @@ impl Sema<'_, '_> {
         let res = self.with_selection_place(arm_place, |s| {
             conv::implicit_convert(s, arm, ty, ConvCtx::Initialization)
         });
-        let conv_attempts = if conv_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let conv_attempts = if conv_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.merge_attempts(&mut try_attempts, conv_attempts);
         match res {
             Ok(x) if !self.is_err_expr(x) => {
@@ -6067,10 +6156,18 @@ impl Sema<'_, '_> {
         let (tt, ft) = (self.ety(t), self.ety(f));
         let l2r_collecting = self.push_attempt_collector();
         let l2r = self.try_class_unification(t, f);
-        let l2r_attempts = if l2r_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let l2r_attempts = if l2r_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let r2l_collecting = self.push_attempt_collector();
         let r2l = self.try_class_unification(f, t);
-        let r2l_attempts = if r2l_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let r2l_attempts = if r2l_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let (t, f, leftover) = match (l2r, r2l) {
             (Err(()), _) | (_, Err(())) => {
                 self.propagate_cond_arm_attempts([l2r_attempts, r2l_attempts]);
@@ -6096,7 +6193,14 @@ impl Sema<'_, '_> {
                 if !r2l_attempts.is_empty() {
                     self.finish_cond_arm_conversion(f, f, loc, 1, false, None, r2l_attempts, true);
                 }
-                (t2, f, [Vec::new(), Vec::new()])
+                (
+                    t2,
+                    f,
+                    [
+                        crate::written_keys::AttemptBuf::new(),
+                        crate::written_keys::AttemptBuf::new(),
+                    ],
+                )
             }
             (Ok(None), Ok(Some(ty))) => {
                 let f2 = match self.unify_one_arm(f, ty, 1, o, r2l_attempts) {
@@ -6111,7 +6215,14 @@ impl Sema<'_, '_> {
                 if !l2r_attempts.is_empty() {
                     self.finish_cond_arm_conversion(t, t, loc, 0, false, None, l2r_attempts, true);
                 }
-                (t, f2, [Vec::new(), Vec::new()])
+                (
+                    t,
+                    f2,
+                    [
+                        crate::written_keys::AttemptBuf::new(),
+                        crate::written_keys::AttemptBuf::new(),
+                    ],
+                )
             }
             (Ok(None), Ok(None)) => (t, f, [l2r_attempts, r2l_attempts]),
         };
@@ -6158,8 +6269,11 @@ impl Sema<'_, '_> {
                     self.builtin_conditional_arm_conversions(&set, b, [t, f], &mut arm_attempts);
                 self.end_set(set);
                 let Some(arms) = conv else {
-                    let ovl_attempts =
-                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let ovl_attempts = if collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     self.propagate_cond_arm_attempts(arm_attempts);
                     self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.recover_err(&[c, t, f], loc));
@@ -6183,7 +6297,11 @@ impl Sema<'_, '_> {
             OvlOutcome::NoViable | OvlOutcome::Deleted(_) => Ok((t, f)),
         };
         self.end_set(set);
-        let ovl_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let ovl_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_cond_arm_attempts(arm_attempts);
         self.propagate_selection_attempts(ovl_attempts);
         res
@@ -6211,8 +6329,11 @@ impl Sema<'_, '_> {
             let conv_collecting = self.push_attempt_collector();
             let conv_res =
                 conv::implicit_convert(self, arms[i], params[i], ConvCtx::Initialization);
-            let conv_attempts =
-                if conv_collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let conv_attempts = if conv_collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             self.merge_attempts(&mut arm_attempts[i], conv_attempts);
             match conv_res {
                 Ok(x) if !self.is_err_expr(x) => {
@@ -6225,22 +6346,32 @@ impl Sema<'_, '_> {
                     }
                 }
                 Ok(_) => {
-                    let ovl_attempts =
-                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let ovl_attempts = if collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     self.propagate_cond_arm_attempts(arm_attempts);
                     self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.recover_err(&[c, t, f], loc));
                 }
                 Err(err) => {
-                    let ovl_attempts =
-                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let ovl_attempts = if collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     self.propagate_cond_arm_attempts(arm_attempts);
                     self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.conv_failed(&err, t, f, loc));
                 }
             }
         }
-        let ovl_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let ovl_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         debug_assert!(
             ovl_attempts.is_empty(),
             "unexpected unattributed attempts in finish_overload_class_arms: {ovl_attempts:?}"
@@ -6450,7 +6581,11 @@ impl Sema<'_, '_> {
                 let res = self.with_selection_place(arm_place, |s| {
                     conv::implicit_convert(s, a, ty, ConvCtx::Initialization)
                 });
-                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let attempts = if collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 match res {
                     // The copy is a temporary destroyed at the end of the
                     // full-expression unless it initializes an object
@@ -6650,7 +6785,11 @@ impl Sema<'_, '_> {
         br.extend(braced.iter().cloned());
         let collecting = self.push_attempt_collector();
         let res = self.try_overloaded_operator(OperForm::Subscript, &kids, &br, loc, end);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         match res {
             OperResult::Done(e) => {
                 if !attempts.is_empty() {
@@ -6775,7 +6914,11 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let res =
             self.try_overloaded_operator(OperForm::Subscript, &[base, idx], &[], loc, Loc::INVALID);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let out = match res {
             OperResult::Done(e) => e,
             OperResult::Converted(v) => self.builtin_subscript(v[0], v[1], loc),
@@ -7054,7 +7197,11 @@ impl Sema<'_, '_> {
             br.append(&mut braced);
             let collecting = self.push_attempt_collector();
             let res = self.try_overloaded_operator(OperForm::Call, &ops, &br, loc, rparen);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if let OperResult::Done(e) = res {
                 if !attempts.is_empty() {
                     self.stash_expr_attempts(e, attempts);
@@ -7446,7 +7593,7 @@ impl Sema<'_, '_> {
                 // C17 6.5.2.2p7: a C structure argument is converted as if
                 // by assignment ([`conv::c_assign::convert`]), a plain copy
                 // with no constructor.
-                let mut probe_attempts = Vec::new();
+                let mut probe_attempts = crate::written_keys::AttemptBuf::new();
                 if self.ast.types.as_record(to).is_some()
                     && !self.is_c()
                     && !self.is_err_expr(a)
@@ -7519,6 +7666,21 @@ impl Sema<'_, '_> {
                                 self.propagate_selection_attempts(probe_attempts);
                             }
                         }
+                        // [temp.deduct.general]/8: in a SFINAE context, an
+                        // argument whose copy-initialization failed (no
+                        // viable or a deleted converting constructor, an
+                        // inaccessible one) is a substitution failure in
+                        // the immediate context, so the call fails as the
+                        // class-source path's does, and no call is built
+                        // over the recovered argument for a partial
+                        // match's root to hold (a scoped enumeration
+                        // converted through a converting constructor,
+                        // WP-5119). Outside one the call is still built
+                        // over the recovery (clang keeps the call after an
+                        // access error).
+                        if self.failed_in_sfinae(x) {
+                            return None;
+                        }
                         conv_args.push(x);
                         continue;
                     }
@@ -7538,12 +7700,7 @@ impl Sema<'_, '_> {
                     let bad = self.try_implicit_conversion(&info, to, opts).is_bad();
                     if collecting {
                         let more = self.pop_attempt_collector();
-                        for &k in &more {
-                            if !probe_attempts.contains(&k) {
-                                probe_attempts.push(k);
-                            }
-                        }
-                        self.recycle_attempt_vec(more);
+                        self.merge_attempts(&mut probe_attempts, more);
                     }
                     if bad && let Some(c) = named {
                         if !probe_attempts.is_empty() {
@@ -8178,7 +8335,7 @@ impl Sema<'_, '_> {
         // a function body: its members declared so far are found (a
         // trailing return type naming `this->m`, [class.mem]/7).
         let collecting = self.push_attempt_collector();
-        if self.instantiation_fails(obj_ty, op_loc) {
+        if self.instantiation_fails_no_base_read(obj_ty, op_loc) {
             if collecting {
                 let attempts = self.pop_attempt_collector();
                 self.propagate_selection_attempts(attempts);
@@ -8204,8 +8361,10 @@ impl Sema<'_, '_> {
                 .iter()
                 .chain(&self.suspended_defining)
                 .any(|&d| self.ast.first(d) == self.ast.first(rec));
-        let complete =
-            resolved || self.this_outside_member_body(rec) || self.require_complete(obj_ty, op_loc);
+        // A lookup-only completion (rule B, spec/ast.md §18.14.11).
+        let complete = resolved
+            || self.this_outside_member_body(rec)
+            || self.require_complete_no_base_read(obj_ty, op_loc);
         if collecting {
             let attempts = self.pop_attempt_collector();
             if !attempts.is_empty() {
@@ -8344,6 +8503,8 @@ impl Sema<'_, '_> {
         loc: Loc,
         range: Option<kiln_source::Span>,
     ) -> bool {
+        // The layout read is a variable initialization's read (WP-5058).
+        self.note_var_init_type_read(ty);
         self.check_trait_operand_named(kind, Self::trait_name(kind), ty, loc, range)
     }
 
@@ -8923,14 +9084,19 @@ impl Sema<'_, '_> {
         self.note_vla_type_use(ty);
         // A named cast ends at its `)` (clang `CXXNamedCastExpr::
         // getEndLoc`; coverage regions measure it, WP-1003).
+        // For a C-style cast the `)` marks the end of the type-id,
+        // before the operand. Substitution can supply the opening
+        // location as a fallback when the source has no closing token.
         if matches!(
             self.ast.exprs.get(r).kind(),
-            ExprKind::CXXStaticCastExpr
+            ExprKind::CStyleCastExpr
+                | ExprKind::CXXStaticCastExpr
                 | ExprKind::CXXConstCastExpr
                 | ExprKind::CXXReinterpretCastExpr
         ) && self.ast.exprs.get(r).loc() == loc
             && rparen != Loc::INVALID
-            && self.ast.exprs.end_loc(r).is_none()
+            && (style != CastStyle::CStyle || rparen != loc)
+            && !self.ast.exprs.cold.end_loc.contains(r)
         {
             let _ = self.ast.exprs.cold.end_loc.insert(r, rparen);
         }
@@ -9449,7 +9615,11 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let a = self.arg_info(e);
         let ics = self.try_implicit_conversion(&a, to, IcsOptions::ALLOW_EXPLICIT);
-        let cast_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let cast_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let id = match ics {
             Ics::UserDefined(u) if !u.func.is_some_and(|f| self.ovl_deleted(f)) => {
                 let res = self.user_convert(e, to, ConvCtx::Cast, loc);

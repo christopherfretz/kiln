@@ -305,11 +305,18 @@ impl Sema<'_, '_> {
         // call's resolution made before it is described (WP-3959).
         if wspec {
             self.ast.written_refs.watch_spec_last(named);
+            // The call's argument count, for a repeat of its key scope's
+            // substitution (WP-4997).
+            self.key_scope_note_call_args(named, args.len());
         }
         let collecting = self.push_attempt_collector();
         let r = self
             .resolve_unresolved_call_inner(callee, named, addr, args, braced, &mut facts, explain);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if let Some(w) = wref {
             let head = self.ast.exprs.get(named).loc();
             let perf = crate::performer::Performer::written_expr(w, head);
@@ -468,23 +475,36 @@ impl Sema<'_, '_> {
             cands.iter().filter(|&&(d, _)| self.kind_of(d) != DeclKind::FunctionTemplate).count();
         let nns = self.ast.templates.expr_nns.get(ule).copied();
         if !addr && plain == 1 && !templates && !only_invalid {
-            // A constrained function found by argument-dependent lookup goes
-            // through overload resolution, as clang's `BuildOverloadedCallExpr`
-            // for an ADL lookup: unsatisfied, it is a non-viable candidate
-            // ([over.match.viable]/3), not an invalid reference.
-            let adl_constrained =
-                adl && self.ast.templates.trailing_requires.get(cands[0].0).is_some();
+            let (d, f) = cands[0];
+            // A sole candidate of an unqualified (ADL) call goes through
+            // overload resolution (clang `BuildOverloadedCallExpr`) whenever
+            // the one-candidate shortcut would diagnose or side-effect before
+            // viability is known: constrained ([over.match.viable]/3),
+            // arity-non-viable ([over.match.viable]/2: avoids premature
+            // deduced-return-type, deleted, deprecation, or body-instantiation
+            // diagnostics before "no matching function"), undeduced return
+            // type (argument conversion failures must diagnose "no matching
+            // function", not "cannot be used before it is defined"), or
+            // deleted (non-viable calls diagnose "no matching function", not
+            // "call to deleted function"). Viable non-deleted, non-undeduced
+            // single candidates keep the direct path so converting-ctor
+            // attempts attach to the argument conversion rather than the
+            // callee.
+            let adl_needs_ovl = adl
+                && (self.ast.templates.trailing_requires.get(d).is_some()
+                    || !self.single_candidate_arity_viable(d, args.len())
+                    || self.fn_has_undeduced_return(d)
+                    || self.is_deleted_fn(d));
             // An invalid candidate (e.g. a duplicate definition of a valid
             // function, kept by `is_invalid_candidate`) still goes through
             // overload resolution rather than the one-candidate shortcut,
             // because `build_decl_ref_extra` turns an invalid function into a
             // silent recovery expr and would swallow deleted-function or
             // argument-conversion diagnostics.
-            let single_invalid = self.ast.decls.get(cands[0].0).has(DeclFlags::INVALID);
-            if !adl_constrained && !single_invalid {
+            let single_invalid = self.ast.decls.get(d).has(DeclFlags::INVALID);
+            if !adl_needs_ovl && !single_invalid {
                 // One candidate: the direct path's conversions and
                 // diagnostics are clang's for a one-candidate set.
-                let (d, f) = cands[0];
                 // In an instantiation, the entry's row names `d` only once the
                 // call's arguments convert to its parameters: a candidate that
                 // is not viable leaves the name unresolved, as a set of two
@@ -580,6 +600,23 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Whether function `f` can accept `nargs` arguments ([over.match.viable]/2).
+    fn single_candidate_arity_viable(&self, f: DeclId, nargs: usize) -> bool {
+        let Some(ty) = self.ast.decls.get(f).ty() else { return true };
+        let Some(p) = self.ast.types.proto(ty) else { return true };
+        let variadic = p.info().variadic();
+        let nparams = self.ast.types.params(p).len();
+        let min = self.fn_min_args(f);
+        nargs >= min && (variadic || nargs <= nparams)
+    }
+
+    /// Whether function `d` still has an undeduced placeholder return type.
+    fn fn_has_undeduced_return(&self, d: DeclId) -> bool {
+        self.ast.decls.get(d).ty().is_some_and(|fty| {
+            self.ast.types.proto(fty).is_some_and(|p| self.contains_undeduced_auto(p.ret()))
+        })
+    }
+
     /// The call of the overloaded name `ule` (its candidates `cands`,
     /// `naming` the recorded naming class) with `args` when its object
     /// argument is the implicit `*this`, or when every candidate needs one
@@ -650,7 +687,7 @@ impl Sema<'_, '_> {
     /// spec/sema-overload.md §2.3), else a non-viable candidate that
     /// keeps the deduction failure for its note (§10.4).
     #[allow(clippy::too_many_arguments, reason = "add_candidate's parts and the template's")]
-    pub(crate) fn add_template_candidate(
+    pub(crate) fn add_template_candidate_body(
         &mut self,
         set: &mut OverloadCandidateSet,
         ft: DeclId,
@@ -776,7 +813,7 @@ impl Sema<'_, '_> {
                     // `ovl_fail_bad_conversion`), in `add_candidate`'s
                     // sequence slots.
                     self.ovl.stats.candidates += 1;
-                    let mut c = super::Candidate::new(pattern, found, kind);
+                    let mut c = self.new_candidate(pattern, found, kind);
                     let (slot, arg) = if lead {
                         (
                             i,
@@ -812,7 +849,7 @@ impl Sema<'_, '_> {
                     return;
                 }
                 self.ovl.stats.candidates += 1;
-                let mut c = super::Candidate::new(pattern, found, kind);
+                let mut c = self.new_candidate(pattern, found, kind);
                 let start = u32::try_from(set.ics.len()).unwrap_or(u32::MAX);
                 c.ics = start..start;
                 c.template = Some(ft);

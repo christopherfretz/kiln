@@ -13,9 +13,9 @@
 32:17-32:24  spec-target  'measure' -> lib::measure@16:24 in=lib::measure<Point>@32:17
 32:32-32:37  type  'Point' -> Point@20:8 in=(anonymous)@32:37
 33:17-33:24  spec-target  'measure' -> lib::measure@16:24 in=lib::measure<char>@33:17
-34:14-34:21  spec-target  'measure' -> lib::measure@16:24 in=lib@31:11
-35:14-35:21  spec-target  'measure' -> lib::measure@16:24 in=lib@31:11
-36:21-36:28  spec-target  'measure' -> lib::measure@16:24 in=lib@31:11
+34:14-34:21  spec-target  'measure' -> lib::measure@16:24 in=lib::measure<long>@16:24
+35:14-35:21  spec-target  'measure' -> lib::measure@16:24 in=lib::measure<int *>@16:24
+36:21-36:28  spec-target  'measure' -> lib::measure@16:24 in=lib::measure<short>@36:21
 37:33-37:38  type  'Point' -> Point@20:8 in=lib::width@37:27
 37:27-37:32  spec-target  'width' -> lib::width@17:34 in=lib::width@37:27
 38:40-38:41  type  'T' -> T@38:17 in=lib::width@38:34
@@ -31,12 +31,12 @@
 50:28-50:29  type  'T' -> T@50:17 in=Box::count@50:32
 50:24-50:27  nns  'Box' -> Box@43:27 in=Box::count@50:32
 50:32-50:37  redecl  'count' -> Box::count@46:14 q=50:24 in=Box::count@50:32
-51:15-51:18  nns  'Box' -> Box@43:27 in=(tu)
-51:25-51:28  spec-target  'put' -> Box<int>::put@49:33 q=51:15 in=(tu)
-52:10-52:13  nns  'Box' -> Box@43:27 in=(tu)
-52:20-52:23  spec-target  'Box' -> Box<int>::Box@48:28 q=52:10 in=(tu)
-53:14-53:17  nns  'Box' -> Box@43:27 in=(tu)
-53:24-53:29  spec-target  'count' -> Box<int>::count@46:14 q=53:14 in=(tu)
+51:15-51:18  nns  'Box' -> Box@43:27 in=Box<int>::put@51:25
+51:25-51:28  spec-target  'put' -> Box<int>::put@49:33 q=51:15 in=Box<int>::put@51:25
+52:10-52:13  nns  'Box' -> Box@43:27 in=Box<int>::Box@52:20
+52:20-52:23  spec-target  'Box' -> Box<int>::Box@48:28 q=52:10 in=Box<int>::Box@52:20
+53:14-53:17  nns  'Box' -> Box@43:27 in=Box<int>::count@53:24
+53:24-53:29  spec-target  'count' -> Box<int>::count@46:14 q=53:14 in=Box<int>::count@53:24
 55:8-55:11  nns  'lib' -> lib@12:11 in=traits_ptr@55:27 routes=ord(::->lib@31:11)
 55:13-55:19  template  'Traits' -> lib::Traits@13:27 q=55:8 in=traits_ptr@55:27 routes=qual(lib@12:11->lib::Traits@13:27)
 56:13-56:16  nns  'lib' -> lib@12:11 in=total@56:5 routes=ord(::->lib@31:11)

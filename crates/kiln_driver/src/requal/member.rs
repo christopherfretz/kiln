@@ -119,6 +119,12 @@ pub fn respell_member_declarator_admissible(
     target: NsRef,
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
+    // KM-3: only the unrooted form edits nothing but the namespace prefix.
+    let _certified = if form == MemberDeclaratorForm::Unrooted {
+        super::landing::certify(session, id, (replaced, target, false, true))?
+    } else {
+        None
+    };
     let declarator = MemberDeclarator::new(session, id)?;
     declarator.edit(
         session,

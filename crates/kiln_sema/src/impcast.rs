@@ -467,13 +467,19 @@ impl Sema<'_, '_> {
             return;
         }
         let from = self.ty_arg(n.ty());
-        let target = self.ty_arg(to.without_quals());
         let at = n.loc();
         let range = Span::new(self.begin_loc(e), self.lit_expr_end(e).unwrap_or(at));
         let ctx = Span::new(cc, self.token_end(cc).unwrap_or(cc));
         let d = if !is_bool && !fits {
+            let target = self.ty_arg(to);
             self.diag(DiagId::sema_literal_conversion_out_of_range, at).arg(from).arg(target)
         } else {
+            // clang `DiagnoseFloatingImpCast` passes `T.getUnqualifiedType()`
+            // here (peeling qualifier-carrying sugar such as `using CI =
+            // const int;` or `decltype(S::v)` while keeping unqualified
+            // sugar), whereas the out-of-range branch above passes `T`.
+            let uq = self.ast.types.unqualified(to);
+            let target = self.ty_arg(uq);
             let value = soft::apfloat_diag_string(kind, bits);
             let result = if is_bool {
                 if soft::is_zero_value(kind, bits) {

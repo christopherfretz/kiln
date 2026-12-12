@@ -495,6 +495,29 @@ impl Parser<'_, '_> {
         (Self::punct_of(self.tok_at(i + 1)) == Some(Punct::Ellipsis)).then_some(op)
     }
 
+    /// Runs `f` inside a construct whose expressions a type that can be
+    /// mangled may hold (spec/ast.md §18.12.8, WP-5114).
+    pub(crate) fn in_mangled_type<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.s.enter_mangled_type();
+        let r = f(self);
+        self.s.leave_mangled_type();
+        r
+    }
+
+    /// Runs `f` in a region that starts the position record of dependent
+    /// calls again (spec/ast.md §18.12.8): `unmangled` for a function body
+    /// or a default member initializer, else a class's member-specification.
+    pub(crate) fn in_mangle_region<T>(
+        &mut self,
+        unmangled: bool,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = self.s.enter_mangle_region(unmangled);
+        let r = f(self);
+        self.s.leave_mangle_region(saved);
+        r
+    }
+
     /// Runs `f` with `>` treated as an operator or not (clang's
     /// `GreaterThanIsOperatorScope`).
     pub(crate) fn with_greater_op<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -2343,7 +2366,7 @@ impl Parser<'_, '_> {
     ) -> Option<(kiln_source::symbol::Symbol, Loc, Option<QualType>)> {
         let first = self.ident()?;
         let fl = self.bump().span.lo;
-        let mut first_attempts = Vec::new();
+        let mut first_attempts = kiln_sema::AttemptBuf::new();
         let first_ty = if self.pos() < cc {
             // `p->A<int>::~A<int>()`.
             let (t, attempts) = self.parse_pseudo_dtor_template_id(qual, first, fl);
@@ -2430,7 +2453,7 @@ impl Parser<'_, '_> {
             && self.s.is_dependent_ctx(q.ctx)
         {
             let Some((args, _, _)) = self.parse_template_arg_list() else {
-                return (None, Vec::new());
+                return (None, kiln_sema::AttemptBuf::new());
             };
             let l = self.s.ast.types.arg_list(&args);
             return (
@@ -2440,14 +2463,14 @@ impl Parser<'_, '_> {
                     Some(l),
                     kiln_ast::types::TagKeyword::None,
                 )),
-                Vec::new(),
+                kiln_sema::AttemptBuf::new(),
             );
         }
         let class = self.s.classify_pseudo_destructor_template(qual, name);
         if !matches!(class, NameClass::TypeTemplate(_)) {
             let _ = self.parse_template_arg_list();
             self.s.diagnose_pseudo_destructor_non_template(class, name, nl);
-            return (None, Vec::new());
+            return (None, kiln_sema::AttemptBuf::new());
         }
         let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, nl);
         let ty = match res {
@@ -2829,8 +2852,11 @@ impl Parser<'_, '_> {
                     let addr = qual.is_some() && self.whole_addr_operand(start);
                     let res_collecting = self.s.push_attempt_collector();
                     let r = self.s.resolve_single_template_id_in(e, addr);
-                    let res_attempts =
-                        if res_collecting { self.s.pop_attempt_collector() } else { Vec::new() };
+                    let res_attempts = if res_collecting {
+                        self.s.pop_attempt_collector()
+                    } else {
+                        kiln_sema::AttemptBuf::new()
+                    };
                     if !res_attempts.is_empty() {
                         self.s.stash_expr_attempts(r, res_attempts);
                     }

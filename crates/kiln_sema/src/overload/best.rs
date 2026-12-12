@@ -56,7 +56,7 @@ impl Sema<'_, '_> {
     /// sequence per argument, stopping at the first bad one (/4).
     /// `first_opts` restricts the first argument's sequence
     /// ([over.best.ics]/4).
-    pub(crate) fn add_candidate(
+    pub(crate) fn add_candidate_body(
         &mut self,
         set: &mut OverloadCandidateSet,
         f: DeclId,
@@ -66,6 +66,11 @@ impl Sema<'_, '_> {
     ) {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("add_candidate");
+        // A lazily formed member whose declaration extent missed charges
+        // the reader on reuse (spec/ast.md §18.14.11, WP-5033 M3); G2
+        // (WP-5055): a candidate's classes are read.
+        self.probe_member_extent(f);
+        self.note_function_read(f);
         if set.exclude.is_some_and(|x| x == self.ast.first(f)) || self.is_deleted_defaulted_move(f)
         {
             return;
@@ -76,7 +81,7 @@ impl Sema<'_, '_> {
             return;
         }
         self.ovl.stats.candidates += 1;
-        let mut cand = Candidate::new(f, found, kind);
+        let mut cand = self.new_candidate(f, found, kind);
         let mut params = std::mem::take(&mut set.params);
         let variadic = self.fn_param_types(f, &mut params);
         // The object argument initializes the first parameter: an explicit
@@ -517,6 +522,7 @@ impl Sema<'_, '_> {
     /// `BestViableFunction`'s two passes); marks the candidates of an
     /// ambiguity.
     pub(crate) fn best_viable(&self, set: &mut OverloadCandidateSet) -> OvlOutcome {
+        Self::dm_check_selection(set);
         let r = self.best_viable_of(set);
         #[cfg(feature = "op-stats")]
         {

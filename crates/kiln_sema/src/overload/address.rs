@@ -897,6 +897,16 @@ impl Sema<'_, '_> {
         if self.ule_may_use_default_lambda(e) {
             return e;
         }
+        // Keep a multi-template function template-id in a non-type template
+        // parameter default argument as an `UnresolvedLookupExpr`, matching
+        // clang and keeping `TemplateTables::defaults`, AST, PCH and BMI
+        // independent of use order (WP-5035). Single-template template-ids
+        // still resolve early as before.
+        if (self.templ.nttp_default_parse || self.templ.member_head_default)
+            && self.ule_has_multiple_function_templates(e)
+        {
+            return e;
+        }
         // clang resolves the template-id only where it is used: the
         // numbers of a resolution that deduced nothing are taken back
         // (an overload set the target resolves numbers its own,
@@ -1278,7 +1288,11 @@ impl Sema<'_, '_> {
             }
             let collecting = self.push_attempt_collector();
             let matches = self.implicit_member_candidates(x, target);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if let [(d, f)] = matches[..] {
                 let m = &self.ovl.members[&x];
                 let (naming, nns) = (m.naming, m.nns);
@@ -1360,7 +1374,11 @@ impl Sema<'_, '_> {
             let templates = self.address_template_candidates(ule, target);
             let loc = self.ast.exprs.get(ule).loc();
             let matches = self.prefer_non_templates(direct, templates, loc);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if let [(d, f)] = matches[..] {
                 let naming = self.ovl.ule_found.get(&ule).and_then(|x| x.naming);
                 let nns = self.ast.templates.expr_nns.get(ule).copied();
@@ -1707,7 +1725,11 @@ impl Sema<'_, '_> {
         }
         let collecting = self.push_attempt_collector();
         let matches = self.member_address_candidates(x, target);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let loc = self.ast.exprs.get(x).loc();
         if let [(d, f)] = matches[..] {
             let m = self.ovl.members.remove(&x)?;

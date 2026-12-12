@@ -9,7 +9,7 @@ wp3959-kd1.h:14:13-14:14  type  'T' -> T@wp3959-kd1.h:12:17 in=ext::B::begin@wp3
 wp3959-kd1.h:14:33-14:34  expr  'a' -> ext::B::a@wp3959-kd1.h:13:5 in=ext::B::begin@wp3959-kd1.h:14:16 would-be-dep
 wp3959-kd1.h:16:41-16:42  type  'C' -> C@wp3959-kd1.h:16:17 in=c@wp3959-kd1.h:16:44
 wp3959-kd1.h:16:59-16:60  expr  'c' -> c@wp3959-kd1.h:16:44 in=ext::begin@wp3959-kd1.h:16:35
-wp3959-kd1.h:16:61-16:66  member  'begin' -> (dependent) in=ext::begin@wp3959-kd1.h:16:35
+wp3959-kd1.h:16:61-16:66  member  'begin' -> (dependent) in=ext::begin@wp3959-kd1.h:16:35 held
 wp3959-kd1.h:16:61-16:66  member  'begin' -> ext::A<int>::begin@wp3959-kd1.h:8:16 spec=ext::begin<ext::A<int>>@wp3959-kd1.h:16:35
 wp3959-kd1.h:16:61-16:66  member  'begin' -> ext::A<long>::begin@wp3959-kd1.h:8:16 spec=ext::begin<ext::A<long>>@wp3959-kd1.h:16:35
 wp3959-kd1.h:16:61-16:66  member  'begin' -> ext::B<int>::begin@wp3959-kd1.h:14:16 spec=ext::begin<ext::B<int>>@wp3959-kd1.h:16:35
@@ -20,14 +20,14 @@ wp3959-kd1.h:16:81-16:86  member  'begin' -> ext::A<long>::begin@wp3959-kd1.h:8:
 wp3959-kd1.h:16:81-16:86  member  'begin' -> ext::B<int>::begin@wp3959-kd1.h:14:16 spec=ext::begin<ext::B<int>>@wp3959-kd1.h:16:35
 wp3959-kd1.h:17:47-17:48  type  'C' -> C@wp3959-kd1.h:17:17 in=c@wp3959-kd1.h:17:50
 wp3959-kd1.h:17:65-17:66  expr  'c' -> c@wp3959-kd1.h:17:50 in=ext::begin@wp3959-kd1.h:17:35
-wp3959-kd1.h:17:67-17:72  member  'begin' -> (dependent) in=ext::begin@wp3959-kd1.h:17:35
+wp3959-kd1.h:17:67-17:72  member  'begin' -> (dependent) in=ext::begin@wp3959-kd1.h:17:35 held
 wp3959-kd1.h:17:67-17:72  member  'begin' -> ext::A<int>::begin@wp3959-kd1.h:9:22 spec=ext::begin<ext::A<int>>@wp3959-kd1.h:17:35
 wp3959-kd1.h:17:67-17:72  member  'begin' -> ext::A<long>::begin@wp3959-kd1.h:9:22 spec=ext::begin<ext::A<long>>@wp3959-kd1.h:17:35
 wp3959-kd1.h:17:85-17:86  expr  'c' -> c@wp3959-kd1.h:17:50 in=ext::begin@wp3959-kd1.h:17:35
 wp3959-kd1.h:17:87-17:92  member  'begin' -> (dependent) in=ext::begin@wp3959-kd1.h:17:35
 wp3959-kd1.h:19:39-19:40  type  'C' -> C@wp3959-kd1.h:19:17 in=c@wp3959-kd1.h:19:42
 wp3959-kd1.h:19:57-19:58  expr  'c' -> c@wp3959-kd1.h:19:42 in=ext::end@wp3959-kd1.h:19:35
-wp3959-kd1.h:19:59-19:64  member  'begin' -> (dependent) in=ext::end@wp3959-kd1.h:19:35
+wp3959-kd1.h:19:59-19:64  member  'begin' -> (dependent) in=ext::end@wp3959-kd1.h:19:35 held
 wp3959-kd1.h:19:59-19:64  member  'begin' -> ext::A<int>::begin@wp3959-kd1.h:8:16 spec=ext::end<ext::A<int>>@wp3959-kd1.h:19:35
 wp3959-kd1.h:19:77-19:78  expr  'c' -> c@wp3959-kd1.h:19:42 in=ext::end@wp3959-kd1.h:19:35
 wp3959-kd1.h:19:79-19:84  member  'begin' -> (dependent) in=ext::end@wp3959-kd1.h:19:35
@@ -36,7 +36,7 @@ wp3959-kd1.h:19:87-19:88  operator  '+' -> (dependent) in=ext::end@wp3959-kd1.h:
 wp3959-kd1.h:19:87-19:88  operator  '+' -> (builtin) spec=ext::end<ext::A<int>>@wp3959-kd1.h:19:35 how=builtin routes=none
 wp3959-kd1.h:20:45-20:46  type  'C' -> C@wp3959-kd1.h:20:17 in=c@wp3959-kd1.h:20:48
 wp3959-kd1.h:20:63-20:64  expr  'c' -> c@wp3959-kd1.h:20:48 in=ext::end@wp3959-kd1.h:20:35
-wp3959-kd1.h:20:65-20:70  member  'begin' -> (dependent) in=ext::end@wp3959-kd1.h:20:35
+wp3959-kd1.h:20:65-20:70  member  'begin' -> (dependent) in=ext::end@wp3959-kd1.h:20:35 held
 wp3959-kd1.h:20:65-20:70  member  'begin' -> ext::A<int>::begin@wp3959-kd1.h:9:22 spec=ext::end<ext::A<int>>@wp3959-kd1.h:20:35
 wp3959-kd1.h:20:83-20:84  expr  'c' -> c@wp3959-kd1.h:20:48 in=ext::end@wp3959-kd1.h:20:35
 wp3959-kd1.h:20:85-20:90  member  'begin' -> (dependent) in=ext::end@wp3959-kd1.h:20:35
@@ -51,7 +51,7 @@ wp3959-kd1.h:25:12-25:17  using-decl  'begin' -> ext::begin@wp3959-kd1.h:16:35 q
 wp3959-kd1.h:26:7-26:10  nns  'ext' -> ext@wp3959-kd1.h:5:11 in=legacy::adl_detail::end@wp3959-kd1.h:26:12 routes=ord(::->ext@wp3959-kd1.h:5:11)
 wp3959-kd1.h:26:12-26:15  using-decl  'end' -> ext::end@wp3959-kd1.h:19:35 q=wp3959-kd1.h:26:7 in=legacy::adl_detail::end@wp3959-kd1.h:26:12 routes=qual(ext@wp3959-kd1.h:5:11->ext::end@wp3959-kd1.h:19:35),qual(ext@wp3959-kd1.h:5:11->ext::end@wp3959-kd1.h:20:35),qual(ext@wp3959-kd1.h:5:11->ext::end@wp3959-kd1.h:21:40)
 wp3959-kd1.h:29:27-29:28  type  'R' -> R@wp3959-kd1.h:28:17 in=r@wp3959-kd1.h:29:31
-wp3959-kd1.h:29:46-29:51  expr  'begin' -> (dependent) in=legacy::adl_detail::begin_impl@wp3959-kd1.h:29:16 def=2+adl
+wp3959-kd1.h:29:46-29:51  expr  'begin' -> (dependent) in=legacy::adl_detail::begin_impl@wp3959-kd1.h:29:16 held def=2+adl
 wp3959-kd1.h:29:46-29:51  expr  'begin' def=ext::begin@wp3959-kd1.h:16:35 found=legacy::adl_detail::begin@wp3959-kd1.h:25:12
 wp3959-kd1.h:29:46-29:51  expr  'begin' def=ext::begin@wp3959-kd1.h:17:35 found=legacy::adl_detail::begin@wp3959-kd1.h:25:12
 wp3959-kd1.h:29:46-29:51  expr  'begin' -> ext::begin<ext::A<int>>@wp3959-kd1.h:16:35 found=legacy::adl_detail::begin@wp3959-kd1.h:25:12 spec=legacy::adl_detail::begin_impl<ext::A<int> &>@wp3959-kd1.h:29:16 how=both adl-ns=ext@wp3959-kd1.h:5:11 adl-cls=ext::A@wp3959-kd1.h:6:27 adl-bring=ext@wp3959-kd1.h:5:11<-ext::A@wp3959-kd1.h:6:27 routes=ord(legacy::adl_detail@wp3959-kd1.h:24:11->legacy::adl_detail::begin@wp3959-kd1.h:25:12),adl-ns(ext@wp3959-kd1.h:5:11->ext::begin@wp3959-kd1.h:16:35)

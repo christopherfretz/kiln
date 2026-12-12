@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 297)
+u32 FORMAT_VERSION                      little-endian (now 324)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -389,7 +389,99 @@ Version 296 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
 `RegionPart::BaseClause` spans in `WrittenRefsSection` (spec/ast.md §18.14)
 and bumps `SATISFACTION_KEY_POLICY` to `"13"`.
 
-Version 297 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag `36`) in
+Version 297 (WP-4976) adds `SourceManager::volatile_locs` (sorted file
+locations where a `_Pragma` ran or a `__COUNTER__` expanded), so
+`SourceManager::editable_range` and `editable_file_range` refuse non-empty
+spans taking them in across PCH snapshot restores too (even without
+`-fkiln-pp-record`).
+
+Version 298 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+delegations, and `RegionPart::{VarInit, ConstexprBody}` spans in
+`WrittenRefsSection` (spec/ast.md §18.14) and bumps `SATISFACTION_KEY_POLICY`
+to `"14"`.
+
+Version 299 (WP-4987) carries `subst_inst_caller_events` in
+`WrittenRefsSection` (spec/ast.md §18.9.3).
+
+Version 300 (WP-5018) adds `TemplState::fn_spec_eval_miss`, the function
+template specializations whose substituted signature evaluated an operand
+no written-reference key row records (spec/ast.md §18.14.11); a deduction
+in a key's region that finds one formed charges the key as the first did.
+
+Version 301 (WP-5035) adds `TemplState::nttp_default_parse`, a transient flag
+set while a non-type template parameter's default argument is parsed; it is
+skipped in snapshots and changes only the schema hash.
+
+Version 302 (WP-4999) turns `subst_inst_caller_events` into a per-entity set
+with `CallerEvent::Inst` links to nested or reused instantiations
+(spec/ast.md §18.9.3).
+
+Version 303 (WP-5037) carries `member_default_spec_owners` in
+`WrittenRefsSection` (`(param, owner)` pairs recording the exact
+`written_spec_row()` owner of each deferred member-template NTTP default;
+spec/ast.md §18.11.1, §18.16).
+
+Version 304 (WP-5026) renames `TemplState::fn_spec_eval_miss` to
+`TemplState::extent_miss` so class, member-class, variable, and function
+specializations carry their entity-extent summary bits across PCH snapshots
+(spec/ast.md §18.14.11).
+
+Version 305 (WP-5034) adds `PpRecord::arg_pos`, the incremental
+argument-position index of `PpRecord::origin`; it is skipped in snapshots
+(rebuilt on the first lookup) and changes only the schema hash.
+
+Version 306 (WP-5043) carries `PpRecord::fates`, the preprocessing
+record's fate logs (delivered runs, the `(` and argument-ending `,` of
+each invocation, `__VA_OPT__` outcomes, directive lines; their index
+stays skipped and is rebuilt on the first query), and
+`PpRecord::restored_why`, the named causes of `RESTORED`: a `Full` record
+carried with the snapshot is complete, its fates, written ranges and
+carried fates answering through the prefix as with the header as
+`-include` (spec/pp.md "Fates", "Carried fates"). Only a recording PCH
+grows: on `<bits/stdc++.h>` (bench/pch `gnu`, `-std=c++26`, release) the
+PCH built with `-fkiln-pp-record` grows from 47,520,169 to 49,928,535
+bytes (+5.07%; its record from 8.84 to 11.25 MB, 60% of the added bytes
+the directive lines), its record's decode by about 1.5 ms within a
+175-260 ms restore, the consumer's peak RSS by about 2%. A PCH built
+without recording writes no record byte and is the same size as before
+(38,677,292 bytes): bench/pch, which does not record, is unchanged.
+
+Version 307 (WP-5033) adds `TemplState::exc_spec_miss`, the functions whose
+computed implicit or defaulted exception specification (a lazy member
+extent) read a part no written proof or key covers (spec/ast.md
+§18.14.11): a trait or key that reads the specification after the prefix
+charges as the first read did.
+
+Version 308 (WP-5002) adds `delayed_diag_seq`, the monotonic sequence
+counter that orders interleaved delayed access and deprecation
+diagnostics, to Sema's scratch fields; it is not written in snapshots and
+changes only the schema hash.
+
+Version 309 (WP-5001) carries `subst_deduction_passed`, the passed
+`Deduction` step identities with their region sets, and
+`subst_deduction_failed_regions`, the regions the carried `Deduce`-step
+`Failed` keys failed in, in `WrittenRefsSection` (spec/ast.md §18.14.12).
+
+Version 310 (WP-5071) adds the `sema_using_dependent_value_is_type`
+diagnostic id (a dependent using-declarator without `typename` that names
+a type once instantiated); it changes only the schema hash.
+
+Version 311 (WP-5087) carries `subst_spec_made_by` and
+`subst_token_less_made_by`, the made-by links of template-keyed rows (each
+row's kind bits, `unkeyed` marks and sorted maker keys, strictly sorted by
+row), in `WrittenRefsSection`, and knows `PlaceIncomplete::ParentOmitted`
+(tag 9) (spec/ast.md §18.14.12).
+Version 312 (WP-5068) carries `sat_memo_miss` in the template state: the
+cached satisfaction checks whose computation charged a holder, so a cache
+hit after the prefix charges as the first check did (spec/ast.md §18.14.11,
+rule O).
+
+Version 313 (WP-5075) adds `TemplState::body_miss`, the `constexpr` and `consteval`
+functions whose parsed or instantiated body read a part no written proof or
+key covers (a body extent, spec/ast.md §18.14.11): a key whose evaluation
+calls one after the prefix charges as one in the prefix's own evaluation did.
+
+Version 324 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag `36`) in
 `WrittenRefsSection::token_less` for on-demand selected-constructor rows at
 direct-initialization, mem-initializer, default/value-initialization, and
 same-class copy-initialization places (spec/ast.md §18.14.12, §18.15.2).
@@ -512,7 +604,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
-| written-reference attempt evidence | `3` since WP-4670 (`1` added failed partial matches, `2` added failed aliases and defaults) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 293, with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}`, `PlaceIncomplete::{UnsweptTypeHead, UnsweptSpecReplay, UnsweptHook, UnsweptAmbient, UnrecordedSelection}`, `pattern_heads`, and `Templates::nns_component_locs`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags, failing closed on unknown reason bytes) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots |
+| written-reference attempt evidence | `5` since WP-5087 (`4` WP-4981, `1` added failed partial matches, `2` added failed aliases and defaults, `3` WP-4670) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 293, with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}`, `PlaceIncomplete::{UnsweptTypeHead, UnsweptSpecReplay, UnsweptHook, UnsweptAmbient, UnrecordedSelection}`, `pattern_heads`, and `Templates::nns_component_locs`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags, failing closed on unknown reason bytes) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots; since WP-4981 (policy `4`, same `FORMAT_VERSION` and schema, with `PlaceIncomplete::ClassDefinition`) for keys of every kind (`Alias`, `DefaultArg`, `Satisfaction`, `NttpType` as well as `Deduction` and `PartialMatch`); since WP-5087 (policy `5`, `FORMAT_VERSION` 311) `WrittenRefsSection::subst_spec_made_by` and `subst_token_less_made_by` carry the made-by links of template-keyed rows, a keyless run's template-keyed rows are marked `unkeyed`, and `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
@@ -523,6 +615,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference member alias keys | `4` since WP-4767, for C++ (`2` in WP-4657, `3` in WP-4765) | member alias keys include dependent type-id bindings already resolved by the enclosing instantiation, including direct enumerator/built-in bindings and enclosing using-shadow member routes (spec/ast.md §18.14.1) |
 | dependent alias coverage marks | `2` since WP-4658, present in C++ (`1` added alias marks) | settled dependent alias substitutions have keys. Bound rows of expansions without a key carry the Alias mark (spec/ast.md §18.14.1, §18.14.8) |
 | destructor written types | `1` since WP-4668, present in C++ | explicit destructor calls record `ColdExprData::dtor_written_type` and companion written destructor `type` rows when written references are enabled (spec/ast.md §5.11, §18.4) |
+| odr-use records | `1` (the record version) when the producer recorded the odr-use records (`-fkiln-odr-uses`, `-fkiln-dump-odr-uses`, `KILN_VERIFY_ODR_USES=1`), else `off`; since WP-5141 (`FORMAT_VERSION` 318) | the records of `Ast::odr_uses`, which the snapshot carries (spec/ast.md §29.6.11). Compared one way only: a consumer that records refuses `off` ("odr-use records differ"); a consumer that does not record accepts either and drops the records |
 | target | the triple and the resolved target features | `--target`, `-march`, `-mcpu`, `-m<feature>`, `-target-feature` |
 | include search path | the resolved search list (each directory with its characteristic: `-v`'s text does not tell `-I` from `-isystem`) and the `--embed-dir` list; equal text is the fast path, other text is compared by the prefix's lookups (below) | `-I`, `-iquote`, `-isystem`, `-idirafter`, `-cxx-isystem`, `--sysroot`, `-isysroot`, `--gcc-toolchain`, `--gcc-install-dir`, the GCC installation found, `-stdlib`, `--llvm-dir`, `-resource-dir`, `-nostdinc*` |
 | -D/-U list | `-D`/`-U` in order | the command-line macros |
@@ -560,7 +653,7 @@ change the state at the end of the prefix:
 | `-fdump-*`, `-fkiln-dump-cfg`, `-fkiln-cfg-stats`, `-fkiln-memory-report`, `-ftime-trace*`, `-fkiln-bmi-image-census*` | reports about the main file's compile |
 | `-fkiln-written-refs` (and the recording part of `-fkiln-dump-written-refs`) | the snapshot carries the written-reference table when the producer recorded it and the consumer reads it when it records; a consumer that records and restores a snapshot without the table lists the prefix as unrecorded (spec/ast.md §18.10.1) |
 | `-fkiln-written-ref-keys` | the snapshot carries the table's substitution keys when the producer recorded them; a consumer that records keys and restores a snapshot made with the table but without keys lists the prefix as `PrefixKeys` (spec/ast.md §18.14.5); a consumer without keys drops them |
-| `-fkiln-pp-record` (and the recording part of `-fkiln-dump-pp-record`) | the snapshot carries the preprocessing record when the producer recorded it (written last, after every root; nothing when off) and the consumer goes on from it when it records; a consumer that records and restores a snapshot without the record is `RESTORED`, with a `-v` note (spec/pp.md "Preprocessing record", stage 4) |
+| `-fkiln-pp-record` (and the recording part of `-fkiln-dump-pp-record`) | the snapshot carries the preprocessing record when the producer recorded it (written last, after every root; nothing when off) and the consumer goes on from it when it records, complete (the fate logs included, version 302); a consumer that records and restores a snapshot without the record is `RESTORED` (cause `not-carried`), with a `-v` note (spec/pp.md "Preprocessing record", stage 4) |
 | `-fkiln-pp-shadow-volatile=`, `-fkiln-pp-shadow-havoc=`, `-fkiln-pp-shadow-params` | shadow preprocessing's tables are not carried (snapshot format 224): a consumer with it on marks its record `SHADOW_INCOMPLETE` after the restore, and the producer's header pass runs without it (spec/pp.md "Shadow preprocessing") |
 | `-fkiln-static-init-facts` | a prefix records no static-initialization facts (spec/ast.md §25.2), so a snapshot holds none whatever the option; a consumer that records them records its own at the end of its unit |
 | `-verify`, `-verify=`, `-verify-ignore-unexpected` | they check the diagnostics the job emits; when a `-verify` consumer restores is in "Consumer" |
@@ -885,6 +978,7 @@ processed again [-Wpch-snapshot-unused]` (`drv_pch_snapshot_unused`).
 | another schema hash (`written by another build (schema hash)`) | **yes** |
 | the head or the lookup log cannot be decoded | no |
 | an identity component differs (`<component> differs ...`) | **yes** |
+| the consumer records odr-use records and the producer did not (`odr-use records differ`, WP-5141) | **yes** |
 | a file the record lists changed (`'<f>' changed`, `changed size`, `is gone`) | **yes** |
 | a lookup finds something else (`include search path: ...`) | **yes** |
 | the roots cannot be read from the file | no |

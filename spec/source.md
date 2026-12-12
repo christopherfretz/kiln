@@ -540,6 +540,15 @@ file ranges by it.
      else is `None`.
   5. The result must lie in one buffer range (one inclusion of a file)
      with the begin not after the end, else `None`.
+  6. For a non-empty result `[lo, hi)`, the file bytes must not take in
+     a `_Pragma` that ran or a `__COUNTER__` that was expanded (recorded
+     on the source manager by `record_volatile_locs`, WP-4976), else
+     `None`: replacing those bytes would drop a pragma effect (such as
+     `push_macro` / `pop_macro`) or shift later `__COUNTER__` values
+     outside the span. Clang-parity diagnostic fix-it mapping
+     (`Sema::file_fixits`, spec/sema.md §7.10.1) uses
+     `editable_range_raw` (rules 1–5 only) and skips rule 6 to match
+     clang's `makeFileCharRange` / `edit::Commit`.
   An **empty range** is an insertion point: a location that passes the
   start rule moves to the invocation's start, then a `MacroArg` location
   moves to its immediate spelling (repeatedly) and the start rule applies
@@ -569,9 +578,14 @@ file ranges by it.
     token pasted with a file token (`CAT(foo)` with `CAT(a) a ## _s`: the
     pasted entry's expansion ends at the start of its last operand, so
     the end rule fails, a conservative `None`).
-  - *`_Pragma`*: the operand's tokens are spelled in a scratch buffer:
-    every range of them is `None`; tokens of the same replacement list
-    after the `_Pragma` follow the replacement-list rule.
+  - *`_Pragma` and `__COUNTER__`*: the operand's tokens of a `_Pragma`
+    are spelled in a scratch buffer (every range of them is `None`); any
+    non-empty file range taking in a `_Pragma` that ran or a
+    `__COUNTER__` that was expanded (written directly, from an invocation
+    or argument, or expanded in an argument and dropped) is `None` across
+    rules 1–4. One in an argument that never ran or expanded (`DROP(...)`,
+    `STR(...)`, direct paste operand), unrelated arguments, surrounding
+    tokens, and empty insertion points stay editable.
   - *Across buffers* (a range from an included header into the file),
     *end before begin*, an invalid end: `None`.
   - *An empty range*: the insertion rule above (before `F(q)`'s `(`
@@ -791,7 +805,8 @@ derive it. The field classification tables are at the impls
 
 - **Tables are data.** Buffer entries, ranges, expansion entries, macro
   names, presumed names, file kinds, include-guard suggestions, gcc
-  spellings and the allocation frontiers are written as they are, so every
+  spellings, volatile event locations (`volatile_locs`, WP-4976) and the
+  allocation frontiers are written as they are, so every
   `FileId` and `Loc` is unchanged and content added after the restore gets
   the ids and locations it would have got in the original. This includes
   any captured spelling on an inclusion range. The file-name observations
@@ -831,7 +846,8 @@ derive it. The field classification tables are at the impls
   allocated ranges; identify-only entries own no range), expansion entries
   tile macro space with every link pointing below the entry, one macro name
   per macro entry, frontiers equal the table ends, sorted file kinds, and
-  every index in range. The `phys_line` of a `#line` directive in a disk
+  every index in range, and `volatile_locs` are sorted in-range file
+  locations. The `phys_line` of a `#line` directive in a disk
   buffer
   cannot be checked before the text is read: it is checked when the
   buffer is read, and a directive that does not hold the physical line
@@ -900,7 +916,8 @@ entries another 2^31 (`len + 1` each). Exhaustion is reported as
 - Text borrows survive concurrent appends; sharing across threads.
 - Editable file ranges and expansion entries: hand-built split argument
   runs and the entry listing (`tests/unit.rs`); end to end over real
-  expansions, every edge case above pinned plus a soundness check of
+  expansions, every edge case above pinned (including `_Pragma` and
+  `__COUNTER__` refusals across rules 1–4, WP-4976) plus a soundness check of
   every token pair of macro-heavy sources (the edited text holds a
   location of each token of the range and no token outside it, other
   than another use of an argument of the range) in `kiln_pp`

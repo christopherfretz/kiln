@@ -654,7 +654,7 @@ impl Sema<'_, '_> {
 
     /// Whether function `f` was declared with a placeholder return type
     /// (deduced since, or not yet).
-    fn declared_with_placeholder_return(&self, f: DeclId) -> bool {
+    pub(crate) fn declared_with_placeholder_return(&self, f: DeclId) -> bool {
         if self.fn_spec(f).return_deduced() {
             return true;
         }

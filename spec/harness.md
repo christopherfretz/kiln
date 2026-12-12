@@ -104,11 +104,13 @@ directives are also ERRORs.
 | `written-refs: <golden>` | kiln-specific: the compile's written-reference dump (`-fkiln-dump-written-refs`, spec/ast.md §18.6) must equal the golden. Only `compile-ok`/`compile-fail`. See "kiln-specific tests". |
 | `decl-extents: <golden> [unordered]` | kiln-specific: the compile's declaration-extent dump (`-fkiln-dump-decl-extents`, spec/ast.md §19.7) must equal the golden; with `unordered`, as sorted lines (an importer built from a module image numbers its declarations in the image's order, WP-2091). Only `compile-ok`/`compile-fail`, and not with `written-refs:` (both dumps are the standard output). See "kiln-specific tests". |
 | `fn-names: <golden>` | kiln-specific: the compile's function-name span dump (`-fkiln-dump-fn-names`, spec/ast.md §24.6) must equal the golden. Only `compile-ok`/`compile-fail`, and not with `written-refs:` or `decl-extents:` (every dump is the standard output). See "kiln-specific tests". The self-check of each record (spec/ast.md §24.7) runs on every compile of a lane whose environment sets `KILN_FN_NAMES_VERIFY=1` (every compile inherits the harness's environment). |
+| `odr-uses: <golden>` | kiln-specific: the compile's odr-use dump (`-fkiln-dump-odr-uses`, spec/ast.md §29.6.8) must equal the golden. Only `compile-ok`/`compile-fail`, and not with another dump directive (every dump is the standard output). See "kiln-specific tests". |
 | `pp-record: <golden>` | kiln-specific: the test's `-E -fkiln-dump-pp-record` output (spec/pp.md "Preprocessing record") must equal the golden. Only `compile-ok`, `compile-fail` and `pp`. See "kiln-specific tests". |
 | `mem<=N` | Address-space budget of every process the test runs, in MiB (a positive integer; written without a `:` value). It lowers `--mem-limit` for this test (the cap is the smaller of the two) and applies even under `--mem-limit 0`. See "Resource limits". |
 | `requires: target-<arch>` | Run only when the test's **effective target** has architecture `<arch>` (`aarch64` or `x86_64`; any other value is an ERROR). The effective target is the last `--target=<triple>`, `--target <triple>` or `-target <triple>` in the test's `args`; without one it is the compiler's default target, taken to be the host the harness runs on (`std::env::consts::ARCH`), as it is for kiln and clang. The triple's architecture is its first `-` component, with `arm64` read as `aarch64` and `amd64` as `x86_64`. Otherwise **SKIP** with the reason `requires target-<arch>; the test targets <arch> (`<triple>`)` or, without a `--target`, `requires target-<arch>; the default target is <host>`. For a `run` test whose expectations (diagnostic text, output) hold only on one target, since a run test cannot cross-run; a compile-only test pins `args: --target=<triple>` instead (WP-228), which then needs no `requires`. A `run` test that pins a `--target` other than the host's skips rather than failing to run its binary (WP-239). |
 | `requires: host-<feature>` | Run only when the CPU the harness runs on has `<feature>` (`sve`; any other value is an ERROR) and the test's effective target (as for `target-`) has the host's architecture. The features are read from the `Features` (or `flags`) line of Linux's `/proc/cpuinfo`, or from the space-separated `KILN_HOST_FEATURES` when set; elsewhere the host has none. Otherwise **SKIP** with the reason `requires host-<feature>; the host CPU lacks <feature>` or `requires host-<feature>; the test targets <arch>, not the host`. Checked before `target-`. For a `run` test whose binary executes instructions of an optional extension (SVE, WP-810); such a test also carries `requires: target-aarch64`. |
 | `requires: sanitizer-runtime` | Run only when every clang that links the test's program finds the UBSan and ASan runtimes (compiler-rt's `libclang_rt.ubsan_standalone` and `libclang_rt.asan` for the host, in either the `lib/linux/<name>-<arch>.a` or the per-target `lib/<triple>/<name>.a` layout; Debian ships them apart, as `libclang-rt-N-dev`). Those clangs are kiln's linker driver, `<llvm_dir>/bin/clang++` ("Oracle toolchain"), when kiln compiles the test, the compiler under test when it is clang, and the oracle when it is clang and the test compares with it; each is probed once per run. Otherwise **SKIP** with the reason `requires sanitizer-runtime; <role> (<path>) has no UBSan/ASan runtime`. The test's program runs with no address-space cap (`mem<=` and `--mem-limit` still bound the compiles): ASan reserves its shadow memory, gigabytes of address space, before `main`. Under **`KILN_REQUIRE_SANITIZER_RUNTIME=1`** (exactly `1`, as `KILN_REQUIRE_DEBUGGERS`; GitHub CI sets it) the missing runtime is an **ERROR** instead, `KILN_REQUIRE_SANITIZER_RUNTIME=1 and the test requires sanitizer-runtime; ...` (WP-1034). For `run` tests that link a sanitizer runtime (WP-1032). |
+| `requires: bmi-image` | Run only when kiln's module files can carry a declaration image: under `--bmi-kind 1` ("Module-file kinds"), whose kind-1 files carry none and are imported by replay, **SKIP** with the reason `requires bmi-image; `--bmi-kind 1` module files carry no declaration image`; every other run meets it. For a test with `-fkiln-bmi-image` whose expectations hold only for an import through the image, such as written-reference marks the image leaves out by design (spec/ast.md §18.14.14 "Carriage"). |
 | `requires: clang>=X[.Y[.Z]]` | Run only when every clang the test runs is at least version `X.Y.Z` (missing components are 0). The clangs the test runs are the compiler under test when its kind is clang, and the oracle when its kind is clang and the test compares with it (`oracle` in effect, or `layout`/`vtables`/`ir`, and an oracle configured). The version is the `X.Y.Z` after `clang version ` in the `--version` line; a clang whose version cannot be read never meets the requirement. Otherwise **SKIP** with the reason `requires clang>=X.Y.Z; the compiler is clang <version>` (or `the oracle is ...`; `... names no clang version` when it cannot be read). With no clang involved (kiln without an oracle, or a non-clang oracle) the requirement is met. For tests that a known defect of an older clang breaks (docs/VALIDATION.md, known oracle defects; WP-239). |
 | `requires: clang<X[.Y[.Z]]` | The complement: run only when every clang the test runs is OLDER than `X.Y.Z`; same clangs, same version reading (an unreadable version never meets it), and the SKIP reason `requires clang<X.Y.Z; the oracle is clang <version>`. Both bounds may appear (the lower is reported first). For an expectation a later clang release changed and kiln has not followed yet — the oracle-switch residual (docs/status/wp-184-oracle-switch.md); kiln alone (no clang run) still runs the test. WP-355. |
 | `min-oracle: N` | Run only when every clang the test runs (the same clangs as `requires: clang>=`) is release `N` or later (`N` a positive major version); otherwise **SKIP** with the reason `min-oracle N; the compiler is clang <version>`. The line `crates/kiln_codegen/tests/ir_vs_clang.rs` reads for an IR case that follows a newer clang where an older one differs (that test compares such a case only under oracle `N` or later); kiln alone (no clang run) still runs the test, at its usual `-fclang-compat`. WP-405. |
@@ -126,7 +128,7 @@ directives are also ERRORs.
 | `meta-header: skip <reason>` | **SKIP** the test in the header-differential mode (`--meta-header`), with the reason `meta-header mode: <reason>`, and under GCC as the compiler under test (reason `GCC under test: <reason>`, WP-1249); no effect otherwise. For a test whose answer through GCC's library code is known to differ from kiln's built-in one (a step budget the real `std::vector` exceeds, wording that names a `kiln_meta.h` signature). A missing reason, or any other value, is an ERROR. WP-484. |
 
 `expect`, `std`, `stdout-file`, `run-stdin-file`, `exit`, `oracle`,
-`pp-compare`, `pp-linemarkers`, `ast-filter`, `ast-implicit`, `inst-report`, `written-refs`, `decl-extents`, `fn-names`, `pp-record`, `mem<=`, `meta-header`, each `requires` kind (`target-`, `host-`, `clang>=`, `clang<`, `sanitizer-runtime`), `min-oracle`, `verify`, `two-step`, `as-header-unit`, each `module` name, `unit` path and `header-unit` spelling, and each `skip`/`xfail` qualifier may appear
+`pp-compare`, `pp-linemarkers`, `ast-filter`, `ast-implicit`, `inst-report`, `written-refs`, `decl-extents`, `fn-names`, `odr-uses`, `pp-record`, `mem<=`, `meta-header`, each `requires` kind (`target-`, `host-`, `clang>=`, `clang<`, `sanitizer-runtime`), `min-oracle`, `verify`, `two-step`, `as-header-unit`, each `module` name, `unit` path and `header-unit` spelling, and each `skip`/`xfail` qualifier may appear
 at most once; `oven` at most once per
 location (and once without one). If both a qualified marker
 and an unqualified marker apply, the qualified one's reason is reported.
@@ -530,7 +532,7 @@ expectation is GCC 16.1's too. It is not a CI step. It mirrors
   back in; none is needed, since accept/reject and run output are what a
   GCC run is for.
 - **Not run: SKIP**, with the reasons above: kiln-specific tests (`oven:`,
-  `inst-report:`, `written-refs:`, `decl-extents:`, `fn-names:`, `pp-record:`), `verify`, `ast`, `cfg`, `layout`, `vtables`, `ir`,
+  `inst-report:`, `written-refs:`, `decl-extents:`, `fn-names:`, `odr-uses:`, `pp-record:`), `verify`, `ast`, `cfg`, `layout`, `vtables`, `ir`,
   `ice`, `module:`/`header-unit:` and `pch:` tests (a test with only
   `unit:` lines runs, built in two steps, WP-1261; "Test kinds",
   "kiln-specific tests"). So is a test that is itself a module unit or
@@ -1052,6 +1054,12 @@ the SKIP reason names `fn-names:`. A test takes one dump directive. The
 PCH differential checks no dump (the dump flag is single-pass, and the
 table is not carried by a snapshot, spec/ast.md §24.8).
 
+An `odr-uses:` test is checked the same way with `-fkiln-dump-odr-uses`,
+which prints the answer of `Ast::odr_use` for every function and variable
+of the main file (spec/ast.md §29.6.8), in declaration order; the SKIP
+reason names `odr-uses:`. The PCH differential checks no dump (the dump
+flag is single-pass).
+
 A test with a `pp-record:` directive is kiln-specific too (the SKIP
 reason names `pp-record:`). After the test kind's own checks pass, the
 runner preprocesses the test once more, with the test's own options plus
@@ -1073,6 +1081,7 @@ contain `//@ module:` or `//@ header-unit:` (after `--filter`, before
 test without them is not selected). Every remaining test runs two-step, as if it said
 `two-step` ("Directives"), and each of kiln's module-file builds gets
 `-fkiln-bmi-kind=N` after the test's `args`. The oracle side is unchanged.
+Under `--bmi-kind 1` a test with `requires: bmi-image` is a SKIP.
 A `module:` unit that carries no constant result is written as kind 1
 under either value (the `-v` note says so). The run therefore checks that
 both kinds read back to the same diagnostics, program output and IR as the
@@ -1124,7 +1133,7 @@ found) twice:
   `-fclang-compat=` and `kiln_meta.h` flags come first, as in the
   consumer: a snapshot is used only when the producer's command line
   is the consumer's, spec/pch.md "Identity"). Neither build passes the report
-  options an `oven:`, `inst-report:`, `written-refs:`, `decl-extents:`, `fn-names:` or `pp-record:` test otherwise
+  options an `oven:`, `inst-report:`, `written-refs:`, `decl-extents:`, `fn-names:`, `odr-uses:` or `pp-record:` test otherwise
   gets: no budget or dump is checked, and the option would be the
   consumer's alone (a producer without `-fkiln-written-refs` carries no
   written-reference table, and a consumer that records lists the prefix

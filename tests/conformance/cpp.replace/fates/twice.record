@@ -8,4 +8,7 @@ record complete
 fate twice.cpp:310 + exp twice.cpp:336 delivered twice.cpp:336:b1
 fate twice.cpp:342 a delivered twice.cpp:336:a0@b0[0]<twice.cpp:342
 fate twice.cpp:342 a delivered twice.cpp:336:a0@b2[0]<twice.cpp:342
+carried twice.cpp:299 t0 exp twice.cpp:336 delivered twice.cpp:336:a0@b0[0]<twice.cpp:342 1
+carried twice.cpp:299 t2 exp twice.cpp:336 delivered twice.cpp:336:a0@b2[0]<twice.cpp:342 1
 fates-check received 13 written 12 unrecorded 0 mismatches 0
+carried-check entries 2 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

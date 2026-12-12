@@ -1905,6 +1905,9 @@ impl Sema<'_, '_> {
                 let msg = self.diag(DiagId::sema_dtor_name_undeclared, loc).arg(text);
                 self.emit(msg);
             }
+            if let Some(def) = obj.def {
+                return self.recover_member_lookup(obj.base, loc, def);
+            }
             return self.recover_err(&[obj.base], loc);
         };
         let name_loc = if tilde.is_valid() { tilde } else { loc };
@@ -2559,7 +2562,7 @@ impl Sema<'_, '_> {
                     .diag(DiagId::sema_member_reference_incomplete, op_loc)
                     .arg(self.ty_arg(ty));
                 self.emit(self.incomplete_note(msg, ty));
-                return Err(self.recover_err(&[base], loc));
+                return Err(self.recover_member_lookup(base, loc, r));
             };
             def = Some(d);
         }
@@ -2964,12 +2967,12 @@ impl Sema<'_, '_> {
                             self.defer_template_id_use(ule, e, m, loc, false);
                         }
                     } else {
-                        self.mark_function_referenced(m, loc);
+                        self.mark_function_named(m, loc);
                     }
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
-                } else if self.unevaluated == 0 && !self.in_template() && kind == DeclKind::Var {
-                    self.queue_var_odr_use(e, m, ref_init_missing);
+                } else if self.unevaluated == 0 && kind == DeclKind::Var {
+                    self.mark_var_named(e, m, loc, ref_init_missing);
                 }
                 e
             }
@@ -3412,7 +3415,7 @@ impl Sema<'_, '_> {
                 self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
                 self.exc_spec_needed(m, at);
             } else if self.unevaluated == 0 {
-                self.mark_function_referenced(m, at);
+                self.mark_function_named(m, at);
             } else {
                 self.exc_spec_needed(m, at);
             }
@@ -3508,7 +3511,7 @@ impl Sema<'_, '_> {
         let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
         let r = self.builder().decl_ref(m, fn_ty, name, None, nou, ExprFlags::NONE);
         if self.unevaluated == 0 {
-            self.mark_function_referenced(m, name);
+            self.mark_function_named(m, name);
         } else {
             self.exc_spec_needed(m, name);
         }
@@ -3929,11 +3932,12 @@ impl Sema<'_, '_> {
                 if let Some(&ule) = self.ovl.template_id_refs.get(&operand) {
                     if self.in_template() {
                         self.exc_spec_needed(d, at);
+                        self.defer_template_def_id_use(ule, operand, d, at, true);
                     } else {
                         self.defer_template_id_use(ule, operand, d, at, true);
                     }
                 } else {
-                    self.mark_function_referenced(d, at);
+                    self.mark_function_named(d, at);
                     self.note_immediate_ref(operand, d);
                 }
             } else {

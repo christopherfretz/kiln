@@ -28,6 +28,7 @@ mod layout_lint;
 mod libcxx;
 mod libstdcxx;
 mod local_paths;
+mod odr_use_lint;
 mod oracle;
 mod pgo;
 mod position_lint;
@@ -38,6 +39,7 @@ mod test;
 mod tier0_tests;
 mod util;
 mod written_refs;
+mod written_refs_discard;
 
 const USAGE: &str = "\
 usage: cargo xtask <command>

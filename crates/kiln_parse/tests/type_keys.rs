@@ -621,3 +621,57 @@ fn write_component_covers_decl_kinds() {
     assert_eq!(comp(&names_local, unnamed_s), "(unnamed struct)");
     assert_eq!(comp(&names_lam, lambda), "(lambda)");
 }
+
+/// WP-5008: `AstNames::for_keys` (`decl_key` / `type_key`) prints qualified
+/// dependent names in function signatures and nested namespaces once, without
+/// repeating namespace prefixes or adding a scope to template parameters.
+#[test]
+fn wp5008_key_printer_does_not_double_qualifiers_or_scope_template_parms() {
+    let src = "\
+namespace lib {
+  namespace inner {
+    template <class T> T &&declval();
+    template <class T> struct is_void { static constexpr bool value = false; };
+  }
+  template <bool B, class T = void> struct enable_if {};
+  template <class T> struct enable_if<true, T> { using type = T; };
+  template <class C>
+  int f(C &&, typename enable_if<lib::inner::is_void<decltype(lib::inner::declval<C>())>::value>::type * = nullptr) {
+    return 1;
+  }
+}
+";
+    let interner = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp5008_keys.cpp", src.to_owned()).expect("loc");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let ast = parse_file(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &ParseOptions::default(),
+    );
+    assert!(sink.take().is_empty(), "unexpected diagnostics");
+
+    let f_decl = ast
+        .decls
+        .ids()
+        .find(|&d| {
+            ast.decls.get(d).kind() == DeclKind::Function
+                && ast.names.simple_spelling(ast.decls.get(d).name(), &interner).as_deref()
+                    == Some("f")
+        })
+        .expect("f pattern");
+    let key_names = AstNames::for_keys(&ast, &sm);
+    let dk = key_names.decl_key(f_decl);
+    assert!(
+        dk.contains("lib::enable_if<lib::inner::is_void<decltype(lib::inner::declval<type-parameter-0-0>())>::value, void>::type *"),
+        "unexpected decl_key: {dk}"
+    );
+    assert!(!dk.contains("lib::lib::"), "doubled namespace in decl_key: {dk}");
+    assert!(!dk.contains("inner::inner::"), "doubled nested namespace in decl_key: {dk}");
+    assert!(!dk.contains("(enclosing function)"), "leaked synthetic scope in decl_key: {dk}");
+}

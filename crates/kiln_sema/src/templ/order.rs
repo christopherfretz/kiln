@@ -268,17 +268,22 @@ impl Sema<'_, '_> {
             });
             self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
         });
-        if self.ast.written_refs.subst_keys_on()
-            && let Some(ak) = key.or_else(|| {
+        if self.ast.written_refs.subst_keys_on() {
+            if let Some(ak) = key.or_else(|| {
                 self.ast.written_refs.subst_key_of(
                     kiln_ast::written_refs::SubstKind::PartialMatch,
                     self.ast.first(partial),
                     canonical,
                     0,
                 )
-            })
-        {
-            self.record_spec_partial_attempt(who, ak);
+            }) {
+                self.record_spec_partial_attempt(who, ak);
+            } else if r.is_some() {
+                self.note_extent_miss(
+                    None,
+                    kiln_ast::written_refs::ExtentChargeEvent::UncommittedScope,
+                );
+            }
         }
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
@@ -366,7 +371,15 @@ impl Sema<'_, '_> {
             // frame still on the stack) so `check_constraints` does not attach
             // this partial's constraints as a delegation of the outer match.
             self.key_scope_suspend();
-            let sat = self.check_constraints(partial, &constraints, &levels, deduced, poi);
+            let sp = Self::sat_spelling_of(
+                deduced,
+                0,
+                false,
+                kiln_ast::written_refs::SpellingRest::Deduced,
+            );
+            let sat = self.with_sat_spelling(sp, |s| {
+                s.check_constraints(partial, &constraints, &levels, deduced, poi)
+            });
             self.key_scope_resume();
             self.inst.concepts.partial_access = saved;
             if !self.sat_ok(sat) {

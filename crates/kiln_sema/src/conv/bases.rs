@@ -6,8 +6,9 @@
 //! base list (the `ListId` entries of `RecordData::bases`): the same
 //! numbering `DeclArena::bases` iterates in.
 
-use kiln_ast::decl::DefinitionBits;
+use kiln_ast::decl::{DeclFlags, DefinitionBits};
 use kiln_ast::{DeclId, ListId, QualType};
+use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
@@ -49,6 +50,9 @@ impl BaseSearch {
 
 /// The complete definition of class `d`, if any.
 pub(crate) fn complete_class(s: &Sema<'_, '_>, d: DeclId) -> Option<DeclId> {
+    // G5 (spec/ast.md §18.14.11, WP-5055): every base-relation query reads
+    // the class through this or [`defined_class`].
+    s.note_class_read(d);
     let def = s.ast.definition(d)?;
     let r = s.ast.decls.record(def)?;
     r.defn.contains(DefinitionBits::COMPLETE).then_some(def)
@@ -58,6 +62,8 @@ pub(crate) fn complete_class(s: &Sema<'_, '_>, d: DeclId) -> Option<DeclId> {
 /// or being defined (clang's `IsDerivedFrom` needs only
 /// `hasDefinition`: the bases of a class are known from its `{`).
 fn defined_class(s: &Sema<'_, '_>, d: DeclId) -> Option<DeclId> {
+    // G5 (WP-5055).
+    s.note_class_read(d);
     let def = s.ast.definition(d)?;
     let r = s.ast.decls.record(def)?;
     (r.defn.contains(DefinitionBits::COMPLETE) || r.defn.contains(DefinitionBits::BEING_DEFINED))
@@ -238,6 +244,74 @@ pub(crate) fn all_bases(s: &Sema<'_, '_>, derived: DeclId) -> Vec<DeclId> {
 /// True if `derived` is derived (unambiguously or not) from `base`.
 pub fn is_derived_from(s: &Sema<'_, '_>, derived: DeclId, base: DeclId) -> bool {
     find_base(s, derived, base).is_derived()
+}
+
+impl Sema<'_, '_> {
+    /// clang `IsDerivedFrom(Loc, Derived, Base)`: whether class type
+    /// `derived` is strictly derived from class type `base` where the
+    /// answer decides a conversion. The same class, or a class whose
+    /// definition is already invalid, is derived from nothing and nothing
+    /// is instantiated. Otherwise derivation depends on completeness, so
+    /// an undefined class template specialization `derived` (never
+    /// `base`) is instantiated at `loc` first ([temp.inst]/2), silently:
+    /// the answer does not depend on what was instantiated before, and an
+    /// incomplete class is not diagnosed. A class still being defined
+    /// answers by its base-clause (clang's `isBeingDefined`); one whose
+    /// instantiation has just failed is derived from nothing (recovery:
+    /// clang's first test still answers by its bases). Ambiguous and
+    /// inaccessible bases count. Ranking and diagnostics, whose classes a
+    /// conversion has already completed, use the pure
+    /// [`is_derived_from`].
+    pub(crate) fn derived_from_at(&mut self, derived: QualType, base: QualType, loc: Loc) -> bool {
+        let (Some(d), Some(b)) =
+            (self.ast.types.as_record(derived), self.ast.types.as_record(base))
+        else {
+            return false;
+        };
+        if same_class(self, d, b) {
+            return false;
+        }
+        // G5 (spec/ast.md §18.14.11, WP-5055): `d`'s definition is read,
+        // and with it, through the subobject walk of the read set, the
+        // definitions of all its bases. `b` is read only where the answer
+        // can depend on its own state: when it is invalid (derived from
+        // nothing) or not complete at the query. Otherwise only its
+        // identity is compared: if `b` is not among `d`'s bases the answer
+        // is false whatever `b`'s definition, and if it is, `d`'s walk
+        // already reads `b`'s definition (r3 F3). Probing that state is not
+        // a read of its own, so it is not audited.
+        self.note_class_read(d);
+        let b_def = self.ast.definition_unaudited(b);
+        let b_invalid = b_def.is_some_and(|x| self.ast.decls.get(x).has(DeclFlags::INVALID));
+        let b_complete = b_def
+            .and_then(|x| self.ast.decls.record(x))
+            .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE));
+        if b_invalid || !b_complete {
+            self.note_class_read(b);
+        }
+        if self.is_invalid_class(derived) || b_invalid {
+            return false;
+        }
+        let _ = self.require_complete_silent(derived, loc);
+        if defined_class(self, d).is_none() || self.is_invalid_class(derived) {
+            return false;
+        }
+        is_derived_from(self, d, b)
+    }
+
+    /// Whether `t2` is reference-related to `t1` through derivation
+    /// ([dcl.init.ref]/4; clang `CompareReferenceRelationship`:
+    /// `isCompleteType(T2) && IsDerivedFrom(T2, T1)`): unlike
+    /// [`Sema::derived_from_at`], a class still being defined is not.
+    pub(crate) fn complete_derived(&mut self, t2: QualType, t1: QualType, loc: Loc) -> bool {
+        let (Some(d), Some(b)) = (self.ast.types.as_record(t2), self.ast.types.as_record(t1))
+        else {
+            return false;
+        };
+        !same_class(self, d, b)
+            && self.require_complete_silent(t2, loc)
+            && self.derived_from_at(t2, t1, loc)
+    }
 }
 
 /// Interns `path` as a cast path list.

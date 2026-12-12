@@ -494,8 +494,11 @@ impl Sema<'_, '_> {
         self.expansion_vars.extend([begin, end]);
         let br = self.build_decl_ref(range, colon);
         let er = self.build_decl_ref(range, colon);
-        let (ok, stash) =
-            self.capturing(|s| s.expansion_begin_end(br, er, range_ty, (begin, end), colon));
+        // The `begin`/`end` lookups and calls are uses the source does not
+        // write, as for a range-based `for` (spec/sema.md §5.2).
+        let (ok, stash) = self.capturing(|s| {
+            s.odr_implicit(|s| s.expansion_begin_end(br, er, range_ty, (begin, end), colon))
+        });
         let ok = ok && !stash.has_error();
         self.release(stash, Vec::new());
         if !ok || [begin, end].iter().any(|&v| self.ast.decls.get(v).has(DeclFlags::INVALID)) {

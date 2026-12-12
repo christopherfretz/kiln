@@ -8,7 +8,8 @@
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, LexOptions, Lexer, Std, TokKind};
 use kiln_pp::{
-    MadeKind, MemoryResolver, Origin, PpOptions, PpRecord, PpRecordScope, Preprocessor, RecordCarry,
+    MadeKind, MemoryResolver, Origin, PpOptions, PpRecord, PpRecordScope, Preprocessor,
+    RecordCarry, RecordFlags,
 };
 use kiln_snap::{Reader, Writer, from_bytes, to_bytes};
 use kiln_source::{Loc, SourceManager};
@@ -544,6 +545,13 @@ const unsigned char e[] = {
     }
 }
 
+/// WP-5043: a carried `Full` record is the original, fate logs included:
+/// complete, and its encoding the original's byte for byte.
+fn assert_carried_full(orig: &PpRecord, carried: &PpRecord) {
+    assert_eq!(carried.gaps(), RecordFlags::default());
+    assert!(to_bytes(orig) == to_bytes(carried), "carried record bytes differ");
+}
+
 /// Stringize space-before flags survive a `kiln_pp` snapshot round-trip (inline,
 /// empty, all-false, `#__VA_OPT__`, and >31-token overflow in the prefix, plus
 /// new stringizations in the main file) and are cleared cleanly when narrowing
@@ -631,7 +639,7 @@ const char *m2 = VO(3,4);
 
     assert_eq!(toks1.len(), 7);
     assert_eq!(main_toks2.len(), 2);
-    assert_eq!(to_bytes(rec1), to_bytes(rec2), "carried record bytes differ");
+    assert_carried_full(rec1, rec2);
 
     // Verify every prefix and main stringized token matches on the restored record.
     for (idx, (loc, lit)) in toks1.iter().enumerate() {

@@ -2025,6 +2025,11 @@ pub(super) struct BodyState {
     /// How many expression sections of types or template arguments are
     /// being walked (WP-1300, [`Writer::texpr_section`]).
     pub(super) texpr: u32,
+    /// `addr_operand(default_expr) -> decl_record_word` for `Payload::Nttp`
+    /// defaults stored in `img.texprs` (`sect = true`), so `ref_nodes` can
+    /// carry `PatternNode::Expr` through `NodeRec::Decl` without moving
+    /// NTTP defaults out of `img.texprs` (WP-5035).
+    pub(super) nttp_sect_defaults: FxHashMap<ExprId, u32>,
     emap: FxHashMap<ExprId, u32>,
     smap: FxHashMap<StmtId, u32>,
     cmap: FxHashMap<ConstValueId, u32>,
@@ -3471,6 +3476,11 @@ impl Writer<'_, '_, '_> {
             if let Some(i) = self.static_init_section(d, e) {
                 let spec = bits | super::specinit::INIT_SECT;
                 return Ok(Payload::Var { ty, spec, init: i, eval, local_index });
+            }
+            // WP-5041: one the importer cannot have while it instantiates
+            // the specializations (`spec_static_inits`).
+            if self.pattern_static_member(d) {
+                self.pending_static_inits.push((d, rec));
             }
             self.bs.roots.push(Root::Init(rec, e));
         }

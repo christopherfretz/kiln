@@ -1,0 +1,20 @@
+15:12-15:13  base  'B' -> B@12:8 in=M@15:8
+16:12-16:13  base  'M' -> M@15:8 in=D@16:8
+17:9-17:10  nns  'M' -> M@15:8 found=M@15:8 in=D::B@17:12 how=injected
+17:12-17:13  using-decl  'B' -> B@12:8 found=B@12:8 q=17:9 in=D::B@17:12 how=injected
+18:9-18:10  nns  'M' -> M@15:8 found=M@15:8 in=D::f@18:12 how=injected
+18:12-18:13  using-decl  'f' -> B::f@13:14 q=18:9 in=D::f@18:12
+19:3-19:4  type  'B' -> B@12:8 found=D::B@17:12 in=D::p@19:6 how=injected
+23:17-23:20  type  'Mid' -> Mid@23:8 in=Mid@23:8 how=injected
+23:14-23:16  base  'TO' -> TO@22:42 in=Mid@23:8
+24:12-24:15  base  'Mid' -> Mid@23:8 in=X@24:8
+25:9-25:12  nns  'Mid' -> Mid@23:8 found=Mid@23:8 in=X::TO@25:14 how=injected
+25:14-25:16  using-decl  'TO' -> TO@22:42 found=TO@22:42 q=25:9 in=X::TO@25:14 how=injected
+26:3-26:5  type  'TO' -> TO@22:42 found=X::TO@25:14 in=X::q@26:7 how=injected
+29:12-29:13  base  'M' -> M@15:8 in=E@29:8
+30:9-30:10  nns  'M' -> M@15:8 found=M@15:8 in=E::E@30:12 how=injected
+30:12-30:13  using-decl  'M' -> M::M@15:8 q=30:9 in=E::E@30:12
+33:31-33:34  base  'Mid' -> Mid@23:8 in=G@33:27
+34:9-34:12  nns  'Mid' -> Mid@23:8 found=Mid@23:8 in=G::TO@34:14 how=injected
+34:14-34:16  using-decl  'TO' -> TO@22:42 found=TO@22:42 q=34:9 in=G::TO@34:14 how=injected
+36:1-36:2  template  'G' -> G@33:27 in=g@36:8

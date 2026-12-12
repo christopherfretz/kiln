@@ -42,4 +42,7 @@ fate stringize-and-deliver.cpp:494 x delivered stringize-and-deliver.cpp:482:a0@
 fate stringize-and-deliver.cpp:494 x stringized stringize-and-deliver.cpp:482:str(b9..b10)
 fate stringize-and-deliver.cpp:495 ) delivered stringize-and-deliver.cpp:482:a0@b2[5]<stringize-and-deliver.cpp:495
 fate stringize-and-deliver.cpp:495 ) stringized stringize-and-deliver.cpp:482:str(b9..b10)
+carried stringize-and-deliver.cpp:430 t2 exp stringize-and-deliver.cpp:482 delivered stringize-and-deliver.cpp:482:a0@b2[0]<stringize-and-deliver.cpp:488 6
+carried stringize-and-deliver.cpp:430 t10 exp stringize-and-deliver.cpp:482 stringized stringize-and-deliver.cpp:482:str(b9..b10)
 fates-check received 46 written 46 unrecorded 0 mismatches 0
+carried-check entries 2 unrecorded 0 mismatches 0 forward-dangling 0 forward-cycles 0

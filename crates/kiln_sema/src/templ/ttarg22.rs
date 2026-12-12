@@ -249,11 +249,8 @@ impl Sema<'_, '_> {
             .find(|l| l.mode == crate::templ::args::LevelMode::Substitute)
             .map(|l| l.assoc);
         let in_own_partial = assoc.is_some_and(|a| self.is_active_partial_deduction(a));
-        let wkey = (self.records_written_refs() && !in_own_partial).then(|| {
-            let depth = self.inst.stack.len() as u32;
-            let key = assoc.map(|a| self.prior_arg_spec_key(x, a));
-            self.ast.written_refs.set_spec_key(key.map(|k| (depth, k)))
-        });
+        let wkey = (self.records_written_refs() && !in_own_partial)
+            .then(|| self.set_prior_arg_spec_key(x, assoc));
         let scope = crate::templ::written::WrittenScope {
             side: crate::templ::written::WrittenSide::Before,
             bound: at,
@@ -273,7 +270,7 @@ impl Sema<'_, '_> {
                 .unwrap_or(ty)
         };
         if let Some(prev) = wkey {
-            self.ast.written_refs.set_spec_key(prev);
+            self.restore_spec_key(prev);
         }
         Some(r)
     }

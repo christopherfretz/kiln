@@ -1824,23 +1824,38 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
     }
 
-    /// While recording (`Full`): a `_Pragma` at `at` ran (`pragma`), or a
-    /// `__COUNTER__` at `at` was expanded. Every file location where it is
-    /// written or taken in is kept for written ranges (spec/pp.md "Written
+    /// A `_Pragma` at `at` ran (`pragma`), or a `__COUNTER__` at `at` was
+    /// expanded. Every file location where it is written or taken in is kept
+    /// on the source manager (for `editable_range` / `editable_file_range`,
+    /// spec/source.md "Editable file ranges") and, while recording (`Full`),
+    /// on the preprocessing record (for `written_range`, spec/pp.md "Written
     /// ranges", W2): stepping out of a replacement list to its invocation's
     /// name, out of an argument both to where it is written and to its
-    /// parameter's use, up to 256 steps, and the outermost invocation.
+    /// parameter's use, and the outermost invocation.
     pub(crate) fn rec_volatile(&mut self, at: Loc, pragma: bool) {
-        if !self.rec_full() || !at.is_valid() {
+        if !at.is_valid() {
             return;
         }
         let sm = self.sm;
+        if at.is_file() {
+            sm.record_volatile_locs(&[at]);
+            if self.rec_full()
+                && let Some(r) = self.record.as_deref_mut()
+            {
+                r.push_volatile(&[at], pragma);
+            }
+            return;
+        }
         let mut points = vec![sm.expansion_loc(at)];
         let mut stack = vec![at];
-        let mut budget = 256u32;
+        let mut seen = FxHashSet::default();
+        let mut budget = 4096u32;
         while let Some(l) = stack.pop() {
             if l.is_file() {
                 points.push(l);
+                continue;
+            }
+            if !seen.insert(l) {
                 continue;
             }
             if budget == 0 {
@@ -1855,7 +1870,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                 stack.push(info.expansion.lo);
             }
         }
-        if let Some(r) = self.record.as_deref_mut() {
+        sm.record_volatile_locs(&points);
+        if self.rec_full()
+            && let Some(r) = self.record.as_deref_mut()
+        {
             r.push_volatile(&points, pragma);
         }
     }

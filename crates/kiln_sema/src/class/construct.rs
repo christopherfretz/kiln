@@ -89,12 +89,17 @@ impl Sema<'_, '_> {
         self.instantiate_for_init(target, entity_at);
         self.instantiate_for_init(source, self.begin_loc(e));
         let class = self.ast.definition(target)?;
-        let src = conv::bases::complete_class(self, source)?;
-        if !conv::bases::same_class(self, src, class)
-            && !conv::bases::is_derived_from(self, src, class)
-        {
+        // The class itself, complete; or a derived class
+        // ([dcl.init.general]/16.6.2.1; clang `IsDerivedFrom` at the
+        // initializer, so a derived class still being defined takes the
+        // constructors too).
+        let src = if conv::bases::same_class(self, source, class) {
+            conv::bases::complete_class(self, source)?
+        } else if self.derived_from_at(self.ety(e), to, self.begin_loc(e)) {
+            self.ast.definition(source)?
+        } else {
             return None;
-        }
+        };
         let vk = self.ast.exprs.get(e).value_category();
         if vk == ValueCategory::PRValue && conv::bases::same_class(self, src, class) {
             // Not into a base subobject or a delegating constructor's
@@ -143,7 +148,11 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor(class, std::slice::from_ref(&e), style);
         let loc = if direct { entity_at } else { at };
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let call = CtorCall {
             info: ConstructInfo { kind: ck, ..ConstructInfo::COMPLETE },
             rparen,
@@ -197,7 +206,11 @@ impl Sema<'_, '_> {
         );
         let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor_ex(class, args, style, actual);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if sel == Selected::Missing
             && style == InitStyle::Direct
             && !args.is_empty()
@@ -330,7 +343,11 @@ impl Sema<'_, '_> {
         let sel =
             self.resolve_ctor_opts(class, std::slice::from_ref(&e), style, false, second_step);
         let loc = if direct { entity_at } else { at };
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let temp_copy = second_step.then_some(match ctx {
             ConvCtx::Argument => 1,
             ConvCtx::Return => 3,
@@ -373,7 +390,11 @@ impl Sema<'_, '_> {
         let (entity, kind) = self.take_ctor_entity();
         let collecting = self.push_attempt_collector();
         let sel = self.resolve_ctor(class, &[], InitStyle::Direct);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let call = CtorCall {
             value_init: true,
             info: ConstructInfo { kind, ..ConstructInfo::COMPLETE },
@@ -498,7 +519,11 @@ impl Sema<'_, '_> {
         };
         let collecting = self.push_attempt_collector();
         let c = self.construct_class(to, &[e], InitStyle::Copy, site);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let Some(c) = c else {
             if !attempts.is_empty() {
                 self.propagate_selection_attempts(attempts);
@@ -565,7 +590,11 @@ impl Sema<'_, '_> {
         let k = SpecialKind::DefaultCtor;
         let collecting = self.push_attempt_collector();
         let sel = self.select_special(class, k, Quals::NONE, Quals::NONE);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let call = CtorCall { value_init: true, temp_end: Some(rparen), ..CtorCall::new(&[]) };
         let sites = ConstructSite::at(loc).sites;
         let built = self.use_ctor(sel, ty, class, k, call, loc, InitEntity::Var, sites);

@@ -63,6 +63,9 @@ impl Sema<'_, '_> {
                 self.discard_resolved_nttp_exprs(written);
                 return Err(());
             }
+            if self.reach_part_active() && self.var_pattern_deduces_type(s) {
+                self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, s);
+            }
             if self.inst.anon_window.tracking
                 && self
                     .ast
@@ -185,9 +188,42 @@ impl Sema<'_, '_> {
         written: usize,
         poi: Loc,
     ) -> Result<DeclId, ()> {
+        let extent = self.begin_extent(tmpl);
+        if extent {
+            self.note_var_template_bit(tmpl);
+        }
+        let mut created = None;
+        let result = self.instantiate_var_spec_decl_extent(
+            tmpl,
+            args,
+            canonical,
+            written,
+            poi,
+            extent,
+            &mut created,
+        );
+        self.end_extent(extent, created);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "extent wrapper for var spec decl")]
+    fn instantiate_var_spec_decl_extent(
+        &mut self,
+        tmpl: DeclId,
+        args: ArgListId,
+        canonical: ArgListId,
+        written: usize,
+        poi: Loc,
+        extent: bool,
+        created: &mut Option<DeclId>,
+    ) -> Result<DeclId, ()> {
         let collecting = self.push_attempt_collector();
         let matched = self.match_partial_args(tmpl, args, tmpl, poi);
-        let partial_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let partial_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         // A specialization of an instantiated member template is
         // instantiated from the member template's pattern ([temp.mem]);
         // it is listed with the instantiated one.
@@ -214,6 +250,11 @@ impl Sema<'_, '_> {
         };
         let pspec = pattern.and_then(|p| self.ast.decls.var(p)).map(|x| x.spec).unwrap_or_default();
         let spec = self.builder().var_spec(tmpl, args, canonical, QualType::ERROR, pspec);
+        *created = Some(spec);
+        self.set_extent_entity(extent, spec);
+        // The template's own declaration reads are the specialization's
+        // (spec/ast.md §18.14.11, WP-5062).
+        self.link_template_extent(tmpl);
         if !partial_attempts.is_empty() {
             for &a in &partial_attempts {
                 self.record_spec_partial_attempt(spec, a.key());
@@ -369,7 +410,7 @@ impl Sema<'_, '_> {
         if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
             self.note_anon_inst_entry(v);
         }
-        if self.inst.fatal || !self.inst.member_defs.contains(&v) {
+        if self.member_def_not_pending(v) {
             return;
         }
         // [temp.explicit]/12: an explicit instantiation declaration
@@ -1090,7 +1131,7 @@ impl Sema<'_, '_> {
     /// The explicit instantiation definition of variable template
     /// specialization `v` at `name_loc`, once checked.
     fn explicit_var_spec_def(&mut self, v: DeclId, name_loc: Loc, anchor: Option<DeclId>) {
-        self.mark_used(v);
+        self.mark_used_as(v, Some(name_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
         if self.var_pattern_def(v).is_none() {
             // Defined later: instantiated, and emitted, at the end of the
             // TU (clang `PerformPendingInstantiations`), or an error at
@@ -1378,6 +1419,6 @@ impl Sema<'_, '_> {
         } else if let Some(after) = anchor {
             self.ast.templates.add_explicit_member_inst(after, m);
         }
-        self.mark_used(m);
+        self.mark_used_as(m, Some(name_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
     }
 }

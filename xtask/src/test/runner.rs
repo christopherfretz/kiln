@@ -514,6 +514,8 @@ impl Test<'_> {
                 "decl-extents:"
             } else if spec.fn_names.is_some() {
                 "fn-names:"
+            } else if spec.odr_uses.is_some() {
+                "odr-uses:"
             } else {
                 "pp-record:"
             };
@@ -677,6 +679,11 @@ impl Test<'_> {
         {
             c.arg("-fkiln-decl-extents");
         }
+        // A consumer that records odr-use records refuses a prefix built
+        // without them (spec/ast.md §29.6.11).
+        if self.is_kiln(program) && spec.odr_uses.is_some() && !self.cfg.written_ref_keys_sweep {
+            c.arg("-fkiln-odr-uses");
+        }
         let lang = if self.case.lang == Lang::C { "c-header" } else { "c++-header" };
         c.args(["-x", lang]).arg(&src).arg("-o").arg(&out);
         let o = self.exec(who, &c, self.cfg.compile_timeout)?;
@@ -744,6 +751,11 @@ impl Test<'_> {
         {
             let (status, why) = sanitizer_runtime_gate(r, self.cfg.require_sanitizer_runtime);
             return (status, Some(why), String::new());
+        }
+        if spec.requires_bmi_image && self.cfg.bmi_kind == Some(1) {
+            let reason =
+                "requires bmi-image; `--bmi-kind 1` module files carry no declaration image";
+            return (Status::Skip, Some(reason.to_owned()), String::new());
         }
         if let Some(reason) = self.mode_skip(&spec, &source) {
             return (Status::Skip, Some(reason), String::new());
@@ -1670,6 +1682,9 @@ impl Test<'_> {
         if spec.fn_names.is_some() && reports {
             cmd.arg("-fkiln-dump-fn-names");
         }
+        if spec.odr_uses.is_some() && reports {
+            cmd.arg("-fkiln-dump-odr-uses");
+        }
         if !spec.oven.is_empty() && reports {
             // Only kiln gets here (`evaluate` skips the rest). A stale report
             // must not pass for this compile's.
@@ -1688,7 +1703,10 @@ impl Test<'_> {
         if spec.inst_report.is_some() && reports {
             self.inst_report = Some(inst_report::extract(&stderr));
         }
-        if (spec.written_refs.is_some() || spec.decl_extents.is_some() || spec.fn_names.is_some())
+        if (spec.written_refs.is_some()
+            || spec.decl_extents.is_some()
+            || spec.fn_names.is_some()
+            || spec.odr_uses.is_some())
             && reports
         {
             self.written_refs = Some(o.stdout_str());
@@ -2369,6 +2387,9 @@ impl Test<'_> {
         }
         if let Some(rel) = &spec.fn_names {
             return self.check_dump(rel, "fn-names", "function-name span", false);
+        }
+        if let Some(rel) = &spec.odr_uses {
+            return self.check_dump(rel, "odr-uses", "odr-use", false);
         }
         Ok(())
     }
@@ -3647,6 +3668,8 @@ const KEYS_SWEEP_DROPPED: &[&[&str]] = &[
     &["-fkiln-dump-written-ref-census"],
     &["-fkiln-dump-decl-extents"],
     &["-fkiln-dump-fn-names"],
+    &["-fkiln-dump-odr-uses"],
+    &["-fkiln-odr-uses"],
     &["-fkiln-dump-expr-extents"],
     &["-fkiln-dump-stmt-extents"],
     &["-fkiln-written-refs"],
@@ -3749,6 +3772,7 @@ fn keys_sweep_spec(spec: &TestSpec) -> TestSpec {
     out.written_refs = None;
     out.decl_extents = None;
     out.fn_names = None;
+    out.odr_uses = None;
     out.inst_report = None;
     out.oven.clear();
     let mut args = Vec::with_capacity(spec.args.len());

@@ -963,7 +963,8 @@ translation unit that fails costs about what it costs clang:
 - **Lookup kinds:** `Ordinary` (non-tags hide tags,
   [basic.scope.hiding]/2), `Tag`, `Nested` (the name before `::`:
   namespaces, namespace aliases and types) and `All` (a
-  using-declarator's target: every declaration, no hiding).
+  using-declarator's target: every declaration, no hiding; a class's
+  injected-class-name only through `lookup_using_target`, §4.8).
 - **Namespace aliases** are resolved wherever a namespace is expected:
   `classify_name` reports an alias as `NameClass::Namespace` of the
   aliased namespace, and `act_on_nested_name` resolves an alias
@@ -3484,9 +3485,16 @@ instantiation unless stated.
   (the primary template's or the partial specialization's) only once it
   is instantiated (clang `InstantiateClass`; `CheckTemplateIdType`
   instantiates only `deprecated`/`unavailable`), so `TU<char> *p` is no
-  use of an unavailable class; under clang 22 (`-fclang-compat=22`) an
-  implicit instantiation that makes an otherwise available
-  specialization deprecated or unavailable is diagnosed at its point of
+  use of an unavailable class; likewise a member class or member class
+  template pattern instantiated with its enclosing class template
+  carries only `deprecated`/`unavailable` onto its forward declaration
+  (`member_class_decl_attrs`, clang `VisitCXXRecordDecl`), leaving
+  `availability`, `alignas`, and other class attributes for body
+  instantiation (`class_body_attrs`, WP-4982). Under clang 22
+  (`-fclang-compat=22`) an implicit class template instantiation that
+  makes an otherwise available specialization deprecated or unavailable
+  (from `availability`, a partial specialization, or an out-of-line
+  member class template definition) is diagnosed at its point of
   instantiation (`diagnose_instantiated_availability`), which clang 19
   does not do. The attribute is carried by PCH (format 246) and the
   declaration image (`Op::Avail`, IMAGE_VERSION 137).
@@ -4922,25 +4930,55 @@ instantiation unless stated.
     `act_on_using_enum_type`, at namespace, class, and block scope, before
     enum/completeness checks; `class.rs` closes a member declaration's
     deprecation delay point before `parse_using`), an
-    elaborated-type-specifier that refers to a class, a template-id
-    naming a class template specialization (`class_template_type`, at
-    the template-name, on parse and on substitution, the latter with
-    instantiation notes), and at clang compat 22 only a dependent member
-    type `typename T::X` substituted to a deprecated or unavailable
-    member type (`TypeView::DependentName`, WP-4835; clang 19 does not
-    warn on `typename T::X`). A non-dependent `typename NNS::id`
+    elaborated-type-specifier that refers to a class (including
+    unqualified, qualified, and local-class friend tag declarations in
+    `act_on_friend_tag`, `act_on_local_friend_tag`, and `act_on_tag_impl`,
+    and after a wrong-tag mismatch; newly declared hidden friends do not
+    warn; WP-4865; except explicit instantiation tag lookups
+    `[extern] template struct N::S;`, WP-4982), a template-id naming a
+    class template specialization (`class_template_type` and non-declaring
+    elaborated template-id references in `act_on_class_template_id_tag`
+    for `TagForm::Reference`, such as `friend struct TD<char>;` and
+    `struct TD<char> *`, at the template-name, on parse and on
+    substitution — recording written locations for instantiation-dependent
+    elaborated template-ids so each substituted occurrence diagnoses at its
+    own source location (`dependent_tag_template_id` records the
+    template-name written location), WP-4884 — the latter with
+    instantiation notes; a friend class template declaration
+    `template<class T> friend struct TD;` does not warn; WP-4982, WP-4865),
+    and at clang compat 22 only a dependent member type `typename T::X` or
+    implicit-typename `T::X` substituted to a deprecated or unavailable
+    member type (`TypeView::DependentName`, excluding elaborated
+    `struct`/`class`/`union`/`enum T::X`, WP-4835, WP-4982; clang 19 does
+    not warn on `typename T::X`). A non-dependent `typename NNS::id`
     (`TagKeyword::Typename`, `check_typename_type_name_access`) is always
     access-checked and diagnoses deprecation/availability only at
     `-fclang-compat>=22` (matching clang 19 vs clang 22's
     `CheckTypenameType`). The deprecation is the decl's own attribute
-    (on any redeclaration), else an undeclared specialization's
-    pattern's (an explicit or partial specialization has its own class-head
-    attributes); a typedef/alias looks through to its class or enum and
+    (on any redeclaration; instantiated member class declarations and
+    member class template patterns copy `deprecated`/`unavailable` from
+    their pattern declarations via `member_class_decl_attrs`, an
+    undeclared class template specialization copies `deprecated`/`unavailable`
+    from its primary template's redeclaration chain on template-id use via
+    `inherit_primary_avail_attrs` — matching clang's `CheckTemplateIdType`
+    `InstantiateAttrsForDecl`, dropped by `drop_inherited_avail_attrs` if
+    later declared as an explicit specialization — and instantiations from
+    the primary template likewise preserve primary-template
+    `deprecated`/`unavailable` ahead of `class_body_attrs`, while an
+    explicit instantiation matching a non-deprecated partial specialization
+    does not acquire the primary's attributes unless an earlier undeclared
+    template-id use copied them; WP-4982),
+    else an undeclared specialization's pattern's (an explicit
+    specialization has its own class-head attributes); a typedef/alias
+    looks through to its class or enum and
     an enumerator to its enumeration (clang
     `ShouldDiagnoseAvailabilityOfDecl`), the note naming that entity.
     A class specialization is named with its written arguments plus
-    defaults (`D<N::X, int>` prints `D<N::X>` as clang does); a function
-    specialization with its converted arguments, every name scoped
+    defaults (`D<N::X, int>` prints `D<N::X>` as clang does); a class or
+    variable template partial specialization with its arguments as written
+    (`X<T *>`, preserving typedefs, qualifiers, written non-type expressions,
+    and omitting defaults, falling back to converted arguments; WP-4884); a
+    function specialization with its converted arguments, every name scoped
     (`visit_format_arg<(lambda at …), std::basic_format_context<char *,
     char>>`, clang `getNameForDiagnostic`; WP-303); both print typed
     arguments for placeholder parameters (`A<(n::E)5>`). No warning in a
@@ -4955,8 +4993,11 @@ instantiation unless stated.
     availability diagnostics are discarded), friend type declarations, and
     friend class template declarations remain in the befriending class; an
     injected-class-name use carries no availability diagnostic of its own
-    (for an elaborated-type-specifier `TagUse::Reference`, under
-    `-fclang-compat < 22` only; clang 22 diagnoses the class itself).
+    (for a non-friend elaborated-type-specifier `TagUse::Reference`, under
+    `-fclang-compat < 22` only; clang 22 diagnoses the class itself, while
+    elaborated friend class tags (`TagUse::Friend`) suppress
+    injected-class-names under both clang 19 and clang 22, WP-4982,
+    WP-4865).
     Warnings for uses in a declaration's template-head, decl-specifiers,
     declarator and initializer wait for that declaration (clang's delayed
     diagnostics): every access delay point is also a deprecation delay
@@ -5932,7 +5973,26 @@ instantiation unless stated.
     `A` names the specialization (`A<int>::y`), and a substituted
     parameter head prints its canonical replacement without scope
     (`T::y` with `T = ns::S` prints `S::y`, clang's
-    `NestedNameSpecifier::print` `SuppressScope`) (WP-302).
+    `NestedNameSpecifier::print` `SuppressScope`) (WP-302). Likewise,
+    when a substituted `Nns::Type` component holds an `Elaborated` type
+    carrying the same `prefix` already printed for the enclosing
+    nested-name-specifier (such as `Outer<char>::template In<int>::` or
+    `Top<char>::template Level<short>::template Leaf<int>::`),
+    `Printer::nns` suppresses that redundant inner `Elaborated`
+    qualifier; at `-fclang-compat=22` (in diagnostics, `-fdump-ast` via
+    `DumpOptions::written_tags`, and written-ref dumps) a single
+    `template ` keyword is printed, while at `-fclang-compat=19` the
+    `QualifiedTemplateName` repeats `template ` (`template template `)
+    to match clang 19. In addition, `write_nns_resolved` preserves
+    `template_kw` on the final resolved type component whenever
+    `!scoped`, covering both `static_assert` requirements at
+    `-fclang-compat=19` (`Outer<char>::template In<int>::v`) and
+    constraint-satisfaction `because '...' evaluated to false` notes
+    (`N::template X<char>::v`, `Outer<char>::template In<char>::v`,
+    `Outer<char>::Mid::template Deep<int>::v`, and
+    `Top<char>::template Level<short>::template Leaf<int>::v`, matching
+    clang 22) (`temp.names/dependent-template-qualifier-diag.cpp`,
+    `temp.names/dependent-template-qualifier-diag-19.cpp`, WP-4875).
   - A concept-id prints as clang's `ConceptReference::print`: its
     qualifier as written (kept through instantiation), the concept's
     name and all its converted arguments, types canonical
@@ -6600,7 +6660,15 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
   - The name must be qualified: `using declaration requires a
     qualified name`.
   - The target is looked up with `LookupKind::All` in the qualifier's
-    context.
+    context. In a class qualifier the search also finds
+    injected-class-names (`Sema::lookup_using_target`): a class's
+    injected-class-name is one of its members ([class.pre]/2), so class
+    member lookup ([class.member.lookup]) finds a base's, hidden by a
+    member of that name in a class nearer the qualifier and ambiguous
+    (`member 'TO' found in multiple base classes of different types`)
+    when two base specializations of one template supply it. A
+    declaration-matching `All` lookup (a qualified tag or friend
+    declaration) does not see injected-class-names.
   - Nothing found: `no member named 'x' in namespace 'N'`, unless the
     declaration has `[[clang::using_if_exists]]` (§4.5). Then an
     `UnresolvedUsingIfExists` declaration is introduced in place of a
@@ -6919,6 +6987,20 @@ specializations ([class.mem.general]/7, [except.spec]/13, [temp.inst]/14):
     BC::B;` with `typedef B<char> BC`, `using std::regex::basic_regex;`;
     `class_using_declarator`;
     `class.qual/p2-injected-class-name-after-typedef-run.cpp`).
+  - (WP-5071) Any other name that finds a base's injected-class-name
+    (`using M::B;` in a class derived from `M`, itself derived from `B`;
+    `using Mid::TO;` with `Mid` derived from `TO<Mid, int>`) is not the
+    nominated class's own name, so [class.qual]/2 does not apply: the
+    declarator names the class `B` (the specialization), a type member
+    of the class, and its access is the base's injected-class-name's
+    (a private base's is inaccessible, `'B' is a private member of
+    'B'`). In a class template, a dependent declarator without
+    `typename` (`using T::B;`) that names one type once instantiated is
+    ill-formed: `dependent using declaration resolved to type without
+    'typename'`, with the `target of using declaration` note (clang
+    `err_using_dependent_value_is_type`; the declarator is dropped).
+    Tests: `namespace.udecl/base-injected-class-name*.cpp`,
+    `namespace.udecl/dependent-value-is-type.cpp`.
 - **`using enum`** ([enum.udecl]): `act_on_using_enum(qual, class, name,
   name_loc)` takes the parser's classification of the (possibly
   qualified) name.
@@ -8079,6 +8161,121 @@ respectively. The reflection case is pinned in
   member of an unnamed-namespace class whose vtable is used is not
   reported).
 - Tests: `tests/conformance/basic.def.odr/undefined-but-used-*.cpp`.
+
+#### Odr-use records (WP-5133)
+
+The per-entity odr-use query `Ast::odr_use` (spec/ast.md §29.6) reads
+records that are made where `DeclFlags::USED` is set.
+
+**Single writer.** `Sema::mark_used_on` (`odr_uses.rs`) is the only code
+that writes `USED` (lint V3, `xtask` `odr_use_lint`). Every mark reaches
+it through `Sema::mark_used_as(d, loc, kind)`, which passes the first
+declaration. The one exception is the module image's flag replay
+(`bmi_image::image_flags`), which passes the declaration the image marked
+directly. While recording is on (`ast.odr_uses.is_on()`), the writer also
+records the use with its location, holder and kind. **`USED` does not
+change with recording on or off.** Recording adds a table, and every
+bit, diagnostic and IR is the same.
+
+**Mark sites and kinds.** This is the normative list.
+
+| path | kind |
+|---|---|
+| `mark_function_referenced` → `mark_used_at` | `Implicit` by default |
+| `mark_function_named`: `build_decl_ref`, the four member-access sites in `class/member_expr.rs`, a template-id's use, an address template argument | `Named` |
+| the instantiation walk of a kept `DeclRefExpr` or `MemberExpr` (`reference_shared_decl`) | the kind of the definition's pattern witness at the same entity and location: `Implicit` when it was made inside `Sema::odr_implicit` or by `mark_function_referenced` (`OdrUses::is_implicit_site`), else `Named` |
+| the variable decision at the end of a full-expression (`act_on_full_expr_in`, after the potential results) | `Named` |
+| either of the two rows above, for a name resolved inside `Sema::odr_implicit` at its instantiation depth: a range-based `for`'s `begin`/`end` (`build_for_range`), an iterating expansion statement's `begin`/`end` (`expansion_begin_end`, and the probe `expansion_iterable` that chooses the form, whose marks stay), a structured binding's `get` (`decompose_tuple_binding`), the coroutine protocol (the parameter moves, the promise, its calls and the awaiter's, the suspends, `operator new` and `delete`, the body's statements), a conversion function call (`conversion_function_call`: contextual and surrogate-call conversions included) and a literal operator call (`udl_call`, `udl_template_call`) | `Implicit` |
+| the replay of a default argument's deferred marks (`queue_default_arg_uses`) | `DefaultArg` |
+| what a non-dependent default template argument that a specialization uses names (`default_template_arg_in`), and what the `noexcept(expr)` of a specialization names when its specification is resolved (`instantiate_exception_spec`; one copied with the declaration is marked at the first resolution, `mark_copied_exc_spec`): both through `mark_shared_expr_referenced` with the unevaluated depth cleared, as clang rebuilds them in a constant-evaluated context (WP-5141) | `Named` or `Implicit`, as the expression names it |
+| reflection (`meta/value.rs`, `meta/mod.rs`; `use_reflected_var` records only) | `Reflection` |
+| a library function called through its builtin; the copy helper and parameter of a defaulted member; a `cleanup` function; a defaulted comparison's members; labels and the range variable of a range-based `for` (these two are not entities) | `Implicit` |
+| explicit instantiation definitions of variables (`templ/var.rs`), a synthesized comparison, a deduction guide | `DefinitionOnly` |
+| the module image's replay (`bmi_image.rs`, `bmi_image/spec.rs`, `bmi_image/fnspec.rs`) | `Imported` |
+
+**Record-only sites.** These make a record without touching `USED`, or set
+`USED` with a non-odr kind:
+
+- The recursion return in `mark_function_referenced`, which is a use from
+  the function's own body, records `Recursive`.
+- The template-definition branch of every mark site records a pattern
+  witness (`note_odr_pattern`) on the first declaration of the function
+  or variable named: `mark_function_referenced`, `mark_used_at`,
+  `build_decl_ref` and the static-data-member arm of the class member
+  access. A mark site and its template-definition branch are in one
+  function: for a variable that is `Sema::mark_var_named`, the only
+  caller of `queue_var_odr_use` (`xtask` `odr_use_lint`). No branch
+  records in an unevaluated operand or a statement already known to be
+  discarded. A variable's witness is queued (`queue_odr_pattern_var`)
+  and decided at the end of its full-expression: a constant usable in
+  constant expressions that is only read there, or such a reference,
+  leaves none. The witness's unit is the outermost function that
+  encloses the naming: a member of a local class and the call operator
+  of a closure count with the function that contains them, whose
+  instantiation instantiates them. A naming outside a function body (a
+  template-head, class scope, a default argument, an initializer) has no
+  unit, nor has one in the body of a lambda that is not generic written
+  there (`odr_closure_outside_body`): its call operator is instantiated
+  with the expression that holds it. When the body of a function
+  instantiated from a pattern is instantiated (`note_odr_instantiated`,
+  `templ/class.rs`), the end of
+  its chain (`odr_uses::pattern_end`) is recorded as an instantiated
+  unit (WP-5141). A witness made with kind `Implicit` is remembered by
+  entity and location, for the instantiation walk. There is no separate
+  witness for a variable local to the template being defined.
+- The copy of a `cleanup` attribute to an instantiated variable records
+  `Implicit` on the function the instantiation declared from the named
+  one. `use_reflected_var` records `Reflection` on the variable.
+- The two constexpr-special-member definitions record
+  `ConstEvalDefinition`: `define_constexpr_special_in_template` and the
+  discarded-statement branch.
+
+**Holder.** `Sema::odr_holder_fn` gives the holder first: the destructor
+whose body was just finished, while `act_on_finish_function_body` marks
+the base and member destructors it uses (WP-5141). Otherwise
+`Sema::func` gives it, then the variable whose initializer is being
+checked (`depr_init`, then `member_depr_init`), else none (spec/ast.md
+§29.6.3).
+
+**Roll-up.** A record with an odr kind is also made, as
+`ViaSpecialization`, on every templated entity of the entity's chain
+(spec/ast.md §29.6.5). The substitution records the two links that
+`instantiated_from` lacks:
+- each block-scope declaration it makes from a declaration of the
+  template definition (`note_verified_inst_pattern` →
+  `note_odr_local_link` → `OdrUses::note_decl_edge`): a variable
+  definition, a block-scope `extern`, a block-scope function
+  declaration, the anonymous union object. The edge is between the two
+  entities, when they differ;
+- each closure type it rebuilds (`lambda_expr` →
+  `OdrUses::note_closure_pattern`). Every member of the rebuilt closure
+  then continues to the pattern closure's member with the same role.
+
+The query also rolls up a record made before its chain was linked.
+
+**Default member initializers (WP-5141).** The initializer of a field is
+bracketed (`begin_odr_dmi`, `end_odr_dmi`, the shape of
+`begin_default_arg_uses`). A mark with an odr kind made directly in it
+(not in the body of a lambda written there, not in an instantiation it
+triggers: `odr_dmi_field` compares the function and the instantiation
+depth) is kept per field instead of recorded (`OdrUses::note_dmi`).
+`Builder::default_init`, which builds the `CXXDefaultInitExpr` of an
+initialization that uses the initializer (aggregate and designated
+initialization, an implicit or defaulted constructor, a constructor
+without a mem-initializer for the field), notes the field consumed
+(`note_odr_dmi_consumed`). The query counts a kept mark as
+`DefaultMemberInit` once its field is consumed, and as the non-odr
+`UnconsumedDefault` otherwise (spec/ast.md §29.6.5). kiln still sets
+`USED` when it checks the initializer, as clang does.
+
+**Verification.** `KILN_VERIFY_ODR_USES=1` (and `-fkiln-dump-odr-uses`)
+checks the records at the end of the unit (`report_odr_use_faults`, V1)
+and, in a compile to code, against the module (V2). A fault is the error
+`drv_verify_odr_uses` (spec/ast.md §29.6.10).
+
+**Invalid units.** At the end of the translation unit, an error marks the
+records invalid. An entity without a record then answers
+`Unknown(invalid-unit)`.
 
 ### 5.3 The `noexcept` operator (`except.rs`)
 `act_on_noexcept_expr(e, loc, rparen)` ([expr.unary.noexcept]) builds
@@ -10363,11 +10560,18 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   `check_immediate_invocation`; the instantiated call is the immediate
   invocation (WP-533,
   `expr.const/consteval-qualified-dependent-call-{run,neg}.cpp`).
-  The Oven also rejects a constant result (or a subobject of one) that
-  is a pointer, reference or member pointer to an immediate function:
+  The Oven also rejects a constant result (or a subobject of one, including
+  a member pointer inside an aggregate, base, array, or active union member)
+  that is a pointer, reference or member pointer to an immediate function:
   `pointer|reference to a consteval declaration is not a constant
-  expression` at the invocation's callee, then `declared here`
-  ([expr.const]/22; WP-137).
+  expression` at the invocation's callee or argument, then `declared here`
+  ([expr.const]/22; WP-137, WP-4872). Before querying `escalated()`,
+  `check_not_immediate` instantiates an uninstantiated immediate-escalating
+  specialization via `SemaBridge::ensure_body` (so non-dependent NTTPs and
+  `constexpr` initializers inside template definitions observe escalation),
+  reference NTTPs rewrite the note from `pointer` to `reference`, and
+  `invalid_immediate_template_arg` rechecks the defining-class member-pointer
+  fast path and cached `ArgView::Value` template arguments.
 - **Escalation** (P2564, [expr.const]/18-20). Immediate-escalating:
   a lambda call operator, a defaulted special member, a `constexpr`
   function instantiated from a templated entity, and a `constexpr`
@@ -12819,8 +13023,16 @@ evaluated and emitted to nearest.
     the begin location of the first excess clause (`{1, 1 + 2}` at the
     `1`). The outermost list's initialization is then an `ExprError`
     (`is_expr_error`): its full-expression is not checked for implicit
-    conversions and the variable has no constant initializer. Test:
-    `tests/conformance/dcl.init.aggr/element-init-failure.cpp`.
+    conversions and the variable has no constant initializer. A list
+    checked at another instantiation depth while the outermost one is
+    being checked (by an instantiation one of its elements needs, such as
+    a constructor template's default template argument) is a separate
+    initialization: it saves the outer mark and excess flag, starts its
+    own, and restores them, so it fails on its own errors as clang's
+    separate `InitListChecker` does; its diagnosed errors still count
+    against the outer mark (WP-5119). Test:
+    `tests/conformance/dcl.init.aggr/element-init-failure.cpp`,
+    `tests/conformance/written_refs/failed-partial-braced-element-nested-hard.cpp`.
   - copy- and direct-initialization of scalars, through the implicit
     conversion sequence, with narrowing enforced for list-init
     ([dcl.init.list]/7); a list element (`init_element`, an array or
@@ -12915,7 +13127,13 @@ evaluated and emitted to nearest.
   - aggregates, with brace elision, designators (C++20, in order) and
     unions (first member, or the designated one); an aggregate class
     whose list holds one undesignated element of the same or a derived
-    class type is initialized from that element ([dcl.init.list]/3.2)
+    class type is initialized from that element ([dcl.init.list]/3.2,
+    C++11 and later: DR1467). The derivation test instantiates the
+    element's class at the list's `{` (`Sema::derived_from_at`,
+    spec/sema-overload.md). In C++03 the element initializes the first
+    member instead (`Meta m = {d};` is an error, as in clang and GCC), and
+    so does clang 19's DR1467 path for a non-aggregate (spec/sema-class.md)
+    (WP-5056; `dcl.init.list/single-element-derived-cxx{03,11}.cpp`)
   - brace elision never enters an aggregate with no elements
     ([dcl.init.aggr]/2: no direct bases and no members but unnamed
     bit-fields, or an array of bound 0; `aggregate_has_no_elements`).
@@ -14680,9 +14898,13 @@ build their fix-its as clang does, as edits of the file:
   the end of the outermost invocation. Without it the silencing note is
   not emitted and the removal fix-it is not attached.
 - `Sema::file_fixits` maps a note's fix-its (clang `edit::Commit`,
-  `Lexer::makeFileCharRange`) with the source manager's editable-range
-  query (`SourceManager::editable_range`, spec/source.md "Editable file
-  ranges", WP-2150; the same function tooling clients call): an
+  `Lexer::makeFileCharRange`) with `SourceManager::editable_range_raw`
+  (spec/source.md "Editable file ranges" rules 1–5, WP-2150, WP-4976),
+  intentionally skipping rule 6's volatile `_Pragma` / `__COUNTER__`
+  refusal because clang's `makeFileCharRange` and `edit::Commit` do not
+  refuse spans taking in `_Pragma` or `__COUNTER__` (refactoring/tooling
+  clients use `SourceManager::editable_range` / `editable_file_range`,
+  which enforce rule 6): an
   insertion at the start of every
   expansion it is in moves to the invocation, and a macro-argument
   location to where the argument is written; a range keeps a file end,
@@ -14699,8 +14921,10 @@ build their fix-its as clang does, as edits of the file:
   `Parser::split_greater` calls `Sema::note_split_greater`) measures
   one character, as clang measures the split token. Unit test:
   `impcast::tests::token_end_measures_shift_tokens_and_split_greaters`.
-- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` (stderr of
-  clang 19 and 22), `expr.log.and/constant-operand-macro-fixits.cpp`.
+- Tests: `kiln_driver` `fixits_in_macro_expansions_like_clang` and
+  `fixits_over_counter_like_clang` (stderr of clang 19 and 22),
+  `expr.log.and/constant-operand-macro-fixits.cpp`,
+  `expr.log.and/constant-operand-counter-fixit.cpp`.
 
 ### 7.11 `-Wfor-loop-analysis` (`for_loop_analysis.rs`, WP-234)
 clang 19's `CheckForLoopConditionalStatement` and

@@ -178,6 +178,7 @@ fn build(dir: &TempDir) -> (SourceManager, Vec<FileId>) {
         )
         .unwrap();
     let _ = sm.add_expansion(paste.with_offset(1), 1, Span::empty(paste), ExpansionKind::MacroArg);
+    sm.record_volatile_locs(&[sm.loc(main, 30)]);
     let _ = a_inc;
     (sm, vec![main, builtin, a, sys, bad, same, copy, scratch])
 }
@@ -213,6 +214,12 @@ fn source_manager_round_trip_answers_every_query_alike() {
     let canonical = to_bytes_canonical(&sm);
     let restored: SourceManager = from_bytes(&bytes).unwrap();
     assert_eq!(answers(&restored), answers(&sm));
+    let vol_span = Span::new(sm.loc(ids[0], 25), sm.loc(ids[0], 35));
+    let ok_span = Span::new(sm.loc(ids[0], 0), sm.loc(ids[0], 10));
+    assert_eq!(sm.editable_file_range(vol_span), None);
+    assert_eq!(restored.editable_file_range(vol_span), None);
+    assert_eq!(sm.editable_file_range(ok_span), Some((ids[0], 0, 10)));
+    assert_eq!(restored.editable_file_range(ok_span), Some((ids[0], 0, 10)));
     assert_eq!(restored.lazy_fallbacks(), vec![(ids[6], LazyOutcome::Copy)]);
     // Unread buffers re-encode as they were encoded.
     let fresh: SourceManager = from_bytes(&bytes).unwrap();

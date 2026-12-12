@@ -52,7 +52,7 @@
 20:44-20:45  nns  'C' -> pB::C@11:26 in=pB::run@20:5
 20:50-20:52  expr  'sm' -> pB::C<A>::sm@15:31 q=20:44 in=pB::run@20:5
 25:30-25:32  base  'NB' -> p3::NB@24:8 in=p3::C@25:26
-25:47-25:49  nns  'NB' -> p3::NB@24:8 in=p3::C::In2@25:41 how=injected
+25:47-25:49  nns  'NB' -> p3::NB@24:8 found=p3::NB@24:8 in=p3::C::In2@25:41 how=injected
 25:51-25:53  type  'In' -> p3::NB::In@24:20 q=25:47 in=p3::C::In2@25:41
 25:64-25:65  nns  'C' -> p3::C@25:26 in=p3::C::a@25:77 how=injected
 25:67-25:70  nns  'In2' -> p3::C::In2@25:41 q=25:64 in=p3::C::a@25:77

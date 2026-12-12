@@ -73,13 +73,13 @@
 115:38-115:46  operator  'co_await' -> (dependent) in=v@115:34 search=operator co_await:unqualified+per-instantiation(member,adl) def=0+adl
 115:38-115:46  operator  'co_await' -> (builtin) spec=ct<int>@115:25 how=builtin adl-ns=:: adl-cls=Ready@27:8 adl-bring=::<-Ready@27:8 routes=none search=operator co_await:member+unqualified+adl()
 115:66-115:67  expr  'v' -> v@115:34 in=ct@115:25
-116:10-116:14  type  'Task' -> Task@44:8 in=(tu)
-116:15-116:17  spec-target  'ct' -> ct@115:25 in=(tu)
+116:10-116:14  type  'Task' -> Task@44:8 in=ct<int>@115:25
+116:15-116:17  spec-target  'ct' -> ct@115:25 in=ct<int>@115:25
 117:20-117:24  type  'Task' -> Task@44:8 in=cy@117:25
 117:32-117:33  type  'T' -> T@117:17 in=v@117:34
 117:60-117:61  expr  'v' -> v@117:34 in=cy@117:25
-118:10-118:14  type  'Task' -> Task@44:8 in=(tu)
-118:15-118:17  spec-target  'cy' -> cy@117:25 in=(tu)
+118:10-118:14  type  'Task' -> Task@44:8 in=cy<long>@117:25
+118:15-118:17  spec-target  'cy' -> cy@117:25 in=cy<long>@117:25
 119:32-119:36  type  'Task' -> Task@44:8 in=CM::m@119:37
 119:43-119:44  type  'T' -> T@119:17 in=CM::v@119:45
 119:58-119:63  type  'Ready' -> Ready@27:8 in=CM::v@119:45

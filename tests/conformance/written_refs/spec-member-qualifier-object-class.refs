@@ -1,8 +1,8 @@
 13:12-13:16  nns  'acme' -> acme@11:11 in=W@13:8 routes=ord(::->acme@11:11)
 13:18-13:19  base  'B' -> acme::B@11:25 q=13:12 in=W@13:8 routes=qual(acme@11:11->acme::B@11:25)
 13:21-13:23  base  'WB' -> WB@12:8 in=W@13:8
-13:50-13:52  type  'WB' -> WB@12:8 in=W::acme::B@13:46 how=injected
-13:67-13:69  type  'WB' -> WB@12:8 in=W::acme::Only@13:60 how=injected
+13:50-13:52  type  'WB' -> WB@12:8 found=WB@12:8 in=W::acme::B@13:46 how=injected
+13:67-13:69  type  'WB' -> WB@12:8 found=WB@12:8 in=W::acme::Only@13:60 how=injected
 14:12-14:16  nns  'acme' -> acme@11:11 in=U@14:8 routes=ord(::->acme@11:11)
 14:18-14:19  base  'B' -> acme::B@11:25 q=14:12 in=U@14:8 routes=qual(acme@11:11->acme::B@11:25)
 15:26-15:27  type  'T' -> T@15:17 in=t@15:28

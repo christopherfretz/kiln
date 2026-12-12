@@ -201,8 +201,60 @@ use locs::{FileRec, LocTable, SlocRec};
 /// DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}` (tags 29–35).
 /// Version 189 (WP-4986) carries `SubstKind::BaseClause` keys, delegations, and
 /// `RegionPart::BaseClause` region spans for dependent class base-clauses.
-/// Version 190 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 190;
+/// Version 190 (WP-4981) carries `place_attempts` links and `place_incomplete`
+/// flags for every key kind (`Alias`, `DefaultArg`, `Satisfaction`,
+/// `NttpType` too) and the `place_incomplete` tag 8 (`ClassDefinition`).
+/// Version 191 (WP-4996) carries `SubstKind::{VarInit, ConstexprBody}` keys,
+/// delegations, and `RegionPart::{VarInit, ConstexprBody}` region spans.
+/// Version 192 (WP-4987) carries each carried instantiation's caller events
+/// (`inst_caller_events`: entity, reach, misses and delegations) in `refs`.
+/// Version 193 (WP-4999) turns each instantiation's caller events into a set
+/// with `Inst` links (tag `0xFE`) to nested or reused instantiations.
+/// Version 194 (WP-5026) carries `TemplState::extent_miss` in `refs` for
+/// cross-module entity-extent accounting (spec/ast.md §18.14.11).
+/// Version 195 (WP-5033) carries `TemplState::exc_spec_miss` in `refs`
+/// (computed exception specifications that read an unproved part).
+/// Version 196 (WP-5001) carries the passed `Deduction` step identities
+/// (`key_passes`) after the outer-bound records in `refs`.
+/// Version 197 (WP-4998) generalizes bit `0x80` on carried delegation records
+/// (`DELEG_LINKED`) across all `SubstKind`s and outcomes to record whether the
+/// delegation was linked in the producer, so importers reconcile lost or newly
+/// linked delegations of any kind and reverse unlinked charges when targets are
+/// later committed.
+/// Version 198 (WP-5087) carries the made-by links of template-keyed rows
+/// (`made_by`) after `exc_spec_miss` in `refs`, and the `place_incomplete`
+/// tag 9 (`ParentOmitted`) for a key whose enclosing attempt is left out.
+/// Version 199 (WP-5068) carries `member_extent_miss` in `refs`: the missed
+/// members of instantiated classes that have no word of their own.
+/// Version 200 (WP-5075) carries `TemplState::body_miss` in `refs`, after
+/// `member_extent_miss`: the `constexpr` functions whose parsed body read
+/// an unproved part.
+/// Version 201 (WP-5114) validates the dependent-call record of entries in
+/// `refs` (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
+/// Version 202 (WP-5118) carries a key's spelling record (key flag 4,
+/// after its failure point): written positions, formed flag, rest, sugared
+/// converted arguments (encoded as the key's own: a pack as its count and
+/// elements, a `Satisfaction` or `NttpType` key's holes as the hole tag)
+/// and the root type as built.
+/// Version 203 (WP-5121) carries `TemplState::late` in `refs`, after
+/// `body_miss`, as a graph: the vertices the pending bits and the waiting
+/// keys reach, each bit's vertex, and each key's edges.
+/// Version 204 (WP-5142) carries `TemplState::selection_miss` in `refs`,
+/// after `late`: the selection bits of class templates and the selection
+/// marks of class template specializations (rule S).
+/// Version 206 (WP-5134) adds the `pattern_friend_links` section after
+/// `dependent_member_specs`: the friends of templated classes linked off
+/// their entity's chain (`Ast::link_pattern_friend`), whose records carry
+/// no previous declaration, then the `pattern_friend_firsts` section: the
+/// declarations keyed by such a friend that declared their entity first
+/// (`Ast::link_after_pattern_friend`, a side relation: the declaration's
+/// record is an ordinary first declaration), then the
+/// `pattern_friend_class_firsts` section: the friend class templates that
+/// are still the first declaration of their entity, which key a later class
+/// template of their namespace (`Sema::pattern_friend_class_firsts`), in an
+/// importing unit too.
+/// Version 207 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 207;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -930,6 +982,24 @@ struct Image {
     /// as plain members (`TemplState::dependent_member_specs`),
     /// `(function_rec, member_template_rec)` ascending by function.
     dependent_member_specs: Vec<(u32, u32)>,
+    /// WP-5134: `(friend_rec, prev_rec)` ascending by friend: a friend of a
+    /// templated class (a class or function record, a template's pattern)
+    /// linked off the chain of the entity `prev_rec` declares
+    /// (`Ast::link_pattern_friend`, spec/ast.md §4.4). Its record's `prev`
+    /// is [`NONE`].
+    pattern_friend_links: Vec<(u32, u32)>,
+    /// WP-5134: `(decl_rec, friend_rec)` ascending by declaration: a
+    /// declaration with no previous declaration (a class or function
+    /// record, a template's pattern) keyed by `friend_rec`, the friend of a
+    /// templated class that declared its entity first
+    /// (`Ast::link_after_pattern_friend`, spec/ast.md §4.4).
+    pattern_friend_firsts: Vec<(u32, u32)>,
+    /// WP-5134: the class records, ascending, of the patterns of friend
+    /// class templates of templated classes that are still the first
+    /// declaration of their entity (`Sema::pattern_friend_class_firsts`,
+    /// spec/ast.md §4.4): a later class template of their namespace, in
+    /// this unit or an importing one, is keyed by them.
+    pattern_friend_class_firsts: Vec<u32>,
     /// WP-1934: the written-reference table (spec/ast.md §18.10.2), the
     /// last section.
     refs: refs::Refs,
@@ -1868,6 +1938,12 @@ fn encode(img: &Image) -> Vec<u8> {
     splits::encode_splits(&mut w, &img.splits);
     encode_eval_rejected_decls(&mut w, &img.eval_rejected_decls);
     encode_dependent_member_specs(&mut w, &img.dependent_member_specs);
+    encode_dependent_member_specs(&mut w, &img.pattern_friend_links);
+    encode_dependent_member_specs(&mut w, &img.pattern_friend_firsts);
+    w.len(img.pattern_friend_class_firsts.len());
+    for &rec in &img.pattern_friend_class_firsts {
+        w.u32(rec);
+    }
     refs::encode_refs(&mut w, &img.refs);
     w.0
 }
@@ -1898,6 +1974,32 @@ fn decode_dependent_member_specs(r: &mut Rd<'_>) -> Res<Vec<(u32, u32)>> {
     }
     if !out.windows(2).all(|w| w[0].0 < w[1].0) {
         return bad("dependent member specializations not ascending");
+    }
+    Ok(out)
+}
+
+fn decode_pattern_friend_links(r: &mut Rd<'_>) -> Res<Vec<(u32, u32)>> {
+    let n = r.count(8)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let f = r.u32()?;
+        let p = r.u32()?;
+        out.push((f, p));
+    }
+    if !out.windows(2).all(|w| w[0].0 < w[1].0) {
+        return bad("pattern friend rows not ascending");
+    }
+    Ok(out)
+}
+
+fn decode_pattern_friend_class_firsts(r: &mut Rd<'_>) -> Res<Vec<u32>> {
+    let n = r.count(4)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        out.push(r.u32()?);
+    }
+    if !out.windows(2).all(|w| w[0] < w[1]) {
+        return bad("pattern friend class templates not ascending");
     }
     Ok(out)
 }
@@ -2748,6 +2850,9 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.splits = splits::decode_splits(&mut r)?;
     img.eval_rejected_decls = decode_eval_rejected_decls(&mut r)?;
     img.dependent_member_specs = decode_dependent_member_specs(&mut r)?;
+    img.pattern_friend_links = decode_pattern_friend_links(&mut r)?;
+    img.pattern_friend_firsts = decode_pattern_friend_links(&mut r)?;
+    img.pattern_friend_class_firsts = decode_pattern_friend_class_firsts(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
         return bad("trailing bytes");
@@ -3051,6 +3156,40 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
             || !matches!(tmpl, Some(Payload::Template { kind: 0, .. }))
         {
             return bad("bad dependent member specialization");
+        }
+    }
+    // Both a function or both a class record, the later one without `prev`.
+    let friend_row_ok = |later: u32, earlier: u32| {
+        earlier < later
+            && img.decls.get(later as usize).is_some_and(|d| d.prev == NONE)
+            && match (img.decls.get(later as usize), img.decls.get(earlier as usize)) {
+                (Some(a), Some(b)) => matches!(
+                    (&a.payload, &b.payload),
+                    (Payload::Function { .. }, Payload::Function { .. })
+                        | (Payload::Record { .. }, Payload::Record { .. })
+                ),
+                _ => false,
+            }
+    };
+    for &(f, p) in &img.pattern_friend_links {
+        if !friend_row_ok(f, p) {
+            return bad("bad pattern friend link");
+        }
+    }
+    for &(d, f) in &img.pattern_friend_firsts {
+        if !friend_row_ok(d, f) {
+            return bad("bad pattern friend first declaration");
+        }
+    }
+    // A friend's class record, which has no previous declaration.
+    for &f in &img.pattern_friend_class_firsts {
+        let ok = img.decls.get(f as usize).is_some_and(|d| {
+            d.prev == NONE
+                && matches!(d.payload, Payload::Record { .. })
+                && friend::kind_bits(d) != 0
+        });
+        if !ok {
+            return bad("bad pattern friend class template");
         }
     }
     refs::validate_refs(img, &|q| qref_ok(q, nt))?;
@@ -4041,6 +4180,14 @@ struct Writer<'s, 'a, 'b> {
     /// WP-4702: function-prototype `ParmVar`s carried in `refs.proto_params`
     /// (`DeclId` -> index in `RefsRec::proto_params`).
     proto_params: FxHashMap<DeclId, u32>,
+    /// The declarations `refs` could not emit on demand for a substitution
+    /// key or a per-specialization row (`Writer::ref_key_word`), so a
+    /// refused specialization or member is not tried again.
+    key_word_fails: FxHashSet<DeclId>,
+    /// WP-5041: the static data members of carried class template
+    /// patterns whose initializers go to the bodies, with their records
+    /// ([`specinit`]).
+    pending_static_inits: Vec<(DeclId, u32)>,
 }
 
 /// A reserved identifier ([lex.name]/3): `__x` or `_X`.
@@ -4718,6 +4865,8 @@ impl Writer<'_, '_, '_> {
         };
         let loc = self.loc(n.loc())?;
         let prev = match ast.decls.redecl(d).and_then(|r| r.prev) {
+            // Linked by `pattern_friend_links` instead (WP-5134).
+            Some(_) if ast.is_pattern_friend_link(d) => NONE,
             None if matches!(n.kind(), DeclKind::UsingShadow | DeclKind::NamespaceAlias) => {
                 self.using_prev(d)?
             }
@@ -5559,6 +5708,8 @@ impl Writer<'_, '_, '_> {
         self.friend_lists()?;
         self.decl_locs()?;
         self.spec_implicit_members()?;
+        // WP-5041: every record exists now (the implicit members' too).
+        self.spec_static_inits()?;
         for (i, k, f) in std::mem::take(&mut self.bs.init_fields) {
             let Some(&r) = self.recs.get(&f) else {
                 self.miss(i, "a ctor-initializer of a field outside the image")?;
@@ -5590,6 +5741,7 @@ impl Writer<'_, '_, '_> {
         self.refs_section()?;
         self.eval_rejected_section();
         self.dependent_member_specs_section()?;
+        self.pattern_friend_links_section()?;
         // Last: only locations the sections above carry.
         self.splits_section();
         Ok(())
@@ -5636,6 +5788,64 @@ impl Writer<'_, '_, '_> {
         }
         out.sort_unstable();
         self.img.dependent_member_specs = out;
+        Ok(())
+    }
+
+    /// The friends of templated classes linked off their entity's chain
+    /// (WP-5134): each record's previous declaration, which its own record
+    /// leaves out (`prev` is [`NONE`]) so that an importer builds it off the
+    /// chain too, and the declarations keyed by such a friend that declared
+    /// their entity first (`Ast::pattern_friend_first`), with that friend.
+    fn pattern_friend_links_section(&mut self) -> W<()> {
+        let ast = &self.s.ast;
+        let mut out = Vec::new();
+        let mut firsts = Vec::new();
+        for (&d, &rec) in &self.recs {
+            if kiln_ast::templates::is_template_kind(ast.decls.get(d).kind()) {
+                continue;
+            }
+            // An instantiated declaration (a `Member` reference) is linked
+            // again where the importer instantiates it.
+            if let Some(f) = ast.pattern_friend_first(d)
+                && matches!(
+                    self.img.decls.get(rec as usize).map(|r| &r.payload),
+                    Some(Payload::Function { .. } | Payload::Record { .. })
+                )
+            {
+                let f = ast.template_info(f).and_then(|t| t.pattern).unwrap_or(f);
+                let rf =
+                    *self.recs.get(&f).ok_or("a declaration of an entity outside the image")?;
+                firsts.push((rec, rf));
+            }
+            if !ast.is_pattern_friend_link(d) {
+                continue;
+            }
+            // A friend that is its entity's first declaration has no `prev`.
+            let Some(p) = ast.prev(d) else { continue };
+            let rp = *self.recs.get(&p).ok_or("a redeclaration of an entity outside the image")?;
+            out.push((rec, rp));
+        }
+        out.sort_unstable();
+        firsts.sort_unstable();
+        self.img.pattern_friend_links = out;
+        self.img.pattern_friend_firsts = firsts;
+        // The friend class templates that may still key a later class template,
+        // in an importing unit too; another module's are its image's.
+        let mut classes = Vec::new();
+        for &t in self.s.pattern_friend_class_firsts.values().flatten() {
+            if ast.modules.is_imported_named_unit_decl(t) {
+                continue;
+            }
+            let p = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
+            let rec = *self
+                .recs
+                .get(&p)
+                .ok_or("a first-declaration friend class template outside the image")?;
+            classes.push(rec);
+        }
+        classes.sort_unstable();
+        classes.dedup();
+        self.img.pattern_friend_class_firsts = classes;
         Ok(())
     }
 
@@ -5721,6 +5931,7 @@ impl Writer<'_, '_, '_> {
         let k = self.img.explinsts_len() as u32;
         self.img.attrs.insts.retain(|r| r.decl < k);
         self.img.defcmps.truncate(n);
+        self.pending_static_inits.retain(|&(_, r)| r < n);
         self.lam_rollback();
     }
 
@@ -6269,6 +6480,8 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             redecl_ttps: None,
             late: latedef::LateDefs::default(),
             proto_params: FxHashMap::default(),
+            key_word_fails: FxHashSet::default(),
+            pending_static_inits: Vec::new(),
         })
     }
 }
@@ -6523,12 +6736,26 @@ impl Sema<'_, '_> {
         self.key_scopes.image_builds += 1;
         self.build_image_records(img, main, files);
         self.key_scopes.image_builds -= 1;
+        if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {
+            let entries = std::mem::take(&mut self.key_scopes.image_alias_cache);
+            for (key, deleg) in entries {
+                // Trivial as the alias key's own decision reads it (rule P
+                // included, spec/ast.md §18.14.11).
+                if self.ast.written_refs.subst_delegation_key(deleg).is_none()
+                    && !self.delegation_trivial(deleg)
+                {
+                    let _ = self.inst.alias_cache.remove(&key);
+                    let _ = self.written_memos.rhs.remove(&key);
+                }
+            }
+        }
         self.image_texprs = saved;
     }
 
     #[allow(clippy::too_many_lines)] // one arm per record or type kind, kept together with the format
     fn build_image_records(&mut self, img: &Image, main: &Locs, files: &[FileId]) {
         let lo = |_: &Self, o: u32| main.get(o);
+        let tl_from = self.ast.written_refs.token_less_mark();
         let (kw, name_loc) = (lo(self, img.kw), lo(self, img.name_loc));
         // An image without a module name (once a precompiled header's,
         // WP-1036, retired by WP-1397) is built in the global module.
@@ -7155,6 +7382,18 @@ impl Sema<'_, '_> {
             }
             debug_assert_eq!(ids.len(), i);
             ids.push(d);
+            // WP-5134: as sema links it, once declared.
+            if let Ok(k) = img.pattern_friend_links.binary_search_by_key(&(i as u32), |&(f, _)| f) {
+                let p = ids[img.pattern_friend_links[k].1 as usize];
+                let linked = self.ast.link_pattern_friend(d, p);
+                debug_assert!(linked, "an image's pattern friend link was refused");
+            }
+            if let Ok(k) = img.pattern_friend_firsts.binary_search_by_key(&(i as u32), |&(d, _)| d)
+            {
+                let f = ids[img.pattern_friend_firsts[k].1 as usize];
+                let linked = self.ast.link_after_pattern_friend(d, f);
+                debug_assert!(linked, "an image's pattern friend first declaration was refused");
+            }
             if late_nx.contains(&(i as u32)) {
                 self.image_defer_late_nx(d);
             }
@@ -7203,6 +7442,11 @@ impl Sema<'_, '_> {
         while let Some((c, _, bits, ri)) = classes.pop() {
             self.image_friends(img, &ids, c, ri);
             self.builder().complete_record_definition(c, DefinitionBits::from_bits(bits));
+        }
+        // WP-5134: the friend class templates that key a later class
+        // template of their namespace, in this unit too.
+        for &f in &img.pattern_friend_class_firsts {
+            self.list_imported_pattern_friend_class(ids[f as usize]);
         }
         self.image_virtuals(img, &ids);
         self.image_decl_locs(img, &ids, |o| main.get(o));
@@ -7343,6 +7587,7 @@ impl Sema<'_, '_> {
                 let _ = self.ast.decls.set_default_arg(params_all[g], built.expr(p.default));
             }
         }
+        self.image_texprs.pending_defaults.clear();
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
         self.image_conv_written(img, &mut tys, &ids);
@@ -7350,6 +7595,23 @@ impl Sema<'_, '_> {
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
+        // The unit's written references (entries, pattern nodes,
+        // designators, token-less rows) come before the passes below that
+        // make its specializations again (default arguments, initializers,
+        // explicit instantiations), as a replay records the pattern's rows
+        // before it instantiates: those instantiations then find the
+        // pattern's nodes, so a specialization the image does not carry
+        // that they reach, at any depth, gets its rows again, and a row the
+        // pattern's shadows is never recorded (spec/modules.md §11.11,
+        // WP-5042, WP-5044).
+        let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
+        let tl_to = self.ast.written_refs.token_less_mark();
+        self.image_refs(img, &mut tys, &cx);
+        // A section initializer instantiated while the records were read
+        // (a member of placeholder type) came before them: a row of it
+        // one of the unit's rows shadows is one replay never records
+        // (WP-5042; WP-5041 row 16).
+        self.drop_shadowed_token_less(tl_from, tl_to);
         self.image_spec_defaults_and_messages(img, &ids, &params_all, main);
         self.image_defaulted_cmps(img, &ids, main);
         self.image_explicit_insts(img, &mut tys, &ids, main);
@@ -7364,7 +7626,7 @@ impl Sema<'_, '_> {
             let loc =
                 self.ast.decls.get(f).ctx().map_or(Loc::INVALID, |c| self.ast.decls.get(c).loc());
             if flags & DeclFlags::USED.bits() != 0 {
-                self.mark_function_referenced(f, loc);
+                self.mark_function_referenced_as(f, loc, kiln_ast::odr_uses::OdrUseKind::Imported);
             } else if flags & DeclFlags::REFERENCED.bits() != 0 {
                 self.exc_spec_needed(f, loc);
             }
@@ -7393,8 +7655,6 @@ impl Sema<'_, '_> {
             self.image_source_loc_use(e, at, ctx, location);
         }
         self.image_diagnose_if_rechecks(&built, img.bodies.exprs.len() as u32);
-        let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
-        self.image_refs(img, &mut tys, &cx);
         self.module_owner_changed();
     }
 
@@ -7758,11 +8018,15 @@ impl Sema<'_, '_> {
     }
 }
 
+/// Restores the monotone flags an image carries for `d`. A `USED` bit is
+/// the image's use mark, replayed on the declaration it marked
+/// (spec/sema.md §5.2 "Odr-use records": kind `Imported`).
 fn image_flags(s: &mut Sema<'_, '_>, d: DeclId, flags: u8) {
-    for f in [DeclFlags::USED, DeclFlags::REFERENCED] {
-        if flags & f.bits() != 0 {
-            s.ast.decls.set_flags(d, f);
-        }
+    if flags & DeclFlags::USED.bits() != 0 {
+        s.mark_used_on(d, None, kiln_ast::odr_uses::OdrUseKind::Imported);
+    }
+    if flags & DeclFlags::REFERENCED.bits() != 0 {
+        s.ast.decls.set_flags(d, DeclFlags::REFERENCED);
     }
 }
 
@@ -8028,6 +8292,9 @@ mod tests {
             splits: Vec::new(),
             eval_rejected_decls: Vec::new(),
             dependent_member_specs: Vec::new(),
+            pattern_friend_links: Vec::new(),
+            pattern_friend_firsts: Vec::new(),
+            pattern_friend_class_firsts: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),
             patinits: patinit::PatInits::default(),
@@ -8900,6 +9167,30 @@ mod tests {
             },
         ]);
         img
+    }
+
+    /// WP-5134: `pattern_friend_class_firsts` names friend class records
+    /// without `prev`, ascending; an empty table round-trips.
+    #[test]
+    fn rejects_bad_pattern_friend_class_firsts() {
+        let img = class_template_sample();
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+        let record = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, Payload::Record { .. }) && friend::kind_bits(d) == 0)
+            .expect("a class record") as u32;
+        let function = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, Payload::Function { .. }))
+            .expect("a function record") as u32;
+        let n = img.decls.len() as u32;
+        for rows in [vec![n], vec![function], vec![record], vec![record, record]] {
+            let mut bad_img = img.clone();
+            bad_img.pattern_friend_class_firsts = rows.clone();
+            assert!(decode(&encode(&bad_img)).is_err(), "{rows:?}");
+        }
     }
 
     #[test]

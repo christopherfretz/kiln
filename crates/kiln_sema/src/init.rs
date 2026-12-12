@@ -354,8 +354,9 @@ impl Sema<'_, '_> {
         if let [InitItem { value: InitValue::Expr(x), designator }] = l.items.as_slice()
             && designator.is_empty()
             && self.clang_compat < 22
+            && self.std >= kiln_lex::Std::Cxx11
             && !self.expr_is_type_dependent(*x)
-            && self.is_class_or_derived(*x, ty)
+            && self.is_class_or_derived_at(*x, ty, l.lbrace)
         {
             // [dcl.init.list]/3.2 as clang 19 applies DR1467 to every class
             // (not only aggregates): a single element of the class or a
@@ -364,7 +365,8 @@ impl Sema<'_, '_> {
             // candidates) and direct-initialized for direct-list; no
             // initializer-list constructor is considered. clang 20+
             // (CWG2137) keeps it to aggregates: a non-aggregate goes through
-            // [over.match.list] like any other list.
+            // [over.match.list] like any other list. A C++11 rule: C++03
+            // has no list-initialization of a non-aggregate.
             let ctx = if style == InitStyle::DirectList {
                 ConvCtx::DirectInitialization
             } else {
@@ -771,6 +773,8 @@ impl Sema<'_, '_> {
         use crate::overload::{ArgInfo, IcsOptions, SetKind};
         use kiln_ast::expr::ConstructInfo;
         let target = self.ast.types.as_record(ty)?;
+        // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
+        self.note_class_read(target);
         let class = self.ast.definition(target)?;
         let class = conv::bases::complete_class(self, class)?;
         // A `std::initializer_list<E>` is list-initialized by
@@ -814,7 +818,11 @@ impl Sema<'_, '_> {
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let (Selected::Found(f) | Selected::Deleted(f)) = sel else {
             self.propagate_selection_attempts(attempts);
             // [over.match.list]/1.1, [over.match.best.general]/3: viable
@@ -883,6 +891,8 @@ impl Sema<'_, '_> {
     /// of [dcl.init.list]/3.5 (true when that cannot be decided: the
     /// value-initialization path then reports what is wrong).
     fn list_has_default_ctor(&mut self, ty: QualType) -> bool {
+        // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
+        self.note_type_read(ty);
         let Some(class) = self
             .ast
             .types
@@ -1370,7 +1380,11 @@ impl Sema<'_, '_> {
         let v = self.ast.types.as_atomic(ty)?;
         let vr = self.ast.types.as_record(v)?;
         let er = self.ast.types.as_record(self.ety(e))?;
-        if !self.derived_inclusive(er, vr) {
+        // The source class is instantiated at its begin to decide
+        // (clang's `IsDerivedFrom` there).
+        if !conv::bases::same_class(self, er, vr)
+            && !self.derived_from_at(self.ety(e), v, self.begin_loc(e))
+        {
             return None;
         }
         let v = conv::strip_cv(self, v);
@@ -1978,6 +1992,18 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// As [`Self::is_class_or_derived`], instantiating `e`'s class at
+    /// `loc` to decide ([`Sema::derived_from_at`]).
+    fn is_class_or_derived_at(&mut self, e: ExprId, ty: QualType, loc: Loc) -> bool {
+        let ety = self.ety(e);
+        match (self.ast.types.as_record(ety), self.ast.types.as_record(ty)) {
+            (Some(a), Some(b)) => {
+                conv::bases::same_class(self, a, b) || self.derived_from_at(ety, ty, loc)
+            }
+            _ => false,
+        }
+    }
+
     /// Runs `f` with the outermost constructor call built for a base
     /// subobject (clang `EK_Base`): the base-object variant is called
     /// (Itanium C2; spec/sema-class.md §5.6). `f` must reach a
@@ -2143,15 +2169,28 @@ impl Sema<'_, '_> {
         l: &InitList,
         entity: Option<Loc>,
     ) -> ExprId {
+        // A list nested in the one being checked at the same instantiation
+        // depth (a sub-aggregate's or an element's braces) shares its
+        // state, as it shares clang's `InitListChecker`. A list checked at
+        // another depth, by an instantiation one of its elements needed
+        // (the partial match a constructor template's default template
+        // argument instantiates), is a separate initialization with its own
+        // `hadError`: it gets its own mark and excess flag, and the outer
+        // list's are restored afterwards, so a failure inside the inner
+        // list, trapped in a SFINAE context or not, fails the inner list
+        // (WP-5119). An error the inner list diagnoses still raises the
+        // count past the outer mark, as it did before.
         let outer = self.agg_error_mark;
-        if outer.is_some() {
+        let depth = self.inst.stack.len();
+        if outer.is_some_and(|(_, d)| d == depth) {
             return self.init_from_list_in(ty, l, entity);
         }
+        let outer_excess = self.agg_excess.replace(false);
         let mark = self.diags.unrecoverable_error_count();
-        self.agg_error_mark = Some(mark);
+        self.agg_error_mark = Some((mark, depth));
         let e = self.init_from_list_in(ty, l, entity);
-        self.agg_error_mark = None;
-        if self.agg_excess.replace(false) || self.diags.unrecoverable_error_count() > mark {
+        self.agg_error_mark = outer;
+        if self.agg_excess.replace(outer_excess) || self.diags.unrecoverable_error_count() > mark {
             // clang's failed `InitListChecker` (`hadError`): the
             // initialization is an `ExprError`, so no full-expression
             // warning looks into it and the variable is not usable in
@@ -2200,12 +2239,16 @@ impl Sema<'_, '_> {
         if self.is_list_aggregate(ty) {
             // [dcl.init.list]/3.2: an aggregate class initialized from a
             // single element of the same or a derived class type is
-            // initialized from that element.
+            // initialized from that element. A C++11 rule (DR1467; clang
+            // `TryListInitialization`): in C++03 the element initializes
+            // the first member, `Meta m = {d};` is an error.
             if let Some(r) = self.ast.types.as_record(ty)
                 && let [InitItem { value: InitValue::Expr(x), designator }] = l.items.as_slice()
                 && designator.is_empty()
+                && self.std >= kiln_lex::Std::Cxx11
                 && let Some(u) = self.ast.types.as_record(self.ety(*x))
-                && self.derived_inclusive(u, r)
+                && (conv::bases::same_class(self, u, r)
+                    || self.derived_from_at(self.ety(*x), ty, l.lbrace))
             {
                 let e = self.init_from_expr(ty, *x, ConvCtx::Initialization, l.lbrace);
                 let begin = self.list_copy_begin(l);
@@ -2248,12 +2291,7 @@ impl Sema<'_, '_> {
         // (A designated list was rejected above.)
         match l.items.first() {
             Some(InitItem { value: InitValue::Expr(e), designator }) if designator.is_empty() => {
-                self.check_narrowing(*e, ty, ty);
-                // clang's verifying pass checks the element first
-                // (`InitListChecker` `CheckScalarType`, VerifyOnly):
-                // a function template-id is resolved for it too.
-                self.rerun_template_id_resolution(*e, ty);
-                inits.push(self.convert_for_init(*e, ty, ConvCtx::Initialization));
+                inits.push(self.scalar_list_element(*e, ty));
             }
             Some(InitItem { value: InitValue::List(inner), designator })
                 if designator.is_empty() =>
@@ -2278,6 +2316,24 @@ impl Sema<'_, '_> {
             }
         }
         self.builder().init_list(ty, &inits, None, None, l.lbrace, l.rbrace)
+    }
+
+    /// The element `e` of a scalar's braced list, converted to `ty`
+    /// ([dcl.init.list]/3.9).
+    fn scalar_list_element(&mut self, e: ExprId, ty: QualType) -> ExprId {
+        self.check_narrowing(e, ty, ty);
+        // clang's verifying pass checks the element first
+        // (`InitListChecker` `CheckScalarType`, VerifyOnly): a function
+        // template-id is resolved for it too.
+        self.rerun_template_id_resolution(e, ty);
+        let x = self.convert_for_init(e, ty, ConvCtx::Initialization);
+        // An element that fails to convert in a SFINAE context (a scoped
+        // enumeration to an integer or another enumeration) fails the
+        // list, as an aggregate's element does (`init_element`, WP-5119).
+        if self.failed_in_sfinae(x) {
+            self.agg_excess.set(true);
+        }
+        x
     }
 
     /// List-initialization of an aggregate from `l`'s elements
@@ -2467,7 +2523,7 @@ impl Sema<'_, '_> {
             // the binding first and then binds directly (clang
             // `ResolveOverloadedFunctionForReferenceBinding`).
             if self.expr_is_type_dependent(e)
-                || (self.ref_related(cr, ce).0 && (lvalue || !no_temp))
+                || (self.ref_related(cr, ce, self.begin_loc(e)).0 && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
                 || (!no_temp
@@ -2631,7 +2687,7 @@ impl Sema<'_, '_> {
         if !self.is_c() {
             self.agg_excess.set(true);
         }
-        if self.agg_error_mark.is_some_and(|m| self.diags.unrecoverable_error_count() > m) {
+        if self.agg_error_mark.is_some_and(|(m, _)| self.diags.unrecoverable_error_count() > m) {
             return;
         }
         let which = if self.ast.types.is_array(ty) {
@@ -2699,15 +2755,31 @@ impl Sema<'_, '_> {
         pos: &mut usize,
         at: Loc,
     ) -> ExprId {
-        if self.inst.stack.is_empty() {
-            return self.init_element_at(ty, items, pos, at);
+        let r = if self.inst.stack.is_empty() {
+            self.init_element_at(ty, items, pos, at)
+        } else {
+            let saved = self.inst.stack.element_salt;
+            let mut h = kiln_source::fx::FxHasher::default();
+            std::hash::Hash::hash(&(saved, *pos), &mut h);
+            self.inst.stack.element_salt = std::hash::Hasher::finish(&h).max(1);
+            let r = self.init_element_at(ty, items, pos, at);
+            self.inst.stack.element_salt = saved;
+            r
+        };
+        // [temp.deduct.general]/8: an element whose initialization failed
+        // in a SFINAE context (a scoped enumeration no converting
+        // constructor of the element's class accepts) fails the whole
+        // list, as clang's `hadError` does, though its trapped error is
+        // not counted: the list is an error expression, so no expression
+        // is built over the recovered element for a partial match's root
+        // to hold (WP-5119, as a call argument's). The flag is the list
+        // being checked at this instantiation depth: a list an element's
+        // instantiation checks has its own (`init_from_list_at`).
+        if self.agg_error_mark.is_some_and(|(_, depth)| depth == self.inst.stack.len())
+            && self.failed_in_sfinae(r)
+        {
+            self.agg_excess.set(true);
         }
-        let saved = self.inst.stack.element_salt;
-        let mut h = kiln_source::fx::FxHasher::default();
-        std::hash::Hash::hash(&(saved, *pos), &mut h);
-        self.inst.stack.element_salt = std::hash::Hasher::finish(&h).max(1);
-        let r = self.init_element_at(ty, items, pos, at);
-        self.inst.stack.element_salt = saved;
         r
     }
 

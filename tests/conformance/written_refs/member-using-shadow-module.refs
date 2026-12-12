@@ -1,23 +1,23 @@
 member_using_mod.cppm:10:29-10:30  type  'U' -> U@member_using_mod.cppm:10:19 in=(anonymous)@member_using_mod.cppm:10:30
 member_using_mod.cppm:12:34-12:35  type  'U' -> U@member_using_mod.cppm:12:19 in=B::NT::v@member_using_mod.cppm:12:36
 member_using_mod.cppm:15:20-15:21  base  'B' -> B@member_using_mod.cppm:3:15 in=DD@member_using_mod.cppm:15:15
-member_using_mod.cppm:16:9-16:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::Ty@member_using_mod.cppm:16:12 how=injected
+member_using_mod.cppm:16:9-16:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::Ty@member_using_mod.cppm:16:12 how=injected
 member_using_mod.cppm:16:12-16:14  using-decl  'Ty' -> B::Ty@member_using_mod.cppm:4:9 q=member_using_mod.cppm:16:9 in=DD::Ty@member_using_mod.cppm:16:12
-member_using_mod.cppm:17:9-17:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::EV@member_using_mod.cppm:17:12 how=injected
+member_using_mod.cppm:17:9-17:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::EV@member_using_mod.cppm:17:12 how=injected
 member_using_mod.cppm:17:12-17:14  using-decl  'EV' -> B::EV@member_using_mod.cppm:5:12 q=member_using_mod.cppm:17:9 in=DD::EV@member_using_mod.cppm:17:12
-member_using_mod.cppm:18:9-18:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::m@member_using_mod.cppm:18:12 how=injected
+member_using_mod.cppm:18:9-18:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::m@member_using_mod.cppm:18:12 how=injected
 member_using_mod.cppm:18:12-18:13  using-decl  'm' -> B::m@member_using_mod.cppm:6:7 q=member_using_mod.cppm:18:9 in=DD::m@member_using_mod.cppm:18:12
-member_using_mod.cppm:19:9-19:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::g@member_using_mod.cppm:19:12 how=injected
+member_using_mod.cppm:19:9-19:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::g@member_using_mod.cppm:19:12 how=injected
 member_using_mod.cppm:19:12-19:13  using-decl  'g' -> B::g@member_using_mod.cppm:7:7 q=member_using_mod.cppm:19:9 in=DD::g@member_using_mod.cppm:19:12
-member_using_mod.cppm:20:9-20:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::h@member_using_mod.cppm:20:12 how=injected
+member_using_mod.cppm:20:9-20:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::h@member_using_mod.cppm:20:12 how=injected
 member_using_mod.cppm:20:12-20:13  using-decl  'h' -> B::h@member_using_mod.cppm:8:7 q=member_using_mod.cppm:20:9 in=DD::h@member_using_mod.cppm:20:12
-member_using_mod.cppm:21:9-21:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::s@member_using_mod.cppm:21:12 how=injected
+member_using_mod.cppm:21:9-21:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::s@member_using_mod.cppm:21:12 how=injected
 member_using_mod.cppm:21:12-21:13  using-decl  's' -> B::s@member_using_mod.cppm:9:21 q=member_using_mod.cppm:21:9 in=DD::s@member_using_mod.cppm:21:12
-member_using_mod.cppm:22:9-22:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::mt@member_using_mod.cppm:22:12 how=injected
+member_using_mod.cppm:22:9-22:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::mt@member_using_mod.cppm:22:12 how=injected
 member_using_mod.cppm:22:12-22:14  using-decl  'mt' -> B::mt@member_using_mod.cppm:10:26 q=member_using_mod.cppm:22:9 in=DD::mt@member_using_mod.cppm:22:12
-member_using_mod.cppm:23:9-23:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::vt@member_using_mod.cppm:23:12 how=injected
+member_using_mod.cppm:23:9-23:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::vt@member_using_mod.cppm:23:12 how=injected
 member_using_mod.cppm:23:12-23:14  using-decl  'vt' -> B::vt@member_using_mod.cppm:11:43 q=member_using_mod.cppm:23:9 in=DD::vt@member_using_mod.cppm:23:12
-member_using_mod.cppm:24:9-24:10  nns  'B' -> B@member_using_mod.cppm:3:15 in=DD::NT@member_using_mod.cppm:24:12 how=injected
+member_using_mod.cppm:24:9-24:10  nns  'B' -> B@member_using_mod.cppm:3:15 found=B@member_using_mod.cppm:3:15 in=DD::NT@member_using_mod.cppm:24:12 how=injected
 member_using_mod.cppm:24:12-24:14  using-decl  'NT' -> B::NT@member_using_mod.cppm:12:29 q=member_using_mod.cppm:24:9 in=DD::NT@member_using_mod.cppm:24:12
 member_using_mod.cppm:26:3-26:5  type  'Ty' -> B::Ty@member_using_mod.cppm:4:9 found=DD::Ty@member_using_mod.cppm:16:12 in=DD::f@member_using_mod.cppm:26:6
 member_using_mod.cppm:26:8-26:10  template  'NT' -> B::NT@member_using_mod.cppm:12:29 found=DD::NT@member_using_mod.cppm:24:12 in=(anonymous)@member_using_mod.cppm:26:17

@@ -354,3 +354,51 @@ fn namespace_dropped_and_kept_attributes() {
         "mixed namespace keeps only valid attributes"
     );
 }
+
+/// [dcl.fct.def.delete]/2, [temp.names]/9: a `cleanup` the instantiation
+/// resolves again to a deleted function or to a specialization whose
+/// constraints are not satisfied is diagnosed and not copied, so no
+/// checked node names it; only the template definition's node remains,
+/// naming the definition's function. The valid twin copies it to the
+/// instantiation, naming the instantiation's function.
+#[test]
+fn diagnosed_instantiated_cleanup_is_not_copied_temp_inst_3() {
+    let cleanup_fns = |src: &str| {
+        let (ast, errors) = parse(src);
+        let fns: Vec<bool> = reachable(&ast)
+            .into_iter()
+            .map(|(_, a)| *ast.attrs.get(a))
+            .filter(|n| n.kind == AttrKind::CLEANUP)
+            .map(|n| {
+                let f = DeclId::from_raw(n.a).expect("a checked node's function");
+                ast.decls.get(f).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+            })
+            .collect();
+        (errors, fns)
+    };
+    let deleted = "template<class T> struct C {\n\
+                     static void f(int*) {}\n\
+                     int g() { int v [[gnu::cleanup(f)]] = 0; return v; }\n\
+                   };\n\
+                   template<> void C<int>::f(int*) = delete;\n\
+                   int u = C<int>().g();\n";
+    let deleted_spec = "template<class T> struct C {\n\
+                          template<class U> static void sf(int*) {}\n\
+                          int g() { int v [[gnu::cleanup(sf<char>)]] = 0; return v; }\n\
+                        };\n\
+                        template<> template<> void C<int>::sf<char>(int*) = delete;\n\
+                        int u = C<int>().g();\n";
+    let unsatisfied = "template<class T> struct C {\n\
+                         template<class U> requires (sizeof(T) > 1) static void sf(int*) {}\n\
+                         int g() { int v [[gnu::cleanup(sf<char>)]] = 0; return v; }\n\
+                       };\n\
+                       int u = C<char>().g();\n";
+    for src in [deleted, deleted_spec, unsatisfied] {
+        let (errors, fns) = cleanup_fns(src);
+        assert_eq!(errors, 1, "{src}");
+        assert_eq!(fns, [true], "only the definition's node remains:\n{src}");
+    }
+    let (errors, fns) = cleanup_fns(&unsatisfied.replace("C<char>", "C<short>"));
+    assert_eq!(errors, 0);
+    assert_eq!(fns, [true, false], "the instantiation's node names its function");
+}

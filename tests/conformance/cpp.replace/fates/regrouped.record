@@ -17,4 +17,6 @@ fate regrouped.cpp:664 , unrecorded
 fate regrouped.cpp:666 2 unrecorded
 fate regrouped.cpp:667 } unrecorded
 fate regrouped.cpp:668 ) unrecorded
+carried regrouped.cpp:622 t0 exp regrouped.cpp:659 unrecorded
 fates-check received 22 written 21 unrecorded 7 mismatches 0
+carried-check entries 1 unrecorded 1 mismatches 0 forward-dangling 0 forward-cycles 0

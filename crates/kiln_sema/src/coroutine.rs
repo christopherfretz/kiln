@@ -188,10 +188,12 @@ impl Sema<'_, '_> {
         if self.in_template() {
             return None;
         }
-        if !self.build_param_moves(f, loc) {
+        // The coroutine protocol is a use the source does not write
+        // (spec/ast.md §29.6.4).
+        if !self.odr_implicit(|s| s.build_param_moves(f, loc)) {
             return None;
         }
-        let p = self.build_promise(f, loc)?;
+        let p = self.odr_implicit(|s| s.build_promise(f, loc))?;
         if let Some(c) = self.coro_state_mut() {
             c.promise = Some(p);
         }
@@ -461,6 +463,11 @@ impl Sema<'_, '_> {
             if let Some(c) = self.param_copy(p) {
                 let cty = self.ast.decls.get(c).ty().unwrap_or(QualType::ERROR);
                 let nr = self.non_reference(cty);
+                // The promise's constructor arguments name the copies
+                // (clang `BuildDeclRefExpr` in `buildCoroutinePromise`).
+                if !self.in_template() {
+                    self.mark_used_as(c, Some(floc), kiln_ast::odr_uses::OdrUseKind::Implicit);
+                }
                 args.push(self.builder().decl_ref(
                     c,
                     nr,
@@ -507,6 +514,16 @@ impl Sema<'_, '_> {
 
     /// `base.NAME(args)` (clang `buildMemberCall`).
     fn coro_member_call(&mut self, base: ExprId, loc: Loc, name: &str, args: &[ExprId]) -> ExprId {
+        self.odr_implicit(|s| s.coro_member_call_inner(base, loc, name, args))
+    }
+
+    fn coro_member_call_inner(
+        &mut self,
+        base: ExprId,
+        loc: Loc,
+        name: &str,
+        args: &[ExprId],
+    ) -> ExprId {
         let sym = self.intern(name);
         let m = self.act_on_member(base, sym, loc, loc, false);
         if self.is_err_expr(m) {
@@ -525,7 +542,7 @@ impl Sema<'_, '_> {
 
     /// `__promise.NAME(args)` (clang `buildPromiseCall`).
     fn promise_call(&mut self, promise: DeclId, loc: Loc, name: &str, args: &[ExprId]) -> ExprId {
-        let r = self.build_decl_ref(promise, loc);
+        let r = self.odr_implicit(|s| s.build_decl_ref(promise, loc));
         self.coro_member_call(r, loc, name, args)
     }
 
@@ -563,7 +580,11 @@ impl Sema<'_, '_> {
             loc,
             Loc::INVALID,
         );
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.oper_override = prev;
         let out = match res {
             OperResult::Done(x) => x,
@@ -765,7 +786,7 @@ impl Sema<'_, '_> {
     ) -> Option<ExprId> {
         let common = self.materialize_awaiter(awaiter);
         let call_loc = if yield_ { loc } else { self.eloc(common) };
-        let calls = self.coawait_calls(promise, call_loc, common)?;
+        let calls = self.odr_implicit(|s| s.coawait_calls(promise, call_loc, common))?;
         let kind = if yield_ { ExprKind::CoyieldExpr } else { ExprKind::CoawaitExpr };
         let parts = CoawaitParts {
             operand,
@@ -859,7 +880,7 @@ impl Sema<'_, '_> {
             }
             let promise = promise?;
             if s.coro_state().is_some_and(|c| c.suspends.is_none()) {
-                let built = s.build_suspends(promise);
+                let built = s.odr_implicit(|s| s.build_suspends(promise));
                 if let Some(c) = s.coro_state_mut() {
                     c.suspends = Some(built);
                 }
@@ -1371,7 +1392,9 @@ impl Sema<'_, '_> {
             return body;
         };
         let built = self.coro_isolated(|s| {
-            s.build_coroutine_stmts(f, promise, &coro, body, init_suspend, final_suspend)
+            s.odr_implicit(|s| {
+                s.build_coroutine_stmts(f, promise, &coro, body, init_suspend, final_suspend)
+            })
         });
         if let Some(s) = built {
             s
@@ -1539,7 +1562,11 @@ impl Sema<'_, '_> {
                 Some(gro)
             }
         })();
-        let gro_attempts = if gro_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let gro_attempts = if gro_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !gro_attempts.is_empty() {
             if let Some(place) = gro_conv_perf.or(ret_place) {
                 self.attach_selection_attempts_held(place, gro_attempts);
@@ -1586,7 +1613,11 @@ impl Sema<'_, '_> {
                     s.convert_for_init(call, ret, ConvCtx::Return)
                 })
             };
-            let af_attempts = if af_collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let af_attempts = if af_collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if !af_attempts.is_empty() {
                 if let Some(place) = self.udc_performer_of_expr(v, call).or(ret_place) {
                     self.attach_selection_attempts_held(place, af_attempts);

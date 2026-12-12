@@ -15,7 +15,7 @@ use kiln_ast::{Ast, DeclId};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
 
-use super::position::{Positions, contains};
+use super::position::{Positions, contains, token_before, token_contains};
 use super::{RequalReason, RequalSession, lexical_opening};
 
 /// Lookup of an unrooted spelling must agree in all applicable scopes.
@@ -95,12 +95,16 @@ impl Frame {
 
     fn lookup_rule(self, ast: &Ast, sm: &SourceManager, at: Loc) -> ScopeRule {
         let name = self.extent.name;
-        if is_before_in_tu(sm, at, name.lo) {
+        // A frame received from a macro expansion is ordered by token (KM-3).
+        let contains = |span: Span, at: Loc| {
+            if at.is_file() { contains(sm, span, at) } else { token_contains(sm, span, at) }
+        };
+        if token_before(sm, at, name.lo) {
             return ScopeRule::Lexical;
         }
         let class = self.nominated.is_some_and(|d| is_class(ast, d));
         let namespace = self.nominated.is_some() && !class;
-        if contains(sm, name, at) {
+        if contains(name, at) {
             return match ast.decls.get(self.declarator).name().kind() {
                 DeclNameKind::Conversion => ScopeRule::Nominated,
                 DeclNameKind::Operator if self.friend && namespace => ScopeRule::Lexical,
@@ -114,7 +118,7 @@ impl Frame {
         if !self.friend {
             return ScopeRule::Nominated;
         }
-        if class && !self.exception.is_some_and(|span| contains(sm, span, at)) {
+        if class && !self.exception.is_some_and(|span| contains(span, at)) {
             ScopeRule::Nominated
         } else {
             ScopeRule::Both
@@ -199,6 +203,48 @@ fn exception_operand(
         })
 }
 
+/// The qualified declarator frames: each declaration extent with a
+/// written qualifier.
+fn qualified_frames<'a>(
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+) -> impl Iterator<Item = (Span, Frame)> + 'a {
+    let refs = &ast.written_refs;
+    let qualifiers: HashMap<_, _> = refs
+        .iter()
+        .filter_map(|(id, row)| {
+            let qualifier = row.qualifier.link();
+            (qualifier != QualLink::None)
+                .then(|| refs.declared(id).map(|d| ((d, row.range.lo), qualifier)))
+                .flatten()
+        })
+        .collect();
+    let decls = ast.decl_extents.iter().filter(|&(d, e)| {
+        // A nested namespace definition's qualifier introduces a lexical
+        // opening. It does not give its members a qualified declarator.
+        e.qual.is_valid() && ast.decls.get(d).kind() != DeclKind::Namespace
+    });
+    decls.map(move |(d, e)| {
+        let qualifier = qualifiers.get(&(d, e.name.lo)).copied();
+        (e.full, Frame::new(ast, sm, d, *e, qualifier))
+    })
+}
+
+/// The innermost frame: the latest start, then the earliest end.
+fn innermost_frame(
+    frames: impl Iterator<Item = (Span, Frame)>,
+    cmp: impl Fn(Loc, Loc) -> std::cmp::Ordering,
+) -> Option<(Span, Frame)> {
+    frames.max_by(|(a, left), (b, right)| {
+        cmp(a.lo, b.lo)
+            .then_with(|| cmp(b.hi, a.hi))
+            // A friend specialization can give both the Friend node
+            // and its target the same extent. Its declarative row
+            // marks the node for this written occurrence.
+            .then_with(|| left.has_declarative_row.cmp(&right.has_declarative_row))
+    })
+}
+
 /// The innermost qualified frame applies only to its own header.
 /// Its body retains the context recorded by its name's parser.
 pub(super) fn scope_set(
@@ -216,45 +262,42 @@ pub(super) fn scope_set(
     if written_parameter_shadow(session, at, unrooted_leaders) {
         return Err(R::QualifierUnstable);
     }
-    let frames = session.qualified_frames.get_or_init(|| {
-        let refs = &ast.written_refs;
-        let qualifiers: HashMap<_, _> = refs
-            .iter()
-            .filter_map(|(id, row)| {
-                let qualifier = row.qualifier.link();
-                (qualifier != QualLink::None)
-                    .then(|| refs.declared(id).map(|d| ((d, row.range.lo), qualifier)))
-                    .flatten()
-            })
-            .collect();
-        let decls = ast.decl_extents.iter().filter(|&(d, e)| {
-            // A nested namespace definition's qualifier introduces a lexical
-            // opening. It does not give its members a qualified declarator.
-            e.qual.is_valid() && ast.decls.get(d).kind() != DeclKind::Namespace
-        });
-        Positions::new(
-            sm,
-            decls.map(|(d, e)| {
-                let qualifier = qualifiers.get(&(d, e.name.lo)).copied();
-                (e.full, Frame::new(ast, sm, d, *e, qualifier))
+    let frame = if at.is_file() {
+        let frames = session
+            .qualified_frames
+            .get_or_init(|| Positions::new(sm, qualified_frames(ast, sm).collect::<Vec<_>>()));
+        innermost_frame(
+            frames.at(sm, at).filter(|&(_, f)| {
+                !f.extent.specs_end.is_valid()
+                    || is_before_in_tu(sm, at, f.extent.specs_end)
+                    || contains(sm, f.extent.own, at)
             }),
+            |a, b| tu_cmp(sm, a, b),
         )
-    });
-    let frame = frames
-        .at(sm, at)
-        .filter(|&(_, f)| {
-            !f.extent.specs_end.is_valid()
-                || is_before_in_tu(sm, at, f.extent.specs_end)
-                || contains(sm, f.extent.own, at)
-        })
-        .max_by(|(a, left), (b, right)| {
-            tu_cmp(sm, a.lo, b.lo)
-                .then_with(|| tu_cmp(sm, b.hi, a.hi))
-                // A friend specialization can give both the Friend node
-                // and its target the same extent. Its declarative row
-                // marks the node for this written occurrence.
-                .then_with(|| left.has_declarative_row.cmp(&right.has_declarative_row))
+    } else {
+        // A name received from a macro expansion (KM-3): the frames written
+        // in the same expansion, in token order.
+        let frames = session.macro_frames.get_or_init(|| {
+            let mut by_exp: HashMap<Loc, Vec<(Span, Frame)>> = HashMap::new();
+            for (span, frame) in qualified_frames(ast, sm) {
+                let exp = sm.expansion_loc(span.lo);
+                if !span.lo.is_file() && exp == sm.expansion_loc(span.hi) {
+                    by_exp.entry(exp).or_default().push((span, frame));
+                }
+            }
+            by_exp
         });
+        let found = frames.get(&sm.expansion_loc(at)).into_iter().flatten().copied();
+        innermost_frame(
+            found.filter(|&(span, f)| {
+                token_contains(sm, span, at)
+                    && (!f.extent.specs_end.is_valid()
+                        || token_before(sm, at, f.extent.specs_end)
+                        || token_contains(sm, f.extent.own, at))
+            }),
+            |a, b| kiln_ast::decl_order::token_cmp(sm, a, b),
+        )
+    };
     let Some((_, frame)) = frame else {
         if let Some(owner) = declared_head {
             if let Some(lexical) = ast.decls.lexical_ctx(owner)
@@ -274,7 +317,9 @@ pub(super) fn scope_set(
         return Ok(ScopeSet::one(enclosing));
     };
     let extent = frame.extent;
-    if extent.body.is_valid() && contains(sm, extent.body, at) {
+    if extent.body.is_valid()
+        && (contains(sm, extent.body, at) || !at.is_file() && token_contains(sm, extent.body, at))
+    {
         return Ok(ScopeSet::one(enclosing));
     }
     if !extent.name.is_valid() {

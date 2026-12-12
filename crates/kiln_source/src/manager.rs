@@ -844,6 +844,12 @@ pub struct SourceManager {
     /// preprocessor-state record, [`crate::image_locs::Locs::build_rooted`]).
     /// Empty when none were loaded (zero allocation).
     partial_bases: RwLock<Vec<u32>>,
+    /// Sorted file locations where a `_Pragma` ran or a `__COUNTER__` was
+    /// expanded (written there, or taken in by an invocation or argument
+    /// written there). [`Self::editable_range`] and
+    /// [`Self::editable_file_range`] refuse any non-empty file range holding
+    /// one. Empty when none ran (zero allocation).
+    volatile_locs: RwLock<Vec<Loc>>,
 }
 
 /// How the source-location builtins (`__builtin_FILE()`,
@@ -1292,6 +1298,7 @@ impl SourceManager {
             source_path_uses: Mutex::default(),
             restored_file_end: 0,
             partial_bases: RwLock::new(Vec::new()),
+            volatile_locs: RwLock::new(Vec::new()),
         }
     }
 
@@ -2230,6 +2237,38 @@ impl SourceManager {
         }
         let partial = self.partial_bases.read().unwrap_or_else(PoisonError::into_inner);
         !partial.is_empty() && partial.binary_search(&base.0).is_ok()
+    }
+
+    /// Records file locations where a `_Pragma` ran or a `__COUNTER__` was
+    /// expanded (written there, or taken in by an invocation or argument
+    /// written there). [`Self::editable_range`] and
+    /// [`Self::editable_file_range`] refuse any non-empty file range holding
+    /// one (spec/source.md "Editable file ranges").
+    pub fn record_volatile_locs(&self, points: &[Loc]) {
+        if !points.iter().any(|l| l.is_file()) {
+            return;
+        }
+        let mut volatile = self.volatile_locs.write().unwrap_or_else(PoisonError::into_inner);
+        for &p in points.iter().filter(|p| p.is_file()) {
+            let at = volatile.partition_point(|&c| c < p);
+            if volatile.get(at) != Some(&p) {
+                volatile.insert(at, p);
+            }
+        }
+    }
+
+    /// Whether the file bytes `[lo, hi)` hold a recorded `_Pragma` or
+    /// `__COUNTER__` location ([`Self::record_volatile_locs`]).
+    pub(crate) fn has_volatile_in(&self, lo: Loc, hi: Loc) -> bool {
+        if !lo.is_file() || !hi.is_file() || lo >= hi {
+            return false;
+        }
+        let volatile = self.volatile_locs.read().unwrap_or_else(PoisonError::into_inner);
+        if volatile.is_empty() {
+            return false;
+        }
+        let at = volatile.partition_point(|&c| c < lo);
+        volatile.get(at).is_some_and(|&c| c < hi)
     }
 
     /// True if `file` has a `#line` directive or line marker

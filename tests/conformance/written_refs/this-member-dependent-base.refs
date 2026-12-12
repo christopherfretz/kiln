@@ -5,7 +5,7 @@
 36:9-36:10  nns  'B' -> B@24:27 in=R::bw@36:15
 36:15-36:17  using-decl  'bw' -> (dependent) q=36:9 in=R::bw@36:15 dep-lookup=type-member
 36:15-36:17  using-decl  'bw' -> B<int>::bw@26:43 spec=R<int>@29:27
-37:9-37:10  nns  'P' -> P@19:8 in=R::pw@37:12 how=injected
+37:9-37:10  nns  'P' -> P@19:8 found=P@19:8 in=R::pw@37:12 how=injected
 37:12-37:14  using-decl  'pw' -> P::pw@20:43 q=37:9 in=R::pw@37:12
 41:16-41:17  type  'T' -> T@29:17 in=R::N@41:10
 41:14-41:15  base  'B' -> B@24:27 in=R::N@41:10

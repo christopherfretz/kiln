@@ -1,0 +1,52 @@
+discard_mark.h:3:20-3:21  type  'T' -> T@discard_mark.h:3:17 in=dm::declval@discard_mark.h:3:24
+discard_mark.h:4:20-4:21  type  'T' -> T@discard_mark.h:4:17 in=dm::integral_constant@discard_mark.h:4:32
+discard_mark.h:4:69-4:70  type  'T' -> T@discard_mark.h:4:17 in=dm::integral_constant::value@discard_mark.h:4:71
+discard_mark.h:4:79-4:80  expr  'v' -> v@discard_mark.h:4:22 in=dm::integral_constant::value@discard_mark.h:4:71
+discard_mark.h:6:43-6:44  type  'T' -> T@discard_mark.h:6:17 in=dm::enable_if@discard_mark.h:6:27
+discard_mark.h:6:27-6:36  spec-target  'enable_if' -> dm::enable_if@discard_mark.h:5:42 in=dm::enable_if@discard_mark.h:6:27
+discard_mark.h:6:61-6:62  type  'T' -> T@discard_mark.h:6:17 in=dm::enable_if::type@discard_mark.h:6:54
+discard_mark.h:7:74-7:75  expr  'B' -> B@discard_mark.h:7:16 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:77-7:78  type  'T' -> T@discard_mark.h:7:25 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:64-7:73  nns  'enable_if' -> dm::enable_if@discard_mark.h:5:42 in=dm::enable_if_t@discard_mark.h:7:41
+discard_mark.h:7:81-7:85  type  'type' -> (dependent) q=discard_mark.h:7:64 in=dm::enable_if_t@discard_mark.h:7:41 dep-lookup=type-member
+discard_mark.h:9:66-9:67  type  'F' -> F@discard_mark.h:8:17 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:9:69-9:70  type  'T' -> T@discard_mark.h:8:26 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:9:25-9:42  base  'integral_constant' -> dm::integral_constant@discard_mark.h:4:32 in=dm::is_convertible@discard_mark.h:9:8
+discard_mark.h:10:54-10:55  type  'C' -> C@discard_mark.h:10:17 in=dm::result_t@discard_mark.h:10:26
+discard_mark.h:10:46-10:53  expr  'declval' -> (dependent) in=dm::result_t@discard_mark.h:10:26 held def=1+adl
+discard_mark.h:10:46-10:53  expr  'declval' def=dm::declval@discard_mark.h:3:24
+discard_mark.h:10:60-10:61  operator  '(' -> (dependent) close=discard_mark.h:10:61 in=dm::result_t@discard_mark.h:10:26 search=operator():per-instantiation(member,conversions)
+11:17-11:19  using-directive  'dm' -> dm@discard_mark.h:2:11 in=using-directive@11:1 routes=ord(::->dm@discard_mark.h:2:11)
+13:47-13:48  type  'T' -> T@13:17 in=ret_t@13:26
+13:43-13:46  nns  'Ret' -> Ret@12:27 in=ret_t@13:26
+13:51-13:55  type  'type' -> (dependent) q=13:43 in=ret_t@13:26 dep-lookup=type-member
+13:51-13:55  type  'type' -> Ret<dm::Meta>::type@12:39 spec=ret_t@13:26
+13:51-13:55  type  'type' -> Ret<dm::Str>::type@12:39 spec=ret_t@13:26
+13:51-13:55  type  'type' -> Ret<dm::Meta>::type@12:39 key=alias:ret_t@13:26<dm::Meta>
+13:51-13:55  type  'type' -> Ret<dm::Str>::type@12:39 key=alias:ret_t@13:26<dm::Str>
+14:26-14:27  type  'T' -> T@14:17 in=h@14:29
+14:20-14:25  template  'ret_t' -> ret_t@13:26 in=h@14:29
+14:31-14:32  type  'T' -> T@14:17 in=(anonymous)@14:32
+14:34-14:38  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=(anonymous)@14:38 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Meta@discard_mark.h:12:8)
+15:7-15:10  type  'Str' -> dm::Str@discard_mark.h:11:8 in=(anonymous)@15:10 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Str@discard_mark.h:11:8)
+16:7-16:11  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=(anonymous)@16:11 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Meta@discard_mark.h:12:8)
+17:9-17:10  expr  'h' -> h@15:5 in=a@17:5 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8 routes=ord(::->h@15:5)
+17:11-17:14  type  'Str' -> dm::Str@discard_mark.h:11:8 in=a@17:5 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Str@discard_mark.h:11:8)
+18:9-18:10  expr  'h' -> h<Str>@14:29 found=h@14:29 in=b@18:5 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Str@discard_mark.h:11:8,dm::Meta@discard_mark.h:12:8 adl-bring=dm@discard_mark.h:2:11<-dm::Str@discard_mark.h:11:8,dm::Meta@discard_mark.h:12:8 routes=ord(::->h@14:29)
+18:11-18:14  type  'Str' -> dm::Str@discard_mark.h:11:8 in=b@18:5 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Str@discard_mark.h:11:8)
+18:21-18:25  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=b@18:5 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Meta@discard_mark.h:12:8)
+19:9-19:10  expr  'h' -> h<Meta>@14:29 found=h@14:29 in=c@19:5 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Meta@discard_mark.h:12:8 adl-bring=dm@discard_mark.h:2:11<-dm::Meta@discard_mark.h:12:8 routes=ord(::->h@14:29)
+19:11-19:15  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=c@19:5 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Meta@discard_mark.h:12:8)
+19:19-19:23  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=c@19:5 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Meta@discard_mark.h:12:8)
+20:9-20:10  expr  'h' -> h@16:5 in=d@20:5 adl-ns=dm@discard_mark.h:2:11 adl-cls=dm::Meta@discard_mark.h:12:8 adl-bring=dm@discard_mark.h:2:11<-dm::Meta@discard_mark.h:12:8 routes=ord(::->h@16:5)
+20:11-20:15  type  'Meta' -> dm::Meta@discard_mark.h:12:8 in=d@20:5 udir=dm@11:1 routes=ord(::,udir=dm@11:1->dm::Meta@discard_mark.h:12:8)
+keys  key=alias:ret_t@13:26<dm::Meta> rows=1 unaccounted=0 cert=1
+keys  key=alias:ret_t@13:26<dm::Meta> place=written:expr@19:9
+keys  key=alias:ret_t@13:26<dm::Meta> made=spec:13:51-13:55 type 'type' -> Ret<dm::Meta>::type@12:39 spec=ret_t@13:26
+keys  key=alias:ret_t@13:26<dm::Meta> root[0]=typename Ret<dm::Meta>::type
+keys  key=alias:ret_t@13:26<dm::Str> rows=1 unaccounted=0 cert=1
+keys  key=alias:ret_t@13:26<dm::Str> place=written:expr@18:9
+keys  key=alias:ret_t@13:26<dm::Str> made=spec:13:51-13:55 type 'type' -> Ret<dm::Str>::type@12:39 spec=ret_t@13:26
+keys  key=alias:ret_t@13:26<dm::Str> root[0]=typename Ret<dm::Str>::type
+token-less  17:21  builtin-conversion -> (builtin) in=a@17:5 how=builtin
+token-less  20:19  builtin-conversion -> (builtin) in=d@20:5 how=builtin

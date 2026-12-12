@@ -313,6 +313,22 @@ impl SourceManager {
         None
     }
 
+    /// [`Self::editable_range`] before the volatile-event (`_Pragma` /
+    /// `__COUNTER__`) check (rules 1–5 only), for callers that apply their own
+    /// typed refusal checks (`PpRecord::written_range`) or match clang's
+    /// diagnostic fix-it mapping (`Sema::file_fixits`, spec/sema.md §7.10.1).
+    #[doc(hidden)]
+    pub fn editable_range_raw(&self, range: Span) -> Option<Span> {
+        let span = if range.lo == range.hi {
+            Span::empty(self.insert_file_loc(range.lo)?)
+        } else {
+            self.file_char_range(range.lo, range.hi)?
+        };
+        // clang `makeRangeFromFileLocs`: one file, begin before end.
+        self.same_entry_distance(span.lo, span.hi)?;
+        (span.lo.is_file() && self.offset_of(span.lo).is_some()).then_some(span)
+    }
+
     /// The file characters that editing `range` edits, as a span of file
     /// locations in one buffer range (an inclusion range for an included
     /// file), or `None` when the range is not editable as one file range
@@ -326,16 +342,12 @@ impl SourceManager {
     /// in one use of one macro argument maps to where the argument is
     /// spelled (and is mapped again). An empty range is an insertion point
     /// (clang `edit::Commit::canInsert`). The result must then lie in one
-    /// buffer range, in order.
+    /// buffer range, in order, and for a non-empty range must not take in a
+    /// `_Pragma` that ran or a `__COUNTER__` that was expanded
+    /// ([`Self::record_volatile_locs`]).
     pub fn editable_range(&self, range: Span) -> Option<Span> {
-        let span = if range.lo == range.hi {
-            Span::empty(self.insert_file_loc(range.lo)?)
-        } else {
-            self.file_char_range(range.lo, range.hi)?
-        };
-        // clang `makeRangeFromFileLocs`: one file, begin before end.
-        self.same_entry_distance(span.lo, span.hi)?;
-        (span.lo.is_file() && self.offset_of(span.lo).is_some()).then_some(span)
+        let span = self.editable_range_raw(range)?;
+        (!self.has_volatile_in(span.lo, span.hi)).then_some(span)
     }
 
     /// `range` in one location space, covering exactly the characters

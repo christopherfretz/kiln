@@ -260,7 +260,7 @@ impl Preprocessor<'_, '_> {
     pub fn install_state(&mut self, st: &PpState, at: Loc) {
         self.macro_history = None;
         if let Some(r) = &self.record {
-            r.set_plain_flag(crate::record::RecordFlags::RESTORED);
+            r.set_restored(crate::record::RestoredWhy::STATE_RECORD);
         }
         for d in &st.macros {
             self.record_macro_event(d.name, Some(d), at);
