@@ -1609,16 +1609,26 @@ impl Sema<'_, '_> {
         // An unqualified friend of a templated class redeclares the function
         // (template) it is bound to once instantiated: it stays off that
         // entity's chain, but its entity is that one from now on
-        // (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134). A friend
-        // definition keeps an entity of its own: it defines the function
-        // only in the specializations that instantiate it.
-        if deferred
-            && !def
-            && d.qualifier.is_none()
-            && !self.is_invalid_decl(f)
-            && let Some(p) = bound
-        {
-            self.ast.link_pattern_friend(target, p);
+        // (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134). Bound to
+        // none, a non-template friend redeclares the entity an earlier such
+        // friend of a templated class declared first. A friend definition
+        // (a body, `= delete` or `= default`) keeps an entity of its own: it
+        // defines the function only in the specializations that instantiate
+        // it. A friend of a non-templated class, an instantiated one
+        // included, declares the function in its namespace now, as a
+        // declaration outside any class does (`link_after_pattern_friend_fn`).
+        let linkable = d.qualifier.is_none() && !self.is_invalid_decl(f);
+        if deferred && def {
+            let _ = self.templ.pattern_friend_fn_defs.insert(f);
+        } else if deferred && linkable {
+            let prev = bound.or_else(|| {
+                if head.is_none() { self.earlier_pattern_friend_fn(f) } else { None }
+            });
+            if let Some(p) = prev {
+                self.ast.link_pattern_friend(target, p);
+            }
+        } else if !deferred && !local && linkable {
+            self.link_after_pattern_friend_fn(target);
         }
         Some(fd)
     }

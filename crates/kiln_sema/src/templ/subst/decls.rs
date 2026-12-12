@@ -3075,11 +3075,6 @@ impl Substituter<'_, '_, '_> {
                     self.member_link(x, f);
                 }
                 self.check_member_friend_access(f, r, loc);
-                if rule == kiln_ast::friend_form::FriendBindingRule::InnermostNamespace
-                    && let FriendTarget::Decl(x) = self.sema.ast.decls.friend_target(r)
-                {
-                    self.sema.link_instantiated_pattern_friend(x, f);
-                }
                 Ok(Some(r))
             }
             // [class.friend]/2, /3: a friend is a class or a function. A
