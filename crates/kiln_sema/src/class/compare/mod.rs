@@ -178,7 +178,7 @@ impl Sema<'_, '_> {
             used.push(var);
         }
         for var in used {
-            self.mark_used_at(var, loc);
+            self.mark_used_at(var, loc, kiln_ast::odr_uses::OdrUseKind::Implicit);
         }
         self.ast.cmp_categories.set(info);
         Some(self.scoped_class_type(rec))

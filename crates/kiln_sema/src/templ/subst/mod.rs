@@ -3011,6 +3011,34 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         Ok(x)
     }
 
+    /// The declaration this instantiation already declared from pattern
+    /// declaration `d`, found by lookup alone: a local of the pattern, a
+    /// mapped context, or a member of either. Unlike
+    /// [`Self::find_instantiated_decl`] it declares, completes and notes
+    /// nothing, for a caller that only records (the odr-use record of a
+    /// copied `cleanup` attribute). `None` when the instantiation has not
+    /// declared it.
+    fn declared_instantiation_of(&self, d: DeclId) -> Option<DeclId> {
+        match self.locals.get(&d) {
+            Some(&DeclOrPack::Decl(x)) => return Some(x),
+            Some(DeclOrPack::Pack(_)) => return None,
+            None => {}
+        }
+        if let Some(&(_, i)) = self.pairs.iter().rev().find(|p| p.0 == d) {
+            return Some(i);
+        }
+        let node = self.sema.ast.decls.get(d);
+        if !node.has(DeclFlags::DEPENDENT_CTX) {
+            return Some(d);
+        }
+        let parent = node.ctx()?;
+        let inst_parent = self.declared_instantiation_of(parent)?;
+        if inst_parent == parent {
+            return None;
+        }
+        self.find_member_of(inst_parent, d)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "resolves instantiated declarations across local, member, and enclosing scopes"

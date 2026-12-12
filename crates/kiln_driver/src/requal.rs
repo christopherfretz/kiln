@@ -50,7 +50,10 @@ pub use in_place::{
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
-pub use landing::{Before, Landing, LandingReason, PlacementCertificate, placement_certificate};
+pub use landing::{
+    Before, Landing, LandingReason, PlacementCertificate, placement_certificate,
+    respell_stringized_argument_admissible,
+};
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
     respell_member_declarator_admissible,
