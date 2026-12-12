@@ -460,8 +460,7 @@ impl Sema<'_, '_> {
         // value-dependent ([temp.dep.constexpr]/5). Such an argument is
         // made dependent when the template-id is formed
         // (`by_address_template_args`); one reaching here (a parameter
-        // whose type only substitution makes a reference) is bound to the
-        // definition's entity.
+        // after a parameter pack) is bound to the definition's entity.
         if !self.expr_is_value_dependent(c) && self.expr_is_value_dependent(a) {
             self.ast.exprs.clear_value_dependent(a);
         }

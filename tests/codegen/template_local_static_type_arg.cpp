@@ -29,6 +29,14 @@ template <auto &> struct RA { static int *get(); };
 template <int &...> struct RP { static int *get(); };
 template <class U, U> struct D { static int *get(); };
 template <decltype(auto)> struct DA { static int *get(); };
+template <class U> struct ident { using type = U; };
+template <class U> using ref_t = U &;
+template <class U, typename ident<U>::type> struct YI { static int *get(); };
+template <class U, ref_t<U>> struct ZR { static int *get(); };
+template <int> struct pick { using type = int &; };
+template <int I, typename pick<I>::type> struct W { static int *get(); };
+template <class> struct box { using type = int &; };
+template <template <class> class B, typename B<int>::type> struct TT { static int *get(); };
 
 // A pointer and a reference argument.
 template <class T> int *f1() { static int s; return X<&s>::get(); }
@@ -108,6 +116,13 @@ template <class T> int *g12() { static int s; return D<int &, s>::get(); }
 template <class T> int *g13() { static const int cs = 1; return D<const int &, cs>::get(); }
 template <class T> int *g14() { static int s; return DA<(s)>::get(); }
 template <class T> int *g15() { static constexpr int N = 7; return D<int, N>::get(); }
+template <class T> int *g16() { static int s; return YI<int &, s>::get(); }
+template <class T> int *g17() { static const int cs = 1; return YI<const int &, cs>::get(); }
+template <class T> int *g18() { static int s; return ZR<int, s>::get(); }
+template <class T> int *g19() { static const int cs = 2; return ZR<const int, cs>::get(); }
+template <class T> int *g20() { static constexpr int N = 3; return YI<int, N>::get(); }
+template <class T> int *g21() { static int s; return W<0, s>::get(); }
+template <class T> int *g22() { static int s; return TT<box, s>::get(); }
 // A class template's static data members.
 template <class T> struct C {
   static int m;
@@ -140,6 +155,9 @@ int *use() {
   g7<int>(); g7<long>(); g8<int>(); g8<long>(); g9<int>(); g9<long>();
   g10<int>(); g10<long>(); g11<int>(); g11<long>(); g12<int>(); g12<long>();
   g13<int>(); g13<long>(); g14<int>(); g14<long>(); g15<int>(); g15<long>();
+  g16<int>(); g16<long>(); g17<int>(); g17<long>(); g18<int>(); g18<long>();
+  g19<int>(); g19<long>(); g20<int>(); g20<long>(); g21<int>(); g21<long>();
+  g22<int>(); g22<long>();
   C<int>::a(); C<long>::a(); C<int>::b(); C<long>::b(); C<int>::c();
   C<long>::c(); C<int>::d(); C<long>::d(); C<int>::e(); C<long>::e();
   C<int>::f(); C<long>::f(); C<int>::g(); C<long>::g(); C<int>::h();

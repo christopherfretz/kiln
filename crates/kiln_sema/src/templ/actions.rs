@@ -1966,7 +1966,7 @@ impl Sema<'_, '_> {
             let by_address = self.ast.types.is_reference(pty)
                 || (self.ast.types.is_pointer(pty)
                     && (self.ast.types.is_array(ety) || self.ast.types.is_function(ety)))
-                || self.reference_after_prior_args(&params, args, pty, expr);
+                || self.reference_after_prior_args(d, &params, &args[..i], p, pty, expr);
             if by_address {
                 let arg = self.builder().template_arg_by_address(expr);
                 out.get_or_insert_with(|| args.to_vec())[i] = arg;
@@ -1975,30 +1975,57 @@ impl Sema<'_, '_> {
         out
     }
 
-    /// Whether non-type parameter type `pty`, which is not a reference as
-    /// declared, is one for argument `expr` given the written arguments
-    /// `args` for `params`: a type parameter of the same list given a
-    /// reference type (`D<int &, s>` for `template<class U, U v>`), or
-    /// `decltype(auto)` given a parenthesized lvalue (`DA<(s)>`,
-    /// [dcl.type.decltype]/1).
+    /// Whether the type `pty` of non-type parameter `p` of template
+    /// `tmpl`, which is not a reference as declared, is one for argument
+    /// `expr` given the written arguments `prior` before it: a type
+    /// parameter of the same list given a reference type (`D<int &, s>`
+    /// for `template<class U, U v>`), `decltype(auto)` given a
+    /// parenthesized lvalue (`DA<(s)>`, [dcl.type.decltype]/1), or a type
+    /// that substituting `prior` makes a reference (`typename id<U>::type`,
+    /// `ref_t<U>`, `typename pick<I>::type`) when none of them is
+    /// dependent or follows a parameter pack. That substitution runs in a
+    /// SFINAE frame: a failure is diagnosed where the argument is
+    /// converted, as before.
     fn reference_after_prior_args(
-        &self,
+        &mut self,
+        tmpl: DeclId,
         params: &[DeclId],
-        args: &[TemplateArg],
+        prior: &[TemplateArg],
+        p: DeclId,
         pty: QualType,
         expr: ExprId,
     ) -> bool {
         match self.ast.types.view(pty.ty()) {
             TypeView::TemplateTypeParm(d) => {
-                params.iter().position(|&p| p == d).and_then(|j| args.get(j)).is_some_and(
+                return params.iter().position(|&q| q == d).and_then(|j| prior.get(j)).is_some_and(
                     |&a| matches!(a.view(), ArgView::Type(t) if self.ast.types.is_reference(t)),
-                )
+                );
             }
             TypeView::Auto { keyword: kiln_ast::types::AutoKeyword::DecltypeAuto, .. } => {
-                self.ignore_parens(expr) != expr
+                return self.ignore_parens(expr) != expr;
             }
-            _ => false,
+            _ => {}
         }
+        if !self.is_instantiation_dependent_type(pty)
+            || prior.len() > params.len()
+            || prior.iter().any(|&a| {
+                !matches!(a.view(), ArgView::Type(_) | ArgView::Expr { .. } | ArgView::Template(_))
+                    || self.ast.types.arg_flags(a).intersects(TypeFlags::DEPENDENT)
+            })
+            || params[..prior.len()]
+                .iter()
+                .any(|&q| self.ast.template_parm(q).is_some_and(|x| x.pack))
+        {
+            return false;
+        }
+        let head = self.head_template(tmpl);
+        let depth = self.template_param_depth(head);
+        let loc = self.eloc(expr);
+        let kind = crate::templ::stack::FrameKind::DefaultArgChecking;
+        self.in_sfinae(kind, head, None, loc, |s| s.nttp_type(head, depth, p, prior, loc))
+            .is_some_and(|(r, failed)| {
+                failed.is_ok() && r.is_ok_and(|t| self.ast.types.is_reference(t))
+            })
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per kind of template named")]
