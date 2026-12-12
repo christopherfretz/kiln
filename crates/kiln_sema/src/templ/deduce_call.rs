@@ -1093,6 +1093,11 @@ impl Sema<'_, '_> {
             if pushed_cap {
                 self.nttp_resolve.capture.push(cap_frame);
             }
+            // The `NttpType` keys the explicit arguments open spell their
+            // prior arguments as these (spec/ast.md §18.14.13): written at
+            // the call, or formed when an enclosing substitution formed
+            // the call.
+            let formed = self.inst.stack.in_instantiation_record();
             let r = self.in_deduction_sfinae_frame(
                 FrameKind::ExplicitArgSubstitution,
                 ft,
@@ -1102,62 +1107,67 @@ impl Sema<'_, '_> {
                 true,
                 Some(dscope),
                 |s| {
-                    let mut wi = 0usize;
-                    for (i, &parm) in params.iter().enumerate() {
-                        let Some(&w) = written.get(wi) else { break };
-                        explicit_checked = i + 1;
-                        let prior: Vec<TemplateArg> = d.args[..i].to_vec();
-                        // An expanded parameter pack takes one argument per
-                        // element type ([temp.variadic]/5).
-                        if let Some(tys) = s.expanded_pack_types(parm) {
-                            let mut v = Vec::new();
-                            while let Some(&w) = written.get(wi).filter(|_| v.len() < tys.len()) {
-                                let ty = Some(tys[v.len()]);
-                                let Ok(a) =
-                                    s.check_expanded_pack_arg(ft, depth, parm, w, loc, &prior, ty)
-                                else {
-                                    bad = Some(i);
-                                    return;
-                                };
-                                v.push(a);
-                                wi += 1;
+                    s.with_conv_spelling(ft, formed, |s| {
+                        let mut wi = 0usize;
+                        for (i, &parm) in params.iter().enumerate() {
+                            let Some(&w) = written.get(wi) else { break };
+                            explicit_checked = i + 1;
+                            let prior: Vec<TemplateArg> = d.args[..i].to_vec();
+                            // An expanded parameter pack takes one argument per
+                            // element type ([temp.variadic]/5).
+                            if let Some(tys) = s.expanded_pack_types(parm) {
+                                let mut v = Vec::new();
+                                while let Some(&w) = written.get(wi).filter(|_| v.len() < tys.len())
+                                {
+                                    let ty = Some(tys[v.len()]);
+                                    let Ok(a) = s.check_expanded_pack_arg(
+                                        ft, depth, parm, w, loc, &prior, ty,
+                                    ) else {
+                                        bad = Some(i);
+                                        return;
+                                    };
+                                    v.push(a);
+                                    wi += 1;
+                                }
+                                let l = s.ast.types.arg_list(&v);
+                                d.args[i] = TemplateArg::pack(l);
+                                continue;
                             }
-                            let l = s.ast.types.arg_list(&v);
-                            d.args[i] = TemplateArg::pack(l);
-                            continue;
-                        }
-                        wi += 1;
-                        if is_pack(s, parm) {
-                            // [temp.arg.explicit]/9: the rest form a pack,
-                            // which deduction may extend.
-                            let mut v = Vec::new();
-                            for &w in &written[wi - 1..] {
-                                let Ok(a) = s.check_template_arg(ft, depth, parm, w, loc, &prior)
-                                else {
-                                    bad = Some(i);
-                                    return;
-                                };
-                                v.push(a);
+                            wi += 1;
+                            if is_pack(s, parm) {
+                                // [temp.arg.explicit]/9: the rest form a pack,
+                                // which deduction may extend.
+                                let mut v = Vec::new();
+                                for &w in &written[wi - 1..] {
+                                    let Ok(a) =
+                                        s.check_template_arg(ft, depth, parm, w, loc, &prior)
+                                    else {
+                                        bad = Some(i);
+                                        return;
+                                    };
+                                    v.push(a);
+                                }
+                                let l = s.ast.types.arg_list(&v);
+                                d.args[i] = TemplateArg::pack(l);
+                                wi = written.len();
+                                break;
                             }
-                            let l = s.ast.types.arg_list(&v);
-                            d.args[i] = TemplateArg::pack(l);
-                            wi = written.len();
-                            break;
+                            let Ok(a) = s.check_template_arg(ft, depth, parm, w, loc, &prior)
+                            else {
+                                bad = Some(i);
+                                return;
+                            };
+                            d.args[i] = match a.view() {
+                                ArgView::Type(q) => TemplateArg::ty(s.written_bare(q)),
+                                _ => a,
+                            };
                         }
-                        let Ok(a) = s.check_template_arg(ft, depth, parm, w, loc, &prior) else {
-                            bad = Some(i);
-                            return;
-                        };
-                        d.args[i] = match a.view() {
-                            ArgView::Type(q) => TemplateArg::ty(s.written_bare(q)),
-                            _ => a,
-                        };
-                    }
-                    // More arguments than an expanded pack and the parameters
-                    // after it take.
-                    if wi < written.len() {
-                        bad = Some(params.len().saturating_sub(1));
-                    }
+                        // More arguments than an expanded pack and the parameters
+                        // after it take.
+                        if wi < written.len() {
+                            bad = Some(params.len().saturating_sub(1));
+                        }
+                    });
                 },
             );
             if pushed_cap && let Some(cap) = self.nttp_resolve.capture.pop() {
@@ -2516,7 +2526,11 @@ impl Sema<'_, '_> {
             return Ok(());
         }
         let levels = self.prior_levels(ft, depth, &d.args);
-        let sat = self.check_constraints(ft, &constraints, &levels, sugared, loc);
+        let sp =
+            Self::sat_spelling_of(sugared, 0, false, kiln_ast::written_refs::SpellingRest::Deduced);
+        let sat = self.with_sat_spelling(sp, |s| {
+            s.check_constraints(ft, &constraints, &levels, sugared, loc)
+        });
         if self.sat_ok(sat) {
             return Ok(());
         }

@@ -33,6 +33,10 @@
 //! A separate matrix (`requal_diff_adl_call_qualification_matrix`, WP-5135)
 //! qualifies unqualified calls whose overload resolution ran
 //! argument-dependent lookup and checks every certified edit the same way.
+//!
+//! `requal_diff/dependent_calls.rs` (WP-5132) runs the same oracle over
+//! `respell_admissible` for dependent calls qualified in a non-dependent
+//! namespace (its own matrix is described there).
 
 #![forbid(unsafe_code)]
 
@@ -3094,3 +3098,6 @@ fn requal_diff_adl_call_qualification_matrix() {
         start.elapsed().as_secs_f64(),
     );
 }
+
+#[path = "requal_diff/dependent_calls.rs"]
+mod dependent_calls;

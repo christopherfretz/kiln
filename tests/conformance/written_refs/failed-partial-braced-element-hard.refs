@@ -1,0 +1,37 @@
+17:20-17:21  type  'T' -> T@17:17 in=declval@17:24
+20:44-20:45  type  'T' -> T@20:27 in=t@20:47
+20:52-20:54  type  'Ti' -> Ti@20:17 in=a@20:55
+20:61-20:62  expr  't' -> t@20:47 in=a@20:55
+20:73-20:74  expr  'a' -> a@20:55 in=mk@20:35
+21:45-21:46  type  'T' -> T@21:27 in=t@21:48
+21:53-21:55  type  'Ti' -> Ti@21:17 in=a@21:56
+21:61-21:62  expr  't' -> t@21:48 in=a@21:56
+21:72-21:73  expr  'a' -> a@21:56 in=mk2@21:35
+23:39-23:40  type  'T' -> T@23:17 in=H@23:37
+23:42-23:44  type  'Ti' -> Ti@23:26 in=H@23:37
+23:65-23:67  type  'Ti' -> Ti@23:26 in=H@23:37
+23:62-23:64  expr  'mk' -> (dependent) in=H@23:37 held def=1+adl
+23:62-23:64  expr  'mk' def=mk@20:35
+23:77-23:78  type  'T' -> T@23:17 in=H@23:37
+23:69-23:76  expr  'declval' -> (dependent) in=H@23:37 held def=1+adl
+23:69-23:76  expr  'declval' def=declval@17:24
+23:46-23:52  template  'void_t' -> void_t@18:27 in=H@23:37
+23:37-23:38  spec-target  'H' -> H@22:51 in=H@23:37
+25:40-25:41  type  'T' -> T@25:17 in=H2@25:37
+25:43-25:45  type  'Ti' -> Ti@25:26 in=H2@25:37
+25:67-25:69  type  'Ti' -> Ti@25:26 in=H2@25:37
+25:63-25:66  expr  'mk2' -> (dependent) in=H2@25:37 held def=1+adl
+25:63-25:66  expr  'mk2' def=mk2@21:35
+25:79-25:80  type  'T' -> T@25:17 in=H2@25:37
+25:71-25:78  expr  'declval' -> (dependent) in=H2@25:37 held def=1+adl
+25:71-25:78  expr  'declval' def=declval@17:24
+25:47-25:53  template  'void_t' -> void_t@18:27 in=H2@25:37
+25:37-25:39  spec-target  'H2' -> H2@24:51 in=H2@25:37
+27:11-27:12  type  'X' -> X@26:12 in=h@27:5
+27:14-27:16  type  'SV' -> SV@19:8 in=h@27:5
+27:9-27:10  nns  'H' -> H@22:51 in=h@27:5
+27:19-27:20  expr  'v' -> H<X, SV>::v@23:109 q=27:9 in=h@27:5
+28:13-28:14  type  'X' -> X@26:12 in=h2@28:5
+28:16-28:18  type  'SV' -> SV@19:8 in=h2@28:5
+28:10-28:12  nns  'H2' -> H2@24:51 in=h2@28:5
+28:21-28:22  expr  'v' -> H2<X, SV>::v@25:111 q=28:10 in=h2@28:5

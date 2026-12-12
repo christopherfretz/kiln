@@ -295,6 +295,19 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             return Err(R::NoNameToken);
         }
         let entry = refs.get(row);
+        if closed_qualified_call(self.ast, row, entry) {
+            // WP-5132: every element of the closed found set must project
+            // to one namespace.
+            let mut owner = None;
+            for element in refs.found_at_definition(row).map_or(&[][..], |set| set.decls) {
+                let element_owner = self.projected_owner(element.found)?;
+                if owner.is_some_and(|prev| prev != element_owner) {
+                    return Err(R::QualifierUnstable);
+                }
+                owner = Some(element_owner);
+            }
+            return owner.ok_or(R::NotNamespaceMember);
+        }
         if entry.flags & REF_DEPENDENT != 0 || entry.extra_flags & REF_WOULD_BE_DEPENDENT != 0 {
             return Err(R::DependentName);
         }
@@ -700,12 +713,16 @@ fn check_spelling(
     {
         return Err(RequalReason::UnsupportedForm);
     }
+    // A dependent call held by a type that can be mangled (spec/ast.md
+    // §18.12.8) keeps its spelling, as a mangled signature position does:
+    // the unresolved name's mangling encodes the written qualifier (WP-5132).
     if (replaced != 0 || rooted || !path.is_empty())
         && !qualified_function_symbol_is_stable(session.ast, terminal, head)
-        && session
-            .mangled_signature_positions
-            .get_or_init(|| SignaturePositions::new(session.ast, session.sm))
-            .contains(session.sm, session.sm.expansion_loc(head.range.lo))
+        && (head.held_by_mangled_type() == Some(true)
+            || session
+                .mangled_signature_positions
+                .get_or_init(|| SignaturePositions::new(session.ast, session.sm))
+                .contains(session.sm, session.sm.expansion_loc(head.range.lo)))
     {
         let written = written_name(session, id, row)?;
         if rooted != written.rooted
@@ -743,6 +760,61 @@ fn qualified_function_symbol_is_stable(ast: &Ast, id: WrittenRefId, row: &Writte
         && row
             .entity
             .is_some_and(|d| ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_none())
+}
+
+/// WP-5132: the callee of a dependent call whose name is qualified in a
+/// non-dependent namespace (`sys::f(t)`, `::f(t)`, `ns::operator+(a, b)`).
+/// A qualified name suppresses argument-dependent lookup
+/// ([basic.lookup.argdep]/1) and is not a dependent name
+/// ([temp.dep.general]/2, [temp.dep.candidate]), so the set its qualified
+/// lookup found at the definition ([basic.lookup.qual], [namespace.qual]) is
+/// every candidate any instantiation sees: the found set is closed (no
+/// `ADL`, no dependent base, no dependent using-declarator; spec/ast.md
+/// §18.12.2). Each qualifier component is a resolved namespace or namespace
+/// alias, and the name is written in file text.
+fn closed_qualified_call(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool {
+    let refs = &ast.written_refs;
+    let unknown = REF_UNRESOLVED | REF_INEXACT;
+    if row.role != RefRole::Expr
+        || row.flags & REF_DEPENDENT == 0
+        || row.flags & unknown != 0
+        || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+        || row.entity.is_some()
+        || row.held_by_mangled_type().is_none()
+        || !row.range.lo.is_file()
+        || !row.range.hi.is_file()
+        || !matches!(row.qualifier.link(), QualLink::Entry(_) | QualLink::Global)
+        || refs.adl_set(id).is_some()
+        || !refs.found_at_definition(id).is_some_and(|set| {
+            set.is_closed() && set.how == RefLookup::Qualified && !set.is_empty()
+        })
+    {
+        return false;
+    }
+    let mut current = id;
+    loop {
+        match refs.get(current).qualifier.link() {
+            QualLink::None | QualLink::Global => return true,
+            QualLink::Entry(q) if q.index() < current.index() => {
+                let qualifier = refs.get(q);
+                if qualifier.role != RefRole::Nns
+                    || qualifier.flags & (REF_DEPENDENT | unknown) != 0
+                    || qualifier.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+                    || refs.template_args(q).is_some()
+                    || !qualifier.entity.is_some_and(|d| {
+                        matches!(
+                            ast.decls.get(d).kind(),
+                            DeclKind::Namespace | DeclKind::NamespaceAlias
+                        )
+                    })
+                {
+                    return false;
+                }
+                current = q;
+            }
+            QualLink::Specifier | QualLink::Entry(_) => return false,
+        }
+    }
 }
 
 fn check_row_spelling(
@@ -902,6 +974,12 @@ fn check_namespace_spelling_impl(
         return Err(reason);
     }
     let qualifier: Vec<_> = path.iter().chain(suffix).copied().collect();
+    if !rooted && qualifier.is_empty() && closed_qualified_call(session.ast, id, row) {
+        // Unqualified, the callee becomes a dependent name: lookup at each
+        // instantiation adds argument-dependent candidates
+        // ([temp.dep.candidate], [basic.lookup.argdep]/1).
+        return Err(R::DependentName);
+    }
     let scopes = check_edit_site_with_boundary(
         session,
         id,
@@ -1818,6 +1896,9 @@ fn original_found_set(
     let ast = session.ast;
     let refs = &ast.written_refs;
     let lookup = session.original_lookup()?;
+    if closed_qualified_call(ast, id, row) {
+        return closed_call_found_set(session, id, original, (enclosing, kind));
+    }
     let entity = row.entity.ok_or(match row.role {
         RefRole::Elaborated => R::FriendDeclares,
         RefRole::SpecTarget | RefRole::Redecl => R::DeclaratorId,
@@ -1865,6 +1946,69 @@ fn original_found_set(
             Ok(original_set)
         }
     }
+}
+
+/// WP-5132: the found set of a [`closed_qualified_call`] (spec/ast.md
+/// §18.12), which every instantiation selects from. It must agree with the
+/// recorded routes, when complete, and with qualified lookup re-run at the
+/// written site under the original view, so the set the edited spelling is
+/// compared with is the one the definition saw: declarations after the
+/// definition are in neither ([temp.res.general]/1, [temp.nondep]).
+fn closed_call_found_set(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    original: &WrittenName,
+    (enclosing, kind): (DeclId, LookupKind),
+) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let lookup = session.original_lookup()?;
+    let set = refs.found_at_definition(id).ok_or(R::DependentName)?;
+    let mut recorded: Vec<_> = set
+        .decls
+        .iter()
+        .map(|e| found_key(ast, lookup, kind, e.decl, e.found))
+        .collect::<Option<_>>()
+        .ok_or(R::NoEvidence)?;
+    recorded.sort_unstable();
+    recorded.dedup();
+    match refs.route_state(id) {
+        RouteState::Complete => {
+            if refs.route_flags(id) & ROUTES_AMBIGUOUS != 0 {
+                return Err(R::NoEvidence);
+            }
+            let mut routed = Vec::new();
+            for route in refs.routes(id) {
+                if !matches!(route.kind, RouteKind::Qualified { .. }) {
+                    return Err(R::HiddenEntity);
+                }
+                let decl = ast.strip_shadow(route.found);
+                routed.push(found_key(ast, lookup, kind, decl, route.found).ok_or(R::NoEvidence)?);
+            }
+            routed.sort_unstable();
+            routed.dedup();
+            if routed != recorded {
+                return Err(R::NoEvidence);
+            }
+        }
+        RouteState::Incomplete | RouteState::NotInScope => {}
+    }
+    let before = lookup
+        .lookup(
+            original.start,
+            enclosing,
+            &original.qualifier,
+            original.rooted,
+            original.name,
+            kind,
+        )
+        .map_err(|_| R::NoEvidence)?
+        .ok_or(R::NoEvidence)?;
+    if found_set(ast, lookup, kind, &before.found).as_deref() != Some(recorded.as_slice()) {
+        return Err(R::NoEvidence);
+    }
+    Ok(recorded)
 }
 
 fn lexical_opening(session: &RequalSession<'_, '_>, at: Loc) -> Result<DeclId, RequalReason> {
@@ -1931,7 +2075,9 @@ fn lookup_kind(
     declarative: bool,
 ) -> Result<(LookupKind, bool), RequalReason> {
     use RequalReason as R;
-    if row.flags & REF_DEPENDENT != 0 || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0 {
+    if (row.flags & REF_DEPENDENT != 0 || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0)
+        && !closed_qualified_call(ast, id, row)
+    {
         return Err(R::DependentName);
     }
     if row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
@@ -1991,8 +2137,9 @@ fn written_name(
     let mut inexact = false;
     let (start, rooted) = loop {
         let row = refs.get(current);
-        dependent |=
-            row.flags & REF_DEPENDENT != 0 || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0;
+        dependent |= (row.flags & REF_DEPENDENT != 0
+            || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0)
+            && !(current == id && closed_qualified_call(session.ast, id, row));
         inexact |= row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0;
         if refs.tilde(current).is_some() {
             return Err(R::NoNameToken);
@@ -2110,12 +2257,28 @@ fn written_terminal_name(
     if first.span == row.range && rest.is_empty() {
         return Ok((DeclName::ident(lead), lead));
     }
+    let closed_call = closed_qualified_call(ast, id, row);
     if lead.as_str(ast.symbols()) != "operator"
         || first.span.lo != row.range.lo
         || rest.last().is_none_or(|last| last.span.hi != row.range.hi)
-        || !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget)
+        || !(matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) || closed_call)
     {
         return Err(R::UnsupportedForm);
+    }
+    if closed_call {
+        // WP-5132: a qualified operator-function-id or literal-operator-id
+        // callee (`ns::operator+(a, b)`) names what every element of its
+        // closed found set is named; its tokens are retained verbatim.
+        let set = ast.written_refs.found_at_definition(id).ok_or(R::NoEvidence)?;
+        let mut names = set.decls.iter().map(|e| ast.decls.get(e.decl).name());
+        let name = names.next().ok_or(R::NoEvidence)?;
+        if names.any(|other| other != name) {
+            return Err(R::NoEvidence);
+        }
+        return match ast.names.view(name) {
+            DeclNameView::Operator(_) | DeclNameView::LiteralOperator(_) => Ok((name, lead)),
+            _ => Err(R::NoNameToken),
+        };
     }
     // The full terminal spelling is retained verbatim. A specialization
     // target names the selected entity, while a redeclaration can use the
