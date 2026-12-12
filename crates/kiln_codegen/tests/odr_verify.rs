@@ -49,7 +49,9 @@ fn faults(src: &str) -> (Vec<String>, Vec<String>) {
         .filter(|d| d.id() == Some(DiagId::drv_verify_odr_uses))
         .map(|d| {
             let m = d.message();
-            m.strip_prefix("kiln internal check failed (odr-use records): ").unwrap_or(&m).to_owned()
+            m.strip_prefix("kiln internal check failed (odr-use records): ")
+                .unwrap_or(&m)
+                .to_owned()
         })
         .collect();
     (v1.into_iter().map(|d| d.message).collect(), v2)

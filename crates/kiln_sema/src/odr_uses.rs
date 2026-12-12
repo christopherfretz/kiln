@@ -4,8 +4,8 @@
 
 use kiln_ast::decl::DeclFlags;
 use kiln_ast::expr::{CastKind, ExprKind};
-use kiln_ast::{DeclId, ExprId};
 use kiln_ast::odr_uses::{self, OdrUseKind};
+use kiln_ast::{DeclId, ExprId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -272,12 +272,8 @@ impl Sema<'_, '_> {
             self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
         }
         for q in queued {
-            let is_ref = self
-                .ast
-                .decls
-                .get(q.d)
-                .ty()
-                .is_some_and(|t| self.ast.types.is_reference(t));
+            let is_ref =
+                self.ast.decls.get(q.d).ty().is_some_and(|t| self.ast.types.is_reference(t));
             if (is_ref || constant.contains(&q.e)) && self.usable_in_constant_expressions(q.d) {
                 continue;
             }

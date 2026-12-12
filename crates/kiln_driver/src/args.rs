@@ -3079,8 +3079,7 @@ impl Args {
     /// `KILN_VERIFY_ODR_USES=1` (spec/ast.md §29.6.10).
     #[must_use]
     pub fn verify_odr_uses(&self) -> bool {
-        !self.odr_uses_off
-            && (self.dump_odr_uses || crate::env::verify_odr_uses(&self.env))
+        !self.odr_uses_off && (self.dump_odr_uses || crate::env::verify_odr_uses(&self.env))
     }
 
     /// `-fno-builtin` or `-ffreestanding` is in effect: no library

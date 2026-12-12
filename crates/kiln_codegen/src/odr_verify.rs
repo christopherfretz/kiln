@@ -42,8 +42,7 @@ impl Cg<'_> {
             return;
         }
         let em = self.em();
-        let not_used =
-            |d: DeclId| ast.odr_use(d).is_some_and(|a| a.state == OdrUseState::NotUsed);
+        let not_used = |d: DeclId| ast.odr_use(d).is_some_and(|a| a.state == OdrUseState::NotUsed);
         let mut faults: Vec<(DeclId, &'static str)> = Vec::new();
         for (&first, &f) in &self.fns {
             if self.m.resolve(Value::func(f)) != Value::func(f)
@@ -66,11 +65,8 @@ impl Cg<'_> {
             if self.m.resolve(Value::global(g)) != Value::global(g) || !not_used(first) {
                 continue;
             }
-            let local = ast
-                .decls
-                .get(first)
-                .ctx()
-                .is_some_and(|c| ast.decls.get(c).kind().is_function());
+            let local =
+                ast.decls.get(first).ctx().is_some_and(|c| ast.decls.get(c).kind().is_function());
             if self.m.is_declaration_value(Value::global(g)) {
                 faults.push((first, "declared by the module"));
             } else if !local

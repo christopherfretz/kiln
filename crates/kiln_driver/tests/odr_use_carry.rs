@@ -48,10 +48,8 @@ fn kiln(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
     let all = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(!all.contains("panicked"), "kiln++ {args:?} panicked:\n{all}");
     let restored = all.lines().any(|l| l.starts_with("snapshot-timing: restore "));
-    let stderr: String = all
-        .split_inclusive('\n')
-        .filter(|l| !l.starts_with("snapshot-timing:"))
-        .collect();
+    let stderr: String =
+        all.split_inclusive('\n').filter(|l| !l.starts_with("snapshot-timing:")).collect();
     Out {
         code: o.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -125,7 +123,8 @@ fn pch_dir(name: &str) -> scratch::ScratchDir {
 fn a_recorded_pch_answers_as_the_header_as_text() {
     let d = pch_dir("odr-pch-recorded");
     ok(&d, &["-fkiln-odr-uses", "-x", "c++-header", "h.h", "-o", "h.pch"], &[]);
-    let pch = ok(&d, &["-fsyntax-only", "-fkiln-dump-odr-uses", "-include-pch", "h.pch", "use.cpp"], &[]);
+    let pch =
+        ok(&d, &["-fsyntax-only", "-fkiln-dump-odr-uses", "-include-pch", "h.pch", "use.cpp"], &[]);
     assert!(pch.restored, "the consumer restores the snapshot:\n{}", pch.stderr);
     assert_eq!(pch.stderr, "");
     assert_eq!(pch.stdout, text_dump(&d), "-include-pch vs the header as text");
@@ -145,7 +144,8 @@ fn a_recorded_pch_answers_as_the_header_as_text() {
 fn a_consumer_that_records_refuses_a_pch_without_records() {
     let d = pch_dir("odr-pch-unrecorded");
     ok(&d, &["-x", "c++-header", "h.h", "-o", "h.pch"], &[]);
-    let pch = ok(&d, &["-fsyntax-only", "-fkiln-dump-odr-uses", "-include-pch", "h.pch", "use.cpp"], &[]);
+    let pch =
+        ok(&d, &["-fsyntax-only", "-fkiln-dump-odr-uses", "-include-pch", "h.pch", "use.cpp"], &[]);
     assert!(!pch.restored, "the snapshot is refused");
     assert!(
         pch.stderr.contains("was built with a different configuration (odr-use records differ)"),
