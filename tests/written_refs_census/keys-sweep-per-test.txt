@@ -721,6 +721,7 @@ tests/conformance/written_refs/subst-partial-two.cpp unrecorded-selection=3
 tests/conformance/written_refs/subst-partial-type-occurrences.cpp unrecorded-selection=7
 tests/conformance/written_refs/subst-partial-zero-rows.cpp unrecorded-selection=2
 tests/conformance/written_refs/subst-pure-dependent-values.cpp unrecorded-selection=5
+tests/conformance/written_refs/subst-spelling-paths.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-var-init-closed-grammar-charge-values.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-var-init-owner-typedef-cast.cpp unswept:spec-replay=2 unrecorded-selection=6
