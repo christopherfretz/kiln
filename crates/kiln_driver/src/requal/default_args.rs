@@ -121,12 +121,10 @@ fn reached_scopes(
                     .map(|&m| ast.primary_context(ast.redecl_context(m))),
             );
         },
-        |n, _| match declarations_in(ast, n, name, entity, &mut scopes) {
-            Ok(found) => found,
-            Err(_) => {
-                failed = true;
-                true
-            }
+        |n, _| {
+            let found = declarations_in(ast, n, name, entity, &mut scopes);
+            failed |= found.is_err();
+            found.unwrap_or(true)
         },
     );
     if failed {
