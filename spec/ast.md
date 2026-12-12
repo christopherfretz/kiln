@@ -15566,8 +15566,8 @@ sugared argument lists are the ones the conversion interned anyway (the
 `types.args` counts do not move), nothing is stored per argument, and items
 are computed only when queried. Keys off: nothing. Measured on
 `<bits/stdc++.h>` at `-std=c++26` with keys on: 5,532 keys, `written_refs.subst`
-+186,816 bytes live and +229,376 reserved (the hash table's growth), the
-whole heap +0.19 MB; maximum RSS moves by +0.1 to +0.9 MB between builds,
++280,224 bytes live and +344,064 reserved (the hash table's growth), the
+whole heap +0.28 MB; maximum RSS moves by +0.1 to +0.9 MB between builds,
 within the ±0.8 MB that a build's code layout alone moves it on a trivial
 file with keys off.
 
