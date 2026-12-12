@@ -449,7 +449,7 @@ template<> struct legacy::KT<int> { Tm<int> t; };\n";
         Some((
             "template<> struct acme::Tm<int>",
             "template<> struct legacy::Tm<int>",
-            "no struct named 'Tm'",
+            "no template named 'Tm'",
         )),
     );
 }
