@@ -3186,14 +3186,14 @@ impl Sema<'_, '_> {
         if let Some((lo, hi)) = d.trailing_return_refs {
             push(lo, hi, RegionPart::ReturnType, 0);
         }
-        if let Some(all) = self.member_partial_args_span(d) {
-            spans.push(all);
-        }
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         spans.dedup();
         if !spans.iter().any(|s| s.part != RegionPart::Constraint) {
             spans.push(RegionSpan { lo: 0, hi: 0, part: RegionPart::ReturnType, index: 0 });
         }
+        // A member's repeated partial arguments are for coverage queries.
+        // They cannot replace the empty signature marker of a deduction.
+        spans.extend(self.member_partial_args_span(d));
         if overflowed || spans.len() > usize::from(u16::MAX) {
             self.ast.written_refs.clear_subst_region(tmpl);
             return;
