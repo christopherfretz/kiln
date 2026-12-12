@@ -13675,10 +13675,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   behind it, and the edges that do appear can differ between orders and twins, so a consumer decides
   on the verdict (`cert=`), never on the presence of an edge. A late charge does not reach a settled
   bit: a key marked `diverged` (§18.14.12) after an extent conserved it as certified charges its own
-  account and its key consumers, not the extent's readers. This is a known limit (WP-5107): a
-  declaration whose initializer makes a failed deduction that a later, same-identity attempt marks
-  diverged keeps a clear bit, and a key reading the declaration stays certified. The census counts
-  late charges (`census-late-charges`; 0 in the header TUs). **A charged child placed under its parent.** For a holder
+  account and its key consumers, not the extent's readers. This is a known limit, which WP-5121
+  fixes. Its general form is a failed attempt conserved as certified into the bit of an entity that
+  relied on it, then marked diverged by a later attempt at the same identity: a failed (SFINAE)
+  candidate in a function template specialization's declared return type (`template <class T> auto
+  g(T t) -> decltype(probe(t));`, whose `probe` candidate fails on a name that a later declaration
+  makes viable) is conserved into that specialization's bit, and so is a failed deduction in a
+  declaration's initializer. A consumer that finds the specialization in the function specialization
+  memo reads only the clear bit and stays certified, even when it is formed after the divergence, so
+  the order of consumers does not matter. The census counts late charges (`census-late-charges`) in
+  the unit that parses the divergence only: a unit that restores a PCH snapshot or imports a module
+  whose producer saw the divergence shows 0 (0 in the header TUs). **A charged child placed under its parent.** For a holder
   that is a key this is also visible as an edge. A recording key that
   closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
   delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
@@ -15254,8 +15261,9 @@ special-member, type-trait, and partial-specialization match attempts:
   `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>`,
   `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`, and (WP-5107)
   `census-late-charges <count>`: the keys marked `diverged` after an extent
-  conserved them as certified (§18.14.11; parse-local, not carried by a
-  snapshot or image), which the census reports as `late-charges=<n>` when
+  conserved them as certified (§18.14.11, a known limit until WP-5121;
+  parse-local, not carried by a snapshot or image, so a PCH or module
+  producer's late charges show 0 in its consumers), which the census reports as `late-charges=<n>` when
   not zero and ratchets (it may only fall).
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and

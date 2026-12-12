@@ -5,9 +5,9 @@
 // (rule K) and the consumer reads the bit (rule O). Static member function,
 // member function, member function template, typedef, base, field, nested
 // class and variable, each also reached through a function call. The
-// static data member, default argument and exception specification forms
-// are on-demand parts: charged in the clean twin too (a known limit,
-// WP-5105).
+// static data member, default argument and exception specification forms,
+// read directly and through a call, are on-demand parts: charged in the
+// clean twin too (a known limit, WP-5105).
 // The size twins replace `sizeof(int)` in `W` by `sizeof(long)`, which flips
 // `D6`'s unrecorded base (a `noexcept` read) and with it every value below
 // (`want`); the clean twin replaces `using Hold = D6;` by `D6C`, a fully
@@ -155,8 +155,36 @@ template <class T> auto f4_var_call_g(T) -> decltype(f4_var_call_v<T>);
 template <class T> using f4_var_call_A = IC<int, decltype(f4_var_call_g(T()))::value + 0>;
 static_assert(f4_var_call_A<int>::value == want);
 
+struct f4_fn_call;
+template <class T> struct f4_fn_call_B { auto get() -> IC<int, PS<T, f4_fn_call>::value>; };
+template <class T> auto f4_fn_call_g(T) -> decltype(f4_fn_call_B<T>().get());
+template <class T> using f4_fn_call_A = IC<int, decltype(f4_fn_call_g(T()))::value + 0>;
+static_assert(f4_fn_call_A<int>::value == want);
+
+struct f4_memtmpl_call;
+template <class T> struct f4_memtmpl_call_B {
+  template <class U> static auto get(U) -> IC<int, PS<T, f4_memtmpl_call>::value>;
+};
+template <class T> auto f4_memtmpl_call_g(T t) -> decltype(f4_memtmpl_call_B<T>::get(t));
+template <class T> using f4_memtmpl_call_A = IC<int, decltype(f4_memtmpl_call_g(T()))::value + 0>;
+static_assert(f4_memtmpl_call_A<int>::value == want);
+
 struct f4_static_call;
 template <class T> struct f4_static_call_B { static constexpr int v = PS<T, f4_static_call>::value; };
 template <class T> auto f4_static_call_g(T) -> IC<int, f4_static_call_B<T>::v>;
 template <class T> using f4_static_call_A = IC<int, decltype(f4_static_call_g(T()))::value + 0>;
 static_assert(f4_static_call_A<int>::value == want);
+
+struct f4_defarg_call;
+template <class T> struct f4_defarg_call_B {
+  static constexpr int get(int x = PS<T, f4_defarg_call>::value) { return x; }
+};
+template <class T> auto f4_defarg_call_g(T) -> IC<int, f4_defarg_call_B<T>::get()>;
+template <class T> using f4_defarg_call_A = IC<int, decltype(f4_defarg_call_g(T()))::value + 0>;
+static_assert(f4_defarg_call_A<int>::value == want);
+
+struct f4_excspec_call;
+template <class T> struct f4_excspec_call_B { static void get() noexcept(PS<T, f4_excspec_call>::value == 1); };
+template <class T> auto f4_excspec_call_g(T) -> IC<int, noexcept(f4_excspec_call_B<T>::get()) ? 1 : 2>;
+template <class T> using f4_excspec_call_A = IC<int, decltype(f4_excspec_call_g(T()))::value + 0>;
+static_assert(f4_excspec_call_A<int>::value == want);
