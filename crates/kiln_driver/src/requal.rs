@@ -63,7 +63,9 @@ pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
-pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
+pub use split::{
+    OpeningWrapSegment, RenameRulePlan, RenameRuleRefusal, SplitSegmentRefusal, rename_rule_plan,
+};
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
 
@@ -197,6 +199,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Other names in an edited declaration and the remaining edits require
     /// their own checks.
     ///
+    /// A nested opening selects the top-level opening that contains it.
+    /// Use [`Self::with_nested_split_segments`] to rename a nested namespace.
+    ///
     /// # Errors
     /// An opening rename, insertion boundary, or directive binding is uncertain.
     pub fn with_retained_openings(
@@ -246,7 +251,40 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
-        split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
+        split::build_split_session(ast, sm, pp, None, edited_openings, segments, new_root, added)
+    }
+
+    /// [`Self::with_split_segments`] for a rename of namespace `root` at any
+    /// depth (WP-5164). `root` is any opening of the renamed namespace; its
+    /// lexical openings are the root openings of the plan, and `new_name`
+    /// must be new in the namespace that encloses `root`. The destination is
+    /// a member of that same namespace: only the name of `root` changes.
+    ///
+    /// # Errors
+    /// As [`Self::with_split_segments`], with root openings in place of
+    /// top-level openings.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_nested_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        root: DeclId,
+        edited_openings: &[DeclId],
+        segments: &[OpeningWrapSegment],
+        new_name: Symbol,
+        added: &[AddedUsingDirective<'_>],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        if ast.decls.get(root).kind() != DeclKind::Namespace {
+            return Err(SplitSegmentRefusal {
+                segment: None,
+                opening: Some(root),
+                boundary: None,
+                decl: Some(root),
+                reason: RequalReason::UnsupportedForm,
+            });
+        }
+        let root = Some(ast.primary_context(root));
+        split::build_split_session(ast, sm, pp, root, edited_openings, segments, new_name, added)
     }
 
     /// Gives the tag-specific refusal at a file-spelled name location.
@@ -610,7 +648,7 @@ pub fn requal_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    check_spelling(session, row, 0, target, rooted, false)
+    check_spelling(session, row, 0, target, rooted, false, None)
 }
 
 /// Checks replacing the first `replaced` named qualifier components of a
@@ -627,7 +665,7 @@ pub fn respell_admissible(
     target: NsRef,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    check_spelling(session, row, replaced, target, rooted, true)
+    check_spelling(session, row, replaced, target, rooted, true, None)
 }
 
 /// Checks replacing the first `replaced` named qualifier components of `row`
@@ -646,16 +684,68 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    let target = projected_respell_target(session, row, replaced)?;
+    respell_admissible(session, row, replaced, target, rooted)
+}
+
+/// Checks replacing the first `replaced` named qualifier components of a
+/// written name with the caller's components `written` (WP-5164), with a
+/// leading `::` when `rooted`. The components need not be `target`'s path
+/// from the translation unit: a spelling that starts at an enclosing
+/// namespace of the site (`acme::f` inside the namespace that holds `acme`),
+/// omits an inline namespace, or keeps a written alias certifies when the
+/// edited program's lookup at the site resolves it to `target` and the name
+/// keeps its meaning, by the checks of [`respell_admissible`].
+///
+/// # Errors
+/// Returns the first reason why the proposed spelling cannot be certified.
+pub fn respell_admissible_written(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    written: &[Symbol],
+    rooted: bool,
+) -> Result<(), RequalReason> {
+    if written.is_empty() {
+        return Err(RequalReason::UnsupportedForm);
+    }
+    check_spelling(session, row, replaced, target, rooted, true, Some(written)).map(|_| ())
+}
+
+/// The target [`respell_admissible_projected`] gives `row`, for a caller
+/// that proposes its own spelling of it (WP-5164).
+///
+/// # Errors
+/// The projected target cannot be determined.
+pub fn projected_respell_target(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+) -> Result<NsRef, RequalReason> {
     let whole = if session.opening_split {
         split::whole_nomination_target(session, row, replaced)?
     } else {
         None
     };
-    let target = match whole {
-        Some(nominee) => nominee,
-        None => session.projected_ref_owner(row)?,
-    };
-    respell_admissible(session, row, replaced, target, rooted)
+    match whole {
+        Some(nominee) => Ok(nominee),
+        None => session.projected_ref_owner(row),
+    }
+}
+
+/// The components a query writes for `target`: the caller's proposal, or
+/// the target's path.
+fn spelling_path(
+    lookup: &NamespaceLookupAt<'_, '_>,
+    target: NsRef,
+    proposed: Option<&[Symbol]>,
+) -> Result<Vec<Symbol>, RequalReason> {
+    use RequalReason as R;
+    if let Some(proposed) = proposed {
+        return Ok(proposed.to_vec());
+    }
+    lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)
 }
 
 struct WrittenName {
@@ -681,16 +771,18 @@ fn check_spelling(
     target: NsRef,
     rooted: bool,
     declarative: bool,
+    proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    let _certified = landing::certify(session, id, (replaced, target, rooted, declarative))?;
+    let _certified =
+        landing::certify(session, id, (replaced, target, rooted, declarative), proposed)?;
     if declarative
         && session.opening_split
         && let Some(path) =
-            split::renamed_directive_spelling(session, id, replaced, target, rooted)?
+            split::renamed_directive_spelling(session, id, replaced, target, rooted, proposed)?
     {
         return Ok(path);
     }
-    let path = check_row_spelling(session, id, replaced, target, rooted, declarative)?;
+    let path = check_row_spelling(session, id, replaced, target, rooted, declarative, proposed)?;
     let refs = &session.ast.written_refs;
     let row = refs.get(id);
     let terminal = session.written_terminal(id);
@@ -703,7 +795,8 @@ fn check_spelling(
     {
         // A qualifier's own lookup does not certify a changed declarator.
         // Keep checking GCC portability and signature stability for friend and identity queries.
-        let complete = check_row_spelling(session, terminal, replaced, target, rooted, true);
+        let complete =
+            check_row_spelling(session, terminal, replaced, target, rooted, true, proposed);
         if declarator && (replaced != 0 || rooted || !path.is_empty() || session.opening_split)
             || matches!(
                 complete,
@@ -719,7 +812,7 @@ fn check_spelling(
         // non-namespace member step (or terminal) in the qualified chain.
         let member_step = session.written_member_after_ns(id);
         if member_step != id {
-            check_row_spelling(session, member_step, replaced, target, rooted, true)?;
+            check_row_spelling(session, member_step, replaced, target, rooted, true, proposed)?;
         }
     }
     if head.role == RefRole::UsingDecl
@@ -842,6 +935,7 @@ fn check_row_spelling(
     target: NsRef,
     rooted: bool,
     declarative: bool,
+    proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
     if id.index() >= session.ast.written_refs.len() {
         return Err(RequalReason::NoNameToken);
@@ -857,7 +951,7 @@ fn check_row_spelling(
             && (!session.opening_split && session.cf.is_empty()
                 || !written_builtin_conversion_type(session, row)?)
         {
-            return check_namespace_spelling(session, id, replaced, target, rooted, true);
+            return check_namespace_spelling(session, id, replaced, target, rooted, true, proposed);
         }
         if let Some(class) = member_declarator_class(session, terminal, row)?
             && id.index() >= class.index()
@@ -884,10 +978,11 @@ fn check_row_spelling(
                 target,
                 rooted,
                 NamespaceSpelling::Member { member, boundary: true },
+                proposed,
             );
         }
     }
-    check_namespace_spelling(session, id, replaced, target, rooted, declarative)
+    check_namespace_spelling(session, id, replaced, target, rooted, declarative, proposed)
 }
 
 fn check_namespace_spelling(
@@ -897,8 +992,10 @@ fn check_namespace_spelling(
     target: NsRef,
     rooted: bool,
     declarative: bool,
+    proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
     if declarative
+        && proposed.is_none()
         && replaced == 0
         && !rooted
         && target == NsRef::Real(session.ast.tu)
@@ -914,6 +1011,7 @@ fn check_namespace_spelling(
         target,
         rooted,
         NamespaceSpelling::Ordinary { declarative },
+        proposed,
     )
 }
 
@@ -945,6 +1043,7 @@ fn check_namespace_spelling_impl(
     target: NsRef,
     rooted: bool,
     spelling: NamespaceSpelling,
+    proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
     use RequalReason as R;
     let (declarative, member, check_boundary, keep_root) = match spelling {
@@ -960,7 +1059,9 @@ fn check_namespace_spelling_impl(
         if !declarative {
             return Err(R::DeclarativeRow);
         }
-        return check_conversion_spelling(session, row, &original, replaced, target, rooted);
+        return check_conversion_spelling(
+            session, row, &original, replaced, target, rooted, proposed,
+        );
     }
     // WP-5135: a call whose lookup ran argument-dependent lookup can be
     // certified once qualified, by its candidates (`adl_call`).
@@ -977,7 +1078,7 @@ fn check_namespace_spelling_impl(
     {
         kind = LookupKind::Tag;
     }
-    let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
+    let path = spelling_path(lookup, target, proposed)?;
     let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
     let rooted = rooted || (unchanged && original.rooted);
     if adl_call && !rooted && path.is_empty() {
@@ -1507,6 +1608,7 @@ fn check_conversion_spelling(
     replaced: u8,
     target: NsRef,
     rooted: bool,
+    proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
     use RequalReason as R;
     if row.role != RefRole::Redecl || usize::from(replaced) >= original.qualifier.len() {
@@ -1532,7 +1634,7 @@ fn check_conversion_spelling(
     {
         return Err(R::NoEvidence);
     }
-    check_row_spelling(session, class_ref, replaced, target, rooted, true)
+    check_row_spelling(session, class_ref, replaced, target, rooted, true, proposed)
 }
 
 fn written_builtin_conversion_type(

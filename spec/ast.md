@@ -4208,8 +4208,8 @@ collected once per unit, filtered by nominee) and resolves no other
 directive's nomination, so a session in which no directive nominates a renamed
 namespace costs about what it did before. A directive also dangles when
 it is written in a macro expansion, or when its nominee keeps a part on the
-`Retained` side (that part is then what its text finds). Namespace aliases keep
-resolving by their text.
+`Retained` side (that part is then what its text finds). The corresponding
+rule for namespace aliases is described below.
 
 `NamespaceLookupAt::split_directive_nominee` returns the namespace a written
 directive nominates in the projection. `split_directive_renamed` returns the
@@ -4254,6 +4254,64 @@ so a target that stayed refuses with `QualifierUnstable` instead of
 `NoEvidence`. The in-place declarator queries (`respell_out_of_line_in_place`
 and the other two) still refuse a retained directive that would dangle. The
 edit they certify does not respell that directive.
+
+###### Renaming a namespace below the top level (WP-5164)
+
+`RequalSession::with_nested_split_segments(ast, sm, pp, root,
+edited_openings, segments, new_name, added)` takes the renamed namespace
+as an input to the segmented split. The root `R` must be a named,
+non-inline namespace, given by its declaration or any of its openings.
+The destination is a namespace named `new_name` in the semantic parent
+`E` of `R`. Its descendants mirror the moved namespaces below `R`.
+`with_split_segments` and `with_retained_openings` choose the outermost
+namespace of the submitted lexical openings.
+
+The new name must be an identifier of the dialect. A declaration with
+that name in `E` or its inline namespace set at the end of the unit
+refuses with `QualifierUnstable`. A root with no stable lexical opening
+refuses with the opening named. An opening of `R` can be either a
+namespace-definition or one component of a nested namespace-definition.
+A cut closes and reopens the brace groups from the root group down to
+the opening that contains the cut. Any component above `R` that shares
+its braces is written again with its own name and has no new projected
+opening.
+
+`rename_rule_plan(ast, sm, from, to)` builds the root, destination name,
+edited openings, and segments for a rule written as two paths from the
+translation unit. The source path resolves through namespace members and
+inline namespaces. The changed component identifies `R`. A rule
+changing its last component moves each root opening whole. When an
+earlier component changes, the moved text is each opening of the
+namespace named by `from`. A shared brace group moves whole. Otherwise,
+the moved segment bounds the member that opens that group, with
+neighboring moved members sharing a segment when only whitespace
+separates them. The plan reports `RenameRuleRefusal` for an unchanged
+path, a depth change, several changed components, an alias, an ambiguous
+or non-namespace component, or an opening that lacks evidence. Passing
+the plan to the session constructor checks the proposed edits.
+
+###### Caller-proposed qualifier spellings (WP-5164)
+
+`respell_admissible_written(session, row, replaced, target, written,
+rooted)` checks replacing the first `replaced` named qualifier components
+with the non-empty `written` components, preceded by `::` when rooted.
+The components must resolve to `target` at the site. As for
+`respell_admissible`, the completed name must keep its found set and
+owner. A macro landing certificate records the proposed components as part
+of its lookup identity, so each spelling is checked for all its copies.
+
+`projected_respell_target(session, row, replaced)` returns the target
+`respell_admissible_projected` uses. `NamespaceLookupAt::tail_path` gives
+the portion of a target path below the nearest unnamed namespace, or the
+full named path when there is no unnamed enclosing namespace. The session
+tries relative tails when checking whether a renamed directive's
+nomination can be respelled.
+
+A namespace alias written in file text follows a nominee that moves
+whole if one respelling of its written target certifies. The dangling
+check includes aliases and directives in the same pass. A lookup
+through an alias whose target cannot be respelled uses that alias's
+written target in the projection.
 
 `AddedUsingDirective` carries `at_boundary: Option<BoundarySide>`
 (`EndsSegment` or `StartsSegment`). When `at` coincides with a segment boundary

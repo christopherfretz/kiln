@@ -121,7 +121,7 @@ pub fn respell_member_declarator_admissible(
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
     // KM-3: only the unrooted form edits nothing but the namespace prefix.
     let _certified = if form == MemberDeclaratorForm::Unrooted {
-        super::landing::certify(session, id, (replaced, target, false, true))?
+        super::landing::certify(session, id, (replaced, target, false, true), None)?
     } else {
         None
     };
@@ -143,6 +143,7 @@ pub fn respell_member_declarator_admissible(
                     member: (!session.cf.is_empty()).then_some(declarator.member),
                     boundary: false,
                 },
+                None,
             )
         },
         |at| {

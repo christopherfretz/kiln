@@ -72,6 +72,190 @@ impl SplitSegmentRefusal {
     }
 }
 
+/// The lexical opening edits for a single changed component of a
+/// namespace rule. Pass these inputs to
+/// [`RequalSession::with_nested_split_segments`] to check the projection.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RenameRulePlan {
+    /// Canonical namespace whose name changes.
+    pub root: DeclId,
+    /// Replacement for that namespace's component.
+    pub new_name: Symbol,
+    /// Physical openings for which the plan supplies explicit segments.
+    pub edited_openings: Vec<DeclId>,
+    /// Tiling of those openings, with the rule's selected text marked moved.
+    pub segments: Vec<OpeningWrapSegment>,
+}
+
+/// A rule that cannot describe an in-place namespace split.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RenameRuleRefusal {
+    /// Both paths write the same names.
+    Identity,
+    /// The rule adds or removes an enclosing namespace.
+    DepthChanges,
+    /// More than one component changes.
+    SeveralComponents,
+    /// The zero-based source component does not name a namespace.
+    NotANamespace(usize),
+    /// The zero-based source component names a namespace alias.
+    AliasComponent(usize),
+    /// The zero-based source component has competing declarations.
+    Ambiguous(usize),
+    /// The renamed root, destination name or opening has insufficient
+    /// evidence for this plan.
+    Opening {
+        /// The relevant namespace declaration or lexical opening.
+        decl: DeclId,
+        /// The reason the plan cannot be formed.
+        reason: RequalReason,
+    },
+}
+
+/// Build a plan for `from` and `to` as paths beginning at the translation
+/// unit. Resolve the source by namespace members and inline namespace
+/// sets. Each cut encloses a whole brace group of the selected namespace.
+/// The session constructor checks the resulting edits and added directives.
+///
+/// # Errors
+/// The paths do not describe a single-component rename, the source is
+/// not established, the destination is occupied, or a needed opening's
+/// extent is unavailable.
+pub fn rename_rule_plan(
+    ast: &Ast,
+    sm: &SourceManager,
+    from: &[Symbol],
+    to: &[Symbol],
+) -> Result<RenameRulePlan, RenameRuleRefusal> {
+    use RenameRuleRefusal as R;
+    if from.len() != to.len() {
+        return Err(R::DepthChanges);
+    }
+    let mut changes = from.iter().zip(to).enumerate().filter(|(_, (a, b))| a != b);
+    let (renamed, (_, &new_name)) = changes.next().ok_or(R::Identity)?;
+    if changes.next().is_some() {
+        return Err(R::SeveralComponents);
+    }
+    let mut selected = ast.tu;
+    let mut root = ast.tu;
+    for (index, &component) in from.iter().enumerate() {
+        let candidates = ast.lookup_local(selected, DeclName::ident(component));
+        let mut found = candidates.iter().map(|d| ast.primary_context(d));
+        let first = found.next().ok_or(R::NotANamespace(index))?;
+        if found.any(|d| d != first) {
+            return Err(R::Ambiguous(index));
+        }
+        selected = match ast.decls.get(first).kind() {
+            DeclKind::Namespace => first,
+            DeclKind::NamespaceAlias => return Err(R::AliasComponent(index)),
+            _ => return Err(R::NotANamespace(index)),
+        };
+        if index == renamed {
+            root = selected;
+        }
+    }
+    let refuse = |reason| R::Opening { decl: root, reason };
+    if ast.decls.get(root).name().as_ident().is_none()
+        || ast.decls.namespace(root).is_some_and(NamespaceData::is_inline)
+    {
+        return Err(refuse(RequalReason::UnsupportedForm));
+    }
+    let opts = ast.placement_lex_options.ok_or_else(|| refuse(RequalReason::NoEvidence))?;
+    validate_new_root(ast, opts, root, new_name).map_err(|e| refuse(e.reason))?;
+
+    let mut edits = HashMap::<DeclId, RuleOpening>::new();
+    let mut order = Vec::new();
+    for def in ast.namespace_defs().filter(|d| ast.primary_context(d.decl) == selected) {
+        let refuse = |reason| R::Opening { decl: def.decl, reason };
+        let root_def = root_opening(ast, def.decl, Some(root)).map_err(refuse)?;
+        let whole = def.first_decl == root_def.first_decl;
+        let (opening, cut) = if whole {
+            (root_def.decl, None)
+        } else {
+            let group = ast
+                .namespace_def(def.first_decl)
+                .ok_or_else(|| refuse(RequalReason::NoEvidence))?;
+            let host = ast
+                .namespace_def(group.parent)
+                .ok_or_else(|| refuse(RequalReason::UnsupportedForm))?;
+            let (lo, hi) = decl_file_span(ast, sm, group.decl)
+                .ok_or_else(|| refuse(RequalReason::NoEvidence))?;
+            let end = host.rbrace.ok_or_else(|| refuse(RequalReason::NoEvidence))?;
+            if sm.same_entry_distance(host.lbrace, lo).is_none()
+                || sm.same_entry_distance(hi, end).is_none()
+                || !loc_lt(sm, lo, hi)
+            {
+                return Err(refuse(RequalReason::NoEvidence));
+            }
+            (host.decl, Some((lo, hi)))
+        };
+        let edit = edits.entry(opening).or_insert_with(|| {
+            order.push(opening);
+            RuleOpening::default()
+        });
+        if let Some(cut) = cut {
+            edit.cuts.push(cut);
+        } else {
+            edit.whole = true;
+        }
+    }
+    if order.is_empty() {
+        return Err(refuse(RequalReason::NoEvidence));
+    }
+    let mut segments = Vec::new();
+    for &opening in &order {
+        edits.remove(&opening).expect("selected opening").append(sm, opening, &mut segments);
+    }
+    Ok(RenameRulePlan { root, new_name, edited_openings: order, segments })
+}
+
+#[derive(Default)]
+struct RuleOpening {
+    whole: bool,
+    cuts: Vec<(Loc, Loc)>,
+}
+
+impl RuleOpening {
+    fn append(
+        mut self,
+        sm: &SourceManager,
+        opening: DeclId,
+        segments: &mut Vec<OpeningWrapSegment>,
+    ) {
+        let mut push =
+            |start, end, side| segments.push(OpeningWrapSegment { opening, start, end, side });
+        if self.whole {
+            push(None, None, SplitSide::Moved);
+            return;
+        }
+        self.cuts.sort_unstable();
+        let mut start = None;
+        let mut cuts = self.cuts.into_iter().peekable();
+        while let Some((lo, mut hi)) = cuts.next() {
+            while let Some(&(next_lo, next_hi)) = cuts.peek() {
+                if hi < next_lo && !whitespace_between(sm, hi, next_lo) {
+                    break;
+                }
+                hi = hi.max(next_hi);
+                cuts.next();
+            }
+            push(start, Some(lo), SplitSide::Retained);
+            push(Some(lo), Some(hi), SplitSide::Moved);
+            start = Some(hi);
+        }
+        push(start, None, SplitSide::Retained);
+    }
+}
+
+fn whitespace_between(sm: &SourceManager, lo: Loc, hi: Loc) -> bool {
+    let Some((file, start)) = sm.offset_of(lo) else { return false };
+    let Some(len) = sm.same_entry_distance(lo, hi) else { return false };
+    sm.text(file)
+        .as_bytes()
+        .get(start as usize..(start + len) as usize)
+        .is_some_and(|s| s.iter().all(u8::is_ascii_whitespace))
+}
+
 #[derive(Clone, Copy)]
 struct IndexedSegment {
     input_idx: Option<usize>,
@@ -87,6 +271,7 @@ pub(super) fn build_split_session<'a, 'c>(
     ast: &'a Ast,
     sm: &'a SourceManager,
     pp: &'a PpRecord,
+    root: Option<DeclId>,
     edited_openings: &[DeclId],
     segments: &[OpeningWrapSegment],
     new_root: Symbol,
@@ -98,20 +283,20 @@ pub(super) fn build_split_session<'a, 'c>(
         opening_split: true,
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
-    validate_edited_openings(ast, edited_openings, segments)?;
+    validate_edited_openings(ast, root, edited_openings, segments)?;
 
     let opts = ast
         .placement_lex_options
         .ok_or_else(|| SplitSegmentRefusal::new(None, None, None, None, R::NoEvidence))?;
-    validate_new_root(ast, opts, new_root)?;
 
     let (old_root_primary, old_root, order, by_opening) =
-        collect_and_propagate_segments(ast, sm, opts, segments)?;
+        collect_and_propagate_segments(ast, sm, opts, root, segments)?;
+    validate_new_root(ast, opts, old_root_primary, new_root)?;
 
     // Validate every root opening whose initial segment moves (`namespace old_root` -> `new_root`).
     for &op in &order {
         let def = ast.namespace_def(op).expect("validated opening");
-        if skip_cxx_linkage(ast, def.parent) == ast.tu {
+        if ast.primary_context(def.decl) == old_root_primary {
             let seg0 = by_opening[&op][0];
             if seg0.side == SplitSide::Moved {
                 validate_renamed_root_header(&session, def, old_root, new_root, seg0.input_idx)?;
@@ -129,7 +314,7 @@ pub(super) fn build_split_session<'a, 'c>(
                 &session,
                 op,
                 (b, pair[1].side),
-                (old_root, new_root),
+                (old_root_primary, old_root, new_root),
                 offending,
             )?;
         }
@@ -148,7 +333,21 @@ pub(super) fn build_split_session<'a, 'c>(
         .iter()
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
-    let lookup = NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives);
+    let view = |dangling: Option<&HashSet<DeclId>>| {
+        NamespaceLookupAt::with_rooted_split_segments(
+            ast,
+            sm,
+            Some(old_root_primary),
+            &lowered,
+            new_root,
+            &directives,
+        )
+        .map(|lookup| match dangling {
+            Some(dangling) => lookup.with_dangling_directives(dangling.iter().copied()),
+            None => lookup,
+        })
+    };
+    let lookup = view(None);
     if let Err(err) = lookup {
         return Err(map_view_error(ast, sm, err, &effective, &directive_meta));
     }
@@ -166,10 +365,8 @@ pub(super) fn build_split_session<'a, 'c>(
             return Ok(session);
         }
         dangling.extend(found);
-        let lookup =
-            NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives)
-                .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
-                .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
+        let lookup = view(Some(&dangling))
+            .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
         session = RequalSession {
             opening_split: true,
             ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
@@ -190,12 +387,14 @@ fn renamed_directive(
         return Ok(None);
     }
     let row = refs.get(id);
-    if row.role != RefRole::UsingDirective {
-        return Ok(None);
-    }
-    let Some(directive) =
-        row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
-    else {
+    // WP-5164: a written namespace alias follows the rename as a written
+    // using-directive does.
+    let kind = match row.role {
+        RefRole::UsingDirective => DeclKind::UsingDirective,
+        RefRole::NamespaceAlias => DeclKind::NamespaceAlias,
+        _ => return Ok(None),
+    };
+    let Some(directive) = row.enclosing.filter(|&d| ast.decls.get(d).kind() == kind) else {
         return Ok(None);
     };
     let lookup = session.edited_lookup()?;
@@ -234,6 +433,7 @@ pub(super) fn renamed_directive_spelling(
     replaced: u8,
     target: NsRef,
     rooted: bool,
+    proposed: Option<&[Symbol]>,
 ) -> Result<Option<Vec<Symbol>>, RequalReason> {
     use RequalReason as R;
     let Some((directive, nominee)) = renamed_directive(session, id)? else {
@@ -248,7 +448,7 @@ pub(super) fn renamed_directive_spelling(
             .map_or(R::InsideMacroInvocation, R::QualifierIsMacro));
     }
     check_namespace_token(ast, &original, true)?;
-    let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
+    let path = super::spelling_path(lookup, target, proposed)?;
     let replaced = usize::from(replaced);
     let spelling: Vec<_> = if let Some(suffix) = original.qualifier.get(replaced..) {
         path.iter().chain(suffix).copied().chain(std::iter::once(original.terminal)).collect()
@@ -263,6 +463,12 @@ pub(super) fn renamed_directive_spelling(
     }
     for &component in &path {
         check_macro(session, component, original.start)?;
+    }
+    if proposed.is_some()
+        && lookup.split_directive_respelling(directive, &path, rooted).map_err(lookup_refusal)?
+            != Some(target)
+    {
+        return Err(R::QualifierUnstable);
     }
     let nominated =
         lookup.split_directive_respelling(directive, &spelling, rooted).map_err(lookup_refusal)?;
@@ -288,9 +494,22 @@ fn uncertifiable_renamed_directives(session: &RequalSession<'_, '_>) -> Vec<Decl
         let replaced = written_name(session, id, row)
             .ok()
             .and_then(|original| u8::try_from(original.qualifier.len() + 1).ok());
+        // WP-5164: a nominee below the top level also has the shorter
+        // spellings that start at an enclosing namespace of the directive.
+        let tail_path = lookup.tail_path(nominee).ok().flatten().unwrap_or_default();
         let certified = replaced.is_some_and(|replaced| {
             [true, false].into_iter().any(|rooted| {
                 super::respell_admissible(session, id, replaced, nominee, rooted).is_ok()
+            }) || (0..tail_path.len()).any(|skip| {
+                super::respell_admissible_written(
+                    session,
+                    id,
+                    replaced,
+                    nominee,
+                    &tail_path[skip..],
+                    false,
+                )
+                .is_ok()
             })
         });
         if !certified {
@@ -300,8 +519,27 @@ fn uncertifiable_renamed_directives(session: &RequalSession<'_, '_>) -> Vec<Decl
     dangling
 }
 
+/// The root opening that holds `opening`: the enclosing opening of namespace
+/// `root` (WP-5164), or the outermost enclosing opening when no root is named.
+fn root_opening(
+    ast: &Ast,
+    opening: DeclId,
+    root: Option<DeclId>,
+) -> Result<kiln_ast::decl_extents::NamespaceDef, RequalReason> {
+    let Some(root) = root else { return outer_opening(ast, opening) };
+    let mut def = ast.namespace_def(opening).ok_or(RequalReason::UnsupportedForm)?;
+    loop {
+        if ast.primary_context(def.decl) == root {
+            return Ok(def);
+        }
+        let parent = skip_cxx_linkage(ast, def.parent);
+        def = ast.namespace_def(parent).ok_or(RequalReason::UnsupportedForm)?;
+    }
+}
+
 fn validate_edited_openings(
     ast: &Ast,
+    root: Option<DeclId>,
     edited_openings: &[DeclId],
     segments: &[OpeningWrapSegment],
 ) -> Result<(), SplitSegmentRefusal> {
@@ -320,7 +558,8 @@ fn validate_edited_openings(
     let mut supplied_openings = HashSet::new();
     for (idx, seg) in segments.iter().enumerate() {
         let covered = edited_set.contains(&seg.opening)
-            || outer_opening(ast, seg.opening).is_ok_and(|root| edited_set.contains(&root.decl));
+            || root_opening(ast, seg.opening, root)
+                .is_ok_and(|root| edited_set.contains(&root.decl));
         if !covered {
             return Err(SplitSegmentRefusal::new(
                 Some(idx),
@@ -344,6 +583,7 @@ fn collect_and_propagate_segments(
     ast: &Ast,
     sm: &SourceManager,
     opts: kiln_lex::LexOptions,
+    named_root: Option<DeclId>,
     segments: &[OpeningWrapSegment],
 ) -> Result<(DeclId, Symbol, Vec<DeclId>, OpeningMap), SplitSegmentRefusal> {
     use RequalReason as R;
@@ -361,7 +601,7 @@ fn collect_and_propagate_segments(
             )
         };
         let def = ast.namespace_def(seg.opening).ok_or_else(|| seg_err(R::UnsupportedForm))?;
-        let root = outer_opening(ast, seg.opening).map_err(|reason| {
+        let root = root_opening(ast, seg.opening, named_root).map_err(|reason| {
             SplitSegmentRefusal::new(
                 Some(idx),
                 Some(seg.opening),
@@ -464,12 +704,8 @@ fn build_effective_segments(
     let mut segmented_openings = Vec::new();
     for def in ast.namespace_defs() {
         let lexical = lexical_namespace(ast, def.parent);
-        let is_root = skip_cxx_linkage(ast, def.parent) == ast.tu;
-        if is_root {
-            if ast.primary_context(def.decl) != old_root_primary {
-                continue;
-            }
-        } else if !affected.contains(&lexical) {
+        let is_root = ast.primary_context(def.decl) == old_root_primary;
+        if !is_root && !affected.contains(&lexical) {
             continue;
         }
         affected.insert(def.decl);
@@ -607,6 +843,7 @@ fn validate_added_directives<'d>(
 fn validate_new_root(
     ast: &Ast,
     opts: kiln_lex::LexOptions,
+    old_root_primary: DeclId,
     new_root: Symbol,
 ) -> Result<(), SplitSegmentRefusal> {
     use RequalReason as R;
@@ -624,7 +861,12 @@ fn validate_new_root(
     {
         return Err(SplitSegmentRefusal::new(None, None, None, None, R::UnsupportedForm));
     }
-    if ast.lookup_local(ast.tu, DeclName::ident(new_root)).iter().next().is_some() {
+    // The new name must be new in the namespace that encloses the renamed
+    // one, including its inline namespace set: `namespace new_root {` there
+    // would otherwise reopen or collide with that declaration.
+    let enclosing = super::in_place::namespace_parent(ast, old_root_primary, false)
+        .ok_or_else(|| SplitSegmentRefusal::new(None, None, None, None, R::NoEvidence))?;
+    if ast.lookup_local(enclosing, DeclName::ident(new_root)).iter().next().is_some() {
         return Err(SplitSegmentRefusal::new(None, None, None, None, R::QualifierUnstable));
     }
     Ok(())
@@ -741,7 +983,7 @@ fn validate_cut_boundary(
     session: &RequalSession<'_, '_>,
     op: DeclId,
     (b, next_side): (Loc, SplitSide),
-    (old_root, new_root): (Symbol, Symbol),
+    (root, old_root, new_root): (DeclId, Symbol, Symbol),
     seg_idx: Option<usize>,
 ) -> Result<(), SplitSegmentRefusal> {
     use RequalReason as R;
@@ -799,7 +1041,7 @@ fn validate_cut_boundary(
         session,
         (op, placement.opening),
         (b, next_side),
-        (old_root, new_root),
+        (root, old_root, new_root),
         seg_idx,
     )
 }
@@ -808,18 +1050,25 @@ fn validate_reopen_chain(
     session: &RequalSession<'_, '_>,
     (op, inner): (DeclId, DeclId),
     (b, next_side): (Loc, SplitSide),
-    (old_root, new_root): (Symbol, Symbol),
+    (root, old_root, new_root): (DeclId, Symbol, Symbol),
     seg_idx: Option<usize>,
 ) -> Result<(), SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let refuse = |decl, reason| SplitSegmentRefusal::new(seg_idx, Some(op), Some(b), decl, reason);
     let mut chain = Vec::new();
+    // Components above the root that share the root opening's brace group:
+    // the cut closes that `}` and writes them again before the root name.
+    let mut above = Vec::new();
+    let mut group = None;
     let mut cur = inner;
     while cur != ast.tu {
         let Some(def) = ast.namespace_def(cur) else {
             return Err(refuse(Some(cur), R::UnsupportedForm));
         };
+        if group.is_some_and(|first| def.first_decl != first) {
+            break;
+        }
         if def.namespace_kw.is_macro()
             || def.inline_kw.is_some_and(Loc::is_macro)
             || def.name.is_some_and(|s| s.lo.is_macro() || s.hi.is_macro())
@@ -850,12 +1099,27 @@ fn validate_reopen_chain(
                 R::UnsupportedForm,
             ));
         }
-        chain.push(def);
+        if group.is_some() {
+            above.push(def);
+        } else {
+            chain.push(def);
+            if ast.primary_context(def.decl) == root {
+                if def.component_index == 0 {
+                    break;
+                }
+                group = Some(def.first_decl);
+            }
+        }
         cur = def.parent;
     }
     chain.reverse();
 
     let mut words = vec![ast.symbols().intern("namespace")];
+    for def in above.iter().rev() {
+        if let Some(ident) = ast.decls.get(def.decl).name().as_ident() {
+            words.push(ident);
+        }
+    }
     words.push(match next_side {
         SplitSide::Moved => new_root,
         SplitSide::Retained => old_root,
