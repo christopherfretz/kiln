@@ -170,78 +170,78 @@ keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-
 keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 place=tokenless:converting-ctor@165:31
 keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 place=written:type@163:25
 keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 place=written:type@165:25
-keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &)@161:3 for=tokenless:converting-ctor@163:31@163:31
-keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &)@161:3 for=tokenless:converting-ctor@163:31@?
-keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &)@161:3 for=tokenless:converting-ctor@165:31@165:31
-keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &)@161:3 for=tokenless:converting-ctor@165:31@?
-keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &)@161:3 for=written:type@163:25@163:31
-keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &)@161:3 for=written:type@163:25@?
-keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &)@161:3 for=written:type@165:25@165:31
-keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &)@161:3 for=written:type@165:25@?
+keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1>@161:3 for=tokenless:converting-ctor@163:31@163:31
+keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1>@161:3 for=tokenless:converting-ctor@163:31@?
+keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1>@161:3 for=tokenless:converting-ctor@165:31@165:31
+keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1>@161:3 for=tokenless:converting-ctor@165:31@?
+keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1>@161:3 for=written:type@163:25@163:31
+keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1>@161:3 for=written:type@163:25@?
+keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1>@161:3 for=written:type@165:25@165:31
+keys  key=deduce:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1><n9::K>#default1/e0 discarded-only=candidate:n9::Val::Val(const type-parameter-0-0 &) -> void template<type-parameter-0-0, type-parameter-0-1>@161:3 for=written:type@165:25@?
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n1::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n1::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=41:37
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n1::K>#default1/e1 place=written:expr@43:11
 keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n1::K>#default1/e1 place=written:expr@45:11
-keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n1::K>#default1/e1 discarded-only=candidate:q1(int)@41:77 for=written:expr@43:11@43:11
-keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n1::K>#default1/e1 discarded-only=candidate:q1(int)@41:77 for=written:expr@45:11@45:11
+keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n1::K>#default1/e1 discarded-only=candidate:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@41:77 for=written:expr@43:11@43:11
+keys  key=deduce:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n1::K>#default1/e1 discarded-only=candidate:q1(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@41:77 for=written:expr@45:11@45:11
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=53:37
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 place=written:expr@55:11
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 place=written:expr@57:11
 keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 place=written:expr@59:11
-keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 discarded-only=candidate:q2(int)@53:77 for=written:expr@55:11@55:11
-keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 discarded-only=candidate:q2(int)@53:77 for=written:expr@57:11@57:11
-keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 discarded-only=candidate:q2(int)@53:77 for=written:expr@59:11@59:11
+keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 discarded-only=candidate:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@53:77 for=written:expr@55:11@55:11
+keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 discarded-only=candidate:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@53:77 for=written:expr@57:11@57:11
+keys  key=deduce:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n2::K>#default1/e1 discarded-only=candidate:q2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@53:77 for=written:expr@59:11@59:11
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n3::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n3::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=67:37
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n3::K>#default1/e1 place=written:expr@69:11
 keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n3::K>#default1/e1 place=written:expr@71:11
-keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n3::K>#default1/e1 discarded-only=candidate:q3(int)@67:80 for=written:expr@69:11@69:11
-keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n3::K>#default1/e1 discarded-only=candidate:q3(int)@67:80 for=written:expr@71:11@71:11
+keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n3::K>#default1/e1 discarded-only=candidate:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@67:80 for=written:expr@69:11@69:11
+keys  key=deduce:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n3::K>#default1/e1 discarded-only=candidate:q3(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@67:80 for=written:expr@71:11@71:11
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n4::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n4::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=79:37
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n4::K>#default1/e1 place=written:expr@81:11
 keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n4::K>#default1/e1 place=written:expr@83:11
-keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n4::K>#default1/e1 discarded-only=candidate:q4(int)@79:80 for=written:expr@81:11@81:11
-keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n4::K>#default1/e1 discarded-only=candidate:q4(int)@79:80 for=written:expr@83:11@83:11
+keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n4::K>#default1/e1 discarded-only=candidate:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@79:80 for=written:expr@81:11@81:11
+keys  key=deduce:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n4::K>#default1/e1 discarded-only=candidate:q4(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@79:80 for=written:expr@83:11@83:11
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n5::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n5::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=92:37
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n5::K>#default1/e1 place=written:expr@94:11
 keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n5::K>#default1/e1 place=written:expr@96:11
-keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n5::K>#default1/e1 discarded-only=candidate:q5(int)@92:82 for=written:expr@94:11@94:11
-keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n5::K>#default1/e1 discarded-only=candidate:q5(int)@92:82 for=written:expr@96:11@96:11
+keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n5::K>#default1/e1 discarded-only=candidate:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@92:82 for=written:expr@94:11@94:11
+keys  key=deduce:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n5::K>#default1/e1 discarded-only=candidate:q5(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@92:82 for=written:expr@96:11@96:11
 keys  key=deduce:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n6::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n6::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=105:37
 keys  key=deduce:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n6::K>#default1/e1 place=written:expr@107:11
 keys  key=deduce:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n6::K>#default1/e1 place=written:expr@109:11
-keys  key=deduce:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n6::K>#default1/e1 discarded-only=candidate:q6(int)@105:77 for=written:expr@107:11@107:11
-keys  key=deduce:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n6::K>#default1/e1 discarded-only=candidate:q6(int)@105:77 for=written:expr@109:11@109:11
+keys  key=deduce:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n6::K>#default1/e1 discarded-only=candidate:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@105:77 for=written:expr@107:11@107:11
+keys  key=deduce:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n6::K>#default1/e1 discarded-only=candidate:q6(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@105:77 for=written:expr@109:11@109:11
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=117:37
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7::K>#default1/e1 place=written:expr@119:11
 keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7::K>#default1/e1 place=written:expr@121:11
-keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7::K>#default1/e1 discarded-only=candidate:q7(int)@117:77 for=written:expr@119:11@119:11
-keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7::K>#default1/e1 discarded-only=candidate:q7(int)@117:77 for=written:expr@121:11@121:11
+keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7::K>#default1/e1 discarded-only=candidate:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@117:77 for=written:expr@119:11@119:11
+keys  key=deduce:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7::K>#default1/e1 discarded-only=candidate:q7(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@117:77 for=written:expr@121:11@121:11
 keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=129:37
 keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 place=written:expr@131:11
 keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 place=written:expr@133:11
 keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 place=written:expr@135:11
-keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 discarded-only=candidate:q7b(int)@129:77 for=written:expr@131:11@131:11
-keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 discarded-only=candidate:q7b(int)@129:77 for=written:expr@133:11@133:11
-keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 discarded-only=candidate:q7b(int)@129:77 for=written:expr@135:11@135:11
+keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 discarded-only=candidate:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@129:77 for=written:expr@131:11@131:11
+keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 discarded-only=candidate:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@129:77 for=written:expr@133:11@133:11
+keys  key=deduce:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n7b::K>#default1/e1 discarded-only=candidate:q7b(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@129:77 for=written:expr@135:11@135:11
 keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K, n8::K>...>#default1/e0 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K, n8::K>...>#default1/e0 fail=sema_ovl_no_viable_function_in_call at=145:40
 keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K, n8::K>...>#default1/e0 place=written:expr@148:11
 keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K, n8::K>...>#default1/e0 place=written:expr@151:11
-keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K, n8::K>...>#default1/e0 discarded-only=candidate:q8(L<type-parameter-0-0...>)@145:83 for=written:expr@148:11@148:11
-keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K, n8::K>...>#default1/e0 discarded-only=candidate:q8(L<type-parameter-0-0...>)@145:83 for=written:expr@151:11@151:11
+keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K, n8::K>...>#default1/e0 discarded-only=candidate:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1>@145:83 for=written:expr@148:11@148:11
+keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K, n8::K>...>#default1/e0 discarded-only=candidate:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1>@145:83 for=written:expr@151:11@151:11
 keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K>...>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K>...>#default1/e0 fail=sema_ovl_no_viable_function_in_call at=145:40
 keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K>...>#default1/e0 place=written:expr@147:11
 keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K>...>#default1/e0 place=written:expr@150:11
-keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K>...>#default1/e0 discarded-only=candidate:q8(L<type-parameter-0-0...>)@145:83 for=written:expr@147:11@147:11
-keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K>...>#default1/e0 discarded-only=candidate:q8(L<type-parameter-0-0...>)@145:83 for=written:expr@150:11@150:11
+keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K>...>#default1/e0 discarded-only=candidate:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1>@145:83 for=written:expr@147:11@147:11
+keys  key=deduce:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1><pack<n8::K>...>#default1/e0 discarded-only=candidate:q8(L<type-parameter-0-0[pack]...>) -> bool template<type-parameter-0-0[pack], type-parameter-0-1>@145:83 for=written:expr@150:11@150:11
 token-less  108:84  builtin-conversion -> (builtin) in=(anonymous)@108:98 how=builtin
 token-less  163:31  converting-ctor -> n9::Val::Val@159:3 in=n9::c@163:29 how=member
 token-less  165:31  converting-ctor -> n9::Val::Val@159:3 in=n9::c@165:29 how=member

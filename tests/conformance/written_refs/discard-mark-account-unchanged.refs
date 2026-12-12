@@ -73,7 +73,7 @@ keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> made=spec:
 keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> made=spec:discard_mark.h:10:60-discard_mark.h:10:61 operator '(' -> use()::(lambda)::operator()@22:25 spec=dm::result_t@discard_mark.h:10:26 how=member routes=none search=operator():member+conversions
 keys  key=alias:dm::result_t@discard_mark.h:10:26<use()::(lambda #1)> root[0]=decltype(declval<(lambda) &>()())
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> discarded-only=candidate:pick(type-parameter-0-0)@20:43 for=written:expr@23:10@23:10
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0> head requires(Viable<type-parameter-0-0>)@20:43 for=written:expr@23:10@23:10
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> place=unplaced reason=class-definition
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str> root[0]=integral_constant<bool, __is_convertible(dm::Meta, dm::Str)>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
@@ -106,7 +106,7 @@ keys  key=sat:Viable@17:28<dm::Meta> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Viable@17:28<dm::Meta> delegation=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Meta, dm::Str>
 keys  key=sat:Viable@17:28<dm::Meta> place=subst:sat:pick@20:43<dm::Meta>
 keys  key=sat:Viable@17:28<dm::Meta> made=spec:17:61-17:66 expr 'value' -> dm::integral_constant<bool, false>::value@discard_mark.h:4:71 spec=Viable@17:28 naming=dm::is_convertible<dm::Meta, dm::Str>@discard_mark.h:9:8
-keys  key=sat:Viable@17:28<dm::Meta> discarded-only=candidate:pick(type-parameter-0-0)@20:43 for=written:expr@23:10@23:10
+keys  key=sat:Viable@17:28<dm::Meta> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0> head requires(Viable<type-parameter-0-0>)@20:43 for=written:expr@23:10@23:10
 keys  key=sat:Viable@17:28<dm::Meta> root[0]=is_convertible<dm::Meta, Str>::value
 keys  key=sat:Viable@17:28<dm::Str> rows=1 unaccounted=0 cert=1
 keys  key=sat:Viable@17:28<dm::Str> delegation=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Str>
@@ -116,7 +116,7 @@ keys  key=sat:Viable@17:28<dm::Str> root[0]=is_convertible<dm::Str, Str>::value
 keys  key=sat:pick@20:43<dm::Meta> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:pick@20:43<dm::Meta> delegation=sat:Viable@17:28<dm::Meta>
 keys  key=sat:pick@20:43<dm::Meta> place=written:expr@23:10
-keys  key=sat:pick@20:43<dm::Meta> discarded-only=candidate:pick(type-parameter-0-0)@20:43 for=written:expr@23:10@23:10
+keys  key=sat:pick@20:43<dm::Meta> discarded-only=candidate:pick(type-parameter-0-0) -> int template<type-parameter-0-0> head requires(Viable<type-parameter-0-0>)@20:43 for=written:expr@23:10@23:10
 keys  key=sat:pick@20:43<dm::Meta> root[0]=Viable<dm::Meta>
 keys  key=sat:pick@20:43<dm::Str> rows=0 unaccounted=0 cert=1
 keys  key=sat:pick@20:43<dm::Str> delegation=sat:Viable@17:28<dm::Str>

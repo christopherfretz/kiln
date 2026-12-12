@@ -1055,11 +1055,14 @@ impl WrittenRefs {
         let mut s = String::new();
         crate::diag_names::DiagNames::of_ast(ast)
             .closures_as_lambda()
+            .for_key_arguments()
             .write_key_function(d, &mut s);
         s
     }
 
-    /// `candidate` as a discarded-only mark names it (§18.14.13).
+    /// `candidate` as a discarded-only mark names it (§18.14.13): exactly
+    /// the function key form a `deduce:` key header prints (return type,
+    /// template head and requires-clause included), then its position.
     fn write_discard_candidate(
         cand: DeclId,
         ast: &crate::Ast,
@@ -1067,7 +1070,7 @@ impl WrittenRefs {
         pos: &dyn Fn(Loc) -> String,
         out: &mut String,
     ) {
-        names.write_key_function(cand, out);
+        names.for_key_arguments().write_key_function(cand, out);
         let _ = write!(out, "@{}", pos(ast.decls.get(cand).loc()));
     }
 

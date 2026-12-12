@@ -16,5 +16,5 @@ keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-
 keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 fail=sema_ovl_no_viable_function_in_call at=attempt_redecl_mod.cppm:7:44
 keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 place=written:expr@13:11
 keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 place=written:expr@attempt_redecl_mod.cppm:9:30
-keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 discarded-only=candidate:probe(int)@attempt_redecl_mod.cppm:7:89 for=written:expr@13:11@13:11
-keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 discarded-only=candidate:probe(int)@attempt_redecl_mod.cppm:7:89 for=written:expr@attempt_redecl_mod.cppm:9:30@attempt_redecl_mod.cppm:9:30
+keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 discarded-only=candidate:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@attempt_redecl_mod.cppm:7:89 for=written:expr@13:11@13:11
+keys  key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><rm::K>#default1/e1 discarded-only=candidate:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@attempt_redecl_mod.cppm:7:89 for=written:expr@attempt_redecl_mod.cppm:9:30@attempt_redecl_mod.cppm:9:30

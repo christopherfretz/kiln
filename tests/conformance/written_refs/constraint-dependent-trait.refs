@@ -151,7 +151,7 @@ constraint-dependent-trait.h:62:25-62:26  type  'X' -> N::X@constraint-dependent
 constraint-dependent-trait.h:62:15-62:21  concept  'Stable' -> Stable@constraint-dependent-trait.h:59:27 in=static_assert@constraint-dependent-trait.h:62:1
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> rows=1 unaccounted=0 cert=1
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> delegation=sat:HasBar@constraint-dependent-trait.h:2:27<N::X>
-keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> discarded-only=candidate:b(type-parameter-0-0)@constraint-dependent-trait.h:21:54 for=subst:sat:B@constraint-dependent-trait.h:32:27<N::X>@constraint-dependent-trait.h:32:47
+keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> discarded-only=candidate:b(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((BaseTrait<type-parameter-0-0>::value))@constraint-dependent-trait.h:21:54 for=subst:sat:B@constraint-dependent-trait.h:32:27<N::X>@constraint-dependent-trait.h:32:47
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> place=unplaced reason=class-definition
 keys  key=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X> root[0]=Cond<HasBar<N::X>, Yes, No>::type
 keys  key=base-clause:OwnMemberTrait@constraint-dependent-trait.h:56:26<N::X> rows=1 unaccounted=0 cert=1
@@ -212,19 +212,19 @@ keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> rows=1 unaccounted=0 un
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> delegation=base-clause:BaseTrait@constraint-dependent-trait.h:16:26<N::X>
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> place=subst:sat:B@constraint-dependent-trait.h:32:27<N::X>
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> made=spec:constraint-dependent-trait.h:21:43-constraint-dependent-trait.h:21:48 expr 'value' -> No::value@constraint-dependent-trait.h:15:35 spec=b@constraint-dependent-trait.h:21:54 naming=BaseTrait<N::X>@constraint-dependent-trait.h:16:26
-keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> discarded-only=candidate:b(type-parameter-0-0)@constraint-dependent-trait.h:21:54 for=subst:sat:B@constraint-dependent-trait.h:32:27<N::X>@constraint-dependent-trait.h:32:47
+keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> discarded-only=candidate:b(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((BaseTrait<type-parameter-0-0>::value))@constraint-dependent-trait.h:21:54 for=subst:sat:B@constraint-dependent-trait.h:32:27<N::X>@constraint-dependent-trait.h:32:47
 keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> root[0]=BaseTrait<N::X>::value
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> place=subst:sat:E@constraint-dependent-trait.h:29:27<N::X>
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> made=spec:constraint-dependent-trait.h:18:61-constraint-dependent-trait.h:18:66 expr 'value' -> EnumTrait<N::X>::value@constraint-dependent-trait.h:4:10 spec=e@constraint-dependent-trait.h:18:73 naming=EnumTrait<N::X>@constraint-dependent-trait.h:3:26
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> made=tokenless:constraint-dependent-trait.h:18:61  builtin-conversion -> (builtin) in=e@constraint-dependent-trait.h:18:73 spec=e@constraint-dependent-trait.h:18:73 how=builtin
-keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> discarded-only=candidate:e(type-parameter-0-0)@constraint-dependent-trait.h:18:73 for=subst:sat:E@constraint-dependent-trait.h:29:27<N::X>@constraint-dependent-trait.h:29:47
+keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> discarded-only=candidate:e(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((static_cast<bool>(EnumTrait<type-parameter-0-0>::value)))@constraint-dependent-trait.h:18:73 for=subst:sat:E@constraint-dependent-trait.h:29:27<N::X>@constraint-dependent-trait.h:29:47
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> root[0]=static_cast<bool>(EnumTrait<X>::value)
 keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> unaccounted-misses=1
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> place=subst:sat:F@constraint-dependent-trait.h:31:27<N::X>
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> made=spec:constraint-dependent-trait.h:20:47-constraint-dependent-trait.h:20:48 expr 'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=f@constraint-dependent-trait.h:20:56
-keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> discarded-only=candidate:f(type-parameter-0-0)@constraint-dependent-trait.h:20:56 for=subst:sat:F@constraint-dependent-trait.h:31:27<N::X>@constraint-dependent-trait.h:31:47
+keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> discarded-only=candidate:f(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((FunctionTrait<type-parameter-0-0>::f()))@constraint-dependent-trait.h:20:56 for=subst:sat:F@constraint-dependent-trait.h:31:27<N::X>@constraint-dependent-trait.h:31:47
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> root[0]=FunctionTrait<X>::f()
 keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> unaccounted-misses=1
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> rows=2 unaccounted=1 unsatisfied cert=0
@@ -232,7 +232,7 @@ keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> place=subst:sat:I@const
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> made=spec:constraint-dependent-trait.h:19:47-constraint-dependent-trait.h:19:52 expr 'value' -> ImplicitTrait<N::X>::value@constraint-dependent-trait.h:7:29 spec=i@constraint-dependent-trait.h:19:63 naming=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> made=spec:constraint-dependent-trait.h:19:53-constraint-dependent-trait.h:19:55 operator '==' -> (builtin) spec=i@constraint-dependent-trait.h:19:63 how=builtin adl-ns=:: adl-cls=ImplicitTrait@constraint-dependent-trait.h:6:26 adl-enum=(anonymous)@constraint-dependent-trait.h:7:3 adl-bring=::<-ImplicitTrait@constraint-dependent-trait.h:6:26,(anonymous)@constraint-dependent-trait.h:7:3 routes=none search=operator==:unqualified+adl()
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> made=tokenless:constraint-dependent-trait.h:19:47  builtin-conversion -> (builtin) in=i@constraint-dependent-trait.h:19:63 spec=i@constraint-dependent-trait.h:19:63 how=builtin
-keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> discarded-only=candidate:i(type-parameter-0-0)@constraint-dependent-trait.h:19:63 for=subst:sat:I@constraint-dependent-trait.h:30:27<N::X>@constraint-dependent-trait.h:30:47
+keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> discarded-only=candidate:i(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((ImplicitTrait<type-parameter-0-0>::value == 2))@constraint-dependent-trait.h:19:63 for=subst:sat:I@constraint-dependent-trait.h:30:27<N::X>@constraint-dependent-trait.h:30:47
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> root[0]=ImplicitTrait<X>::value == 2
 keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> unaccounted-misses=1
 token-less  constraint-dependent-trait.h:4:18  builtin-conversion -> (builtin) in=EnumTrait@constraint-dependent-trait.h:3:26 spec=EnumTrait<N::X>@constraint-dependent-trait.h:3:26 how=builtin

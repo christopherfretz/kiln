@@ -56,10 +56,10 @@ keys  key=sat:Conv@11:28<dm::Str> root[0]=is_convertible<dm::Str, int>::value
 keys  key=sat:h@12:42<Meta2> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:h@12:42<Meta2> delegation=sat:Conv@11:28<Meta2>
 keys  key=sat:h@12:42<Meta2> place=written:expr@18:22
-keys  key=sat:h@12:42<Meta2> discarded-only=candidate:h(type-parameter-0-0)@12:42 for=written:expr@18:22@18:22
+keys  key=sat:h@12:42<Meta2> discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0> head requires(Conv<type-parameter-0-0>)@12:42 for=written:expr@18:22@18:22
 keys  key=sat:h@12:42<Meta2> root[0]=Conv<Meta2>
 keys  key=sat:h@12:42<dm::Str> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:h@12:42<dm::Str> delegation=sat:Conv@11:28<dm::Str>
 keys  key=sat:h@12:42<dm::Str> place=written:expr@15:22
-keys  key=sat:h@12:42<dm::Str> discarded-only=candidate:h(type-parameter-0-0)@12:42 for=written:expr@15:22@15:22
+keys  key=sat:h@12:42<dm::Str> discarded-only=candidate:h(type-parameter-0-0) -> void template<type-parameter-0-0> head requires(Conv<type-parameter-0-0>)@12:42 for=written:expr@15:22@15:22
 keys  key=sat:h@12:42<dm::Str> root[0]=Conv<dm::Str>

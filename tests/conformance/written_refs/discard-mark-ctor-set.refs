@@ -45,37 +45,37 @@ keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> rows=1 unaccoun
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> fail=sema_typename_nested_not_found_enable_if at=discard_mark.h:7:81
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0
 keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> place=subst:deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0
-keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Src::operator type-parameter-0-0() const@16:75 for=written:type@21:1@?
-keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@19:13
-keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@?
-keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@20:11
-keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@?
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1>@16:75 for=written:type@21:1@?
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@19:13
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@?
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=written:type@20:1@20:11
+keys  key=alias:dm::enable_if_t@discard_mark.h:7:41<false, void> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=written:type@20:1@?
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@19:13
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@?
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@20:11
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@?
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@19:13
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@?
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=written:type@20:1@20:11
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=written:type@20:1@?
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> place=unplaced reason=class-definition
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<Sub, dm::Meta> root[0]=integral_constant<bool, __is_convertible(Sub, dm::Meta)>
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> rows=0 unaccounted=0 cert=1
-keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:Src::operator type-parameter-0-0() const@16:75 for=written:type@21:1@?
+keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> discarded-only=candidate:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1>@16:75 for=written:type@21:1@?
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> place=unplaced reason=class-definition
 keys  key=base-clause:dm::is_convertible@discard_mark.h:9:8<dm::Str, dm::Meta> root[0]=integral_constant<bool, __is_convertible(dm::Str, dm::Meta)>
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=written:type@21:1
-keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:Src::operator type-parameter-0-0() const@16:75 for=written:type@21:1@?
+keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 discarded-only=candidate:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1>@16:75 for=written:type@21:1@?
 keys  key=deduce:Src::operator type-parameter-0-0() const -> type-parameter-0-0 template<type-parameter-0-0, type-parameter-0-1><dm::Str>#default1/e0 place=unplaced reason=unrecorded-selection
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 fail=child child=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 delegation=alias:dm::enable_if_t@discard_mark.h:7:41<false, void>
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 place=tokenless:converting-ctor@19:13
 keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 place=written:type@20:1
-keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@19:13
-keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=tokenless:converting-ctor@19:13@?
-keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@20:11
-keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0)@12:75 for=written:type@20:1@?
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@19:13
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=tokenless:converting-ctor@19:13@?
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=written:type@20:1@20:11
+keys  key=deduce:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1><Sub>#default1/e0 discarded-only=candidate:Target::Target(type-parameter-0-0) -> void template<type-parameter-0-0, type-parameter-0-1>@12:75 for=written:type@20:1@?
 token-less  19:13  converting-ctor -> Target::Target@13:3 in=t1@19:8 how=member
 token-less  19:13  builtin-conversion -> (builtin) in=t1@19:8 how=builtin
 token-less  20:11  builtin-conversion -> (builtin) in=t2@20:8 how=builtin

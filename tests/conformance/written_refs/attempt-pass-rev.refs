@@ -39,11 +39,11 @@
 keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 fail=sema_ovl_ambiguous_call at=10:37
 keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 place=written:expr@33:16
-keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 discarded-only=candidate:r1(int)@10:85 for=written:expr@33:16@33:16
+keys  key=deduce:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s1::K>#default1/e1 discarded-only=candidate:r1(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@10:85 for=written:expr@33:16@33:16
 keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 fail=sema_ovl_ambiguous_call at=15:37
 keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 place=written:expr@41:16
-keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 discarded-only=candidate:r2(int)@15:85 for=written:expr@41:16@41:16
+keys  key=deduce:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><s2::K>#default1/e1 discarded-only=candidate:r2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:85 for=written:expr@41:16@41:16
 token-less  10:56  builtin-conversion -> (builtin) in=r1@10:85 spec=r1<s1::K, int>@10:85 how=builtin
 token-less  10:65  builtin-conversion -> (builtin) in=r1@10:85 spec=r1<s1::K, int>@10:85 how=builtin
 token-less  15:56  builtin-conversion -> (builtin) in=r2@15:85 spec=r2<s2::K, int>@15:85 how=builtin

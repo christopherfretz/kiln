@@ -969,7 +969,7 @@ keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 fail=sema_typename_nested_not_found at=163:64
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 delegation=partial:PG@158:27<int, void>
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 place=spec:expr@167:48 in=AG@167:26
-keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:fs(type-parameter-0-0)@163:69 for=spec:expr@167:48 in=AG@167:26@167:48
+keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 discarded-only=candidate:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0>@163:69 for=spec:expr@167:48 in=AG@167:26@167:48
 keys  key=deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0 unaccounted-misses=1
 keys  key=default:DO@205:61<int>#1 rows=2 unaccounted=1 cert=0
 keys  key=default:DO@205:61<int>#1 delegation=partial:PO@202:27<int, void>
@@ -1074,7 +1074,7 @@ keys  key=partial:PG@158:27<int, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PG@158:27<int, void> fail=sema_typename_nested_not_found at=158:65
 keys  key=partial:PG@158:27<int, void> delegation=sat:Cw@43:28<Wrap<int>>
 keys  key=partial:PG@158:27<int, void> place=subst:deduce:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0><int>#signature/e0
-keys  key=partial:PG@158:27<int, void> discarded-only=candidate:fs(type-parameter-0-0)@163:69 for=spec:expr@167:48 in=AG@167:26@167:48
+keys  key=partial:PG@158:27<int, void> discarded-only=candidate:fs(type-parameter-0-0) -> typename EI<(<dependent type>)PG<type-parameter-0-0, void>::value == 1, IC<int, 1>>::type template<type-parameter-0-0>@163:69 for=spec:expr@167:48 in=AG@167:26@167:48
 keys  key=partial:PG@158:27<int, void> root[0]=int
 keys  key=partial:PG@158:27<int, void> root[1]=failed
 keys  key=partial:PGC@160:27<int, void> rows=1 unaccounted=0 cert=1

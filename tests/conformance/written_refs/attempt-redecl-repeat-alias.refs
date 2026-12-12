@@ -47,9 +47,9 @@ keys  key=alias:A@14:26<n::K> made=spec:14:39-14:41 expr 'tj' -> n::tj<n::K>@13:
 keys  key=alias:A@14:26<n::K> made=spec:14:39-14:41 expr 'tj' -> n::tj<n::K>@13:51 found=n::tj@18:38 spec=A@14:26 how=adl adl-ns=n@13:11 adl-cls=n::K@13:22 adl-bring=n@13:11<-n::K@13:22 routes=adl-ns(n@13:11->n::tj@18:38)
 keys  key=alias:A@14:26<n::K> made=tokenless:14:54  builtin-conversion -> (builtin) in=A@14:26 spec=A@14:26 how=builtin
 keys  key=alias:A@14:26<n::K> made=tokenless:14:81  builtin-conversion -> (builtin) in=A@14:26 spec=A@14:26 how=builtin
-keys  key=alias:A@14:26<n::K> discarded-only=candidate:p(int)@15:49 for=written:expr@17:11@17:11
-keys  key=alias:A@14:26<n::K> discarded-only=candidate:p(int)@15:49 for=written:expr@19:11@19:11
-keys  key=alias:A@14:26<n::K> discarded-only=candidate:p2(int)@20:49 for=written:expr@22:11@22:11
+keys  key=alias:A@14:26<n::K> discarded-only=candidate:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:49 for=written:expr@17:11@17:11
+keys  key=alias:A@14:26<n::K> discarded-only=candidate:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:49 for=written:expr@19:11@19:11
+keys  key=alias:A@14:26<n::K> discarded-only=candidate:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@20:49 for=written:expr@22:11@22:11
 keys  key=alias:B@25:26<m::K> rows=1 unaccounted=1 diverged failed cert=0
 keys  key=alias:B@25:26<m::K> fail=sema_ovl_no_viable_function_in_call at=25:39
 keys  key=alias:B@25:26<m::K> place=subst:deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1
@@ -61,18 +61,18 @@ keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 delegation=alias:A@14:26<n::K>
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@17:11
 keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@19:11
-keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p(int)@15:49 for=written:expr@17:11@17:11
-keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p(int)@15:49 for=written:expr@19:11@19:11
+keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:49 for=written:expr@17:11@17:11
+keys  key=deduce:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@15:49 for=written:expr@19:11@19:11
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 rows=0 unaccounted=0 failed cert=1
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 fail=child child=alias:A@14:26<n::K>
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 delegation=alias:A@14:26<n::K>
 keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 place=written:expr@22:11
-keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p2(int)@20:49 for=written:expr@22:11@22:11
+keys  key=deduce:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 discarded-only=candidate:p2(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@20:49 for=written:expr@22:11@22:11
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 rows=0 unaccounted=1 diverged failed cert=0
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 fail=child child=alias:B@25:26<m::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 delegation=alias:B@25:26<m::K>
 keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 place=written:expr@28:11
-keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 discarded-only=candidate:q(int)@26:49 for=written:expr@28:11@28:11
+keys  key=deduce:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1><m::K>#default1/e1 discarded-only=candidate:q(int) -> bool template<type-parameter-0-0, type-parameter-0-1>@26:49 for=written:expr@28:11@28:11
 token-less  14:54  builtin-conversion -> (builtin) in=A@14:26 spec=A@14:26 how=builtin
 token-less  14:81  builtin-conversion -> (builtin) in=A@14:26 spec=A@14:26 how=builtin
 token-less  25:53  builtin-conversion -> (builtin) in=B@25:26 spec=B@25:26 how=builtin

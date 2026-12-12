@@ -903,12 +903,12 @@ keys  key=sat:C16@195:28<int> unaccounted-misses=1
 keys  key=sat:f13@158:6<int> rows=1 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f13@158:6<int> place=spec:expr@161:42 in=XB13@161:26
 keys  key=sat:f13@158:6<int> made=spec:159:56-159:57 operator '(' -> f13(type-parameter-0-0)::(lambda)::operator()@159:12 spec=f13@158:6 how=member routes=none search=operator():member+conversions
-keys  key=sat:f13@158:6<int> discarded-only=candidate:f13(type-parameter-0-0)@158:6 for=spec:expr@161:42 in=XB13@161:26@161:42
+keys  key=sat:f13@158:6<int> discarded-only=candidate:f13(type-parameter-0-0) -> Meta template<type-parameter-0-0> requires(((enclosing function)::(lambda #1)()))@158:6 for=spec:expr@161:42 in=XB13@161:26@161:42
 keys  key=sat:f13@158:6<int> root[0]=...()
 keys  key=sat:f13@158:6<int> unaccounted-misses=1
 keys  key=sat:f9@144:6<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f9@144:6<int> place=spec:expr@146:41 in=XB9@146:26
-keys  key=sat:f9@144:6<int> discarded-only=candidate:f9(type-parameter-0-0)@144:6 for=spec:expr@146:41 in=XB9@146:26@146:41
+keys  key=sat:f9@144:6<int> discarded-only=candidate:f9(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires((noexcept(W<long>())))@144:6 for=spec:expr@146:41 in=XB9@146:26@146:41
 keys  key=sat:f9@144:6<int> root[0]=noexcept(W<long>())
 keys  key=sat:f9@144:6<int> unaccounted-misses=1
 token-less  30:47  builtin-conversion -> (builtin) in=Ret@30:26 spec=Ret@30:26 how=builtin
