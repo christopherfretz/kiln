@@ -16932,7 +16932,8 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
 /// move pair), certifies since WP-5139 (rule R4), so in `pre` (C++17, no
 /// constrained `optional` constructors) `std::__optional_eq_t<n::M, n::M>`
 /// and its siblings are pinned as complete; `post` moves `M` out of `n`,
-/// so the `n::M` keys are absent.
+/// so the `n::M` keys are absent and its three `b::M` keys are pinned as
+/// complete too (two of them read `std::optional<b::M>`'s base choice).
 /// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
 /// constructible, `DT<long>` not, through `H<T>`'s unkeyed noexcept) still
 /// charges at both compats (at compat 22 the special member selection
@@ -17010,7 +17011,16 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
         }
         let post = run("post.cpp", "-std=c++17");
         assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post: {post:?}");
-        assert!(post.contains_key("std::__optional_eq_t<b::M, b::M>"), "{compat} post: {post:?}");
+        // The mixed keys compare `b::M` with `std::optional<b::M>`, which
+        // considers converting `b::M` to `std::optional<b::M>`: they read
+        // `_Optional_base<b::M>`'s `in_place_t` constructor selection and so
+        // `std::optional<b::M>`'s base choice, whose `BaseClause` key reads
+        // the `__and_v` pairs over `b::M` and certifies by rule R4 (charged
+        // before WP-5139). All three are complete at both compats.
+        for k in keys.map(|k| k.replace("n::M", "b::M")) {
+            let got = post.get(&k).map(String::as_str);
+            assert_eq!(got, Some("3 unaccounted=0"), "{compat} post {k}: {post:?}");
+        }
         for f in ["ctl_int.cpp", "ctl_long.cpp"] {
             let ctl = run(f, "-std=c++17");
             for k in keys {
