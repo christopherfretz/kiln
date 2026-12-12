@@ -3762,7 +3762,8 @@ reconstruct the original lookup from the written site when the route is
 incomplete (WP-4512).
 
 Dependent names and source forms without sufficient lookup evidence are
-refused. A recorded associated set can affect a call even
+refused, except the qualified callee of a dependent call below. A
+recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
 set.
@@ -3771,6 +3772,69 @@ inside a reopening with an omitted inline parent, including nested scopes
 in that opening. The written parent can give a different unqualified
 lookup from the semantic parent, as in `namespace A::B` when `B` was
 declared in `A::I` and `I` is inline (WP-4512).
+
+**A dependent call qualified in a non-dependent namespace (WP-5132).**
+`respell_admissible` (with `requal_admissible` and
+`respell_admissible_projected`) admits the `DEPENDENT` callee entry of a
+dependent call such as `sys::swapByteOrder(v)` with a dependent `v`, `::f(t)`
+or `ns::operator+(a, b)`, when all of the following hold:
+- The callee is a qualified-id: its qualifier is a chain of resolved,
+  non-dependent namespace or namespace-alias components, or a leading `::`.
+  The callee is written in file text and is the callee of a dependent call
+  (`held_by_mangled_type()` is `Some`, §18.12.8).
+- Its found set (§18.12) has at least one element, is closed (no `ADL`,
+  `DEPENDENT_BASE` or `UNRESOLVED_USING`) and has `how == Qualified`. The entry
+  has no associated set. Its complete routes, if any, are all qualified and
+  give the same set. Qualified lookup re-run at the written site under the
+  original view also gives that set.
+
+The rule rests on these points:
+- A qualified name suppresses argument-dependent lookup
+  (`[basic.lookup.argdep]/1`).
+- Only an unqualified-id callee is a dependent name (`[temp.dep.general]/2`).
+  The second-phase lookup of `[temp.dep.candidate]` therefore never applies.
+- The callee's name is bound by qualified lookup at the definition
+  (`[temp.res.general]/1`, `[temp.nondep]`, `[basic.lookup.qual]`,
+  `[namespace.qual]`). Every instantiation runs overload resolution over that
+  set, as the found set records (§18.12.2).
+
+The proposed qualifier is certified when lookup through it, at the written
+site under the edited view, finds exactly the definition's set. Each element is
+compared as `(first declaration, using-shadow or first declaration)`, so the
+check sees an added overload, a member that is no longer found, and the same
+entity reached through a different using-declaration or directly. A
+using-directive or inline-namespace path that finds the same elements gives the
+same set.
+
+The lookups are positioned. Neither spelling finds a declaration written, or
+placed by the projection, after the template definition, so such a declaration
+does not refuse. A projected declaration placed before the definition, or one
+whose place is not given, is an extra or unknown member and refuses
+(`QualifierUnstable`, `NoEvidence`).
+
+These forms stay refused, each with `DependentName`:
+- a respelling with no qualifier, since the callee would become a dependent
+  name with argument-dependent lookup at instantiation;
+- a dependent qualifier (`T::f(t)`, `B<T>::f(t)`), which has no found set;
+- an unqualified call, a parenthesized unqualified callee `(f)(t)`, and an
+  unqualified operator-function-id `operator+(a, b)`.
+
+A dependent operator `a + b` has no name token in this query and stays refused.
+
+When the spelling changes, a call held by a type that can be mangled
+(`held_by_mangled_type() == Some(true)`, §18.12.8) refuses with `DependentName`,
+as a mangled signature position does (below, WP-4445). The unresolved name's
+mangling encodes the written qualifier. Keeping the written spelling, or
+writing the same components, still certifies.
+
+For an operator-function-id or literal-operator-id callee, the name is the one
+every element of the set shares, and its tokens stay verbatim.
+`respell_admissible_projected` takes the projected owner of every element's
+`found` and refuses with `QualifierUnstable` when the elements project to more
+than one namespace. The differential matrix
+`crates/kiln_driver/tests/requal_diff/dependent_calls.rs` checks every
+certified edit by Kiln re-elaboration and by running `clang++-19` and
+`clang++-22`.
 
 For an unqualified elaborated type, adding a qualifier gives
 `DeclaresTag` if the written use introduced the tag. When all

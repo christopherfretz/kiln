@@ -29,6 +29,10 @@
 //! entity and canonical signature, and (b) `clang++-19` and `clang++-22`
 //! compile, link, and execute `main()` (which takes an exact function pointer
 //! to the original overload and checks its runtime side effect) with exit 0.
+//!
+//! `requal_diff/dependent_calls.rs` (WP-5132) runs the same oracle over
+//! `respell_admissible` for dependent calls qualified in a non-dependent
+//! namespace (its own matrix is described there).
 
 #![forbid(unsafe_code)]
 
@@ -2628,3 +2632,6 @@ fn requal_diff_definition_scope_and_qualifier_rebind_matrix() {
         start.elapsed().as_secs_f64(),
     );
 }
+
+#[path = "requal_diff/dependent_calls.rs"]
+mod dependent_calls;
