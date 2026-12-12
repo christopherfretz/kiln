@@ -1332,3 +1332,137 @@ fn wp4075_pch_and_dump_preserve_macro_once_locations() {
     let direct_onces: Vec<_> = direct.stdout.lines().filter(|l| l.starts_with("once ")).collect();
     assert_eq!(direct_onces, full_expected);
 }
+
+/// WP-5182: PCH snapshot carries packed local + ambient conditional provenance
+/// (`CondProv`) with byte-identical `-fkiln-dump-pp-record` output vs plain
+/// `-include` across compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5182_pch_snapshot_carries_local_and_ambient_cond_provenance() {
+    let d = tree(
+        "wp5182-pch-local-prov",
+        &[
+            (
+                "dep.h",
+                "\
+#ifndef LOCAL
+#define ENABLE 1
+#endif
+#ifdef ENABLE
+#include \"owned.h\"
+#endif
+#if 0
+#define ENABLE0 1
+#endif
+#ifdef ENABLE0
+#include \"owned.h\"
+#endif
+",
+            ),
+            ("owned.h", "int owned_v;\n"),
+            (
+                "pre.h",
+                "\
+#ifndef PRE_H
+#define PRE_H
+#ifdef _GNU_SOURCE
+#include \"dep.h\"
+#endif
+#endif
+",
+            ),
+            (
+                "main.cpp",
+                "\
+#ifdef ENABLE
+#include \"owned.h\"
+#endif
+#ifdef PRE_H
+int ok = 1;
+#endif
+",
+            ),
+        ],
+    );
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let pch = format!("pre-{}.pch", if compat.ends_with("19") { "19" } else { "22" });
+        let p = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-DLOCAL",
+                "-fkiln-pp-record",
+                "-fkiln-pch-snapshot=write",
+                "-v",
+                "-x",
+                "c++-header",
+                "pre.h",
+                "-o",
+                &pch,
+            ],
+        );
+        assert!(p.stderr.contains("snapshot written"), "{compat}: {}", p.stderr);
+
+        let snap = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-DLOCAL",
+                "-include-pch",
+                &pch,
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main.cpp",
+            ],
+        );
+        assert!(
+            snap.stderr.contains("snapshot matches; restoring it"),
+            "{compat}: {}",
+            snap.stderr
+        );
+
+        let plain = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-DLOCAL",
+                "-include",
+                "pre.h",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(snap.stdout, plain.stdout, "{compat}");
+        // Inside `pre.h` (forced-include ambient CMDLINE): `#ifndef PRE_H` has `local-prov none`,
+        // `#ifdef _GNU_SOURCE` has `local-prov predefine`.
+        assert!(
+            snap.stdout.contains("ifndef taken guard prov cmdline local-prov none"),
+            "{compat}:\n{}",
+            snap.stdout
+        );
+        assert!(
+            snap.stdout.contains("ifdef taken prov cmdline,predefine local-prov predefine"),
+            "{compat}:\n{}",
+            snap.stdout
+        );
+        // Inside `dep.h` (ambient ALL from forced-include + `_GNU_SOURCE`):
+        // `#ifdef ENABLE` has `local-prov cmdline`, `#ifdef ENABLE0` has `local-prov none`.
+        assert!(
+            snap.stdout.contains("ifdef not-taken prov cmdline,predefine local-prov cmdline"),
+            "{compat}:\n{}",
+            snap.stdout
+        );
+        assert!(
+            snap.stdout.contains("ifdef not-taken prov cmdline,predefine local-prov none"),
+            "{compat}:\n{}",
+            snap.stdout
+        );
+    }
+}

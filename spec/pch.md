@@ -481,6 +481,16 @@ functions whose parsed or instantiated body read a part no written proof or
 key covers (a body extent, spec/ast.md §18.14.11): a key whose evaluation
 calls one after the prefix charges as one in the prefix's own evaluation did.
 
+Version 324 (WP-5182) changes `PpRecord`'s `Stage3::cond_prov` from
+`Vec<Provenance>` to `Vec<CondProv>` (still 1 byte per conditional row,
+packing 2-bit local provenance in bits 0..2 and 2-bit ambient provenance in
+bits 2..4) and adds the transient `#[snap(skip)]` `Stage3::scope_state` for
+`PpRecord::cond_local_provenance` and `PpRecord::cond_ambient_provenance`
+(spec/pp.md "Preprocessing record"). Because every scope in a completed PCH
+prefix has closed before snapshot write, `scope_state` writes zero bytes to
+the snapshot and restores `push_scoped` from `push_prov` in
+`rebuild_indexes`.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

@@ -70,7 +70,9 @@ pub use carry::RecordCarry;
 pub use fates::{DeliveredBefore, Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
+pub(crate) use stage3::SavedScopes;
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
+use stage3::{SCOPE_NONE, ScopedProv};
 pub use written::{NoWritten, Place, Written};
 
 /// A definition's index in [`PpRecord::defs`].
@@ -193,6 +195,11 @@ impl Provenance {
     /// The raw flag bits.
     pub const fn bits(self) -> u8 {
         self.0
+    }
+
+    /// Constructs a [`Provenance`] from raw flag bits masked to [`Self::ALL`].
+    pub(crate) const fn from_bits_masked(bits: u8) -> Self {
+        Provenance(bits & Self::ALL.0)
     }
 
     /// True if no reserved bits are set.
@@ -1551,7 +1558,9 @@ record_methods! {
     /// (for an opener) the row whose group holds it (`NONE`: none). An
     /// evaluated row takes the reads of the condition just evaluated.
     /// `base_prov` is the current file frame's inherited provenance (HIGH-B,
-    /// WP-3963/WP-3971). Returns its index (`NONE` once full).
+    /// WP-3963/WP-3971). When `push_scope` is true and the row carries
+    /// non-empty local provenance, pushes a new active scope frame and returns
+    /// `(row_ix, scope_id)` (WP-5182); `row_ix` is `NONE` once full.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_cond(
         &mut self,
@@ -1563,11 +1572,13 @@ record_methods! {
         prev: u32,
         outer: u32,
         base_prov: Provenance,
+        push_scope: bool,
         interner: &Interner,
-    ) -> u32 {
+    ) -> (u32, u32) {
         let c = self.push_cond_row(kind, outcome, hash, cond, end, prev);
-        self.attach_cond(c, kind, outcome, prev, outer, base_prov, interner);
-        c
+        let scope =
+            self.attach_cond(c, kind, outcome, prev, outer, base_prov, push_scope, interner);
+        (c, scope)
     }
 
     fn push_cond_row(
@@ -1856,9 +1867,21 @@ record_methods! {
         }
         let provenance =
             source.direct_provenance() | base_prov | self.cond_prov_of_raw(enclosing_cond);
+        let cur_sp = self.cur_scope_prov();
+        let direct_sp = match source {
+            DefSource::Predefined => ScopedProv::from_always(Provenance::PREDEFINE),
+            DefSource::CommandLine => ScopedProv::from_always(Provenance::CMDLINE),
+            DefSource::ForcedInclude if cur_sp.cmdline == SCOPE_NONE => {
+                ScopedProv::from_always(Provenance::CMDLINE)
+            }
+            _ => ScopedProv::EMPTY,
+        };
+        let scoped = direct_sp.merge(cur_sp, self.active_scopes());
+        debug_assert_eq!(scoped.as_provenance(), provenance);
         self.clear_undef_prov(def.name);
         self.clear_skipped_macro_prov(interner.as_str(def.name));
         let d = self.push_def(def, source, provenance, hash, end);
+        self.set_def_scoped(d, scoped);
         if let Some(o) = old {
             let o = self.lookup(o);
             self.defs[o.index()].ended = DefEnd::Replaced(d);
@@ -1936,18 +1959,31 @@ record_methods! {
         }
         let provenance =
             source.direct_provenance() | base_prov | self.cond_prov_of_raw(enclosing_cond);
+        let cur_sp = self.cur_scope_prov();
+        let direct_sp = match source {
+            DefSource::Predefined => ScopedProv::from_always(Provenance::PREDEFINE),
+            DefSource::CommandLine => ScopedProv::from_always(Provenance::CMDLINE),
+            DefSource::ForcedInclude if cur_sp.cmdline == SCOPE_NONE => {
+                ScopedProv::from_always(Provenance::CMDLINE)
+            }
+            _ => ScopedProv::EMPTY,
+        };
+        let scoped = direct_sp.merge(cur_sp, self.active_scopes());
+        debug_assert_eq!(scoped.as_provenance(), provenance);
         let name_str = interner.as_str(name);
         if !source.is_file() || provenance.is_empty() {
             // Command-line `-U`, forced-include `#undef`, or unconditional
             // file `#undef`: sets/clears `undef_prov` and clears any prior
             // skipped-directive provenance.
-            self.set_undef_prov(name, provenance);
+            self.set_undef_prov_scoped(name, provenance, scoped);
             self.clear_skipped_macro_prov(name_str);
         } else if old.is_some() {
             // Conditional (or conditionally-included) file `#undef` of a
             // currently defined macro: undefining it depended on `provenance`.
             let prev_skipped = self.skipped_macro_prov_of(name_str);
-            self.set_undef_prov(name, provenance | prev_skipped);
+            let prev_skipped_sp = self.skipped_scoped_of(name_str);
+            let merged_sp = scoped.merge(prev_skipped_sp, self.active_scopes());
+            self.set_undef_prov_scoped(name, provenance | prev_skipped, merged_sp);
             self.clear_skipped_macro_prov(name_str);
         } else if !self.skipped_macro_prov_of(name_str).is_empty() {
             // LOW-3: Conditional file `#undef` of an already-undefined macro is
@@ -1955,7 +1991,7 @@ record_methods! {
             // already-undefined macro). Leave any prior `undef_prov` intact,
             // and if prior skipped-directive provenance exists, OR `provenance`
             // into it since whether this `#undef` ran depends on `provenance`.
-            self.or_skipped_macro_prov(name_str, provenance);
+            self.or_skipped_macro_prov_scoped(name_str, provenance, scoped);
         }
         let ended = old.map(|o| {
             let o = self.lookup(o);
@@ -1985,8 +2021,11 @@ record_methods! {
         if !self.is_full() {
             return;
         }
-        let (saved_undef, saved_skipped) = self.pop_macro_prov(name);
+        let (saved_undef, saved_skipped, saved_undef_sp, saved_skipped_sp) =
+            self.pop_macro_prov(name);
         let pop_ctx = base_prov | self.cond_prov_of_raw(enclosing_cond);
+        let cur_sp = self.cur_scope_prov();
+        debug_assert_eq!(cur_sp.as_provenance(), pop_ctx);
         let name_str = interner.as_str(name);
         if let Some(c) = current {
             let c = self.lookup(c);
@@ -1996,10 +2035,12 @@ record_methods! {
             let r = self.lookup(r);
             self.defs[r.index()].ended = DefEnd::Live;
             self.clear_undef_prov(name);
-            self.set_skipped_macro_prov(name_str, saved_skipped | pop_ctx);
+            let new_skipped_sp = saved_skipped_sp.merge(cur_sp, self.active_scopes());
+            self.set_skipped_macro_prov_scoped(name_str, saved_skipped | pop_ctx, new_skipped_sp);
         } else {
-            self.set_undef_prov(name, saved_undef | pop_ctx);
-            self.set_skipped_macro_prov(name_str, saved_skipped);
+            let new_undef_sp = saved_undef_sp.merge(cur_sp, self.active_scopes());
+            self.set_undef_prov_scoped(name, saved_undef | pop_ctx, new_undef_sp);
+            self.set_skipped_macro_prov_scoped(name_str, saved_skipped, saved_skipped_sp);
         }
     }
 
@@ -2303,8 +2344,10 @@ record_methods! {
             && (kind == SkippedMacroKind::Define || is_defined)
         {
             let prov = base_prov | self.cond_prov_of_raw(cond);
+            let cur_sp = self.cur_scope_prov();
+            debug_assert_eq!(cur_sp.as_provenance(), prov);
             if !prov.is_empty() {
-                self.or_skipped_macro_prov(name_str, prov);
+                self.or_skipped_macro_prov_scoped(name_str, prov, cur_sp);
             }
         }
         let Ok(i) = u32::try_from(self.skipped_macros.len()) else { return };
@@ -2892,17 +2935,33 @@ impl<'r, 's> Dumper<'r, 's> {
         }
     }
 
-    fn write_prov(out: &mut String, prov: Provenance) {
-        if prov.is_empty() {
-            return;
-        }
-        out.push_str(" prov ");
+    fn write_prov_flags(out: &mut String, prov: Provenance) {
         if prov.contains(Provenance::CMDLINE) && prov.contains(Provenance::PREDEFINE) {
             out.push_str("cmdline,predefine");
         } else if prov.contains(Provenance::CMDLINE) {
             out.push_str("cmdline");
         } else if prov.contains(Provenance::PREDEFINE) {
             out.push_str("predefine");
+        }
+    }
+
+    fn write_prov(out: &mut String, prov: Provenance) {
+        if prov.is_empty() {
+            return;
+        }
+        out.push_str(" prov ");
+        Self::write_prov_flags(out, prov);
+    }
+
+    fn write_local_prov(out: &mut String, local: Provenance, ambient: Provenance) {
+        if ambient.is_empty() {
+            return;
+        }
+        out.push_str(" local-prov ");
+        if local.is_empty() {
+            out.push_str("none");
+        } else {
+            Self::write_prov_flags(out, local);
         }
     }
 
@@ -3137,6 +3196,11 @@ impl<'r, 's> Dumper<'r, 's> {
             }
             if r.scope.is_full() {
                 Self::write_prov(out, r.cond_provenance(c));
+                Self::write_local_prov(
+                    out,
+                    r.cond_local_provenance(c),
+                    r.cond_ambient_provenance(c),
+                );
             }
             if !x.kind().is_opener() {
                 match x.opener() {
@@ -3658,6 +3722,7 @@ mod tests {
         assert_eq!(size_of::<SkippedInclusion>(), 56);
         assert_eq!(size_of::<SkippedMacro>(), 48);
         assert_eq!(size_of::<Provenance>(), 1);
+        assert_eq!(size_of::<stage3::CondProv>(), 1);
         assert_eq!(size_of::<LineDirective>(), 8);
         assert_eq!(size_of::<Read>(), 16);
         assert_eq!(size_of::<ReadOwner>(), 8);

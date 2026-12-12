@@ -308,6 +308,264 @@ pub(super) struct ReadState {
     done: u32,
 }
 
+/// Sentinel `ScopeId`: no provenanced scope contributed this bit.
+pub(super) const SCOPE_NONE: u32 = 0;
+/// Sentinel `ScopeId`: bit unconditionally contributes at any query scope
+/// (direct `-D`/`-U`/`<built-in>`, PCH-restored prefix, or an already-closed
+/// scope).
+pub(super) const SCOPE_ALWAYS: u32 = u32::MAX;
+
+/// Packed per-conditional provenance in 1 byte (WP-5182):
+/// - bits 0..2: local provenance (`CMDLINE` | `PREDEFINE`) from the
+///   conditional's own reads and earlier branches in the same
+///   `#if`/`#elif`/`#else` chain, excluding ambient file-entry and
+///   enclosing-group provenance;
+/// - bits 2..4: ambient provenance (`CMDLINE` | `PREDEFINE`) inherited from
+///   the enclosing conditional group and file-entry `base_prov`.
+///
+/// The aggregate provenance ([`PpRecord::cond_provenance`]) is `local | ambient`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Snap)]
+pub(super) struct CondProv(u8);
+
+impl CondProv {
+    pub(super) const EMPTY: CondProv = CondProv(0);
+
+    #[inline]
+    pub(super) const fn new(local: Provenance, ambient: Provenance) -> Self {
+        CondProv(local.bits() | (ambient.bits() << 2))
+    }
+
+    #[inline]
+    pub(super) const fn local(self) -> Provenance {
+        Provenance::from_bits_masked(self.0 & 0x03)
+    }
+
+    #[inline]
+    pub(super) const fn ambient(self) -> Provenance {
+        Provenance::from_bits_masked((self.0 >> 2) & 0x03)
+    }
+
+    #[inline]
+    pub(super) const fn aggregate(self) -> Provenance {
+        Provenance::from_bits_masked((self.0 | (self.0 >> 2)) & 0x03)
+    }
+
+    #[inline]
+    pub(super) const fn is_valid(self) -> bool {
+        self.0 & !0x0f == 0
+    }
+}
+
+/// Scope-qualified provenance for a live macro definition, `#undef`, skipped
+/// `#define`/`#undef`, or `push_macro` frame (WP-5182).
+///
+/// Each field holds `SCOPE_NONE` (0), `SCOPE_ALWAYS` (`u32::MAX`), or a live
+/// `ScopeId` (`1..u32::MAX`) naming the deepest active provenanced scope that
+/// contributed that bit. At a query scope with active stack `active`, a bit
+/// contributes to local provenance iff its `ScopeId` is `SCOPE_ALWAYS` or is
+/// not currently on `active` (i.e., it lies strictly below the LCA of the
+/// directive's scope and the query scope).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScopedProv {
+    pub(super) cmdline: u32,
+    pub(super) predefine: u32,
+}
+
+/// Saved active-scope stack while preprocessing an isolated imported module or
+/// header unit (`modules.rs` `UnitSave`).
+pub(crate) type SavedScopes = Vec<(u32, ScopedProv)>;
+
+impl ScopedProv {
+    pub(super) const EMPTY: Self = Self { cmdline: SCOPE_NONE, predefine: SCOPE_NONE };
+
+    #[inline]
+    pub(super) const fn from_always(p: Provenance) -> Self {
+        Self {
+            cmdline: if p.contains(Provenance::CMDLINE) { SCOPE_ALWAYS } else { SCOPE_NONE },
+            predefine: if p.contains(Provenance::PREDEFINE) { SCOPE_ALWAYS } else { SCOPE_NONE },
+        }
+    }
+
+    #[inline]
+    pub(super) const fn as_provenance(self) -> Provenance {
+        let mut bits = 0u8;
+        if self.cmdline != SCOPE_NONE {
+            bits |= Provenance::CMDLINE.bits();
+        }
+        if self.predefine != SCOPE_NONE {
+            bits |= Provenance::PREDEFINE.bits();
+        }
+        Provenance::from_bits_masked(bits)
+    }
+
+    #[inline]
+    fn is_active(id: u32, active: &[(u32, ScopedProv)]) -> bool {
+        id != SCOPE_NONE
+            && id != SCOPE_ALWAYS
+            && active.binary_search_by_key(&id, |&(s, _)| s).is_ok()
+    }
+
+    #[inline]
+    fn eval_bit(id: u32, active: &[(u32, ScopedProv)]) -> bool {
+        match id {
+            SCOPE_NONE => false,
+            SCOPE_ALWAYS => true,
+            s => active.binary_search_by_key(&s, |&(a, _)| a).is_err(),
+        }
+    }
+
+    #[inline]
+    pub(super) fn eval(self, active: &[(u32, ScopedProv)]) -> Provenance {
+        let mut bits = 0u8;
+        if Self::eval_bit(self.cmdline, active) {
+            bits |= Provenance::CMDLINE.bits();
+        }
+        if Self::eval_bit(self.predefine, active) {
+            bits |= Provenance::PREDEFINE.bits();
+        }
+        Provenance::from_bits_masked(bits)
+    }
+
+    #[inline]
+    fn merge_bit(a: u32, b: u32, active: &[(u32, ScopedProv)]) -> u32 {
+        match (a, b) {
+            (SCOPE_NONE, x) | (x, SCOPE_NONE) => x,
+            (SCOPE_ALWAYS, _) | (_, SCOPE_ALWAYS) => SCOPE_ALWAYS,
+            (x, y) => {
+                if active.binary_search_by_key(&x, |&(s, _)| s).is_err()
+                    || active.binary_search_by_key(&y, |&(s, _)| s).is_err()
+                {
+                    SCOPE_ALWAYS
+                } else {
+                    x.max(y)
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn merge(self, other: Self, active: &[(u32, ScopedProv)]) -> Self {
+        Self {
+            cmdline: Self::merge_bit(self.cmdline, other.cmdline, active),
+            predefine: Self::merge_bit(self.predefine, other.predefine, active),
+        }
+    }
+
+    /// True iff at least one bit is tied to a currently-open scope ID (and
+    /// therefore differs from `ScopedProv::from_always(self.as_provenance())`).
+    #[inline]
+    pub(super) fn has_active_scope(self, active: &[(u32, ScopedProv)]) -> bool {
+        Self::is_active(self.cmdline, active) || Self::is_active(self.predefine, active)
+    }
+}
+
+/// Transient scope-attribution state for computing local conditional provenance
+/// (`PpRecord::cond_local_provenance`, WP-5182).
+///
+/// Skipped in PCH snapshots (`#[snap(skip)]`): every scope opened inside a
+/// completed PCH prefix has closed before snapshot write, so any non-empty bit
+/// in a restored `Definition::provenance`, `undef_prov`, `skipped_macro_prov`,
+/// or `push_prov` entry acts as `SCOPE_ALWAYS`.
+#[derive(Debug)]
+pub(super) struct ScopeProvState {
+    next_id: u32,
+    active: Vec<(u32, ScopedProv)>,
+    def_scoped: FxHashMap<u32, ScopedProv>,
+    undef_scoped: FxHashMap<Symbol, ScopedProv>,
+    skipped_scoped: BTreeMap<Box<str>, ScopedProv>,
+    push_scoped: BTreeMap<Symbol, Vec<(ScopedProv, ScopedProv)>>,
+}
+
+impl Default for ScopeProvState {
+    fn default() -> Self {
+        Self {
+            next_id: 1,
+            active: Vec::new(),
+            def_scoped: FxHashMap::default(),
+            undef_scoped: FxHashMap::default(),
+            skipped_scoped: BTreeMap::new(),
+            push_scoped: BTreeMap::new(),
+        }
+    }
+}
+
+impl ScopeProvState {
+    pub(super) fn is_empty(&self) -> bool {
+        self.active.is_empty()
+            && self.def_scoped.is_empty()
+            && self.undef_scoped.is_empty()
+            && self.skipped_scoped.is_empty()
+            && self.push_scoped.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn cur(&self) -> ScopedProv {
+        self.active.last().map_or(ScopedProv::EMPTY, |&(_, p)| p)
+    }
+
+    pub(super) fn push_scope(&mut self, local_prov: Provenance) -> u32 {
+        if local_prov.is_empty() || self.next_id == SCOPE_ALWAYS {
+            return SCOPE_NONE;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut deepest = self.cur();
+        if local_prov.contains(Provenance::CMDLINE) {
+            deepest.cmdline = id;
+        }
+        if local_prov.contains(Provenance::PREDEFINE) {
+            deepest.predefine = id;
+        }
+        self.active.push((id, deepest));
+        id
+    }
+
+    pub(super) fn pop_scope(&mut self, id: u32) {
+        if id == SCOPE_NONE {
+            return;
+        }
+        let popped = self.active.pop();
+        debug_assert_eq!(popped.map(|(s, _)| s), Some(id));
+    }
+
+    pub(super) fn rebuild_push_scoped(
+        &mut self,
+        push_prov: &BTreeMap<Symbol, Vec<(Provenance, Provenance)>>,
+    ) {
+        self.push_scoped.clear();
+        for (&sym, stack) in push_prov {
+            let v = stack
+                .iter()
+                .map(|&(u, s)| (ScopedProv::from_always(u), ScopedProv::from_always(s)))
+                .collect();
+            self.push_scoped.insert(sym, v);
+        }
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        use std::mem::size_of;
+        self.active.capacity() * size_of::<(u32, ScopedProv)>()
+            + self.def_scoped.capacity() * (size_of::<(u32, ScopedProv)>() + 1)
+            + self.undef_scoped.capacity() * (size_of::<(Symbol, ScopedProv)>() + 1)
+            + self
+                .skipped_scoped
+                .keys()
+                .map(|k| size_of::<(Box<str>, ScopedProv)>() + k.len())
+                .sum::<usize>()
+            + self
+                .push_scoped
+                .values()
+                .map(|v| {
+                    size_of::<(Symbol, Vec<(ScopedProv, ScopedProv)>)>()
+                        + v.capacity() * size_of::<(ScopedProv, ScopedProv)>()
+                })
+                .sum::<usize>()
+    }
+}
+
 /// The stage-3 tables of a [`PpRecord`].
 #[derive(Debug, Default, Snap)]
 pub(super) struct Stage3 {
@@ -387,10 +645,15 @@ pub(super) struct Stage3 {
     /// Per conditional row: the `CondIx` of the directive whose group
     /// holds its conditional (`NONE`: none in its instance).
     enclosing: Vec<u32>,
-    /// Per conditional row in [`crate::PpRecordScope::Full`] scope: its
-    /// transitive [`Provenance`] (`CMDLINE` / `PREDEFINE`, WP-3963, WP-3971).
-    /// Empty in [`crate::PpRecordScope::Structure`] scope.
-    pub(super) cond_prov: Vec<Provenance>,
+    /// Per conditional row in [`crate::PpRecordScope::Full`] scope: its packed
+    /// local + ambient [`CondProv`] (`CMDLINE` / `PREDEFINE`, WP-3963, WP-3971,
+    /// WP-5182). Empty in [`crate::PpRecordScope::Structure`] scope.
+    pub(super) cond_prov: Vec<CondProv>,
+    /// Transient scope-attribution state used while recording in `Full` scope
+    /// to separate local from ambient provenance (WP-5182). Skipped in PCH
+    /// snapshots because all scopes in a completed prefix are closed.
+    #[snap(skip)]
+    pub(super) scope_state: ScopeProvState,
     /// Sorted by `Symbol`: for each currently-undefined macro symbol whose
     /// undefined state carries non-empty [`Provenance`] (from `-U`, `#undef`
     /// inside a `-include` / `-imacros`, `#undef` inside a governed
@@ -450,6 +713,7 @@ impl Stage3 {
                 StackKind::PopUnmatched => {}
             }
         }
+        self.scope_state.rebuild_push_scoped(&self.push_prov);
     }
 
     /// The stage-3 part of a decoded record's check (stage 4,
@@ -662,6 +926,7 @@ impl Stage3 {
             && self.stack_reads_pool.is_empty()
             && self.stack_read_ranges.is_empty()
             && self.cond_prov.is_empty()
+            && self.scope_state.is_empty()
             && self.undef_prov.is_empty()
             && self.skipped_macro_prov.is_empty()
             && self.push_prov.is_empty()
@@ -694,6 +959,7 @@ impl Stage3 {
         self.scratch_left = Vec::new();
         self.scratch_overflow = false;
         self.cond_prov = Vec::new();
+        self.scope_state.clear();
         self.undef_prov = Vec::new();
         self.skipped_macro_prov = BTreeMap::new();
         self.push_prov = BTreeMap::new();
@@ -734,7 +1000,8 @@ impl Stage3 {
             + self.push_stacks.values().map(|v| v.capacity() * size_of::<u32>()).sum::<usize>()
             + self.scratch_left.capacity() * size_of::<(u32, Read)>()
             + self.enclosing.capacity() * size_of::<u32>()
-            + self.cond_prov.capacity() * size_of::<Provenance>()
+            + self.cond_prov.capacity() * size_of::<CondProv>()
+            + self.scope_state.bytes()
             + self.undef_prov.capacity() * size_of::<(Symbol, Provenance)>()
             + self
                 .skipped_macro_prov
@@ -934,7 +1201,69 @@ record_methods! {
         if c == NONE {
             Provenance::EMPTY
         } else {
-            self.s3.cond_prov.get(c as usize).copied().unwrap_or(Provenance::EMPTY)
+            self.s3.cond_prov.get(c as usize).map_or(Provenance::EMPTY, |p| p.aggregate())
+        }
+    }
+
+    pub(super) fn cond_local_prov_of_raw(&self, c: u32) -> Provenance {
+        if c == NONE {
+            Provenance::EMPTY
+        } else {
+            self.s3.cond_prov.get(c as usize).map_or(Provenance::EMPTY, |p| p.local())
+        }
+    }
+
+    pub(super) fn cur_scope_prov(&self) -> ScopedProv {
+        self.s3.scope_state.cur()
+    }
+
+    pub(super) fn active_scopes(&self) -> &[(u32, ScopedProv)] {
+        &self.s3.scope_state.active
+    }
+
+    /// Pushes a provenanced scope frame (`local_prov != EMPTY`) onto the active
+    /// scope stack and returns its `ScopeId` (`0` if `local_prov.is_empty()` or
+    /// not in `Full` scope).
+    pub(crate) fn push_scope(&mut self, local_prov: Provenance) -> u32 {
+        if !self.is_full() {
+            return SCOPE_NONE;
+        }
+        self.s3.scope_state.push_scope(local_prov)
+    }
+
+    /// Pops scope `id` (from [`Self::push_scope`] or [`Self::push_cond`]).
+    pub(crate) fn pop_scope(&mut self, id: u32) {
+        if !self.is_full() {
+            return;
+        }
+        self.s3.scope_state.pop_scope(id);
+    }
+
+    /// Saves and clears the active-scope stack while preprocessing an isolated
+    /// module or header unit (`modules.rs` `begin_unit`).
+    pub(crate) fn save_active_scopes(&mut self) -> SavedScopes {
+        std::mem::take(&mut self.s3.scope_state.active)
+    }
+
+    /// Restores the active-scope stack saved by [`Self::save_active_scopes`]
+    /// (`modules.rs` `end_unit`).
+    pub(crate) fn restore_active_scopes(&mut self, active: SavedScopes) {
+        self.s3.scope_state.active = active;
+    }
+
+    pub(super) fn set_def_scoped(&mut self, d: DefIx, sp: ScopedProv) {
+        if sp.has_active_scope(&self.s3.scope_state.active) {
+            self.s3.scope_state.def_scoped.insert(d.0, sp);
+        } else {
+            self.s3.scope_state.def_scoped.remove(&d.0);
+        }
+    }
+
+    fn eval_def_local_prov(&self, d: DefIx) -> Provenance {
+        if let Some(&sp) = self.s3.scope_state.def_scoped.get(&d.0) {
+            sp.eval(&self.s3.scope_state.active)
+        } else {
+            self.defs[d.index()].provenance
         }
     }
 
@@ -942,9 +1271,16 @@ record_methods! {
         if let Ok(i) = self.s3.undef_prov.binary_search_by_key(&name, |&(s, _)| s) {
             self.s3.undef_prov.remove(i);
         }
+        self.s3.scope_state.undef_scoped.remove(&name);
     }
 
-    pub(super) fn set_undef_prov(&mut self, name: Symbol, prov: Provenance) {
+    pub(super) fn set_undef_prov_scoped(
+        &mut self,
+        name: Symbol,
+        prov: Provenance,
+        sp: ScopedProv,
+    ) {
+        debug_assert_eq!(sp.as_provenance(), prov);
         match self.s3.undef_prov.binary_search_by_key(&name, |&(s, _)| s) {
             Ok(i) if prov.is_empty() => {
                 self.s3.undef_prov.remove(i);
@@ -957,6 +1293,11 @@ record_methods! {
             }
             Err(_) => {}
         }
+        if sp.has_active_scope(&self.s3.scope_state.active) {
+            self.s3.scope_state.undef_scoped.insert(name, sp);
+        } else {
+            self.s3.scope_state.undef_scoped.remove(&name);
+        }
     }
 
     fn undef_prov_of(&self, name: Symbol) -> Provenance {
@@ -966,30 +1307,85 @@ record_methods! {
         }
     }
 
-    pub(super) fn or_skipped_macro_prov(&mut self, name: &str, prov: Provenance) {
+    fn undef_scoped_of(&self, name: Symbol) -> ScopedProv {
+        if let Some(&sp) = self.s3.scope_state.undef_scoped.get(&name) {
+            sp
+        } else {
+            ScopedProv::from_always(self.undef_prov_of(name))
+        }
+    }
+
+    fn eval_undef_local_prov(&self, name: Symbol) -> Provenance {
+        if let Some(&sp) = self.s3.scope_state.undef_scoped.get(&name) {
+            sp.eval(&self.s3.scope_state.active)
+        } else {
+            self.undef_prov_of(name)
+        }
+    }
+
+    pub(super) fn or_skipped_macro_prov_scoped(
+        &mut self,
+        name: &str,
+        prov: Provenance,
+        sp: ScopedProv,
+    ) {
+        debug_assert_eq!(sp.as_provenance(), prov);
         if prov.is_empty() || name.is_empty() {
             return;
         }
+        let prev_sp = self.skipped_scoped_of(name);
+        let merged_sp = prev_sp.merge(sp, &self.s3.scope_state.active);
         if let Some(p) = self.s3.skipped_macro_prov.get_mut(name) {
             *p |= prov;
         } else {
             self.s3.skipped_macro_prov.insert(name.into(), prov);
         }
+        debug_assert_eq!(merged_sp.as_provenance(), self.skipped_macro_prov_of(name));
+        if merged_sp.has_active_scope(&self.s3.scope_state.active) {
+            if let Some(slot) = self.s3.scope_state.skipped_scoped.get_mut(name) {
+                *slot = merged_sp;
+            } else {
+                self.s3.scope_state.skipped_scoped.insert(name.into(), merged_sp);
+            }
+        } else {
+            self.s3.scope_state.skipped_scoped.remove(name);
+        }
     }
 
-    pub(super) fn set_skipped_macro_prov(&mut self, name: &str, prov: Provenance) {
+    pub(super) fn set_skipped_macro_prov_scoped(
+        &mut self,
+        name: &str,
+        prov: Provenance,
+        sp: ScopedProv,
+    ) {
+        debug_assert_eq!(sp.as_provenance(), prov);
         if prov.is_empty() {
             self.s3.skipped_macro_prov.remove(name);
-        } else if let Some(p) = self.s3.skipped_macro_prov.get_mut(name) {
+            self.s3.scope_state.skipped_scoped.remove(name);
+            return;
+        }
+        if let Some(p) = self.s3.skipped_macro_prov.get_mut(name) {
             *p = prov;
         } else if !name.is_empty() {
             self.s3.skipped_macro_prov.insert(name.into(), prov);
+        }
+        if sp.has_active_scope(&self.s3.scope_state.active) {
+            if let Some(slot) = self.s3.scope_state.skipped_scoped.get_mut(name) {
+                *slot = sp;
+            } else if !name.is_empty() {
+                self.s3.scope_state.skipped_scoped.insert(name.into(), sp);
+            }
+        } else {
+            self.s3.scope_state.skipped_scoped.remove(name);
         }
     }
 
     pub(super) fn clear_skipped_macro_prov(&mut self, name: &str) {
         if !self.s3.skipped_macro_prov.is_empty() {
             self.s3.skipped_macro_prov.remove(name);
+        }
+        if !self.s3.scope_state.skipped_scoped.is_empty() {
+            self.s3.scope_state.skipped_scoped.remove(name);
         }
     }
 
@@ -1000,8 +1396,25 @@ record_methods! {
         self.s3.skipped_macro_prov.get(name).copied().unwrap_or(Provenance::EMPTY)
     }
 
+    pub(super) fn skipped_scoped_of(&self, name: &str) -> ScopedProv {
+        if let Some(&sp) = self.s3.scope_state.skipped_scoped.get(name) {
+            sp
+        } else {
+            ScopedProv::from_always(self.skipped_macro_prov_of(name))
+        }
+    }
+
+    fn eval_skipped_local_prov(&self, name: &str) -> Provenance {
+        if let Some(&sp) = self.s3.scope_state.skipped_scoped.get(name) {
+            sp.eval(&self.s3.scope_state.active)
+        } else {
+            self.skipped_macro_prov_of(name)
+        }
+    }
+
     /// Saves the current undefined / skipped-directive provenance of `name`
-    /// onto its `push_macro` provenance stack (MED-2, HIGH-B, WP-3963).
+    /// onto its `push_macro` provenance stack (MED-2, HIGH-B, WP-3963,
+    /// WP-5182).
     pub(crate) fn push_macro_prov(
         &mut self,
         name: Symbol,
@@ -1013,20 +1426,43 @@ record_methods! {
             return;
         }
         let ctx = base_prov | self.cond_prov_of_raw(enclosing_cond);
+        let cur = self.s3.scope_state.cur();
+        debug_assert_eq!(cur.as_provenance(), ctx);
+        let name_str = interner.as_str(name);
         let u = self.undef_prov_of(name) | ctx;
-        let s = self.skipped_macro_prov_of(interner.as_str(name)) | ctx;
+        let s = self.skipped_macro_prov_of(name_str) | ctx;
+        let u_sp = self.undef_scoped_of(name).merge(cur, &self.s3.scope_state.active);
+        let s_sp = self.skipped_scoped_of(name_str).merge(cur, &self.s3.scope_state.active);
+        debug_assert_eq!(u_sp.as_provenance(), u);
+        debug_assert_eq!(s_sp.as_provenance(), s);
         self.s3.push_prov.entry(name).or_default().push((u, s));
+        self.s3.scope_state.push_scoped.entry(name).or_default().push((u_sp, s_sp));
     }
 
-    pub(super) fn pop_macro_prov(&mut self, name: Symbol) -> (Provenance, Provenance) {
+    pub(super) fn pop_macro_prov(
+        &mut self,
+        name: Symbol,
+    ) -> (Provenance, Provenance, ScopedProv, ScopedProv) {
         let Some(v) = self.s3.push_prov.get_mut(&name) else {
-            return (Provenance::EMPTY, Provenance::EMPTY);
+            return (Provenance::EMPTY, Provenance::EMPTY, ScopedProv::EMPTY, ScopedProv::EMPTY);
         };
-        let top = v.pop().unwrap_or((Provenance::EMPTY, Provenance::EMPTY));
+        let (u, s) = v.pop().unwrap_or((Provenance::EMPTY, Provenance::EMPTY));
         if v.is_empty() {
             self.s3.push_prov.remove(&name);
         }
-        top
+        let (u_sp, s_sp) = match self.s3.scope_state.push_scoped.get_mut(&name) {
+            Some(sv) => {
+                let top = sv
+                    .pop()
+                    .unwrap_or((ScopedProv::from_always(u), ScopedProv::from_always(s)));
+                if sv.is_empty() {
+                    self.s3.scope_state.push_scoped.remove(&name);
+                }
+                top
+            }
+            None => (ScopedProv::from_always(u), ScopedProv::from_always(s)),
+        };
+        (u, s, u_sp, s_sp)
     }
 
     pub(super) fn record_once_prov(&mut self, file: FileId, prov: Provenance) {
@@ -1046,8 +1482,10 @@ record_methods! {
     /// Conditional row `c` was pushed with `outcome`: it takes the pending
     /// reads if it was evaluated; `prev` is the previous row of the same
     /// conditional (`NONE` for openers / stray directives); `outer` is the row
-    /// whose group holds an opener (`NONE`); `base_prov` is `CMDLINE` inside a
-    /// forced-include file (WP-3971).
+    /// whose group holds an opener (`NONE`); `base_prov` is the current file
+    /// frame's inherited provenance (WP-3971). When `push_scope` is true and
+    /// the row has non-empty local provenance, pushes a new active scope and
+    /// returns its `ScopeId` (`0` otherwise; WP-5182).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn attach_cond(
         &mut self,
@@ -1057,8 +1495,9 @@ record_methods! {
         prev: u32,
         outer: u32,
         base_prov: Provenance,
+        push_scope: bool,
         interner: &Interner,
-    ) {
+    ) -> u32 {
         let enc = if kind.is_opener() {
             outer
         } else {
@@ -1071,9 +1510,10 @@ record_methods! {
             self.s3.enclosing.push(enc);
         }
         if !self.is_full() {
-            return;
+            return SCOPE_NONE;
         }
         let mut reads_prov = Provenance::EMPTY;
+        let mut reads_local_prov = Provenance::EMPTY;
         let r = self.s3.read;
         if r.pending || r.active {
             let evaluated = matches!(outcome, CondOutcome::Taken | CondOutcome::NotTaken)
@@ -1083,11 +1523,15 @@ record_methods! {
                 for rd in &self.s3.reads[r.done as usize..] {
                     if let Some(d) = rd.def() {
                         reads_prov |= self.defs[d.index()].provenance;
+                        reads_local_prov |= self.eval_def_local_prov(d);
                     } else {
                         reads_prov |= self.undef_prov_of(rd.name);
+                        reads_local_prov |= self.eval_undef_local_prov(rd.name);
                     }
                     if !self.s3.skipped_macro_prov.is_empty() {
-                        reads_prov |= self.skipped_macro_prov_of(interner.as_str(rd.name));
+                        let name_str = interner.as_str(rd.name);
+                        reads_prov |= self.skipped_macro_prov_of(name_str);
+                        reads_local_prov |= self.eval_skipped_local_prov(name_str);
                     }
                 }
             }
@@ -1112,24 +1556,51 @@ record_methods! {
             self.s3.read.partial = false;
         }
         if c != NONE {
-            let cond_prov = if kind == CondKind::Endif {
-                Provenance::EMPTY
+            let (cond_prov, local_prov) = if kind == CondKind::Endif {
+                (CondProv::EMPTY, Provenance::EMPTY)
             } else {
-                let enc_prov = self.cond_prov_of_raw(enc);
-                let prev_prov =
-                    if kind.is_opener() { Provenance::EMPTY } else { self.cond_prov_of_raw(prev) };
-                base_prov | enc_prov | prev_prov | reads_prov
+                let ambient = base_prov | self.cond_prov_of_raw(enc);
+                let prev_local = if kind.is_opener() || outcome == CondOutcome::Dead {
+                    Provenance::EMPTY
+                } else {
+                    self.cond_local_prov_of_raw(prev)
+                };
+                let local = prev_local | reads_local_prov;
+                let cp = CondProv::new(local, ambient);
+                let prev_agg = if kind.is_opener() {
+                    Provenance::EMPTY
+                } else {
+                    self.cond_prov_of_raw(prev)
+                };
+                debug_assert_eq!(
+                    cp.aggregate(),
+                    ambient | prev_agg | reads_prov,
+                    "ambient | local must equal aggregate cond provenance"
+                );
+                (cp, local)
             };
             self.s3.cond_prov.push(cond_prov);
+            if push_scope {
+                return self.s3.scope_state.push_scope(local_prov);
+            }
         }
+        SCOPE_NONE
     }
 
     /// Inclusion row `i` finished: records an `Expanded` read for every
     /// expansion entered since `exp0` (its operand and any `#embed`
-    /// parameters, in entry order), and merges expanded macros' provenance
-    /// into `incs[i].provenance`. Zero cost when recording is in
-    /// [`crate::PpRecordScope::Structure`] or no expansion was entered.
-    pub(crate) fn attach_inc_reads(&mut self, i: u32, exp0: u32, interner: &Interner) {
+    /// parameters, in entry order), merges expanded macros' provenance into
+    /// `incs[i].provenance`, and returns the local provenance of those
+    /// expansions relative to the current active scope (WP-5182). Zero cost
+    /// when recording is in [`crate::PpRecordScope::Structure`] or no
+    /// expansion was entered.
+    pub(crate) fn attach_inc_reads(
+        &mut self,
+        i: u32,
+        exp0: u32,
+        interner: &Interner,
+    ) -> Provenance {
+        let mut exp_local_prov = Provenance::EMPTY;
         if i != NONE {
             if self.is_full() && exp0 != NONE {
                 let n_exp = self.exp_count();
@@ -1138,8 +1609,11 @@ record_methods! {
                     let def_ix = self.exps[e as usize].def;
                     let def = &self.defs[def_ix.index()];
                     exp_prov |= def.provenance;
+                    exp_local_prov |= self.eval_def_local_prov(def_ix);
                     if !self.s3.skipped_macro_prov.is_empty() {
-                        exp_prov |= self.skipped_macro_prov_of(interner.as_str(def.def.name));
+                        let name_str = interner.as_str(def.def.name);
+                        exp_prov |= self.skipped_macro_prov_of(name_str);
+                        exp_local_prov |= self.eval_skipped_local_prov(name_str);
                     }
                 }
                 let mut import_once = None;
@@ -1161,6 +1635,7 @@ record_methods! {
             }
             self.attach_exp_reads(OWNER_INC | i, exp0);
         }
+        exp_local_prov
     }
 
     /// Line directive row `ix` finished: records an `Expanded` read for every
@@ -1716,12 +2191,36 @@ record_methods! {
         (e != NONE).then_some(CondIx(e))
     }
 
-    /// Transitive [`Provenance`] (`CMDLINE` / `PREDEFINE`) of conditional row
-    /// `c` (spec/pp.md "Preprocessing record", WP-3963, WP-3971). Always
-    /// [`Provenance::EMPTY`] for `#endif` rows and on a
-    /// [`crate::PpRecordScope::Structure`] record.
+    /// Aggregate transitive [`Provenance`] (`CMDLINE` / `PREDEFINE`) of
+    /// conditional row `c` — the union of [`Self::cond_local_provenance`] and
+    /// [`Self::cond_ambient_provenance`] (spec/pp.md "Preprocessing record",
+    /// WP-3963, WP-3971, WP-5182). Always [`Provenance::EMPTY`] for `#endif`
+    /// rows and on a [`crate::PpRecordScope::Structure`] record.
     pub fn cond_provenance(&self, c: CondIx) -> Provenance {
-        self.s3.cond_prov.get(c.index()).copied().unwrap_or(Provenance::EMPTY)
+        self.s3.cond_prov.get(c.index()).map_or(Provenance::EMPTY, |p| p.aggregate())
+    }
+
+    /// Local [`Provenance`] (`CMDLINE` / `PREDEFINE`) of conditional row `c`:
+    /// provenance from `c`'s own condition reads and earlier branches of the
+    /// same `#if`/`#elif`/`#else` chain (transitively through live definitions,
+    /// `#undef`s, `push_macro`/`pop_macro`, and skipped `#define`/`#undef`
+    /// directives strictly below the lowest common enclosing scope), excluding
+    /// provenance inherited solely from the ambient file entry or enclosing
+    /// conditional groups (spec/pp.md "Preprocessing record", WP-5182). Always
+    /// [`Provenance::EMPTY`] for `#endif`, `Dead`, and stray rows, and on a
+    /// [`crate::PpRecordScope::Structure`] record.
+    pub fn cond_local_provenance(&self, c: CondIx) -> Provenance {
+        self.s3.cond_prov.get(c.index()).map_or(Provenance::EMPTY, |p| p.local())
+    }
+
+    /// Ambient [`Provenance`] (`CMDLINE` / `PREDEFINE`) of conditional row `c`:
+    /// provenance inherited from `c`'s enclosing conditional groups and file
+    /// entry `base_prov`, excluding `c`'s own condition reads and earlier
+    /// branches in its chain (spec/pp.md "Preprocessing record", WP-5182).
+    /// Always [`Provenance::EMPTY`] for `#endif` rows and on a
+    /// [`crate::PpRecordScope::Structure`] record.
+    pub fn cond_ambient_provenance(&self, c: CondIx) -> Provenance {
+        self.s3.cond_prov.get(c.index()).map_or(Provenance::EMPTY, |p| p.ambient())
     }
 
     /// The innermost conditional directive whose group holds `loc`, live or

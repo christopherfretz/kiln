@@ -3516,3 +3516,169 @@ fn decl_order_forced_include_precedes_main_file() {
     .unwrap();
     assert_eq!(res.errors, 0, "{:?}", res.first_error);
 }
+
+/// WP-5182 (Repro 2 native witness + Repro 1 end-to-end):
+/// - On the native GNU include stack (`#include <cstdlib>` then
+///   `#include <cstdarg>`, `-std=c++20`, compat 19 & 22), the live inclusion of
+///   Kiln's resource `stddef.h` carries `PREDEFINE` ambient provenance; its
+///   skipped `#if defined(__MVS__) && __has_include_next(<stddef.h>)` branch
+///   keeps `PREDEFINE` in `cond_provenance` / `cond_ambient_provenance` while
+///   its `cond_local_provenance` is `Provenance::EMPTY`.
+/// - Repro 1 (`-DAMBIENT -DLOCAL`, `dep.h` entered under `#ifdef AMBIENT` with
+///   `#ifndef LOCAL / #define ENABLE 1 / #endif / #ifdef ENABLE / #include "owned.h"`)
+///   attributes `#ifdef ENABLE`'s local provenance to `CMDLINE` (excluding
+///   ambient `PREDEFINE` when entered under `#ifdef _GNU_SOURCE`) and `EMPTY`
+///   when the skipped `#define` is inside `#if 0`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5182_native_stddef_and_repro1_local_provenance() {
+    use kiln_pp::{CondIx, CondKind, CondOutcome, Provenance};
+
+    let s = Scratch::new("wp5182-local-prov");
+    let native_main =
+        s.write("native.cpp", b"#include <cstdlib>\n#include <cstdarg>\nint ok = 0;\n");
+    let _owned = s.write("owned.h", b"int owned_v;\n");
+    let _dep = s.write(
+        "dep.h",
+        b"#ifndef LOCAL\n#define ENABLE 1\n#endif\n#ifdef ENABLE\n#include \"owned.h\"\n#endif\n",
+    );
+    let _dep_if0 = s.write(
+        "dep_if0.h",
+        b"#if 0\n#define ENABLE0 1\n#endif\n#ifdef ENABLE0\n#include \"owned.h\"\n#endif\n",
+    );
+    let repro1_main = s.write(
+        "repro1.cpp",
+        b"#ifdef AMBIENT\n#include \"dep.h\"\n#include \"dep_if0.h\"\n#endif\nint ok = 0;\n",
+    );
+    let repro1_predef_main = s.write(
+        "repro1_predef.cpp",
+        b"#ifdef _GNU_SOURCE\n#include \"dep.h\"\n#endif\nint ok = 0;\n",
+    );
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // 1. Repro 2 (native `<cstdlib>` + `<cstdarg>` witness).
+        let mut fe_opts = quiet();
+        fe_opts.pp_record = true;
+        let cl = argv(&["-std=c++20", compat, "-fsyntax-only", &native_main]);
+        let r = run_front_end("kiln++", &cl, fe_opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            assert!(rec.is_complete());
+            let mut mvs_rows = Vec::new();
+            for (i, c) in rec.conds().iter().enumerate() {
+                if c.kind() != CondKind::If || c.outcome() != CondOutcome::NotTaken {
+                    continue;
+                }
+                let Some((file, _)) = fe.sm.offset_of(fe.sm.spelling_loc(c.hash)) else {
+                    continue;
+                };
+                let fname = fe.sm.file_name(file);
+                if !fname.ends_with("/stddef.h") && fname != "stddef.h" {
+                    continue;
+                }
+                let cond_text = fe.sm.span_text(c.condition()).unwrap_or("");
+                if cond_text.contains("__MVS__") && cond_text.contains("__has_include_next") {
+                    let ix = CondIx::from_index(i);
+                    mvs_rows.push((
+                        rec.cond_provenance(ix),
+                        rec.cond_ambient_provenance(ix),
+                        rec.cond_local_provenance(ix),
+                    ));
+                }
+            }
+            mvs_rows
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat}: {:?}", r.first_error);
+        let mvs_rows = r.value.unwrap();
+        assert!(
+            !mvs_rows.is_empty(),
+            "{compat}: expected at least one stddef.h __MVS__ skipped branch"
+        );
+        assert!(
+            mvs_rows.iter().any(|&(agg, amb, loc)| {
+                agg == Provenance::PREDEFINE
+                    && amb == Provenance::PREDEFINE
+                    && loc == Provenance::EMPTY
+            }),
+            "{compat}: expected stddef.h __MVS__ branch with agg=PREDEFINE, amb=PREDEFINE, local=EMPTY; got {mvs_rows:?}"
+        );
+        for &(agg, amb, loc) in &mvs_rows {
+            assert_eq!(loc, Provenance::EMPTY, "{compat}: local prov must be EMPTY: {mvs_rows:?}");
+            assert_eq!(agg, amb | loc, "{compat}: aggregate must equal ambient | local");
+        }
+
+        // 2. Repro 1 (`-DAMBIENT -DLOCAL`): `#ifdef ENABLE` has local CMDLINE,
+        //    whereas `#ifdef ENABLE0` (skipped under `#if 0`) has local EMPTY.
+        let mut fe_opts = quiet();
+        fe_opts.pp_record = true;
+        let cl =
+            argv(&["-std=c++20", compat, "-DAMBIENT", "-DLOCAL", "-fsyntax-only", &repro1_main]);
+        let r = run_front_end("kiln++", &cl, fe_opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            let mut found_enable = None;
+            let mut found_enable0 = None;
+            for (i, c) in rec.conds().iter().enumerate() {
+                if c.kind() != CondKind::Ifdef {
+                    continue;
+                }
+                let ix = CondIx::from_index(i);
+                let text = fe.sm.span_text(c.condition()).unwrap_or("").trim();
+                if text == "ENABLE" {
+                    found_enable = Some((
+                        rec.cond_local_provenance(ix),
+                        rec.cond_ambient_provenance(ix),
+                        rec.cond_provenance(ix),
+                    ));
+                } else if text == "ENABLE0" {
+                    found_enable0 = Some((
+                        rec.cond_local_provenance(ix),
+                        rec.cond_ambient_provenance(ix),
+                        rec.cond_provenance(ix),
+                    ));
+                }
+            }
+            (found_enable, found_enable0)
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat}: {:?}", r.first_error);
+        let (found_enable, found_enable0) = r.value.unwrap();
+        assert_eq!(
+            found_enable,
+            Some((Provenance::CMDLINE, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat}"
+        );
+        assert_eq!(
+            found_enable0,
+            Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat}"
+        );
+
+        // 3. Repro 1 with ambient PREDEFINE (`_GNU_SOURCE`) and local CMDLINE (`-DLOCAL`):
+        //    `#ifdef ENABLE` excludes ambient PREDEFINE from local provenance.
+        let mut fe_opts = quiet();
+        fe_opts.pp_record = true;
+        let cl = argv(&["-std=c++20", compat, "-DLOCAL", "-fsyntax-only", &repro1_predef_main]);
+        let r = run_front_end("kiln++", &cl, fe_opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            rec.conds().iter().enumerate().find_map(|(i, c)| {
+                let ix = CondIx::from_index(i);
+                (c.kind() == CondKind::Ifdef
+                    && fe.sm.span_text(c.condition()).unwrap_or("").trim() == "ENABLE")
+                    .then(|| {
+                        (
+                            rec.cond_local_provenance(ix),
+                            rec.cond_ambient_provenance(ix),
+                            rec.cond_provenance(ix),
+                        )
+                    })
+            })
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat}: {:?}", r.first_error);
+        assert_eq!(
+            r.value.unwrap(),
+            Some((Provenance::CMDLINE, Provenance::PREDEFINE, Provenance::ALL)),
+            "{compat}"
+        );
+    }
+}

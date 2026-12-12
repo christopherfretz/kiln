@@ -416,6 +416,9 @@ pub(crate) struct Cond {
     /// While recording: the conditional's latest row in the preprocessing
     /// record (`u32::MAX`: none).
     pub(crate) rec: u32,
+    /// While recording in `Full` scope: active provenance scope ID pushed by
+    /// this conditional branch (`0`: none, WP-5182).
+    pub(crate) scope: u32,
 }
 
 /// The include-guard detector of one file (clang `MultipleIncludeOpt`):
@@ -530,6 +533,9 @@ pub(crate) struct FileFrame<'a> {
     /// included file (e.g. `#include "g.h"` inside `#ifdef CMD` propagates
     /// `CMDLINE` into `g.h` and transitively into files `g.h` includes).
     pub(crate) base_prov: crate::record::Provenance,
+    /// While recording in `Full` scope: active provenance scope ID pushed when
+    /// entering this file frame (`0`: none, WP-5182).
+    pub(crate) scope: u32,
     /// Shadow preprocessing's instance bits (`crate::shadow::F_*`; 0
     /// when off).
     pub(crate) sh: u8,
@@ -1501,6 +1507,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             rec_inc: u32::MAX,
             forced_include: false,
             base_prov: crate::record::Provenance::EMPTY,
+            scope: 0,
             sh,
         })));
         self.file_change(FileChange::Enter { file, from, system, extern_c });
@@ -2218,8 +2225,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             self.emit(Diag::new(DiagId::pp_unterminated_conditional, c.span));
         }
         if let Some(r) = self.record.as_deref_mut() {
-            for c in &conds {
+            for c in conds.iter().rev() {
                 r.set_unterminated(c.rec);
+                r.pop_scope(c.scope);
             }
         }
         if self.frames.len() <= 1 {
@@ -2231,6 +2239,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         self.suspend_macro_history();
         let Some(Frame::File(mut f)) = self.frames.pop() else { unreachable!("top is a file") };
+        if f.scope != 0
+            && let Some(r) = self.record.as_deref_mut()
+        {
+            r.pop_scope(f.scope);
+        }
         if f.traced {
             kiln_source::trace::source_end();
         }

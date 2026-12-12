@@ -1206,9 +1206,71 @@ things happened:
     `once_prov[file]` recorded when `#pragma once` or `#import` marked the
     file once (`SkippedOnce`). Exposed via `Definition::provenance`,
     `Undef::provenance`, `Inclusion::provenance`,
-    `PpRecord::cond_provenance(c)`, `skipped_inclusion_provenance(i)`, and
-    `skipped_macro_provenance(i)` (all `Provenance::EMPTY` in `Structure`
+    `PpRecord::cond_provenance(c)`, `PpRecord::cond_local_provenance(c)`,
+    `PpRecord::cond_ambient_provenance(c)`, `skipped_inclusion_provenance(i)`,
+    and `skipped_macro_provenance(i)` (all `Provenance::EMPTY` in `Structure`
     scope).
+  - *Local vs. ambient conditional provenance (WP-5182).* Aggregate
+    `cond_provenance(c)` mixes a conditional's own reads and earlier branches
+    with provenance inherited from the enclosing conditional groups and file
+    entry (`base_prov`), making it impossible to distinguish an undefined read
+    whose macro would have been defined by a skipped `#define` under a local
+    `-D`/`PREDEFINE` branch from an unrelated ambient bit carried across
+    `#include` or an enclosing `#if`. For every non-`#endif` conditional row
+    `c`, kiln therefore splits provenance into two 2-bit sets packed into the
+    same 1-byte `Stage3::cond_prov` entry (`CondProv`: bits 0..2 `local`, bits
+    2..4 `ambient`, with `cond_provenance(c) == local | ambient`):
+    - *Ambient provenance (`cond_ambient_provenance(c)`):*
+      `base_prov | cond_provenance(enclosing(c))` (`Provenance::EMPTY` for
+      `#endif` rows and in `Structure` scope).
+    - *Local provenance (`cond_local_provenance(c)`):* `prev_local |
+      reads_local`, where `prev_local` is `cond_local_provenance(prev)` for
+      non-`Dead` `#elif`/`#elifdef`/`#elifndef`/`#else` rows (and `EMPTY` for
+      openers, `Dead`, `#endif`, and stray rows), and `reads_local` is the
+      union over every read of an evaluated condition (`Expanded`, `Tested`,
+      `Left`) of the provenance contributed strictly below the lowest common
+      enclosing scope (LCA) of the directive that governed that macro's state
+      and the query site.
+    - *Scope-tree LCA attribution.* During `Full`-scope preprocessing,
+      `Stage3::scope_state` (transient, `#[snap(skip)]`) assigns a monotonic
+      `ScopeId` (`1..u32::MAX`) to each entered provenanced scope—a
+      non-`#endif` conditional group with non-empty `local` provenance, a
+      top-level `-include`/`-imacros` file entry (`CMDLINE`), or an `#include`
+      whose expanded header-name operand carries non-empty local provenance—and
+      maintains the strictly increasing stack `active` of currently-open
+      provenanced scopes together with each level's deepest `(cmdline,
+      predefine)` scope IDs (`ScopedProv`). Because preprocessing visits scopes
+      in DFS order, a provenance bit whose deepest contributing scope is `s`
+      lies strictly below `LCA(u, v)` at the current scope `v` if and only if
+      `s` is no longer on `active` (`active.binary_search(s).is_err()`,
+      `O(log d)` on the active provenanced-scope depth, typically 0–5 entries).
+      Multiple skipped `#define`/`#undef` directives (or merged `undef`/
+      `push_macro`/`pop_macro` states) for the same macro collapse exactly per
+      bit to one `u32` (`SCOPE_NONE = 0`, `SCOPE_ALWAYS = u32::MAX` once any
+      contributing scope has closed, or `max(s1, s2)` when both scopes are
+      still open on `active`). Live definitions (`#define`), live `#undef`s,
+      skipped `#define`/`#undef` directives, `push_macro`/`pop_macro` frames,
+      and macro-expanded `#include` operands all use this same rule: e.g., when
+      `dep.h` is entered under `#ifdef AMBIENT` (`s1`) and skips `#define
+      ENABLE 1` inside `#ifndef LOCAL` (`s2`), `#ifdef ENABLE` inside `dep.h`
+      sees `s1` still active (excluded) and `s2` closed (included), yielding
+      `local = LOCAL` only; if `#ifndef LOCAL` was itself inside an enclosing
+      `#ifdef OUTER_IN_DEP` (`s_out`) that closed before `#ifdef ENABLE`, both
+      `s_out` and `s2` are closed so both contribute; if `#if 0` skips
+      `#define ENABLE 1` inside `dep.h`, its deepest scope is `s1` (still
+      active), so `#ifdef ENABLE` sees `local = EMPTY`. Isolated module/header
+      units save and restore `active` around `begin_unit`/`end_unit`.
+    - *Representation, cost, and PCH carriage.* Packing `local` and `ambient`
+      into `CondProv(u8)` adds **0 bytes per conditional row** in memory and in
+      PCH snapshots (`Stage3::cond_prov` remains 1 byte/row). Because every
+      scope in a completed PCH prefix has closed before snapshot write, any
+      non-empty bit on a restored `Definition::provenance`, `undef_prov`,
+      `skipped_macro_prov`, or `push_prov` entry acts identically to
+      `SCOPE_ALWAYS`, so `Stage3::scope_state` is `#[snap(skip)]` (0 bytes in
+      PCH snapshots; `push_scoped` is rebuilt from `push_prov` on restore).
+      `Stage3::cond_prov` (`Vec<CondProv>`) is carried in PCH snapshots
+      (`FORMAT_VERSION` 324); BMI capsules and module declaration images do not
+      carry `PpRecord`.
 - **Skipped macro directives (`skipped_macros()`, `skipped_macro(i)`,
   `skipped_macros_in(span)`, dense `SkippedMacroIx`; WP-3970):** one
   `SkippedMacro` row per `#define` and `#undef` met inside a skipped
@@ -2112,8 +2174,10 @@ line per output token at a macro location comes first (an `#embed`'s bytes too, 
 [file <name>] [dir <n>] [guard <def>] [prov <flags>] [ctx i<n>]`,
 `skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
 operand <lo>..<hi> [file <name>|not-found] [prov <flags>] [cond <cond-key>]`, `cond <key> <kind>
-<outcome> [guard] [unterminated] [prov <flags>] [open <key>|stray] cond <lo>..<hi>
-[group <lo>..<hi>]`, `once <key> [spelling <loc> [at <origin>]]` (when the
+<outcome> [guard] [unterminated] [prov <flags>] [local-prov <flags|none>] [open <key>|stray] cond <lo>..<hi>
+[group <lo>..<hi>]` (`local-prov` is printed in `Full` scope whenever
+`cond_ambient_provenance(c)` is non-empty, making ambient-only and mixed
+ambient+local rows explicit while leaving zero-ambient rows concise; WP-5182), `once <key> [spelling <loc> [at <origin>]]` (when the
 `_Pragma("once")` came from a macro, `<key>` is its expansion location, `<loc>`
 its spelling location or `<built-in>` when spelled in `<built-in>`, and
 `at <origin>` its macro origin in `Full` scope; literal `#pragma once` and
@@ -2323,7 +2387,7 @@ nothing was recorded:
 | `expansions_of(d)` | empty iterator |
 | `undefs()` | `&[]` |
 | `skipped_macros()`, `skipped_macros_in(span)` | `&[]` / empty iterator |
-| `cond_provenance(c)`, `skipped_inclusion_provenance(i)`, `skipped_macro_provenance(i)`, `Inclusion::provenance` | `Provenance::EMPTY` |
+| `cond_provenance(c)`, `cond_local_provenance(c)`, `cond_ambient_provenance(c)`, `skipped_inclusion_provenance(i)`, `skipped_macro_provenance(i)`, `Inclusion::provenance` | `Provenance::EMPTY` |
 | `origin(sm, loc)` | `Origin::File(loc)` for file locations; `Origin::Made { exp: None, kind: MadeKind::Embed, .. }` for `#embed` locations; `Origin::Imported { image }` for macro locations in a declaration-image module's files (from kept `images`); `Origin::Unknown` for every other macro location |
 | `spelled_in(sm, loc)` | `SpelledIn::File` for direct locations in the main file or entered inclusions, `Outside` otherwise |
 | `made(sm, loc)` | `Some(Made { kind: MadeKind::Embed, .. })` for `#embed` locations; `None` for every macro and file location |
@@ -2399,11 +2463,11 @@ measurement host to measure `SemaExpr.cpp`.)
 **Cost.** Per expansion 24 bytes, per argument 8, per argument token 4,
 per definition 32 plus the retained `MacroDef` (with `Provenance` in existing padding), per parameter 4, per
 `#undef` 24 (with `Provenance` in existing padding), per skipped macro directive 48 plus its name text (in `Full` scope only), and 8 per source-manager macro entry; per conditional
-directive 20 (plus 1 byte in `Stage3::cond_prov` in `Full` scope), per inclusion directive 72 plus its written name (with `Provenance` in existing padding), per
+directive 20 (plus 1 byte in `Stage3::cond_prov` packing both local and ambient provenance in `Full` scope, WP-5182), per inclusion directive 72 plus its written name (with `Provenance` in existing padding), per
 skipped inclusion 56 plus its written operand text, per live `#line` /
 GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
-`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 231; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
+`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 324; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
 `PpRecord::audit_reads()` reports the number of calls to that record's
 public shared accessors (WP-4489). It counts calls at entry, including
