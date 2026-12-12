@@ -8162,6 +8162,88 @@ respectively. The reflection case is pinned in
   reported).
 - Tests: `tests/conformance/basic.def.odr/undefined-but-used-*.cpp`.
 
+#### Odr-use records (WP-5133)
+
+The per-entity odr-use query `Ast::odr_use` (spec/ast.md §29.6) reads
+records that are made where `DeclFlags::USED` is set.
+
+**Single writer.** `Sema::mark_used_on` (`odr_uses.rs`) is the only code
+that writes `USED` (lint V3, `xtask` `odr_use_lint`). Every mark reaches
+it through `Sema::mark_used_as(d, loc, kind)`, which passes the first
+declaration. The one exception is the module image's flag replay
+(`bmi_image::image_flags`), which passes the declaration the image marked
+directly. While recording is on (`ast.odr_uses.is_on()`), the writer also
+records the use with its location, holder and kind. **`USED` does not
+change with recording on or off.** Recording adds a table, and every
+bit, diagnostic and IR is the same.
+
+**Mark sites and kinds.** This is the normative list.
+
+| path | kind |
+|---|---|
+| `mark_function_referenced` → `mark_used_at` | `Implicit` by default |
+| `mark_function_named`: `build_decl_ref`, the four member-access sites in `class/member_expr.rs`, a template-id's use, an address template argument | `Named` |
+| the instantiation walk of a kept `DeclRefExpr` or `MemberExpr` (`reference_shared_decl`) | the kind of the definition's pattern witness at the same entity and location: `Implicit` when it was made inside `Sema::odr_implicit` or by `mark_function_referenced` (`OdrUses::is_implicit_site`), else `Named` |
+| the variable decision at the end of a full-expression (`act_on_full_expr_in`, after the potential results) | `Named` |
+| either of the two rows above, for a name resolved inside `Sema::odr_implicit` at its instantiation depth: a range-based `for`'s `begin`/`end` (`build_for_range`), an iterating expansion statement's `begin`/`end` (`expansion_begin_end`, and the probe `expansion_iterable` that chooses the form, whose marks stay), a structured binding's `get` (`decompose_tuple_binding`), the coroutine protocol (the parameter moves, the promise, its calls and the awaiter's, the suspends, `operator new` and `delete`, the body's statements), a conversion function call (`conversion_function_call`: contextual and surrogate-call conversions included) and a literal operator call (`udl_call`, `udl_template_call`) | `Implicit` |
+| the replay of a default argument's deferred marks (`queue_default_arg_uses`) | `DefaultArg` |
+| reflection (`meta/value.rs`, `meta/mod.rs`; `use_reflected_var` records only) | `Reflection` |
+| a library function called through its builtin; the copy helper and parameter of a defaulted member; a `cleanup` function; a defaulted comparison's members; labels and the range variable of a range-based `for` (these two are not entities) | `Implicit` |
+| explicit instantiation definitions of variables (`templ/var.rs`), a synthesized comparison, a deduction guide | `DefinitionOnly` |
+| the module image's replay (`bmi_image.rs`, `bmi_image/spec.rs`, `bmi_image/fnspec.rs`) | `Imported` |
+
+**Record-only sites.** These make a record without touching `USED`, or set
+`USED` with a non-odr kind:
+
+- The recursion return in `mark_function_referenced`, which is a use from
+  the function's own body, records `Recursive`.
+- The template-definition branch of every mark site records a pattern
+  witness (`note_odr_pattern`) on the first declaration of the function
+  or variable named: `mark_function_referenced`, `mark_used_at`,
+  `build_decl_ref` and the static-data-member arm of the class member
+  access. A mark site and its template-definition branch are in one
+  function: for a variable that is `Sema::mark_var_named`, the only
+  caller of `queue_var_odr_use` (`xtask` `odr_use_lint`). No branch
+  records in an unevaluated operand or a statement already known to be
+  discarded. The witness's unit is the outermost function that encloses
+  the naming. A witness made with kind `Implicit` is remembered by
+  entity and location, for the instantiation walk. There is no separate
+  witness for a variable local to the template being defined.
+- The copy of a `cleanup` attribute to an instantiated variable records
+  `Implicit` on the function the instantiation declared from the named
+  one. `use_reflected_var` records `Reflection` on the variable.
+- The two constexpr-special-member definitions record
+  `ConstEvalDefinition`: `define_constexpr_special_in_template` and the
+  discarded-statement branch.
+
+**Holder.** `Sema::func` gives the holder. Otherwise it is the variable
+whose initializer is being checked (`depr_init`, then
+`member_depr_init`), else none (spec/ast.md §29.6.3).
+
+**Roll-up.** A record with an odr kind is also made, as
+`ViaSpecialization`, on every templated entity of the entity's chain
+(spec/ast.md §29.6.5). The substitution records the two links that
+`instantiated_from` lacks:
+- each block-scope declaration it makes from a declaration of the
+  template definition (`note_verified_inst_pattern` →
+  `note_odr_local_link` → `OdrUses::note_decl_edge`): a variable
+  definition, a block-scope `extern`, a block-scope function
+  declaration, the anonymous union object. The edge is between the two
+  entities, when they differ;
+- each closure type it rebuilds (`lambda_expr` →
+  `OdrUses::note_closure_pattern`). Every member of the rebuilt closure
+  then continues to the pattern closure's member with the same role.
+
+The query also rolls up a record made before its chain was linked.
+
+**Default member initializers.** A mark made in a default member
+initializer is recorded like any other. kiln sets `USED` when it checks
+the initializer, so the answer over-approximates (spec/ast.md §29.6.7).
+
+**Invalid units.** At the end of the translation unit, an error marks the
+records invalid. An entity without a record then answers
+`Unknown(invalid-unit)`.
+
 ### 5.3 The `noexcept` operator (`except.rs`)
 `act_on_noexcept_expr(e, loc, rparen)` ([expr.unary.noexcept]) builds
 a `CXXNoexceptExpr`: a `bool` prvalue whose operand is unevaluated

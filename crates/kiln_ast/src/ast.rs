@@ -149,6 +149,10 @@ pub struct Ast {
     /// shows them and codegen reads them. Off by default; a setting of
     /// the unit, transient in snapshots.
     pub static_init_facts: bool,
+    /// The per-entity odr-use records behind [`Ast::odr_use`] (spec/ast.md
+    /// §29.6, WP-5133). Off by default; transient in snapshots (a
+    /// consumer that records marks a restored prefix unrecorded).
+    pub odr_uses: crate::odr_uses::OdrUses,
     /// Reliance flags (`kiln_oven::FoldFlags` 4-bit mask) recorded by sema
     /// for pre-evaluated constants (`VarDecl` initializers, `ConstantExpr`s,
     /// non-type template arguments) that succeeded only by relying on
@@ -682,6 +686,7 @@ impl Ast {
             split_greaters: kiln_source::fx::FxHashSet::default(),
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            odr_uses: crate::odr_uses::OdrUses::default(),
             availability_target: None,
             eval_rejected: None,
             dependent_libraries: Vec::new(),

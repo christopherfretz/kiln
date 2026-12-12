@@ -879,7 +879,7 @@ impl Sema<'_, '_> {
                 if self.is_pure_virtual(member) {
                     self.ast.decls.set_flags(member, DeclFlags::REFERENCED);
                 } else if self.kind_of(member).is_function() {
-                    self.mark_function_referenced(member, loc);
+                    self.mark_function_named(member, loc);
                 }
                 let mp = self.ast.types.member_pointer(declared, class_ty);
                 let a =
