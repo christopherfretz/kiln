@@ -3786,8 +3786,7 @@ candidate's deduction depends only on itself and the arguments
 `Q` selects `F` again ([over.match]), even when `Q` drops viable
 candidates that lost. An entry of `Q` is proved to be in `C` when it is
 `F` (compared by entity with the selected function's recorded routes,
-§18.16.4, so another visible declaration of `F`, such as a
-using-declaration in `N`, also qualifies), or when it is a function or
+§18.16.4, subject to the default-argument rule below), or when it is a function or
 function template that a namespace in the recorded associated set
 declares, or names in a using-declaration, before the call:
 argument-dependent lookup in an associated namespace is the qualified
@@ -3812,6 +3811,33 @@ query refuses with:
   a site whose lookup runs in more than one scope (an in-place split).
   An operator expression (`a + b`, [over.match.oper]) has no editable
   name and keeps its refusal.
+
+**Default arguments of a function declared in several scopes (WP-5135
+round 2).** A found set compared by entity does not tell which
+declaration a spelling reaches, and declarations of one function in
+different scopes have distinct default arguments ([dcl.fct.default]/4;
+the example in [over.match.best]/4): a function with C language linkage
+redeclared in another namespace ([dcl.link]/7), or a block-scope
+redeclaration. A using-declaration carries the default arguments of its
+target's scope ([dcl.fct.default]/9). So for every function in the edited
+found set of a use (`Expr`) or using-declarator row whose declarations
+inhabit more than one scope, on the argument-dependent path above and on
+the ordinary found-set comparison alike, the query requires that the
+original lookup reached it through declarations of one scope `S` (its
+recorded routes, which must be complete) and that the edited lookup
+reaches it through a declaration of `S` or a using-declaration whose
+target is one; otherwise it refuses with `QualifierUnstable`. With
+`namespace a { extern "C" int kf(A, int v = 1); }` and
+`namespace b { extern "C" int kf(a::A, int v = 2); }`, the call `kf(x)`
+that found `a`'s declaration cannot become `::b::kf(x)` (or the name of
+a using-declaration of `b`'s), which would pass 2; `::a::kf(x)` is
+admitted. The rule does not look at the argument count, so it also
+refuses such a respelling of a call that passes every argument
+explicitly, where no default argument is used. A function whose
+declarations all inhabit one scope is unaffected: every spelling sees the
+same default arguments at the same point. A block-scope declaration
+belongs to the function whose body holds it; a friend or out-of-line
+declaration to the namespace it targets.
 
 The certificate covers the respelled call only. A qualified name
 suppresses argument-dependent lookup for that call alone, and other

@@ -294,3 +294,116 @@ fn inline_namespaces_template_ids_and_later_overloads_are_admitted() {
     assert_eq!(qualify(later, "is_separator", &["llvm"]).as_deref(), Ok("::llvm::"));
     check_edited(later, "is_separator", "::llvm::");
 }
+
+/// Round 2 (review F1): a function with C language linkage declared in two
+/// namespaces, each with its own default argument ([dcl.fct.default]/4,
+/// [over.match.best]/4, [dcl.link]/7). The call in `g` finds only `a`'s
+/// declaration by argument-dependent lookup and uses the default 1.
+const C_LINKAGE_ADL: &str = concat!(
+    "namespace a { struct A {}; extern \"C\" constexpr int kf(A, int v = 1) { return v; } }\n",
+    "namespace b { extern \"C\" constexpr int kf(a::A, int v = 2); }\n",
+    "namespace c { using b::kf; }\n",
+    "namespace d { using a::kf; }\n",
+    "constexpr int g(a::A v) { return kf(v); }\n",
+    "static_assert(g({}) == 1);\n",
+);
+
+/// `::b::kf(v)` and `::c::kf(v)` (a using-declaration of `b`'s declaration,
+/// [dcl.fct.default]/9) would use the default 2: refused. `::a::kf(v)` and
+/// `::d::kf(v)` reach `a`'s declaration and keep the default 1: admitted.
+#[test]
+fn a_c_linkage_redeclaration_with_another_default_argument_is_refused() {
+    for target in ["b", "c"] {
+        assert_eq!(
+            qualify(C_LINKAGE_ADL, "kf", &[target]),
+            Err(RequalReason::QualifierUnstable),
+            "{target}"
+        );
+        assert_rejected(&edited(C_LINKAGE_ADL, "kf", &format!("::{target}::")));
+    }
+    for target in ["a", "d"] {
+        let spelling = format!("::{target}::");
+        assert_eq!(qualify(C_LINKAGE_ADL, "kf", &[target]).as_deref(), Ok(spelling.as_str()));
+        check_edited(C_LINKAGE_ADL, "kf", &spelling);
+    }
+}
+
+/// The same declarations where the call passes every argument: the rule
+/// does not depend on the argument count, so `::b::` is still refused
+/// (stricter than needed: no default argument is used), and `::a::` is
+/// admitted.
+#[test]
+fn a_c_linkage_redeclaration_is_refused_even_without_a_default_argument() {
+    let src = C_LINKAGE_ADL.replace("return kf(v);", "return kf(v, 1);");
+    assert_eq!(qualify(&src, "kf", &["b"]), Err(RequalReason::QualifierUnstable));
+    assert_eq!(qualify(&src, "kf", &["a"]).as_deref(), Ok("::a::"));
+    check_edited(&src, "kf", "::a::");
+}
+
+/// Round 2 (review F3): the same hole on the ordinary, non-ADL path. The
+/// unqualified call in `a` finds `a`'s declaration by ordinary lookup; the
+/// found sets of `kf` and `::b::kf` hold the same entity, but `b`'s
+/// declaration has another default argument ([dcl.fct.default]/4).
+#[test]
+fn an_ordinary_call_keeps_the_scope_of_its_default_arguments() {
+    let src = concat!(
+        "namespace a { extern \"C\" constexpr int kf(int, int v = 1) { return v; } }\n",
+        "namespace b { extern \"C\" constexpr int kf(int, int v = 2); }\n",
+        "namespace a { constexpr int g() { return kf(0); } }\n",
+        "static_assert(a::g() == 1);\n",
+    );
+    assert_eq!(qualify(src, "kf", &["b"]), Err(RequalReason::QualifierUnstable));
+    assert_rejected(&edited(src, "kf", "::b::"));
+    assert_eq!(qualify(src, "kf", &["a"]).as_deref(), Ok("::a::"));
+    check_edited(src, "kf", "::a::");
+    // An existing qualifier respelled into the other namespace is refused too.
+    let qualified = src.replace("return kf(0);", "return a::kf(0);");
+    parse(&qualified, |fe, _, _| {
+        let s = session(fe);
+        let r = call(fe, &qualified, "kf");
+        let b = NsRef::Real(ns(fe.ast, &["b"]));
+        assert_eq!(respell_admissible(&s, r, 1, b, true), Err(RequalReason::QualifierUnstable));
+    });
+}
+
+/// Calls inside a template ([temp.res], [temp.dep]). A call with a
+/// dependent argument is looked up again at instantiation: refused as
+/// dependent. A non-dependent call is bound at the definition
+/// ([temp.res.general]/6), so a better overload declared after the template
+/// is in neither lookup and the qualification is admitted.
+#[test]
+fn calls_inside_templates() {
+    let dependent = concat!(
+        "namespace llvm { struct Style {}; constexpr int sep(char, Style) { return 1; } }\n",
+        "template<class T> constexpr int t(T s) { return sep('/', s); }\n",
+        "static_assert(t(llvm::Style{}) == 1);\n",
+    );
+    assert_eq!(qualify(dependent, "sep", &["llvm"]), Err(RequalReason::DependentName));
+    let bound = concat!(
+        "namespace llvm { struct Style {}; constexpr int sep(long, Style) { return 1; } }\n",
+        "template<class T> constexpr int t(T) { return sep('/', llvm::Style{}); }\n",
+        "namespace llvm { constexpr int sep (char, Style) { return 2; } }\n",
+        "static_assert(t(0) == 1);\n",
+    );
+    assert_eq!(qualify(bound, "sep", &["llvm"]).as_deref(), Ok("::llvm::"));
+    check_edited(bound, "sep", "::llvm::");
+}
+
+/// Constraints ([temp.constr.order], [over.match.best]/2.6): the
+/// constrained template declared after `facade`'s using-declaration wins.
+/// `facade::g` sees only the unconstrained one, so it is refused; `a::g`
+/// sees both and is admitted.
+#[test]
+fn a_more_constrained_template_outside_the_qualified_set_is_refused() {
+    let src = concat!(
+        "namespace a { struct A {}; template<class T> constexpr int g(T, A) { return 1; } }\n",
+        "namespace facade { using a::g; }\n",
+        "namespace a { template<class T> requires true constexpr int g(T, A) { return 2; } }\n",
+        "constexpr int h(a::A x) { return g(0, x); }\n",
+        "static_assert(h({}) == 2);\n",
+    );
+    assert_eq!(qualify(src, "g", &["facade"]), Err(RequalReason::QualifierUnstable));
+    assert_rejected(&edited(src, "g", "::facade::"));
+    assert_eq!(qualify(src, "g", &["a"]).as_deref(), Ok("::a::"));
+    check_edited(src, "g", "::a::");
+}

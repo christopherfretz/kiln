@@ -2642,7 +2642,12 @@ fn requal_diff_definition_scope_and_qualifier_rebind_matrix() {
 /// selected function's value) holding, and `clang++-19`/`clang++-22` must
 /// compile, link and run it with exit 0. A refused cell marked adversarial
 /// has its qualifier forced in, which must fail both clang oracles
-/// (non-vacuity: the qualified set selects another function or none).
+/// (non-vacuity: the qualified set selects another function or none, or
+/// calls it with another default argument). Round 2 adds C language linkage
+/// declarations in two namespaces with different default arguments
+/// ([dcl.fct.default]/4), on the argument-dependent path and on the
+/// ordinary path, a non-dependent call in a template, and a more
+/// constrained template outside the qualified set.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn requal_diff_adl_call_qualification_matrix() {
@@ -2714,6 +2719,35 @@ fn requal_diff_adl_call_qualification_matrix() {
         namespace llvm { constexpr int is_separator (char, Style) { return 2; } }\n\
         static_assert(f({}) == 1);\n\
         int main() { return f({}) == 1 ? 0 : 1; }\n";
+
+    // Round 2: C language linkage declarations in two namespaces with their
+    // own default arguments ([dcl.fct.default]/4, [over.match.best]/4).
+    const C_LINKAGE_RUN: &str = "namespace a { struct A {}; extern \"C\" int kf(A, int v = 1) { return v; } }\n\
+        namespace b { extern \"C\" int kf(a::A, int v = 2); }\n\
+        namespace c { using b::kf; }\n\
+        int main() { return kf(a::A{}) == 1 ? 0 : 1; }\n";
+    const C_LINKAGE_CONST: &str = "namespace a { struct A {}; extern \"C\" constexpr int kf(A, int v = 1) { return v; } }\n\
+        namespace b { extern \"C\" constexpr int kf(a::A, int v = 2); }\n\
+        namespace d { using a::kf; }\n\
+        constexpr int g(a::A v) { return kf(v); }\n\
+        static_assert(g({}) == 1);\n\
+        int main() { return g({}) == 1 ? 0 : 1; }\n";
+    const C_LINKAGE_ORDINARY: &str = "namespace a { extern \"C\" constexpr int kf(int, int v = 1) { return v; } }\n\
+        namespace b { extern \"C\" constexpr int kf(int, int v = 2); }\n\
+        namespace a { constexpr int g() { return kf(0); } }\n\
+        static_assert(a::g() == 1);\n\
+        int main() { return a::g() == 1 ? 0 : 1; }\n";
+    const IN_TEMPLATE: &str = "namespace llvm { struct Style {}; constexpr int sep(long, Style) { return 1; } }\n\
+        template<class T> constexpr int t(T) { return sep('/', llvm::Style{}); }\n\
+        namespace llvm { constexpr int sep (char, Style) { return 2; } }\n\
+        static_assert(t(0) == 1);\n\
+        int main() { return t(0) == 1 ? 0 : 1; }\n";
+    const CONSTRAINED: &str = "namespace a { struct A {}; template<class T> constexpr int g(T, A) { return 1; } }\n\
+        namespace facade { using a::g; }\n\
+        namespace a { template<class T> requires true constexpr int g(T, A) { return 2; } }\n\
+        constexpr int h(a::A x) { return g(0, x); }\n\
+        static_assert(h({}) == 2);\n\
+        int main() { return h({}) == 2 ? 0 : 1; }\n";
 
     use RequalReason as R;
     let cases = [
@@ -2843,6 +2877,86 @@ fn requal_diff_adl_call_qualification_matrix() {
             callee: "is_separator",
             target: &["llvm"],
             expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "c_linkage_run_b",
+            src: C_LINKAGE_RUN,
+            callee: "kf",
+            target: &["b"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "c_linkage_run_c_using_b",
+            src: C_LINKAGE_RUN,
+            callee: "kf",
+            target: &["c"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "c_linkage_run_a",
+            src: C_LINKAGE_RUN,
+            callee: "kf",
+            target: &["a"],
+            expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "c_linkage_const_b",
+            src: C_LINKAGE_CONST,
+            callee: "kf",
+            target: &["b"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "c_linkage_const_d_using_a",
+            src: C_LINKAGE_CONST,
+            callee: "kf",
+            target: &["d"],
+            expect: Ok("::d::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "c_linkage_ordinary_b",
+            src: C_LINKAGE_ORDINARY,
+            callee: "kf",
+            target: &["b"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "c_linkage_ordinary_a",
+            src: C_LINKAGE_ORDINARY,
+            callee: "kf",
+            target: &["a"],
+            expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "in_template_bound",
+            src: IN_TEMPLATE,
+            callee: "sep",
+            target: &["llvm"],
+            expect: Ok("::llvm::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "constrained_facade",
+            src: CONSTRAINED,
+            callee: "g",
+            target: &["facade"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: true,
+        },
+        AdlCase {
+            label: "constrained_a",
+            src: CONSTRAINED,
+            callee: "g",
+            target: &["a"],
+            expect: Ok("::a::"),
             adversarial: false,
         },
     ];
