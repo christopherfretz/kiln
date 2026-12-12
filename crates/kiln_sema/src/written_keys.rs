@@ -46,6 +46,9 @@ use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
+mod late;
+pub(crate) use late::{LateBits, LateNode, add_waits as add_late_waits};
+
 fn accounts_for_dependent_values(kind: SubstKind) -> bool {
     matches!(
         kind,
@@ -435,6 +438,15 @@ struct NsDecl {
     /// extent had not: read by the declarator unless the lambda-expression
     /// is its whole initializer ([`Sema::ns_decl_release_lambda_body`]).
     lambda_bodies: Vec<ExprId>,
+    /// The extent's late waits (WP-5121) at the end of the
+    /// decl-specifiers, and at the current declarator's initializer, as
+    /// lengths of its list: they mirror `head_missed` and `at_init`.
+    head_late: usize,
+    init_late: Option<usize>,
+    /// The waits of the declarators' own parts that ended clear: the
+    /// declaration's other entities wait on them, as they are missed by a
+    /// declarator's miss.
+    declarator_late: Vec<SubstDelegation>,
 }
 
 /// A memoized computation's account in progress
@@ -443,6 +455,8 @@ struct NsDecl {
 pub(crate) struct MemoAccount {
     seq: u64,
     probe: bool,
+    /// The late-wait journal's mark (WP-5121).
+    late_mark: usize,
 }
 
 /// An open lazy member extent ([`Sema::begin_member_extent`]).
@@ -694,6 +708,12 @@ struct DeducedDefaultAttempt {
     delegations: Vec<SubstDelegation>,
     /// The holder serial of this attempt (WP-5033 M1).
     serial: u32,
+    /// The keys the signature's reads wait on (pending bits read clear,
+    /// WP-5121): the caller's either way.
+    late: Vec<SubstDelegation>,
+    /// The keys the deduced default's reads wait on: the caller's when
+    /// the deduction is accepted.
+    late_default: Vec<SubstDelegation>,
 }
 
 /// An open entity extent (class specialization completion, member class
@@ -720,6 +740,10 @@ struct Extent {
     /// final yet (a target not committed, a cycle): resolved when the
     /// extent ends, an uncertified one charging it (rule K).
     pending: Vec<SubstDelegation>,
+    /// The certified keys the extent relied on, which a late charge can
+    /// still reach (spec/ast.md §18.14.11, WP-5121): a clear bit it
+    /// publishes waits on them.
+    late: Vec<SubstDelegation>,
 }
 
 /// The innermost holder of an extent-accounting event as taken at the
@@ -1024,6 +1048,9 @@ pub(crate) struct KeyScope {
     /// The instantiations `miss_walk` reached, each with the index of the
     /// entry that reached it first, so a probe's truncation drops its share.
     miss_walk_seen: FxHashMap<(DeclId, InstReach), u32>,
+    /// The keys this scope's reads of pending bits wait on (spec/ast.md
+    /// §18.14.11, WP-5121): its key's at commit, else the holder below's.
+    late: Vec<SubstDelegation>,
 }
 
 /// Snapshot of the home-determining stacks when a collector or declared
@@ -1303,6 +1330,9 @@ struct TraitInitMemo {
     /// propagated there.
     home: Option<NotedHome>,
     attempts: AttemptBuf,
+    /// The keys the evaluation's reads of pending bits wait on (WP-5121),
+    /// which its reader waits on, at the evaluation or at a reuse.
+    late: Vec<SubstDelegation>,
 }
 
 /// An open trait-form re-evaluation (WP-5059 r3).
@@ -1486,6 +1516,10 @@ pub(crate) struct KeyScopes {
     /// and [`Sema::remove_extent_miss`]. Transient: a fresh `Sema` (a PCH
     /// or module consumer) recomputes the same answers.
     operand_walks: FxHashMap<DeclId, OperandWalk>,
+    /// The classes of a `Clean` operand walk's subobject closure whose bit
+    /// is pending (WP-5121): a reuse reads them again
+    /// ([`Sema::late_read`]). Dropped with the `Clean` entries.
+    operand_walk_late: FxHashMap<DeclId, Vec<DeclId>>,
     /// The classes the open builtin trait evaluations read (spec/ast.md
     /// §18.14.11, WP-5055 §3.1), as noted by the gates; each evaluation
     /// drains its own suffix. A `RefCell` because several gates only have
@@ -1671,6 +1705,16 @@ pub(crate) struct KeyScopes {
     /// (rule M): read with the class's bit by a reader that enumerates
     /// members. Transient.
     member_missed_classes: FxHashSet<DeclId>,
+    /// Reads of pending bits not yet applied ([`Sema::late_read`],
+    /// WP-5121). Transient.
+    late_reads: std::cell::RefCell<Vec<late::LateRead>>,
+    /// The waits holders took while a memoized computation runs
+    /// ([`Sema::begin_memo_account`]), and how many are open. Transient.
+    late_journal: Vec<SubstDelegation>,
+    late_journal_depth: u32,
+    /// The waits of the member extent [`Sema::end_member_extent_as`]
+    /// ended last, when it ended clear. Transient.
+    last_late: Vec<SubstDelegation>,
 }
 
 impl KeyScopes {
@@ -2379,6 +2423,7 @@ impl Sema<'_, '_> {
             frame_events_start,
             miss_walk: Vec::new(),
             miss_walk_seen: FxHashMap::default(),
+            late: Vec::new(),
         });
         self.charge_key_for_template_extent(KeyScopeId(id), template);
         if mode == KeyMode::Record && kind != SubstKind::BaseClause {
@@ -2469,6 +2514,7 @@ impl Sema<'_, '_> {
             frame_events_start,
             miss_walk: Vec::new(),
             miss_walk_seen: FxHashMap::default(),
+            late: Vec::new(),
         });
         self.link_pattern_bit(template, region_decl);
         Some(KeyScopeId(id))
@@ -2778,9 +2824,14 @@ impl Sema<'_, '_> {
         }
         let identity =
             SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
+        let late = std::mem::take(&mut s.late);
+        let record = s.mode == KeyMode::Record;
         self.recycle_key_scope(s);
         if x4_charge {
             self.note_extent_miss(None, ExtentChargeEvent::UncommittedScope);
+        }
+        if !shadow && (record || owner_key.is_some()) {
+            self.late_close_scope(owner_key, &late);
         }
         if let Some(k) = owner_key
             && !shadow
@@ -2900,7 +2951,11 @@ impl Sema<'_, '_> {
             None => (false, false),
         };
         if certified {
-            if let Some(k) = key {
+            // A late charge of the key reaches the bit through its wait
+            // (WP-5121); one not kept is counted.
+            if let Some(k) = key
+                && !self.late_conserve(target, k)
+            {
                 self.ast.written_refs.note_subst_conserved_certified(k);
             }
             return;
@@ -2935,8 +2990,18 @@ impl Sema<'_, '_> {
                 None => self.delegation_trivial(d),
             });
         if certified {
+            let index = self.key_scopes.extents.len() - 1;
+            let target = ChargeTarget {
+                holder: ExtentHolder::Extent,
+                index,
+                serial: self.key_scopes.extents[index].serial,
+                in_default: false,
+                suppressed: false,
+            };
             for &d in &pending {
-                if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+                if let Some(k) = self.ast.written_refs.subst_delegation_key(d)
+                    && !self.late_conserve(target, k)
+                {
                     self.ast.written_refs.note_subst_conserved_certified(k);
                 }
             }
@@ -2964,6 +3029,7 @@ impl Sema<'_, '_> {
         s.pending_exprs.clear();
         s.attempt_keys.clear();
         s.sfinae_attempt_keys.clear();
+        s.late.clear();
         self.key_scopes.pool.push(std::mem::take(&mut s.rows));
         self.key_scopes.root_pool.push(std::mem::take(&mut s.root));
         self.key_scopes.event_pool.push(std::mem::take(&mut s.events));
@@ -4432,6 +4498,8 @@ impl Sema<'_, '_> {
                 // Excused by the reader's context (WP-5059 r3).
                 self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
             }
+        } else if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
+            self.late_read(LateNode::Extent(spec));
         }
         if reads_bases && !being_defined {
             self.note_completion_base_read(spec);
@@ -4530,11 +4598,10 @@ impl Sema<'_, '_> {
                 .definition_unaudited(c)
                 .is_some_and(|d| s.ast.decls.bases(d, &s.ast.lists).next().is_some())
         };
-        if classes.iter().any(|&c| {
-            self.templ.extent_miss.contains(&c)
-                && substituted_bases(self, c)
-                && !being_defined(self, c)
-        }) {
+        if classes
+            .iter()
+            .any(|&c| substituted_bases(self, c) && !being_defined(self, c) && self.extent_bit(c))
+        {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
@@ -4669,7 +4736,15 @@ impl Sema<'_, '_> {
             std::mem::take(&mut s.attempt_keys),
             std::mem::take(&mut s.sfinae_attempt_keys),
         );
+        let late = std::mem::take(&mut s.late);
         self.recycle_key_scope(s);
+        if !shadow {
+            if handed {
+                self.late_inherit(&late, None);
+            } else if key.is_some() {
+                self.late_close_scope(key, &late);
+            }
+        }
         self.hand_off_deduction(handed_delegations, handed_misses, key);
         key
     }
@@ -5107,12 +5182,9 @@ impl Sema<'_, '_> {
             && !s.sig_seen
             && !memoized
             && matches!(step, DeductionStep::Signature | DeductionStep::Post)
-            && !self.templ.extent_miss.is_empty()
-            && self
-                .ast
-                .templates
-                .find_spec(s.template, canonical)
-                .is_some_and(|spec| self.templ.extent_miss.contains(&self.ast.first(spec)))
+            && !self.no_extent_bits()
+            && let Some(spec) = self.ast.templates.find_spec(s.template, canonical)
+            && self.extent_bit_for(s, self.ast.first(spec))
         {
             s.misses = 1;
         }
@@ -5424,6 +5496,8 @@ impl Sema<'_, '_> {
             signature_missed: false,
             delegations: Vec::new(),
             serial,
+            late: Vec::new(),
+            late_default: Vec::new(),
         });
         true
     }
@@ -5450,6 +5524,13 @@ impl Sema<'_, '_> {
         if let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
             && self.key_scope_records(KeyScopeId(attempt.caller.index))
         {
+            self.late_close_attempt(
+                KeyScopeId(attempt.caller.index),
+                attempt.caller.serial,
+                accepted,
+                &attempt.late,
+                &attempt.late_default,
+            );
             let caller = &mut self.key_scopes.scopes[attempt.caller.index as usize];
             if caller.serial == attempt.caller.serial {
                 let already_missed = (accepted && attempt.missed) || attempt.signature_missed;
@@ -5830,12 +5911,18 @@ impl Sema<'_, '_> {
         }
         let held = !matches!(self.extent_holder(), ExtentHolder::None);
         let probe = !held && self.begin_extent(entity);
-        Some(MemoAccount { seq: self.key_scopes.charge_seq, probe })
+        let late_mark = self.late_journal_begin();
+        Some(MemoAccount { seq: self.key_scopes.charge_seq, probe, late_mark })
     }
 
-    /// Ends [`Self::begin_memo_account`]: whether the computation charged.
-    pub(crate) fn end_memo_account(&mut self, m: Option<MemoAccount>) -> bool {
-        let Some(m) = m else { return false };
+    /// Ends [`Self::begin_memo_account`]: whether the computation charged,
+    /// and the keys a clear answer waits on (a holder took a wait on a
+    /// late charge while it ran, WP-5121).
+    pub(crate) fn end_memo_account(
+        &mut self,
+        m: Option<MemoAccount>,
+    ) -> (bool, Vec<SubstDelegation>) {
+        let Some(m) = m else { return (false, Vec::new()) };
         if m.probe {
             self.drain_base_choice_reads();
             self.resolve_extent_pending();
@@ -5843,9 +5930,13 @@ impl Sema<'_, '_> {
             self.maybe_clear_trait_holders();
             #[cfg(debug_assertions)]
             self.sync_read_audit();
-            return missed;
+            let waits = self.late_journal_end(m.late_mark);
+            return (missed, if missed { Vec::new() } else { waits });
         }
-        self.key_scopes.charge_seq != m.seq
+        self.drain_late_reads();
+        let charged = self.key_scopes.charge_seq != m.seq;
+        let waits = self.late_journal_end(m.late_mark);
+        (charged, if charged { Vec::new() } else { waits })
     }
 
     /// Begins an entity extent for `entity` (H2, §18.14.11, WP-5026).
@@ -5864,6 +5955,7 @@ impl Sema<'_, '_> {
             through: None,
             body: false,
             pending: Vec::new(),
+            late: Vec::new(),
         });
         #[cfg(debug_assertions)]
         self.sync_read_audit();
@@ -5965,15 +6057,20 @@ impl Sema<'_, '_> {
             self.drain_base_choice_reads();
             self.resolve_extent_pending();
         }
-        if active
-            && let Some(e) = self.key_scopes.extents.pop()
-            && e.missed
-        {
+        if active && let Some(e) = self.key_scopes.extents.pop() {
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
-            let _ = self.insert_extent_miss(target);
-            // A signature extent's `through` scope already took what the
-            // extent was charged (WP-5102).
-            self.note_extent_miss_with(None, ExtentChargeEvent::ExtentSummary, true, e.through);
+            if e.missed {
+                let _ = self.insert_extent_miss(target);
+                // A signature extent's `through` scope already took what the
+                // extent was charged (WP-5102).
+                self.note_extent_miss_with(None, ExtentChargeEvent::ExtentSummary, true, e.through);
+            } else if !e.late.is_empty() {
+                // Clear, waiting on a late charge (WP-5121): the bit is
+                // pending, and the holder below waits as it would be
+                // charged.
+                self.late_publish(LateNode::Extent(target), &e.late);
+                self.late_inherit(&e.late, e.through);
+            }
         }
         if active {
             self.maybe_clear_trait_holders();
@@ -5995,9 +6092,22 @@ impl Sema<'_, '_> {
         }
         if new && matches!(self.key_scopes.operand_walks.get(&target), Some(OperandWalk::Clean(_)))
         {
-            self.key_scopes.operand_walks.retain(|_, w| *w == OperandWalk::Missed);
+            self.drop_clean_operand_walks();
         }
         new
+    }
+
+    /// Drops every `Clean` operand walk (`Missed` entries stay true): a
+    /// class of a `Clean` entry's closure, which has a `Clean` entry of its
+    /// own, entered `extent_miss` or became pending (WP-5121).
+    pub(super) fn drop_clean_operand_walks(&mut self) {
+        self.key_scopes.operand_walks.retain(|_, w| *w == OperandWalk::Missed);
+        self.key_scopes.operand_walk_late.clear();
+    }
+
+    /// Whether class `d` (a first declaration) has a `Clean` operand walk.
+    pub(super) fn has_clean_operand_walk(&self, d: DeclId) -> bool {
+        matches!(self.key_scopes.operand_walks.get(&d), Some(OperandWalk::Clean(_)))
     }
 
     /// Records variable `var` (a first declaration) in
@@ -6042,6 +6152,7 @@ impl Sema<'_, '_> {
         self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
         if self.key_scopes.operand_walks.contains_key(&target) {
             self.key_scopes.operand_walks.clear();
+            self.key_scopes.operand_walk_late.clear();
         }
     }
 
@@ -6145,7 +6256,7 @@ impl Sema<'_, '_> {
     /// member (implicit special member, inheriting constructor, defaulted
     /// comparison) whose declaration extent missed charges the reader.
     pub(crate) fn probe_member_extent(&mut self, f: DeclId) {
-        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+        if self.no_extent_bits() || !self.extent_events_recorded() {
             return;
         }
         let first = self.ast.first(f);
@@ -6155,6 +6266,8 @@ impl Sema<'_, '_> {
             } else {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             }
+        } else if !self.key_scopes.extents.iter().any(|e| e.entity == first) {
+            self.late_read(LateNode::Extent(first));
         }
     }
 
@@ -6350,7 +6463,7 @@ impl Sema<'_, '_> {
         let missed = self.finish_read_scope(r, |s| {
             let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
             let dependent = s.var_pattern_type_dependent(var);
-            (dependent || !s.templ.extent_miss.is_empty())
+            (dependent || !s.no_extent_bits())
                 && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
         });
         if missed {
@@ -6475,7 +6588,8 @@ impl Sema<'_, '_> {
             self.drain_base_choice_reads();
             self.resolve_extent_pending();
             self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
-            if self.key_scopes.extents.pop().is_some_and(|e| e.missed) {
+            let e = self.key_scopes.extents.pop();
+            if e.as_ref().is_some_and(|e| e.missed) {
                 // The head's read scope is the innermost one; the holder
                 // below (an enclosing class's extent, or the tag's own for
                 // the attributes after its body) is charged as it was
@@ -6484,6 +6598,10 @@ impl Sema<'_, '_> {
                 if me.observed {
                     self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
                 }
+            } else if let Some(e) = e
+                && me.observed
+            {
+                self.late_inherit(&e.late, None);
             }
             self.maybe_clear_trait_holders();
             #[cfg(debug_assertions)]
@@ -6530,12 +6648,12 @@ impl Sema<'_, '_> {
     /// ([`Self::end_part_reads`], WP-5078).
     fn part_read_missed(&self, d: DeclId) -> bool {
         let ast = &self.ast;
-        if self.templ.extent_miss.is_empty() {
+        if self.no_extent_bits() {
             return false;
         }
         let mut cur = d;
         for _ in 0..32 {
-            if self.templ.extent_miss.contains(&ast.first(cur)) {
+            if self.extent_bit(ast.first(cur)) {
                 return true;
             }
             match ast.instantiated_from(cur).filter(|&p| p != cur) {
@@ -6550,7 +6668,12 @@ impl Sema<'_, '_> {
     /// missed class (`body_miss`, [`Self::end_part_reads`], WP-5078). Only
     /// the written pattern is consulted.
     fn body_read_missed(&self, pattern: DeclId) -> bool {
-        !self.templ.body_miss.is_empty() && self.templ.body_miss.contains(&self.ast.first(pattern))
+        let first = self.ast.first(pattern);
+        let set = !self.templ.body_miss.is_empty() && self.templ.body_miss.contains(&first);
+        if !set {
+            self.late_read(LateNode::Body(first));
+        }
+        set
     }
 
     /// Whether the value of enumerator `d`, or of the pattern enumerator
@@ -6559,7 +6682,7 @@ impl Sema<'_, '_> {
     /// its enumeration.
     fn enumerator_read_missed(&self, d: DeclId) -> bool {
         let ast = &self.ast;
-        if self.templ.extent_miss.is_empty() {
+        if self.no_extent_bits() {
             return false;
         }
         let mut cur = d;
@@ -6570,7 +6693,7 @@ impl Sema<'_, '_> {
                     .members(e)
                     .take_while(|&m| m != cur)
                     .chain(std::iter::once(cur))
-                    .any(|m| self.templ.extent_miss.contains(&ast.first(m)))
+                    .any(|m| self.extent_bit(ast.first(m)))
             {
                 return true;
             }
@@ -6589,12 +6712,12 @@ impl Sema<'_, '_> {
     /// skips this for a fixed one).
     fn enum_values_read_missed(&self, e: DeclId) -> bool {
         let ast = &self.ast;
-        if self.templ.extent_miss.is_empty() {
+        if self.no_extent_bits() {
             return false;
         }
         let mut cur = ast.definition(e).unwrap_or(e);
         for _ in 0..32 {
-            if ast.decls.members(cur).any(|m| self.templ.extent_miss.contains(&ast.first(m))) {
+            if ast.decls.members(cur).any(|m| self.extent_bit(ast.first(m))) {
                 return true;
             }
             match ast.instantiated_from(cur).filter(|&p| p != cur) {
@@ -6639,7 +6762,7 @@ impl Sema<'_, '_> {
     fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
-        let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
+        let missed = |d: DeclId| self.extent_bit(ast.first(d));
         let mut pending = vec![init];
         while let Some(e) = pending.pop() {
             match ex.get(e).kind() {
@@ -6933,7 +7056,7 @@ impl Sema<'_, '_> {
     /// passes the M3 probe, so the account does not depend on who declared
     /// it first.
     pub(crate) fn probe_implicit_special(&mut self, r: DeclId, k: crate::class::SpecialKind) {
-        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+        if self.no_extent_bits() || !self.extent_events_recorded() {
             return;
         }
         let d = self.class_def(r);
@@ -7042,6 +7165,9 @@ impl Sema<'_, '_> {
         self.replay_head_reads();
         if self.end_member_extent_as(me, Some((Some(pattern), MemberFact::Declaration))) {
             let _ = self.insert_extent_miss(template);
+        } else if !self.key_scopes.last_late.is_empty() {
+            let waits = std::mem::take(&mut self.key_scopes.last_late);
+            self.late_publish(LateNode::Extent(template), &waits);
         }
     }
 
@@ -7123,8 +7249,8 @@ impl Sema<'_, '_> {
         // keeps an earlier miss (r4 F9). Several extents of the class can be
         // open at once (a member's extent inside the class's): any that
         // missed counts.
-        let missed = self.templ.extent_miss.contains(&c)
-            || self.key_scopes.extents.iter().any(|e| e.entity == c && e.missed);
+        let missed =
+            self.key_scopes.extents.iter().any(|e| e.entity == c && e.missed) || self.extent_bit(c);
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -7158,14 +7284,15 @@ impl Sema<'_, '_> {
 
     /// Whether pattern `d`'s own declaration extent missed.
     fn pattern_bit_set(&self, d: DeclId) -> bool {
-        !self.templ.extent_miss.is_empty() && self.templ.extent_miss.contains(&self.ast.first(d))
+        !self.no_extent_bits() && self.extent_bit(self.ast.first(d))
     }
 
     /// Whether a substitution delegated to with no key is provably
     /// trivial ([`WrittenRefs::is_delegation_trivial`]) and reads no
     /// pattern whose bit is set (rule P): a set bit makes the key open.
     pub(crate) fn delegation_trivial(&self, d: SubstDelegation) -> bool {
-        !self.pattern_bit_set(d.template)
+        let template = self.ast.first(d.template);
+        (self.templ.extent_miss.is_empty() || !self.templ.extent_miss.contains(&template))
             && self.ast.written_refs.is_delegation_trivial(&self.ast, d)
     }
 
@@ -7191,7 +7318,7 @@ impl Sema<'_, '_> {
             return None;
         }
         self.key_scopes.member_extent_marks.push(self.key_scopes.extents.len() as u32);
-        if self.templ.extent_miss.contains(&self.ast.first(m)) {
+        if self.extent_bit(self.ast.first(m)) {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
         Some(me)
@@ -7219,9 +7346,17 @@ impl Sema<'_, '_> {
         if by_name {
             me.observed = false;
         }
-        if self.end_member_extent_as(me, None)
+        let missed = self.end_member_extent_as(me, None);
+        if !missed
             && let Some(d) = made
+            && !self.key_scopes.last_late.is_empty()
         {
+            // Clear, waiting on a late charge: the member's bit is
+            // pending (WP-5121).
+            let waits = std::mem::take(&mut self.key_scopes.last_late);
+            self.late_publish(LateNode::Extent(self.ast.first(d)), &waits);
+        }
+        if missed && let Some(d) = made {
             self.note_member_miss(d);
             if by_name && let Some(class) = self.ast.decls.get(d).ctx() {
                 let class = self.ast.first(class);
@@ -7282,12 +7417,12 @@ impl Sema<'_, '_> {
     /// extent read the named member's lookup).
     fn member_bit_set(&self, d: DeclId) -> bool {
         let ks = &self.key_scopes;
-        if ks.member_miss.is_empty() && self.templ.extent_miss.is_empty() {
+        if ks.member_miss.is_empty() && self.no_extent_bits() {
             return false;
         }
         let set = |d: DeclId| {
             let d = self.ast.first(d);
-            ks.member_miss.contains(&d) || self.templ.extent_miss.contains(&d)
+            ks.member_miss.contains(&d) || self.extent_bit(d)
         };
         set(d) || self.ast.shadow_using(d).is_some_and(set)
     }
@@ -7424,6 +7559,7 @@ impl Sema<'_, '_> {
     /// member-extent mark is popped, so every target is still open at the
     /// same place; a stale entry (a pop that did not drain) is dropped.
     pub(crate) fn drain_base_choice_reads(&mut self) {
+        self.drain_late_reads();
         if self.key_scopes.base_choice_reads.get_mut().is_empty() {
             return;
         }
@@ -7497,7 +7633,7 @@ impl Sema<'_, '_> {
 
     pub(crate) fn note_member_bits_read(&self, decls: &[DeclId], found: &[DeclId]) {
         let ks = &self.key_scopes;
-        if (ks.member_miss.is_empty() && self.templ.extent_miss.is_empty())
+        if (ks.member_miss.is_empty() && self.no_extent_bits())
             || ks.reads_muted.get() != 0
             || !self.records_written_refs()
             || !self.ast.written_refs.subst_keys_on()
@@ -7744,9 +7880,9 @@ impl Sema<'_, '_> {
             let reads_miss = self.ast.written_refs.iter_from(names).any(|(_, r)| {
                 r.entity.is_some_and(|d| {
                     let d = self.ast.first(d);
-                    self.templ.extent_miss.contains(&d)
-                        && self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+                    self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
                         && !matches!(self.kind_of(d), DeclKind::CXXRecord | DeclKind::ClassTemplate)
+                        && self.extent_bit(d)
                 })
             });
             if reads_miss {
@@ -7754,14 +7890,21 @@ impl Sema<'_, '_> {
             }
         }
         let _ = self.key_scopes.member_extent_marks.pop();
-        if self.end_member_extent_as(me, None) {
-            // Rare (a miss): the members it declared follow `last`.
+        let missed = self.end_member_extent_as(me, None);
+        if missed || !self.key_scopes.last_late.is_empty() {
+            // Rare (a miss, or a wait on a late charge, WP-5121): the
+            // members it declared follow `last`.
             let declared: Vec<DeclId> = match last {
                 Some(l) => self.ast.decls.members(c).skip_while(|&d| d != l).skip(1).collect(),
                 None => self.ast.decls.members(c).collect(),
             };
+            let waits = std::mem::take(&mut self.key_scopes.last_late);
             for d in declared {
-                self.note_member_miss(d);
+                if missed {
+                    self.note_member_miss(d);
+                } else {
+                    self.late_publish(LateNode::Extent(self.ast.first(d)), &waits);
+                }
             }
         }
     }
@@ -7772,7 +7915,7 @@ impl Sema<'_, '_> {
     /// read by every instantiation. Called under the instantiation's
     /// extent.
     pub(crate) fn note_pattern_extent_miss(&mut self, def: DeclId) {
-        if self.extent_events_recorded() && self.templ.extent_miss.contains(&self.ast.first(def)) {
+        if self.extent_events_recorded() && self.extent_bit(self.ast.first(def)) {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
@@ -7848,10 +7991,13 @@ impl Sema<'_, '_> {
     /// Ends the extent [`Self::act_on_start_body_extent`] opened: a miss
     /// puts `f` in `TemplState::body_miss`.
     pub fn act_on_finish_body_extent(&mut self, f: DeclId) {
-        if let Some(Some(me)) = self.key_scopes.body_extents.pop()
-            && self.end_member_extent_as(me, None)
-        {
-            let _ = self.templ.body_miss.insert(self.ast.first(f));
+        if let Some(Some(me)) = self.key_scopes.body_extents.pop() {
+            if self.end_member_extent_as(me, None) {
+                let _ = self.templ.body_miss.insert(self.ast.first(f));
+            } else if !self.key_scopes.last_late.is_empty() {
+                let waits = std::mem::take(&mut self.key_scopes.last_late);
+                self.late_publish(LateNode::Body(self.ast.first(f)), &waits);
+            }
         }
     }
 
@@ -7896,6 +8042,11 @@ impl Sema<'_, '_> {
                 return WalkStep { missed: true, cacheable: true, height: 0 };
             }
             Some(&OperandWalk::Clean(h)) => {
+                if let Some(late) = self.key_scopes.operand_walk_late.get(&first) {
+                    for &c in late {
+                        self.late_read(LateNode::Extent(c));
+                    }
+                }
                 return WalkStep { missed: false, cacheable: true, height: u32::from(h) };
             }
             None => {}
@@ -7920,6 +8071,13 @@ impl Sema<'_, '_> {
         if self.templ.extent_miss.contains(&first) {
             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
             return WalkStep { missed: true, cacheable: true, height: 0 };
+        }
+        // A clear bit that waits on a late charge is read; a `Clean` answer
+        // keeps it, so a reuse reads it again (WP-5121).
+        let mut late = Vec::new();
+        if self.late_pending(LateNode::Extent(first)) {
+            self.late_read(LateNode::Extent(first));
+            late.push(first);
         }
         let ast = &self.ast;
         let Some(def) = ast.definition(first) else {
@@ -7967,6 +8125,11 @@ impl Sema<'_, '_> {
             }
             cacheable &= w.cacheable;
             height = height.max(w.height + 1);
+            if w.cacheable
+                && let Some(sub_late) = self.key_scopes.operand_walk_late.get(&c)
+            {
+                add_late_waits(&mut late, sub_late);
+            }
         }
         if height > OPERAND_WALK_CAP {
             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Missed);
@@ -7975,6 +8138,9 @@ impl Sema<'_, '_> {
         if cacheable {
             let h = u8::try_from(height).unwrap_or(u8::MAX);
             let _ = self.key_scopes.operand_walks.insert(first, OperandWalk::Clean(h));
+            if !late.is_empty() {
+                let _ = self.key_scopes.operand_walk_late.insert(first, late);
+            }
         }
         WalkStep { missed: false, cacheable, height }
     }
@@ -8011,6 +8177,7 @@ impl Sema<'_, '_> {
         me: MemberExtent,
         record: Option<(Option<DeclId>, MemberFact)>,
     ) -> bool {
+        self.key_scopes.last_late.clear();
         if !me.active {
             return false;
         }
@@ -8018,19 +8185,33 @@ impl Sema<'_, '_> {
         self.resolve_extent_pending();
         self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
         let mut missed = false;
-        if let Some(e) = self.key_scopes.extents.pop()
-            && e.missed
-        {
-            missed = true;
-            if let Some((entity, fact)) = record {
-                let target = entity.map_or(e.entity, |d| self.ast.first(d));
-                let _ = match fact {
-                    MemberFact::Declaration => self.insert_extent_miss(target),
-                    MemberFact::ExceptionSpec => self.insert_exc_spec_miss(target),
+        if let Some(e) = self.key_scopes.extents.pop() {
+            let target = record.map(|(entity, fact)| {
+                let d = entity.map_or(e.entity, |d| self.ast.first(d));
+                match fact {
+                    MemberFact::Declaration => LateNode::Extent(d),
+                    MemberFact::ExceptionSpec => LateNode::ExcSpec(d),
+                }
+            });
+            if e.missed {
+                missed = true;
+                let _ = match target {
+                    Some(LateNode::Extent(d)) => self.insert_extent_miss(d),
+                    Some(LateNode::ExcSpec(d)) => self.insert_exc_spec_miss(d),
+                    _ => false,
                 };
-            }
-            if me.observed {
-                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                if me.observed {
+                    self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                }
+            } else if !e.late.is_empty() {
+                // Clear, waiting on a late charge (WP-5121).
+                if let Some(n) = target {
+                    self.late_publish(n, &e.late);
+                }
+                if me.observed {
+                    self.late_inherit(&e.late, None);
+                }
+                self.key_scopes.last_late = e.late;
             }
         }
         self.maybe_clear_trait_holders();
@@ -8146,7 +8327,7 @@ impl Sema<'_, '_> {
         ft: DeclId,
         r: &Result<DeclId, Box<crate::templ::deduce_call::DeductionFailure>>,
     ) -> bool {
-        if self.templ.extent_miss.is_empty() {
+        if self.no_extent_bits() {
             return false;
         }
         let spec = match r {
@@ -8157,7 +8338,7 @@ impl Sema<'_, '_> {
                     .find_spec(self.ast.first(ft), self.ast.types.canonical_args(args))
             }),
         };
-        spec.is_some_and(|spec| self.templ.extent_miss.contains(&self.ast.first(spec)))
+        spec.is_some_and(|spec| self.extent_bit(self.ast.first(spec)))
     }
 
     /// Function deduction keeps an accepted default's rows under the
@@ -8547,6 +8728,7 @@ impl Sema<'_, '_> {
         });
         let mut attempts = AttemptBuf::new();
         bump_trait_init_work();
+        let late_mark = self.late_journal_begin();
         let (res, failure) = self.quiet_trait(|s| {
             s.eval_type_trait_reads_keeping(
                 init.trait_kind,
@@ -8556,6 +8738,11 @@ impl Sema<'_, '_> {
                 Some(&mut attempts),
             )
         });
+        // The reader waits on every wait the evaluation took, as a reuse
+        // does (WP-5121).
+        self.drain_late_reads();
+        let late = self.late_journal_end(late_mark);
+        self.late_inherit(&late, None);
         let Some(frame) = self.key_scopes.trait_init_frames.pop() else {
             return false;
         };
@@ -8576,7 +8763,7 @@ impl Sema<'_, '_> {
         if self.key_scopes.miss_gen == generation
             && let Some(key) = key
         {
-            self.memoize_trait_init(key, frame, answer, attempts);
+            self.memoize_trait_init(key, frame, answer, attempts, late);
         }
         answer && !truncated
     }
@@ -8610,6 +8797,10 @@ impl Sema<'_, '_> {
         }
         let m = &self.key_scopes.trait_init_memo[&found];
         let (delegations, home, attempts) = (m.delegations.clone(), m.home, m.attempts.clone());
+        if !m.late.is_empty() {
+            let late = m.late.clone();
+            self.late_inherit(&late, None);
+        }
         if let Some(c) = charge {
             self.replay_reader_charge(c);
         }
@@ -8687,6 +8878,7 @@ impl Sema<'_, '_> {
         frame: TraitInitFrame,
         answer: bool,
         attempts: AttemptBuf,
+        late: Vec<SubstDelegation>,
     ) {
         if frame.cycle {
             return;
@@ -8710,6 +8902,7 @@ impl Sema<'_, '_> {
                     delegations: Vec::new(),
                     home: None,
                     attempts: AttemptBuf::new(),
+                    late: Vec::new(),
                 };
                 let _ = self.key_scopes.trait_init_memo.insert(free, bound);
             }
@@ -8730,6 +8923,7 @@ impl Sema<'_, '_> {
                 delegations,
                 home,
                 attempts: attempts.clone(),
+                late: late.clone(),
             };
             let _ = self.key_scopes.trait_init_memo.insert(free, charged);
         }
@@ -8744,6 +8938,7 @@ impl Sema<'_, '_> {
             delegations: Vec::new(),
             home,
             attempts,
+            late,
         };
         let _ = self.key_scopes.trait_init_memo.insert(key, own);
     }
@@ -9182,6 +9377,7 @@ impl Sema<'_, '_> {
             // Computed from an unproved part (WP-5033 M3).
             return false;
         }
+        self.late_read(LateNode::ExcSpec(first));
         let mut pattern = self.ast.function_pattern(first);
         while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
             pattern = outer;
@@ -9221,6 +9417,7 @@ impl Sema<'_, '_> {
             // The written specification read a missed class (WP-5078).
             return false;
         }
+        self.late_read(LateNode::ExcSpec(pat_first));
         let Some(pat_ty) = self.ast.decls.get(pat_first).ty() else {
             return false;
         };
@@ -10258,7 +10455,7 @@ impl Sema<'_, '_> {
                 let fixed = ast.decls.enumeration(def).is_some_and(EnumData::is_fixed);
                 ast.instantiated_from(d).is_none()
                     && (fixed || !self.enum_values_read_missed(d))
-                    && !self.templ.extent_miss.contains(&ast.first(d))
+                    && !self.extent_bit(ast.first(d))
             }
             TypeView::Record(d) => {
                 if ast.spec_info(d).is_some() || ast.instantiated_from(d).is_some() {
@@ -10267,7 +10464,7 @@ impl Sema<'_, '_> {
                 // A class whose declaration extent missed (a field's array
                 // bound or width read a missed class), or whose head
                 // attributes did (a requested alignment, WP-5078).
-                if self.templ.extent_miss.contains(&ast.first(d)) {
+                if self.extent_bit(ast.first(d)) {
                     return false;
                 }
                 let Some(def) = ast.definition(d) else { return false };
@@ -11592,7 +11789,16 @@ impl Sema<'_, '_> {
             return;
         }
         let ks = scope.0 as usize;
-        let ok = !self.templ.body_miss.contains(&self.ast.first(pdef))
+        let body = self.ast.first(pdef);
+        if !self.templ.body_miss.contains(&body)
+            && self.late_recording()
+            && let Some(waits) = self.templ.late.nodes.get(&LateNode::Body(body))
+        {
+            // The body's clear bit waits on a late charge (WP-5121).
+            let waits = waits.clone();
+            late::add_waits(&mut self.key_scopes.scopes[ks].late, &waits);
+        }
+        let ok = !self.templ.body_miss.contains(&body)
             && self
                 .single_return_operand(pat_body)
                 .zip(self.single_return_operand(conc_body))
@@ -12598,6 +12804,7 @@ impl Sema<'_, '_> {
                 // specification read a missed class (WP-5078).
                 return false;
             }
+            self.late_read(LateNode::ExcSpec(ast.first(d)));
             for r in ast.redecls_of(d) {
                 if ast.decls.get(r).has(DeclFlags::IMPLICIT)
                     || ast.decls.function(r).is_some_and(|fd| fd.spec.defaulted() != Defaulted::No)
@@ -14043,10 +14250,10 @@ impl Sema<'_, '_> {
     /// class (its bit in `extent_miss`, WP-5058).
     fn var_init_read_missed(&self, entity: DeclId) -> bool {
         let ast = &self.ast;
-        if self.templ.extent_miss.is_empty() {
+        if self.no_extent_bits() {
             return false;
         }
-        let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
+        let missed = |d: DeclId| self.extent_bit(ast.first(d));
         if missed(entity) {
             return true;
         }
@@ -14079,7 +14286,7 @@ impl Sema<'_, '_> {
         if !seen.insert(first) {
             return true;
         }
-        if seen.len() > 64 || self.templ.extent_miss.contains(&first) {
+        if seen.len() > 64 || self.extent_bit(first) {
             return false;
         }
         let Some(def) = ast.definition(first) else { return true };
@@ -17784,6 +17991,9 @@ impl Sema<'_, '_> {
             declarators: Vec::new(),
             suspended: None,
             lambda_bodies: Vec::new(),
+            head_late: 0,
+            init_late: None,
+            declarator_late: Vec::new(),
         });
     }
 
@@ -17802,7 +18012,9 @@ impl Sema<'_, '_> {
             // The decl-specifiers' base-choice reads are every declarator's.
             self.drain_base_choice_reads();
             let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
+            let late = self.key_scopes.extents.last().map_or(0, |e| e.late.len());
             self.key_scopes.ns_decls[i].head_missed = Some(missed);
+            self.key_scopes.ns_decls[i].head_late = late;
         }
     }
 
@@ -17815,8 +18027,10 @@ impl Sema<'_, '_> {
         // The declarator's base-choice reads are not the initializer's.
         self.drain_base_choice_reads();
         let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
+        let late = self.key_scopes.extents.last().map_or(0, |e| e.late.len());
         let read = v.is_none_or(|v| self.initializer_read_by_uses(v));
         self.key_scopes.ns_decls[i].at_init = Some((missed, read));
+        self.key_scopes.ns_decls[i].init_late = Some(late);
     }
 
     /// Whether a use of `v` can read its initializer: not a variable of a
@@ -17847,19 +18061,31 @@ impl Sema<'_, '_> {
         self.drain_base_choice_reads();
         let Some(head) = self.key_scopes.ns_decls[i].head_missed else { return };
         let at_init = self.key_scopes.ns_decls[i].at_init.take();
+        let head_late = self.key_scopes.ns_decls[i].head_late;
+        let init_late = self.key_scopes.ns_decls[i].init_late.take();
         let bodies = std::mem::take(&mut self.key_scopes.ns_decls[i].lambda_bodies);
         let whole = v.and_then(|v| self.whole_lambda_initializer(v));
         let bodies_missed = bodies.iter().any(|&l| Some(l) != whole);
         let Some(e) = self.key_scopes.extents.last_mut() else { return };
         let mut missed = std::mem::replace(&mut e.missed, head) || bodies_missed;
+        // The declarator's waits (WP-5121): the extent's since it opened,
+        // the next declarator starting from the decl-specifiers' again.
+        let mut waits = e.late.clone();
+        e.late.truncate(head_late);
         if let Some((before, false)) = at_init {
             missed = before;
+            waits.truncate(init_late.unwrap_or(waits.len()));
         }
         if let Some(v) = v {
             if missed && self.is_ns_decl_target(v) {
                 let _ = self.insert_extent_miss(self.ast.first(v));
+            } else if !missed && !waits.is_empty() && self.is_ns_decl_target(v) {
+                self.late_publish(LateNode::Extent(self.ast.first(v)), &waits);
             }
             self.key_scopes.ns_decls[i].declarators.push(v);
+        }
+        if !missed && waits.len() > head_late {
+            late::add_waits(&mut self.key_scopes.ns_decls[i].declarator_late, &waits[head_late..]);
         }
         self.key_scopes.ns_decls[i].declarator_missed |= missed;
     }
@@ -17882,12 +18108,21 @@ impl Sema<'_, '_> {
         if depth > 0 && depth == self.key_scopes.extents.len() {
             self.drain_base_choice_reads();
         }
-        let missed = if depth > 0 && depth <= self.key_scopes.extents.len() {
-            self.key_scopes.extents.remove(depth - 1).missed
+        let (missed, late) = if depth > 0 && depth <= self.key_scopes.extents.len() {
+            let e = self.key_scopes.extents.remove(depth - 1);
+            (e.missed, e.late)
         } else {
-            false
-        } || !n.lambda_bodies.is_empty();
-        if missed || n.declarator_missed {
+            (false, Vec::new())
+        };
+        let missed = missed || !n.lambda_bodies.is_empty();
+        // The declaration's other entities wait on its own and its
+        // declarators' late waits when nothing missed (WP-5121).
+        let mut waits = Vec::new();
+        if !missed && !n.declarator_missed {
+            waits.clone_from(&late);
+            late::add_waits(&mut waits, &n.declarator_late);
+        }
+        if missed || n.declarator_missed || !waits.is_empty() {
             let targets: Vec<DeclId> = self
                 .ast
                 .decls
@@ -17896,12 +18131,18 @@ impl Sema<'_, '_> {
                 .collect();
             for d in targets {
                 if self.is_ns_decl_target(d) {
-                    let _ = self.insert_extent_miss(self.ast.first(d));
+                    if waits.is_empty() {
+                        let _ = self.insert_extent_miss(self.ast.first(d));
+                    } else {
+                        self.late_publish(LateNode::Extent(self.ast.first(d)), &waits);
+                    }
                 }
             }
         }
         if missed && n.me.observed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        } else if !missed && n.me.observed {
+            self.late_inherit(&late, None);
         }
         self.maybe_clear_trait_holders();
         #[cfg(debug_assertions)]
@@ -18064,7 +18305,7 @@ impl Sema<'_, '_> {
     fn named_extent_missed(&self, d: DeclId) -> bool {
         match self.key_scopes.extents.iter().find(|e| e.entity == d) {
             Some(e) => e.missed,
-            None => self.templ.extent_miss.contains(&d),
+            None => self.extent_bit(d),
         }
     }
 
@@ -18074,7 +18315,7 @@ impl Sema<'_, '_> {
     /// charges the reader. A class is read through its completion (X3) and
     /// its walk instead.
     pub(crate) fn probe_named_extent(&mut self, d: DeclId) {
-        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+        if self.no_extent_bits() || !self.extent_events_recorded() {
             return;
         }
         let k = self.kind_of(d);
@@ -18120,7 +18361,7 @@ impl Sema<'_, '_> {
     /// §18.14.11, WP-5062): the holder declaring a specialization of it
     /// (an entity extent) is charged.
     pub(crate) fn link_template_extent(&mut self, tmpl: DeclId) {
-        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+        if self.no_extent_bits() || !self.extent_events_recorded() {
             return;
         }
         if self.named_extent_missed(self.ast.first(tmpl)) {
@@ -18132,8 +18373,26 @@ impl Sema<'_, '_> {
     /// declaration extent missed: the key reads the pattern's
     /// definition-time reads (spec/ast.md §18.14.11, WP-5062).
     fn charge_key_for_template_extent(&mut self, id: KeyScopeId, template: DeclId) {
-        if self.templ.extent_miss.is_empty() || !self.named_extent_missed(self.ast.first(template))
-        {
+        if self.no_extent_bits() {
+            return;
+        }
+        let first = self.ast.first(template);
+        let missed = match self.key_scopes.extents.iter().find(|e| e.entity == first) {
+            Some(e) => e.missed,
+            None => self.templ.extent_miss.contains(&first),
+        };
+        if !missed {
+            // A clear bit that waits on a late charge: the key waits too
+            // (WP-5121).
+            if self.late_recording()
+                && let Some(waits) = self.templ.late.nodes.get(&LateNode::Extent(first))
+                && let Some(s) = self.key_scopes.scopes.get(id.0 as usize)
+                && s.mode == KeyMode::Record
+                && !self.key_scopes.extents.iter().any(|e| e.entity == first)
+            {
+                let waits = waits.clone();
+                late::add_waits(&mut self.key_scopes.scopes[id.0 as usize].late, &waits);
+            }
             return;
         }
         let Some(s) = self.key_scopes.scopes.get_mut(id.0 as usize) else { return };

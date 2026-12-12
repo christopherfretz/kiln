@@ -427,7 +427,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// functions whose parsed body read an unproved part.
 /// Version 314 (WP-5062) adds `Sema::nns_shadowed_typedef`, the typedef or
 /// alias a nested-name-specifier component found through a using-declaration.
-pub(crate) const FORMAT_VERSION: u32 = 314;
+/// Version 315 (WP-5121) adds `TemplState::late`, the extent bits published
+/// clear that wait on a late charge and the keys that wait on one.
+pub(crate) const FORMAT_VERSION: u32 = 315;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

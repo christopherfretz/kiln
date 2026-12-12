@@ -31,6 +31,7 @@
 use super::body::PARAM;
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
+use crate::written_keys::LateNode;
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
@@ -425,6 +426,29 @@ pub(super) struct RefsRec {
     /// left out of the image sets `unkeyed`), `keys` strictly sorted key
     /// indices; strictly sorted by `(row_tag, row_idx)`.
     made_by: Vec<MadeByRec>,
+    /// The pending extent bits (`TemplState::late`, spec/ast.md §18.14.11,
+    /// WP-5121): `(tag, decl, waits)` with `tag` `0=Extent, 1=ExcSpec,
+    /// 2=Body`, strictly sorted by `(tag, decl)`; each waits on at least
+    /// one key.
+    late_nodes: Vec<LateNodeRec>,
+    /// The keys that wait on a late charge, each with the keys it waits
+    /// on (at least one), in the producer's identity order.
+    late_keys: Vec<LateKeyRec>,
+}
+
+/// One pending extent bit in an image (spec/ast.md §18.14.11, WP-5121).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct LateNodeRec {
+    tag: u8,
+    decl: u32,
+    waits: Vec<DelegRec>,
+}
+
+/// One key waiting on a late charge in an image (WP-5121).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct LateKeyRec {
+    key: DelegRec,
+    waits: Vec<DelegRec>,
 }
 
 /// One template-keyed row's made-by links in an image (§18.14.12).
@@ -1046,6 +1070,7 @@ impl Writer<'_, '_, '_> {
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
+        self.ref_late(&mut out);
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
@@ -1570,6 +1595,50 @@ impl Writer<'_, '_, '_> {
         out.inst_caller_events.sort_unstable_by_key(|r| (r.entity, r.reach));
         out.inst_caller_events.dedup_by_key(|r| (r.entity, r.reach));
         drop_dangling_inst_caller_recs(&mut out.inst_caller_events);
+    }
+
+    /// Carries the pending extent bits and the keys waiting on a late
+    /// charge (spec/ast.md §18.14.11, WP-5121). A wait the image cannot
+    /// name is left out, and so is a bit or key left with none. The
+    /// satisfaction bits stay out, as the satisfaction cache does.
+    fn ref_late(&mut self, out: &mut RefsRec) {
+        if !out.keys_on || self.s.templ.late.nodes.is_empty() && self.s.templ.late.keys.is_empty() {
+            return;
+        }
+        let late = self.s.templ.late.clone();
+        let mut nodes: Vec<_> = late.nodes.iter().collect();
+        nodes.sort_unstable_by_key(|(n, _)| **n);
+        for (n, waits) in nodes {
+            let (tag, d) = match *n {
+                LateNode::Extent(d) => (0, d),
+                LateNode::ExcSpec(d) => (1, d),
+                LateNode::Body(d) => (2, d),
+                LateNode::Sat(..) => continue,
+            };
+            let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) else { continue };
+            let waits = self.late_wait_recs(waits);
+            if !waits.is_empty() {
+                out.late_nodes.push(LateNodeRec { tag, decl, waits });
+            }
+        }
+        out.late_nodes.sort_by_key(|n| (n.tag, n.decl));
+        out.late_nodes.dedup_by_key(|n| (n.tag, n.decl));
+        let mut keys: Vec<_> = late.keys.iter().collect();
+        keys.sort_unstable_by_key(|(k, _)| **k);
+        for (&k, waits) in keys {
+            let Some(key) = self.deleg_rec(k, false) else { continue };
+            let waits = self.late_wait_recs(waits);
+            if !waits.is_empty() {
+                out.late_keys.push(LateKeyRec { key, waits });
+            }
+        }
+    }
+
+    fn late_wait_recs(&mut self, waits: &[SubstDelegation]) -> Vec<DelegRec> {
+        let mut sorted = waits.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        sorted.into_iter().filter_map(|w| self.deleg_rec(w, false)).collect()
     }
 
     /// The image form of delegation `d` (WP-4245 D1a).
@@ -2402,6 +2471,58 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     for &w in &t.body_miss {
         b.u32(w);
     }
+    encode_late(b, t);
+}
+
+/// The pending bits and the keys waiting on a late charge (WP-5121).
+fn encode_late(b: &mut Wr, t: &RefsRec) {
+    b.len(t.late_nodes.len());
+    for n in &t.late_nodes {
+        b.u8(n.tag);
+        b.u32(n.decl);
+        encode_late_waits(b, &n.waits);
+    }
+    b.len(t.late_keys.len());
+    for k in &t.late_keys {
+        encode_late_deleg(b, &k.key);
+        encode_late_waits(b, &k.waits);
+    }
+}
+
+fn encode_late_deleg(b: &mut Wr, d: &DelegRec) {
+    b.u8(d.kind);
+    b.u32(d.template);
+    b.args(&d.args);
+    b.u32(d.extra);
+}
+
+fn encode_late_waits(b: &mut Wr, waits: &[DelegRec]) {
+    b.len(waits.len());
+    for d in waits {
+        encode_late_deleg(b, d);
+    }
+}
+
+fn decode_late_deleg(r: &mut Rd) -> Res<DelegRec> {
+    let kind = r.u8()?;
+    Ok(DelegRec {
+        kind,
+        linked: false,
+        template: r.u32()?,
+        args: r.args_with_holes(matches!(
+            SubstKind::from_u8(kind),
+            Some(SubstKind::Satisfaction | SubstKind::NttpType)
+        ))?,
+        extra: r.u32()?,
+    })
+}
+
+fn decode_late_waits(r: &mut Rd) -> Res<Vec<DelegRec>> {
+    let mut waits = Vec::new();
+    for _ in 0..r.count(1 + 4 + 1 + 4)? {
+        waits.push(decode_late_deleg(r)?);
+    }
+    Ok(waits)
 }
 
 fn encode_made_by(b: &mut Wr, rows: &[MadeByRec]) {
@@ -2874,6 +2995,21 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     for _ in 0..r.count(4)? {
         t.body_miss.push(r.u32()?);
+    }
+    decode_late(r, t)
+}
+
+/// Inverse of [`encode_late`].
+fn decode_late(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
+    for _ in 0..r.count(1 + 4 + 1)? {
+        let (tag, decl) = (r.u8()?, r.u32()?);
+        let waits = decode_late_waits(r)?;
+        t.late_nodes.push(LateNodeRec { tag, decl, waits });
+    }
+    for _ in 0..r.count(1 + 4 + 1 + 4 + 1)? {
+        let key = decode_late_deleg(r)?;
+        let waits = decode_late_waits(r)?;
+        t.late_keys.push(LateKeyRec { key, waits });
     }
     Ok(())
 }
@@ -3728,6 +3864,22 @@ fn keys_ok(
                     }
                 })
         })
+        && {
+            // The pending extent bits and the waiting keys (WP-5121).
+            let deleg_ok = |d: &DelegRec| {
+                let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
+                !d.linked
+                    && word_ok(d.template)
+                    && list_ok(&d.args, matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType))
+                    && key_extra_ok(img, dk, d.template, d.extra, word_ok)
+            };
+            let waits_ok = |w: &[DelegRec]| !w.is_empty() && w.iter().all(deleg_ok);
+            t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
+                && t.late_nodes.iter().all(|n| {
+                    n.tag <= 2 && n.decl != LEX_TU && word_ok(n.decl) && waits_ok(&n.waits)
+                })
+                && t.late_keys.iter().all(|k| deleg_ok(&k.key) && waits_ok(&k.waits))
+        }
         && (t.keys_on
             || (t.keys.is_empty()
                 && t.keys_left_out == [0, 0]
@@ -3735,7 +3887,9 @@ fn keys_ok(
                 && t.key_outer_bounds.is_empty()
                 && t.key_passes.is_empty()
                 && t.key_fail_regions.is_empty()
-                && t.inst_caller_events.is_empty()))
+                && t.inst_caller_events.is_empty()
+                && t.late_nodes.is_empty()
+                && t.late_keys.is_empty()))
 }
 
 /// The section's locations, for the decoder's offset check.
@@ -4052,6 +4206,9 @@ impl Sema<'_, '_> {
             if let Some(d) = dec(w) {
                 let _ = self.templ.body_miss.insert(self.ast.first(d));
             }
+        }
+        if t.keys_on {
+            self.image_late(img, tys, cx, t, &dec);
         }
         // The class was built again with its members: mark the one
         // instantiated from the pattern member.
@@ -4415,6 +4572,64 @@ impl Sema<'_, '_> {
             ids.push(Some(id));
         }
         ids
+    }
+
+    /// Gives this unit the carried pending extent bits and the keys
+    /// waiting on a late charge (spec/ast.md §18.14.11, WP-5121), so a
+    /// late charge in the importer reaches them as it would in one unit. A
+    /// wait the importer cannot map is dropped, and so is a bit or key
+    /// left with none.
+    fn image_late(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        cx: &RefsCtx<'_>,
+        t: &RefsRec,
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) {
+        let mut map = |this: &mut Self, d: &DelegRec| -> Option<SubstDelegation> {
+            let kind = SubstKind::from_u8(d.kind)?;
+            let args = this.image_key_args(
+                img,
+                tys,
+                cx.ids,
+                &d.args,
+                matches!(kind, SubstKind::Satisfaction | SubstKind::NttpType),
+            )?;
+            let extra = match kind {
+                SubstKind::DefaultArg | SubstKind::NttpType => dec(d.extra)?.raw(),
+                SubstKind::Deduction => d.extra,
+                _ => 0,
+            };
+            let template = this.ast.first(dec(d.template)?);
+            Some(SubstDelegation { kind, template, args, extra })
+        };
+        for n in &t.late_nodes {
+            let Some(d) = dec(n.decl) else { continue };
+            let d = self.ast.first(d);
+            let node = match n.tag {
+                0 => LateNode::Extent(d),
+                1 => LateNode::ExcSpec(d),
+                _ => LateNode::Body(d),
+            };
+            let waits: Vec<SubstDelegation> = n.waits.iter().filter_map(|w| map(self, w)).collect();
+            if !waits.is_empty() {
+                crate::written_keys::add_late_waits(
+                    self.templ.late.nodes.entry(node).or_default(),
+                    &waits,
+                );
+            }
+        }
+        for k in &t.late_keys {
+            let Some(key) = map(self, &k.key) else { continue };
+            let waits: Vec<SubstDelegation> = k.waits.iter().filter_map(|w| map(self, w)).collect();
+            if !waits.is_empty() {
+                crate::written_keys::add_late_waits(
+                    self.templ.late.keys.entry(key).or_default(),
+                    &waits,
+                );
+            }
+        }
     }
 
     /// Gives this table the caller events of the unit's carried

@@ -13673,12 +13673,34 @@ Over-reporting is acceptable; under-reporting is a defect.
   memo, the holder is certified only if that key or entity is (an extent when its bit is clear). A
   bit carries no explanation: a key charged through one shows its own miss and no edge to the key
   behind it, and the edges that do appear can differ between orders and twins, so a consumer decides
-  on the verdict (`cert=`), never on the presence of an edge. A late charge does not reach a settled
-  bit: a key marked `diverged` (§18.14.12) after an extent conserved it as certified charges its own
-  account and its key consumers, not the extent's readers. This is a known limit (WP-5107): a
-  declaration whose initializer makes a failed deduction that a later, same-identity attempt marks
-  diverged keeps a clear bit, and a key reading the declaration stays certified. The census counts
-  late charges (`census-late-charges`; 0 in the header TUs). **A charged child placed under its parent.** For a holder
+  on the verdict (`cert=`), never on the presence of an edge. **A late charge stays pending until
+  the end of the unit** (WP-5121). A committed key can be charged after an extent conserved it as
+  certified: a key marked `diverged` (§18.14.12) by a later, same-identity attempt, or one whose
+  delegation target is charged later. Its key consumers see the charge through their edges; a bit has
+  none, so an extent that ends clear after it conserved a certified key publishes its bit as
+  *pending* on that key (the entity's declaration-extent bit, a function's exception-specification or
+  body bit, a cached satisfaction's bit). A holder that reads a pending bit and finds it clear waits on
+  the bit's keys where a set bit would charge it: a key holder keeps them with its key when it
+  commits; an extent holder waits on them in turn (its own bit, if it ends clear, is pending on them);
+  a holder that closes with no key of its own (a succeeded deduction, a key scope that commits
+  nothing, an observed extent that ends clear) hands them to the holder below, as it hands a charge; a
+  deduced-default attempt hands them to its caller (the default's only when the deduction is
+  accepted); a memoized satisfaction keeps them for the readers of its cache entry; a trait-form
+  re-evaluation (WP-5059) gives its reader every wait taken while it ran, at the evaluation and at
+  each reuse of its memo, and a `Clean` operand walk keeps the pending classes of its closure, read
+  again at each reuse. At the end of the
+  unit every key that waits on a key no longer certified is charged one miss (`unaccounted-misses`),
+  exactly as an eager read of a set bit would have charged it, and the settlement repeats until no
+  key changes; a wait that never receives a charge costs nothing, so the readers stay certified. The
+  verdict is therefore the same whichever comes first in the unit, the read or the late charge. A
+  PCH prefix does not settle (the unit that includes it does); the pending bits and waiting keys are
+  part of the template state, which PCH snapshots and module images carry, and a module unit settles
+  its own keys and carries the waits still open to the importer, whose end of unit settles them
+  again. A shadow replay or an image build records no wait (it commits no key). Known
+  approximations, all conservative or bounded: a wait taken inside a lambda body held out of a
+  namespace-scope declaration's extent stays on the declaration; a wait the module image cannot name
+  is dropped. The census counts the late charges a conserve could not keep as a wait
+  (`census-late-charges`; 0 by construction). **A charged child placed under its parent.** For a holder
   that is a key this is also visible as an edge. A recording key that
   closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
   delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
@@ -15254,9 +15276,11 @@ special-member, type-trait, and partial-specialization match attempts:
   `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>`,
   `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`, and (WP-5107)
   `census-late-charges <count>`: the keys marked `diverged` after an extent
-  conserved them as certified (§18.14.11; parse-local, not carried by a
-  snapshot or image), which the census reports as `late-charges=<n>` when
-  not zero and ratchets (it may only fall).
+  conserved them as certified without keeping a wait on them (§18.14.11;
+  parse-local, not carried by a snapshot or image; 0 since WP-5121, where
+  every such conserve keeps a wait settled at the end of the unit), which
+  the census reports as `late-charges=<n>` when not zero and ratchets (it
+  may only fall).
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links

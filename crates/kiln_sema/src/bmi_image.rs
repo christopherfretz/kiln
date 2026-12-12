@@ -229,7 +229,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 200 (WP-5075) carries `TemplState::body_miss` in `refs`, after
 /// `member_extent_miss`: the `constexpr` functions whose parsed body read
 /// an unproved part.
-pub(crate) const IMAGE_VERSION: u32 = 200;
+/// Version 201 (WP-5121) carries `TemplState::late` in `refs`, after
+/// `body_miss`: the extent bits published clear that wait on a late
+/// charge, and the keys that wait on one.
+pub(crate) const IMAGE_VERSION: u32 = 201;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

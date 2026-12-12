@@ -467,6 +467,11 @@ pub struct TemplState {
     /// charges the reader as the first check did. Carried in PCH
     /// snapshots (module images do not carry the satisfaction cache).
     pub(crate) sat_memo_miss: kiln_source::fx::FxHashSet<(DeclId, ArgListId)>,
+    /// The extent bits published clear that still wait on a late charge,
+    /// and the keys that relied on one (spec/ast.md §18.14.11, WP-5121):
+    /// settled at the end of the unit. Carried in PCH snapshots and module
+    /// images.
+    pub(crate) late: crate::written_keys::LateBits,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution

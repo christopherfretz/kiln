@@ -1,0 +1,227 @@
+21:20-21:21  type  'T' -> T@21:17 in=IC@21:32
+21:54-21:55  type  'T' -> T@21:17 in=IC::value@21:56
+21:64-21:65  expr  'V' -> V@21:22 in=IC::value@21:56
+25:28-25:29  type  'T' -> T@25:17 in=t@25:30
+25:45-25:47  expr  'f1' -> (dependent) in=p1@25:25 def=0+adl
+25:45-25:47  expr  'f1' -> n1::f1@37:20 spec=p1<n1::Tag>@25:25 how=adl adl-ns=n1@24:11 adl-cls=n1::Tag@24:23 adl-bring=n1@24:11<-n1::Tag@24:23 routes=adl-ns(n1@24:11->n1::f1@37:20)
+25:45-25:47  expr  'f1' -> (unresolved) key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 how=adl adl-ns=n1@24:11 adl-cls=n1::Tag@24:23 adl-bring=n1@24:11<-n1::Tag@24:23 routes=none failed
+25:48-25:49  expr  't' -> t@25:30 in=p1@25:25
+25:50-25:51  operator  ',' -> (dependent) in=p1@25:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+25:50-25:51  operator  ',' -> (builtin) spec=p1<n1::Tag>@25:25 how=builtin routes=none
+27:21-27:23  expr  'p1' -> p1@26:16 in=v1@27:16 adl-ns=n1@24:11 adl-cls=n1::Tag@24:23 adl-bring=n1@24:11<-n1::Tag@24:23 routes=ord(::->p1@26:16)
+27:24-27:26  nns  'n1' -> n1@24:11 in=v1@27:16 routes=ord(::->n1@24:11)
+27:28-27:31  type  'Tag' -> n1::Tag@24:23 q=27:24 in=v1@27:16 routes=qual(n1@24:11->n1::Tag@24:23)
+28:21-28:23  expr  'v1' -> v1@27:16 in=w1@28:16
+29:40-29:42  expr  'v1' -> v1@27:16 in=A1@29:26
+29:56-29:57  type  'T' -> T@29:17 in=A1@29:26
+29:31-29:33  template  'IC' -> IC@21:32 in=A1@29:26
+30:40-30:42  expr  'w1' -> w1@28:16 in=B1@30:26
+30:56-30:57  type  'T' -> T@30:17 in=B1@30:26
+30:31-30:33  template  'IC' -> IC@21:32 in=B1@30:26
+31:33-31:35  expr  'v1' -> v1@27:16 in=C1@31:28
+31:49-31:50  type  'T' -> T@31:17 in=C1@31:28
+32:12-32:14  template  'A1' -> A1@29:26 in=a1@32:7
+33:12-33:14  template  'B1' -> B1@30:26 in=b1@33:7
+34:15-34:17  concept  'C1' -> C1@31:28 in=static_assert@34:1
+35:43-35:44  type  'T' -> T@35:17 in=D1@35:26
+35:40-35:42  concept  'C1' -> C1@31:28 in=D1@35:26
+35:31-35:33  template  'IC' -> IC@21:32 in=D1@35:26
+36:12-36:14  template  'D1' -> D1@35:26 in=d1@36:7
+37:23-37:26  type  'Tag' -> n1::Tag@24:23 in=(anonymous)@37:26
+38:11-38:13  expr  'p1' -> p1<n1::Tag>@25:25 found=p1@25:25 in=x1@38:6 adl-ns=n1@24:11 adl-cls=n1::Tag@24:23 adl-bring=n1@24:11<-n1::Tag@24:23 routes=ord(::->p1@25:25)
+38:14-38:16  nns  'n1' -> n1@24:11 in=x1@38:6 routes=ord(::->n1@37:11)
+38:18-38:21  type  'Tag' -> n1::Tag@24:23 q=38:14 in=x1@38:6 routes=qual(n1@24:11->n1::Tag@24:23)
+42:28-42:29  type  'T' -> T@42:17 in=t@42:30
+42:45-42:47  expr  'f2' -> (dependent) in=p2@42:25 def=0+adl
+42:45-42:47  expr  'f2' -> n2::f2@49:20 spec=p2<n2::Tag>@42:25 how=adl adl-ns=n2@41:11 adl-cls=n2::Tag@41:23 adl-bring=n2@41:11<-n2::Tag@41:23 routes=adl-ns(n2@41:11->n2::f2@49:20)
+42:45-42:47  expr  'f2' -> (unresolved) key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 how=adl adl-ns=n2@41:11 adl-cls=n2::Tag@41:23 adl-bring=n2@41:11<-n2::Tag@41:23 routes=none failed
+42:48-42:49  expr  't' -> t@42:30 in=p2@42:25
+42:50-42:51  operator  ',' -> (dependent) in=p2@42:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+42:50-42:51  operator  ',' -> (builtin) spec=p2<n2::Tag>@42:25 how=builtin routes=none
+44:21-44:23  expr  'p2' -> p2@43:16 in=v2@44:16 adl-ns=n2@41:11 adl-cls=n2::Tag@41:23 adl-bring=n2@41:11<-n2::Tag@41:23 routes=ord(::->p2@43:16)
+44:24-44:26  nns  'n2' -> n2@41:11 in=v2@44:16 routes=ord(::->n2@41:11)
+44:28-44:31  type  'Tag' -> n2::Tag@41:23 q=44:24 in=v2@44:16 routes=qual(n2@41:11->n2::Tag@41:23)
+45:21-45:23  expr  'v2' -> v2@44:16 in=w2@45:16
+46:40-46:42  expr  'v2' -> v2@44:16 in=A2@46:26
+46:56-46:57  type  'T' -> T@46:17 in=A2@46:26
+46:31-46:33  template  'IC' -> IC@21:32 in=A2@46:26
+47:40-47:42  expr  'w2' -> w2@45:16 in=B2@47:26
+47:56-47:57  type  'T' -> T@47:17 in=B2@47:26
+47:31-47:33  template  'IC' -> IC@21:32 in=B2@47:26
+48:33-48:35  expr  'v2' -> v2@44:16 in=C2@48:28
+48:49-48:50  type  'T' -> T@48:17 in=C2@48:28
+49:23-49:26  type  'Tag' -> n2::Tag@41:23 in=(anonymous)@49:26
+50:11-50:13  expr  'p2' -> p2<n2::Tag>@42:25 found=p2@42:25 in=x2@50:6 adl-ns=n2@41:11 adl-cls=n2::Tag@41:23 adl-bring=n2@41:11<-n2::Tag@41:23 routes=ord(::->p2@42:25)
+50:14-50:16  nns  'n2' -> n2@41:11 in=x2@50:6 routes=ord(::->n2@49:11)
+50:18-50:21  type  'Tag' -> n2::Tag@41:23 q=50:14 in=x2@50:6 routes=qual(n2@41:11->n2::Tag@41:23)
+51:12-51:14  template  'A2' -> A2@46:26 in=a2@51:7
+52:12-52:14  template  'B2' -> B2@47:26 in=b2@52:7
+53:15-53:17  concept  'C2' -> C2@48:28 in=static_assert@53:1
+54:43-54:44  type  'T' -> T@54:17 in=D2@54:26
+54:40-54:42  concept  'C2' -> C2@48:28 in=D2@54:26
+54:31-54:33  template  'IC' -> IC@21:32 in=D2@54:26
+55:12-55:14  template  'D2' -> D2@54:26 in=d2@55:7
+59:28-59:29  type  'T' -> T@59:17 in=t@59:30
+59:45-59:47  expr  'f3' -> (dependent) in=p3@59:25 def=0+adl
+59:45-59:47  expr  'f3' -> (unresolved) key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 how=adl adl-ns=n3@58:11 adl-cls=n3::Tag@58:23 adl-bring=n3@58:11<-n3::Tag@58:23 routes=none failed
+59:48-59:49  expr  't' -> t@59:30 in=p3@59:25
+59:50-59:51  operator  ',' -> (dependent) in=p3@59:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+61:21-61:23  expr  'p3' -> p3@60:16 in=v3@61:16 adl-ns=n3@58:11 adl-cls=n3::Tag@58:23 adl-bring=n3@58:11<-n3::Tag@58:23 routes=ord(::->p3@60:16)
+61:24-61:26  nns  'n3' -> n3@58:11 in=v3@61:16 routes=ord(::->n3@58:11)
+61:28-61:31  type  'Tag' -> n3::Tag@58:23 q=61:24 in=v3@61:16 routes=qual(n3@58:11->n3::Tag@58:23)
+62:21-62:23  expr  'v3' -> v3@61:16 in=w3@62:16
+63:40-63:42  expr  'v3' -> v3@61:16 in=A3@63:26
+63:56-63:57  type  'T' -> T@63:17 in=A3@63:26
+63:31-63:33  template  'IC' -> IC@21:32 in=A3@63:26
+64:40-64:42  expr  'w3' -> w3@62:16 in=B3@64:26
+64:56-64:57  type  'T' -> T@64:17 in=B3@64:26
+64:31-64:33  template  'IC' -> IC@21:32 in=B3@64:26
+65:33-65:35  expr  'v3' -> v3@61:16 in=C3@65:28
+65:49-65:50  type  'T' -> T@65:17 in=C3@65:28
+66:12-66:14  template  'A3' -> A3@63:26 in=a3@66:7
+67:12-67:14  template  'B3' -> B3@64:26 in=b3@67:7
+68:15-68:17  concept  'C3' -> C3@65:28 in=static_assert@68:1
+69:43-69:44  type  'T' -> T@69:17 in=D3@69:26
+69:40-69:42  concept  'C3' -> C3@65:28 in=D3@69:26
+69:31-69:33  template  'IC' -> IC@21:32 in=D3@69:26
+70:12-70:14  template  'D3' -> D3@69:26 in=d3@70:7
+71:11-71:13  expr  'p3' -> p3@60:16 in=x3@71:6 adl-ns=n3@58:11 adl-cls=n3::Tag@58:23 adl-bring=n3@58:11<-n3::Tag@58:23 routes=ord(::->p3@60:16)
+71:14-71:16  nns  'n3' -> n3@58:11 in=x3@71:6 routes=ord(::->n3@58:11)
+71:18-71:21  type  'Tag' -> n3::Tag@58:23 q=71:14 in=x3@71:6 routes=qual(n3@58:11->n3::Tag@58:23)
+75:28-75:29  type  'T' -> T@75:17 in=t@75:30
+75:45-75:47  expr  'f4' -> (dependent) in=p4@75:25 def=0+adl
+75:45-75:47  expr  'f4' -> (unresolved) key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 how=adl adl-ns=n4@74:11 adl-cls=n4::Tag@74:23 adl-bring=n4@74:11<-n4::Tag@74:23 routes=none failed
+75:48-75:49  expr  't' -> t@75:30 in=p4@75:25
+75:50-75:51  operator  ',' -> (dependent) in=p4@75:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+77:21-77:23  expr  'p4' -> p4@76:16 in=v4@77:16 adl-ns=n4@74:11 adl-cls=n4::Tag@74:23 adl-bring=n4@74:11<-n4::Tag@74:23 routes=ord(::->p4@76:16)
+77:24-77:26  nns  'n4' -> n4@74:11 in=v4@77:16 routes=ord(::->n4@74:11)
+77:28-77:31  type  'Tag' -> n4::Tag@74:23 q=77:24 in=v4@77:16 routes=qual(n4@74:11->n4::Tag@74:23)
+78:21-78:23  expr  'v4' -> v4@77:16 in=w4@78:16
+79:40-79:42  expr  'v4' -> v4@77:16 in=A4@79:26
+79:56-79:57  type  'T' -> T@79:17 in=A4@79:26
+79:31-79:33  template  'IC' -> IC@21:32 in=A4@79:26
+80:40-80:42  expr  'w4' -> w4@78:16 in=B4@80:26
+80:56-80:57  type  'T' -> T@80:17 in=B4@80:26
+80:31-80:33  template  'IC' -> IC@21:32 in=B4@80:26
+81:33-81:35  expr  'v4' -> v4@77:16 in=C4@81:28
+81:49-81:50  type  'T' -> T@81:17 in=C4@81:28
+82:11-82:13  expr  'p4' -> p4@76:16 in=x4@82:6 adl-ns=n4@74:11 adl-cls=n4::Tag@74:23 adl-bring=n4@74:11<-n4::Tag@74:23 routes=ord(::->p4@76:16)
+82:14-82:16  nns  'n4' -> n4@74:11 in=x4@82:6 routes=ord(::->n4@74:11)
+82:18-82:21  type  'Tag' -> n4::Tag@74:23 q=82:14 in=x4@82:6 routes=qual(n4@74:11->n4::Tag@74:23)
+83:12-83:14  template  'A4' -> A4@79:26 in=a4@83:7
+84:12-84:14  template  'B4' -> B4@80:26 in=b4@84:7
+85:15-85:17  concept  'C4' -> C4@81:28 in=static_assert@85:1
+86:43-86:44  type  'T' -> T@86:17 in=D4@86:26
+86:40-86:42  concept  'C4' -> C4@81:28 in=D4@86:26
+86:31-86:33  template  'IC' -> IC@21:32 in=D4@86:26
+87:12-87:14  template  'D4' -> D4@86:26 in=d4@87:7
+keys  key=alias:A1@29:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:A1@29:26<char> place=written:template@32:12
+keys  key=alias:A1@29:26<char> made=tokenless:29:43  builtin-conversion -> (builtin) in=A1@29:26 spec=A1@29:26 how=builtin
+keys  key=alias:A1@29:26<char> root[0]=IC<long, v1 + 0 * sizeof(char)>
+keys  key=alias:A1@29:26<char> unaccounted-misses=1
+keys  key=alias:A2@46:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:A2@46:26<char> place=written:template@51:12
+keys  key=alias:A2@46:26<char> made=tokenless:46:43  builtin-conversion -> (builtin) in=A2@46:26 spec=A2@46:26 how=builtin
+keys  key=alias:A2@46:26<char> root[0]=IC<long, v2 + 0 * sizeof(char)>
+keys  key=alias:A2@46:26<char> unaccounted-misses=1
+keys  key=alias:A3@63:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:A3@63:26<char> place=written:template@66:12
+keys  key=alias:A3@63:26<char> made=tokenless:63:43  builtin-conversion -> (builtin) in=A3@63:26 spec=A3@63:26 how=builtin
+keys  key=alias:A3@63:26<char> root[0]=IC<long, v3 + 0 * sizeof(char)>
+keys  key=alias:A4@79:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:A4@79:26<char> place=written:template@83:12
+keys  key=alias:A4@79:26<char> made=tokenless:79:43  builtin-conversion -> (builtin) in=A4@79:26 spec=A4@79:26 how=builtin
+keys  key=alias:A4@79:26<char> root[0]=IC<long, v4 + 0 * sizeof(char)>
+keys  key=alias:B1@30:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:B1@30:26<char> place=written:template@33:12
+keys  key=alias:B1@30:26<char> made=tokenless:30:43  builtin-conversion -> (builtin) in=B1@30:26 spec=B1@30:26 how=builtin
+keys  key=alias:B1@30:26<char> root[0]=IC<long, w1 + 0 * sizeof(char)>
+keys  key=alias:B1@30:26<char> unaccounted-misses=1
+keys  key=alias:B2@47:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:B2@47:26<char> place=written:template@52:12
+keys  key=alias:B2@47:26<char> made=tokenless:47:43  builtin-conversion -> (builtin) in=B2@47:26 spec=B2@47:26 how=builtin
+keys  key=alias:B2@47:26<char> root[0]=IC<long, w2 + 0 * sizeof(char)>
+keys  key=alias:B2@47:26<char> unaccounted-misses=1
+keys  key=alias:B3@64:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:B3@64:26<char> place=written:template@67:12
+keys  key=alias:B3@64:26<char> made=tokenless:64:43  builtin-conversion -> (builtin) in=B3@64:26 spec=B3@64:26 how=builtin
+keys  key=alias:B3@64:26<char> root[0]=IC<long, w3 + 0 * sizeof(char)>
+keys  key=alias:B4@80:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:B4@80:26<char> place=written:template@84:12
+keys  key=alias:B4@80:26<char> made=tokenless:80:43  builtin-conversion -> (builtin) in=B4@80:26 spec=B4@80:26 how=builtin
+keys  key=alias:B4@80:26<char> root[0]=IC<long, w4 + 0 * sizeof(char)>
+keys  key=alias:D1@35:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:D1@35:26<char> place=written:template@36:12
+keys  key=alias:D1@35:26<char> root[0]=IC<bool, C1<char>>
+keys  key=alias:D1@35:26<char> unaccounted-misses=1
+keys  key=alias:D2@54:26<char> rows=0 unaccounted=1 cert=0
+keys  key=alias:D2@54:26<char> place=written:template@55:12
+keys  key=alias:D2@54:26<char> root[0]=IC<bool, C2<char>>
+keys  key=alias:D2@54:26<char> unaccounted-misses=1
+keys  key=alias:D3@69:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:D3@69:26<char> place=written:template@70:12
+keys  key=alias:D3@69:26<char> root[0]=IC<bool, C3<char>>
+keys  key=alias:D4@86:26<char> rows=0 unaccounted=0 cert=1
+keys  key=alias:D4@86:26<char> place=written:template@87:12
+keys  key=alias:D4@86:26<char> root[0]=IC<bool, C4<char>>
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 fail=sema_undeclared_var_use at=25:45
+keys  key=deduce:p1(type-parameter-0-0) -> decltype(f1(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n1::Tag>#signature/e0 place=written:expr@27:21
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 rows=1 unaccounted=1 diverged failed cert=0
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 fail=sema_undeclared_var_use at=42:45
+keys  key=deduce:p2(type-parameter-0-0) -> decltype(f2(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n2::Tag>#signature/e0 place=written:expr@44:21
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 fail=sema_undeclared_var_use at=59:45
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 place=written:expr@61:21
+keys  key=deduce:p3(type-parameter-0-0) -> decltype(f3(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n3::Tag>#signature/e0 place=written:expr@71:11
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 rows=1 unaccounted=0 failed cert=1
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 fail=sema_undeclared_var_use at=75:45
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 place=written:expr@77:21
+keys  key=deduce:p4(type-parameter-0-0) -> decltype(f4(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><n4::Tag>#signature/e0 place=written:expr@82:11
+token-less  26:33  builtin-conversion -> (builtin) in=p1@26:16 how=builtin
+token-less  28:26  builtin-conversion -> (builtin) in=w1@28:16 how=builtin
+token-less  29:40  builtin-conversion -> (builtin) in=A1@29:26 how=builtin
+token-less  29:43  builtin-conversion -> (builtin) in=A1@29:26 spec=A1@29:26 how=builtin
+token-less  29:45  builtin-conversion -> (builtin) in=A1@29:26 how=builtin
+token-less  30:40  builtin-conversion -> (builtin) in=B1@30:26 how=builtin
+token-less  30:43  builtin-conversion -> (builtin) in=B1@30:26 spec=B1@30:26 how=builtin
+token-less  30:45  builtin-conversion -> (builtin) in=B1@30:26 how=builtin
+token-less  31:33  builtin-conversion -> (builtin) in=C1@31:28 how=builtin
+token-less  31:38  builtin-conversion -> (builtin) in=C1@31:28 how=builtin
+token-less  31:55  builtin-conversion -> (builtin) in=C1@31:28 how=builtin
+token-less  38:13  builtin-conversion -> (builtin) in=x1@38:6 how=builtin
+token-less  43:33  builtin-conversion -> (builtin) in=p2@43:16 how=builtin
+token-less  45:26  builtin-conversion -> (builtin) in=w2@45:16 how=builtin
+token-less  46:40  builtin-conversion -> (builtin) in=A2@46:26 how=builtin
+token-less  46:43  builtin-conversion -> (builtin) in=A2@46:26 spec=A2@46:26 how=builtin
+token-less  46:45  builtin-conversion -> (builtin) in=A2@46:26 how=builtin
+token-less  47:40  builtin-conversion -> (builtin) in=B2@47:26 how=builtin
+token-less  47:43  builtin-conversion -> (builtin) in=B2@47:26 spec=B2@47:26 how=builtin
+token-less  47:45  builtin-conversion -> (builtin) in=B2@47:26 how=builtin
+token-less  48:33  builtin-conversion -> (builtin) in=C2@48:28 how=builtin
+token-less  48:38  builtin-conversion -> (builtin) in=C2@48:28 how=builtin
+token-less  48:55  builtin-conversion -> (builtin) in=C2@48:28 how=builtin
+token-less  50:13  builtin-conversion -> (builtin) in=x2@50:6 how=builtin
+token-less  60:33  builtin-conversion -> (builtin) in=p3@60:16 how=builtin
+token-less  62:26  builtin-conversion -> (builtin) in=w3@62:16 how=builtin
+token-less  63:40  builtin-conversion -> (builtin) in=A3@63:26 how=builtin
+token-less  63:43  builtin-conversion -> (builtin) in=A3@63:26 spec=A3@63:26 how=builtin
+token-less  63:45  builtin-conversion -> (builtin) in=A3@63:26 how=builtin
+token-less  64:40  builtin-conversion -> (builtin) in=B3@64:26 how=builtin
+token-less  64:43  builtin-conversion -> (builtin) in=B3@64:26 spec=B3@64:26 how=builtin
+token-less  64:45  builtin-conversion -> (builtin) in=B3@64:26 how=builtin
+token-less  65:33  builtin-conversion -> (builtin) in=C3@65:28 how=builtin
+token-less  65:38  builtin-conversion -> (builtin) in=C3@65:28 how=builtin
+token-less  65:55  builtin-conversion -> (builtin) in=C3@65:28 how=builtin
+token-less  76:33  builtin-conversion -> (builtin) in=p4@76:16 how=builtin
+token-less  78:26  builtin-conversion -> (builtin) in=w4@78:16 how=builtin
+token-less  79:40  builtin-conversion -> (builtin) in=A4@79:26 how=builtin
+token-less  79:43  builtin-conversion -> (builtin) in=A4@79:26 spec=A4@79:26 how=builtin
+token-less  79:45  builtin-conversion -> (builtin) in=A4@79:26 how=builtin
+token-less  80:40  builtin-conversion -> (builtin) in=B4@80:26 how=builtin
+token-less  80:43  builtin-conversion -> (builtin) in=B4@80:26 spec=B4@80:26 how=builtin
+token-less  80:45  builtin-conversion -> (builtin) in=B4@80:26 how=builtin
+token-less  81:33  builtin-conversion -> (builtin) in=C4@81:28 how=builtin
+token-less  81:38  builtin-conversion -> (builtin) in=C4@81:28 how=builtin
+token-less  81:55  builtin-conversion -> (builtin) in=C4@81:28 how=builtin

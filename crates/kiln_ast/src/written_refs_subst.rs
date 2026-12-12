@@ -655,6 +655,28 @@ impl WrittenRefs {
         }
     }
 
+    /// Charges committed key `id` one miss at the end of the unit: it
+    /// waits on a pending extent bit whose key a late charge reached
+    /// (spec/ast.md §18.14.11, WP-5121). Returns whether its account
+    /// changed (a key with no account, or a saturated one, is already
+    /// uncertified).
+    pub fn charge_subst_late(&mut self, id: SubstKeyId) -> bool {
+        let key = &mut self.subst.keys[id.index()];
+        if key.unaccounted().is_none() {
+            return false;
+        }
+        let before = key.unaccounted;
+        add_unaccounted(key, 1);
+        // One miss, as an eager read of a set bit takes.
+        let misses = self.subst.key_misses.entry(id).or_insert(0);
+        *misses = misses.saturating_add(1);
+        let changed = self.subst.keys[id.index()].unaccounted != before;
+        if changed {
+            self.subst.account_epoch = self.subst.account_epoch.wrapping_add(1);
+        }
+        changed
+    }
+
     /// The keys marked `diverged` after an extent conserved them as
     /// certified (`census-late-charges`, parse-local, WP-5107).
     pub fn subst_late_charges(&self) -> u64 {

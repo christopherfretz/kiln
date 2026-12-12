@@ -3361,6 +3361,20 @@ impl SubstKey {
         SubstIdentity::new(self.kind, self.template, self.args, self.extra)
     }
 
+    /// The delegation that names this key ([`Self::identity`] as a
+    /// [`SubstDelegation`]).
+    pub fn delegation(&self) -> SubstDelegation {
+        let extra = if matches!(
+            self.kind,
+            SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
+        ) {
+            self.extra
+        } else {
+            0
+        };
+        SubstDelegation { kind: self.kind, template: self.template, args: self.args, extra }
+    }
+
     /// The number of the key's rows.
     #[inline]
     pub fn row_len(&self) -> u32 {
