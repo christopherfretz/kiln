@@ -37,9 +37,10 @@ use kiln_ast::exact_map::is_before_in_tu;
 /// Checks a qualified out-of-line namespace definition at its written site
 /// when selected openings of its outermost namespace change to `new_root`.
 /// Each selected ID identifies a lexical opening, including a component of
-/// a nested-namespace-definition. The caller replaces the outermost name
-/// token of that opening and writes the returned path with a leading `::`
-/// in the definition's declarator-id. Neither edit moves text.
+/// a nested-namespace-definition. A nested opening selects its enclosing
+/// top-level opening. The caller replaces that opening's outermost name
+/// token and writes the returned path with a leading `::` in the
+/// definition's declarator-id. Neither edit moves text.
 ///
 /// This query checks the namespace and the complete declarator lookup set
 /// at the original position, including a prior owning declaration. It
@@ -73,9 +74,11 @@ pub fn respell_out_of_line_in_place(
 /// Certifies one form of a qualified namespace function or variable
 /// definition (or an unchanged unqualified C-language-linkage definition,
 /// `[dcl.link]/6-7`) when selected outermost namespace openings are renamed in
-/// place. Apply the opening name edits and replace the returned namespace
-/// span with the new path using the requested form (or keep the declarator
-/// verbatim when `declarator.unchanged` is `Some(...)`).
+/// place. A nested opening selects its enclosing top-level opening, as in
+/// [`respell_out_of_line_in_place`]. Apply the opening name edits and
+/// replace the returned namespace span with the new path using the
+/// requested form. Keep the declarator verbatim when
+/// `declarator.unchanged` is `Some(...)`.
 ///
 /// # Errors
 /// The selected openings, declarator lookup, C-linkage conflict check, or

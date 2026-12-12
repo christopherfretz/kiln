@@ -194,13 +194,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Each selected opening (top-level or nested, including a component of a
     /// nested-namespace-definition) resolves to its enclosing top-level opening,
     /// lowers to one whole-opening `Moved` segment, and delegates to
-    /// [`Self::with_split_segments`].
+    /// [`Self::with_split_segments`]. Use [`Self::with_nested_split_segments`]
+    /// to rename a nested namespace.
     /// At one insertion offset, directives are written in input order.
     /// Other names in an edited declaration and the remaining edits require
     /// their own checks.
-    ///
-    /// A nested opening selects the top-level opening that contains it.
-    /// Use [`Self::with_nested_split_segments`] to rename a nested namespace.
     ///
     /// # Errors
     /// An opening rename, insertion boundary, or directive binding is uncertain.
