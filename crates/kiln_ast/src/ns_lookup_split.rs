@@ -171,6 +171,8 @@ pub(super) struct OpeningSplit {
     /// The owner used to place a block-scope declaration inside a followed
     /// definition, computed independently of other block-scope declarations.
     owning_scopes: RefCell<HashMap<DeclId, EntityOwner>>,
+    /// Followed scopes for the enclosing declarations seen by site queries.
+    site_scopes: RefCell<HashMap<DeclId, EntityOwner>>,
     /// Written using-directives whose renamed nominee the caller found no
     /// certifiable respelling for: they resolve by their text (WP-5136).
     dangling: HashSet<DeclId>,
@@ -215,6 +217,7 @@ impl OpeningSplit {
             written_targets: RefCell::new(HashMap::new()),
             entity_owners: RefCell::new(HashMap::new()),
             owning_scopes: RefCell::new(HashMap::new()),
+            site_scopes: RefCell::new(HashMap::new()),
             dangling: HashSet::new(),
             renamed: RefCell::new(HashSet::new()),
         };
@@ -844,13 +847,20 @@ impl OpeningSplit {
     ) -> Result<NsRef, NsViewError> {
         let ast = lookup.view.ast;
         let exact = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(d))?;
-        if let Some(member) = namespace_member(ast, d)? {
-            let home = ast.enclosing_namespace_by_ctx(member);
-            if self.affected_primaries.contains(&home) {
-                return self.followed_scope(lookup, member, true);
-            }
-        }
-        self.site_scope(ast, exact.sm, d, at)
+        let cached = self.site_scopes.borrow().get(&d).copied();
+        let scope = cached.unwrap_or_else(|| {
+            let found = namespace_member(ast, d).and_then(|member| {
+                member
+                    .filter(|&member| {
+                        self.affected_primaries.contains(&ast.enclosing_namespace_by_ctx(member))
+                    })
+                    .map(|member| self.followed_scope(lookup, member, true))
+                    .transpose()
+            });
+            self.site_scopes.borrow_mut().insert(d, found);
+            found
+        });
+        scope?.map_or_else(|| self.site_scope(ast, exact.sm, d, at), Ok)
     }
 
     fn followed_scope(
@@ -1267,7 +1277,9 @@ fn namespace_member(ast: &Ast, mut d: DeclId) -> Result<Option<DeclId>, NsViewEr
         if matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
             return Ok(member);
         }
-        let next = if let Some(owner) = ast.closure_owner(d) {
+        let next = if kind == DeclKind::CXXRecord
+            && let Some(owner) = ast.closure_owner(d)
+        {
             member = None;
             Some(owner)
         } else if is_friend_decl(ast, d) || ast.is_block_scope_extern(d) {

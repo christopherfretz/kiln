@@ -194,6 +194,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// lowers to one whole-opening `Moved` segment, and delegates to
     /// [`Self::with_split_segments`].
     /// At one insertion offset, directives are written in input order.
+    /// Qualified declarations written outside their namespace follow the
+    /// projected owner of their entity without requiring a separate placement.
     /// Other names in an edited declaration and the remaining edits require
     /// their own checks.
     ///
@@ -231,6 +233,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// optional inserted using-directives. Every opening in `edited_openings`
     /// must be described by `segments` and vice versa; undescribed openings are
     /// treated as wholly `Retained`.
+    /// Qualified declarations written outside the namespace follow their
+    /// entity's projected owner without adding another wrap segment.
     ///
     /// # Errors
     /// Returns a [`SplitSegmentRefusal`] naming the offending segment, opening,
@@ -1008,6 +1012,21 @@ fn check_namespace_spelling_impl(
         rooted,
         check_boundary,
     )?;
+    if session.opening_split
+        && unchanged
+        && qualifier.is_empty()
+        && !rooted
+        && row.role == RefRole::Expr
+        && row.how == RefLookup::Unqualified
+        && refs.route_state(id) == RouteState::Complete
+        && let [route] = refs.routes(id)
+        && session.ast.is_block_scope_extern(route.found)
+    {
+        // The block declaration still controls lookup. Its entity survives
+        // only when the declaration follows the same projected namespace.
+        session.projected_owner(route.found)?;
+        return Ok(path);
+    }
     let name = original.name;
     let original_lookup = session.original_lookup()?;
     if needs_ownership

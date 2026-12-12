@@ -4059,7 +4059,7 @@ Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
 The ordinary insertion and replacement queries and the declarator form queries
-use this projected lookup for a retained declaration. When `respell_admissible`
+use this projected lookup for every declaration. When `respell_admissible`
 is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
 split session (`with_retained_openings` / `with_split_segments`), it also
 verifies the first non-namespace member component (or terminal) in that
@@ -4067,9 +4067,10 @@ qualified name (`[basic.lookup.qual]`, `[namespace.memdef]/2`) so a retained
 namespace prefix cannot certify a spelling whose qualified member moved to the
 renamed side (WP-4653). Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
-namespace must still enclose the declarator's owner, and an earlier owning
-declaration must remain in the retained namespace ([namespace.memdef]/2,
-[dcl.meaning]). A root-qualified spelling can avoid ambiguity induced by a
+namespace must still enclose the declarator's owner, and an earlier declaration
+of the entity must belong to the namespace named in the projection, the
+retained namespace or the destination ([namespace.memdef]/2, [dcl.meaning]).
+A root-qualified spelling can avoid ambiguity induced by a
 using-directive and still require a parenthesized declarator-id or trailing
 return to separate it from a leading type. Trailing return certification also
 compares the return-type lookup after re-entering the projected owner. Macro,
@@ -4312,16 +4313,14 @@ Ownership projection fails closed:
 - Template patterns and implicit/undeclared template specializations normalize
   to their primary template; ordinary out-of-line qualified
   definitions/redeclarations whose lexical namespace differs from their semantic
-  namespace do not create a second owner. However, in split sessions
-  (`with_retained_openings` / `with_split_segments`), a block-scope `extern`
-  inside an out-of-line qualified definition written in a different lexical
-  namespace (for example, `int legacy::user() { extern int le(); return le(); }`
-  at translation-unit scope while `legacy`'s opening moves to `mason`) is
-  conservatively refused with `QualifierUnstable`
-  (`NsViewError::SplitRedeclaration`), because the split projection assigns the
-  block-scope `extern` from its lexical scope (`Real(legacy)`) rather than the
-  enclosing function's moved semantic side; identity views still return
-  `Ok(Real(legacy))`. Under explicit `NsCounterfactual` views, block-scope
+  namespace do not create a second owner. A namespace member whose only
+  declarations within the namespace are unqualified friend declarations
+  follows their lexical namespace when they agree ([namespace.memdef]/3).
+  A block-scope `extern` inside a declaration written outside follows the
+  projected owner of its enclosing namespace member. It refuses with
+  `QualifierUnstable` (`NsViewError::SplitRedeclaration`) when that scope
+  differs from the owner of its own entity. Under explicit `NsCounterfactual`
+  views, block-scope
   `extern` enclosers resolve through template patterns and specializations,
   class-template member specializations, lambda `closure_owner` links, and
   inline friend definitions to their top-level namespace member, refusing
@@ -4331,6 +4330,32 @@ Ownership projection fails closed:
   incomplete-evidence inputs refuse with their corresponding closed
   `RequalReason` (`NoNameToken`, `DependentName`, `InjectedClassName`,
   `NoEvidence`, `FriendDeclares`, `DeclaratorId`).
+
+###### Declarations written outside their namespace (WP-5168)
+
+A qualified declarator-id, class-head-name or specialization target is written
+outside its namespace when its projected lexical namespace does not project
+from its semantic namespace. The namespace member is the declaration itself
+or its outermost enclosing class, function or variable that is a namespace
+member. The search follows a lambda's closure owner and a block-scope
+declaration's enclosing function.
+
+In a split session, lookup within such a declaration uses the projected owner
+of its namespace member. This applies from the declarator-id onward, including
+the initializer, base clause, member declarations and body. The leading return
+type, the nested-name-specifier of the declarator-id, and other names before it
+use the lexical scope of the site. When the projected owner is undefined,
+lookup within the declaration refuses with `QualifierUnstable`.
+
+The plan supplies no placement for declarations written outside their namespace.
+The replacement and declarator form queries require their spelling to name
+an earlier declaration of the entity in a namespace that the lexical namespace
+of the site encloses. For a member declarator, the namespace portion follows
+the first class component. A class whose owning declarations all move carries
+its out-of-line members with it. The declarator certificate covers its name.
+The remaining names in the declaration are checked separately in the same
+projection. A declaration of an entity that stays continues to use the
+retained namespace.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`

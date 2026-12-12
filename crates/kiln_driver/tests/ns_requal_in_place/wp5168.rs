@@ -19,6 +19,7 @@ use kiln_driver::{
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
 
+use super::member::clang;
 use super::*;
 
 /// A plan: a top-level `legacy` opening is cut at each `/*M*/` (Moved
@@ -194,6 +195,22 @@ fn check(header: &str, source: &str, expected: &[&str]) {
     }
 }
 
+fn check_edits(header: &str, program: &str, refusal: Option<(&str, &str, &str)>) {
+    let sources = Sources::new(header, program);
+    for compat in ["19", "22"] {
+        clang(&sources, compat, program, None);
+        if let Some((correct, wrong, diagnostic)) = refusal {
+            let edited = program.replacen(correct, wrong, 1);
+            assert_ne!(edited, program);
+            clang(&sources, compat, &edited, Some(diagnostic));
+        }
+    }
+}
+
+fn split_header(header: &str) -> String {
+    header.replace("/*M*/\n", "}\nnamespace acme {\n").replace("/*R*/\n", "}\nnamespace legacy {\n")
+}
+
 #[test]
 fn the_example() {
     let header = "namespace legacy {\nstruct PassRegistry {};\nvoid initializeDomPass(PassRegistry &);\n/*M*/\nint moving();\n}\n";
@@ -212,6 +229,22 @@ int main(){ legacy::PassRegistry r; legacy::initializeDomPass(r); return legacy:
             "Expr moving@186 | QualifierUnstable | acme | acme",
         ],
     );
+    let header = split_header(header);
+    for declaration in [
+        "int acme::moving()",
+        "int ::acme::moving()",
+        "int (::acme::moving)()",
+        "auto ::acme::moving() -> int",
+    ] {
+        let edited = source
+            .replace("int legacy::moving()", declaration)
+            .replace("return legacy::moving()", "return acme::moving()");
+        check_edits(
+            &header,
+            &edited,
+            Some((declaration, "int legacy::moving()", "does not match any declaration")),
+        );
+    }
 }
 
 #[test]
@@ -236,6 +269,35 @@ auto legacy::helper() -> int { return sizeof(Keep) + sizeof(Mv); }\n";
             "Redecl helper@125 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
         ],
     );
+    let edited_header =
+        split_header(header).replace("int moving(Keep &", "int moving(legacy::Keep &");
+    let edited = source
+        .replace("legacy::moving(Keep", "acme::moving(legacy::Keep")
+        .replace("{ Keep k2;", "{ legacy::Keep k2;")
+        .replace("return keep()", "return legacy::keep()")
+        .replace("legacy::helper", "acme::helper")
+        .replace("sizeof(Keep)", "sizeof(legacy::Keep)")
+        + "\nint legacy::keep() { return 3; }
+           int main() { legacy::Keep k; acme::Mv m; return acme::moving(k, m, 4) != 9; }\n";
+    check_edits(
+        &edited_header,
+        &edited,
+        Some(("{ legacy::Keep k2;", "{ Keep k2;", "unknown type name 'Keep'")),
+    );
+    let decoys = "struct Keep {}; int keep() { return 40; }\n";
+    let sources = Sources::new(&edited_header, &edited);
+    for compat in ["19", "22"] {
+        clang(&sources, compat, &format!("{decoys}{edited}"), None);
+        clang(
+            &sources,
+            compat,
+            &format!(
+                "{decoys}{}",
+                edited.replace("acme::moving(legacy::Keep", "acme::moving(Keep")
+            ),
+            Some("does not match any declaration"),
+        );
+    }
 }
 
 #[test]
@@ -251,6 +313,15 @@ int legacy::v = keep() + mv();\n";
             "Expr keep@36 | QualifierUnstable | legacy | legacy",
             "Expr mv@45 | ok | acme | acme",
         ],
+    );
+    let edited = source.replace("legacy::v = keep()", "acme::v = legacy::keep()")
+        + "\nint legacy::keep() { return 3; }
+           int acme::mv() { return 5; }
+           int main() { return acme::v != 8; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some(("acme::v = legacy::keep()", "acme::v = keep()", "use of undeclared identifier")),
     );
 }
 
@@ -282,6 +353,21 @@ int legacy::Keep::kk = sizeof(S);\n";
             "Redecl kk@242 | ok | legacy | legacy | legacy legacy TrailingReturnForm",
         ],
     );
+    let header = split_header(header).replace("void m(Keep)", "void m(legacy::Keep)");
+    let edited = source
+        .replace("legacy::S", "acme::S")
+        .replace("m(Keep) { Keep x", "m(legacy::Keep) { legacy::Keep x")
+        .replace("sizeof(Keep)", "sizeof(legacy::Keep)")
+        .replace("{ Keep k;", "{ legacy::Keep k;")
+        .replace("{ S s;", "{ acme::S s;")
+        .replace("sizeof(S)", "sizeof(acme::S)")
+        + "\nint main() { legacy::Keep k; acme::S s; k.km(); s.m(k);
+                         return acme::S::k != sizeof(legacy::Keep); }\n";
+    check_edits(
+        &header,
+        &edited,
+        Some(("m(legacy::Keep) { legacy::Keep x", "m(legacy::Keep) { Keep x", "unknown type name")),
+    );
 }
 
 #[test]
@@ -302,6 +388,16 @@ struct legacy::KFwd { Fwd *f; };\n";
             "Redecl KFwd@116 | ok | legacy | GccPortability | UnsupportedForm UnsupportedForm UnsupportedForm",
             "Type Fwd@123 | QualifierUnstable | acme | acme",
         ],
+    );
+    let edited = source
+        .replace("legacy::Fwd { Keep", "acme::Fwd { legacy::Keep")
+        .replace("legacy::E : int { a = sizeof(Keep)", "acme::E : int { a = sizeof(legacy::Keep)")
+        .replace("KFwd { Fwd", "KFwd { acme::Fwd")
+        + "\nint main() { legacy::KFwd f{nullptr}; return f.f != nullptr; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some(("acme::Fwd { legacy::Keep", "legacy::Fwd { legacy::Keep", "no struct named 'Fwd'")),
     );
 }
 
@@ -339,6 +435,23 @@ template<> struct legacy::KT<int> { Tm<int> t; };\n";
             "SpecTarget KT@517 | ok | legacy | GccPortability | DeclarativeRow DeclarativeRow DeclarativeRow",
         ],
     );
+    let edited = source
+        .replace("legacy::Tm", "acme::Tm")
+        .replace("legacy::ft", "acme::ft")
+        .replace("legacy::vt", "acme::vt")
+        .replace("{ Keep k;", "{ legacy::Keep k;")
+        .replace("sizeof(Keep)", "sizeof(legacy::Keep)")
+        .replace("{ Tm<", "{ acme::Tm<")
+        + "\nint main() { legacy::KT<char> k; k.m(); return acme::ft(1L) != 1 || acme::vt<int> != 1; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some((
+            "template<> struct acme::Tm<int>",
+            "template<> struct legacy::Tm<int>",
+            "no struct named 'Tm'",
+        )),
+    );
 }
 
 #[test]
@@ -355,6 +468,21 @@ struct G { friend int legacy::moving(legacy::Keep); friend int legacy::keep(lega
             "Elaborated S@133 | QualifierUnstable | acme | acme",
             "Elaborated ft@155 | QualifierUnstable | acme | acme",
         ],
+    );
+    let header = split_header(header).replace("int moving(Keep)", "int moving(legacy::Keep)");
+    let edited = source
+        .replace("legacy::moving", "acme::moving")
+        .replace("legacy::S", "acme::S")
+        .replace("legacy::ft", "acme::ft")
+        + "\nint main() { return 0; }\n";
+    check_edits(
+        &header,
+        &edited,
+        Some((
+            "friend int acme::moving",
+            "friend int legacy::moving",
+            "does not match any declaration",
+        )),
     );
 }
 
@@ -378,6 +506,23 @@ int L::moving(legacy::Keep);\n";
             "Redecl moving@177 | QualifierUnstable | acme | acme | acme UnsupportedForm UnsupportedForm",
         ],
     );
+    let header = split_header(header).replace("(Keep)", "(legacy::Keep)");
+    let edited = source
+        .replace("namespace legacy {\n/*ALL*/", "namespace acme {")
+        .replace("int moving(Keep)", "int moving(legacy::Keep)")
+        .replace("legacy::moving(Keep)", "acme::moving(legacy::Keep)")
+        .replace("legacy::sub::deep(Keep)", "acme::sub::deep(legacy::Keep)")
+        .replace("int L::moving", "int acme::moving")
+        + "\nint main() { return acme::moving({}) + acme::sub::deep({}); }\n";
+    check_edits(
+        &header,
+        &edited,
+        Some((
+            "int acme::moving(legacy::Keep);",
+            "int L::moving(legacy::Keep);",
+            "does not match any declaration",
+        )),
+    );
 }
 
 #[test]
@@ -396,6 +541,16 @@ int legacy::moving(Keep k) { return keep() + mv() + k.x; }\n";
             "Redecl moving@56 | QualifierUnstable | acme | acme | acme acme acme",
         ],
     );
+    let header = split_header(header).replace("int moving(Keep)", "int moving(legacy::Keep)");
+    let edited = source.replace("legacy::moving", "acme::moving")
+        + "\nint legacy::keep() { return 3; }
+           int acme::mv() { return 5; }
+           int main() { return acme::moving({9}) != 17; }\n";
+    check_edits(
+        &header,
+        &edited,
+        Some(("using namespace legacy;", "", "unknown type name 'Keep'")),
+    );
 }
 
 #[test]
@@ -410,8 +565,18 @@ int legacy::g(A, Keep) { return 2; }\n";
         &[
             "Type A@34 | ok | acme | acme",
             "Type Keep@68 | QualifierUnstable | legacy | legacy",
-            "Redecl f@32 | NoEvidence | NoEvidence | NoEvidence | NoEvidence NoEvidence NoEvidence",
+            "Redecl f@32 | QualifierUnstable | acme | acme | acme acme acme",
         ],
+    );
+    let header = split_header(header).replace("g(A, Keep)", "g(A, legacy::Keep)");
+    let edited = source
+        .replace("legacy::f", "acme::f")
+        .replace("legacy::g(A, Keep)", "acme::g(A, legacy::Keep)")
+        + "\nint main() { return f(acme::A{}) + g(acme::A{}, legacy::Keep{}) != 3; }\n";
+    check_edits(
+        &header,
+        &edited,
+        Some(("int acme::g(A, legacy::Keep)", "int acme::g(A, Keep)", "unknown type name")),
     );
 }
 
@@ -425,8 +590,8 @@ int legacy::both(Keep) { return mv(); }\n";
         source,
         &[
             "Redecl both@32 | QualifierUnstable | QualifierUnstable | QualifierUnstable",
-            "Type Keep@37 | NoEvidence | NoEvidence | NoEvidence",
-            "Expr mv@52 | NoEvidence | NoEvidence | NoEvidence",
+            "Type Keep@37 | QualifierUnstable | QualifierUnstable | QualifierUnstable",
+            "Expr mv@52 | QualifierUnstable | QualifierUnstable | QualifierUnstable",
         ],
     );
 }
@@ -467,20 +632,30 @@ fn lambda_and_local_class() {
     let source = "#include \"lookup.h\"\n\
 int legacy::v = [] { Keep k{3}; return keep() + mv() + k.x; }();\n\
 int legacy::moving() { struct L { int f() { return mv() + keep(); } }; return L().f(); }\n";
-    // A local class follows its function. The rows of a lambda in the
-    // initializer of a followed variable refuse (the walk to the variable
-    // through the closure owner is a step of the design).
     check(
         header,
         source,
         &[
             "Redecl v@32 | QualifierUnstable | acme | acme | acme acme TrailingReturnForm",
-            "Type Keep@41 | NoEvidence | NoEvidence | NoEvidence",
-            "Expr mv@68 | NoEvidence | NoEvidence | NoEvidence",
+            "Type Keep@41 | QualifierUnstable | legacy | legacy",
+            "Expr mv@68 | ok | acme | acme",
             "Expr mv@136 | ok | acme | acme",
             "Expr keep@143 | QualifierUnstable | legacy | legacy",
             "Redecl moving@97 | QualifierUnstable | acme | acme | acme acme acme",
         ],
+    );
+    let edited = source
+        .replace("legacy::v", "acme::v")
+        .replace("legacy::moving", "acme::moving")
+        .replace("Keep k{3}", "legacy::Keep k{3}")
+        .replace("keep()", "legacy::keep()")
+        + "\nint legacy::keep() { return 7; }
+           int acme::mv() { return 11; }
+           int main() { return acme::moving() != 18 || acme::v != 21; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some(("legacy::Keep k{3}", "Keep k{3}", "unknown type name")),
     );
 }
 
@@ -495,10 +670,24 @@ int legacy::both() { extern int lm(); return lm(); }\n";
         source,
         &[
             "Redecl user@32 | QualifierUnstable | acme | acme | acme acme acme",
-            "Expr le@65 | NoEvidence | QualifierUnstable | QualifierUnstable",
+            "Expr le@65 | QualifierUnstable | QualifierUnstable | QualifierUnstable",
             "Redecl both@85 | QualifierUnstable | acme | acme | acme acme acme",
-            "Expr lm@118 | NoEvidence | QualifierUnstable | QualifierUnstable",
+            "Expr lm@118 | ok | acme | acme",
         ],
+    );
+    let edited = source
+        .replace(
+            "int legacy::user() { extern int le(); return le(); }",
+            "int acme::user() { return legacy::le(); }",
+        )
+        .replace("legacy::both", "acme::both")
+        + "\nint legacy::le() { return 1; }
+           int acme::lm() { return 2; }
+           int main() { return acme::user() + acme::both() != 3; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some(("return legacy::le();", "extern int le(); return le();", "undefined reference")),
     );
 }
 
@@ -510,7 +699,19 @@ int legacy::f(A) { return mv(); }\n";
     check(
         header,
         source,
-        &["Type A@34 | ok | legacy | legacy", "Expr mv@46 | QualifierUnstable | acme | acme"],
+        &[
+            "Redecl f@32 | ok | legacy | legacy | legacy legacy legacy",
+            "Type A@34 | ok | legacy | legacy",
+            "Expr mv@46 | QualifierUnstable | acme | acme",
+        ],
+    );
+    let edited = source.replace("return mv();", "return acme::mv();")
+        + "\nint acme::mv() { return 9; }
+           int main() { return f(legacy::A{}) != 9; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some(("return acme::mv();", "return mv();", "use of undeclared identifier")),
     );
 }
 
@@ -541,5 +742,93 @@ legacy::Keep legacy::m5() { return {}; }\n";
             "Type Keep@242 | ok | legacy | legacy",
             "Redecl m5@255 | QualifierUnstable | acme | QualifierGlues | acme acme acme",
         ],
+    );
+    let header = split_header(header).replace("Keep", "legacy::Keep").replacen(
+        "struct legacy::Keep",
+        "struct Keep",
+        1,
+    );
+    let edited = source
+        .replace("(Keep", "(legacy::Keep")
+        .replace("sizeof(Keep)", "sizeof(legacy::Keep)")
+        .replace(" = Keep()", " = legacy::Keep()")
+        .replace("-> Keep", "-> legacy::Keep")
+        .replace("= keep()", "= legacy::keep()")
+        .replace("legacy::m", "acme::m")
+        .replace("legacy::arr", "acme::arr")
+        + "\nint legacy::keep() { return 13; }
+           int main() {
+             legacy::Keep k{};
+             int a[sizeof(k)]{};
+             return acme::moving(&k, &a) != 13;
+           }\n";
+    check_edits(&header, &edited, Some(("-> legacy::Keep", "-> Keep", "unknown type name 'Keep'")));
+}
+
+#[test]
+fn directly_and_indirectly_written_inline_members() {
+    let header = "namespace legacy {\nint keep();\n/*M*/\ninline namespace v1 { int a(); int b(); struct Tag; }\n}\n";
+    let source = "#include \"lookup.h\"\n\
+int legacy::v1::a() { return keep(); }\n\
+int legacy::b() { return a(); }\n\
+struct legacy::Tag {};\n";
+    for compat in ["19", "22"] {
+        Sources::new(header, source).check(compat, |fe| {
+            let got = lines(fe, header, source);
+            assert!(
+                got.iter().any(|row| row.starts_with("Redecl a@")
+                    && row.ends_with("acme::v1 acme::v1 acme::v1")),
+                "{got:#?}"
+            );
+        });
+    }
+    let edited = source
+        .replace("legacy::v1::a()", "acme::v1::a()")
+        .replace("legacy::b()", "acme::b()")
+        .replace("return keep()", "return legacy::keep()")
+        .replace("legacy::Tag", "acme::Tag")
+        + "\nint legacy::keep() { return 7; }\nint main() { return acme::b() != 7; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some(("acme::b()", "legacy::b()", "does not match any declaration")),
+    );
+}
+
+#[test]
+fn variable_specializations_and_retained_instantiations() {
+    let header = "namespace legacy {\nstruct Keep {};\ntemplate<class T> T held{};\n/*M*/\ntemplate<class T> extern int value;\n}\n";
+    let source = "#include \"lookup.h\"\n\
+template<class T> int legacy::value = sizeof(Keep);\n\
+template<class T> int legacy::value<T*> = sizeof(Keep) + 2;\n\
+template<> int legacy::value<char> = sizeof(Keep) + 4;\n\
+template int legacy::value<long>;\n\
+template int legacy::held<int>;\n";
+    for compat in ["19", "22"] {
+        Sources::new(header, source).check(compat, |fe| {
+            let got = lines(fe, header, source);
+            for row in got.iter().filter(|row| row.starts_with("SpecTarget value@")) {
+                assert!(row.contains("| QualifierUnstable | acme | acme |"), "{row}");
+            }
+            assert!(
+                got.iter().any(|row| row.starts_with("SpecTarget held@")
+                    && row.contains("| ok | legacy | legacy |")),
+                "{got:#?}"
+            );
+        });
+    }
+    let edited = source
+        .replace("legacy::value", "acme::value")
+        .replace("sizeof(Keep)", "sizeof(legacy::Keep)")
+        + "\nint main() { return acme::value<long> != 1 || acme::value<int*> != 3
+             || acme::value<char> != 5 || legacy::held<int> != 0; }\n";
+    check_edits(
+        &split_header(header),
+        &edited,
+        Some((
+            "template int acme::value<long>;",
+            "template int legacy::value<long>;",
+            "does not refer",
+        )),
     );
 }
