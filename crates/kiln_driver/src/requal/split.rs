@@ -174,9 +174,11 @@ pub(super) fn build_split_session<'a, 'c>(
     let (effective, segmented_openings) =
         build_effective_segments(ast, sm, opts, old_root_primary, &by_opening)?;
 
+    let mut unplaced_members = Vec::new();
     for op in segmented_openings {
-        validate_no_straddle(ast, sm, op, &effective[&op], &mut session.unplaced_members)?;
+        validate_no_straddle(ast, sm, op, &effective[&op], &mut unplaced_members)?;
     }
+    session.unplaced_members = unplaced_members.into_boxed_slice();
 
     let (directives, directive_meta) = validate_added_directives(&session, added, &effective)?;
 

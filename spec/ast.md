@@ -4180,7 +4180,9 @@ straddles a boundary is refused. An unsegmented nested opening whose extent is
 unavailable or cannot be ordered against the boundaries is also refused. A
 synthesized member declaration of a class template specialization, such as an
 instantiated definition of a static data member, writes no text. A member of an
-implicit instantiation is placed using its written pattern. Any other member
+implicit instantiation is placed using its written pattern. A materialized
+variable template specialization follows its primary. Each written explicit
+instantiation directive is placed and checked independently. Any other member
 whose extent is unavailable, cannot be ordered against the boundaries, or is
 owned by another module unit is unplaced (WP-5162). The session still builds.
 `RequalSession::unplaced_members` lists those declarations and their openings.

@@ -521,6 +521,57 @@ int main(){}
     }
 }
 
+/// The explicit-instantiation directive has a written site even when
+/// instantiating the initializer materializes a separate specialization
+/// declaration ([temp.explicit]).
+#[test]
+fn an_explicit_variable_instantiation_is_placed_by_its_directive() {
+    let src = "namespace legacy {
+template<class T> int var = 2;
+int keep = 1;
+template int var<int>;
+int moves = 5;
+}
+int use(){ return legacy::var<int> - 2; }
+";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let inst = row_at(fe, src, "var<int>;", RefRole::SpecTarget);
+            let read = row_at(fe, src, "var<int> -", RefRole::Expr);
+            let retained = session(fe, src, &[(0, &cut_at("int moves"))]).unwrap();
+            assert!(retained.unplaced_members().is_empty());
+            assert_eq!(rooted(fe, &retained, inst, 0), Ok("legacy".to_owned()));
+            assert_eq!(rooted(fe, &retained, read, 1), Ok("legacy".to_owned()));
+
+            let moved = session(fe, src, &[(0, &cut_at("template int var<int>"))]).unwrap();
+            assert!(moved.unplaced_members().is_empty());
+            assert_eq!(rooted(fe, &moved, inst, 0), Err(R::QualifierUnstable));
+        });
+        clang(
+            &sources,
+            compat,
+            "namespace legacy { template<class T> int var = 2; int keep = 1;
+template int ::legacy::var<int>; }
+namespace acme { int moves = 5; }
+int main(){ return ::legacy::var<int> == 2 && acme::moves == 5 ? 0 : 1; }
+",
+            None,
+        );
+        clang(
+            &sources,
+            compat,
+            "namespace legacy { template<class T> int var = 2; int keep = 1; }
+namespace acme { template int ::legacy::var<int>; int moves = 5; }
+int main(){ return ::legacy::var<int> == 2 && acme::moves == 5 ? 0 : 1; }
+",
+            Some("not in a namespace enclosing 'legacy'"),
+        );
+    }
+}
+
+/// The projected ordinary and associated sets must preserve the best viable
+/// candidate ([basic.lookup.argdep]/1,3,4, [over.match.best]).
 #[test]
 fn an_argument_dependent_call_is_certified_by_its_candidates() {
     // The class and its namespace-scope function move with the caller.
@@ -812,6 +863,8 @@ fn an_unplaced_member_only_refuses_queries_that_need_it() {
     }
 }
 
+/// Associated namespaces include the inline namespace set of an argument's
+/// namespace ([basic.lookup.argdep]/3,4, [over.match.best]).
 #[test]
 fn a_staying_adl_call_follows_moved_classes_and_inline_namespaces() {
     for (before, body, path) in [

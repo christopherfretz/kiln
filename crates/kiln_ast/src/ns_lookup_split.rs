@@ -659,7 +659,9 @@ impl OpeningSplit {
         expected: NsRef,
     ) -> Result<(), NsViewError> {
         for r in ast.redecls_of(spec) {
-            if ast.decls.get(r).has(DeclFlags::INVALID) {
+            if ast.decls.get(r).has(DeclFlags::INVALID)
+                || explicit_var_instantiation_pattern(ast, r).is_some()
+            {
                 continue;
             }
             let r_home = semantic_namespace(ast, r);
@@ -696,6 +698,7 @@ impl OpeningSplit {
             }
             for r in ast.redecls_of(spec) {
                 if ast.decls.get(r).has(DeclFlags::INVALID)
+                    || explicit_var_instantiation_pattern(ast, r).is_some()
                     || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
                 {
                     continue;
@@ -1269,15 +1272,32 @@ fn verify_child_alignment(
     Ok(())
 }
 
-/// The declaration whose text places `d`: the template of an implicit
-/// instantiation, which writes no text of its own, and `d` otherwise.
+/// The declaration whose text places `d`: its pattern for an instantiation
+/// that writes no text of its own, and `d` otherwise.
 fn written_pattern(ast: &Ast, d: DeclId) -> DeclId {
     if let Some((_, spec)) = ast.spec_info(d)
         && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
     {
         return spec.template;
     }
-    instantiated_member_pattern(ast, d).unwrap_or(d)
+    instantiated_member_pattern(ast, d)
+        .or_else(|| explicit_var_instantiation_pattern(ast, d))
+        .unwrap_or(d)
+}
+
+/// Explicit instantiation can materialize the canonical specialization as a
+/// namespace member. The directive-only redeclarations own the written text
+/// and are checked separately against the primary's projected owner.
+fn explicit_var_instantiation_pattern(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if ast.decls.var(d).is_none() || ast.first(d) != d || ast.decl_extent(d).is_some() {
+        return None;
+    }
+    let (_, spec) = ast.spec_info(d)?;
+    (matches!(
+        spec.kind,
+        SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition
+    ) && ast.redecls_of(d).any(|r| ast.decls.get(r).misc().expl_inst_directive()))
+    .then_some(spec.template)
 }
 
 fn instantiated_member_pattern(ast: &Ast, d: DeclId) -> Option<DeclId> {
@@ -1292,6 +1312,7 @@ impl Ast {
     /// Whether this declaration is an instantiated member that writes no text.
     pub fn split_instantiated_member(&self, d: DeclId) -> bool {
         instantiated_member_pattern(self, d).is_some()
+            || explicit_var_instantiation_pattern(self, d).is_some()
     }
 
     /// Each written range used to place a declaration in a cut opening.
