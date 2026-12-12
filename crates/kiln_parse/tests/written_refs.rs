@@ -3295,7 +3295,7 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                             }
                             "Call" | "AnotherCall" | "Combine" | "ProjectedClass"
                             | "ProjectedVar" | "ProjectedDefault" | "ReadIsB" | "ReqIsB"
-                            | "ProjectedPure" | "Unrelated" | "LocalDestructible" => {
+                            | "Unrelated" | "LocalDestructible" => {
                                 assert_eq!(key.unaccounted(), Some(1), "{name}");
                                 assert_eq!(refs.subst_misses(id), 1, "{name}");
                                 if name == "LocalDestructible" {
@@ -3318,9 +3318,14 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                                 }
                                 missed += 1;
                             }
-                            "Pure" => {
-                                assert_eq!(key.unaccounted(), Some(0));
-                                assert!(refs.subst_delegations(id).is_empty());
+                            // WP-5146 (§18.14.11, own-region trait reads):
+                            // `pure<typename T::Type>` is spelled in the atom,
+                            // whose region row accounts the projection, and
+                            // `__is_class` reads no definition. `Unrelated`
+                            // projects in the initializer instead: charged.
+                            "Pure" | "ProjectedPure" => {
+                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert!(refs.subst_delegations(id).is_empty(), "{name}");
                                 pure += 1;
                             }
                             // WP-5033 (§18.14.11): `impure<T>` reads
@@ -3334,7 +3339,7 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                             _ => {}
                         }
                     }
-                    assert_eq!((linked, missed, pure, trait_closed), (2, 12, 1, 1));
+                    assert_eq!((linked, missed, pure, trait_closed), (2, 11, 2, 1));
                 });
             }
         }

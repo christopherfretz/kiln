@@ -86,12 +86,10 @@ keys  key=sat:Direct@20:28<n2::C> made=spec:20:48-20:49 expr 'f' -> n2::f@10:41 
 keys  key=sat:Direct@20:28<n2::C> made=spec:20:50-20:52 expr 'mk' -> mk<n2::C>@8:22 found=mk@8:22 spec=Direct@20:28 adl-ns= routes=ord(::->mk@8:22)
 keys  key=sat:Direct@20:28<n2::C> made=tokenless:20:50  builtin-conversion -> (builtin) in=Direct@20:28 spec=Direct@20:28 how=builtin
 keys  key=sat:Direct@20:28<n2::C> root[0]=requires { }
-keys  key=sat:Short@24:28<n1::A> rows=0 unaccounted=2 unsatisfied cert=0
+keys  key=sat:Short@24:28<n1::A> rows=0 unaccounted=0 unsatisfied cert=1
 keys  key=sat:Short@24:28<n1::A> place=written:concept@25:16
 keys  key=sat:Short@24:28<n1::A> root[0]=sizeof(n1::A) == 0
 keys  key=sat:Short@24:28<n1::A> root[1]=-
-keys  key=sat:Short@24:28<n1::A> unaccounted-silent=24:65 expr 'f'
-keys  key=sat:Short@24:28<n1::A> unaccounted-silent=24:67 expr 'mk'
 keys  key=sat:W@14:24<n1::A> rows=0 unaccounted=0 cert=1
 keys  key=sat:W@14:24<n1::A> delegation=sat:CF@13:28<n1::A>
 keys  key=sat:W@14:24<n1::A> place=written:template@15:1
