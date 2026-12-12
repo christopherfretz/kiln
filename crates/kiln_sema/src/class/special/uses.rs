@@ -416,7 +416,11 @@ impl Sema<'_, '_> {
                 // [over.match.ctor] for no arguments, kept in `ovl.failed`.
                 let collecting = self.push_attempt_collector();
                 let sel = self.resolve_ctor(class, &[], CtorStyle::Direct);
-                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let attempts = if collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 if !attempts.is_empty() {
                     self.propagate_selection_attempts(attempts);
                 }

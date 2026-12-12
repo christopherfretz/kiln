@@ -371,7 +371,15 @@ impl Sema<'_, '_> {
             // frame still on the stack) so `check_constraints` does not attach
             // this partial's constraints as a delegation of the outer match.
             self.key_scope_suspend();
-            let sat = self.check_constraints(partial, &constraints, &levels, deduced, poi);
+            let sp = Self::sat_spelling_of(
+                deduced,
+                0,
+                false,
+                kiln_ast::written_refs::SpellingRest::Deduced,
+            );
+            let sat = self.with_sat_spelling(sp, |s| {
+                s.check_constraints(partial, &constraints, &levels, deduced, poi)
+            });
             self.key_scope_resume();
             self.inst.concepts.partial_access = saved;
             if !self.sat_ok(sat) {

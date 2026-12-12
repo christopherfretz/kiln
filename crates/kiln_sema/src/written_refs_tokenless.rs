@@ -1380,7 +1380,7 @@ impl Sema<'_, '_> {
                 let dn = DeclName::ident(self.intern(label));
                 let mut attempts = match call {
                     Some(e) => self.take_expr_attempts(e),
-                    None => Vec::new(),
+                    None => crate::written_keys::AttemptBuf::new(),
                 };
                 let peeled = call.map(|e| self.written_oper_peel(e));
                 if let Some(c) = peeled {

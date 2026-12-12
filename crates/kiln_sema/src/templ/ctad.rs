@@ -1608,8 +1608,16 @@ impl Sema<'_, '_> {
                 TemplateArg::pack(ArgListId::EMPTY)
             } else {
                 let default = self.template_default(p).ok_or(AliasGuideFailure::Arguments)?;
-                self.default_template_arg(alias, deduced.depth, p, default, loc, &deduced.args[..i])
-                    .map_err(|()| AliasGuideFailure::Arguments)?
+                self.default_template_arg_from(
+                    kiln_ast::written_refs::SpellingRest::Deduced,
+                    alias,
+                    deduced.depth,
+                    p,
+                    default,
+                    loc,
+                    &deduced.args[..i],
+                )
+                .map_err(|()| AliasGuideFailure::Arguments)?
             };
         }
         // The deduction list has one slot per parameter. The ordinary
@@ -2185,7 +2193,11 @@ impl Sema<'_, '_> {
         let out = self.deduce_ctad_guides(
             declared, args, braced, how, init, loc, name_loc, name, tmpl, &guides,
         );
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_selection_attempts(attempts);
         out
     }

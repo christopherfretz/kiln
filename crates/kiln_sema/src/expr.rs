@@ -4062,7 +4062,11 @@ impl Sema<'_, '_> {
             let collecting = self.push_attempt_collector();
             let res =
                 self.try_overloaded_operator(OperForm::Unary(op), &[e], &[], loc, Loc::INVALID);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             let out = match res {
                 OperResult::Done(x) => x,
                 OperResult::Converted(v) => self.builtin_unary(op, v[0], loc),
@@ -4711,7 +4715,11 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let res =
             self.try_overloaded_operator(OperForm::Binary(op), &[l, r], &br, loc, Loc::INVALID);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let unswept_builtin = (!self.has_open_declared_performer()
             && !self.has_local_attempt_sink())
         .then_some(crate::performer::Performer::unswept(crate::performer::SiteKind::Hook));
@@ -5867,7 +5875,7 @@ impl Sema<'_, '_> {
                 Err(res) => return res,
             }
         } else {
-            (t, f, [Vec::new(), Vec::new()])
+            (t, f, [crate::written_keys::AttemptBuf::new(), crate::written_keys::AttemptBuf::new()])
         };
         let ops = CondOps { c, c2, t, f, loc };
         if let Some(res) = self.same_category_conditional(ops) {
@@ -6085,7 +6093,11 @@ impl Sema<'_, '_> {
         let res = self.with_selection_place(arm_place, |s| {
             conv::implicit_convert(s, arm, ty, ConvCtx::Initialization)
         });
-        let conv_attempts = if conv_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let conv_attempts = if conv_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.merge_attempts(&mut try_attempts, conv_attempts);
         match res {
             Ok(x) if !self.is_err_expr(x) => {
@@ -6131,10 +6143,18 @@ impl Sema<'_, '_> {
         let (tt, ft) = (self.ety(t), self.ety(f));
         let l2r_collecting = self.push_attempt_collector();
         let l2r = self.try_class_unification(t, f);
-        let l2r_attempts = if l2r_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let l2r_attempts = if l2r_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let r2l_collecting = self.push_attempt_collector();
         let r2l = self.try_class_unification(f, t);
-        let r2l_attempts = if r2l_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let r2l_attempts = if r2l_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let (t, f, leftover) = match (l2r, r2l) {
             (Err(()), _) | (_, Err(())) => {
                 self.propagate_cond_arm_attempts([l2r_attempts, r2l_attempts]);
@@ -6160,7 +6180,14 @@ impl Sema<'_, '_> {
                 if !r2l_attempts.is_empty() {
                     self.finish_cond_arm_conversion(f, f, loc, 1, false, None, r2l_attempts, true);
                 }
-                (t2, f, [Vec::new(), Vec::new()])
+                (
+                    t2,
+                    f,
+                    [
+                        crate::written_keys::AttemptBuf::new(),
+                        crate::written_keys::AttemptBuf::new(),
+                    ],
+                )
             }
             (Ok(None), Ok(Some(ty))) => {
                 let f2 = match self.unify_one_arm(f, ty, 1, o, r2l_attempts) {
@@ -6175,7 +6202,14 @@ impl Sema<'_, '_> {
                 if !l2r_attempts.is_empty() {
                     self.finish_cond_arm_conversion(t, t, loc, 0, false, None, l2r_attempts, true);
                 }
-                (t, f2, [Vec::new(), Vec::new()])
+                (
+                    t,
+                    f2,
+                    [
+                        crate::written_keys::AttemptBuf::new(),
+                        crate::written_keys::AttemptBuf::new(),
+                    ],
+                )
             }
             (Ok(None), Ok(None)) => (t, f, [l2r_attempts, r2l_attempts]),
         };
@@ -6222,8 +6256,11 @@ impl Sema<'_, '_> {
                     self.builtin_conditional_arm_conversions(&set, b, [t, f], &mut arm_attempts);
                 self.end_set(set);
                 let Some(arms) = conv else {
-                    let ovl_attempts =
-                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let ovl_attempts = if collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     self.propagate_cond_arm_attempts(arm_attempts);
                     self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.recover_err(&[c, t, f], loc));
@@ -6247,7 +6284,11 @@ impl Sema<'_, '_> {
             OvlOutcome::NoViable | OvlOutcome::Deleted(_) => Ok((t, f)),
         };
         self.end_set(set);
-        let ovl_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let ovl_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_cond_arm_attempts(arm_attempts);
         self.propagate_selection_attempts(ovl_attempts);
         res
@@ -6275,8 +6316,11 @@ impl Sema<'_, '_> {
             let conv_collecting = self.push_attempt_collector();
             let conv_res =
                 conv::implicit_convert(self, arms[i], params[i], ConvCtx::Initialization);
-            let conv_attempts =
-                if conv_collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let conv_attempts = if conv_collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             self.merge_attempts(&mut arm_attempts[i], conv_attempts);
             match conv_res {
                 Ok(x) if !self.is_err_expr(x) => {
@@ -6289,22 +6333,32 @@ impl Sema<'_, '_> {
                     }
                 }
                 Ok(_) => {
-                    let ovl_attempts =
-                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let ovl_attempts = if collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     self.propagate_cond_arm_attempts(arm_attempts);
                     self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.recover_err(&[c, t, f], loc));
                 }
                 Err(err) => {
-                    let ovl_attempts =
-                        if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                    let ovl_attempts = if collecting {
+                        self.pop_attempt_collector()
+                    } else {
+                        crate::written_keys::AttemptBuf::new()
+                    };
                     self.propagate_cond_arm_attempts(arm_attempts);
                     self.propagate_selection_attempts(ovl_attempts);
                     return Err(self.conv_failed(&err, t, f, loc));
                 }
             }
         }
-        let ovl_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let ovl_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         debug_assert!(
             ovl_attempts.is_empty(),
             "unexpected unattributed attempts in finish_overload_class_arms: {ovl_attempts:?}"
@@ -6514,7 +6568,11 @@ impl Sema<'_, '_> {
                 let res = self.with_selection_place(arm_place, |s| {
                     conv::implicit_convert(s, a, ty, ConvCtx::Initialization)
                 });
-                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let attempts = if collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 match res {
                     // The copy is a temporary destroyed at the end of the
                     // full-expression unless it initializes an object
@@ -6714,7 +6772,11 @@ impl Sema<'_, '_> {
         br.extend(braced.iter().cloned());
         let collecting = self.push_attempt_collector();
         let res = self.try_overloaded_operator(OperForm::Subscript, &kids, &br, loc, end);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         match res {
             OperResult::Done(e) => {
                 if !attempts.is_empty() {
@@ -6839,7 +6901,11 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let res =
             self.try_overloaded_operator(OperForm::Subscript, &[base, idx], &[], loc, Loc::INVALID);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let out = match res {
             OperResult::Done(e) => e,
             OperResult::Converted(v) => self.builtin_subscript(v[0], v[1], loc),
@@ -7118,7 +7184,11 @@ impl Sema<'_, '_> {
             br.append(&mut braced);
             let collecting = self.push_attempt_collector();
             let res = self.try_overloaded_operator(OperForm::Call, &ops, &br, loc, rparen);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             if let OperResult::Done(e) = res {
                 if !attempts.is_empty() {
                     self.stash_expr_attempts(e, attempts);
@@ -7510,7 +7580,7 @@ impl Sema<'_, '_> {
                 // C17 6.5.2.2p7: a C structure argument is converted as if
                 // by assignment ([`conv::c_assign::convert`]), a plain copy
                 // with no constructor.
-                let mut probe_attempts = Vec::new();
+                let mut probe_attempts = crate::written_keys::AttemptBuf::new();
                 if self.ast.types.as_record(to).is_some()
                     && !self.is_c()
                     && !self.is_err_expr(a)
@@ -7617,12 +7687,7 @@ impl Sema<'_, '_> {
                     let bad = self.try_implicit_conversion(&info, to, opts).is_bad();
                     if collecting {
                         let more = self.pop_attempt_collector();
-                        for &k in &more {
-                            if !probe_attempts.contains(&k) {
-                                probe_attempts.push(k);
-                            }
-                        }
-                        self.recycle_attempt_vec(more);
+                        self.merge_attempts(&mut probe_attempts, more);
                     }
                     if bad && let Some(c) = named {
                         if !probe_attempts.is_empty() {
@@ -9532,7 +9597,11 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let a = self.arg_info(e);
         let ics = self.try_implicit_conversion(&a, to, IcsOptions::ALLOW_EXPLICIT);
-        let cast_attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let cast_attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let id = match ics {
             Ics::UserDefined(u) if !u.func.is_some_and(|f| self.ovl_deleted(f)) => {
                 let res = self.user_convert(e, to, ConvCtx::Cast, loc);

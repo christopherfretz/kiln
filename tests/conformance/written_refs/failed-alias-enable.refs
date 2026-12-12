@@ -31,6 +31,8 @@ keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type
 keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 delegation=alias:enable_if_t@8:40<false, int>
 keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 place=written:expr@23:20
 keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 place=written:expr@29:34
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 discarded-only=candidate:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0>@18:43 for=written:expr@23:20@23:20
+keys  key=deduce:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0><X>#signature/e0 discarded-only=candidate:pick(type-parameter-0-0) -> typename enable_if<(<dependent type>)type-parameter-0-0::ok, int>::type template<type-parameter-0-0>@18:43 for=written:expr@29:34@29:34
 keys  key=sat:HasPick@21:27<X> rows=1 unaccounted=0 unsatisfied cert=1
 keys  key=sat:HasPick@21:27<X> delegation=alias:enable_if_t@8:40<false, int>
 keys  key=sat:HasPick@21:27<X> place=written:concept@28:16

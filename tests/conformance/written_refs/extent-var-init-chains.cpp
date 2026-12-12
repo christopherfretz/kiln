@@ -10,9 +10,9 @@
 // The same shapes over a class whose base a complete key picked (`D6C`)
 // stay complete. A satisfaction answered from the cache (`C1`) and a local
 // variable of a non-template constexpr function's body (`B14`) charge
-// through the namespace-scope declaration extents (WP-5062). Known gap
-// (`unaccounted=0` while the value flips): a class template's non-type
-// default template argument (`D16`).
+// through the namespace-scope declaration extents (WP-5062), and a class
+// template's non-type default template argument (`D16`) through the
+// template's head bit (WP-5106).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-chains.refs
@@ -122,9 +122,9 @@ using cv14 = CV14<int>;
 // 3. Former gaps, held by the namespace-scope declaration extents (WP-5062):
 // a satisfaction answered from the cache (`c1`; the class stays order-
 // dependent where no extent holds the first check) and a local variable of
-// a non-template constexpr function (`b14`). Known gap (`unaccounted=0`
-// while the value flips): a class template's non-type default template
-// argument (`d16`).
+// a non-template constexpr function (`b14`); and, through the template's
+// head bit (WP-5106), a class template's non-type default template argument
+// (`d16`).
 // `v1` checks `Cm<D6>` first.
 template <class U> concept Cm = requires(U *p) { X(p).v; } && X((U *)nullptr).v == 1;
 template <class T> constexpr T cv1v = Cm<D6> ? 1 : 2;

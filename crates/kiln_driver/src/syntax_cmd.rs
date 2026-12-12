@@ -398,6 +398,7 @@ impl SyntaxJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
             odr_uses: a.odr_uses,
@@ -768,6 +769,7 @@ impl SyntaxJob<'_> {
             result.output.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));
         }
         if a.dump_written_refs {
+            tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
         if a.dump_written_ref_census {
