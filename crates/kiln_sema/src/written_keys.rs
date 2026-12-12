@@ -20652,11 +20652,33 @@ mod tests {
     }
 
     #[test]
-    fn quiet_class_frames_count_only_with_keys() {
+    fn quiet_class_completion_counts_only_with_keys() {
+        use kiln_ast::decl::DeclKind;
+        use kiln_ast::names::DeclName;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::{DeclHead, QualType};
+
         for keys in [false, true] {
             with_sema(|s| {
                 s.ast.written_refs.set_keys_on(keys);
-                let class = test_class(s, &[], &[]);
+                let pattern = test_class(s, &[], &[]);
+                let head = DeclHead::new(s.ast.tu, DeclName::EMPTY, Loc::INVALID);
+                let param = s.ast.builder().template_type_parm(head, 0, 0, false, false);
+                let params = s.ast.builder().template_param_list(
+                    Loc::INVALID,
+                    Loc::INVALID,
+                    Loc::INVALID,
+                    0,
+                    &[param],
+                    None,
+                );
+                let template =
+                    s.ast.builder().template_decl(DeclKind::ClassTemplate, pattern, params, None);
+                let class = s
+                    .get_class_spec(template, &[TemplateArg::ty(QualType::INT)], &[], Loc::INVALID)
+                    .expect("class specialization");
+                assert!(s.ast.definition_unaudited(class).is_none());
+
                 let quiet = s.ast.written_refs.enter_quiet();
                 assert!(s.push_inst_frame(
                     FrameKind::ConstraintSubstitution,
@@ -20665,24 +20687,13 @@ mod tests {
                     Loc::INVALID
                 ));
                 assert_eq!(s.ast.written_refs.suspended_instantiations(), 0);
-                assert!(s.push_inst_frame(
-                    FrameKind::ClassInstantiation,
-                    class,
-                    class,
-                    Loc::INVALID
-                ));
-                s.pop_inst_frame();
+                assert!(s.instantiate_class(class, Loc::INVALID, true));
+                assert!(s.ast.definition_unaudited(class).is_some());
                 s.pop_inst_frame();
                 s.ast.written_refs.leave_quiet(quiet);
                 assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
 
-                assert!(s.push_inst_frame(
-                    FrameKind::ClassInstantiation,
-                    class,
-                    class,
-                    Loc::INVALID
-                ));
-                s.pop_inst_frame();
+                assert!(s.instantiate_class(class, Loc::INVALID, true));
                 assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
             });
         }
