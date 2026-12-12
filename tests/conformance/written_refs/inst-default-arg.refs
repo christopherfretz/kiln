@@ -1,10 +1,10 @@
 18:37-18:38  nns  'T' -> T@18:17 in=n@18:33
-18:40-18:45  expr  'start' -> (dependent) q=18:37 in=n@18:33 dep-lookup=type-member
+18:40-18:45  expr  'start' -> (dependent) q=18:37 in=n@18:33 dep-lookup=type-member held
 18:40-18:45  expr  'start' -> P::start@12:14 spec=from<P>@18:24
 18:40-18:45  expr  'start' -> Q::start@15:14 spec=from<Q>@18:24
 18:58-18:59  expr  'n' -> n@18:33 in=from@18:24
 22:20-22:21  nns  'T' -> T@20:17 in=n@22:16
-22:23-22:28  expr  'start' -> (dependent) q=22:20 in=n@22:16 dep-lookup=type-member
+22:23-22:28  expr  'start' -> (dependent) q=22:20 in=n@22:16 dep-lookup=type-member held
 22:23-22:28  expr  'start' -> P::start@12:14 spec=Holder<P>::pick@22:7
 22:23-22:28  expr  'start' -> Q::start@15:14 spec=Holder<Q>::pick@22:7
 21:15-21:16  nns  'T' -> T@20:17 in=Holder::first@21:7

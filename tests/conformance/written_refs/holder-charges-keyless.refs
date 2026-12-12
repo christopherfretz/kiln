@@ -53,11 +53,11 @@
 45:20-45:22  template  'IC' -> IC@27:32 in=f3_alias_f@45:52
 45:63-45:64  type  'T' -> T@45:17 in=(anonymous)@45:64
 46:36-46:37  type  'T' -> T@46:17 in=t@46:38
-46:53-46:63  expr  'f3_alias_f' -> (dependent) in=f3_alias_g@46:25 def=1+adl
+46:53-46:63  expr  'f3_alias_f' -> (dependent) in=f3_alias_g@46:25 held def=1+adl
 46:53-46:63  expr  'f3_alias_f' def=f3_alias_f@45:52
 46:53-46:63  expr  'f3_alias_f' -> f3_alias_f<int>@45:52 found=f3_alias_f@45:52 spec=f3_alias_g<int>@46:25 adl-ns= routes=ord(::->f3_alias_f@45:52)
 46:64-46:65  expr  't' -> t@46:38 in=f3_alias_g@46:25
-47:56-47:66  expr  'f3_alias_g' -> (dependent) in=f3_alias_A@47:26 def=1+adl
+47:56-47:66  expr  'f3_alias_g' -> (dependent) in=f3_alias_A@47:26 held def=1+adl
 47:56-47:66  expr  'f3_alias_g' def=f3_alias_g@46:25
 47:56-47:66  expr  'f3_alias_g' -> f3_alias_g<int>@46:25 found=f3_alias_g@46:25 spec=f3_alias_A@47:26 adl-ns= routes=ord(::->f3_alias_g@46:25)
 47:56-47:66  expr  'f3_alias_g' -> f3_alias_g<int>@46:25 found=f3_alias_g@46:25 key=alias:f3_alias_A@47:26<int> adl-ns= routes=ord(::->f3_alias_g@46:25)
@@ -80,11 +80,11 @@
 52:20-52:22  template  'IC' -> IC@27:32 in=f3_concept_f@52:54
 52:67-52:68  type  'T' -> T@52:17 in=(anonymous)@52:68
 53:38-53:39  type  'T' -> T@53:17 in=t@53:40
-53:55-53:67  expr  'f3_concept_f' -> (dependent) in=f3_concept_g@53:25 def=1+adl
+53:55-53:67  expr  'f3_concept_f' -> (dependent) in=f3_concept_g@53:25 held def=1+adl
 53:55-53:67  expr  'f3_concept_f' def=f3_concept_f@52:54
 53:55-53:67  expr  'f3_concept_f' -> f3_concept_f<int>@52:54 found=f3_concept_f@52:54 spec=f3_concept_g<int>@53:25 adl-ns= routes=ord(::->f3_concept_f@52:54)
 53:68-53:69  expr  't' -> t@53:40 in=f3_concept_g@53:25
-54:52-54:64  expr  'f3_concept_g' -> (dependent) in=f3_concept_C@54:28 def=1+adl
+54:52-54:64  expr  'f3_concept_g' -> (dependent) in=f3_concept_C@54:28 held def=1+adl
 54:52-54:64  expr  'f3_concept_g' def=f3_concept_g@53:25
 54:52-54:64  expr  'f3_concept_g' -> f3_concept_g<int>@53:25 found=f3_concept_g@53:25 spec=f3_concept_C@54:28 adl-ns= routes=ord(::->f3_concept_g@53:25)
 54:52-54:64  expr  'f3_concept_g' -> f3_concept_g<int>@53:25 found=f3_concept_g@53:25 key=sat:f3_concept_C@54:28<int> adl-ns= routes=ord(::->f3_concept_g@53:25) unsatisfied
@@ -105,11 +105,11 @@
 59:20-59:22  template  'IC' -> IC@27:32 in=f3_default_f@59:54
 59:67-59:68  type  'T' -> T@59:17 in=(anonymous)@59:68
 60:38-60:39  type  'T' -> T@60:17 in=t@60:40
-60:55-60:67  expr  'f3_default_f' -> (dependent) in=f3_default_g@60:25 def=1+adl
+60:55-60:67  expr  'f3_default_f' -> (dependent) in=f3_default_g@60:25 held def=1+adl
 60:55-60:67  expr  'f3_default_f' def=f3_default_f@59:54
 60:55-60:67  expr  'f3_default_f' -> f3_default_f<int>@59:54 found=f3_default_f@59:54 spec=f3_default_g<int>@60:25 adl-ns= routes=ord(::->f3_default_f@59:54)
 60:68-60:69  expr  't' -> t@60:40 in=f3_default_g@60:25
-61:37-61:49  expr  'f3_default_g' -> (dependent) in=f3_default_D@61:71 def=1+adl
+61:37-61:49  expr  'f3_default_g' -> (dependent) in=f3_default_D@61:71 held def=1+adl
 61:37-61:49  expr  'f3_default_g' def=f3_default_g@60:25
 61:37-61:49  expr  'f3_default_g' -> f3_default_g<int>@60:25 found=f3_default_g@60:25 spec=f3_default_D@61:71 adl-ns= routes=ord(::->f3_default_g@60:25)
 61:37-61:49  expr  'f3_default_g' -> f3_default_g<int>@60:25 found=f3_default_g@60:25 key=default:f3_default_D@61:71<int>#1 adl-ns= routes=ord(::->f3_default_g@60:25)
@@ -129,12 +129,12 @@
 68:20-68:22  template  'IC' -> IC@27:32 in=f3_partial_f@68:54
 68:67-68:68  type  'T' -> T@68:17 in=(anonymous)@68:68
 69:38-69:39  type  'T' -> T@69:17 in=t@69:40
-69:55-69:67  expr  'f3_partial_f' -> (dependent) in=f3_partial_g@69:25 def=1+adl
+69:55-69:67  expr  'f3_partial_f' -> (dependent) in=f3_partial_g@69:25 held def=1+adl
 69:55-69:67  expr  'f3_partial_f' def=f3_partial_f@68:54
 69:55-69:67  expr  'f3_partial_f' -> f3_partial_f<int>@68:54 found=f3_partial_f@68:54 spec=f3_partial_g<int>@69:25 adl-ns= routes=ord(::->f3_partial_f@68:54)
 69:68-69:69  expr  't' -> t@69:40 in=f3_partial_g@69:25
 71:40-71:41  type  'T' -> T@71:17 in=f3_partial_H@71:27
-71:64-71:76  expr  'f3_partial_g' -> (dependent) in=f3_partial_H@71:27 def=1+adl
+71:64-71:76  expr  'f3_partial_g' -> (dependent) in=f3_partial_H@71:27 held def=1+adl
 71:64-71:76  expr  'f3_partial_g' def=f3_partial_g@69:25
 71:64-71:76  expr  'f3_partial_g' -> f3_partial_g<int>@69:25 found=f3_partial_g@69:25 key=partial:f3_partial_H@71:27<int, void> adl-ns= routes=ord(::->f3_partial_g@69:25) failed
 71:77-71:78  type  'T' -> T@71:17 in=f3_partial_H@71:27
@@ -158,11 +158,11 @@
 78:71-78:72  type  'R' -> R@78:26 in=f3_calleedefault_f@78:73
 78:92-78:93  type  'T' -> T@78:17 in=(anonymous)@78:93
 79:44-79:45  type  'T' -> T@79:17 in=t@79:46
-79:61-79:79  expr  'f3_calleedefault_f' -> (dependent) in=f3_calleedefault_g@79:25 def=1+adl
+79:61-79:79  expr  'f3_calleedefault_f' -> (dependent) in=f3_calleedefault_g@79:25 held def=1+adl
 79:61-79:79  expr  'f3_calleedefault_f' def=f3_calleedefault_f@78:73
 79:61-79:79  expr  'f3_calleedefault_f' -> f3_calleedefault_f<int, IC<int, 2>>@78:73 found=f3_calleedefault_f@78:73 spec=f3_calleedefault_g<int>@79:25 adl-ns= routes=ord(::->f3_calleedefault_f@78:73)
 79:80-79:81  expr  't' -> t@79:46 in=f3_calleedefault_g@79:25
-80:64-80:82  expr  'f3_calleedefault_g' -> (dependent) in=f3_calleedefault_A@80:26 def=1+adl
+80:64-80:82  expr  'f3_calleedefault_g' -> (dependent) in=f3_calleedefault_A@80:26 held def=1+adl
 80:64-80:82  expr  'f3_calleedefault_g' def=f3_calleedefault_g@79:25
 80:64-80:82  expr  'f3_calleedefault_g' -> f3_calleedefault_g<int>@79:25 found=f3_calleedefault_g@79:25 spec=f3_calleedefault_A@80:26 adl-ns= routes=ord(::->f3_calleedefault_g@79:25)
 80:64-80:82  expr  'f3_calleedefault_g' -> f3_calleedefault_g<int>@79:25 found=f3_calleedefault_g@79:25 key=alias:f3_calleedefault_A@80:26<int> adl-ns= routes=ord(::->f3_calleedefault_g@79:25)
@@ -185,14 +185,14 @@
 85:20-85:22  template  'IC' -> IC@27:32 in=f3_icreturn_f@85:55
 85:69-85:70  type  'T' -> T@85:17 in=(anonymous)@85:70
 86:39-86:40  type  'T' -> T@86:17 in=t@86:41
-86:64-86:77  expr  'f3_icreturn_f' -> (dependent) in=f3_icreturn_g@86:25 def=1+adl
+86:64-86:77  expr  'f3_icreturn_f' -> (dependent) in=f3_icreturn_g@86:25 held def=1+adl
 86:64-86:77  expr  'f3_icreturn_f' def=f3_icreturn_f@85:55
 86:64-86:77  expr  'f3_icreturn_f' -> f3_icreturn_f<int>@85:55 found=f3_icreturn_f@85:55 spec=f3_icreturn_g<int>@86:25 adl-ns= routes=ord(::->f3_icreturn_f@85:55)
 86:78-86:79  expr  't' -> t@86:41 in=f3_icreturn_g@86:25
 86:83-86:88  expr  'value' -> (dependent) q=specifier:86:55 in=f3_icreturn_g@86:25 dep-lookup=type-member
 86:83-86:88  expr  'value' -> IC<int, 2>::value@27:56 spec=f3_icreturn_g<int>@86:25 routes=member(IC<int, 2>@27:32->IC<int, 2>::value@27:56)
 86:47-86:49  template  'IC' -> IC@27:32 in=f3_icreturn_g@86:25
-87:59-87:72  expr  'f3_icreturn_g' -> (dependent) in=f3_icreturn_A@87:26 def=1+adl
+87:59-87:72  expr  'f3_icreturn_g' -> (dependent) in=f3_icreturn_A@87:26 held def=1+adl
 87:59-87:72  expr  'f3_icreturn_g' def=f3_icreturn_g@86:25
 87:59-87:72  expr  'f3_icreturn_g' -> f3_icreturn_g<int>@86:25 found=f3_icreturn_g@86:25 spec=f3_icreturn_A@87:26 adl-ns= routes=ord(::->f3_icreturn_g@86:25)
 87:59-87:72  expr  'f3_icreturn_g' -> f3_icreturn_g<int>@86:25 found=f3_icreturn_g@86:25 key=alias:f3_icreturn_A@87:26<int> adl-ns= routes=ord(::->f3_icreturn_g@86:25)
@@ -221,12 +221,12 @@
 92:92-92:93  type  'T' -> T@92:17 in=(anonymous)@92:93
 93:1-93:3  template  'IC' -> IC@27:32 in=f3_sfinae_f@93:12
 94:37-94:38  type  'T' -> T@94:17 in=t@94:39
-94:54-94:65  expr  'f3_sfinae_f' -> (dependent) in=f3_sfinae_g@94:25 def=2+adl
+94:54-94:65  expr  'f3_sfinae_f' -> (dependent) in=f3_sfinae_g@94:25 held def=2+adl
 94:54-94:65  expr  'f3_sfinae_f' def=f3_sfinae_f@92:80
 94:54-94:65  expr  'f3_sfinae_f' def=f3_sfinae_f@93:12
 94:54-94:65  expr  'f3_sfinae_f' -> f3_sfinae_f@93:12 spec=f3_sfinae_g<int>@94:25 adl-ns= routes=ord(::->f3_sfinae_f@93:12)
 94:66-94:67  expr  't' -> t@94:39 in=f3_sfinae_g@94:25
-95:57-95:68  expr  'f3_sfinae_g' -> (dependent) in=f3_sfinae_A@95:26 def=1+adl
+95:57-95:68  expr  'f3_sfinae_g' -> (dependent) in=f3_sfinae_A@95:26 held def=1+adl
 95:57-95:68  expr  'f3_sfinae_g' def=f3_sfinae_g@94:25
 95:57-95:68  expr  'f3_sfinae_g' -> f3_sfinae_g<int>@94:25 found=f3_sfinae_g@94:25 spec=f3_sfinae_A@95:26 adl-ns= routes=ord(::->f3_sfinae_g@94:25)
 95:57-95:68  expr  'f3_sfinae_g' -> f3_sfinae_g<int>@94:25 found=f3_sfinae_g@94:25 key=alias:f3_sfinae_A@95:26<int> adl-ns= routes=ord(::->f3_sfinae_g@94:25)
@@ -248,11 +248,11 @@
 100:48-100:53  expr  'value' -> PS<int, f3_explicit>::value@38:78 spec=f3_explicit_f<int>@100:55
 100:20-100:22  template  'IC' -> IC@27:32 in=f3_explicit_f@100:55
 101:67-101:68  type  'T' -> T@101:17 in=f3_explicit_g@101:25
-101:53-101:66  expr  'f3_explicit_f' -> (dependent) in=f3_explicit_g@101:25 def=1+adl
+101:53-101:66  expr  'f3_explicit_f' -> (dependent) in=f3_explicit_g@101:25 held def=1+adl
 101:53-101:66  expr  'f3_explicit_f' def=f3_explicit_f@100:55
 101:53-101:66  expr  'f3_explicit_f' -> f3_explicit_f<int>@100:55 found=f3_explicit_f@100:55 spec=f3_explicit_g<int>@101:25 adl-ns= routes=ord(::->f3_explicit_f@100:55)
 102:73-102:74  type  'T' -> T@102:17 in=f3_explicit_A@102:26
-102:59-102:72  expr  'f3_explicit_g' -> (dependent) in=f3_explicit_A@102:26 def=1+adl
+102:59-102:72  expr  'f3_explicit_g' -> (dependent) in=f3_explicit_A@102:26 held def=1+adl
 102:59-102:72  expr  'f3_explicit_g' def=f3_explicit_g@101:25
 102:59-102:72  expr  'f3_explicit_g' -> f3_explicit_g<int>@101:25 found=f3_explicit_g@101:25 spec=f3_explicit_A@102:26 adl-ns= routes=ord(::->f3_explicit_g@101:25)
 102:59-102:72  expr  'f3_explicit_g' -> f3_explicit_g<int>@101:25 found=f3_explicit_g@101:25 key=alias:f3_explicit_A@102:26<int> adl-ns= routes=ord(::->f3_explicit_g@101:25)
@@ -274,16 +274,16 @@
 107:20-107:22  template  'IC' -> IC@27:32 in=f3_deep_f@107:51
 107:61-107:62  type  'T' -> T@107:17 in=(anonymous)@107:62
 108:35-108:36  type  'T' -> T@108:17 in=t@108:37
-108:52-108:61  expr  'f3_deep_f' -> (dependent) in=f3_deep_g@108:25 def=1+adl
+108:52-108:61  expr  'f3_deep_f' -> (dependent) in=f3_deep_g@108:25 held def=1+adl
 108:52-108:61  expr  'f3_deep_f' def=f3_deep_f@107:51
 108:52-108:61  expr  'f3_deep_f' -> f3_deep_f<int>@107:51 found=f3_deep_f@107:51 spec=f3_deep_g<int>@108:25 adl-ns= routes=ord(::->f3_deep_f@107:51)
 108:62-108:63  expr  't' -> t@108:37 in=f3_deep_g@108:25
 109:35-109:36  type  'T' -> T@109:17 in=t@109:37
-109:52-109:61  expr  'f3_deep_g' -> (dependent) in=f3_deep_h@109:25 def=1+adl
+109:52-109:61  expr  'f3_deep_g' -> (dependent) in=f3_deep_h@109:25 held def=1+adl
 109:52-109:61  expr  'f3_deep_g' def=f3_deep_g@108:25
 109:52-109:61  expr  'f3_deep_g' -> f3_deep_g<int>@108:25 found=f3_deep_g@108:25 spec=f3_deep_h<int>@109:25 adl-ns= routes=ord(::->f3_deep_g@108:25)
 109:62-109:63  expr  't' -> t@109:37 in=f3_deep_h@109:25
-110:55-110:64  expr  'f3_deep_h' -> (dependent) in=f3_deep_A@110:26 def=1+adl
+110:55-110:64  expr  'f3_deep_h' -> (dependent) in=f3_deep_A@110:26 held def=1+adl
 110:55-110:64  expr  'f3_deep_h' def=f3_deep_h@109:25
 110:55-110:64  expr  'f3_deep_h' -> f3_deep_h<int>@109:25 found=f3_deep_h@109:25 spec=f3_deep_A@110:26 adl-ns= routes=ord(::->f3_deep_h@109:25)
 110:55-110:64  expr  'f3_deep_h' -> f3_deep_h<int>@109:25 found=f3_deep_h@109:25 key=alias:f3_deep_A@110:26<int> adl-ns= routes=ord(::->f3_deep_h@109:25)

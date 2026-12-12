@@ -22,7 +22,7 @@
 17:54-17:55  type  'T' -> T@17:17 in=(anonymous)@17:55
 20:24-20:34  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 in=Warm1@20:7 adl-ns= routes=ord(::->sig_member@16:47)
 21:24-21:32  expr  'sig_enum' -> sig_enum<int>@17:45 found=sig_enum@17:45 in=Warm2@21:7 adl-ns= routes=ord(::->sig_enum@17:45)
-24:38-24:48  expr  'sig_member' -> (dependent) in=DefSig@24:70 def=1+adl
+24:38-24:48  expr  'sig_member' -> (dependent) in=DefSig@24:70 held def=1+adl
 24:38-24:48  expr  'sig_member' def=sig_member@16:47
 24:38-24:48  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=DefSig@24:70 adl-ns= routes=ord(::->sig_member@16:47)
 24:38-24:48  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=DefSig@24:70 adl-ns= routes=ord(::->sig_member@16:47)
@@ -43,7 +43,7 @@
 27:40-27:45  expr  'value' -> Holder<int>::value@12:25 key=default:DefDirect@27:54<int>#1
 27:40-27:45  expr  'value' -> Holder<long>::value@12:25 key=default:DefDirect@27:54<long>#1
 28:33-28:34  expr  'V' -> V@27:25 in=DefDirect::value@28:25
-30:37-30:45  expr  'sig_enum' -> (dependent) in=DefEnumSig@30:67 def=1+adl
+30:37-30:45  expr  'sig_enum' -> (dependent) in=DefEnumSig@30:67 held def=1+adl
 30:37-30:45  expr  'sig_enum' def=sig_enum@17:45
 30:37-30:45  expr  'sig_enum' -> sig_enum<int>@17:45 found=sig_enum@17:45 spec=DefEnumSig@30:67 adl-ns= routes=ord(::->sig_enum@17:45)
 30:37-30:45  expr  'sig_enum' -> sig_enum<long>@17:45 found=sig_enum@17:45 spec=DefEnumSig@30:67 adl-ns= routes=ord(::->sig_enum@17:45)
@@ -72,7 +72,7 @@
 38:60-38:65  expr  'value' -> Holder<int>::value@12:25 key=alias:AliasDirect@38:26<int>
 38:60-38:65  expr  'value' -> Holder<long>::value@12:25 key=alias:AliasDirect@38:26<long>
 38:40-38:42  template  'IC' -> IC@8:32 in=AliasDirect@38:26
-39:46-39:56  expr  'sig_member' -> (dependent) in=AliasSig@39:26 def=1+adl
+39:46-39:56  expr  'sig_member' -> (dependent) in=AliasSig@39:26 held def=1+adl
 39:46-39:56  expr  'sig_member' def=sig_member@16:47
 39:46-39:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=AliasSig@39:26 adl-ns= routes=ord(::->sig_member@16:47)
 39:46-39:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=AliasSig@39:26 adl-ns= routes=ord(::->sig_member@16:47)
@@ -87,7 +87,7 @@
 40:57-40:61  expr  'flag' -> Holder<int>::flag@13:12 key=alias:AliasEnum@40:26<int> naming=Holder<int>@11:27
 40:57-40:61  expr  'flag' -> Holder<long>::flag@13:12 key=alias:AliasEnum@40:26<long> naming=Holder<long>@11:27
 40:38-40:40  template  'IC' -> IC@8:32 in=AliasEnum@40:26
-43:46-43:56  expr  'sig_member' -> (dependent) in=BaseSig@43:27 def=1+adl
+43:46-43:56  expr  'sig_member' -> (dependent) in=BaseSig@43:27 held def=1+adl
 43:46-43:56  expr  'sig_member' def=sig_member@16:47
 43:46-43:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=BaseSig<int>@43:27 adl-ns= routes=ord(::->sig_member@16:47)
 43:46-43:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=BaseSig<long>@43:27 adl-ns= routes=ord(::->sig_member@16:47)
@@ -110,7 +110,7 @@
 45:57-45:61  expr  'flag' -> Holder<int>::flag@13:12 key=base-clause:BaseEnum@45:27<int> naming=Holder<int>@11:27
 45:57-45:61  expr  'flag' -> Holder<long>::flag@13:12 key=base-clause:BaseEnum@45:27<long> naming=Holder<long>@11:27
 45:38-45:40  base  'IC' -> IC@8:32 in=BaseEnum@45:27
-48:29-48:39  expr  'sig_member' -> (dependent) in=NttpSig@48:61 def=1+adl
+48:29-48:39  expr  'sig_member' -> (dependent) in=NttpSig@48:61 held def=1+adl
 48:29-48:39  expr  'sig_member' def=sig_member@16:47
 48:29-48:39  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=NttpSig@48:61 adl-ns= routes=ord(::->sig_member@16:47)
 48:29-48:39  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=NttpSig@48:61 adl-ns= routes=ord(::->sig_member@16:47)
@@ -123,13 +123,13 @@
 49:46-49:51  expr  'value' -> IC<bool, true>::value@8:56 spec=NttpSig<int>::value@49:25 routes=member(IC<bool, true>@8:32->IC<bool, true>::value@8:56)
 53:28-53:30  template  'IC' -> IC@8:32 in=PartSig@53:51
 56:35-56:36  type  'T' -> T@56:17 in=PartSig@56:27
-56:47-56:57  expr  'sig_member' -> (dependent) in=PartSig@56:27 def=1+adl
+56:47-56:57  expr  'sig_member' -> (dependent) in=PartSig@56:27 held def=1+adl
 56:47-56:57  expr  'sig_member' def=sig_member@16:47
 56:47-56:57  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 key=partial:PartSig@56:27<int, IC<bool, true>> adl-ns= routes=ord(::->sig_member@16:47)
 56:47-56:57  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 key=partial:PartSig@56:27<long, IC<bool, true>> adl-ns= routes=ord(::->sig_member@16:47) failed
 56:58-56:59  type  'T' -> T@56:17 in=PartSig@56:27
 56:27-56:34  spec-target  'PartSig' -> PartSig@53:51 in=PartSig@56:27
-61:46-61:56  expr  'sig_member' -> (dependent) in=SatSig@61:28 def=1+adl
+61:46-61:56  expr  'sig_member' -> (dependent) in=SatSig@61:28 held def=1+adl
 61:46-61:56  expr  'sig_member' def=sig_member@16:47
 61:46-61:56  expr  'sig_member' -> sig_member<int>@16:47 found=sig_member@16:47 spec=SatSig@61:28 adl-ns= routes=ord(::->sig_member@16:47)
 61:46-61:56  expr  'sig_member' -> sig_member<long>@16:47 found=sig_member@16:47 spec=SatSig@61:28 adl-ns= routes=ord(::->sig_member@16:47)

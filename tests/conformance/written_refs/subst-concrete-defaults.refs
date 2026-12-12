@@ -5,7 +5,7 @@
 10:27-10:32  base  'Base0' -> Base0@7:8 in=n2::C@10:23
 10:48-10:53  base  'Base0' -> Base0@7:8 in=n2::E@10:44
 10:64-10:69  type  'Base0' -> Base0@7:8 in=(anonymous)@10:69
-12:38-12:39  expr  'f' -> (dependent) in=DD@12:58 def=0+adl
+12:38-12:39  expr  'f' -> (dependent) in=DD@12:58 held def=0+adl
 12:38-12:39  expr  'f' -> n1::f@9:62 spec=DD@12:58 how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 12:38-12:39  expr  'f' -> n1::f@9:62 spec=DD@12:58 how=adl adl-ns=n1@9:11,:: adl-cls=n1::D@9:44,Base0@7:8 adl-bring=n1@9:11<-n1::D@9:44;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 12:38-12:39  expr  'f' -> n2::f@10:62 spec=DD@12:58 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:62)
@@ -13,7 +13,7 @@
 12:38-12:39  expr  'f' -> n1::f@9:62 key=default:DD@12:58<n1::D>#1 how=adl adl-ns=n1@9:11,:: adl-cls=n1::D@9:44,Base0@7:8 adl-bring=n1@9:11<-n1::D@9:44;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 12:38-12:39  expr  'f' -> n2::f@10:62 key=default:DD@12:58<n2::C>#1 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:62)
 12:43-12:44  type  'U' -> U@12:16 in=DD@12:58
-12:40-12:42  expr  'mk' -> (dependent) in=DD@12:58 def=1+adl
+12:40-12:42  expr  'mk' -> (dependent) in=DD@12:58 held def=1+adl
 12:40-12:42  expr  'mk' def=mk@8:21
 12:40-12:42  expr  'mk' -> mk<n1::A>@8:21 found=mk@8:21 spec=DD@12:58 adl-ns= routes=ord(::->mk@8:21)
 12:40-12:42  expr  'mk' -> mk<n1::D>@8:21 found=mk@8:21 spec=DD@12:58 adl-ns= routes=ord(::->mk@8:21)
@@ -37,11 +37,11 @@
 17:4-17:6  nns  'n2' -> n2@10:11 in=explicit_arg@17:16 routes=ord(::->n2@10:11)
 17:8-17:9  type  'E' -> n2::E@10:44 q=17:4 in=explicit_arg@17:16 routes=qual(n2@10:11->n2::E@10:44)
 17:1-17:3  template  'DD' -> DD@12:58 in=explicit_arg@17:16
-19:38-19:39  expr  'f' -> (dependent) in=Variable@19:65 def=0+adl
+19:38-19:39  expr  'f' -> (dependent) in=Variable@19:65 held def=0+adl
 19:38-19:39  expr  'f' -> n2::f@10:62 spec=Variable@19:65 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:62)
 19:38-19:39  expr  'f' -> n2::f@10:62 key=default:Variable@19:65<n2::C>#1 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:62)
 19:43-19:44  type  'U' -> U@19:16 in=Variable@19:65
-19:40-19:42  expr  'mk' -> (dependent) in=Variable@19:65 def=1+adl
+19:40-19:42  expr  'mk' -> (dependent) in=Variable@19:65 held def=1+adl
 19:40-19:42  expr  'mk' def=mk@8:21
 19:40-19:42  expr  'mk' -> mk<n2::C>@8:21 found=mk@8:21 spec=Variable@19:65 adl-ns= routes=ord(::->mk@8:21)
 19:40-19:42  expr  'mk' -> mk<n2::C>@8:21 found=mk@8:21 key=default:Variable@19:65<n2::C>#1 adl-ns= routes=ord(::->mk@8:21)
@@ -49,11 +49,11 @@
 20:24-20:26  nns  'n2' -> n2@10:11 in=static_assert@20:1 routes=ord(::->n2@10:11)
 20:28-20:29  type  'C' -> n2::C@10:23 q=20:24 in=static_assert@20:1 routes=qual(n2@10:11->n2::C@10:23)
 20:15-20:23  expr  'Variable' -> Variable@19:65 found=Variable@19:65 in=static_assert@20:1
-21:38-21:39  expr  'f' -> (dependent) in=Alias@21:57 def=0+adl
+21:38-21:39  expr  'f' -> (dependent) in=Alias@21:57 held def=0+adl
 21:38-21:39  expr  'f' -> n1::f@9:62 spec=Alias@21:57 how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 21:38-21:39  expr  'f' -> n1::f@9:62 key=default:Alias@21:57<n1::A>#1 how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 21:43-21:44  type  'U' -> U@21:16 in=Alias@21:57
-21:40-21:42  expr  'mk' -> (dependent) in=Alias@21:57 def=1+adl
+21:40-21:42  expr  'mk' -> (dependent) in=Alias@21:57 held def=1+adl
 21:40-21:42  expr  'mk' def=mk@8:21
 21:40-21:42  expr  'mk' -> mk<n1::A>@8:21 found=mk@8:21 spec=Alias@21:57 adl-ns= routes=ord(::->mk@8:21)
 21:40-21:42  expr  'mk' -> mk<n1::A>@8:21 found=mk@8:21 key=default:Alias@21:57<n1::A>#1 adl-ns= routes=ord(::->mk@8:21)
@@ -63,10 +63,10 @@
 22:1-22:6  template  'Alias' -> Alias@21:57 in=alias@22:14
 24:29-24:30  type  'U' -> U@24:16 in=Trivial@24:39
 25:1-25:8  template  'Trivial' -> Trivial@24:39 in=trivial@25:14
-26:38-26:39  expr  'f' -> (dependent) in=function_default@26:53 def=0+adl
+26:38-26:39  expr  'f' -> (dependent) in=function_default@26:53 held def=0+adl
 26:38-26:39  expr  'f' -> n1::f@9:62 spec=function_default<n1::A, int>@26:53 how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 26:43-26:44  type  'U' -> U@26:16 in=function_default@26:53
-26:40-26:42  expr  'mk' -> (dependent) in=function_default@26:53 def=1+adl
+26:40-26:42  expr  'mk' -> (dependent) in=function_default@26:53 held def=1+adl
 26:40-26:42  expr  'mk' def=mk@8:21
 26:40-26:42  expr  'mk' -> mk<n1::A>@8:21 found=mk@8:21 spec=function_default<n1::A, int>@26:53 adl-ns= routes=ord(::->mk@8:21)
 26:51-26:52  type  'V' -> V@26:25 in=function_default@26:53

@@ -433,8 +433,33 @@ struct NsDecl {
     /// The lambda-expressions in the current declarator's initializer
     /// whose bodies, under a written return type, missed while the
     /// extent had not: read by the declarator unless the lambda-expression
-    /// is its whole initializer ([`Sema::ns_decl_release_lambda_body`]).
+    /// is its whole initializer ([`Sema::release_ns_lambda_body`]).
     lambda_bodies: Vec<ExprId>,
+}
+
+/// A lambda body's watch on the extent that holds its reads
+/// ([`Sema::hold_lambda_body`], WP-5089).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LambdaBodyHold {
+    /// The extent's depth and serial: released only while it is the
+    /// innermost open extent.
+    depth: u32,
+    serial: u32,
+    /// Whether the extent had missed at the body's start.
+    before: bool,
+    /// The extent's `charged` bit at the body's start, restored at its end.
+    charged: bool,
+    /// The extent is a namespace-scope declaration's, holding a body under
+    /// a written return type.
+    ns: bool,
+}
+
+impl LambdaBodyHold {
+    /// Whether the body is held out of a namespace-scope declaration's
+    /// extent ([`Sema::release_ns_lambda_body`]).
+    pub(crate) const fn is_ns(self) -> bool {
+        self.ns
+    }
 }
 
 /// A memoized computation's account in progress
@@ -716,6 +741,11 @@ struct Extent {
     /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
     /// records what the body reads, not what its evaluations' walks deny.
     body: bool,
+    /// Whether the extent was charged since the body of the innermost
+    /// lambda it holds began ([`Sema::hold_lambda_body`], WP-5089): unlike
+    /// `missed`, set by every charge, so a body's own miss is known
+    /// whatever the extent read before it.
+    charged: bool,
     /// Keyed substitutions the extent relied on whose verdict was not
     /// final yet (a target not committed, a cycle): resolved when the
     /// extent ends, an uncertified one charging it (rule K).
@@ -5756,6 +5786,7 @@ impl Sema<'_, '_> {
                 if let Some(ext) = self.key_scopes.extents.get_mut(target.index) {
                     let newly = !ext.missed;
                     ext.missed = true;
+                    ext.charged = true;
                     if newly {
                         // An open extent's miss is read like `extent_miss`
                         // (a class under its own open extent, WP-5055 r4):
@@ -5860,6 +5891,7 @@ impl Sema<'_, '_> {
             const_eval_depth: self.key_scopes.const_eval_stamps.len() as u32,
             entity: self.ast.first(entity),
             missed: false,
+            charged: false,
             serial,
             through: None,
             body: false,
@@ -17928,40 +17960,113 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// The start of the body of a lambda whose call operator's return type
-    /// is written: the body is not the closure's declaration, so it is
-    /// held out of the innermost namespace-scope declaration's extent, as
-    /// a function body is. Returns whether that extent had missed, for
-    /// [`Self::ns_decl_release_lambda_body`]; `None` when no such extent is
-    /// the innermost open one.
-    pub(crate) fn ns_decl_hold_lambda_body(&self) -> Option<bool> {
-        let i = self.ns_decl_innermost()?;
-        debug_assert_eq!(self.key_scopes.extents.len(), self.key_scopes.ns_decls[i].depth as usize);
-        self.key_scopes.extents.last().map(|e| e.missed)
+    /// The start of the body of a lambda (spec/ast.md §18.14.11, WP-5089):
+    /// the innermost open extent, when it is the holder of the body's
+    /// reads, is watched for the body's own miss
+    /// ([`Self::release_lambda_body`]). Under a written return type the
+    /// body is not the closure's declaration: it is held out of the
+    /// innermost namespace-scope declaration's extent, as a function body
+    /// is (`ns`). Under a deduced return type the extent is the closure's
+    /// own declaration extent. `None` when no extent holds the body's
+    /// reads.
+    pub(crate) fn hold_lambda_body(&mut self) -> Option<LambdaBodyHold> {
+        let ns = self.ns_decl_innermost().is_some();
+        if !ns && self.extent_holder() != ExtentHolder::Extent {
+            return None;
+        }
+        let depth = self.key_scopes.extents.len() as u32;
+        let e = self.key_scopes.extents.last_mut()?;
+        Some(LambdaBodyHold {
+            depth,
+            serial: e.serial,
+            before: e.missed,
+            charged: std::mem::replace(&mut e.charged, false),
+            ns,
+        })
+    }
+
+    /// Ends the watch `hold` ([`Self::hold_lambda_body`]) while its extent
+    /// is still the innermost open one: whether the body itself missed.
+    /// The extent's `charged` bit keeps the body's charge for an enclosing
+    /// lambda's watch.
+    fn take_lambda_body_charge(&mut self, hold: LambdaBodyHold) -> bool {
+        if self.key_scopes.extents.len() != hold.depth as usize {
+            return false;
+        }
+        let Some(e) = self.key_scopes.extents.last_mut() else { return false };
+        if e.serial != hold.serial {
+            return false;
+        }
+        let body = e.charged;
+        e.charged |= hold.charged;
+        body
+    }
+
+    /// The end of a body [`Self::hold_lambda_body`] watched outside a
+    /// namespace-scope declaration's extent (a body under a deduced return
+    /// type, before the closure's extent ends; a body under a written
+    /// return type in a class or another lambda's declaration), of the
+    /// lambda whose call operator is `call_op`; `formed`: the body did not
+    /// fail. A miss of the body itself puts the call operator in
+    /// `body_miss` (for a generic lambda, the call operator template's
+    /// pattern: a pattern bit, read by every specialization through its
+    /// pattern), so a constant evaluation that calls it charges, wherever
+    /// the closure came from, whether or not the call names it, and
+    /// whatever the extent read before the body (spec/ast.md §18.14.11,
+    /// WP-5089).
+    pub(crate) fn release_lambda_body(
+        &mut self,
+        hold: LambdaBodyHold,
+        call_op: Option<DeclId>,
+        formed: bool,
+    ) {
+        if self.take_lambda_body_charge(hold)
+            && formed
+            && let Some(c) = call_op
+        {
+            let _ = self.templ.body_miss.insert(self.ast.first(c));
+        }
     }
 
     /// The end of the lambda-expression `lambda` (`None` when its body
-    /// failed) whose body [`Self::ns_decl_hold_lambda_body`] held, the
-    /// extent having missed (`before`) at its start. A miss of the body
-    /// alone is kept aside: the declarator whose whole initializer the
-    /// lambda-expression is (a variable holding the closure) does not read
-    /// it, since its type is the closure's and its value the closure
-    /// object; any other declarator reads it (the body may be called in a
-    /// constant evaluation inside the declaration, an immediately invoked
-    /// lambda), and so does the declaration when the lambda is not in a
-    /// declarator's initializer. The body's miss itself goes to the
+    /// failed) whose body under a written return type
+    /// [`Self::hold_lambda_body`] held out of the innermost namespace-scope
+    /// declaration's extent. A miss of the body itself goes to the
     /// closure's call operator, static invoker and conversion function
-    /// ([`Self::insert_held_body_callers`]), so a call that names one of
-    /// them charges wherever the closure came from.
-    pub(crate) fn ns_decl_release_lambda_body(&mut self, before: bool, lambda: Option<ExprId>) {
+    /// ([`Self::insert_held_body_callers`]), so a use naming one (a call,
+    /// wherever the closure came from) charges, and to `body_miss` as in
+    /// [`Self::release_lambda_body`], whatever the declaration read before
+    /// the body and wherever the lambda-expression is written in it. The
+    /// declaration reads the miss too, unless the lambda-expression is in
+    /// a declarator's initializer: then the declarator whose whole
+    /// initializer it is (a variable holding the closure) does not read
+    /// it, since its type is the closure's and its value the closure
+    /// object, while any other declarator does (the body may be called in
+    /// a constant evaluation inside the declaration, an immediately
+    /// invoked lambda).
+    pub(crate) fn release_ns_lambda_body(
+        &mut self,
+        hold: LambdaBodyHold,
+        closure: DeclId,
+        call_op: Option<DeclId>,
+        lambda: Option<ExprId>,
+    ) {
         let Some(i) = self.ns_decl_innermost() else { return };
-        let in_init = self.key_scopes.ns_decls[i].at_init.is_some();
-        let Some(lambda) = lambda.filter(|_| in_init && !before) else { return };
-        let Some(e) = self.key_scopes.extents.last_mut() else { return };
-        if e.missed {
-            e.missed = false;
+        if !self.take_lambda_body_charge(hold) {
+            return;
+        }
+        let Some(lambda) = lambda else { return };
+        if self.key_scopes.ns_decls[i].at_init.is_some() {
+            if !hold.before
+                && let Some(e) = self.key_scopes.extents.last_mut()
+            {
+                e.missed = false;
+            }
             self.key_scopes.ns_decls[i].lambda_bodies.push(lambda);
-            self.insert_held_body_callers(lambda);
+        }
+        self.insert_held_body_callers(closure, call_op);
+        if let Some(c) = call_op {
+            let _ = self.templ.body_miss.insert(self.ast.first(c));
         }
     }
 
@@ -17971,9 +18076,7 @@ impl Sema<'_, '_> {
     /// lambda), in `extent_miss`. A use naming one (a call, an overload
     /// candidate, the conversion) charges; the closure type alone does not
     /// (spec/ast.md §18.14.11).
-    fn insert_held_body_callers(&mut self, lambda: ExprId) {
-        let data = self.ast.exprs.lambda(lambda);
-        let (closure, call_op) = (data.closure, data.call_op);
+    fn insert_held_body_callers(&mut self, closure: DeclId, call_op: Option<DeclId>) {
         let invoke = self.ast.symbols().intern("__invoke");
         let targets: Vec<DeclId> = self
             .ast

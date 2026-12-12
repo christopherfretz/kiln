@@ -1,4 +1,4 @@
-15:39-15:40  expr  'f' -> (dependent) in=Al@15:25 def=0+adl
+15:39-15:40  expr  'f' -> (dependent) in=Al@15:25 held def=0+adl
 15:39-15:40  expr  'f' -> n::f@13:5 spec=Al@15:25 how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@13:5)
 15:39-15:40  expr  'f' -> n::f@21:6 spec=Al@15:25 how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@21:6)
 15:39-15:40  expr  'f' -> n::f@13:5 key=alias:Al@15:25<n::List> how=adl adl-ns=n@11:11 adl-cls=n::List@12:8 adl-bring=n@11:11<-n::List@12:8 routes=adl-ns(n@11:11->n::f@13:5)

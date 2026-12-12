@@ -2,14 +2,14 @@
 17:54-17:55  type  'T' -> T@17:17 in=IC::value@17:56
 17:64-17:65  expr  'V' -> V@17:22 in=IC::value@17:56
 19:31-19:32  type  'T' -> T@19:17 in=t@19:33
-19:48-19:56  expr  'first_fn' -> (dependent) in=probe@19:25 def=0+adl
+19:48-19:56  expr  'first_fn' -> (dependent) in=probe@19:25 held def=0+adl
 19:48-19:56  expr  'first_fn' -> ns::first_fn@23:20 spec=probe<ns::Tag>@19:25 how=adl adl-ns=ns@18:11 adl-cls=ns::Tag@18:23 adl-bring=ns@18:11<-ns::Tag@18:23 routes=adl-ns(ns@18:11->ns::first_fn@23:20)
 19:48-19:56  expr  'first_fn' -> (unresolved) key=deduce:probe(type-parameter-0-0) -> decltype(first_fn(function-parameter-0-0:type-parameter-0-0) , 0) template<type-parameter-0-0><ns::Tag>#signature/e0 how=adl adl-ns=ns@18:11 adl-cls=ns::Tag@18:23 adl-bring=ns@18:11<-ns::Tag@18:23 routes=none failed
 19:57-19:58  expr  't' -> t@19:33 in=probe@19:25
 19:59-19:60  operator  ',' -> (dependent) in=probe@19:25 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 19:59-19:60  operator  ',' -> (builtin) spec=probe<ns::Tag>@19:25 how=builtin routes=none
 21:27-21:28  type  'T' -> T@21:17 in=t@21:29
-21:44-21:49  expr  'probe' -> (dependent) in=g@21:25 def=2+adl
+21:44-21:49  expr  'probe' -> (dependent) in=g@21:25 held def=2+adl
 21:44-21:49  expr  'probe' def=probe@19:25
 21:44-21:49  expr  'probe' def=probe@20:6
 21:44-21:49  expr  'probe' -> probe@20:6 spec=g<ns::Tag>@21:25 adl-ns=ns@18:11 adl-cls=ns::Tag@18:23 adl-bring=ns@18:11<-ns::Tag@18:23 routes=ord(::->probe@20:6)
@@ -21,7 +21,7 @@
 24:13-24:18  expr  'probe' -> probe<ns::Tag>@19:25 found=probe@19:25 in=after@24:5 adl-ns=ns@18:11 adl-cls=ns::Tag@18:23 adl-bring=ns@18:11<-ns::Tag@18:23 routes=ord(::->probe@19:25)
 24:19-24:21  nns  'ns' -> ns@18:11 in=after@24:5 routes=ord(::->ns@23:11)
 24:23-24:26  type  'Tag' -> ns::Tag@18:23 q=24:19 in=after@24:5 routes=qual(ns@18:11->ns::Tag@18:23)
-25:54-25:55  expr  'g' -> (dependent) in=A@25:26 def=1+adl
+25:54-25:55  expr  'g' -> (dependent) in=A@25:26 held def=1+adl
 25:54-25:55  expr  'g' def=g@21:25
 25:54-25:55  expr  'g' -> g<ns::Tag>@21:25 found=g@21:25 spec=A@25:26 adl-ns=ns@18:11 adl-cls=ns::Tag@18:23 adl-bring=ns@18:11<-ns::Tag@18:23 routes=ord(::->g@21:25)
 25:54-25:55  expr  'g' -> g<ns::Tag>@21:25 found=g@21:25 key=alias:A@25:26<ns::Tag> adl-ns=ns@18:11 adl-cls=ns::Tag@18:23 adl-bring=ns@18:11<-ns::Tag@18:23 routes=ord(::->g@21:25)

@@ -9453,7 +9453,25 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   (`act_on_call`, `written_spec_call_dependent`), recording
   `SUBST_DEPENDENT` when the parked outcome carries a key scope
   (§18.14.2, WP-4672), and so does a set that is not called (WP-3584). A
-  rebuild that fails reports per §18.9.3.
+  rebuild that fails reports per §18.9.3. A non-dependent overload set
+  whose written name the pattern recorded `DEPENDENT` because only its
+  use against a dependent target resolves it (an unqualified or
+  qualified function template name without explicit arguments, or an
+  overloaded function name, possibly under parentheses or `&`, passed to
+  a dependent call, initializing or cast to a dependent pointer type,
+  returned as one, or written as a non-type template argument for a
+  dependent parameter; [over.over], [temp.deduct.funcaddr],
+  [temp.deduct.call]/6) is not shared with the pattern while recording:
+  `Substituter::expr` and `Substituter::args` (a written template
+  argument list; a template parameter's default keeps its own rule,
+  §18.16.1) form it again for each specialization (the same
+  declarations, qualifier, explicit arguments and found declarations), so
+  the use that resolves it records the row as for any rebuilt set
+  (WP-5109). Recording off, such a set is shared, except one whose
+  naming class is a templated class (`&D::m` through `D<X>`), which is
+  formed again in every mode so the access check sees the instantiated
+  naming class (spec/sema-class.md): recording does not change which
+  sets are accepted.
 - **Qualifiers.** After a qualified name's row, the dependent
   components of the entry's qualifier chain are paired from the right
   with the substituted nested-name-specifier's components, and each
@@ -10984,6 +11002,95 @@ requires-clauses and enclosing-dependent names in generic lambdas
 (`found-pch`, `found-pch-include`) and through a module image and
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.
+
+#### 18.12.8 Whether a mangled type holds a dependent call (WP-5114)
+
+A refactoring client that respells the operands of a dependent call (to
+move a namespace, for example) needs to know whether the spelling can
+reach a symbol. clang uniques structurally equal dependent types per
+translation unit, and the first spelling wins: a call held by a mangled
+type (a `decltype` in a signature, a template argument, a
+noexcept-specifier) can be part of another template's mangled name, so
+respelling it can change that symbol. A call in a function body is held
+by no mangled type, and respelling it changes no symbol.
+
+**The record.** The callee name of each dependent call (an unqualified
+name, with or without argument-dependent lookup on a dependent argument,
+a qualified name, or a dependent member name: the pattern entry of the
+callee, §18.12.4.1) gets a record in `WrittenRef::extra_flags`:
+`REF_DEPENDENT_CALL` says the record is there and `REF_CALL_HELD`
+whether the call is held. `WrittenRef::held_by_mangled_type()` reads it:
+`None` for an entry that is not the callee of a dependent call (a
+resolved name, a dependent operator, §18.13), `Some(false)` when no
+mangled type holds the call and `Some(true)` when one may. The record is
+made when `act_on_call` builds the call in the template definition, not
+during instantiation, and the first record stands; resolving the entry
+(`set_target`, `resolve`) drops it.
+
+**The positions.** The parser counts the constructs being parsed whose
+expressions a mangled type may hold (`Sema::mangled_types`): a
+decl-specifier-seq, a declarator (its parameter clause, array bounds,
+trailing return type), a type-id, the operand of `decltype` or `typeof`,
+a template argument list, a template head, a noexcept-specifier and a
+requires-clause. A function body with its ctor-initializer, a lambda's
+body and a default member initializer start an unmangled region
+(`Sema::unmangled_region`); a class's member-specification starts a
+region that is not known to be unmangled. An unmangled region started
+while the count is not 0 (a lambda's body in a `decltype` operand) keeps
+the count and is a held region (`Sema::held_region`): everything in it,
+the regions nested in it included, stays held.
+A call is held when the count is not 0 or the innermost region is not an
+unmangled one. So:
+
+- held: a parameter type, a leading or trailing return type, a template
+  argument (`Box<sizeof(f(T{}))>`), an alias template's type (it reaches
+  every signature that names it), a noexcept-specifier, a
+  requires-clause, a default template argument, a partial
+  specialization's arguments, a base-specifier, and inside a body a
+  local `decltype` and a generic lambda's return type;
+- not held: a statement or expression of a function body, a lambda's
+  body, a default member initializer;
+- fail closed (held): every position not known to be unmangled, such as
+  a variable template's initializer, a default argument, a static data
+  member's initializer and a namespace-scope initializer. Every region
+  inside a mangled type stays held (the held region is sticky): a lambda's
+  body in a `decltype` operand, and a local class's member functions and
+  default member initializers in that body. Lambdas are never
+  equivalent ([temp.over.link]/5), so this over-reports; it is the
+  fail-closed answer for a rare position.
+
+**The dump.** A held call's entry line prints `held` after `in=` (and
+after `dep-lookup=`, §18.9.1), before `routes=` and `def=`; a call that is
+not held prints nothing, so the dump of a body is unchanged.
+
+**Carriage.** The two bits are in the entry's `extra_flags`, which the
+PCH section (§18.10.1) and the image's `refs` section (spec/modules.md
+§11.11) already carry; both validate on read that `REF_CALL_HELD` comes
+with `REF_DEPENDENT_CALL` and that `REF_DEPENDENT_CALL` is on a
+`REF_DEPENDENT` entry without an entity. The parse-time state
+(`mangled_types`, `unmangled_region`) is transient: it is at rest (0,
+`false`) between top-level declarations, where a snapshot is taken. PCH
+`FORMAT_VERSION` 315, `IMAGE_VERSION` 201.
+
+**Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
+(`dependent_call_record_round_trips_and_validates`: the first record
+stands, round trip, dropped on resolve, invalid combinations rejected),
+`crates/kiln_parse/tests/written_refs.rs`
+(`dependent_calls_record_whether_a_mangled_type_holds_them`: every site
+of `dependent-call-held.cpp` at compat 19 and 22), and
+`tests/conformance/written_refs/dependent-call-held.cpp`, reduced from
+real code: five call shapes through a qualified namespace in member
+template bodies (a cast in a `return`, an assignment, a copy-init and a
+direct-init variable, an `if` condition) and the body, default member
+initializer, argument-dependent and lambda-body twins are not held; the
+twins in a parameter type, leading and trailing return types, a
+template argument, an alias reaching a signature, a noexcept-specifier,
+a requires-clause, an argument-dependent call in a return type, a
+generic lambda's return type and a local `decltype`, and the
+fail-closed variable template initializer and default argument, are
+held. The other goldens of the corpus gain `held` on their held calls
+only. PCH and module-image carriage is checked by `written_refs_carry`
+over the corpus (§18.10.1).
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
@@ -13983,24 +14090,46 @@ Over-reporting is acceptable; under-reporting is a defect.
   non-dependent read made while parsing a template pattern at a point that is not itself a
   namespace-scope declaration head. That is: a
   function-template default argument or requires-clause; a template-head default argument; a concept
-  definition; a function body under a written return type; and the body of a call operator that is
-  specialized after the declaration containing its lambda-expression has ended. The last clause is
-  the generic-lambda boundary: what matters is whether the call operator's specialization is
-  instantiated while the containing declaration's extent is still open, not where the lambda is
-  written; a generic lambda's non-dependent body reads are otherwise charged only when they are the
-  translation unit's first read of that part. A call through a `constexpr` variable or static data
-  member holding a closure charges whatever the body reads (conservative: a clean closure charges
-  too), so it is no evidence for that boundary. A constant evaluation that calls a function walks its
-  body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
+  definition; and a function body under a written return type. The body of a call operator that is
+  specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
+  wherever the lambda is written) is not held by that declaration either, but it is no gap outside a
+  concept definition: every specialization reads its pattern's bit (pattern bits, below), and a
+  constant evaluation that calls it walks its body (WP-4641), so its readers charge in every order.
+  A call through a `constexpr` variable or static data member holding a closure charges whatever the
+  body reads (conservative: a clean closure charges too). A constant evaluation that calls a function
+  walks its body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
   lambda in a template-head default argument and a generic lambda's body (other than one in a concept
-  definition) charge the key that evaluates the call, conservatively. A class template's member declarations are held by
+  definition) charge the key that evaluates the call, conservatively.
+  **Pattern bits** (WP-5089, the pilot of the mechanism for template patterns). A lambda's body is
+  watched from its start to its end on the extent that holds its reads: under a written return type
+  the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
+  another open extent that is the holder (a class's, an enclosing closure's); under a deduced return
+  type the closure's own declaration extent. A charge that extent takes in that span is the body's own
+  miss, whatever the extent had taken before. It puts the call operator's first declaration in
+  `body_miss`: for a generic lambda (an `auto` parameter, a C++23 explicit object parameter) the
+  pattern of the call operator template, which every specialization reads through its pattern, so a
+  constant evaluation that calls the operator or any of its specializations charges, whether or not
+  the call names it (an overloaded `operator()` on a closure object whose type came from a default
+  template argument names nothing a naming probe sees). Under a namespace-scope declaration the call
+  operator (and its template), static invoker and conversion function also go to `extent_miss`,
+  wherever the lambda-expression is written in the declaration (an initializer, a template-head
+  default argument, an alias-declaration's type), so a use naming one charges. The bits are carried
+  by `body_miss` and `extent_miss` (PCH snapshots and module images): no format change. Not covered:
+  a body read that raises no charge where it is written (an unproved form over a part an earlier read
+  already formed, such as `noexcept` over an exception specification already instantiated) sets no
+  bit; only an evaluation's body closure re-checks it, and so a concept definition's reader of such a
+  body is the concept-definition clause above (as for a non-generic lambda or a plain constraint: the
+  satisfaction key under the reader charges in every order, the reader itself only when the body's
+  read was the first of its part). The bit is read where `body_miss` is read for any function (a
+  constant evaluation's body closure, a written body's pattern check); a use that does not evaluate
+  the call reads the callers' `extent_miss` bits only. A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
   enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
   explicit or partial specialization declared by a missed argument (complete until that argument
   selects it, then charged). Planned: pattern bits for the
-  remaining "not held" clauses (the generic call operator template included). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  remaining "not held" clauses (template members and heads, concept definitions). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
   template-head default argument, a concept definition), which no bit records. A type trait the walk
@@ -14079,7 +14208,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
   Not covered: a lambda's call operator defined outside every `constexpr`
-  body (a namespace-scope lambda), and a namespace-scope variable's
+  body (a namespace-scope lambda) has no body extent (its body's own miss
+  is the pattern bit above, WP-5089), and a namespace-scope variable's
   initializer. A
   specialization's own completion is linked as for any other read. The class's own `BaseClause` key
   holds a charge of its base-specifier choice and the class stays out of `extent_miss` (D2), so a
@@ -15889,7 +16019,15 @@ its original lookup's provenance through early single-specialization
 resolution and through `[over.over]/1` retargeting (both at parse time and
 on `SpecRef`/`SubstRef` rows during template instantiation, WP-4964,
 WP-5027; tests: `tests/conformance/written_refs/template-id-value-routes.cpp`,
-`tests/conformance/written_refs/nttp-template-id-retarget.cpp`). Multi-template
+`tests/conformance/written_refs/nttp-template-id-retarget.cpp`). A function
+template (with or without explicit specializations) or an overloaded function
+named as a value without explicit arguments, or with explicit arguments that
+deduce the rest from a call argument's parameter, carries the same ordinary or
+qualified routes; inside a template body, when only a dependent target
+resolves the name, each specialization's `SpecRef`/`SubstRef` row names the
+selected function (an explicit specialization included) with the pattern
+lookup's routes (§18.9.4, WP-5109; test:
+`tests/conformance/written_refs/template-name-value-routes.cpp`). Multi-template
 function template-ids in NTTP default arguments stay `UnresolvedLookupExpr`
 ([temp.param]/13, [over.over]/1; WP-5035): a non-dependent default's entry
 remains `DEPENDENT` with its definition set (`def=N`, `RouteState::NotInScope`)
@@ -15905,7 +16043,10 @@ routes cannot be proved complete, the set stays fail-closed
 inside a template body whose target type remains dependent and may
 retarget to a different template across instantiations, an unqualified
 member template exposed to a dependent base, and template-ids without
-original lookup provenance (such as typo-corrected names).
+original lookup provenance (such as typo-corrected names). A member
+template named as a value in a class template with a dependent base beside
+the base declaring it stays `Incomplete` on each specialization's row
+(WP-5109).
 
 **Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536, WP-4730, WP-4789, WP-4795).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
