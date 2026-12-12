@@ -219,6 +219,19 @@ impl Sema<'_, '_> {
         target: QualType,
         at: Loc,
     ) -> Result<ExprId, ConvError> {
+        // The call is a use the source does not write (spec/ast.md
+        // §29.6.4).
+        self.odr_implicit(|s| s.conversion_function_call_inner(e, f, found, target, at))
+    }
+
+    fn conversion_function_call_inner(
+        &mut self,
+        e: ExprId,
+        f: kiln_ast::DeclId,
+        found: kiln_ast::DeclId,
+        target: QualType,
+        at: Loc,
+    ) -> Result<ExprId, ConvError> {
         let loc = self.eloc(e);
         let src = self.ety(e);
         let class = self.ast.types.as_record(src).and_then(|r| self.ast.definition(r)).unwrap_or(f);

@@ -952,6 +952,7 @@ impl Sema<'_, '_> {
         let pending = std::mem::take(&mut self.pending_odr);
         for r in pending {
             let d = self.ast.exprs.decl(r);
+            let kind = self.pending_odr_kind(r);
             // A structured binding named through a by-copy capture
             // (pushed by `build_decl_ref`; already odr-used).
             if self.ast.decls.get(d).kind() == DeclKind::Binding {
@@ -972,7 +973,7 @@ impl Sema<'_, '_> {
             let at = self.eloc(r);
             if !self.in_discarded_statement() {
                 if !self.defer_default_use(d, at) {
-                    self.mark_used_as(d, Some(at), kiln_ast::odr_uses::OdrUseKind::Named);
+                    self.mark_used_as(d, Some(at), kind);
                 }
                 self.module_note_odr_use(d, at);
                 self.note_undefined_use(d, at);
@@ -3395,9 +3396,13 @@ impl Sema<'_, '_> {
         } else if self.unevaluated == 0
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
+            // A local of the template being defined is answered through
+            // its instantiations; a block-scope variable of a function
+            // that is not a template (named from a generic lambda in it)
+            // has its own answer.
             if n.kind() == DeclKind::Var
                 && self.ast.odr_uses.is_on()
-                && !self.ast.is_function_local(d)
+                && !(self.ast.is_function_local(d) && n.has(DeclFlags::DEPENDENT_CTX))
                 && !self.in_discarded_statement()
             {
                 let at = self.eloc(e);
@@ -3425,11 +3430,25 @@ impl Sema<'_, '_> {
             && !self.var_has_init(d)
     }
 
+    /// The record kind of the pending odr-use `r` ([`Sema::queue_var_odr_use`]).
+    fn pending_odr_kind(&mut self, r: ExprId) -> kiln_ast::odr_uses::OdrUseKind {
+        if !self.odr_implicit_refs.is_empty() && self.odr_implicit_refs.remove(&r) {
+            kiln_ast::odr_uses::OdrUseKind::Implicit
+        } else {
+            kiln_ast::odr_uses::OdrUseKind::Named
+        }
+    }
+
     /// Queues the use of a variable or static data member for the end of
     /// its full-expression, after instantiating the initializer if needed.
     pub(crate) fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
         if ref_init_missing && self.var_has_init(d) {
             self.ref_odr_at_build.insert(e);
+        }
+        if self.ast.odr_uses.is_on()
+            && self.odr_name_kind() == kiln_ast::odr_uses::OdrUseKind::Implicit
+        {
+            self.odr_implicit_refs.insert(e);
         }
         self.pending_odr.push(e);
     }

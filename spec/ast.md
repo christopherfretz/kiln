@@ -20125,8 +20125,8 @@ odr kinds: any of them makes the entity used.
 
 | kind | spelling | meaning |
 |---|---|---|
-| `Named` | `named` | An id-expression, qualified name or member access names the entity: a call, an address, a reference binding, an odr-use of a variable. Member calls that sema builds for a protocol (range-`for` members, coroutine promise functions, a contextual conversion) carry it too. |
-| `Implicit` | `implicit` | Selected with no name of its own: an operator function, a conversion, a constructor or destructor of an object, temporary, base, member, array element, argument, or thrown or caught object, an allocation or deallocation function, a `cleanup` function, an inherited constructor, a member a defaulted function uses |
+| `Named` | `named` | The source writes the name: an id-expression, qualified name or class member access names the entity in a call, an address, a reference binding or an odr-use of a variable |
+| `Implicit` | `implicit` | A use sema builds and the source does not write: an overloaded operator, a conversion function (contextual, as in `if (c)` and `!s`, and the conversion of a surrogate call) or converting constructor, a literal operator, a constructor or destructor of an object, temporary, base, member, array element, by-value argument, or thrown or caught object, an assignment operator a defaulted one uses, an allocation or deallocation function of `new` or `delete` (the promise's `operator new` included), `begin` and `end` of a range-based `for` (members and non-members found by argument-dependent lookup) and the operators on its iterator, `get` of a structured binding, the coroutine protocol functions (the promise's functions and the awaiter's `await_ready`, `await_suspend` and `await_resume`), a `cleanup` function, a member a defaulted comparison selects, an inherited constructor |
 | `DefaultArg` | `default-arg` | Named in a default argument that a call uses. The holder is the calling function. |
 | `DefaultMemberInit` | `default-member-init` | Named in a default member initializer that an initialization uses |
 | `Reflection` | `reflection` | A reflection operation took the address or the value |
@@ -20156,24 +20156,32 @@ odr kinds: any of them makes the entity used.
 - **D2.** A member `operator new` or `operator delete` of class `C` is
   used when the unit defines a constructor of `C` or of a class derived
   from `C`. A deallocation function is also used when the unit defines
-  such a destructor. A replaceable global allocation or deallocation
-  function (namespace scope, no placement parameter) is used when the
-  unit defines any constructor (for deallocation, also any destructor).
-  Implicit and instantiated definitions count. The clause does not run
-  the lookup.
+  such a destructor. The witness is the first such definition, of `C`
+  or of a class derived from it. A replaceable global allocation or
+  deallocation function (namespace scope, no placement parameter) is used
+  when the unit defines any constructor (for deallocation, also any
+  destructor), with the first of the unit as the witness. Implicit and
+  instantiated definitions count. The clause does not run the lookup.
 - **D3.** A name resolved in a potentially-evaluated position of a
   template definition is a pattern witness. The witness is formed in the
   template-definition branch of the mark site, outside a statement
   already known to be discarded. Its unit is the outermost function that
   encloses the naming. Until the units are tracked, every pattern witness
   gives `PatternUnheld`, which is used. A pattern witness alone sets
-  `pattern` and the kind `Pattern`.
+  `pattern` and the kind `Pattern`. A witness is formed for a function
+  and for a variable that is not a local of the template being defined:
+  a block-scope variable of a function that is not a template, named
+  from a generic lambda in it, has its own answer.
 - **Roll-up.** A record with an odr kind on a specialization, or on a
   member of one, is also made on the end of its `instantiated_from`
-  chain, with kind `ViaSpecialization`. A query on the declaration that
-  the source wrote (the function template's pattern, the member of the
-  class template) is then one lookup. An explicit specialization has no
-  such link and is its own entity.
+  chain, with kind `ViaSpecialization`. The derived clauses roll up the
+  same way. The call operator of a closure type that an instantiation
+  rebuilt continues the chain to the pattern closure's call operator
+  (`OdrUses::note_closure_pattern`), which `instantiated_from` does not
+  link. A query on the declaration that the source wrote (the function
+  template's pattern, the member of the class template, the closure
+  written in either) is then one lookup. An explicit specialization has
+  no such link and is its own entity.
 
 A template definition odr-uses nothing ([temp.inst]). A use that only
 instantiations have is recorded when the specialization's definition is
@@ -20265,6 +20273,9 @@ passes. A module built in process for an importer records nothing.
 - `crates/kiln_parse/tests/odr_uses.rs`: the probe table. Each annotated
   entity of `odr_uses/probes.cpp` is checked against the standard's
   answer. The test reports how many answers are exact, over-approximate
-  and `Unknown`, and fails on any under-approximation.
+  and `Unknown`, and fails on any under-approximation. The same file pins
+  the roll-up of D3 and of closure call operators, the D3 witness of a
+  local of a function that is not a template, the `Implicit` protocol
+  uses and the per-class D2 witness, each at both levels.
 - `xtask` `odr_use_lint` (lint V3): `DeclFlags::USED` is written only in
   `crates/kiln_sema/src/odr_uses.rs`.

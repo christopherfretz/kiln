@@ -227,7 +227,8 @@ impl Sema<'_, '_> {
     /// id-expression, a qualified name, a class member access, a
     /// template-id): the record's kind is `Named` (spec/sema.md §5.2).
     pub(crate) fn mark_function_named(&mut self, f: DeclId, loc: Loc) {
-        self.mark_function_referenced_as(f, loc, OdrUseKind::Named);
+        let kind = self.odr_name_kind();
+        self.mark_function_referenced_as(f, loc, kind);
     }
 
     /// [`Sema::mark_function_referenced`] with the kind of the odr-use

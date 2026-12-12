@@ -426,7 +426,9 @@ impl Sema<'_, '_> {
         let tl = self.token_less_rollback_mark();
         let expr_mark = self.ast.exprs.len();
         let mut range_attempts = Vec::new();
-        let res = self.build_for_range_inner(parts, &mut range_attempts);
+        // The functions are uses the source does not write (spec/ast.md
+        // §29.6.4).
+        let res = self.odr_implicit(|s| s.build_for_range_inner(parts, &mut range_attempts));
         if res.is_none() {
             self.rollback_token_less(tl);
             let mut drained = range_attempts;

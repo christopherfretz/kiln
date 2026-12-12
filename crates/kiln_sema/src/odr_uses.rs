@@ -33,6 +33,29 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Runs `f`, which builds a use the source does not write (a
+    /// range-based `for`'s functions, a structured binding's `get`, the
+    /// coroutine protocol, a conversion function or literal operator
+    /// call): the names it resolves at this instantiation depth are
+    /// recorded `Implicit` (spec/ast.md §29.6.4). An instantiation `f`
+    /// runs is deeper, so its own names stay `Named`.
+    pub(crate) fn odr_implicit<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved = self.odr_implicit_at.replace(self.inst.stack.len());
+        let r = f(self);
+        self.odr_implicit_at = saved;
+        r
+    }
+
+    /// The kind of a record for a name resolved now: `Implicit` inside
+    /// [`Sema::odr_implicit`] at its depth, else `Named`.
+    pub(crate) fn odr_name_kind(&self) -> OdrUseKind {
+        if self.odr_implicit_at == Some(self.inst.stack.len()) {
+            OdrUseKind::Implicit
+        } else {
+            OdrUseKind::Named
+        }
+    }
+
     /// The holder of a record made now (spec/ast.md §29.6.3): the
     /// function whose body, mem-initializers or default arguments are
     /// being analysed (a lambda's call operator, an implicitly defined

@@ -8184,6 +8184,7 @@ bit, diagnostic and IR is the same.
 | `mark_function_referenced` → `mark_used_at` | `Implicit` by default |
 | `mark_function_named`: `build_decl_ref`, the four member-access sites in `class/member_expr.rs`, a template-id's use, an address template argument, the instantiation walk of a kept `DeclRefExpr` or `MemberExpr` (`reference_shared_decl`) | `Named` |
 | the variable decision at the end of a full-expression (`act_on_full_expr_in`, after the potential results) | `Named` |
+| either of the two rows above, for a name resolved inside `Sema::odr_implicit` at its instantiation depth: a range-based `for`'s `begin`/`end` (`build_for_range`), a structured binding's `get` (`decompose_tuple_binding`), the coroutine protocol (the parameter moves, the promise, its calls and the awaiter's, the suspends, `operator new` and `delete`, the body's statements), a conversion function call (`conversion_function_call`: contextual and surrogate-call conversions included) and a literal operator call (`udl_call`, `udl_template_call`) | `Implicit` |
 | the replay of a default argument's deferred marks (`queue_default_arg_uses`) | `DefaultArg` |
 | reflection (`meta/value.rs`, `meta/mod.rs`) | `Reflection` |
 | a library function called through its builtin; the copy helper and parameter of a defaulted member; a `cleanup` function; a defaulted comparison's members; labels and the range variable of a range-based `for` (these two are not entities) | `Implicit` |
@@ -8197,7 +8198,8 @@ bit, diagnostic and IR is the same.
   the function's own body, records `Recursive`.
 - The template-definition branches of `mark_function_referenced` and
   `build_decl_ref` record a pattern witness (`note_odr_pattern`) for a
-  function, and for a variable that is not local. Neither branch records
+  function, and for a variable that is not a local of the template being
+  defined (a local with `DEPENDENT_CTX`). Neither branch records
   in an unevaluated operand or a statement already known to be
   discarded. The witness's unit is the outermost function that encloses
   the naming.

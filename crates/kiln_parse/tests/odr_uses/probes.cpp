@@ -567,6 +567,15 @@ NPoly &n_poly();                                // @Y "n_poly()"
 int n_nx();                                     // @N "n_nx()"
 constexpr int n_sa() { return 1; }              // @Y "n_sa()"
 struct NP { void mf2(); };                      // @Y "NP::mf2()"
+template <class T> void n_clean_t(int *) {}     // @Y "n_clean_t(int *)"
+template <class T> int n_vt{};                  // @Y "n_vt"
+template <class T> struct NQ {
+  static int s;                                 // @Y "NQ::s"
+  static constexpr int n() { return 2; }        // @Y "NQ::n()"
+};
+template <class T> int NQ<T>::s;
+template <class T> constexpr int n_sz() { return 3; } // @Y "n_sz()"
+template <int *> struct NX {};
 template <class T> int n_tmpl(T t) {
   n_call();
   void (*a)() = &n_addr;
@@ -606,8 +615,14 @@ template <class T> int n_tmpl(T t) {
   static_assert(n_sa() == 1);
   void (NP::*pm)() = &NP::mf2;
   (void)pm;
+  int c2 __attribute__((cleanup(n_clean_t<int>))) = 0;
+  NX<&n_vt<int>> nx1;
+  NX<&NQ<int>::s> nx2;
+  int arr2[n_sz<int>()];
+  int arr3[NQ<int>::n()];
+  (void)nx1; (void)nx2; (void)arr2; (void)arr3;
   (void)a; (void)r; (void)arr; (void)na; (void)t;
-  return x + c + si + y + n_ret();
+  return x + c + c2 + si + y + n_ret();
 }
 int g6_instantiated() { return n_tmpl(0); }
 

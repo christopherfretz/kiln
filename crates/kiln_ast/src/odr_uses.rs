@@ -339,6 +339,10 @@ pub struct OdrUses {
     /// The fields (first declarations) whose default member initializer
     /// an initialization consumed (`Builder::default_init`).
     dmi_consumed: FxHashSet<DeclId>,
+    /// The call operator of a closure type rebuilt by an instantiation
+    /// (first declaration) -> the pattern closure's call operator: the
+    /// link `instantiated_from` does not make, followed by the roll-up.
+    closure_patterns: FxHashMap<DeclId, DeclId>,
     /// Records made, a measurement.
     marks: u64,
     /// A cache of the records above, recomputed after a restore.
@@ -459,6 +463,18 @@ impl OdrUses {
         }
     }
 
+    /// Links the call operator `inst` of a closure type an instantiation
+    /// rebuilt to the pattern closure's call operator `pattern` (both
+    /// first declarations), for the roll-up ([`pattern_end`]).
+    pub fn note_closure_pattern(&mut self, inst: DeclId, pattern: DeclId) {
+        if self.on && inst != pattern {
+            self.closure_patterns.insert(inst, pattern);
+            if self.derived.get().is_some() {
+                self.derived = OnceLock::new();
+            }
+        }
+    }
+
     fn derived(&self, ast: &Ast) -> &Derived {
         self.derived.get_or_init(|| Derived::compute(ast, self))
     }
@@ -482,7 +498,8 @@ impl Derived {
         // (`PatternInstantiated`), or when it has no tracked unit
         // (`PatternUnheld`, fail-closed). A unit that is not itself
         // templated (a generic lambda in an ordinary function) counts as
-        // instantiated.
+        // instantiated. The end of the entity's `instantiated_from` chain
+        // is used too (`ViaSpecialization`), as for D1 and D2.
         for p in &rec.patterns {
             let kind = match p.unit {
                 None => OdrUseKind::PatternUnheld,
@@ -499,9 +516,12 @@ impl Derived {
         }
         // D2: the classes a constructor (destructor) definition of this
         // unit uses the allocation (deallocation) functions of: its own
-        // class and, closed over the bases, every base.
-        let mut ctor_classes: FxHashSet<DeclId> = FxHashSet::default();
-        let mut dtor_classes: FxHashSet<DeclId> = FxHashSet::default();
+        // class and, closed over the bases, every base. Each class keeps
+        // the first such definition of itself or of a class derived from
+        // it as its witness; a replaceable global function takes the
+        // first of the unit.
+        let mut ctor_classes: FxHashMap<DeclId, Loc> = FxHashMap::default();
+        let mut dtor_classes: FxHashMap<DeclId, Loc> = FxHashMap::default();
         let mut ctor_witness = None;
         let mut dtor_witness = None;
         let mut d1: Vec<DeclId> = Vec::new();
@@ -541,9 +561,8 @@ impl Derived {
                 (&mut dtor_classes, &mut dtor_witness)
             };
             any.get_or_insert(at);
-            close_over_bases(ast, ast.first(class), set);
+            close_over_bases(ast, ast.first(class), at, set);
         }
-        let ctor_at = |c: DeclId| ctor_classes.contains(&c).then_some(());
         for f in d1 {
             if templated(ast, f) {
                 continue;
@@ -562,9 +581,10 @@ impl Derived {
             let member = ctx.is_some_and(|c| crate::assoc::is_class_kind(ast.decls.get(c).kind()));
             let hit = if member {
                 let c = ctx.expect("checked");
-                ctor_at(c).and(ctor_witness).or_else(|| {
-                    if dealloc && dtor_classes.contains(&c) { dtor_witness } else { None }
-                })
+                ctor_classes
+                    .get(&c)
+                    .copied()
+                    .or_else(|| if dealloc { dtor_classes.get(&c).copied() } else { None })
             } else if replaceable_global(ast, f) {
                 ctor_witness.or(if dealloc { dtor_witness } else { None })
             } else {
@@ -595,11 +615,19 @@ fn put_derived(
 }
 
 /// The end of the `instantiated_from` chain of first declaration `f`, as
-/// first declarations (`f` itself when it was not instantiated).
+/// first declarations (`f` itself when it was not instantiated). The call
+/// operator of a closure type an instantiation rebuilt continues to the
+/// pattern closure's ([`OdrUses::note_closure_pattern`]).
 pub fn pattern_end(ast: &Ast, f: DeclId) -> DeclId {
     let mut p = f;
     for _ in 0..64 {
-        let Some(q) = ast.instantiated_from(p).map(|q| ast.first(q)) else { break };
+        let Some(q) = ast
+            .instantiated_from(p)
+            .map(|q| ast.first(q))
+            .or_else(|| ast.odr_uses.closure_patterns.get(&p).copied())
+        else {
+            break;
+        };
         if q == p {
             break;
         }
@@ -624,13 +652,15 @@ fn templated_unit(ast: &Ast, u: DeclId) -> bool {
         || ast.redecls_of(u).any(|r| ast.described_template(r).is_some() || templated(ast, r))
 }
 
-/// Adds class `c` and every base of it, transitively, to `set`.
-fn close_over_bases(ast: &Ast, c: DeclId, set: &mut FxHashSet<DeclId>) {
+/// Adds class `c` and every base of it, transitively, to `set` with
+/// witness `at`, keeping the witness of a class already there.
+fn close_over_bases(ast: &Ast, c: DeclId, at: Loc, set: &mut FxHashMap<DeclId, Loc>) {
     let mut stack = vec![c];
     while let Some(c) = stack.pop() {
-        if !set.insert(c) {
+        if set.contains_key(&c) {
             continue;
         }
+        set.insert(c, at);
         let Some(def) = ast.definition(c) else { continue };
         for b in ast.decls.bases(def, &ast.lists) {
             if let Some(r) = ast.types.as_record(b.ty) {

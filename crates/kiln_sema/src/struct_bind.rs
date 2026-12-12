@@ -980,7 +980,8 @@ impl Sema<'_, '_> {
             if !self.push_inst_frame(FrameKind::BindingInit, b, b, loc) {
                 return false;
             }
-            let r = self.decompose_tuple_binding(&tc, i, b);
+            // `get` is a use the source does not write (spec/ast.md §29.6.4).
+            let r = self.odr_implicit(|s| s.decompose_tuple_binding(&tc, i, b));
             self.pop_inst_frame();
             match r {
                 Some(true) => {}
