@@ -2008,6 +2008,16 @@ pub struct ColdDeclData {
     /// (`Ast::closure_owner`, spec/ast.md §5.9; WP-2023). Independent of
     /// the mangling context (`LambdaMangling`).
     pub closure_owner: ColdMap<DeclId, DeclId>,
+    /// The first declaration outside any templated class of an entity (a
+    /// template through its pattern) -> the friend of a templated class's
+    /// pattern that declared the entity first and keys it
+    /// (`Ast::link_after_pattern_friend`, `Ast::entity_key`, spec/ast.md
+    /// §4.4; WP-5134). An identity relation only: no redeclaration group
+    /// reads it. 1:1 and insert-only.
+    pub pattern_friend_key: ColdMap<DeclId, DeclId>,
+    /// The inverse of `pattern_friend_key` (a friend keys one chain;
+    /// `Ast::pattern_friend_declared`).
+    pub pattern_friend_keyed: ColdMap<DeclId, DeclId>,
     /// The namespace definition (one opening of `ctx`'s namespace) a
     /// namespace-scope declaration belongs to when that is not `ctx`
     /// (`DeclArena::written_ns`, spec/ast.md §4.2; WP-2725): the latest
@@ -2091,6 +2101,8 @@ impl Default for ColdDeclData {
             compound_literal: ColdMap::new("compound_literal"),
             init_fp: ColdMap::new("init_fp"),
             closure_owner: ColdMap::new("closure_owner"),
+            pattern_friend_key: ColdMap::new("pattern_friend_key"),
+            pattern_friend_keyed: ColdMap::new("pattern_friend_keyed"),
             written_ns: ColdMap::new("written_ns"),
             friend_form: ColdMap::new("friend_form"),
             friend_spec_locs: ColdMap::new("friend_spec_locs"),
@@ -2104,7 +2116,7 @@ impl Default for ColdDeclData {
 }
 
 impl ColdDeclData {
-    fn rows(&self) -> [MemRow; 44] {
+    fn rows(&self) -> [MemRow; 46] {
         [
             self.lexical_ctx.mem_row(),
             self.written_ns.mem_row(),
@@ -2143,6 +2155,8 @@ impl ColdDeclData {
             self.compound_literal.mem_row(),
             self.init_fp.mem_row(),
             self.closure_owner.mem_row(),
+            self.pattern_friend_key.mem_row(),
+            self.pattern_friend_keyed.mem_row(),
             self.friend_form.mem_row(),
             self.friend_spec_locs.mem_row(),
             self.friend_bindings.mem_row(),
@@ -2636,6 +2650,31 @@ impl DeclArena {
     pub(crate) fn mark_first(&mut self, d: DeclId) {
         let n = &mut self.nodes[d.index() as usize];
         n.misc = n.misc.with_field(14, 1, 1);
+    }
+
+    /// Clears `d`'s first mark (a template whose pattern
+    /// [`crate::Ast::link_pattern_friend`] linked, WP-5134).
+    pub(crate) fn unmark_first(&mut self, d: DeclId) {
+        let n = &mut self.nodes[d.index() as usize];
+        n.misc = n.misc.with_field(14, 1, 0);
+    }
+
+    /// Replaces the redeclaration link of redeclarable `d` and clears its
+    /// first mark ([`crate::Ast::link_pattern_friend`], WP-5134).
+    pub(crate) fn relink_redecl(&mut self, d: DeclId, link: Redecl) {
+        let n = self.nodes[d.index() as usize];
+        let i = n.data as usize;
+        match n.kind.payload() {
+            PayloadClass::Function => self.functions[i].redecl = link,
+            PayloadClass::Var => self.vars[i].redecl = link,
+            PayloadClass::Record => self.records[i].redecl = link,
+            PayloadClass::Enum => self.enums[i].redecl = link,
+            PayloadClass::Typedef => self.typedefs[i].redecl = link,
+            PayloadClass::Namespace => self.namespaces[i].redecl = link,
+            _ => unreachable!("relink_redecl on a non-redeclarable decl"),
+        }
+        self.unmark_first(d);
+        self.bump_decl_gen();
     }
 
     /// Marks `d` as its entity's definition (set by
