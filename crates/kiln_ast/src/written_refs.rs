@@ -1926,6 +1926,12 @@ struct SubstTable {
     /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
     /// counter, WP-5026).
     extent_charges: [u64; ExtentChargeEvent::ALL.len()],
+    /// The identities of the keys some extent conserved as certified (rule
+    /// K, §18.14.11; parse-local, never carried), and how many of them were
+    /// marked `diverged` afterwards: a late charge the extent's settled bit
+    /// does not see (census counter, WP-5107).
+    conserved_certified: FxHashSet<SubstIdentity>,
+    late_charges: u64,
     /// Number of committed attempt (`Failed` or `Rejected`) keys.
     attempt_keys: u32,
     /// Attempts withheld after reaching the attempt-key table limit (parse-local).

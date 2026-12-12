@@ -42747,6 +42747,28 @@ Opt<int> d = c;
     }
 }
 
+/// A key's label in [`key_closures`]: `<kind>:<template>`, then its
+/// arguments (types sugared, others by their debug form) in `<>`.
+fn subst_key_label(ast: &kiln_ast::Ast, key: &kiln_ast::written_refs::SubstKey) -> String {
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    let tmpl = ast
+        .decls
+        .get(key.template)
+        .name()
+        .as_ident()
+        .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
+    let args: Vec<String> = ast
+        .types
+        .args(key.args)
+        .iter()
+        .map(|a| match a.view() {
+            ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+            v => format!("{v:?}"),
+        })
+        .collect();
+    format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "))
+}
+
 /// The keys of `src` by label (as [`key_accounts`]) with their own account
 /// and whether a consumer following their delegation records recursively
 /// (spec/ast.md §18.14.11) reaches a key whose account is not zero, the key
@@ -42756,28 +42778,22 @@ fn key_closures(
     src: &str,
     compat: u32,
 ) -> (std::collections::BTreeMap<String, (Option<u16>, bool)>, String) {
-    use kiln_ast::types::{ArgView, PrintOptions, print_type};
     let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
-    let ast = &tu.ast;
+    let out = key_closures_of(&tu.ast).into_iter().map(|(l, (own, c, _))| (l, (own, c))).collect();
+    (out, dump)
+}
+
+/// [`key_closures`] over a parsed unit, with each key's certification
+/// verdict ([`kiln_ast::written_refs::WrittenRefs::subst_certified`], the
+/// dump's `cert=`) third.
+fn key_closures_of(
+    ast: &kiln_ast::Ast,
+) -> std::collections::BTreeMap<String, (Option<u16>, bool, bool)> {
     let refs = &ast.written_refs;
+    let certified = refs.subst_certified(ast);
     let mut out = std::collections::BTreeMap::new();
     for (id, key) in refs.subst_keys() {
-        let tmpl = ast
-            .decls
-            .get(key.template)
-            .name()
-            .as_ident()
-            .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
-        let args: Vec<String> = ast
-            .types
-            .args(key.args)
-            .iter()
-            .map(|a| match a.view() {
-                ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
-                v => format!("{v:?}"),
-            })
-            .collect();
-        let label = format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "));
+        let label = subst_key_label(ast, key);
         let mut seen = std::collections::HashSet::new();
         let mut stack = vec![id];
         let mut charged = false;
@@ -42797,9 +42813,9 @@ fn key_closures(
                 }
             }
         }
-        let _ = out.insert(label, (key.unaccounted(), charged));
+        let _ = out.insert(label, (key.unaccounted(), charged, certified[id.index()]));
     }
-    (out, dump)
+    out
 }
 
 /// The parent keys of `subst-child-charges.cpp` whose charged child is
@@ -42912,6 +42928,290 @@ static_assert(AL2<int>::value == {a} && AM<int>::value == {a} && AM2<int>::value
     }
 }
 
+/// The keys of `src` by label (as [`key_closures`]) with whether a
+/// consumer following their delegation records reaches a charge and the
+/// compiler's own certification verdict; then the dump and the unit's late
+/// charges (`census-late-charges`, WP-5107).
+fn key_verdicts(
+    name: &str,
+    src: &str,
+    compat: u32,
+) -> (std::collections::BTreeMap<String, (bool, bool)>, String, u64) {
+    let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+    let out =
+        key_closures_of(&tu.ast).into_iter().map(|(l, (_, c, cert))| (l, (c, cert))).collect();
+    (out, dump, tu.ast.written_refs.subst_late_charges())
+}
+
+/// Runs a holder-charge matrix source (`tests/conformance/written_refs/
+/// holder-charges-*.cpp`, spec/ast.md §18.14.11 "A charge follows its
+/// holder, never its place", WP-5107) in its three twins at compat 19 and
+/// 22: the size twins (`sizeof(int)` in `W`, then `sizeof(long)`), whose
+/// values flip (the source's static assertions check them against `want`),
+/// and the clean twin (`Hold` names the fully keyed `D6C`). Every key of
+/// `charged` is charged and not certified in both size twins and certified
+/// in the clean twin; every key of `over` is charged in all three (an
+/// on-demand part or a body that is not proved: a known limit, WP-5105,
+/// which will see them flip). No key diverges after an extent conserved
+/// it as certified (`census-late-charges 0`, §18.14.11).
+fn holder_charge_matrix(name: &str, src: &str, charged: &[&str], over: &[&str]) {
+    let long = src.replace("sizeof(T) == sizeof(int)", "sizeof(T) == sizeof(long)");
+    let clean = src.replace("using Hold = D6;", "using Hold = D6C;");
+    assert!(long != src && clean != src, "{name}: the twin switches are missing");
+    for compat in [19, 22] {
+        for (world, twin) in [("int", src), ("long", &long[..]), ("clean", &clean[..])] {
+            let (keys, dump, late) = key_verdicts(name, twin, compat);
+            let at = |label: &str| format!("{name} {label} {world} compat {compat}:\n{dump}");
+            assert_eq!(late, 0, "{}", at("census-late-charges"));
+            for &label in charged {
+                let want = if world == "clean" { (false, true) } else { (true, false) };
+                assert_eq!(keys.get(label), Some(&want), "{}", at(label));
+            }
+            for &label in over {
+                assert_eq!(keys.get(label), Some(&(true, false)), "{}", at(label));
+            }
+        }
+    }
+}
+
+/// Keyless successful closes (WP-5107 F3): a successful deduction nested in
+/// another, under an alias, a concept, a default argument and a partial
+/// specialization's pattern, and in five further shapes.
+#[test]
+fn holder_charges_keyless_closes() {
+    holder_charge_matrix(
+        "holder_charges_keyless.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-keyless.cpp"),
+        &[
+            "alias:f3_alias_A<int>",
+            "sat:f3_concept_C<int>",
+            "default:f3_default_D<int>",
+            "partial:f3_partial_H<int, void>",
+            "alias:f3_calleedefault_A<int>",
+            "alias:f3_icreturn_A<int>",
+            "alias:f3_sfinae_A<int>",
+            "alias:f3_explicit_A<int>",
+            "alias:f3_deep_A<int>",
+        ],
+        &[],
+    );
+}
+
+/// Entity homes (WP-5107 F4): a selection placed in a class or variable
+/// template specialization, read directly and through a call.
+#[test]
+fn holder_charges_entity_homes() {
+    holder_charge_matrix(
+        "holder_charges_entity.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-entity.cpp"),
+        &[
+            "alias:f4_fn_decl_A<int>",
+            "alias:f4_fn_A<int>",
+            "alias:f4_memtmpl_A<int>",
+            "alias:f4_typedef_A<int>",
+            "alias:f4_base_A<int>",
+            "base-clause:f4_base_B<int>",
+            "alias:f4_field_A<int>",
+            "alias:f4_nested_A<int>",
+            "alias:f4_var_A<int>",
+            "alias:f4_fn_decl_call_A<int>",
+            "alias:f4_typedef_call_A<int>",
+            "alias:f4_base_call_A<int>",
+            "base-clause:f4_base_call_B<int>",
+            "alias:f4_field_call_A<int>",
+            "alias:f4_nested_call_A<int>",
+            "alias:f4_var_call_A<int>",
+            "alias:f4_fn_call_A<int>",
+            "alias:f4_memtmpl_call_A<int>",
+        ],
+        // Over-charged (design §9.1): on-demand parts, charged in the clean
+        // twin too: a static data member's initializer, a default argument
+        // and an exception specification, each read directly and through a
+        // call. A known limit, WP-5105, which will see them flip.
+        &[
+            "alias:f4_static_A<int>",
+            "alias:f4_static_call_A<int>",
+            "alias:f4_defarg_A<int>",
+            "alias:f4_defarg_call_A<int>",
+            "alias:f4_excspec_A<int>",
+            "alias:f4_excspec_call_A<int>",
+        ],
+    );
+}
+
+/// Memo hits (WP-5107 F5 and the warm forms): the verdict of a consumer
+/// that finds its answer in a memo, in either order, and of a three-level
+/// chain with each position, each pair of calls, all three calls and all
+/// four positions formed first.
+#[test]
+fn holder_charges_memo_hits() {
+    holder_charge_matrix(
+        "holder_charges_memo.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-memo.cpp"),
+        &[
+            "alias:f5_two_A<int>",
+            "alias:f5_two_A2<int>",
+            "alias:f5_two_rev_A<int>",
+            "alias:f5_two_rev_A2<int>",
+            "alias:f5_explicit_A<int>",
+            "alias:f5_warm_g_A<int>",
+            "alias:f5_class_cold_A<int>",
+            "alias:f5_class_warm_A<int>",
+            "alias:f5_alias_I<int>",
+            "alias:f5_alias_A<int>",
+            "sat:f5_sat_C<int>",
+            "alias:f5_sat_A<int>",
+            "alias:f5_partial_A<int>",
+            "default:f5_default_D<int>",
+            "alias:f5_default_A<int>",
+            "alias:f5_memfn_A<int>",
+            "alias:f5_var_A<int>",
+            "alias:f5_mixed_A<int>",
+            "sat:f5_mixed_C<int>",
+            "alias:f5_mixed_rev_A<int>",
+            "sat:f5_mixed_rev_C<int>",
+            "alias:w_f_A<int>",
+            "sat:w_f_C<int>",
+            "alias:w_g_A<int>",
+            "sat:w_g_C<int>",
+            "alias:w_h_A<int>",
+            "sat:w_h_C<int>",
+            "alias:w_ps_A<int>",
+            "sat:w_ps_C<int>",
+            "alias:w_fg_A<int>",
+            "sat:w_fg_C<int>",
+            "alias:w_gh_A<int>",
+            "sat:w_gh_C<int>",
+            "alias:w_fh_A<int>",
+            "sat:w_fh_C<int>",
+            "alias:w_fgh_A<int>",
+            "sat:w_fgh_C<int>",
+            "alias:w_all_A<int>",
+            "sat:w_all_C<int>",
+        ],
+        &[],
+    );
+}
+
+/// Further forms (WP-5107): requires-expressions and clauses, member
+/// templates, operators, conversions, a guide, defaults, overload sets,
+/// constrained partials, recursion, CRTP, traits over constructors, ADL,
+/// template template parameters, two callers, a failed deduction first,
+/// member aliases, friends, packs, explicit instantiation, an abbreviated
+/// template, and first uses by `sizeof`, a non-dependent use and a static
+/// assertion in a class.
+#[test]
+fn holder_charges_further_forms() {
+    holder_charge_matrix(
+        "holder_charges_forms.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-forms.cpp"),
+        &[
+            "sat:x_requires_type_C<int>",
+            "alias:x_requires_type_A<int>",
+            "alias:x_memtmpl_A<int>",
+            "alias:x_oper_A<int>",
+            "alias:x_conv_A<int>",
+            "alias:c_req_A<int>",
+            "alias:c_req_call_A<int>",
+            "alias:d_fndefault_A<int>",
+            "default:d_clsdefault_entity_D<int>",
+            "alias:d_clsdefault_entity_A<int>",
+            "alias:s_over_A<int>",
+            "partial:q_cpartial_Q<int, q_cpartial>",
+            "alias:q_cpartial_A<int>",
+            "alias:v_partial_entity_A<int>",
+            "alias:r_rec_A<int>",
+            "alias:p_crtp_A<int>",
+            "alias:t_ctor_trait_A<int>",
+            "alias:t_adl_A<int>",
+            "alias:t_ttp_A<int>",
+            "sat:t_two_C<int>",
+            "default:t_two_D<int>",
+            "alias:t_failed_warm_A<int>",
+            "alias:M<int>",
+            "alias:m_memalias_A<int>",
+            "alias:m_friend_A<int>",
+            "alias:m_pack_A<int>",
+            "alias:m_explicit_inst_A<int>",
+            "alias:u_sizeof_first_A<int>",
+            "alias:u_nondep_first_A<int>",
+            "alias:u_class_first_A<int>",
+            // Design §9.1 lists these as over-charged; in these
+            // formulations they certify in the clean twin.
+            "alias:x_requires_inline_A<int>",
+            "alias:x_ctad_guide_A<int>",
+            "alias:x_ctad_warm_A<int>",
+            "alias:x_addr_A<int>",
+            "alias:t_ctor_req_A<int>",
+            "alias:t_ctor_sfinae_A<int>",
+            "alias:t_ctor_sfinae_conv_A<int>",
+            "alias:t_ctor_sfinae_call_A<int>",
+            "alias:c_abbrev_A<int>",
+        ],
+        // Over-charged (design §9.1), charged in the clean twin too: a
+        // variable template's initializer, a constexpr body, a deduced
+        // return type, a local class, a class's size, an enumerator, a
+        // lambda's body. A known limit, WP-5105, which will see them flip.
+        // A nested generic lambda in an alias (x_lambda_nested) fails the
+        // verifier today, a known gap (WP-5123), and has no case.
+        &[
+            "alias:x_varinit_A<int>",
+            "alias:x_varinit_call_A<int>",
+            "alias:x_varinit_auto_A<int>",
+            "alias:x_body_A<int>",
+            "alias:x_body_mem_A<int>",
+            "alias:x_body_call_A<int>",
+            "alias:m_auto_A<int>",
+            "alias:m_auto_fn_A<int>",
+            "alias:m_auto_mem_A<int>",
+            "alias:m_auto_call_A<int>",
+            "alias:m_local_A<int>",
+            "alias:m_sizeof_A<int>",
+            "alias:m_sizeof_base_A<int>",
+            "alias:m_sizeof_call_A<int>",
+            "alias:m_enum_A<int>",
+            "alias:x_lambda_A<int>",
+        ],
+    );
+}
+
+/// A late charge does not reach a settled bit (spec/ast.md §18.14.11): a
+/// known limit, WP-5121. `holder-charges-late.cpp`'s failed `probe`
+/// candidate in `g<ns::Tag>`'s declared return type is conserved as
+/// certified into `g<ns::Tag>`'s bit, then marked diverged; `A<ns::Tag>`,
+/// formed after the divergence, finds `g<ns::Tag>` in the memo and stays
+/// certified. The twin declares `first_fn` first: no divergence, and the
+/// value flips (`sizeof(int)`) while the verdict stays the same. Both
+/// `cert=1` pins are the limit; WP-5121 flips the first (and the twin's
+/// verdict is then the one to re-derive).
+#[test]
+fn holder_charges_late_limit() {
+    let src = include_str!("../../../tests/conformance/written_refs/holder-charges-late.cpp");
+    let decl = "namespace ns { int first_fn(Tag); }\n";
+    let first = "static_assert(sizeof(g(ns::Tag{})) == sizeof(long));\n";
+    let twin = src
+        .replace(decl, "")
+        .replace(first, &format!("{decl}{}", first.replace("long", "int")))
+        .replace("A<ns::Tag>::value == sizeof(long)", "A<ns::Tag>::value == sizeof(int)");
+    assert!(twin != src && twin.matches(decl).count() == 1, "the twin switches are missing");
+    for compat in [19, 22] {
+        let (keys, dump, late) = key_verdicts("holder_charges_late.cpp", src, compat);
+        let at = |label: &str| format!("{label} compat {compat}: {keys:?}\n{dump}");
+        // Labels print `ns::Tag` sugared as written (`Tag`). WP-5121: the
+        // late charge reaches `g<ns::Tag>`'s bit, and this pin flips to
+        // (true, false).
+        assert_eq!(keys.get("alias:A<Tag>"), Some(&(false, true)), "{}", at("alias:A"));
+        assert_eq!(keys.get("deduce:probe<Tag>"), Some(&(true, false)), "{}", at("probe"));
+        assert!(dump.contains(" diverged failed cert=0"), "{}", at("probe diverged"));
+        assert_eq!(late, 1, "{}", at("census-late-charges"));
+        let (keys, dump, late) = key_verdicts("holder_charges_late_twin.cpp", &twin, compat);
+        let at = |label: &str| format!("twin {label} compat {compat}: {keys:?}\n{dump}");
+        assert_eq!(keys.get("alias:A<Tag>"), Some(&(false, true)), "{}", at("alias:A"));
+        assert_eq!(keys.get("deduce:probe<Tag>"), None, "{}", at("probe"));
+        assert_eq!(late, 0, "{}", at("census-late-charges"));
+    }
+}
+
 /// The keys of `extent-constexpr-bodies.cpp` whose evaluation calls a
 /// `constexpr` function whose body reads a missed specialization.
 const CONSTEXPR_BODIES_CHARGED: [&str; 13] = [
@@ -42992,6 +43292,150 @@ fn constexpr_bodies_value_flip_twins() {
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+        }
+    }
+}
+
+/// Parses `src` (C++20) at `clang_compat`, recording written references
+/// (with keys and the end-of-unit verifier) when `recording`, and returns
+/// the errors as `(line, col, message)` with the dump (empty when not
+/// recording).
+fn wp5109_parse(
+    src: &str,
+    clang_compat: u32,
+    recording: bool,
+) -> (Vec<(u32, u32, String)>, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: recording,
+        written_ref_keys: recording,
+        verify_written_refs: recording,
+        clang_compat,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let errors = sink
+        .diagnostics()
+        .iter()
+        .filter(|d| d.level >= kiln_diag::Level::Error)
+        .map(|d| {
+            let (l, c) = line_col(&sm, d.span.lo);
+            (l, c, d.message.clone())
+        })
+        .collect();
+    drop(engine);
+    let dump =
+        if recording { tu.ast.written_refs.dump(&tu.ast, &sm, Some(file)) } else { String::new() };
+    (errors, dump)
+}
+
+/// WP-5109 order twins (`template-name-value-order.cpp`), at clang 19 and
+/// 22: an explicit specialization declared after the template definition
+/// but before the instantiation is what the per-specialization row names
+/// (a dependent call argument and a dependent initializer), a member
+/// template written as a pointer-to-member non-type template argument for
+/// a dependent parameter records its row and passes the verifier, and
+/// `&D::m` through the class template is accepted with and without
+/// recording.
+#[test]
+fn wp5109_template_name_value_order_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/template-name-value-order.cpp");
+    for compat in [19, 22] {
+        let (errors, _) = wp5109_parse(src, compat, false);
+        assert!(errors.is_empty(), "compat={compat} recording off: {errors:?}");
+        let (errors, dump) = wp5109_parse(src, compat, true);
+        assert!(errors.is_empty(), "compat={compat} recording on: {errors:?}");
+        for row in [
+            "20:12-20:18  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "20:12-20:18  expr  'Delete' -> lib::Delete<lib::A>@16:28 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::A>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "21:20-21:26  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "35:40-35:41  expr  'm' -> ptm::B::m<int>@32:27 found=ptm::B::m@32:27 \
+             spec=ptm::f<int>@35:25",
+            "45:57-45:58  expr  'm' -> prot::B::m<int>@42:27 found=prot::B::m@42:27 \
+             spec=prot::D<int>::r<int>@45:27 naming=prot::D<int>@44:27",
+        ] {
+            assert!(dump.lines().any(|l| l == row), "compat={compat}: missing {row:?}\n{dump}");
+        }
+    }
+}
+
+/// WP-5109 late-overload twins (`template-name-value-late-overload.cpp`):
+/// an overload declared after the template definition joins neither the
+/// single function nor the set the definition found, so both
+/// specializations stay errors, the same ones with and without recording.
+#[test]
+fn wp5109_late_overload_stays_an_error() {
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/template-name-value-late-overload.cpp"
+    );
+    let expected = [
+        (26, 38, "no matching function for call to 'Apply'"),
+        (29, 39, "no matching function for call to 'Apply'"),
+        (29, 69, "address of overloaded function 'h' does not match required type 'void (E *)'"),
+    ];
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(src, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(got, expected, "compat={compat} recording={recording}");
+        }
+    }
+}
+
+/// WP-5109 (rejects-valid): recording written references does not change a
+/// compile outcome. `&D::m` names a protected member template of the
+/// non-dependent base `B` through the class template `D<X>`, so each
+/// specialization checks access with `D<int>` as the naming class and
+/// accepts it ([class.protected]); `&B::m` stays rejected. The same
+/// diagnostics with and without recording, at clang 19 and 22.
+#[test]
+fn wp5109_protected_member_through_class_template_parity() {
+    let src = include_str!(
+        "../../../tests/conformance/class.protected/member-template-pointer-to-member-class-template.cpp"
+    );
+    let expected = [
+        (36, 29, "'m' is a protected member of 'B'"),
+        (37, 30, "'f' is a protected member of 'B'"),
+        (38, 14, "'m' is a protected member of 'B'"),
+    ];
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(src, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(got, expected, "compat={compat} recording={recording}");
+        }
+    }
+    let p9 = "class B {
+protected:
+  template <class T> void m(T *) {}
+};
+template <class X> struct D : B {
+  template <class T> void r() { void (D::*q)(T *) = &D::m; }
+};
+void i() { D<int>().r<int>(); }
+";
+    let p9b = p9.replace("(D::*q)(T *) = &D::m", "(B::*q)(T *) = &B::m");
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(p9, compat, recording);
+            assert!(errors.is_empty(), "&D::m compat={compat} recording={recording}: {errors:?}");
+            let (errors, _) = wp5109_parse(&p9b, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(
+                got,
+                [(6, 57, "'m' is a protected member of 'B'")],
+                "&B::m compat={compat} recording={recording}"
+            );
         }
     }
 }

@@ -2930,6 +2930,9 @@ impl Sema<'_, '_> {
             None => (false, false),
         };
         if certified {
+            if let Some(k) = key {
+                self.ast.written_refs.note_subst_conserved_certified(k);
+            }
             return;
         }
         if !settled {
@@ -2961,7 +2964,13 @@ impl Sema<'_, '_> {
                 Some(k) => self.key_certified(k),
                 None => self.delegation_trivial(d),
             });
-        if !certified {
+        if certified {
+            for &d in &pending {
+                if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+                    self.ast.written_refs.note_subst_conserved_certified(k);
+                }
+            }
+        } else {
             let index = self.key_scopes.extents.len() - 1;
             let target = ChargeTarget {
                 holder: ExtentHolder::Extent,
