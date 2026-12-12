@@ -48,7 +48,7 @@ pub enum PatternRoot {
     Exception(ExcSpec),
     /// A function contract specifier.
     Contract(StmtId),
-    /// The canonical arguments of a partial specialization and its primary.
+    /// The converted arguments of a partial specialization and its primary.
     Arguments(DeclId, ArgListId),
 }
 
@@ -222,6 +222,10 @@ pub struct SelectionCoverageIndex {
     innermost: Vec<u32>,
     /// Per entry: it has a pattern node.
     nodes: Vec<bool>,
+    /// Redeclared entities with an unclassified dependent site.
+    unclassified_holders: FxHashMap<DeclId, DeclId>,
+    /// Entities with a dependent site that no recording node reaches.
+    uncovered_holders: FxHashSet<DeclId>,
     /// Per entry: an unrecorded source covers it; empty when none does.
     unrecorded: Vec<bool>,
     /// Some unrecorded source covers every entry.
@@ -401,15 +405,6 @@ fn constraint_root(
     decl: DeclId,
     span: RegionSpan,
 ) -> Option<ExprId> {
-    let head = head_of(ast, decl).map(|list| ast.templates.param_list(list));
-    let constraints = head.into_iter().flat_map(|head| {
-        ast.lists
-            .iter::<DeclId>(head.params)
-            .filter_map(|p| ast.template_parm(p)?.constraint)
-            .chain(head.requires)
-    });
-    let concept = ast.template_info(decl).and_then(|info| info.constraint);
-    let trailing = fn_of(ast, decl).and_then(|f| ast.templates.trailing_requires.get(f).copied());
     let extent = |lo, hi| {
         let (file, lo) = sm.offset_of(sm.expansion_loc(lo))?;
         let (last_file, hi) = sm.offset_of(sm.expansion_loc(hi))?;
@@ -427,12 +422,26 @@ fn constraint_root(
         lo = lo.min(offset);
         hi = hi.max(offset);
     }
-    let mut matching = constraints.chain(concept).chain(trailing).filter(|&expr| {
+    let mut matching = declared_constraints(ast, decl).filter(|&expr| {
         extent(ast.begin_loc(expr), ast.end_loc(expr))
             .is_some_and(|(root_file, start, end)| root_file == file && start <= lo && hi <= end)
     });
     let root = matching.next()?;
     matching.next().is_none().then_some(root)
+}
+
+/// The associated constraint roots a declaration writes, in declaration order.
+fn declared_constraints(ast: &Ast, decl: DeclId) -> impl Iterator<Item = ExprId> + '_ {
+    let head = head_of(ast, decl).map(|list| ast.templates.param_list(list));
+    let constraints = head.into_iter().flat_map(|head| {
+        ast.lists
+            .iter::<DeclId>(head.params)
+            .filter_map(|p| ast.template_parm(p)?.constraint)
+            .chain(head.requires)
+    });
+    let concept = ast.template_info(decl).and_then(|info| info.constraint);
+    let trailing = fn_of(ast, decl).and_then(|f| ast.templates.trailing_requires.get(f).copied());
+    constraints.chain(concept).chain(trailing)
 }
 
 fn exception_specs_equivalent(ast: &Ast, a: ExcSpec, b: ExcSpec) -> bool {
@@ -468,6 +477,8 @@ fn roots_equivalent(ast: &Ast, a: PatternRoot, b: PatternRoot) -> bool {
                 && ast.exprs_equivalent(ast.stmts.contract_cond(a), ast.stmts.contract_cond(b))
         }
         (PatternRoot::Arguments(ta, a), PatternRoot::Arguments(tb, b)) => {
+            let a = ast.types.canonical_args(a);
+            let b = ast.types.canonical_args(b);
             ast.first(ta) == ast.first(tb) && (a == b || ast.types.args(a) == ast.types.args(b))
         }
         _ => false,
@@ -580,7 +591,7 @@ impl WrittenRefs {
                 misses_of.entry(owner).or_insert(index);
             }
         }
-        SelectionCoverageIndex {
+        let mut index = SelectionCoverageIndex {
             spans,
             parts,
             member_args,
@@ -588,13 +599,31 @@ impl WrittenRefs {
             constraint_roots,
             innermost,
             nodes,
+            unclassified_holders: FxHashMap::default(),
+            uncovered_holders: FxHashSet::default(),
             unrecorded,
             unrecorded_all,
             open_keys,
             misses_at,
             misses_of,
             unit_miss,
+        };
+        for (id, entry) in self.iter() {
+            if entry.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let Some(owner) = self.site_owner(ast, id) else { continue };
+            let entity = entity_of(ast, owner);
+            if !index.nodes[id.index()] {
+                index.uncovered_holders.insert(entity);
+            }
+            if Self::redeclared(ast, owner)
+                && self.pattern_part_of(&index, id).is_none_or(|p| entity_of(ast, p.decl) != entity)
+            {
+                index.unclassified_holders.entry(entity).or_insert(owner);
+            }
         }
+        index
     }
 
     /// Per entry whether an unrecorded source covers it (its spelling or
@@ -702,7 +731,7 @@ impl WrittenRefs {
             }
             RegionPart::Args => {
                 let (_, partial) = ast.partial_spec_info(written_partial(ast, decl)?)?;
-                PatternRoot::Arguments(partial.template, partial.canonical)
+                PatternRoot::Arguments(partial.template, partial.args)
             }
             _ => return None,
         })
@@ -825,7 +854,17 @@ impl WrittenRefs {
             });
             // A declaration that does not write the part has no copy of the
             // site.
-            let Some(twin) = twin else { continue };
+            let Some(twin) = twin else {
+                let other_part = PatternPart { decl: other, ..*part };
+                let writes_part = match part.span.part {
+                    RegionPart::Constraint => declared_constraints(ast, other).next().is_some(),
+                    _ => self.pattern_part_root(ast, ix, &other_part).is_some(),
+                };
+                if writes_part {
+                    return Err((other, OpenWhy::Shape));
+                }
+                continue;
+            };
             let roots =
                 self.pattern_part_root(ast, ix, part).zip(self.pattern_part_root(ast, ix, &twin));
             if !roots.is_some_and(|(root, other)| roots_equivalent(ast, root, other)) {
@@ -1009,6 +1048,10 @@ impl WrittenRefs {
             written = Self::subst_written_decl(ast, info.template);
         }
         let entity = ast.described_template(written).unwrap_or(written);
+        let identity = ast.first(entity);
+        if let Some(&owner) = ix.unclassified_holders.get(&identity) {
+            return incomplete(CoverageGap::UnclassifiedPosition { owner });
+        }
         let decls: Vec<DeclId> = Self::writing_decls(ast, entity).collect();
         // The declarations whose spans hold the entity's parts: the
         // template's, and its patterns' (`Body`, `ConstexprBody`, `VarInit`,
@@ -1032,6 +1075,9 @@ impl WrittenRefs {
                     }
                 }
             }
+        }
+        if ix.uncovered_holders.contains(&identity) {
+            return incomplete(CoverageGap::Uncovered { kind: Uncovered::NoPatternNode });
         }
         for &r in &holders {
             if let Some(kind) = Self::uncovered_decl(ast, r) {
