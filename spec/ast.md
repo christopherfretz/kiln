@@ -3824,9 +3824,23 @@ found set of a use (`Expr`) or using-declarator row whose declarations
 inhabit more than one scope, on the argument-dependent path above and on
 the ordinary found-set comparison alike, the query requires that the
 original lookup reached it through declarations of one scope `S` (its
-recorded routes, which must be complete) and that the edited lookup
-reaches it through a declaration of `S` or a using-declaration whose
-target is one; otherwise it refuses with `QualifierUnstable`. With
+recorded routes, which must be complete) and that every declaration of
+it the edited qualified lookup reaches is a declaration of `S` or a
+using-declaration whose target is one; otherwise it refuses with
+`QualifierUnstable`. The found set keeps one declaration per entity, so
+those declarations are enumerated by walking the lookup on the unit's
+tables (WP-5135 round 3): the target namespace with its inline namespace
+set ([namespace.def.general]/7), then, while no namespace of the walk
+declares the function, the namespaces nominated by using-directives,
+transitively ([namespace.qual]/2, the closure walk of §4.3.1). Reaching
+declarations of the function in two scopes, through a namespace and its
+inline namespace or through two nominated namespaces, refuses: a call
+using a default argument would be ill-formed ([over.match.best]/4; g++
+rejects it, clang accepts it). A namespace holding only other
+declarations of the name does not stop the walk, which may then reach
+more than the lookup does and refuse more. A spelling with no qualifier
+namespace, a namespace the counterfactual view creates, or any non-empty
+view refuses such a function. With
 `namespace a { extern "C" int kf(A, int v = 1); }` and
 `namespace b { extern "C" int kf(a::A, int v = 2); }`, the call `kf(x)`
 that found `a`'s declaration cannot become `::b::kf(x)` (or the name of

@@ -956,7 +956,7 @@ fn check_namespace_spelling_impl(
             (&path, suffix.is_empty(), target),
         )
         .map_err(|reason| member_lookup_refusal(session.ast, member, reason))?;
-        default_args::check_default_argument_scope(session.ast, (id, row), &after)?;
+        default_args::check_default_argument_scope(session, (id, row), name, &after)?;
         if adl_call {
             adl_call::check_qualified_candidates(
                 session,

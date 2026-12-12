@@ -2647,7 +2647,10 @@ fn requal_diff_definition_scope_and_qualifier_rebind_matrix() {
 /// declarations in two namespaces with different default arguments
 /// ([dcl.fct.default]/4), on the argument-dependent path and on the
 /// ordinary path, a non-dependent call in a template, and a more
-/// constrained template outside the qualified set.
+/// constrained template outside the qualified set. Round 3 adds a qualified
+/// lookup that reaches both declarations through two using-directives or
+/// through an inline namespace (refused; clang accepts the forced edit, g++
+/// rejects it, [over.match.best]/4).
 #[test]
 #[allow(clippy::too_many_lines)]
 fn requal_diff_adl_call_qualification_matrix() {
@@ -2748,6 +2751,20 @@ fn requal_diff_adl_call_qualification_matrix() {
         constexpr int h(a::A x) { return g(0, x); }\n\
         static_assert(h({}) == 2);\n\
         int main() { return h({}) == 2 ? 0 : 1; }\n";
+    // Round 3: qualified lookup in `c` reaches both declarations through
+    // its using-directives, in `a` through its inline namespace. The
+    // forced edits keep the value under clang, which accepts them; g++
+    // rejects them ([over.match.best]/4), so these refused cells are not
+    // adversarial here.
+    const TWO_DIRECTIVES: &str = "namespace b { extern \"C\" int kf(int, int v = 2); }\n\
+        namespace a { extern \"C\" int kf(int, int v = 1) { return v; } }\n\
+        namespace c { using namespace b; using namespace a; }\n\
+        namespace a { int g() { return kf(0); } }\n\
+        int main() { return a::g() == 1 ? 0 : 1; }\n";
+    const INLINE_SET: &str = "namespace a { extern \"C\" int kf(int, int v = 1);\n\
+          inline namespace v { extern \"C\" int kf(int, int v = 2) { return v; }\n\
+            int g() { return kf(0); } } }\n\
+        int main() { return a::g() == 2 ? 0 : 1; }\n";
 
     use RequalReason as R;
     let cases = [
@@ -2957,6 +2974,30 @@ fn requal_diff_adl_call_qualification_matrix() {
             callee: "g",
             target: &["a"],
             expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "two_directives_c",
+            src: TWO_DIRECTIVES,
+            callee: "kf",
+            target: &["c"],
+            expect: Err(R::QualifierUnstable),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "two_directives_a",
+            src: TWO_DIRECTIVES,
+            callee: "kf",
+            target: &["a"],
+            expect: Ok("::a::"),
+            adversarial: false,
+        },
+        AdlCase {
+            label: "inline_set_a",
+            src: INLINE_SET,
+            callee: "kf",
+            target: &["a"],
+            expect: Err(R::QualifierUnstable),
             adversarial: false,
         },
     ];

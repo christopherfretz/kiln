@@ -407,3 +407,107 @@ fn a_more_constrained_template_outside_the_qualified_set_is_refused() {
     assert_eq!(qualify(src, "g", &["a"]).as_deref(), Ok("::a::"));
     check_edited(src, "g", "::a::");
 }
+
+/// Round 3 (review F4): qualified lookup in `c` searches the namespaces its
+/// using-directives nominate ([namespace.qual]/2) and so reaches both
+/// declarations of `kf`, whose default arguments differ; a call using one
+/// is ill-formed ([over.match.best]/4; g++ rejects the edit, clang accepts
+/// it). The found set keeps one declaration per entity (here `a`'s, the
+/// latest), so the check walks the lookup itself. Ordinary path.
+const TWO_DIRECTIVES: &str = concat!(
+    "namespace b { extern \"C\" int kf(int, int v = 2); }\n",
+    "namespace a { extern \"C\" int kf(int, int v = 1) { return v; } }\n",
+    "namespace c { using namespace b; using namespace a; }\n",
+    "namespace a { int g() { return kf(0); } }\n",
+    "int main() { return a::g(); }\n",
+);
+
+#[test]
+fn two_using_directives_reaching_both_declarations_are_refused() {
+    assert_eq!(qualify(TWO_DIRECTIVES, "kf", &["c"]), Err(RequalReason::QualifierUnstable));
+    assert_eq!(qualify(TWO_DIRECTIVES, "kf", &["a"]).as_deref(), Ok("::a::"));
+    // The control: the directives in the other order and `b`'s
+    // declaration the latest. The found entry is `b`'s: refused as before.
+    let control = concat!(
+        "namespace a { extern \"C\" int kf(int, int v = 1) { return v; } }\n",
+        "namespace b { extern \"C\" int kf(int, int v = 2); }\n",
+        "namespace c { using namespace a; using namespace b; }\n",
+        "namespace a { int g() { return kf(0); } }\n",
+        "int main() { return a::g(); }\n",
+    );
+    assert_eq!(qualify(control, "kf", &["c"]), Err(RequalReason::QualifierUnstable));
+    // One directive reaches `a`'s declarations only: admitted.
+    let src = TWO_DIRECTIVES.replace(
+        "namespace c { using namespace b; using namespace a; }",
+        "namespace c { using namespace a; }",
+    );
+    assert_eq!(qualify(&src, "kf", &["c"]).as_deref(), Ok("::c::"));
+    check_edited(&src, "kf", "::c::");
+}
+
+/// F4 on the argument-dependent path: the same two directives.
+#[test]
+fn two_using_directives_refuse_an_adl_selected_call() {
+    let src = concat!(
+        "namespace a { struct A {}; }\n",
+        "namespace b { extern \"C\" int kf(a::A, int v = 2); }\n",
+        "namespace a { extern \"C\" int kf(A, int v = 1) { return v; } }\n",
+        "namespace c { using namespace b; using namespace a; }\n",
+        "int g() { return kf(a::A{}); }\n",
+    );
+    assert_eq!(qualify(src, "kf", &["c"]), Err(RequalReason::QualifierUnstable));
+    assert_eq!(qualify(src, "kf", &["a"]).as_deref(), Ok("::a::"));
+    let control = concat!(
+        "namespace a { struct A {}; extern \"C\" int kf(A, int v = 1) { return v; } }\n",
+        "namespace b { extern \"C\" int kf(a::A, int v = 2); }\n",
+        "namespace c { using namespace a; using namespace b; }\n",
+        "int g() { return kf(a::A{}); }\n",
+    );
+    assert_eq!(qualify(control, "kf", &["c"]), Err(RequalReason::QualifierUnstable));
+    // A using-declaration of `a`'s declaration in `c` stops the walk before
+    // `b` ([namespace.qual]/2): admitted.
+    let stopped = src.replace(
+        "namespace c { using namespace b; using namespace a; }",
+        "namespace c { using a::kf; using namespace b; }",
+    );
+    assert_eq!(qualify(&stopped, "kf", &["c"]).as_deref(), Ok("::c::"));
+    check_edited(&stopped, "kf", "::c::");
+}
+
+/// F4 through an inline namespace ([namespace.def.general]/7): qualified
+/// lookup in `a` searches `a` and its inline namespace `v`, reaching both
+/// declarations. The call in `v` found `v`'s.
+#[test]
+fn a_namespace_and_its_inline_namespace_reaching_both_declarations_are_refused() {
+    let src = concat!(
+        "namespace a { extern \"C\" int kf(int, int v = 1);\n",
+        "  inline namespace v { extern \"C\" int kf(int, int v = 2) { return v; }\n",
+        "    int g() { return kf(0); } } }\n",
+        "int main() { return a::g(); }\n",
+    );
+    assert_eq!(qualify(src, "kf", &["a"]), Err(RequalReason::QualifierUnstable));
+    // The control: `a`'s declaration is the latest.
+    let control = concat!(
+        "namespace a { inline namespace v { extern \"C\" int kf(int, int v = 2); }\n",
+        "  extern \"C\" int kf(int, int v = 1) { return v; }\n",
+        "  inline namespace v { int g() { return kf(0); } } }\n",
+        "int main() { return a::g(); }\n",
+    );
+    assert_eq!(qualify(control, "kf", &["a"]), Err(RequalReason::QualifierUnstable));
+}
+
+/// Round 3 (review F5): a block-scope redeclaration has its own default
+/// arguments ([dcl.fct.default]/4), in a function body, a lambda body or a
+/// function template body alike. The call found it; `::a::kf(0)` would pass
+/// `a`'s default.
+#[test]
+fn block_scope_redeclarations_keep_their_default_arguments() {
+    for body in [
+        "  int g() { int kf(int, int v = 5); return kf(0); } }\nint main() { return a::g(); }\n",
+        "  inline auto l = [] { int kf(int, int v = 5); return kf(0); }; }\nint main() { return a::l(); }\n",
+        "  template<class T> int t() { int kf(int, int v = 5); return kf(0); } }\nint main() { return a::t<int>(); }\n",
+    ] {
+        let src = format!("namespace a {{ int kf(int, int v = 1) {{ return v; }}\n{body}");
+        assert_eq!(qualify(&src, "kf", &["a"]), Err(RequalReason::QualifierUnstable), "{src}");
+    }
+}
