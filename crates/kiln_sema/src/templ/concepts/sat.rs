@@ -533,13 +533,21 @@ impl Sema<'_, '_> {
     pub(crate) fn sweep_selection_constraint(
         &mut self,
         entity: DeclId,
+        pattern: DeclId,
         expr: ExprId,
         levels: &MultiLevelArgs,
         shown: ArgListId,
         at: Loc,
     ) -> bool {
         self.inst.concepts.atom_cache.clear();
-        self.satisfy(entity, &[expr], levels, shown, at, None).ok
+        let saved = self.inst.concepts.member_constraints.insert(entity, (pattern, levels.clone()));
+        let ok = self.satisfy(entity, &[expr], levels, shown, at, None).ok;
+        if let Some(saved) = saved {
+            self.inst.concepts.member_constraints.insert(entity, saved);
+        } else {
+            self.inst.concepts.member_constraints.remove(&entity);
+        }
+        ok
     }
 
     /// A satisfaction check's spelling of its arguments `args`

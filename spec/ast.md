@@ -18131,14 +18131,14 @@ the unit adds three checks, each fault a `drv_verify_written_refs`:
    trailing requires-clause, a dependent `noexcept` or a contract, and every
    templated variable and enumeration whose written part has a dependent
    entry, has the span of that part.
-2. *Twin sweep.* For each function, class or variable template with two
-   declarations whose constraint parts pair, and each of its
-   specializations that has a row in such a group, each declaration's
-   associated constraints are substituted quietly with the
-   specialization's arguments and compared (`Ast::exprs_equivalent` of the
-   substituted expressions, which name the declarations they resolved). A
-   difference, or a substitution that fails for one declaration only,
-   refutes the pairing.
+2. *Twin sweep.* For each closed group with a recorded resolution, replay
+   its reached part and the unread twins for the same specialization or
+   key arguments in a private semantic state. A replay that reproduces the
+   recorded choices checks each twin's result and normalized selection
+   rows. Different selections or a substitution failure on one copy
+   refute the pairing. The verifier copy leaves AST declarations, keys
+   and caches of the compiled unit untouched. Replays that cannot recover
+   the original instantiation context do not establish a mismatch.
 3. *Quiet windows.* `suspended_instantiations() == 0`.
 
 **Cost and carriage.** Keys off, nothing is recorded; the one new branch

@@ -185,10 +185,13 @@ impl Sema<'_, '_> {
         let ast = &self.ast;
         let refs = &ast.written_refs;
         let key = refs.subst_key(id);
-        let entity = refs.subst_region_decl(ast, id);
-        if key.kind == SubstKind::PartialMatch {
-            let (_, partial) = ast.partial_spec_info(entity)?;
-            let deduced = ArgListId::try_new(key.extra)?;
+        let entity = refs.subst_region_decl_raw(id).unwrap_or(key.template);
+        if let Some((_, partial)) = ast.partial_spec_info(entity) {
+            let deduced = if key.kind == SubstKind::PartialMatch {
+                ArgListId::try_new(key.extra)?
+            } else {
+                key.args
+            };
             return Some((
                 entity,
                 self.partial_levels(partial.template, entity, deduced),
@@ -198,13 +201,17 @@ impl Sema<'_, '_> {
         if ast.types.arg_list_flags(key.args).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             return None;
         }
-        let template = ast.described_template(entity).unwrap_or(key.template);
-        let mut levels = self.base_levels(template);
-        if ast.template_info(template).is_some() {
+        let template = ast.described_template(entity).unwrap_or(entity);
+        let outer = self.inst.concepts.member_constraints.get(&template).map(|(_, a)| a.clone());
+        let levels = if ast.template_info(template).is_some() {
+            let mut levels = outer.unwrap_or_else(|| self.base_levels(template));
             levels.push(key.args, template, LevelMode::Substitute);
+            levels
         } else {
-            levels = self.spec_args(self.inst_owner(entity)?)?.1;
-        }
+            outer.or_else(|| {
+                self.inst_owner(entity).and_then(|o| self.spec_args(o)).map(|(_, a)| a)
+            })?
+        };
         if part.span.part == kiln_ast::written_refs::RegionPart::Constraint
             && key.kind != SubstKind::Satisfaction
         {
@@ -224,7 +231,14 @@ impl Sema<'_, '_> {
     fn substitute_selection_part(&mut self, run: &Replay, copy: CopyPart) -> bool {
         let at = if run.at.is_valid() { run.at } else { copy.first };
         if let PatternRoot::Expr(expr) = copy.root {
-            return self.sweep_selection_constraint(run.entity, expr, &run.levels, run.shown, at);
+            return self.sweep_selection_constraint(
+                run.entity,
+                copy.part.decl,
+                expr,
+                &run.levels,
+                run.shown,
+                at,
+            );
         }
         let ast = &self.ast;
         let body = ast
@@ -297,7 +311,19 @@ impl Sema<'_, '_> {
                 row
             })
             .collect();
-        bindings.sort_by_key(|r| (r.entry, r.entity, r.found, r.flags, r.routes, r.adl));
+        bindings.sort_by_key(|r| {
+            (
+                r.entry,
+                r.entity,
+                r.found,
+                r.flags,
+                r.how as u8,
+                r.udir,
+                r.naming_class,
+                r.routes,
+                r.adl,
+            )
+        });
         bindings.dedup();
         bindings
     }
