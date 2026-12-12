@@ -557,3 +557,61 @@ namespace llvm { namespace detail { void c(); } using namespace detail; void u()
         });
     }
 }
+
+/// Regression guard for the session check's cost: only directives whose
+/// original nominee the split renames are candidates, so a session in which
+/// no directive nominates a renamed namespace resolves no directive's
+/// nomination. A nominee that keeps a part on the retained side, or that
+/// the split does not move, is not a candidate.
+#[test]
+fn only_directives_with_a_renamed_nominee_are_candidates() {
+    use kiln_ast::ns_lookup::SplitSegment;
+    use std::collections::HashSet;
+    let sources = Sources::new("", UDIR);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let llvm = opening(fe, "main.cpp", "llvm");
+            let acme = ast.symbols().intern("acme");
+            let dir = |needle: &str| {
+                let id = directive_in(fe, UDIR, needle);
+                (id, ast.written_refs.get(id).enclosing.unwrap())
+            };
+            let (detail, other) = (dir("detail; namespace"), dir("other; void"));
+            let segments = |from: &str, close: &str| {
+                let (lo, hi) = (at(fe, UDIR, from, 0), at(fe, UDIR, close, close.len()));
+                let seg = |start, end, side| SplitSegment { opening: llvm, start, end, side };
+                [
+                    seg(None, Some(lo), SplitSide::Retained),
+                    seg(Some(lo), Some(hi), SplitSide::Moved),
+                    seg(Some(hi), None, SplitSide::Retained),
+                ]
+            };
+            let candidates = |segs: &[SplitSegment]| {
+                NamespaceLookupAt::with_split_segments(ast, fe.sm, segs, acme, &[])
+                    .unwrap()
+                    .split_renamed_directive_candidates()
+            };
+            let ctx = format!("c{compat}");
+            // `llvm::detail` moves whole; `llvm::other` stays.
+            assert_eq!(candidates(&segments("namespace detail", "void c(); }")), [detail], "{ctx}");
+            // Only `llvm::other` moves.
+            assert_eq!(candidates(&segments("namespace other", "void o(); }")), [other], "{ctx}");
+            // Neither nominee moves.
+            assert!(candidates(&segments("void u()", "c(); o(); }")).is_empty(), "{ctx}");
+            // The whole opening moves: both nominees are renamed.
+            let whole = NamespaceLookupAt::with_opening_split(
+                ast,
+                fe.sm,
+                &HashSet::from([llvm]),
+                acme,
+                &[],
+            )
+            .unwrap();
+            assert_eq!(whole.split_renamed_directive_candidates(), [detail, other], "{ctx}");
+            // A view that is not a split projection has none.
+            let plain = NamespaceLookupAt::new(ast, fe.sm, &NsCounterfactual::NONE).unwrap();
+            assert!(plain.split_renamed_directive_candidates().is_empty(), "{ctx}");
+        });
+    }
+}

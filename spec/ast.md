@@ -4180,7 +4180,12 @@ directive for which neither certifies dangles, as before WP-5136: its text
 alone decides its nomination, so a lookup through it refuses. For example, the
 directive dangles when the new root is a macro at the directive. Marking a
 directive dangling can remove another directive's only respelling, so the
-check repeats until no directive is newly marked. A directive also dangles when
+check repeats until no directive is newly marked. The check visits only the
+directives whose original nominee the split renames
+(`split_renamed_directive_candidates`, read from the unit's shared index of
+`UsingDirective` rows) and resolves no other directive's nomination, so a
+session in which no directive nominates a renamed namespace costs what it did
+before. A directive also dangles when
 it is written in a macro expansion, or when its nominee keeps a part on the
 `Retained` side (that part is then what its text finds). Namespace aliases keep
 resolving by their text.
@@ -4188,6 +4193,9 @@ resolving by their text.
 `NamespaceLookupAt::split_directive_nominee` returns the namespace a written
 directive nominates in the projection. `split_directive_renamed` returns the
 renamed nominee only when the directive's text no longer finds it.
+`split_renamed_directive_candidates` lists the written directives, with their
+rows, whose original nominee the split renames: the only ones
+`split_directive_renamed` can answer for.
 `split_directive_respelling` returns the namespace a proposed nomination would
 find in its place. `with_dangling_directives` marks directives as dangling on
 a freshly built projection.

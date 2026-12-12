@@ -179,12 +179,10 @@ pub(super) fn build_split_session<'a, 'c>(
 }
 
 /// WP-5136: the written using-directive of row `id` and the namespace the
-/// split gives it as nominee: `renamed_only` keeps only one whose text no
-/// longer finds its renamed nominee, otherwise any nominee the split moves.
+/// split gives it as nominee, when the split moves that nominee.
 fn renamed_directive(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
-    renamed_only: bool,
 ) -> Result<Option<(DeclId, NsRef)>, RequalReason> {
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -201,11 +199,8 @@ fn renamed_directive(
         return Ok(None);
     };
     let lookup = session.edited_lookup()?;
-    let nominee = if renamed_only {
-        lookup.split_directive_renamed(directive).ok().flatten()
-    } else {
-        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)))
-    };
+    let nominee =
+        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)));
     Ok(nominee.map(|nominee| (directive, nominee)))
 }
 
@@ -218,7 +213,7 @@ pub(super) fn whole_nomination_target(
     id: WrittenRefId,
     replaced: u8,
 ) -> Result<Option<NsRef>, RequalReason> {
-    let Some((_, nominee)) = renamed_directive(session, id, false)? else { return Ok(None) };
+    let Some((_, nominee)) = renamed_directive(session, id)? else { return Ok(None) };
     let original = written_name(session, id, session.ast.written_refs.get(id))?;
     Ok((original.qualifier.len() + 1 == usize::from(replaced)).then_some(nominee))
 }
@@ -241,7 +236,7 @@ pub(super) fn renamed_directive_spelling(
     rooted: bool,
 ) -> Result<Option<Vec<Symbol>>, RequalReason> {
     use RequalReason as R;
-    let Some((directive, nominee)) = renamed_directive(session, id, false)? else {
+    let Some((directive, nominee)) = renamed_directive(session, id)? else {
         return Ok(None);
     };
     let ast = session.ast;
@@ -282,12 +277,14 @@ pub(super) fn renamed_directive_spelling(
 /// nomination (the nominee's path, rooted or not) certifies on their row.
 /// They must dangle, so a lookup through them refuses as before.
 fn uncertifiable_renamed_directives(session: &RequalSession<'_, '_>) -> Vec<DeclId> {
+    // Only directives whose original nominee the split renames can nominate
+    // a renamed namespace: read them from the directive index instead of
+    // scanning the table, and resolve no other directive's nomination.
+    let Ok(lookup) = session.edited_lookup() else { return Vec::new() };
     let mut dangling = Vec::new();
-    for (id, row) in session.ast.written_refs.iter() {
-        if row.role != RefRole::UsingDirective {
-            continue;
-        }
-        let Ok(Some((directive, nominee))) = renamed_directive(session, id, true) else { continue };
+    for (id, directive) in lookup.split_renamed_directive_candidates() {
+        let Ok(Some(nominee)) = lookup.split_directive_renamed(directive) else { continue };
+        let row = session.ast.written_refs.get(id);
         let replaced = written_name(session, id, row)
             .ok()
             .and_then(|original| u8::try_from(original.qualifier.len() + 1).ok());
