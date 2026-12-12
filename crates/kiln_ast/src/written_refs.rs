@@ -36,8 +36,8 @@ mod search;
 #[path = "written_refs_selcov.rs"]
 mod selcov;
 pub use selcov::{
-    CoverageGap, OpenWhy, PatternPart, SelectionCoverage, SelectionCoverageIndex, SelectionGroup,
-    Uncovered, unique_part,
+    CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
+    SelectionGroup, Uncovered, unique_part,
 };
 #[path = "written_refs_spelling.rs"]
 mod spelling;
@@ -1538,6 +1538,7 @@ type SpecOccurrenceIndex = FxHashMap<(WrittenRefId, DeclId), Vec<SpecRefId>>;
 pub struct QuietWindow {
     on: bool,
     nodes: bool,
+    counted: bool,
 }
 
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
@@ -3281,6 +3282,8 @@ pub enum RegionPart {
     /// A templated function definition's body, mem-initializers included
     /// (§18.18; no key reads it).
     Body = 16,
+    /// The member-specification of a templated class definition (§18.18).
+    Members = 17,
 }
 
 impl RegionPart {
@@ -3304,13 +3307,14 @@ impl RegionPart {
             14 => Some(RegionPart::EnumBase),
             15 => Some(RegionPart::Contract),
             16 => Some(RegionPart::Body),
+            17 => Some(RegionPart::Members),
             _ => None,
         }
     }
 
     /// Whether this part belongs to a substitution key of `kind`. The
-    /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`;
-    /// §18.18) belong to none.
+    /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
+    /// `Members`, §18.18) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {
@@ -5123,8 +5127,12 @@ impl WrittenRefs {
     /// that defines a specialization, or a cache fill, is counted
     /// ([`Self::note_quiet_fill`]) when the table records.
     pub fn enter_quiet(&mut self) -> QuietWindow {
-        let w = QuietWindow { on: self.on, nodes: !self.no_nodes };
-        if self.on {
+        let w = QuietWindow {
+            on: self.on,
+            nodes: !self.no_nodes,
+            counted: self.on && self.subst_keys_on(),
+        };
+        if w.counted {
             self.quiet += 1;
         }
         self.on = false;
@@ -5134,7 +5142,7 @@ impl WrittenRefs {
 
     /// Closes the quiet window `w` opened.
     pub fn leave_quiet(&mut self, w: QuietWindow) {
-        if w.on {
+        if w.counted {
             self.quiet = self.quiet.saturating_sub(1);
         }
         self.on = w.on;
@@ -5146,7 +5154,7 @@ impl WrittenRefs {
     /// instantiation started now records no rows or no misses.
     #[inline]
     pub fn in_quiet_window(&self) -> bool {
-        self.quiet != 0 || (self.on && self.no_nodes)
+        self.quiet != 0 || (self.on && self.no_nodes && self.subst_keys_on())
     }
 
     /// Counts an instantiation that defines a specialization, or a

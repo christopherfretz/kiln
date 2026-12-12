@@ -3358,7 +3358,10 @@ impl Sema<'_, '_> {
             return;
         }
         let (lo, hi) = (ds.type_specifier_refs.start as u32, ds.type_specifier_refs.end as u32);
-        self.append_coverage_spans(var, &[RegionSpan { lo, hi, part: RegionPart::DeclType, index: 0 }]);
+        self.append_coverage_spans(
+            var,
+            &[RegionSpan { lo, hi, part: RegionPart::DeclType, index: 0 }],
+        );
     }
 
     /// Records the written enum-base `[lo, hi)` of templated enumeration
@@ -3372,7 +3375,10 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        self.append_coverage_spans(e, &[RegionSpan { lo, hi, part: RegionPart::EnumBase, index: 0 }]);
+        self.append_coverage_spans(
+            e,
+            &[RegionSpan { lo, hi, part: RegionPart::EnumBase, index: 0 }],
+        );
     }
 
     /// Records the predicates of templated function `f`'s contract
@@ -3398,7 +3404,12 @@ impl Sema<'_, '_> {
             .iter()
             .enumerate()
             .filter_map(|(i, &(lo, hi))| {
-                Some(RegionSpan { lo, hi, part: RegionPart::Contract, index: u16::try_from(i).ok()? })
+                Some(RegionSpan {
+                    lo,
+                    hi,
+                    part: RegionPart::Contract,
+                    index: u16::try_from(i).ok()?,
+                })
             })
             .collect();
         self.append_coverage_spans(holder, &add);
@@ -3417,7 +3428,25 @@ impl Sema<'_, '_> {
             return;
         }
         let hi = self.ast.written_refs.len() as u32;
-        self.append_coverage_spans(f, &[RegionSpan { lo: wmark, hi, part: RegionPart::Body, index: 0 }]);
+        self.append_coverage_spans(
+            f,
+            &[RegionSpan { lo: wmark, hi, part: RegionPart::Body, index: 0 }],
+        );
+    }
+
+    /// Records the written member-specification of a templated class
+    /// definition as a selection-coverage part (spec/ast.md §18.18).
+    pub fn note_member_spec_region(&mut self, record: DeclId, lo: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX) {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.append_coverage_spans(
+            record,
+            &[RegionSpan { lo, hi, part: RegionPart::Members, index: 0 }],
+        );
     }
 
     /// Records the parse-time region span of template parameter `param`'s

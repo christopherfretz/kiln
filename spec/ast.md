@@ -18014,7 +18014,7 @@ ordinals 0, 1, 2). Twin kinds, which several declarations of an entity may
 write: `NttpType`, `TtpParams`, `Constraint`, `ReturnType`, `ParamType`,
 `Noexcept`, `Args`, `DeclType`, `EnumBase`, `Contract`. Unique kinds,
 written by one declaration by rule: `DefaultArg`, `AliasType`, `Explicit`,
-`BaseClause`, `VarInit`, `ConstexprBody`, `Body`. Besides the spans the
+`BaseClause`, `VarInit`, `ConstexprBody`, `Body`, `Members`. Besides the spans the
 keys read, keys on records (on the declaration itself, never read by a key:
 `RegionPart::belongs_to` is false for the new parts, so no account changes):
 
@@ -18029,7 +18029,8 @@ keys read, keys on records (on the declaration itself, never read by a key:
 - `Contract(i)`, the predicate of the `i`th function contract specifier of
   a templated function, on the function template it describes;
 - `Body`, the body of a templated function definition, mem-initializers
-  included (the `ConstexprBody` of the same body is the inner part).
+  included (the `ConstexprBody` of the same body is the inner part);
+- `Members`, the member-specification of a templated class definition.
 
 A declaration of a templated function with no such span gets an empty
 `ReturnType` span, which marks its region as recorded. The index paints
@@ -18041,16 +18042,15 @@ of its entries.
 (`Ast::redecls_of`, explicit-instantiation directives left out) pair when
 their `(part, index, ordinal)` agree and both legs hold:
 
-1. *Equivalence.* Their roots are equivalent, by kiln's own checks: for a
-   constraint or template-parameter part, equivalent template heads
-   ([temp.over.link]/6: kinds, packs, constant parameter types,
-   type-constraints and requires-clause by `Ast::exprs_equivalent`) and
-   equivalent trailing requires-clauses; for a signature part, the same
-   canonical function type (a value-dependent `noexcept` is part of it);
-   for `DeclType` and `EnumBase`, the same canonical type; for
-   `Contract(i)`, the same kind and an equivalent predicate; for `Args`,
-   the same canonical argument list of the same template. Spelling plays no
-   part.
+1. *Equivalence.* `pattern_part_root(ast, ix, part)` gives the written
+   AST root of a twin part. A constraint's span must identify one
+   expression whose extent contains its entries. Expressions use
+   `Ast::exprs_equivalent`, including the operand of `noexcept(expr)`.
+   A template template parameter's head uses the template-head equivalence
+   rules ([temp.over.link]/6). A type root uses canonical identity.
+   `Contract(i)` requires the same kind and an equivalent predicate.
+   `Args` requires the same canonical argument list of the same template.
+   A part with no established root cannot pair.
 2. *Alignment.* The spans have the same length, and per offset the entries
    agree in role, flags, lookup kind and qualifier shape (a qualifier
    inside the span at the same offset, one outside it the same entry); a

@@ -741,6 +741,12 @@ impl Parser<'_, '_> {
         let outer_lead = self.ext_lead.take();
         if self.at(Punct::LBrace) {
             let open = self.bump().span.lo;
+            let members_mark = self
+                .s
+                .ast
+                .written_refs
+                .subst_keys_on()
+                .then(|| self.s.ast.written_refs.len() as u32);
             self.with_decl_order_exempt(|p| {
                 while !p.at(Punct::RBrace) && !p.at_eof() {
                     p.parse_member_declaration();
@@ -757,6 +763,9 @@ impl Parser<'_, '_> {
                     p.expect_closing(Punct::RBrace, Punct::LBrace, open);
                 }
             });
+            if let Some(mark) = members_mark {
+                self.s.note_member_spec_region(r, mark);
+            }
             self.ext_body(Some(r), open);
             // clang `ParseCXXMemberSpecification`: GNU attributes after
             // the `}` appertain to the class.
