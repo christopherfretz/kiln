@@ -18088,6 +18088,77 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The end of a concept definition's constraint-expression `e`, under
+    /// the concept's namespace-scope declaration extent (spec/ast.md
+    /// §18.14.11, WP-5125): the definition is the holder of the
+    /// constraint's non-dependent reads. Each non-dependent operand of
+    /// the constraint, written in it or in the body of a lambda written in
+    /// it, is accounted as a constant evaluation's root is (the default-deny
+    /// root walk and its body closure), so a read that raises no charge
+    /// where it is written (an unproved form over a part an earlier read
+    /// already formed, such as `noexcept` over an exception specification
+    /// already instantiated) still charges the extent. The extent's miss
+    /// puts the concept in `extent_miss`, its bit: every concept-id
+    /// naming it and every key substituting it (a satisfaction key of the
+    /// concept, or of a template whose constraint names it) reads that bit,
+    /// so their accounts do not depend on whether the read was the first of
+    /// its part. A dependent operand is walked into, down to its
+    /// non-dependent operands: what depends on the concept's parameters is
+    /// substituted and evaluated by the satisfaction key that checks it,
+    /// and charges nothing here. Past [`BODY_CLOSURE_BUDGET`] nodes, or at
+    /// a statement form the body closure does not list, the extent is
+    /// charged.
+    pub(crate) fn hold_concept_constraint(&mut self, e: ExprId) {
+        if !self.extent_events_possible()
+            || self.ns_decl_innermost().is_none()
+            || self.extent_holder() != ExtentHolder::Extent
+        {
+            return;
+        }
+        let missed = |this: &Self| this.key_scopes.extents.last().is_none_or(|x| x.missed);
+        let mut exprs = vec![e];
+        let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
+        let mut nodes = 0usize;
+        loop {
+            while let Some(x) = exprs.pop() {
+                nodes += 1;
+                if missed(self) {
+                    return;
+                }
+                if nodes > BODY_CLOSURE_BUDGET {
+                    self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                    return;
+                }
+                let node = self.ast.exprs.get(x);
+                if !(node.is_instantiation_dependent()
+                    || node.is_type_dependent()
+                    || node.is_value_dependent())
+                {
+                    self.note_key_constexpr_eval(x);
+                    continue;
+                }
+                if node.kind() == ExprKind::LambdaExpr {
+                    let data = self.ast.exprs.lambda(x);
+                    stmts.extend(data.body);
+                    exprs.extend(
+                        data.inits.into_iter().flat_map(|l| self.ast.lists.iter::<ExprId>(l)),
+                    );
+                    continue;
+                }
+                self.ast.exprs.children_into(x, &self.ast.lists, &mut exprs);
+            }
+            let Some(s) = stmts.pop() else { break };
+            nodes += 1;
+            if nodes > BODY_CLOSURE_BUDGET
+                || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen)
+            {
+                self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                return;
+            }
+        }
+    }
+
     /// The lambda-expression that is variable `v`'s whole initializer,
     /// through parentheses, implicit conversions and the closure's own
     /// copy or move (not another class's constructor, which may call it).

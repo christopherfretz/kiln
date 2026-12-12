@@ -1,0 +1,11 @@
+export module extent_concept_definitions_mod;
+export template <class T, T V> struct IC { static constexpr T value = V; };
+export template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+export struct Meta {};
+export struct Other {};
+export constexpr bool vb = noexcept(W<long>());
+export template <class U> concept C1 = noexcept(W<long>()) && sizeof(U) > 0;
+export template <class U> concept C2 = []() -> bool { return noexcept(W<long>()); }() && sizeof(U) > 0;
+export template <class U> concept C3 = ([](auto...) { return noexcept(W<long>()); })() && sizeof(U) > 0;
+export template <class U> concept CD = sizeof(U) > 0 && requires(U u) { u + 1; } && true;
+static_assert(!C1<int> && !C2<int> && !C3<int> && CD<int>);

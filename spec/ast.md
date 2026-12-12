@@ -14043,17 +14043,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
   non-dependent read made while parsing a template pattern at a point that is not itself a
   namespace-scope declaration head. That is: a
-  function-template default argument or requires-clause; a template-head default argument; a concept
-  definition; and a function body under a written return type. The body of a call operator that is
+  function-template default argument or requires-clause; a template-head default argument; and a
+  function body under a written return type. A concept definition is held (concept bits, below,
+  WP-5125). The body of a call operator that is
   specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
-  wherever the lambda is written) is not held by that declaration either, but it is no gap outside a
-  concept definition: every specialization reads its pattern's bit (pattern bits, below), and a
-  constant evaluation that calls it walks its body (WP-4641), so its readers charge in every order.
+  wherever the lambda is written) is not held by that declaration either, but it is no gap: every
+  specialization reads its pattern's bit (pattern bits, below), and a constant evaluation that calls
+  it walks its body (WP-4641), so its readers charge in every order (in a concept definition, through
+  the concept's bit).
   A call through a `constexpr` variable or static data member holding a closure charges whatever the
   body reads (conservative: a clean closure charges too). A constant evaluation that calls a function
   walks its body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
-  lambda in a template-head default argument and a generic lambda's body (other than one in a concept
-  definition) charge the key that evaluates the call, conservatively.
+  lambda in a template-head default argument and a generic lambda's body charge the key that
+  evaluates the call, conservatively.
   **Pattern bits** (WP-5089, the pilot of the mechanism for template patterns). A lambda's body is
   watched from its start to its end on the extent that holds its reads: under a written return type
   the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
@@ -14071,22 +14073,44 @@ Over-reporting is acceptable; under-reporting is a defect.
   by `body_miss` and `extent_miss` (PCH snapshots and module images): no format change. Not covered:
   a body read that raises no charge where it is written (an unproved form over a part an earlier read
   already formed, such as `noexcept` over an exception specification already instantiated) sets no
-  bit; only an evaluation's body closure re-checks it, and so a concept definition's reader of such a
-  body is the concept-definition clause above (as for a non-generic lambda or a plain constraint: the
-  satisfaction key under the reader charges in every order, the reader itself only when the body's
-  read was the first of its part). The bit is read where `body_miss` is read for any function (a
+  bit; only an evaluation's body closure re-checks it (in a concept definition, the definition's own
+  walk does, below). The bit is read where `body_miss` is read for any function (a
   constant evaluation's body closure, a written body's pattern check); a use that does not evaluate
-  the call reads the callers' `extent_miss` bits only. A class template's member declarations are held by
+  the call reads the callers' `extent_miss` bits only.
+  **Concept bits** (WP-5125). A concept definition is the holder of its constraint-expression's
+  non-dependent reads, which are made under the concept's namespace-scope declaration extent. At the
+  end of the constraint-expression every non-dependent operand of it, written in it or in the body of
+  a lambda written in it (generic or not, under a written or a deduced return type), is accounted as
+  the root of a constant evaluation is (the default-deny root walk and its body closure, H5, WP-4641)
+  under that extent, so a read that raises no charge where it is written (an unproved form over a part
+  an earlier read already formed, such as `noexcept` over an exception specification already
+  instantiated) charges the extent whether or not it was the first read of its part. A dependent
+  operand is walked into, down to its non-dependent operands; what depends on the concept's parameters
+  is substituted and evaluated by the satisfaction key that checks it, and charges nothing here. The
+  extent's miss puts the concept in `extent_miss`, its bit, which every reader of the concept reads: a
+  concept-id names it (a use, above) wherever it is written (an alias template's pattern, a nested
+  requirement, a requires-clause, a type-constraint, an abbreviated function template's placeholder,
+  another concept's definition), and every satisfaction key of the concept opens charged (rule P),
+  whether the check runs or its answer comes from the satisfaction cache (rule O). A template whose
+  associated constraints name the concept charges through its own satisfaction key, which checks the
+  concept's atoms. So a concept-id's reader and the satisfaction keys under it charge in every order
+  (an earlier read of the part before or after the definition, an earlier check of the same
+  satisfaction outside every key, a second reader), and through a PCH or a module image, which carry
+  `extent_miss`: no format change. A constraint whose operands are all dependent leaves the bit clear,
+  and its readers keep their certificates. Conservative: an operand that no satisfaction check
+  evaluates (the second operand of a conjunction whose first is false) still sets the bit, and so does
+  a lambda body's statement form the body closure does not list. A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
   enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
   explicit or partial specialization declared by a missed argument (complete until that argument
   selects it, then charged). Planned: pattern bits for the
-  remaining "not held" clauses (template members and heads, concept definitions). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  remaining "not held" clauses (template members and heads). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
-  template-head default argument, a concept definition), which no bit records. A type trait the walk
+  template-head default argument), which no bit records, or in a concept definition, whose bit is the
+  concept's, not the class's. A type trait the walk
   counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
   `__is_nothrow_constructible`, `__is_nothrow_assignable` or `__is_nothrow_destructible`) and `sizeof`
   or `alignof` over a fixed-layout class whose facts came from a `constexpr` function's or a generic
