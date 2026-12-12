@@ -280,6 +280,29 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .ok_or(RequalReason::NotNamespaceMember)
     }
 
+    /// The `UsingDirective` rows of the written using-directives this session
+    /// reads by a respelling (WP-5136, WP-5160): the directive's text no
+    /// longer nominates a part of its nominee, and the session answers every
+    /// other query as if the client had respelled it. The client must respell
+    /// each of them with a spelling certified on its row; a plan that leaves
+    /// one as written is not certified. Empty for a session that is not a
+    /// split session.
+    #[must_use]
+    pub fn respelled_directives(&self) -> Vec<WrittenRefId> {
+        if !self.opening_split {
+            return Vec::new();
+        }
+        let Ok(lookup) = self.edited_lookup() else { return Vec::new() };
+        lookup
+            .split_renamed_directive_candidates()
+            .into_iter()
+            .filter(|&(_, directive)| {
+                matches!(lookup.split_directive_renamed(directive), Ok(Some(_)))
+            })
+            .map(|(row, _)| row)
+            .collect()
+    }
+
     /// Returns the projected semantic namespace of the entity denoted by written
     /// reference `row` in this session's edited program, failing closed when the
     /// reference is invalid, dependent, unresolved, ambiguous, non-namespace, or
@@ -643,13 +666,10 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    let whole = if session.opening_split {
-        split::whole_nomination_target(session, row, replaced)?
-    } else {
-        None
-    };
-    let target = match whole {
-        Some(nominee) => nominee,
+    let directive_target =
+        if session.opening_split { split::directive_target(session, row, replaced)? } else { None };
+    let target = match directive_target {
+        Some(target) => target,
         None => session.projected_ref_owner(row)?,
     };
     respell_admissible(session, row, replaced, target, rooted)

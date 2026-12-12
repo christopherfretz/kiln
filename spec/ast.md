@@ -4172,50 +4172,67 @@ written text no longer finds that namespace. The client respells its
 nomination, and the projection answers every other query as if it had: a call
 that found its target through the directive keeps that answer.
 
-The contract keeps one invariant. A lookup through such a directive certifies
-only if some respelling of that directive certifies on its row. The session
-checks this when it is built: for each such directive, it asks
-`respell_admissible` for the whole nomination, both rooted and unrooted. A
-directive for which neither certifies dangles, as before WP-5136: its text
-alone decides its nomination, so a lookup through it refuses. For example, the
-directive dangles when the new root is a macro at the directive. Marking a
-directive dangling can remove another directive's only respelling, so the
-check repeats until no directive is newly marked. The check visits only the
-directives whose original nominee the split renames
+For a written directive whose nominee keeps a `Retained` part (WP-5160,
+[namespace.udir], [basic.lookup.unqual]), the session looks up the written
+nomination after all earlier written and added directives. When it finds
+exactly one part of the original namespace, that part is the nominee.
+Otherwise the session reads the directive as nominating the retained part
+if the rooted path finds that part at the directive. For example, an added
+`using namespace ::acme;` can make a later `using namespace sys;`
+ambiguous when `sys` has openings on both sides of a split. The directive
+can then keep nominating the retained part with `using namespace ::legacy::sys;`.
+The client supplies any additional directive for the moved part through
+`AddedUsingDirective`. Each later name has its own lookup check.
+
+A lookup through a directive read by a respelling certifies only when some
+whole-nomination respelling certifies on its row. The session asks
+`respell_admissible` for a rooted and an unrooted spelling during construction.
+When neither certifies, the directive dangles and only its written text
+can resolve its nomination. For example, a macro occupying a required
+namespace name can make the directive dangle. Marking one directive
+dangling can invalidate another's respelling, so the check repeats until
+no new directive dangles. The check visits directives whose original nominee
+is a namespace of the split tree
 (`split_renamed_directive_candidates`: the table's `UsingDirective` rows,
-collected once per unit, filtered by nominee) and resolves no other
-directive's nomination, so a session in which no directive nominates a renamed
-namespace costs about what it did before. A directive also dangles when
-it is written in a macro expansion, or when its nominee keeps a part on the
-`Retained` side (that part is then what its text finds). Namespace aliases keep
-resolving by their text.
+collected once per unit, filtered by nominee). Macro-written directives and
+namespace aliases resolve by their text alone.
+
+`RequalSession::respelled_directives` lists the `UsingDirective` rows
+that the session reads by a respelling, in table order. The certification
+requires the caller to rewrite each listed directive with a spelling
+certified on its row.
 
 `NamespaceLookupAt::split_directive_nominee` returns the namespace a written
-directive nominates in the projection. `split_directive_renamed` returns the
-renamed nominee only when the directive's text no longer finds it.
-`split_renamed_directive_candidates` lists the written directives, with their
-rows, whose original nominee the split renames: the only ones
-`split_directive_renamed` can answer for.
+directive nominates in the projection. `split_directive_owner` returns
+that nominee's immediate parent. `split_directive_renamed` returns the
+projected nominee when the session reads the directive by a respelling.
 `split_directive_respelling` returns the namespace a proposed nomination would
 find in its place. `with_dangling_directives` marks directives as dangling on
 a freshly built projection.
 
-`respell_admissible` on the `UsingDirective` row of a directive whose nominee
-the split moves checks a proposed spelling:
+`respell_admissible` checks a proposed spelling on the `UsingDirective`
+row when the session reads it by a respelling or its text nominates a
+moved part:
 
 - A `replaced` value up to the number of named qualifier components replaces
   those components with `target`'s path and keeps the nominee's name.
 - One more than that number replaces the whole nomination, nominee name
-  included, with `target`'s path; `target` is then the renamed nominee itself.
+  included, with `target`'s path.
   `respell_admissible_projected` picks the nominee for this form.
+
+`respell_admissible_projected` uses the nominee's parent as the target for
+replacing qualifier components on a split session's `UsingDirective` row.
+For `using namespace sys;` read as nominating the retained `legacy::sys`,
+the rooted answer supplies `::legacy::` with a replacement count of zero.
+The separate `projected_ref_owner` query continues to refuse a divided namespace.
 
 The whole-nomination form is how a nominee whose own name changes is
 respelled. If every opening of the old root `llvm` moves to `acme`,
 `using namespace llvm;` certifies `using namespace acme;` with `replaced` 1.
-The spelling is certified only when it nominates the renamed namespace at the
-directive's position. A spelling that nominates a different namespace refuses
-with `QualifierUnstable`, and so does one that nominates no namespace, or the
-spelling as written when it no longer finds the nominee. For example, after
+The spelling is certified only when it nominates the projected namespace at
+the directive's position. A spelling that finds the other part of a divided
+nominee, another namespace, or no namespace gives `QualifierUnstable`.
+For example, after
 `llvm::detail` moves to `acme::detail`:
 
 - From `llvm`, `acme::detail` refuses when `llvm::acme::detail` exists, and
@@ -4227,10 +4244,9 @@ New components are checked for macro state (`QualifierIsMacro`), and an added
 or removed `::` is checked at its token boundary. A directive that dangles, or
 whose nominee the split does not move, keeps its earlier check.
 
-Other queries see the renamed nominee as well. A qualifier that finds the
-moved namespace through the directive no longer names a namespace that stays,
-so a target that stayed refuses with `QualifierUnstable` instead of
-`NoEvidence`. The in-place declarator queries (`respell_out_of_line_in_place`
+Other queries use the same projected nominations. Each spelling must
+preserve the lookup of its own row. The in-place declarator queries
+(`respell_out_of_line_in_place`
 and the other two) still refuse a retained directive that would dangle. The
 edit they certify does not respell that directive.
 
@@ -4264,7 +4280,8 @@ candidate route, as well as the declared `Using`/`UsingEnum` on a `UsingDecl`
 row) and delegates to `projected_owner`. `respell_admissible_projected(&session,
 row, replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
 `respell_admissible` with that projected target directly so clients never need
-to construct or guess `NsRef::New` indices.
+to construct or guess `NsRef::New` indices. A split session's `UsingDirective`
+rows use the directive-specific target described above.
 
 Ownership projection fails closed:
 - Non-namespace declarations (class members, local variables, parameters,

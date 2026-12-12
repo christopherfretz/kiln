@@ -1083,23 +1083,33 @@ impl OpeningSplit {
         {
             return Ok(target);
         }
-        // WP-5136: a using-directive whose nominee the split renames keeps
-        // nominating that namespace. The client respells it, so its text
-        // need not find the renamed namespace. Some respelling must certify
-        // on its row: the caller marks the directives it found none for as
-        // dangling, and the rooted path must nominate it here in any case.
+        // WP-5136 and WP-5160: after a text lookup fails, nominate either
+        // the renamed namespace or the retained part. The rooted path
+        // must find it here. The caller marks directives with no certified
+        // respelling as dangling.
         if !alias
             && at.is_file()
             && !self.dangling.contains(&decl)
-            && let Some(renamed) = self.renamed_whole(original)
+            && let Some(nominee) =
+                self.renamed_whole(original).or_else(|| self.retained_part(original))
         {
-            let full = lookup.path(renamed)?.ok_or(refuse)?;
-            if lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(renamed) {
+            let full = lookup.path(nominee)?.ok_or(refuse)?;
+            if lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(nominee) {
                 self.renamed.borrow_mut().insert(decl);
-                return Ok(renamed);
+                return Ok(nominee);
             }
         }
         Err(refuse)
+    }
+
+    /// The part of namespace `primary` that stays on the retained side, when
+    /// the split affects the namespace and some opening or segment of it
+    /// stays.
+    fn retained_part(&self, primary: DeclId) -> Option<NsRef> {
+        let kept = NsRef::Real(primary);
+        (self.affected_primaries.contains(&primary)
+            && self.ns_starts.get(&kept).is_some_and(|starts| !starts.is_empty()))
+        .then_some(kept)
     }
 
     /// The destination of namespace `primary` when the split moves every
@@ -1334,16 +1344,26 @@ impl NamespaceLookupAt<'_, '_> {
         split.written_target(self, directive)
     }
 
-    /// The renamed namespace that written using-directive `directive`
-    /// nominates in this split projection although its text no longer finds
-    /// it (WP-5136), or `None` when its text finds its nominee. The client
-    /// respells such a directive, and [`Self::split_directive_respelling`]
-    /// checks the spelling.
+    /// The projected namespace that encloses the namespace written
+    /// using-directive `directive` nominates in this split projection
+    /// (WP-5160): the target that respells the directive's qualifier.
+    ///
+    /// # Errors
+    /// As [`Self::split_directive_nominee`].
+    pub fn split_directive_owner(&self, directive: DeclId) -> Result<NsRef, NsViewError> {
+        let nominee = self.split_directive_nominee(directive)?;
+        self.parent(nominee).ok_or(NsViewError::Unanswerable(directive))
+    }
+
+    /// The renamed or retained namespace that the split projection supplies
+    /// for the written using-directive (WP-5136, WP-5160). Returns `None`
+    /// when the directive's text still finds the right namespace. The
+    /// client respells a directive with a supplied nomination, and
+    /// [`Self::split_directive_respelling`] checks the spelling.
     ///
     /// # Errors
     /// The view is not a split projection, `directive` is not a written
-    /// using-directive, or its nomination is unanswerable (its text finds no
-    /// namespace and it nominates no renamed one).
+    /// using-directive, or neither its text nor the split supplies a nomination.
     pub fn split_directive_renamed(&self, directive: DeclId) -> Result<Option<NsRef>, NsViewError> {
         let split = self.split_directive(directive)?;
         self.view.take_fail();
@@ -1351,24 +1371,23 @@ impl NamespaceLookupAt<'_, '_> {
         Ok(split.renamed.borrow().contains(&directive).then_some(nominee))
     }
 
-    /// The written using-directives whose original nominee this split
-    /// projection renames, because every opening and segment of it moves,
-    /// each with its `UsingDirective` written-reference row, in table order
-    /// (WP-5136). Only these can nominate a renamed namespace
-    /// ([`Self::split_directive_renamed`]). They are read from the table's
-    /// shared list of directive rows and filtered by one set lookup each,
-    /// without resolving any nomination. Empty when the view is not a split
-    /// projection or renames no namespace whole.
+    /// Written using-directives that nominate into the split namespace tree,
+    /// with their `UsingDirective` rows in table order (WP-5136, WP-5160).
+    /// The projection reads the table's directive index and filters by one
+    /// set lookup per row. Resolving their nominations happens separately.
+    /// An ordinary projection returns an empty list.
     #[must_use]
     pub fn split_renamed_directive_candidates(&self) -> Vec<(WrittenRefId, DeclId)> {
         let Some(split) = &self.split else { return Vec::new() };
-        let renamed: HashSet<DeclId> = split
-            .by_original
-            .keys()
+        let nominees: HashSet<DeclId> = split
+            .affected_primaries
+            .iter()
             .copied()
-            .filter(|&primary| split.renamed_whole(primary).is_some())
+            .filter(|&primary| {
+                split.renamed_whole(primary).is_some() || split.retained_part(primary).is_some()
+            })
             .collect();
-        if renamed.is_empty() {
+        if nominees.is_empty() {
             return Vec::new();
         }
         let view = &self.view;
@@ -1384,7 +1403,7 @@ impl NamespaceLookupAt<'_, '_> {
                     return None;
                 }
                 let nominee = view.ns_primary(ast.using_target(directive)?);
-                renamed.contains(&nominee).then_some((id, directive))
+                nominees.contains(&nominee).then_some((id, directive))
             })
             .collect()
     }
@@ -1413,8 +1432,8 @@ impl NamespaceLookupAt<'_, '_> {
     }
 
     /// Marks written using-directives as dangling in this split projection:
-    /// each resolves by its text even when the split renames its nominee
-    /// (WP-5136), because the caller found no certifiable respelling for it.
+    /// each resolves by its text when the caller found no certifiable
+    /// respelling for it (WP-5136, WP-5160).
     /// Call this on a freshly built projection, before any query: answers
     /// already given are not revisited.
     #[must_use]

@@ -154,10 +154,9 @@ pub(super) fn build_split_session<'a, 'c>(
     }
     session.edited.set(lookup).expect("new requalification session");
 
-    // WP-5136: a lookup through a written directive whose nominee the split
-    // renames certifies only if some respelling of that directive certifies
-    // on its row. Directives without one dangle; marking them can take
-    // another directive's respelling away, so repeat until none is left.
+    // A projected nomination that changes the directive's spelling needs
+    // a certified respelling on its row. Marking a directive as dangling
+    // can invalidate another's respelling, so repeat to a fixed point.
     let mut session = session;
     let mut dangling = HashSet::new();
     loop {
@@ -178,37 +177,57 @@ pub(super) fn build_split_session<'a, 'c>(
     }
 }
 
-/// WP-5136: the written using-directive of row `id` and the namespace the
-/// split gives it as nominee, when the split moves that nominee.
+/// The written using-directive for a row, if any.
+fn directive_decl(ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
+    let refs = &ast.written_refs;
+    if id.index() >= refs.len() {
+        return None;
+    }
+    let row = refs.get(id);
+    if row.role != RefRole::UsingDirective {
+        return None;
+    }
+    row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
+}
+
+/// The written directive and its nominee when the projection reads it by
+/// a respelling or the written text nominates a moved part.
 fn renamed_directive(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
 ) -> Result<Option<(DeclId, NsRef)>, RequalReason> {
-    let ast = session.ast;
-    let refs = &ast.written_refs;
-    if id.index() >= refs.len() {
-        return Ok(None);
-    }
-    let row = refs.get(id);
-    if row.role != RefRole::UsingDirective {
-        return Ok(None);
-    }
-    let Some(directive) =
-        row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
-    else {
-        return Ok(None);
-    };
+    let Some(directive) = directive_decl(session.ast, id) else { return Ok(None) };
     let lookup = session.edited_lookup()?;
-    let nominee =
-        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)));
+    // WP-5160: a directive the projection reads by its respelling to the
+    // retained part of its nominee is checked the same way.
+    let respelled = lookup.split_directive_renamed(directive).ok().flatten();
+    let nominee = respelled.or_else(|| {
+        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)))
+    });
     Ok(nominee.map(|nominee| (directive, nominee)))
 }
 
-/// WP-5136: the target that replaces the whole nomination of a directive
-/// whose nominee the split renames: `replaced` is one more than its named
-/// qualifier components, so the nominee's name goes too, and the target is
-/// the renamed nominee itself.
-pub(super) fn whole_nomination_target(
+/// WP-5160: the target `respell_admissible_projected` uses on the row of a
+/// written using-directive in a split session. One more than the named
+/// qualifier components replaces the whole nomination by the nominee the
+/// projection gives the directive (WP-5136); up to that number, the
+/// qualifier is replaced by the namespace that encloses that nominee, so a
+/// nominee the split divides is respelled to the part the directive
+/// nominates. `None` for any other row.
+pub(super) fn directive_target(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+) -> Result<Option<NsRef>, RequalReason> {
+    if let Some(whole) = whole_nomination_target(session, id, replaced)? {
+        return Ok(Some(whole));
+    }
+    let Some(directive) = directive_decl(session.ast, id) else { return Ok(None) };
+    Ok(session.edited_lookup()?.split_directive_owner(directive).ok())
+}
+
+/// The target for replacing the whole nomination, including its final name.
+fn whole_nomination_target(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     replaced: u8,
@@ -218,16 +237,12 @@ pub(super) fn whole_nomination_target(
     Ok((original.qualifier.len() + 1 == usize::from(replaced)).then_some(nominee))
 }
 
-/// WP-5136: respelling the nomination of a written using-directive whose
-/// nominee namespace the split renames. The projection keeps the directive
-/// nominating the renamed namespace
-/// ([`NamespaceLookupAt::split_directive_renamed`]). The first `replaced`
-/// qualifier components are replaced by `target`'s path; one more than the
-/// qualifier's length replaces the nominee's name too, so the whole
-/// nomination becomes `target`'s path. The spelling must nominate the renamed
-/// namespace at the directive's position, else `QualifierUnstable` (the
-/// spelling as written included, when it no longer finds it). `None` for
-/// any other row or a directive whose nominee the split does not move.
+/// Certifies a spelling of a directive that nominates a moved part or that
+/// the projection reads by a respelling. Replaces the first `replaced`
+/// qualifier components with `target`'s path. A count one greater than the
+/// qualifier's length replaces the whole nomination. A spelling that fails
+/// to find the projected nominee at the directive gives `QualifierUnstable`.
+/// Returns `None` for rows outside this directive check.
 pub(super) fn renamed_directive_spelling(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -272,14 +287,10 @@ pub(super) fn renamed_directive_spelling(
     Ok(Some(path))
 }
 
-/// WP-5136: the written using-directives that nominate a renamed namespace
-/// in `session`'s projection although no respelling of their whole
-/// nomination (the nominee's path, rooted or not) certifies on their row.
-/// They must dangle, so a lookup through them refuses as before.
+/// The using-directives read by a respelling for which neither whole
+/// nomination certifies. Lookups through those directives must refuse.
 fn uncertifiable_renamed_directives(session: &RequalSession<'_, '_>) -> Vec<DeclId> {
-    // Only directives whose original nominee the split renames can nominate
-    // a renamed namespace: read them from the directive index instead of
-    // scanning the table, and resolve no other directive's nomination.
+    // The directive index supplies the rows whose nominees the split affects.
     let Ok(lookup) = session.edited_lookup() else { return Vec::new() };
     let mut dangling = Vec::new();
     for (id, directive) in lookup.split_renamed_directive_candidates() {
