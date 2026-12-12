@@ -4153,6 +4153,79 @@ earliest unnamed opening or segment start, and inline namespaces require each
 side's first opening to be written `inline` and cannot be reopened at a cut
 boundary.
 
+Wrap segments move no member text: the projection closes and reopens braces at
+the boundaries and keeps every declaration at its position. As for an in-place
+rename (`rename_ns`), PP1, PP2 and PP3 do not examine opening bodies, so a
+naming question (`respell_admissible`, `requal_admissible`) never reads the text
+form or macro state of a member it does not edit, such as a member under
+`#ifndef NDEBUG` in the renamed namespace beside the target (WP-5136). The macro
+state the question itself reads is still checked: a new component that is a
+macro at the site refuses with `QualifierIsMacro`. Re-homing a namespace
+(`rehome_ns`) and `add`/`remove` moves are cut-and-paste edits and keep PP1-PP3
+for every moved opening or member (`NotPlainText` or `MacroStateDiffers`, which
+requalification reports as `NoEvidence`).
+
+A written `using namespace` directive whose nominee the split renames, because
+every opening and segment of the nominated namespace is on the `Moved` side,
+keeps nominating the renamed namespace (WP-5136, `[namespace.udir]/2`). Its
+written text no longer finds that namespace. The client respells its
+nomination, and the projection answers every other query as if it had: a call
+that found its target through the directive keeps that answer.
+
+The contract keeps one invariant. A lookup through such a directive certifies
+only if some respelling of that directive certifies on its row. The session
+checks this when it is built: for each such directive, it asks
+`respell_admissible` for the whole nomination, both rooted and unrooted. A
+directive for which neither certifies dangles, as before WP-5136: its text
+alone decides its nomination, so a lookup through it refuses. For example, the
+directive dangles when the new root is a macro at the directive. Marking a
+directive dangling can remove another directive's only respelling, so the
+check repeats until no directive is newly marked. A directive also dangles when
+it is written in a macro expansion, or when its nominee keeps a part on the
+`Retained` side (that part is then what its text finds). Namespace aliases keep
+resolving by their text.
+
+`NamespaceLookupAt::split_directive_nominee` returns the namespace a written
+directive nominates in the projection. `split_directive_renamed` returns the
+renamed nominee only when the directive's text no longer finds it.
+`split_directive_respelling` returns the namespace a proposed nomination would
+find in its place. `with_dangling_directives` marks directives as dangling on
+a freshly built projection.
+
+`respell_admissible` on the `UsingDirective` row of a directive whose nominee
+the split moves checks a proposed spelling:
+
+- A `replaced` value up to the number of named qualifier components replaces
+  those components with `target`'s path and keeps the nominee's name.
+- One more than that number replaces the whole nomination, nominee name
+  included, with `target`'s path; `target` is then the renamed nominee itself.
+  `respell_admissible_projected` picks the nominee for this form.
+
+The whole-nomination form is how a nominee whose own name changes is
+respelled. If every opening of the old root `llvm` moves to `acme`,
+`using namespace llvm;` certifies `using namespace acme;` with `replaced` 1.
+The spelling is certified only when it nominates the renamed namespace at the
+directive's position. A spelling that nominates a different namespace refuses
+with `QualifierUnstable`, and so does one that nominates no namespace, or the
+spelling as written when it no longer finds the nominee. For example, after
+`llvm::detail` moves to `acme::detail`:
+
+- From `llvm`, `acme::detail` refuses when `llvm::acme::detail` exists, and
+  `::acme::detail` is certified.
+- A global `::detail` that the written `detail` now finds refuses the spelling
+  as written.
+
+New components are checked for macro state (`QualifierIsMacro`), and an added
+or removed `::` is checked at its token boundary. A directive that dangles, or
+whose nominee the split does not move, keeps its earlier check.
+
+Other queries see the renamed nominee as well. A qualifier that finds the
+moved namespace through the directive no longer names a namespace that stays,
+so a target that stayed refuses with `QualifierUnstable` instead of
+`NoEvidence`. The in-place declarator queries (`respell_out_of_line_in_place`
+and the other two) still refuse a retained directive that would dangle. The
+edit they certify does not respell that directive.
+
 `AddedUsingDirective` carries `at_boundary: Option<BoundarySide>`
 (`EndsSegment` or `StartsSegment`). When `at` coincides with a segment boundary
 inside a split opening, `at_boundary: None` refuses with `DirectiveSite` naming

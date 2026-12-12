@@ -6,11 +6,12 @@ use kiln_ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
-    BoundarySide, NamespaceLookupAt, NsCounterfactual, NsViewError, SplitSegment, SplitSide,
+    BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitSegment, SplitSide,
     SplitUsingDirective,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
+use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
 use kiln_parse::keywords::{Keywords, alternative_token};
@@ -24,8 +25,8 @@ use crate::placement::{PlacementReason, placement_admissible};
 use super::in_place::{outer_opening, skip_cxx_linkage};
 use super::member::check_macro;
 use super::{
-    AddedUsingDirective, RequalReason, RequalSession, check_source_site, lex_written_name,
-    lookup_refusal,
+    AddedUsingDirective, RequalReason, RequalSession, check_namespace_token, check_root_boundary,
+    check_source_site, lex_written_name, lookup_refusal, written_macro, written_name,
 };
 
 /// One contiguous half-open wrap segment `[start, end)` within a physical
@@ -152,7 +153,154 @@ pub(super) fn build_split_session<'a, 'c>(
         return Err(map_view_error(ast, sm, err, &effective, &directive_meta));
     }
     session.edited.set(lookup).expect("new requalification session");
-    Ok(session)
+
+    // WP-5136: a lookup through a written directive whose nominee the split
+    // renames certifies only if some respelling of that directive certifies
+    // on its row. Directives without one dangle; marking them can take
+    // another directive's respelling away, so repeat until none is left.
+    let mut session = session;
+    let mut dangling = HashSet::new();
+    loop {
+        let found = uncertifiable_renamed_directives(&session);
+        if found.is_empty() {
+            return Ok(session);
+        }
+        dangling.extend(found);
+        let lookup =
+            NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives)
+                .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
+                .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
+        session = RequalSession {
+            opening_split: true,
+            ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
+        };
+        session.edited.set(Ok(lookup)).expect("new requalification session");
+    }
+}
+
+/// WP-5136: the written using-directive of row `id` and the namespace the
+/// split gives it as nominee: `renamed_only` keeps only one whose text no
+/// longer finds its renamed nominee, otherwise any nominee the split moves.
+fn renamed_directive(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    renamed_only: bool,
+) -> Result<Option<(DeclId, NsRef)>, RequalReason> {
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    if id.index() >= refs.len() {
+        return Ok(None);
+    }
+    let row = refs.get(id);
+    if row.role != RefRole::UsingDirective {
+        return Ok(None);
+    }
+    let Some(directive) =
+        row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
+    else {
+        return Ok(None);
+    };
+    let lookup = session.edited_lookup()?;
+    let nominee = if renamed_only {
+        lookup.split_directive_renamed(directive).ok().flatten()
+    } else {
+        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)))
+    };
+    Ok(nominee.map(|nominee| (directive, nominee)))
+}
+
+/// WP-5136: the target that replaces the whole nomination of a directive
+/// whose nominee the split renames: `replaced` is one more than its named
+/// qualifier components, so the nominee's name goes too, and the target is
+/// the renamed nominee itself.
+pub(super) fn whole_nomination_target(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+) -> Result<Option<NsRef>, RequalReason> {
+    let Some((_, nominee)) = renamed_directive(session, id, false)? else { return Ok(None) };
+    let original = written_name(session, id, session.ast.written_refs.get(id))?;
+    Ok((original.qualifier.len() + 1 == usize::from(replaced)).then_some(nominee))
+}
+
+/// WP-5136: respelling the nomination of a written using-directive whose
+/// nominee namespace the split renames. The projection keeps the directive
+/// nominating the renamed namespace
+/// ([`NamespaceLookupAt::split_directive_renamed`]). The first `replaced`
+/// qualifier components are replaced by `target`'s path; one more than the
+/// qualifier's length replaces the nominee's name too, so the whole
+/// nomination becomes `target`'s path. The spelling must nominate the renamed
+/// namespace at the directive's position, else `QualifierUnstable` (the
+/// spelling as written included, when it no longer finds it). `None` for
+/// any other row or a directive whose nominee the split does not move.
+pub(super) fn renamed_directive_spelling(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+) -> Result<Option<Vec<Symbol>>, RequalReason> {
+    use RequalReason as R;
+    let Some((directive, nominee)) = renamed_directive(session, id, false)? else {
+        return Ok(None);
+    };
+    let ast = session.ast;
+    let row = ast.written_refs.get(id);
+    let lookup = session.edited_lookup()?;
+    let original = written_name(session, id, row)?;
+    if original.in_macro || !row.range.lo.is_file() {
+        return Err(written_macro(session, row.range.lo)
+            .map_or(R::InsideMacroInvocation, R::QualifierIsMacro));
+    }
+    check_namespace_token(ast, &original, true)?;
+    let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
+    let replaced = usize::from(replaced);
+    let spelling: Vec<_> = if let Some(suffix) = original.qualifier.get(replaced..) {
+        path.iter().chain(suffix).copied().chain(std::iter::once(original.terminal)).collect()
+    } else if replaced == original.qualifier.len() + 1 && !path.is_empty() {
+        path.clone()
+    } else {
+        return Err(R::UnsupportedForm);
+    };
+    let rooted = rooted || (replaced == 0 && path.is_empty() && original.rooted);
+    if rooted != original.rooted {
+        check_root_boundary(session, original.start, original.start, rooted)?;
+    }
+    for &component in &path {
+        check_macro(session, component, original.start)?;
+    }
+    let nominated =
+        lookup.split_directive_respelling(directive, &spelling, rooted).map_err(lookup_refusal)?;
+    if nominated != Some(nominee) {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(Some(path))
+}
+
+/// WP-5136: the written using-directives that nominate a renamed namespace
+/// in `session`'s projection although no respelling of their whole
+/// nomination (the nominee's path, rooted or not) certifies on their row.
+/// They must dangle, so a lookup through them refuses as before.
+fn uncertifiable_renamed_directives(session: &RequalSession<'_, '_>) -> Vec<DeclId> {
+    let mut dangling = Vec::new();
+    for (id, row) in session.ast.written_refs.iter() {
+        if row.role != RefRole::UsingDirective {
+            continue;
+        }
+        let Ok(Some((directive, nominee))) = renamed_directive(session, id, true) else { continue };
+        let replaced = written_name(session, id, row)
+            .ok()
+            .and_then(|original| u8::try_from(original.qualifier.len() + 1).ok());
+        let certified = replaced.is_some_and(|replaced| {
+            [true, false].into_iter().any(|rooted| {
+                super::respell_admissible(session, id, replaced, nominee, rooted).is_ok()
+            })
+        });
+        if !certified {
+            dangling.push(directive);
+        }
+    }
+    dangling
 }
 
 fn validate_edited_openings(
