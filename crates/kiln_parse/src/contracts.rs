@@ -96,6 +96,7 @@ impl Parser<'_, '_> {
         definition: bool,
     ) -> Vec<StmtId> {
         let mut out = Vec::new();
+        let mut spans = Vec::new();
         while self.at_contract_spec() {
             let t = self.bump();
             let loc = t.span.lo;
@@ -133,10 +134,14 @@ impl Parser<'_, '_> {
             if let Some(r) = sc.result_name() {
                 self.ext_contract_result(r, result_span);
             }
+            let lo = self.s.written_ref_len();
             let s = self.parse_contract_predicate(sc, loc);
+            spans.push((lo, self.s.written_ref_len()));
             self.expect_closing(Punct::RParen, Punct::LParen, lp);
             out.push(s);
         }
+        // The predicates' parts for selection coverage (spec/ast.md §18.18).
+        self.s.note_contract_regions(f, &spans);
         out
     }
 

@@ -131,6 +131,32 @@ impl FrameKind {
         )
     }
 
+    /// An instantiation whose result outlives it: it defines a
+    /// specialization or a member of one, forms a function template
+    /// specialization's signature, or substitutes a default template
+    /// argument into a template-id. Begun inside a quiet window of a
+    /// recording table it is counted (spec/ast.md §18.18).
+    pub const fn keeps_a_specialization(self) -> bool {
+        matches!(
+            self,
+            FrameKind::ClassInstantiation
+                | FrameKind::MemberClass
+                | FrameKind::MemberFunction
+                | FrameKind::ExceptionSpec
+                | FrameKind::Annotation
+                | FrameKind::FunctionSpec
+                | FrameKind::StaticDataMember
+                | FrameKind::Enum
+                | FrameKind::Nsdmi
+                | FrameKind::DefaultTemplateArg
+                | FrameKind::DefaultFunctionArg
+                | FrameKind::VarTemplateInstantiation
+                | FrameKind::VarTemplateInit
+                | FrameKind::DeducedArgSubstitution
+                | FrameKind::ExplicitArgSubstitution
+        )
+    }
+
     /// Substitution into a constraint or a requirement, inside a
     /// satisfaction check.
     pub const fn is_constraint_substitution(self) -> bool {
@@ -637,6 +663,11 @@ impl Sema<'_, '_> {
             self.push_explicit_reader(entity);
         }
         self.dm_frame_pushed(kind, entity);
+        if kind.keeps_a_specialization() {
+            // An instantiation inside a quiet window records nothing and
+            // notes no miss (spec/ast.md §18.18 `SuspendedInstantiation`).
+            self.ast.written_refs.note_quiet_fill();
+        }
         true
     }
 

@@ -2877,9 +2877,9 @@ impl Sema<'_, '_> {
             && self.ast.decls.function(f).is_some()
             && let Some((lo, hi)) = d.trailing_requires_refs
         {
-            self.ast.written_refs.set_subst_region(
+            self.ast.written_refs.append_subst_region(
                 f,
-                &[RegionSpan { lo, hi, part: RegionPart::Constraint, index: 0 }],
+                RegionSpan { lo, hi, part: RegionPart::Constraint, index: 0 },
             );
         }
     }
@@ -3206,7 +3206,19 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() || lo >= hi {
             return;
         }
-        let Some(tmpl) = self.ast.described_template(func) else { return };
+        let Some(tmpl) = self.ast.described_template(func) else {
+            // A member of a class template: the span is the function's own
+            // (spec/ast.md §18.18).
+            if self.ast.decls.get(func).has(DeclFlags::DEPENDENT_CTX)
+                && self.ast.decls.function(func).is_some()
+            {
+                self.append_coverage_spans(
+                    func,
+                    &[RegionSpan { lo, hi, part: RegionPart::Noexcept, index: 0 }],
+                );
+            }
+            return;
+        };
         if self.kind_of(tmpl) != DeclKind::FunctionTemplate
             || !self.ast.written_refs.has_subst_region(tmpl)
         {
@@ -3217,6 +3229,195 @@ impl Sema<'_, '_> {
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         spans.dedup();
         self.ast.written_refs.set_subst_region(tmpl, &spans);
+    }
+
+    /// Appends the selection-coverage spans `add` to written declaration
+    /// `decl`'s region, after the spans it has (spec/ast.md §18.18; keys on
+    /// and outside instantiation only). The first spans of a declaration
+    /// without a region mark it as recorded; an empty `ReturnType` span
+    /// does when `add` has none.
+    pub(crate) fn append_coverage_spans(
+        &mut self,
+        decl: DeclId,
+        add: &[kiln_ast::written_refs::RegionSpan],
+    ) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let had = self.ast.written_refs.has_subst_region(decl);
+        let mut spans = self.ast.written_refs.subst_region_spans(decl).to_vec();
+        let before = spans.len();
+        for &s in add {
+            if s.lo < s.hi && !spans.contains(&s) {
+                spans.push(s);
+            }
+        }
+        if spans.len() == before {
+            if !had {
+                let mark = RegionSpan { lo: 0, hi: 0, part: RegionPart::ReturnType, index: 0 };
+                self.ast.written_refs.set_subst_region(decl, &[mark]);
+            }
+            return;
+        }
+        self.ast.written_refs.set_subst_region(decl, &spans);
+    }
+
+    /// Records the signature spans of templated function `f` that is not a
+    /// template (a member of a class template): `ReturnType`, `ParamType`,
+    /// `Noexcept`, `Explicit` and its parameters' `DefaultArg`, as
+    /// [`Self::note_function_template_region`] records a function
+    /// template's, on `f` itself (spec/ast.md §18.18; keys on only).
+    pub(crate) fn note_templated_function_region(
+        &mut self,
+        f: DeclId,
+        ds: Option<&crate::DeclSpec>,
+        d: &crate::Declarator,
+    ) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.ast.decls.function(f).is_none()
+            || self.ast.described_template(f).is_some()
+            || self.ast.decls.get(f).misc().friend() != kiln_ast::decl::FriendKind::None
+            || d.lambda
+            || d.param_type_refs_overflow
+        {
+            return;
+        }
+        let mut spans: Vec<RegionSpan> = Vec::new();
+        let mut push = |lo: u32, hi: u32, part: RegionPart, index: u16| {
+            spans.push(RegionSpan { lo, hi, part, index });
+        };
+        let params = self.ast.decls.function(f).map(|fd| fd.params);
+        if let Some(params) = params {
+            for (idx, p) in self.ast.lists.iter::<DeclId>(params).enumerate() {
+                let Ok(index) = u16::try_from(idx) else { break };
+                for &sp in self.ast.written_refs.subst_region_spans(p) {
+                    if sp.part == RegionPart::DefaultArg {
+                        push(sp.lo, sp.hi, RegionPart::DefaultArg, index);
+                    }
+                }
+            }
+        }
+        if let Some(ds) = ds {
+            if let Some((lo, hi)) = ds.explicit_refs {
+                push(lo, hi, RegionPart::Explicit, 0);
+            }
+            push(
+                ds.type_specifier_refs.start as u32,
+                ds.type_specifier_refs.end as u32,
+                RegionPart::ReturnType,
+                0,
+            );
+        }
+        if let Some((lo, hi)) = d.conversion_type_refs {
+            push(lo, hi, RegionPart::ReturnType, 0);
+        }
+        for &(index, lo, hi) in &d.param_type_refs {
+            push(lo, hi, RegionPart::ParamType, index);
+        }
+        for r in &d.returned_type_refs {
+            push(r.start as u32, r.end as u32, RegionPart::ReturnType, 0);
+        }
+        if let Some((lo, hi)) = d.noexcept_refs {
+            push(lo, hi, RegionPart::Noexcept, 0);
+        }
+        if let Some((lo, hi)) = d.trailing_return_refs {
+            push(lo, hi, RegionPart::ReturnType, 0);
+        }
+        spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
+        self.append_coverage_spans(f, &spans);
+    }
+
+    /// Records the declared type of templated variable `var` (a static data
+    /// member of a class template, a variable template or a variable in a
+    /// templated namespace-scope context) as a `DeclType` span: the
+    /// decl-specifier-seq's type entries (spec/ast.md §18.18; keys on only).
+    pub(crate) fn note_templated_var_region(&mut self, var: DeclId, ds: &crate::DeclSpec) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(var).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(var) != DeclKind::Var
+            || !self.ast.decls.get(var).ctx().is_none_or(|c| {
+                matches!(
+                    self.kind_of(c),
+                    DeclKind::TranslationUnit
+                        | DeclKind::Namespace
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                        | DeclKind::CXXRecord
+                )
+            })
+        {
+            return;
+        }
+        let (lo, hi) = (ds.type_specifier_refs.start as u32, ds.type_specifier_refs.end as u32);
+        self.append_coverage_spans(var, &[RegionSpan { lo, hi, part: RegionPart::DeclType, index: 0 }]);
+    }
+
+    /// Records the written enum-base `[lo, hi)` of templated enumeration
+    /// `e` as an `EnumBase` span (spec/ast.md §18.18; keys on only).
+    pub fn note_enum_base_region(&mut self, e: DeclId, lo: u32, hi: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if lo >= hi
+            || self.kind_of(e) != DeclKind::Enum
+            || !self.ast.decls.get(e).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return;
+        }
+        self.append_coverage_spans(e, &[RegionSpan { lo, hi, part: RegionPart::EnumBase, index: 0 }]);
+    }
+
+    /// Records the predicates of templated function `f`'s contract
+    /// specifiers, `[lo, hi)` each in order, as `Contract` spans on the
+    /// function template `f` describes, else on `f` (spec/ast.md §18.18;
+    /// keys on only).
+    pub fn note_contract_regions(&mut self, f: Option<DeclId>, spans: &[(u32, u32)]) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        let Some(f) = f else { return };
+        if spans.is_empty()
+            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.ast.decls.function(f).is_none()
+        {
+            return;
+        }
+        let holder = self
+            .ast
+            .described_template(f)
+            .filter(|&t| self.kind_of(t) == DeclKind::FunctionTemplate)
+            .unwrap_or(f);
+        let add: Vec<RegionSpan> = spans
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(lo, hi))| {
+                Some(RegionSpan { lo, hi, part: RegionPart::Contract, index: u16::try_from(i).ok()? })
+            })
+            .collect();
+        self.append_coverage_spans(holder, &add);
+    }
+
+    /// Records the body of templated function definition `f`, from `wmark`
+    /// (mem-initializers included) to the table's end, as a `Body` span
+    /// (spec/ast.md §18.18; keys on only).
+    pub fn note_body_region(&mut self, f: DeclId, wmark: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.ast.decls.function(f).is_none()
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.append_coverage_spans(f, &[RegionSpan { lo: wmark, hi, part: RegionPart::Body, index: 0 }]);
     }
 
     /// Records the parse-time region span of template parameter `param`'s

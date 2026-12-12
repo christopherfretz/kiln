@@ -3376,6 +3376,7 @@ impl Parser<'_, '_> {
         let base_allowed = !(self.s.is_c() && ctx == DeclaratorContext::TypeName);
         // An enum-base reads under the head's scope and extent: the
         // underlying type it names is the enumeration's layout.
+        let base_lo = self.s.written_ref_len();
         let fixed = if keyword == TagKeyword::Enum && base_allowed {
             let reads = self.s.begin_tag_head_reads();
             let fixed = if name.is_some() {
@@ -3388,6 +3389,7 @@ impl Parser<'_, '_> {
         } else {
             None
         };
+        let base_hi = self.s.written_ref_len();
         let is_class = keyword != TagKeyword::Enum;
         if is_class
             && !qual_failed
@@ -3558,6 +3560,11 @@ impl Parser<'_, '_> {
         };
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
+        if fixed.is_some() {
+            // The enum-base's part for selection coverage (spec/ast.md
+            // §18.18).
+            self.s.note_enum_base_region(d, base_lo, base_hi);
+        }
         if let Some((_, at)) = name {
             self.s.begin_declarator_ref(at);
         }

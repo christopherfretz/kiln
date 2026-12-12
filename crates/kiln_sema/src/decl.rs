@@ -5489,6 +5489,7 @@ impl Sema<'_, '_> {
                 ty
             };
             let v = self.act_on_var(ds, ty, d, name);
+            self.note_templated_var_region(v, ds);
             if let Some(tl) = ds.type_loc
                 && (self.is_ctad_placeholder(ty) || self.template_param_placeholder(ty).is_some())
             {
@@ -5514,6 +5515,9 @@ impl Sema<'_, '_> {
         }
         self.set_member_access(decl);
         let templ = self.finish_template_pattern(decl);
+        if templ.is_none() {
+            self.note_templated_function_region(decl, Some(ds), d);
+        }
         if let Some(t) = templ {
             self.note_function_template_region(t, Some(ds), d);
             self.set_member_access(t);
@@ -5608,6 +5612,8 @@ impl Sema<'_, '_> {
         let templ = self.finish_template_pattern(decl);
         if let Some(t) = templ {
             self.note_function_template_region(t, Some(ds), d);
+        } else {
+            self.note_templated_function_region(decl, Some(ds), d);
         }
         if templ.is_some()
             && let Some((SpecialName::Conversion(ct), _)) = d.special

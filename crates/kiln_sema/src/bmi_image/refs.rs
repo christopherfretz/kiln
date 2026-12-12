@@ -340,6 +340,9 @@ pub(super) struct RefsRec {
     key_rows: Vec<KeyRowRec>,
     /// The keys left out and their rows.
     keys_left_out: [u32; 2],
+    /// The unit's instantiations and cache fills in quiet windows
+    /// (spec/ast.md §18.18), which the importer adds to its own.
+    suspended: u32,
     /// Carried parse-time region spans per written declaration (WP-4245).
     key_regions: Vec<RegionRec>,
     /// Carried explicit outer-bound records per member partial (WP-4245 D7).
@@ -1763,6 +1766,7 @@ impl Writer<'_, '_, '_> {
         let t = &s.ast.written_refs;
         let mut key_map = FxHashMap::default();
         out.keys_on = t.subst_keys_on() && t.unrecorded().is_empty();
+        out.suspended = t.suspended_instantiations();
         if !out.keys_on {
             return key_map;
         }
@@ -2855,6 +2859,7 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
     }
     b.u32(t.keys_left_out[0]);
     b.u32(t.keys_left_out[1]);
+    b.u32(t.suspended);
     b.len(t.key_regions.len());
     for reg in &t.key_regions {
         b.u32(reg.decl);
@@ -3320,6 +3325,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.key_rows.push(KeyRowRec { words, flags: r.u8()?, how: r.u8()? });
     }
     t.keys_left_out = [r.u32()?, r.u32()?];
+    t.suspended = r.u32()?;
     for _ in 0..r.count(8)? {
         let decl = r.u32()?;
         let mut spans = Vec::new();
@@ -4979,6 +4985,9 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_unrecorded_keys(u);
             return Vec::new();
         }
+        // A quiet instantiation of the unit leaves rows out of the image
+        // too (spec/ast.md §18.18).
+        self.ast.written_refs.add_suspended_instantiations(t.suspended);
         // Restore regions with contiguity validation (WP-4245 §5.6): if the
         // importer's merge did not preserve a contiguous entry run, drop the
         // region so importer-side matches of that partial fail closed (`?`).

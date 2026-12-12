@@ -1157,8 +1157,13 @@ impl Parser<'_, '_> {
         self.s.act_on_start_body_extent(f);
         let templated = self.s.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX);
         let reads = self.s.begin_part_reads(kiln_sema::PartRead::Body, templated);
+        let body_wmark = self.s.written_ref_len();
         // No mangled type holds a function body (spec/ast.md §18.12.8).
         self.in_mangle_region(true, |p| p.parse_function_definition_body(f, ctor));
+        if templated {
+            // The body's part for selection coverage (spec/ast.md §18.18).
+            self.s.note_body_region(f, body_wmark);
+        }
         self.s.end_part_reads(reads, kiln_sema::PartRead::Body, Some(f));
         self.s.act_on_finish_body_extent(f);
         self.s.act_on_finish_definition_body(suspended);

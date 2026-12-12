@@ -797,7 +797,11 @@ impl Sema<'_, '_> {
             if let Some(atom) = mark.and_then(|mark| self.keyed_atom_since(mark, root)) {
                 self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
             }
-            self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
+            if self.inst.concepts.atom_cache.insert(k, (ok, mine.clone())).is_none() {
+                // A fill in a quiet window keeps no written facts for a
+                // later hit to copy (spec/ast.md §18.18).
+                self.ast.written_refs.note_quiet_fill();
+            }
         }
         recs.extend(mine);
         ok

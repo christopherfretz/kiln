@@ -33,6 +33,12 @@ mod marks;
 mod ns_layout;
 #[path = "written_refs_search.rs"]
 mod search;
+#[path = "written_refs_selcov.rs"]
+mod selcov;
+pub use selcov::{
+    CoverageGap, OpenWhy, PatternPart, SelectionCoverage, SelectionCoverageIndex, SelectionGroup,
+    Uncovered, unique_part,
+};
 #[path = "written_refs_spelling.rs"]
 mod spelling;
 #[path = "written_refs_subst.rs"]
@@ -1526,6 +1532,14 @@ struct SpecWatch {
 
 type SpecOccurrenceIndex = FxHashMap<(WrittenRefId, DeclId), Vec<SpecRefId>>;
 
+/// What [`WrittenRefs::leave_quiet`] restores (§18.18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use = "a quiet window is closed with `leave_quiet`"]
+pub struct QuietWindow {
+    on: bool,
+    nodes: bool,
+}
+
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
 #[derive(Clone, Debug, Default)]
 pub struct WrittenRefs {
@@ -1534,6 +1548,17 @@ pub struct WrittenRefs {
     /// alone, in no body and never instantiated (thread-safety attribute
     /// arguments, spec/ast.md §18.8).
     no_nodes: bool,
+    /// Depth of the quiet windows that switched a recording table off for
+    /// a comparison, probe or replay (§18.18): see
+    /// [`WrittenRefs::enter_quiet`].
+    quiet: u32,
+    /// The instantiations and cache fills made inside a quiet window of a
+    /// recording table (§18.18 `SuspendedInstantiation`). Carried by
+    /// snapshots and module images and added.
+    suspended_instantiations: u32,
+    /// The unit had an error (§18.18 `UnitErrors`): set when it is
+    /// finished. Never carried: a prefix or image is made without errors.
+    unit_errors: bool,
     /// The dump prefixes each line with the raw location of the name's
     /// start (`#<raw> `): the developer switch `KILN_WREF_RAW`, which the
     /// driver reads from the run's environment (spec/driver.md
@@ -3243,6 +3268,19 @@ pub enum RegionPart {
     VarInit = 11,
     /// A dependent `constexpr`/`consteval` function's body (WP-4996).
     ConstexprBody = 12,
+    /// The declared type of a templated variable, static data member or
+    /// variable template (selection coverage, §18.18; no key reads it).
+    DeclType = 13,
+    /// The written underlying type of a member enumeration of a class
+    /// template (§18.18; no key reads it).
+    EnumBase = 14,
+    /// A function contract specifier's predicate (`index` = its position
+    /// among the declaration's contract specifiers; §18.18; no key reads
+    /// it).
+    Contract = 15,
+    /// A templated function definition's body, mem-initializers included
+    /// (§18.18; no key reads it).
+    Body = 16,
 }
 
 impl RegionPart {
@@ -3262,11 +3300,17 @@ impl RegionPart {
             10 => Some(RegionPart::BaseClause),
             11 => Some(RegionPart::VarInit),
             12 => Some(RegionPart::ConstexprBody),
+            13 => Some(RegionPart::DeclType),
+            14 => Some(RegionPart::EnumBase),
+            15 => Some(RegionPart::Contract),
+            16 => Some(RegionPart::Body),
             _ => None,
         }
     }
 
-    /// Whether this part belongs to a substitution key of `kind`.
+    /// Whether this part belongs to a substitution key of `kind`. The
+    /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`;
+    /// §18.18) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {
@@ -5070,6 +5114,75 @@ impl WrittenRefs {
     /// instantiation rebuilds (§18.8); returns the previous setting.
     pub fn set_pattern_nodes(&mut self, on: bool) -> bool {
         !std::mem::replace(&mut self.no_nodes, !on)
+    }
+
+    /// Opens a quiet window (§18.18): recording and pattern nodes are
+    /// switched off for a comparison, a probe or a replay whose own
+    /// selections another row holds. Returns what
+    /// [`Self::leave_quiet`] restores. Inside the window an instantiation
+    /// that defines a specialization, or a cache fill, is counted
+    /// ([`Self::note_quiet_fill`]) when the table records.
+    pub fn enter_quiet(&mut self) -> QuietWindow {
+        let w = QuietWindow { on: self.on, nodes: !self.no_nodes };
+        if self.on {
+            self.quiet += 1;
+        }
+        self.on = false;
+        self.no_nodes = true;
+        w
+    }
+
+    /// Closes the quiet window `w` opened.
+    pub fn leave_quiet(&mut self, w: QuietWindow) {
+        if w.on {
+            self.quiet = self.quiet.saturating_sub(1);
+        }
+        self.on = w.on;
+        self.no_nodes = !w.nodes;
+    }
+
+    /// True inside a quiet window of a recording table, or while the
+    /// table records without pattern nodes (§18.8, §18.18): an
+    /// instantiation started now records no rows or no misses.
+    #[inline]
+    pub fn in_quiet_window(&self) -> bool {
+        self.quiet != 0 || (self.on && self.no_nodes)
+    }
+
+    /// Counts an instantiation that defines a specialization, or a
+    /// semantic cache fill, made inside a quiet window (§18.18); nothing
+    /// outside one.
+    #[inline]
+    pub fn note_quiet_fill(&mut self) {
+        if self.in_quiet_window() {
+            self.suspended_instantiations = self.suspended_instantiations.saturating_add(1);
+        }
+    }
+
+    /// The instantiations and cache fills made inside quiet windows, this
+    /// unit's and its carried prefixes' and images' (§18.18).
+    #[inline]
+    pub fn suspended_instantiations(&self) -> u32 {
+        self.suspended_instantiations
+    }
+
+    /// Marks the finished unit as having had an error (§18.18).
+    pub fn note_unit_errors(&mut self) {
+        self.unit_errors = true;
+    }
+
+    /// Whether the finished unit had an error (§18.18 `UnitErrors`).
+    #[inline]
+    pub fn unit_errors(&self) -> bool {
+        self.unit_errors
+    }
+
+    /// Adds a carried count of quiet instantiations (a module image's;
+    /// §18.18). Nothing when the table does not record.
+    pub fn add_suspended_instantiations(&mut self, n: u32) {
+        if self.on || self.quiet != 0 {
+            self.suspended_instantiations = self.suspended_instantiations.saturating_add(n);
+        }
     }
 
     /// True when recording is on and pattern nodes are not suspended (§18.8).

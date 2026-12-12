@@ -413,9 +413,9 @@ impl Sema<'_, '_> {
         levels.push(kiln_ast::ids::ArgListId::EMPTY, f, crate::templ::args::LevelMode::Retain);
         let loc = self.ast.decls.get(f).loc();
         let kind = crate::templ::stack::FrameKind::ConstraintSubstitution;
-        let refs_on = self.ast.written_refs.is_on();
-        self.ast.written_refs.set_on(false);
-        let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+        // A quiet window (spec/ast.md §18.18): a form check, not a
+        // substitution of the program.
+        let quiet = self.ast.written_refs.enter_quiet();
         let mut shifted = None;
         let _ = self.in_sfinae(kind, f, None, loc, |s| {
             let trapped = s.sfinae_errors();
@@ -434,8 +434,7 @@ impl Sema<'_, '_> {
                 shifted = Some(NewFn { ty: sty, head: Some(shead), requires: strailing, ..new });
             }
         });
-        self.ast.written_refs.set_pattern_nodes(pattern_nodes);
-        self.ast.written_refs.set_on(refs_on);
+        self.ast.written_refs.leave_quiet(quiet);
         shifted
     }
 

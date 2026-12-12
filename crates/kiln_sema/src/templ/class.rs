@@ -954,6 +954,11 @@ impl Sema<'_, '_> {
             && !shadow_cached_alias
         {
             let inserted = self.inst.alias_cache.insert(key, u).is_none();
+            if inserted {
+                // A fill in a quiet window keeps no written facts for a
+                // later hit to copy (spec/ast.md §18.18).
+                self.ast.written_refs.note_quiet_fill();
+            }
             if inserted
                 && self.key_scopes.image_builds != 0
                 && let Some(d) = deleg
@@ -1016,14 +1021,13 @@ impl Sema<'_, '_> {
         let availability_checked = self.inst.stack.frames.last().map(|f| f.availability_checked);
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
-        let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
-        let was_on = self.ast.written_refs.is_on();
-        self.ast.written_refs.set_on(false);
+        // A quiet window (spec/ast.md §18.18): the replay of a substitution
+        // recorded under its own key.
+        let quiet = self.ast.written_refs.enter_quiet();
         let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
         let result = self.discarding_pending_uses(substitute);
         self.key_scopes.replaying_alias_root = was_replaying;
-        self.ast.written_refs.set_on(was_on);
-        self.ast.written_refs.set_pattern_nodes(pattern_nodes);
+        self.ast.written_refs.leave_quiet(quiet);
         self.key_scope_resume();
         self.lambda_mangle.end_probe(numbering, true);
         if let (Some(avail), Some(f)) = (availability_checked, self.inst.stack.frames.last_mut()) {

@@ -772,6 +772,11 @@ impl SyntaxJob<'_> {
             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
+        if a.dump_selection_coverage {
+            result
+                .output
+                .push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
+        }
         if a.dump_written_ref_census {
             result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
             if !tu.shadow_failed_repeat_mismatches.is_empty() {

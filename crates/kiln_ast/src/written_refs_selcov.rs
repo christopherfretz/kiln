@@ -1,0 +1,1032 @@
+//! Selection coverage of pattern sites (spec/ast.md §18.18, WP-5165).
+//!
+//! Everything here is a query on the finished tables: nothing is recorded
+//! for it beyond the region spans of §18.14.11, so it costs nothing until a
+//! client builds the index. A pattern site is a `DEPENDENT` main-table
+//! entry; its *group* is the site and its *twins*, the entries at the same
+//! offset in the equivalent parts of the other declarations of its entity.
+//! [`WrittenRefs::selection_coverage`] says whether the rows of the group
+//! account for every resolution a substitution made at the name.
+
+use std::fmt::Write as _;
+
+use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::{FileId, Loc, SourceManager};
+
+use super::{
+    QualLink, REF_DEPENDENT, RegionPart, RegionSpan, SubstKeyId, SubstKind, Unrecorded,
+    WrittenRefId, WrittenRefs, dump_position,
+};
+use crate::Ast;
+use crate::decl::{DeclFlags, DeclKind, FriendKind};
+use crate::ids::{DeclId, ExprId, StmtId, TemplateParamListId};
+
+/// A part of one written declaration: a run of main-table entries that a
+/// substitution reads as a unit (§18.18 "Parts").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PatternPart {
+    /// The written declaration whose region table holds the span.
+    pub decl: DeclId,
+    /// The span (`part`, `index`, `[lo, hi)`).
+    pub span: RegionSpan,
+    /// The span's position among `decl`'s spans of the same part and index,
+    /// in source order.
+    pub ordinal: u16,
+}
+
+/// Why a group is open: another declaration of the entity writes the part
+/// and is not shown to be a twin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenWhy {
+    /// The declaration has no region table (keys were off where it was
+    /// parsed, or its region was withheld on import).
+    NoRegion,
+    /// Its root of the part is not equivalent (`Ast::exprs_equivalent`, or
+    /// canonical type identity).
+    NotEquivalent,
+    /// Its entries do not align with the site's part.
+    Shape,
+    /// A dependent entry of its part found other declarations at its
+    /// definition.
+    Found {
+        /// That entry, the twin of the first entry that differs.
+        at: WrittenRefId,
+    },
+}
+
+/// A site kind that §18.9.1 lists as not covered: no rows is not proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uncovered {
+    /// A name in a redeclared member variable template (WP-4377).
+    MemberVarTemplate,
+    /// A dependent entry with no pattern node: no recording site
+    /// substitutes it.
+    NoPatternNode,
+    /// A name in a friend declaration of a function template written in a
+    /// class template, not a definition.
+    FriendTemplateDecl,
+}
+
+/// Why a pattern site's selections may be missing from the rows of its
+/// group, in the order the rule tests them (§18.18 "Complete").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoverageGap {
+    /// Not a dependent entry.
+    NotPattern,
+    /// Substitution keys were off: no part spans exist.
+    KeysOff,
+    /// The unit had an error.
+    UnitErrors,
+    /// An unrecorded source (§18.10.3) covers a member of the group.
+    Unrecorded,
+    /// An instantiation or a cache fill happened while recording was
+    /// suspended.
+    SuspendedInstantiation,
+    /// The site's owner has several declarations and no span of it holds
+    /// the site.
+    UnclassifiedPosition {
+        /// The declaration that owns the site.
+        owner: DeclId,
+    },
+    /// Another declaration writes the site's part and is not its twin.
+    OpenGroup {
+        /// That declaration.
+        decl: DeclId,
+        /// Why.
+        why: OpenWhy,
+    },
+    /// The site or a twin is of a kind not covered.
+    Uncovered {
+        /// The kind.
+        kind: Uncovered,
+    },
+    /// A miss applies to a member of the group or to its entity.
+    Miss {
+        /// Its index in `spec_misses()`.
+        index: u32,
+    },
+    /// A committed key over a part of the group has an open account.
+    KeyAccount {
+        /// The key.
+        key: SubstKeyId,
+    },
+}
+
+impl CoverageGap {
+    /// The gap's class as the census counts it.
+    pub const fn class(self) -> &'static str {
+        match self {
+            CoverageGap::NotPattern => "not-pattern",
+            CoverageGap::KeysOff => "keys-off",
+            CoverageGap::UnitErrors => "unit-errors",
+            CoverageGap::Unrecorded => "unrecorded",
+            CoverageGap::SuspendedInstantiation => "suspended-instantiation",
+            CoverageGap::UnclassifiedPosition { .. } => "unclassified-position",
+            CoverageGap::OpenGroup { why: OpenWhy::NoRegion, .. } => "open-group(no-region)",
+            CoverageGap::OpenGroup { why: OpenWhy::NotEquivalent, .. } => {
+                "open-group(not-equivalent)"
+            }
+            CoverageGap::OpenGroup { why: OpenWhy::Shape, .. } => "open-group(shape)",
+            CoverageGap::OpenGroup { why: OpenWhy::Found { .. }, .. } => "open-group(found)",
+            CoverageGap::Uncovered { kind: Uncovered::MemberVarTemplate } => {
+                "uncovered(member-var-template)"
+            }
+            CoverageGap::Uncovered { kind: Uncovered::NoPatternNode } => {
+                "uncovered(no-pattern-node)"
+            }
+            CoverageGap::Uncovered { kind: Uncovered::FriendTemplateDecl } => {
+                "uncovered(friend-template-decl)"
+            }
+            CoverageGap::Miss { .. } => "miss",
+            CoverageGap::KeyAccount { .. } => "key-account",
+        }
+    }
+}
+
+/// The answer for one pattern site, or for the token-less selections of
+/// one holder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionCoverage {
+    /// Every resolution a completed substitution made at the name is a row
+    /// of a member of the group. No rows: none was made.
+    Complete,
+    /// A resolution may be missing.
+    Incomplete(CoverageGap),
+}
+
+/// A pattern site with its twins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionGroup {
+    /// The part the site lies in; `None` when its owner has one declaration
+    /// and no span holds the site.
+    pub part: Option<PatternPart>,
+    /// The parts paired with `part`, one per other declaration that writes
+    /// it.
+    pub parts: Vec<PatternPart>,
+    /// The twins of the site, one per element of `parts`.
+    pub twins: Vec<WrittenRefId>,
+}
+
+/// Whether one declaration alone writes a part of this kind.
+pub const fn unique_part(part: RegionPart) -> bool {
+    matches!(
+        part,
+        RegionPart::DefaultArg
+            | RegionPart::AliasType
+            | RegionPart::Explicit
+            | RegionPart::BaseClause
+            | RegionPart::VarInit
+            | RegionPart::ConstexprBody
+            | RegionPart::Body
+    )
+}
+
+/// What the queries read, built once from the finished tables and held by
+/// the client: per entry its innermost span, whether it has a pattern node
+/// and whether an unrecorded source covers it; per declaration its open
+/// keys; per miss its owners.
+#[derive(Clone, Debug, Default)]
+pub struct SelectionCoverageIndex {
+    /// Every non-empty span with its written declaration.
+    spans: Vec<(DeclId, RegionSpan)>,
+    /// Per span: another declaration has a span of the same extent (a
+    /// decl-specifier-seq shared by several declarators).
+    shared: Vec<bool>,
+    /// Per entry: one more than the index in `spans` of the innermost span
+    /// that holds it, or 0.
+    innermost: Vec<u32>,
+    /// Per entry: it has a pattern node.
+    nodes: Vec<bool>,
+    /// Per entry: an unrecorded source covers it; empty when none does.
+    unrecorded: Vec<bool>,
+    /// Some unrecorded source covers every entry.
+    unrecorded_all: bool,
+    /// Per written declaration: the committed keys over its region whose
+    /// account is open.
+    open_keys: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>>,
+    /// Per miss: the first declarations it can belong to.
+    miss_owners: Vec<Vec<DeclId>>,
+}
+
+impl SelectionCoverageIndex {
+    /// The bytes the index holds, for a client's budget.
+    pub fn heap_bytes(&self) -> usize {
+        self.spans.capacity() * size_of::<(DeclId, RegionSpan)>()
+            + self.shared.capacity()
+            + self.innermost.capacity() * 4
+            + self.nodes.capacity()
+            + self.unrecorded.capacity()
+    }
+}
+
+/// Whether `d` is a template parameter.
+fn is_template_parm(ast: &Ast, d: DeclId) -> bool {
+    matches!(
+        ast.decls.get(d).kind(),
+        DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm
+    )
+}
+
+/// `d` lifted from a function or template parameter to what declares it.
+fn lift_parm(ast: &Ast, mut d: DeclId) -> DeclId {
+    for _ in 0..8 {
+        match ast.decls.get(d).kind() {
+            DeclKind::ParmVar
+            | DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm => match ast.decls.get(d).ctx() {
+                Some(c) => d = c,
+                None => break,
+            },
+            _ => break,
+        }
+    }
+    d
+}
+
+/// The entity of `d` as one declaration: lifted from a parameter, the
+/// template a pattern describes, then the first declaration.
+fn entity_of(ast: &Ast, d: DeclId) -> DeclId {
+    let d = lift_parm(ast, d);
+    ast.first(ast.described_template(d).unwrap_or(d))
+}
+
+/// The function declaration of `d`: a function template's pattern, or `d`.
+fn fn_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if ast.decls.get(d).kind() == DeclKind::FunctionTemplate {
+        return ast.template_info(d)?.pattern;
+    }
+    ast.decls.function(d).map(|_| d)
+}
+
+/// The template head of `d`: a template's, a pattern's template's, or a
+/// partial specialization's.
+fn head_of(ast: &Ast, d: DeclId) -> Option<TemplateParamListId> {
+    if let Some(i) = ast.template_info(d) {
+        return Some(i.params);
+    }
+    if let Some((_, p)) = ast.partial_spec_info(d) {
+        return Some(p.params);
+    }
+    ast.described_template(d).and_then(|t| ast.template_info(t)).map(|i| i.params)
+}
+
+/// Both absent, or both present and equivalent.
+fn opt_exprs_equivalent(ast: &Ast, a: Option<ExprId>, b: Option<ExprId>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => ast.exprs_equivalent(a, b),
+        _ => false,
+    }
+}
+
+/// [temp.over.link]/6: equivalent template heads (the check kiln's
+/// redeclaration matching makes).
+fn heads_equivalent(ast: &Ast, a: TemplateParamListId, b: TemplateParamListId) -> bool {
+    if a == b {
+        return true;
+    }
+    let (la, lb) = (*ast.templates.param_list(a), *ast.templates.param_list(b));
+    let pa = ast.lists.iter::<DeclId>(la.params);
+    let pb = ast.lists.iter::<DeclId>(lb.params);
+    if pa.len() != pb.len() || !opt_exprs_equivalent(ast, la.requires, lb.requires) {
+        return false;
+    }
+    pa.zip(pb).all(|(x, y)| {
+        let (kx, ky) = (ast.decls.get(x).kind(), ast.decls.get(y).kind());
+        if kx != ky {
+            return false;
+        }
+        let (Some(ix), Some(iy)) = (ast.template_parm(x).copied(), ast.template_parm(y).copied())
+        else {
+            return false;
+        };
+        if ix.pack != iy.pack
+            || ix.ttp_kind != iy.ttp_kind
+            || !opt_exprs_equivalent(ast, ix.constraint, iy.constraint)
+        {
+            return false;
+        }
+        match kx {
+            DeclKind::NonTypeTemplateParm => {
+                match (ast.decls.get(x).ty(), ast.decls.get(y).ty()) {
+                    (Some(tx), Some(ty)) => {
+                        let (ca, cb) = (ast.types.canonical(tx), ast.types.canonical(ty));
+                        if ast.types.is_reference(ca) || ast.types.is_reference(cb) {
+                            ca == cb
+                        } else {
+                            ca.without_quals() == cb.without_quals()
+                        }
+                    }
+                    _ => false,
+                }
+            }
+            DeclKind::TemplateTemplateParm => match (ix.params, iy.params) {
+                (Some(a), Some(b)) => heads_equivalent(ast, a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            },
+            _ => true,
+        }
+    })
+}
+
+/// Whether the declared types of `a` and `b` are canonically identical.
+fn same_canonical_type(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+    match (ast.decls.get(a).ty(), ast.decls.get(b).ty()) {
+        (Some(x), Some(y)) => ast.types.canonical(x) == ast.types.canonical(y),
+        _ => false,
+    }
+}
+
+/// Leg 1 of the pairing (§18.18 "Twins"): the roots of the parts `a` and
+/// `b` of one kind are equivalent. Coarse where a part's own root is not
+/// split out: the whole template head and trailing requires-clause for a
+/// constraint or parameter part, the whole function type for a signature
+/// part. Coarser only answers `NotEquivalent` more often.
+fn parts_equivalent(ast: &Ast, a: &PatternPart, b: &PatternPart) -> bool {
+    let (da, db) = (a.decl, b.decl);
+    match a.span.part {
+        RegionPart::Constraint | RegionPart::NttpType | RegionPart::TtpParams => {
+            let heads = match (head_of(ast, da), head_of(ast, db)) {
+                (Some(x), Some(y)) => heads_equivalent(ast, x, y),
+                (x, y) => x.is_none() && y.is_none(),
+            };
+            let trailing = |d: DeclId| {
+                fn_of(ast, d).and_then(|f| ast.templates.trailing_requires.get(f).copied())
+            };
+            heads && opt_exprs_equivalent(ast, trailing(da), trailing(db))
+        }
+        RegionPart::ReturnType | RegionPart::ParamType | RegionPart::Noexcept => {
+            match (fn_of(ast, da), fn_of(ast, db)) {
+                (Some(fa), Some(fb)) => same_canonical_type(ast, fa, fb),
+                _ => false,
+            }
+        }
+        RegionPart::DeclType => same_canonical_type(ast, da, db),
+        RegionPart::EnumBase => {
+            let base = |d: DeclId| ast.decls.enumeration(d).and_then(|e| e.int_type);
+            match (base(da), base(db)) {
+                (Some(x), Some(y)) => ast.types.canonical(x) == ast.types.canonical(y),
+                _ => false,
+            }
+        }
+        RegionPart::Contract => {
+            let nth = |d: DeclId| -> Option<StmtId> {
+                let f = fn_of(ast, d)?;
+                let list = *ast.decls.cold.contracts.get(f)?;
+                ast.lists.iter::<StmtId>(list).nth(usize::from(a.span.index))
+            };
+            match (nth(da), nth(db)) {
+                (Some(x), Some(y)) => {
+                    ast.stmts.contract_kind(x) == ast.stmts.contract_kind(y)
+                        && ast.exprs_equivalent(ast.stmts.contract_cond(x), ast.stmts.contract_cond(y))
+                }
+                _ => false,
+            }
+        }
+        RegionPart::Args => match (ast.partial_spec_info(da), ast.partial_spec_info(db)) {
+            (Some((_, x)), Some((_, y))) => {
+                x.template == y.template
+                    && (x.canonical == y.canonical
+                        || ast.types.args(x.canonical) == ast.types.args(y.canonical))
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// The position of function parameter `p` in its function's parameter
+/// list.
+fn param_position(ast: &Ast, p: DeclId) -> Option<usize> {
+    let f = ast.decls.get(p).ctx()?;
+    let params = ast.decls.function(f)?.params;
+    ast.lists.iter::<DeclId>(params).position(|q| q == p)
+}
+
+impl WrittenRefs {
+    /// Builds the index the coverage queries read. `sm` places the entries
+    /// in the files an unrecorded source covers.
+    pub fn selection_coverage_index(&self, ast: &Ast, sm: &SourceManager) -> SelectionCoverageIndex {
+        let mut spans: Vec<(DeclId, RegionSpan)> = Vec::new();
+        for (decl, list) in self.subst_regions() {
+            spans.extend(list.iter().filter(|s| s.lo < s.hi).map(|&s| (decl, s)));
+        }
+        // Widest first, so that painting leaves each entry with its
+        // innermost span; at one extent a parameter's copy first, then a
+        // `Body` (a `ConstexprBody` of the same body is the inner one).
+        spans.sort_by_key(|&(d, s)| {
+            (
+                std::cmp::Reverse(s.hi - s.lo),
+                s.lo,
+                !is_template_parm(ast, d),
+                s.part != RegionPart::Body,
+                d,
+                s.part,
+                s.index,
+            )
+        });
+        let mut shared = vec![false; spans.len()];
+        for (n, w) in spans.windows(2).enumerate() {
+            let ((da, a), (db, b)) = (w[0], w[1]);
+            if a.lo == b.lo
+                && a.hi == b.hi
+                && da != db
+                && !is_template_parm(ast, da)
+                && !is_template_parm(ast, db)
+                && entity_of(ast, da) != entity_of(ast, db)
+            {
+                shared[n] = true;
+                shared[n + 1] = true;
+            }
+        }
+        let mut innermost = vec![0u32; self.len()];
+        for (n, &(_, s)) in spans.iter().enumerate() {
+            let hi = (s.hi as usize).min(innermost.len());
+            let lo = (s.lo as usize).min(hi);
+            innermost[lo..hi].fill(n as u32 + 1);
+        }
+        let mut nodes = vec![false; self.len()];
+        for (_, id) in self.pattern_nodes() {
+            if let Some(n) = nodes.get_mut(id.index()) {
+                *n = true;
+            }
+        }
+        let (unrecorded, unrecorded_all) = self.unrecorded_entries(sm);
+        let mut open_keys: FxHashMap<DeclId, Vec<(SubstKind, SubstKeyId)>> = FxHashMap::default();
+        for (key, k) in self.subst_keys() {
+            if k.unaccounted() != Some(0) {
+                open_keys.entry(self.subst_region_decl(ast, key)).or_default().push((k.kind, key));
+            }
+        }
+        let miss_owners =
+            self.spec_misses().iter().map(|m| Self::miss_owners(ast, m.spec)).collect();
+        SelectionCoverageIndex {
+            spans,
+            shared,
+            innermost,
+            nodes,
+            unrecorded,
+            unrecorded_all,
+            open_keys,
+            miss_owners,
+        }
+    }
+
+    /// Per entry whether an unrecorded source covers it (its spelling or
+    /// expansion is in a file of a keys-off or recording-off prefix or
+    /// module), and whether one covers every entry.
+    fn unrecorded_entries(&self, sm: &SourceManager) -> (Vec<bool>, bool) {
+        if self.unrecorded().is_empty() {
+            return (Vec::new(), false);
+        }
+        let mut below = 0u32;
+        let mut files: FxHashSet<FileId> = FxHashSet::default();
+        for u in self.unrecorded() {
+            match u {
+                Unrecorded::Prefix { files: n } | Unrecorded::PrefixKeys { files: n } => {
+                    below = below.max(*n);
+                }
+                Unrecorded::Module { files: f, .. } | Unrecorded::ModuleKeys { files: f, .. } => {
+                    files.extend(f.iter().copied());
+                }
+                Unrecorded::ModuleKeysLeftOut { .. } => return (Vec::new(), true),
+            }
+        }
+        let covered = |loc: Loc| {
+            sm.offset_of(loc).is_some_and(|(f, _)| (f.index() as u32) < below || files.contains(&f))
+        };
+        let out = self
+            .iter()
+            .map(|(_, e)| {
+                let lo = e.range.lo;
+                covered(sm.spelling_loc(lo)) || covered(sm.expansion_loc(lo))
+            })
+            .collect();
+        (out, false)
+    }
+
+    /// The non-empty spans of `decl` with each one's ordinal.
+    fn parts_of_decl(&self, decl: DeclId) -> Vec<PatternPart> {
+        let mut spans: Vec<RegionSpan> =
+            self.subst_region_spans(decl).iter().copied().filter(|s| s.lo < s.hi).collect();
+        spans.sort_unstable_by_key(|s| (s.part, s.index, s.lo, s.hi));
+        spans.dedup();
+        let mut out: Vec<PatternPart> = Vec::with_capacity(spans.len());
+        for span in spans {
+            let ordinal = match out.last() {
+                Some(p) if p.span.part == span.part && p.span.index == span.index => p.ordinal + 1,
+                _ => 0,
+            };
+            out.push(PatternPart { decl, span, ordinal });
+        }
+        out
+    }
+
+    /// The innermost recorded part that holds entry `id`; `None` when no
+    /// span holds it or the innermost span is shared by two entities.
+    pub fn pattern_part_of(
+        &self,
+        ix: &SelectionCoverageIndex,
+        id: WrittenRefId,
+    ) -> Option<PatternPart> {
+        let n = (*ix.innermost.get(id.index())? as usize).checked_sub(1)?;
+        if ix.shared[n] {
+            return None;
+        }
+        let (decl, span) = *ix.spans.get(n)?;
+        self.parts_of_decl(decl).into_iter().find(|p| p.span == span)
+    }
+
+    /// The declaration that owns entry `id`: its `enclosing`, lifted from a
+    /// function or template parameter to what declares it.
+    fn site_owner(&self, ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
+        Some(lift_parm(ast, self.get(id).enclosing?))
+    }
+
+    /// The declarations of `d`'s entity that write parts: its
+    /// redeclarations without the explicit-instantiation directives.
+    fn writing_decls(ast: &Ast, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        ast.redecls_of(d).filter(move |&r| !ast.decls.get(r).misc().expl_inst_directive())
+    }
+
+    /// Whether `d`'s entity has more than one written declaration.
+    fn redeclared(ast: &Ast, d: DeclId) -> bool {
+        let d = ast.described_template(d).unwrap_or(d);
+        Self::writing_decls(ast, d).nth(1).is_some()
+    }
+
+    /// Leg 2 of the pairing (§18.18 "Twins"): whether the entries of `a`
+    /// and `b` align by offset. `Err` names the first twin whose
+    /// definition-time found set differs.
+    fn parts_align(&self, ast: &Ast, a: RegionSpan, b: RegionSpan) -> Result<bool, WrittenRefId> {
+        if a.hi - a.lo != b.hi - b.lo {
+            return Ok(false);
+        }
+        for off in 0..(a.hi - a.lo) {
+            let (ia, ib) = ((a.lo + off) as usize, (b.lo + off) as usize);
+            let (ea, eb) = (&self.entries[ia], &self.entries[ib]);
+            if ea.role != eb.role
+                || ea.flags != eb.flags
+                || ea.extra_flags != eb.extra_flags
+                || ea.how != eb.how
+            {
+                return Ok(false);
+            }
+            let same_link = match (ea.qualifier.link(), eb.qualifier.link()) {
+                (QualLink::Entry(x), QualLink::Entry(y)) => {
+                    let (x, y) = (x.index() as u32, y.index() as u32);
+                    if a.lo <= x && x < a.hi {
+                        b.lo <= y && y < b.hi && x - a.lo == y - b.lo
+                    } else {
+                        x == y
+                    }
+                }
+                (x, y) => x == y,
+            };
+            if !same_link {
+                return Ok(false);
+            }
+            if ea.flags & REF_DEPENDENT != 0 {
+                let (fa, fb) = (
+                    self.found_set_id(WrittenRefId::from_index(ia)),
+                    self.found_set_id(WrittenRefId::from_index(ib)),
+                );
+                if fa != fb {
+                    return Err(WrittenRefId::from_index(ib));
+                }
+                continue;
+            }
+            let same_entity = match (ea.entity, eb.entity) {
+                (None, None) => true,
+                (Some(x), Some(y)) => {
+                    let (kx, ky) = (ast.decls.get(x).kind(), ast.decls.get(y).kind());
+                    match (ast.template_parm(x), ast.template_parm(y)) {
+                        (Some(px), Some(py)) => {
+                            kx == ky
+                                && px.depth == py.depth
+                                && px.index == py.index
+                                && px.pack == py.pack
+                        }
+                        (None, None) if kx == DeclKind::ParmVar && ky == DeclKind::ParmVar => {
+                            param_position(ast, x).is_some()
+                                && param_position(ast, x) == param_position(ast, y)
+                        }
+                        (None, None) => ast.first(x) == ast.first(y),
+                        _ => false,
+                    }
+                }
+                _ => false,
+            };
+            if !same_entity {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The parts of the other declarations of `part`'s entity paired with
+    /// it, or the declaration that leaves the group open and why.
+    fn twin_parts(
+        &self,
+        ast: &Ast,
+        part: &PatternPart,
+    ) -> Result<Vec<PatternPart>, (DeclId, OpenWhy)> {
+        let mut out = Vec::new();
+        if unique_part(part.span.part) {
+            return Ok(out);
+        }
+        for other in Self::writing_decls(ast, part.decl) {
+            if other == part.decl {
+                continue;
+            }
+            if !self.has_subst_region(other) {
+                return Err((other, OpenWhy::NoRegion));
+            }
+            let twin = self.parts_of_decl(other).into_iter().find(|p| {
+                p.span.part == part.span.part
+                    && p.span.index == part.span.index
+                    && p.ordinal == part.ordinal
+            });
+            // A declaration that does not write the part has no copy of the
+            // site.
+            let Some(twin) = twin else { continue };
+            if !parts_equivalent(ast, part, &twin) {
+                return Err((other, OpenWhy::NotEquivalent));
+            }
+            match self.parts_align(ast, part.span, twin.span) {
+                Ok(true) => out.push(twin),
+                Ok(false) => return Err((other, OpenWhy::Shape)),
+                Err(at) => return Err((other, OpenWhy::Found { at })),
+            }
+        }
+        Ok(out)
+    }
+
+    /// The group of pattern site `id`: its part and its twins in the other
+    /// declarations of its entity, or the gap that leaves it unknown
+    /// (`NotPattern`, `KeysOff`, `UnclassifiedPosition`, `OpenGroup`).
+    pub fn selection_group(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+        id: WrittenRefId,
+    ) -> Result<SelectionGroup, CoverageGap> {
+        if id.index() >= self.len() || self.get(id).flags & REF_DEPENDENT == 0 {
+            return Err(CoverageGap::NotPattern);
+        }
+        if !self.subst_keys_on() {
+            return Err(CoverageGap::KeysOff);
+        }
+        let owner = self.site_owner(ast, id);
+        let redeclared = owner.is_none_or(|o| Self::redeclared(ast, o));
+        let unclassified = CoverageGap::UnclassifiedPosition { owner: owner.unwrap_or(ast.tu) };
+        let Some(part) = self.pattern_part_of(ix, id) else {
+            if redeclared {
+                return Err(unclassified);
+            }
+            return Ok(SelectionGroup { part: None, parts: Vec::new(), twins: Vec::new() });
+        };
+        // A span of another entity (an enclosing declaration's) does not
+        // classify a site of a redeclared owner.
+        if redeclared && owner.is_none_or(|o| entity_of(ast, o) != entity_of(ast, part.decl)) {
+            return Err(unclassified);
+        }
+        let parts =
+            self.twin_parts(ast, &part).map_err(|(decl, why)| CoverageGap::OpenGroup { decl, why })?;
+        let off = id.index() as u32 - part.span.lo;
+        let twins = parts.iter().map(|p| WrittenRefId::from_index((p.span.lo + off) as usize)).collect();
+        Ok(SelectionGroup { part: Some(part), parts, twins })
+    }
+
+    /// The written declarations a miss owned by `spec` can belong to, as
+    /// first declarations.
+    fn miss_owners(ast: &Ast, spec: DeclId) -> Vec<DeclId> {
+        let mut out = vec![ast.first(spec)];
+        let written = Self::subst_written_decl(ast, spec);
+        out.push(ast.first(written));
+        for d in [spec, written] {
+            if let Some((_, info)) = ast.spec_info(d) {
+                out.push(ast.first(info.template));
+                out.push(ast.first(Self::subst_written_decl(ast, info.from)));
+            }
+            if let Some(t) = ast.described_template(d) {
+                out.push(ast.first(t));
+            }
+        }
+        out
+    }
+
+    /// The not-covered kind of site `id` (§18.9.1), if it is one.
+    fn uncovered_kind(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+        id: WrittenRefId,
+        part: Option<&PatternPart>,
+    ) -> Option<Uncovered> {
+        if !ix.nodes.get(id.index()).copied().unwrap_or(false) {
+            return Some(Uncovered::NoPatternNode);
+        }
+        let owners = self.site_owner(ast, id).into_iter().chain(part.map(|p| p.decl));
+        for o in owners {
+            let t = ast.described_template(o).unwrap_or(o);
+            let pattern = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
+            let pd = ast.decls.get(pattern);
+            match ast.decls.get(t).kind() {
+                DeclKind::FunctionTemplate
+                    if pd.misc().friend() != FriendKind::None
+                        && pd.has(DeclFlags::DEPENDENT_CTX)
+                        && ast.decls.function(pattern).is_some_and(|f| f.body.is_none()) =>
+                {
+                    return Some(Uncovered::FriendTemplateDecl);
+                }
+                DeclKind::VarTemplate
+                    if pd.ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
+                        && Self::redeclared(ast, t) =>
+                {
+                    return Some(Uncovered::MemberVarTemplate);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Whether every resolution made at pattern site `id` by a substitution
+    /// of this unit, a carried prefix or an image is a row of a member of
+    /// its group (spec/ast.md §18.18).
+    pub fn selection_coverage(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+        id: WrittenRefId,
+    ) -> SelectionCoverage {
+        let incomplete = SelectionCoverage::Incomplete;
+        if id.index() >= self.len() || self.get(id).flags & REF_DEPENDENT == 0 {
+            return incomplete(CoverageGap::NotPattern);
+        }
+        if !self.subst_keys_on() {
+            return incomplete(CoverageGap::KeysOff);
+        }
+        if self.unit_errors() {
+            return incomplete(CoverageGap::UnitErrors);
+        }
+        let group = self.selection_group(ast, ix, id);
+        let members: Vec<WrittenRefId> = match &group {
+            Ok(g) => std::iter::once(id).chain(g.twins.iter().copied()).collect(),
+            Err(_) => vec![id],
+        };
+        if ix.unrecorded_all
+            || members.iter().any(|m| ix.unrecorded.get(m.index()).copied().unwrap_or(false))
+        {
+            return incomplete(CoverageGap::Unrecorded);
+        }
+        if self.suspended_instantiations() != 0 {
+            return incomplete(CoverageGap::SuspendedInstantiation);
+        }
+        let group = match group {
+            Ok(g) => g,
+            Err(gap) => return incomplete(gap),
+        };
+        let parts: Vec<&PatternPart> = group.part.iter().chain(&group.parts).collect();
+        for (n, &m) in members.iter().enumerate() {
+            let part = if n == 0 { group.part.as_ref() } else { group.parts.get(n - 1) };
+            if let Some(kind) = self.uncovered_kind(ast, ix, m, part) {
+                return incomplete(CoverageGap::Uncovered { kind });
+            }
+        }
+        let mut owners: Vec<DeclId> = Vec::new();
+        for &m in &members {
+            if let Some(o) = self.site_owner(ast, m) {
+                owners.push(ast.first(o));
+                if let Some(t) = ast.described_template(o) {
+                    owners.push(ast.first(t));
+                }
+            }
+        }
+        for p in &parts {
+            owners.push(ast.first(p.decl));
+        }
+        let mut applies = None;
+        for (index, m) in self.spec_misses().iter().enumerate() {
+            let unit = m.spec == ast.tu;
+            if unit
+                || members.iter().any(|&e| self.get(e).range.lo == m.at)
+                || ix.miss_owners[index].iter().any(|o| owners.contains(o))
+            {
+                // A miss owned by the unit is the strongest.
+                if unit {
+                    applies = Some(index as u32);
+                    break;
+                }
+                if applies.is_none() {
+                    applies = Some(index as u32);
+                }
+            }
+        }
+        if let Some(index) = applies {
+            return incomplete(CoverageGap::Miss { index });
+        }
+        for p in &parts {
+            let mut open = ix.open_keys.get(&p.decl).into_iter().flatten();
+            if let Some(&(_, key)) = open.find(|(k, _)| p.span.part.belongs_to(*k)) {
+                return incomplete(CoverageGap::KeyAccount { key });
+            }
+        }
+        SelectionCoverage::Complete
+    }
+
+    /// The selection coverage of the token-less selections (§18.15) whose
+    /// holder is a declaration or specialization of `d`'s entity: complete
+    /// when every part of every declaration of the entity is in a closed
+    /// group and no gap applies to the entity (spec/ast.md §18.18).
+    pub fn holder_coverage(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+        d: DeclId,
+    ) -> SelectionCoverage {
+        let incomplete = SelectionCoverage::Incomplete;
+        if !self.subst_keys_on() {
+            return incomplete(CoverageGap::KeysOff);
+        }
+        if self.unit_errors() {
+            return incomplete(CoverageGap::UnitErrors);
+        }
+        if !self.unrecorded().is_empty() {
+            return incomplete(CoverageGap::Unrecorded);
+        }
+        if self.suspended_instantiations() != 0 {
+            return incomplete(CoverageGap::SuspendedInstantiation);
+        }
+        let mut written = Self::subst_written_decl(ast, d);
+        if let Some((_, info)) = ast.spec_info(written) {
+            written = Self::subst_written_decl(ast, info.template);
+        }
+        let entity = ast.described_template(written).unwrap_or(written);
+        let decls: Vec<DeclId> = Self::writing_decls(ast, entity).collect();
+        // The declarations whose spans hold the entity's parts: the
+        // template's, and its patterns' (`Body`, `ConstexprBody`, `VarInit`,
+        // `DeclType` are the pattern's own).
+        let mut holders = decls.clone();
+        for &r in &decls {
+            if let Some(p) = ast.template_info(r).and_then(|i| i.pattern) {
+                holders.push(p);
+            }
+        }
+        if decls.len() > 1 {
+            for &r in &decls {
+                if !self.has_subst_region(r) {
+                    return incomplete(CoverageGap::OpenGroup { decl: r, why: OpenWhy::NoRegion });
+                }
+            }
+            for &r in &holders {
+                for part in self.parts_of_decl(r) {
+                    if let Err((decl, why)) = self.twin_parts(ast, &part) {
+                        return incomplete(CoverageGap::OpenGroup { decl, why });
+                    }
+                }
+            }
+        }
+        for &r in &holders {
+            for part in self.parts_of_decl(r) {
+                let probe = PatternPart { decl: r, ..part };
+                if let Some(kind) = self.uncovered_holder(ast, &probe) {
+                    return incomplete(CoverageGap::Uncovered { kind });
+                }
+            }
+        }
+        let owners: Vec<DeclId> =
+            [ast.first(entity), ast.first(written), ast.first(d)].into_iter().collect();
+        for (index, m) in self.spec_misses().iter().enumerate() {
+            if m.spec == ast.tu || ix.miss_owners[index].iter().any(|o| owners.contains(o)) {
+                return incomplete(CoverageGap::Miss { index: index as u32 });
+            }
+        }
+        for r in &holders {
+            if let Some(&(_, key)) = ix.open_keys.get(r).and_then(|v| v.first()) {
+                return incomplete(CoverageGap::KeyAccount { key });
+            }
+        }
+        SelectionCoverage::Complete
+    }
+
+    /// The not-covered kind of the entity of `part`'s declaration.
+    fn uncovered_holder(&self, ast: &Ast, part: &PatternPart) -> Option<Uncovered> {
+        let t = ast.described_template(part.decl).unwrap_or(part.decl);
+        let pattern = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
+        let pd = ast.decls.get(pattern);
+        match ast.decls.get(t).kind() {
+            DeclKind::FunctionTemplate
+                if pd.misc().friend() != FriendKind::None
+                    && pd.has(DeclFlags::DEPENDENT_CTX)
+                    && ast.decls.function(pattern).is_some_and(|f| f.body.is_none()) =>
+            {
+                Some(Uncovered::FriendTemplateDecl)
+            }
+            DeclKind::VarTemplate
+                if pd.ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
+                    && Self::redeclared(ast, t) =>
+            {
+                Some(Uncovered::MemberVarTemplate)
+            }
+            _ => None,
+        }
+    }
+
+    /// The answers for every dependent entry, counted by class
+    /// (`complete`, `complete-twins` for those with a twin, and each gap's
+    /// [`CoverageGap::class`]), in name order: the self-check a corpus run
+    /// compares with a baseline (spec/ast.md §18.18).
+    pub fn coverage_census(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+    ) -> Vec<(&'static str, usize)> {
+        let mut counts: std::collections::BTreeMap<&'static str, usize> =
+            std::collections::BTreeMap::new();
+        for (id, e) in self.iter() {
+            if e.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let class = match self.selection_coverage(ast, ix, id) {
+                SelectionCoverage::Complete => {
+                    let twins = self.selection_group(ast, ix, id).is_ok_and(|g| !g.twins.is_empty());
+                    if twins { "complete-twins" } else { "complete" }
+                }
+                SelectionCoverage::Incomplete(gap) => gap.class(),
+            };
+            *counts.entry(class).or_default() += 1;
+        }
+        counts.into_iter().collect()
+    }
+
+    /// One line per dependent entry: its coverage, its part, its twins and
+    /// the number of rows of the group; then the census.
+    pub fn dump_selection_coverage(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        main: Option<FileId>,
+    ) -> String {
+        let pos = |id: WrittenRefId| {
+            let (f, lc) = dump_position(sm, main, self.get(id).range.lo);
+            f + &lc
+        };
+        let ix = self.selection_coverage_index(ast, sm);
+        // Rows per entry, by specialization and by key.
+        let mut rows_at = vec![0usize; self.len()];
+        for (key, _) in self.subst_keys() {
+            for r in self.subst_rows(key) {
+                rows_at[r.entry.index()] += 1;
+            }
+        }
+        for (_, r) in self.specs() {
+            rows_at[r.entry.index()] += 1;
+        }
+        let mut out = String::new();
+        for (id, e) in self.iter() {
+            if e.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let _ = write!(out, "coverage  {}  ", pos(id));
+            match self.selection_coverage(ast, &ix, id) {
+                SelectionCoverage::Complete => out.push_str("complete"),
+                SelectionCoverage::Incomplete(gap) => {
+                    let why = match gap {
+                        CoverageGap::OpenGroup { why: OpenWhy::Found { at }, .. } => {
+                            format!("open-group(found@{})", pos(at))
+                        }
+                        CoverageGap::Miss { index } => format!("miss#{index}"),
+                        CoverageGap::KeyAccount { key } => format!("key-account#{}", key.index()),
+                        _ => gap.class().to_owned(),
+                    };
+                    let _ = write!(out, "incomplete({why})");
+                }
+            }
+            if let Ok(g) = self.selection_group(ast, &ix, id) {
+                if let Some(p) = g.part {
+                    let _ = write!(out, " part={:?}[{}]", p.span.part, p.span.index);
+                }
+                let mut rows = rows_at[id.index()];
+                if !g.twins.is_empty() {
+                    out.push_str(" twins=");
+                    for (n, &t) in g.twins.iter().enumerate() {
+                        if n != 0 {
+                            out.push(',');
+                        }
+                        out.push_str(&pos(t));
+                        rows += rows_at[t.index()];
+                    }
+                }
+                let _ = write!(out, " rows={rows}");
+            }
+            out.push('\n');
+        }
+        for (class, n) in self.coverage_census(ast, &ix) {
+            let _ = writeln!(out, "coverage-census  {class}  {n}");
+        }
+        out
+    }
+}

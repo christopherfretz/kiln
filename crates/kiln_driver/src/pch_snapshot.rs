@@ -443,7 +443,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (rule S).
 /// Version 321 (WP-5133) adds the odr-use options (`Args::odr_uses`,
 /// `Args::dump_odr_uses`), excluded from the identity.
-pub(crate) const FORMAT_VERSION: u32 = 321;
+/// Version 322 (WP-5165) carries the quiet-window count of written
+/// references (`suspended_instantiations`) and the selection-coverage
+/// region parts, and adds `Args::dump_selection_coverage`, excluded from
+/// the identity.
+pub(crate) const FORMAT_VERSION: u32 = 322;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -484,6 +488,7 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_selection_coverage: d.dump_selection_coverage,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
@@ -1820,6 +1825,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
+        (args.dump_selection_coverage, "-fkiln-dump-selection-coverage"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.dump_odr_uses, "-fkiln-dump-odr-uses"),

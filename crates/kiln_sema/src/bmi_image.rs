@@ -242,7 +242,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 204 (WP-5142) carries `TemplState::selection_miss` in `refs`,
 /// after `late`: the selection bits of class templates and the selection
 /// marks of class template specializations (rule S).
-pub(crate) const IMAGE_VERSION: u32 = 204;
+/// Version 205 (WP-5165) carries the unit's quiet-window count in `refs`,
+/// after `keys_left_out`, and the selection-coverage region parts
+/// (`DeclType`, `EnumBase`, `Contract`, `Body`) in its regions.
+pub(crate) const IMAGE_VERSION: u32 = 205;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

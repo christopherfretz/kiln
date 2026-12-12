@@ -8829,7 +8829,7 @@ Nothing is silently omitted, **except**:
    where kiln intentionally emits neither a `SpecRef`/`SubstRef` row nor
    a `spec_misses()` entry even at covered recording sites — including a
    non-first redeclaration's template-head and trailing `requires`-clause
-   (which a consumer must map by position to the first declaration),
+   (whose twins in the first declaration have the rows, §18.18),
    friends naming a member of a class template in a non-template class,
    dependent qualifier components of a friend function template
    specialization, failed SFINAE substitutions, and discarded
@@ -8861,14 +8861,15 @@ Nothing is silently omitted, **except**:
   gets no specialization rows and no miss: instantiation substitutes the
   first declaration's template-head, whose entries get the rows. A
   fail-closed consumer cannot read "no rows, no miss" on a later
-  redeclaration's template-head as "never substituted" and must map each
-  entry to the first declaration's template-head by parameter position.
+  redeclaration's template-head as "never substituted": the rows are
+  those of each entry's group (`selection_group`, §18.18), which
+  `selection_coverage` answers for.
 - **Redeclaration's trailing `requires`-clause (by design: no `SpecRef`,
   no `spec_misses()`; §18.9.1 "Completeness").** A redeclaration's
   trailing `requires`-clause gets no specialization rows and no miss: it
   is equivalent to the first declaration's (`[temp.over.link]/7`), whose
-  check records the rows. As with the template-head, a consumer must map
-  it to the first declaration by position.
+  check records the rows. As with the template-head, the rows are those
+  of each entry's group (§18.18).
 - **Friend naming a member of a class template in a non-template class
   (no `SpecRef`, no `spec_misses()`; §18.9.1 "Completeness").** A friend
   declaration such as `template<class T> friend typename T::Y C<T>::m();`
@@ -9232,7 +9233,8 @@ classification for the supported patterns.
   that wrote it. A redeclaration's trailing
   requires-clause gets no rows by design: it is equivalent to the
   first declaration's ([temp.over.link]/7), whose check records the
-  rows, and a client maps it by position, as for the template-head. A
+  rows; the twins of its entries (§18.18) are the first declaration's, as
+  for the template-head. A
   covered recording site accounts for every concrete resolution (WP-4192).
   Its primary outcome is a `specs()` row, a substitution-key row when
   there is no specialization row, or a miss when neither row can be
@@ -9344,7 +9346,8 @@ classification for the supported patterns.
   redeclaration that is not the first declaration (an out-of-line
   member function's, a function template declared and then defined):
   the instantiation substitutes the first declaration's, so the types
-  written in the redeclaration's get no rows and no miss; and a friend
+  written in the redeclaration's get no rows and no miss (their twins
+  have them: §18.18); and a friend
   declaration of a function template written in a class template (or in
   a member class of one): its types are substituted with the class's
   arguments when the class is instantiated, and an instantiation of the
@@ -17972,6 +17975,155 @@ operator-function-id calls and template-ids, unqualified and
 qualified; `marks-pch` and `marks-pch-include`: a PCH round trip
 against the same prefix as an `-include`), and `header-macro-span.cpp`
 (the span fix, marks off).
+
+### 18.18 Selection coverage of pattern sites (WP-5165)
+
+With `-fkiln-written-ref-keys`, `WrittenRefs::selection_coverage(ast, ix,
+id)` says whether the rows of a `DEPENDENT` entry account for every
+resolution made at the name it writes. A client builds the index once
+(`selection_coverage_index(ast, sm)`) and asks per site. Nothing is
+recorded for the query beyond the region spans (§18.14.11); without keys
+every site answers `Incomplete(KeysOff)`.
+
+**Parts.** Every non-empty region span of a written declaration is a part
+`(decl, part, index, ordinal)`; `ordinal` counts the declaration's spans of
+the same `part` and `index` in source order (a head with a type-constraint
+and a requires-clause, then a trailing requires-clause: `Constraint`
+ordinals 0, 1, 2). Twin kinds, which several declarations of an entity may
+write: `NttpType`, `TtpParams`, `Constraint`, `ReturnType`, `ParamType`,
+`Noexcept`, `Args`, `DeclType`, `EnumBase`, `Contract`. Unique kinds,
+written by one declaration by rule: `DefaultArg`, `AliasType`, `Explicit`,
+`BaseClause`, `VarInit`, `ConstexprBody`, `Body`. Besides the spans the
+keys read, keys on records (on the declaration itself, never read by a key:
+`RegionPart::belongs_to` is false for the new parts, so no account changes):
+
+- the signature parts (`ReturnType`, `ParamType`, `Noexcept`, a late-parsed
+  `noexcept` included, `Explicit`, the parameters' `DefaultArg`) of a
+  function of a class template that is not a template, as a function
+  template's (§18.14.11);
+- `DeclType`, the decl-specifier-seq's type entries of a templated
+  variable at namespace or class scope (a static data member, a variable
+  template);
+- `EnumBase`, the enum-base of a templated enumeration;
+- `Contract(i)`, the predicate of the `i`th function contract specifier of
+  a templated function, on the function template it describes;
+- `Body`, the body of a templated function definition, mem-initializers
+  included (the `ConstexprBody` of the same body is the inner part).
+
+A declaration of a templated function with no such span gets an empty
+`ReturnType` span, which marks its region as recorded. The index paints
+each entry with its innermost span; a span of the same extent on two
+entities (a decl-specifier-seq shared by two declarators) classifies none
+of its entries.
+
+**Twins.** Two parts of a twin kind in two declarations of one entity
+(`Ast::redecls_of`, explicit-instantiation directives left out) pair when
+their `(part, index, ordinal)` agree and both legs hold:
+
+1. *Equivalence.* Their roots are equivalent, by kiln's own checks: for a
+   constraint or template-parameter part, equivalent template heads
+   ([temp.over.link]/6: kinds, packs, constant parameter types,
+   type-constraints and requires-clause by `Ast::exprs_equivalent`) and
+   equivalent trailing requires-clauses; for a signature part, the same
+   canonical function type (a value-dependent `noexcept` is part of it);
+   for `DeclType` and `EnumBase`, the same canonical type; for
+   `Contract(i)`, the same kind and an equivalent predicate; for `Args`,
+   the same canonical argument list of the same template. Spelling plays no
+   part.
+2. *Alignment.* The spans have the same length, and per offset the entries
+   agree in role, flags, lookup kind and qualifier shape (a qualifier
+   inside the span at the same offset, one outside it the same entry); a
+   non-dependent pair names the same declaration after `Ast::first`,
+   template parameters of one depth, index and packness, or function
+   parameters at one position; a dependent pair has one `found_set_id`.
+
+The twins of an entry are the entries at its offset in the paired parts.
+`selection_group(ast, ix, id)` returns them with the parts, or the gap that
+leaves the group unknown. A group is closed when every other declaration of
+the entity pairs or does not write the part, and open when one has no
+region table (`NoRegion`) or fails a leg (`NotEquivalent`, `Shape`,
+`Found{at}`). A site in a unique part, or whose owner (its `enclosing`,
+lifted from a parameter) has one declaration, is a closed group of one.
+Kiln substitutes one copy of a part per specialization or key and does not
+say which (the first declaration's head and trailing requires-clause, the
+named declaration's class template head, the definition's partial
+specialization, the in-class `noexcept`; spec/sema-templates.md): the rows
+of a name are the rows of its group.
+
+**Complete.** `Complete` means: for every substitution of a part of the
+group that the unit, a carried prefix or an image completed, each
+resolution at the name is a row (`specs_of` or keyed, any outcome) of a
+member of the group. No rows: none resolved it. Otherwise the answer is
+`Incomplete(gap)`, the first that holds, in this order:
+
+| gap | when |
+|---|---|
+| `NotPattern` | the entry is not `DEPENDENT` |
+| `KeysOff` | keys were off |
+| `UnitErrors` | the unit had an error (declarations that failed to match are not chained) |
+| `Unrecorded` | an `unrecorded()` source covers a member: a prefix's or module's file holds it, or a module left keys out |
+| `SuspendedInstantiation` | `suspended_instantiations() != 0` |
+| `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
+| `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition) |
+| `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
+| `KeyAccount{key}` | a committed key whose region declaration holds a part of the group, and to whose kind the part belongs, has `unaccounted() != Some(0)` |
+
+The index is reported so that a client applies its own `SpecMissFrame`
+filter.
+
+**Quiet windows.** Five places switch a recording table off for a
+comparison, a probe or a replay (`WrittenRefs::enter_quiet` /
+`leave_quiet`): the comparison of a member template redeclaration's
+constraints, the friend constraint form check, the alias key root replay,
+the retyping of an instantiated body's parameters, and the operator-lookup
+probe of the known-divergence check. An instantiation begun inside one
+(the frame push of a kind that keeps a specialization:
+`FrameKind::keeps_a_specialization`), and a fill of the alias, satisfaction
+or atomic-constraint cache inside one (whose entry a later hit would copy
+without the written facts), adds one to `suspended_instantiations`.
+Snapshots and module images carry the count and the consumer adds it.
+
+**Token-less selections.** `holder_coverage(ast, ix, d)` answers for the
+token-less rows (§18.15) whose holder is a declaration or specialization of
+`d`'s entity: `Complete` when every part of every declaration of the entity
+is in a closed group and no unit-wide gap (any `unrecorded()` source),
+uncovered kind, applicable miss or open account exists for the entity.
+
+**Census and dump.** `coverage_census(ast, ix)` counts the answers of the
+dependent entries by class (`complete`, `complete-twins`, each gap's
+class). `-fkiln-dump-selection-coverage` (spec/driver.md) prints one line
+per dependent entry of the table, `coverage  <pos>
+complete|incomplete(<gap>) part=<part>[<index>] twins=<pos,...> rows=<n>`
+(`part`, `twins` and `rows`, the rows of the group, when the group is
+known), then `coverage-census  <class>  <count>` lines.
+
+**Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1` with keys on, the end of
+the unit adds three checks, each fault a `drv_verify_written_refs`:
+
+1. *Partition.* No two spans of one declaration overlap without nesting,
+   and every function of a class template or function template with a
+   trailing requires-clause, a dependent `noexcept` or a contract, and every
+   templated variable and enumeration whose written part has a dependent
+   entry, has the span of that part.
+2. *Twin sweep.* For each function, class or variable template with two
+   declarations whose constraint parts pair, and each of its
+   specializations that has a row in such a group, each declaration's
+   associated constraints are substituted quietly with the
+   specialization's arguments and compared (`Ast::exprs_equivalent` of the
+   substituted expressions, which name the declarations they resolved). A
+   difference, or a substitution that fails for one declaration only,
+   refutes the pairing.
+3. *Quiet windows.* `suspended_instantiations() == 0`.
+
+**Cost and carriage.** Keys off, nothing is recorded; the one new branch
+is the quiet-window test on an instantiation frame push and a cache fill.
+Keys on, the new spans cost 12 bytes each. The index (about 6 bytes per
+entry plus the spans) is the client's. Snapshots and module images carry
+the new parts with the regions and the count; a restore rejects an unknown
+part as before, and a module image withholds a region whose spans are not
+contiguous, which opens the groups of that declaration (`NoRegion`).
+Pairing is computed by the consumer and never carried.
 
 ## 19. The declaration-extent table (WP-2090)
 
