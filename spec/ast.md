@@ -4212,6 +4212,15 @@ it is written in a macro expansion, or when its nominee keeps a part on the
 `Retained` side (that part is then what its text finds). Namespace aliases keep
 resolving by their text.
 
+A block-scope directive inside an out-of-line definition, including a nested
+block or lambda, looks for its nominee from the definition's projected owner
+at the original source point (WP-5189, rule Q, `[namespace.memdef]`,
+`[namespace.udir]`). The same scope is used for its written nomination and
+any proposed replacement. An unrooted spelling in a definition that follows
+its moved entity requires evidence that local lookup leaves the first
+component to namespace lookup. The directive itself takes effect after its
+nominee is resolved.
+
 `NamespaceLookupAt::split_directive_nominee` returns the namespace a written
 directive nominates in the projection. `split_directive_renamed` returns the
 renamed nominee only when the directive's text no longer finds it.

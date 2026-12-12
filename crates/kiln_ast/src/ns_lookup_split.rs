@@ -1197,7 +1197,6 @@ impl OpeningSplit {
         let ast = view.ast;
         let refuse = NsViewError::Unanswerable(decl);
         let exact = view.exact.as_ref().ok_or(refuse)?;
-        let scope = self.decl_scope(ast, exact.sm, decl)?;
         let alias = ast.decls.get(decl).kind() == DeclKind::NamespaceAlias;
         let (written, original) = if alias {
             (view.alias_written(decl), view.ns_primary(decl))
@@ -1214,7 +1213,13 @@ impl OpeningSplit {
             .collect::<Option<_>>()
             .ok_or(refuse)?;
         let at = ast.decl_extent(decl).ok_or(refuse)?.name.lo;
-        if let Some(target) = lookup.resolve_split_nomination(scope, at, false, &path, global)?
+        let written_target = if alias {
+            let scope = self.decl_scope(ast, exact.sm, decl)?;
+            lookup.resolve_split_nomination(scope, at, false, &path, global)?
+        } else {
+            self.resolve_directive_nomination(lookup, decl, at, &path, global)?
+        };
+        if let Some(target) = written_target
             && self.original(target) == original
         {
             return Ok(target);
@@ -1230,12 +1235,36 @@ impl OpeningSplit {
             && let Some(renamed) = self.renamed_whole(original)
         {
             let full = lookup.path(renamed)?.ok_or(refuse)?;
-            if lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(renamed) {
+            if self.resolve_directive_nomination(lookup, decl, at, &full, true)? == Some(renamed) {
                 self.renamed.borrow_mut().insert(decl);
                 return Ok(renamed);
             }
         }
         Err(refuse)
+    }
+
+    fn resolve_directive_nomination(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        directive: DeclId,
+        at: Loc,
+        path: &[Symbol],
+        rooted: bool,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let scope = self.entity_site_scope(lookup, directive, at)?;
+        let ast = lookup.view.ast;
+        let exact = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(directive))?;
+        // Rule Q changes the namespace search, but the local declarations
+        // in the definition still participate before that search begins.
+        if !rooted
+            && let Some(&head) = path.first()
+            && matches!(scope, NsRef::New(_))
+            && scope != self.decl_scope(ast, exact.sm, directive)?
+        {
+            let kind = if path.len() == 1 { LookupKind::Namespace } else { LookupKind::Nested };
+            lookup.prove_no_local_shadow(directive, at, DeclName::ident(head), kind)?;
+        }
+        lookup.resolve_split_nomination(scope, at, false, path, rooted)
     }
 
     /// The destination of namespace `primary` when the split moves every
@@ -1576,11 +1605,9 @@ impl NamespaceLookupAt<'_, '_> {
         let split = self.split_directive(directive)?;
         let refuse = NsViewError::Unanswerable(directive);
         let ast = self.view.ast;
-        let exact = self.view.exact.as_ref().ok_or(refuse)?;
-        let scope = split.decl_scope(ast, exact.sm, directive)?;
         let at = ast.decl_extent(directive).ok_or(refuse)?.name.lo;
         self.view.take_fail();
-        self.resolve_split_nomination(scope, at, false, path, rooted)
+        split.resolve_directive_nomination(self, directive, at, path, rooted)
     }
 
     /// Marks written using-directives as dangling in this split projection:

@@ -1934,7 +1934,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
     }
 
-    fn prove_no_local_shadow(
+    pub(super) fn prove_no_local_shadow(
         &self,
         enclosing: DeclId,
         at: Loc,
@@ -1949,7 +1949,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         for lexical in [true, false] {
             let mut cur = enclosing;
             for _ in 0..CHAIN_BOUND {
-                if visited.insert(cur) && !self.local_scope_clear(cur, at, name, kind) {
+                if visited.insert(cur) && !self.local_scope_clear(cur, enclosing, at, name, kind) {
                     return Err(NsViewError::Unanswerable(cur));
                 }
                 if matches!(
@@ -1967,7 +1967,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         Ok(())
     }
 
-    fn local_scope_clear(&self, scope: DeclId, at: Loc, name: DeclName, kind: LookupKind) -> bool {
+    fn local_scope_clear(
+        &self,
+        scope: DeclId,
+        enclosing: DeclId,
+        at: Loc,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> bool {
         let view = &self.view;
         let ast = view.ast;
         let accept = |d| ast.accept_lookup(ast.strip_shadow(d), kind, ast.lang_c);
@@ -2006,7 +2013,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let Some(exact) = view.exact.as_ref() else { return false };
         !locals.get(&scope).into_iter().flatten().any(|&d| {
             let r = ast.decls.get(d);
-            (r.kind() == DeclKind::UsingDirective || (r.name() == name && accept(d)))
+            // A directive's nomination is looked up before the directive
+            // can participate in lookup at its own site.
+            ((r.kind() == DeclKind::UsingDirective && d != enclosing)
+                || (r.name() == name && accept(d)))
                 && (!r.loc().is_valid() || r.loc() == at || is_before_in_tu(exact.sm, r.loc(), at))
         })
     }
