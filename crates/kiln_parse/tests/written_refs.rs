@@ -42856,22 +42856,28 @@ fn holder_charges_entity_homes() {
             "alias:f4_field_call_A<int>",
             "alias:f4_nested_call_A<int>",
             "alias:f4_var_call_A<int>",
+            "alias:f4_fn_call_A<int>",
+            "alias:f4_memtmpl_call_A<int>",
         ],
-        // On-demand parts: a static data member's initializer (read
-        // directly and through a call), a default argument, an exception
-        // specification (WP-5105).
+        // Over-charged (design §9.1): on-demand parts, charged in the clean
+        // twin too: a static data member's initializer, a default argument
+        // and an exception specification, each read directly and through a
+        // call. A known limit, WP-5105, which will see them flip.
         &[
             "alias:f4_static_A<int>",
             "alias:f4_static_call_A<int>",
             "alias:f4_defarg_A<int>",
+            "alias:f4_defarg_call_A<int>",
             "alias:f4_excspec_A<int>",
+            "alias:f4_excspec_call_A<int>",
         ],
     );
 }
 
 /// Memo hits (WP-5107 F5 and the warm forms): the verdict of a consumer
-/// that finds its answer in a memo, in either order, and of every position
-/// of a three-level chain formed first.
+/// that finds its answer in a memo, in either order, and of a three-level
+/// chain with each position, each pair of calls, all three calls and all
+/// four positions formed first.
 #[test]
 fn holder_charges_memo_hits() {
     holder_charge_matrix(
@@ -42897,6 +42903,8 @@ fn holder_charges_memo_hits() {
             "alias:f5_var_A<int>",
             "alias:f5_mixed_A<int>",
             "sat:f5_mixed_C<int>",
+            "alias:f5_mixed_rev_A<int>",
+            "sat:f5_mixed_rev_C<int>",
             "alias:w_f_A<int>",
             "sat:w_f_C<int>",
             "alias:w_g_A<int>",
@@ -42905,6 +42913,16 @@ fn holder_charges_memo_hits() {
             "sat:w_h_C<int>",
             "alias:w_ps_A<int>",
             "sat:w_ps_C<int>",
+            "alias:w_fg_A<int>",
+            "sat:w_fg_C<int>",
+            "alias:w_gh_A<int>",
+            "sat:w_gh_C<int>",
+            "alias:w_fh_A<int>",
+            "sat:w_fh_C<int>",
+            "alias:w_fgh_A<int>",
+            "sat:w_fgh_C<int>",
+            "alias:w_all_A<int>",
+            "sat:w_all_C<int>",
         ],
         &[],
     );
@@ -42953,21 +42971,80 @@ fn holder_charges_further_forms() {
             "alias:u_sizeof_first_A<int>",
             "alias:u_nondep_first_A<int>",
             "alias:u_class_first_A<int>",
+            // Design §9.1 lists these as over-charged; in these
+            // formulations they certify in the clean twin.
             "alias:x_requires_inline_A<int>",
             "alias:x_ctad_guide_A<int>",
+            "alias:x_ctad_warm_A<int>",
+            "alias:x_addr_A<int>",
             "alias:t_ctor_req_A<int>",
+            "alias:t_ctor_sfinae_A<int>",
+            "alias:t_ctor_sfinae_conv_A<int>",
+            "alias:t_ctor_sfinae_call_A<int>",
             "alias:c_abbrev_A<int>",
         ],
-        // A variable template's initializer, a constexpr body, a deduced
-        // return type, an enumerator, a lambda's body (WP-5105).
+        // Over-charged (design §9.1), charged in the clean twin too: a
+        // variable template's initializer, a constexpr body, a deduced
+        // return type, a local class, a class's size, an enumerator, a
+        // lambda's body. A known limit, WP-5105, which will see them flip.
+        // A nested generic lambda in an alias (x_lambda_nested) fails the
+        // verifier today, a known gap (WP-5123), and has no case.
         &[
             "alias:x_varinit_A<int>",
+            "alias:x_varinit_call_A<int>",
+            "alias:x_varinit_auto_A<int>",
             "alias:x_body_A<int>",
+            "alias:x_body_mem_A<int>",
+            "alias:x_body_call_A<int>",
             "alias:m_auto_A<int>",
+            "alias:m_auto_fn_A<int>",
+            "alias:m_auto_mem_A<int>",
+            "alias:m_auto_call_A<int>",
+            "alias:m_local_A<int>",
+            "alias:m_sizeof_A<int>",
+            "alias:m_sizeof_base_A<int>",
+            "alias:m_sizeof_call_A<int>",
             "alias:m_enum_A<int>",
             "alias:x_lambda_A<int>",
         ],
     );
+}
+
+/// A late charge does not reach a settled bit (spec/ast.md §18.14.11): a
+/// known limit, WP-5121. `holder-charges-late.cpp`'s failed `probe`
+/// candidate in `g<ns::Tag>`'s declared return type is conserved as
+/// certified into `g<ns::Tag>`'s bit, then marked diverged; `A<ns::Tag>`,
+/// formed after the divergence, finds `g<ns::Tag>` in the memo and stays
+/// certified. The twin declares `first_fn` first: no divergence, and the
+/// value flips (`sizeof(int)`) while the verdict stays the same. Both
+/// `cert=1` pins are the limit; WP-5121 flips the first (and the twin's
+/// verdict is then the one to re-derive).
+#[test]
+fn holder_charges_late_limit() {
+    let src = include_str!("../../../tests/conformance/written_refs/holder-charges-late.cpp");
+    let decl = "namespace ns { int first_fn(Tag); }\n";
+    let first = "static_assert(sizeof(g(ns::Tag{})) == sizeof(long));\n";
+    let twin = src
+        .replace(decl, "")
+        .replace(first, &format!("{decl}{}", first.replace("long", "int")))
+        .replace("A<ns::Tag>::value == sizeof(long)", "A<ns::Tag>::value == sizeof(int)");
+    assert!(twin != src && twin.matches(decl).count() == 1, "the twin switches are missing");
+    for compat in [19, 22] {
+        let (keys, dump, late) = key_verdicts("holder_charges_late.cpp", src, compat);
+        let at = |label: &str| format!("{label} compat {compat}: {keys:?}\n{dump}");
+        // Labels print `ns::Tag` sugared as written (`Tag`). WP-5121: the
+        // late charge reaches `g<ns::Tag>`'s bit, and this pin flips to
+        // (true, false).
+        assert_eq!(keys.get("alias:A<Tag>"), Some(&(false, true)), "{}", at("alias:A"));
+        assert_eq!(keys.get("deduce:probe<Tag>"), Some(&(true, false)), "{}", at("probe"));
+        assert!(dump.contains(" diverged failed cert=0"), "{}", at("probe diverged"));
+        assert_eq!(late, 1, "{}", at("census-late-charges"));
+        let (keys, dump, late) = key_verdicts("holder_charges_late_twin.cpp", &twin, compat);
+        let at = |label: &str| format!("twin {label} compat {compat}: {keys:?}\n{dump}");
+        assert_eq!(keys.get("alias:A<Tag>"), Some(&(false, true)), "{}", at("alias:A"));
+        assert_eq!(keys.get("deduce:probe<Tag>"), None, "{}", at("probe"));
+        assert_eq!(late, 0, "{}", at("census-late-charges"));
+    }
 }
 
 /// The keys of `extent-constexpr-bodies.cpp` whose evaluation calls a

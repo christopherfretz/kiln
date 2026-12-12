@@ -5,11 +5,13 @@
 // set, a constrained partial specialization, recursion, CRTP, builtin traits
 // over constructors, ADL, a template template parameter, two callers, a
 // failed deduction made first, member alias templates, friends, packs, an
-// explicit instantiation, an abbreviated function template, and the first
+// explicit instantiation, an abbreviated function template, the first
 // use made by a `sizeof`, a non-dependent use or a static assertion in a
-// class. The last section's forms (a variable template's initializer, a
-// constexpr body, a deduced return type, an enumerator, a lambda) are
-// charged in the clean twin too (a known limit, WP-5105).
+// class, an address-of, a deduction guide formed first, and traits over a
+// constructor SFINAE'd in a parameter type. The last section's forms (a
+// variable template's initializer, a constexpr body, a deduced return type,
+// a local class, a class's size, an enumerator, a lambda) are charged in
+// the clean twin too (a known limit, WP-5105).
 // The size twins replace `sizeof(int)` in `W` by `sizeof(long)`, which flips
 // `D6`'s unrecorded base (a `noexcept` read) and with it every value below
 // (`want`); the clean twin replaces `using Hold = D6;` by `D6C`, a fully
@@ -262,6 +264,50 @@ auto c_abbrev_f(auto x) -> IC<int, PS<decltype(x), c_abbrev>::value>;
 template <class T> using c_abbrev_A = IC<int, decltype(c_abbrev_f(T()))::value + 0>;
 static_assert(c_abbrev_A<int>::value == want);
 
+// x_addr: the address of a function template specialization, its type
+// deduced by another call.
+struct x_addr;
+template <class T> IC<int, PS<T, x_addr>::value> x_addr_f(T);
+template <class R, class A> R x_addr_ret(R (*)(A));
+template <class T> using x_addr_A = IC<int, decltype(x_addr_ret(&x_addr_f<T>))::value + 0>;
+static_assert(x_addr_A<int>::value == want);
+
+// x_ctad_warm: a deduction guide's specialization formed first.
+struct x_ctad_warm;
+template <class T> struct x_ctad_warm_G { template <class U> x_ctad_warm_G(U); using type = T; };
+template <class U> x_ctad_warm_G(U) -> x_ctad_warm_G<IC<int, PS<U, x_ctad_warm>::value>>;
+static_assert(decltype(x_ctad_warm_G(0))::type::value > 0);
+template <class T> using x_ctad_warm_A = IC<int, decltype(x_ctad_warm_G(T()))::type::value + 0>;
+static_assert(x_ctad_warm_A<int>::value == want);
+
+// t_ctor_sfinae: a trait over a constructor template SFINAE'd in a
+// parameter type.
+struct t_ctor_sfinae;
+template <class T> struct t_ctor_sfinae_S {
+  template <class U> t_ctor_sfinae_S(U, typename EI<PS<U, t_ctor_sfinae>::value == 1, int>::type = 0);
+};
+template <class T> using t_ctor_sfinae_A = IC<int, __is_constructible(t_ctor_sfinae_S<T>, T) ? 1 : 2>;
+static_assert(t_ctor_sfinae_A<int>::value == want);
+
+// t_ctor_sfinae_conv: the same constructor read by a conversion trait.
+struct t_ctor_sfinae_conv;
+template <class T> struct t_ctor_sfinae_conv_S {
+  template <class U> t_ctor_sfinae_conv_S(U, typename EI<PS<U, t_ctor_sfinae_conv>::value == 1, int>::type = 0);
+};
+template <class T> using t_ctor_sfinae_conv_A = IC<int, __is_convertible(T, t_ctor_sfinae_conv_S<T>) ? 1 : 2>;
+static_assert(t_ctor_sfinae_conv_A<int>::value == want);
+
+// t_ctor_sfinae_call: a constructor SFINAE'd in a parameter type, chosen by
+// a function call's overload resolution.
+struct t_ctor_sfinae_call;
+template <class T> struct t_ctor_sfinae_call_S {
+  template <class U> t_ctor_sfinae_call_S(U, typename EI<PS<U, t_ctor_sfinae_call>::value == 1, int>::type = 0);
+};
+template <class T> IC<int, 1> t_ctor_sfinae_call_f(t_ctor_sfinae_call_S<T>);
+template <class T> IC<int, 2> t_ctor_sfinae_call_f(...);
+template <class T> using t_ctor_sfinae_call_A = IC<int, decltype(t_ctor_sfinae_call_f<T>(T()))::value + 0>;
+static_assert(t_ctor_sfinae_call_A<int>::value == want);
+
 // Over-charged forms: on-demand parts and bodies that are not proved charge
 // the clean twin too (a known limit, WP-5105).
 // x_varinit: a variable template's initializer.
@@ -288,7 +334,87 @@ template <class T> struct m_enum_B { enum { value = PS<T, m_enum>::value }; };
 template <class T> using m_enum_A = IC<int, m_enum_B<T>::value + 0>;
 static_assert(m_enum_A<int>::value == want);
 
+// x_varinit_call: a variable template's initializer read in a function
+// template's return type.
+struct x_varinit_call;
+template <class T> constexpr int x_varinit_call_v = PS<T, x_varinit_call>::value;
+template <class T> auto x_varinit_call_g(T) -> IC<int, x_varinit_call_v<T>>;
+template <class T> using x_varinit_call_A = IC<int, decltype(x_varinit_call_g(T()))::value + 0>;
+static_assert(x_varinit_call_A<int>::value == want);
+
+// x_varinit_auto: a variable template whose type is deduced from its
+// initializer.
+struct x_varinit_auto;
+template <class T> constexpr auto x_varinit_auto_v = IC<int, PS<T, x_varinit_auto>::value>{};
+template <class T> using x_varinit_auto_A = IC<int, decltype(x_varinit_auto_v<T>)::value + 0>;
+static_assert(x_varinit_auto_A<int>::value == want);
+
+// x_body_mem: a constexpr static member function's body.
+struct x_body_mem;
+template <class T> struct x_body_mem_B { static constexpr int get() { return PS<T, x_body_mem>::value; } };
+template <class T> using x_body_mem_A = IC<int, x_body_mem_B<T>::get() + 0>;
+static_assert(x_body_mem_A<int>::value == want);
+
+// x_body_call: a constexpr function template's body, its arguments deduced.
+struct x_body_call;
+template <class T> constexpr int x_body_call_f(T) { return PS<T, x_body_call>::value; }
+template <class T> using x_body_call_A = IC<int, x_body_call_f(T()) + 0>;
+static_assert(x_body_call_A<int>::value == want);
+
+// m_auto_fn: a function template with a deduced return type.
+struct m_auto_fn;
+template <class T> auto m_auto_fn_f(T) { return IC<int, PS<T, m_auto_fn>::value>(); }
+template <class T> using m_auto_fn_A = IC<int, decltype(m_auto_fn_f(T()))::value + 0>;
+static_assert(m_auto_fn_A<int>::value == want);
+
+// m_auto_mem: a non-static member function with a deduced return type.
+struct m_auto_mem;
+template <class T> struct m_auto_mem_B { auto get() { return IC<int, PS<T, m_auto_mem>::value>(); } };
+template <class T> using m_auto_mem_A = IC<int, decltype(m_auto_mem_B<T>().get())::value + 0>;
+static_assert(m_auto_mem_A<int>::value == want);
+
+// m_auto_call: a deduced return type reached through another deduction.
+struct m_auto_call;
+template <class T> auto m_auto_call_f(T) { return IC<int, PS<T, m_auto_call>::value>(); }
+template <class T> auto m_auto_call_g(T t) -> decltype(m_auto_call_f(t));
+template <class T> using m_auto_call_A = IC<int, decltype(m_auto_call_g(T()))::value + 0>;
+static_assert(m_auto_call_A<int>::value == want);
+
+// m_local: a local class in a function template's body.
+struct m_local;
+template <class T> auto m_local_f(T) {
+  struct L { using type = IC<int, PS<T, m_local>::value>; };
+  return typename L::type();
+}
+template <class T> using m_local_A = IC<int, decltype(m_local_f(T()))::value + 0>;
+static_assert(m_local_A<int>::value == want);
+
+// m_sizeof: the size of a class specialization whose member's bound is the
+// charged selection's value.
+struct m_sizeof;
+template <class T> struct m_sizeof_B { char c[PS<T, m_sizeof>::value]; };
+template <class T> using m_sizeof_A = IC<int, sizeof(m_sizeof_B<T>) + 0>;
+static_assert(m_sizeof_A<int>::value == want);
+
+// m_sizeof_base: the size of a class whose base is such a class.
+struct m_sizeof_base;
+template <class T> struct m_sizeof_base_M { char c[PS<T, m_sizeof_base>::value]; };
+template <class T> struct m_sizeof_base_B : m_sizeof_base_M<T> {};
+template <class T> using m_sizeof_base_A = IC<int, sizeof(m_sizeof_base_B<T>) + 0>;
+static_assert(m_sizeof_base_A<int>::value == want);
+
+// m_sizeof_call: the size read in a function template's return type.
+struct m_sizeof_call;
+template <class T> struct m_sizeof_call_B { char c[PS<T, m_sizeof_call>::value]; };
+template <class T> auto m_sizeof_call_g(T) -> IC<int, sizeof(m_sizeof_call_B<T>)>;
+template <class T> using m_sizeof_call_A = IC<int, decltype(m_sizeof_call_g(T()))::value + 0>;
+static_assert(m_sizeof_call_A<int>::value == want);
+
 // x_lambda: a lambda's body in an alias.
 struct x_lambda;
 template <class T> using x_lambda_A = IC<int, [] { return PS<T, x_lambda>::value; }()>;
 static_assert(x_lambda_A<int>::value == want);
+
+// x_lambda_nested (a nested generic lambda in an alias) is left out: it
+// fails the written-reference verifier today ("misheaded link"), a known
+// gap, WP-5123.

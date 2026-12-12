@@ -5,8 +5,8 @@
 // on order: two consumers in both orders, an earlier use at namespace scope,
 // a warm outer callee, a class formed before, the alias memo, the
 // satisfaction cache, a partial selection, a default argument, a member
-// function, a variable, an alias and a concept making the same call; then
-// every position of a three-level call chain formed first.
+// function, a variable, an alias and a concept making the same call in both
+// orders; then the positions of a three-level call chain formed first.
 // The size twins replace `sizeof(int)` in `W` by `sizeof(long)`, which flips
 // `D6`'s unrecorded base (a `noexcept` read) and with it every value below
 // (`want`); the clean twin replaces `using Hold = D6;` by `D6C`, a fully
@@ -126,7 +126,8 @@ static_assert(decltype(f5_var_v<int>)::value > 0);
 template <class T> using f5_var_A = IC<int, decltype(f5_var_v<T>)::value + 0>;
 static_assert(f5_var_A<int>::value == want);
 
-// f5_two_concept: an alias and a concept make the same call, both orders.
+// f5_mixed: an alias and a concept make the same call, the concept used
+// first.
 struct f5_mixed;
 template <class T> IC<int, PS<T, f5_mixed>::value> f5_mixed_f(T);
 template <class T> using f5_mixed_A = IC<int, decltype(f5_mixed_f(T()))::value + 0>;
@@ -134,8 +135,18 @@ template <class T> concept f5_mixed_C = decltype(f5_mixed_f(T()))::value == 1;
 static_assert(f5_mixed_C<int> == (want == 1));
 static_assert(f5_mixed_A<int>::value == want);
 
-// Warm chains: `h` calls `g` calls `f`; one position of the chain is formed
-// first at namespace scope, then an alias and a concept call `h`.
+// f5_mixed_rev: the same, the alias used first.
+struct f5_mixed_rev;
+template <class T> IC<int, PS<T, f5_mixed_rev>::value> f5_mixed_rev_f(T);
+template <class T> using f5_mixed_rev_A = IC<int, decltype(f5_mixed_rev_f(T()))::value + 0>;
+template <class T> concept f5_mixed_rev_C = decltype(f5_mixed_rev_f(T()))::value == 1;
+static_assert(f5_mixed_rev_A<int>::value == want);
+static_assert(f5_mixed_rev_C<int> == (want == 1));
+
+// Warm chains: `h` calls `g` calls `f`; positions of the chain are formed
+// first at namespace scope, then an alias and a concept call `h`: `f`, `g`,
+// `h` or the partial selection alone, the pairs `f g`, `g h`, `f h`, all
+// three calls, and all four.
 struct w_f;
 template <class T> IC<int, PS<T, w_f>::value> w_f_f(T);
 template <class T> auto w_f_g(T t) -> decltype(w_f_f(t));
@@ -168,3 +179,51 @@ template <class T> auto w_ps_h(T t) -> decltype(w_ps_g(t));
 template <class T> using w_ps_A = IC<int, decltype(w_ps_h(T()))::value + 0>;
 template <class T> concept w_ps_C = decltype(w_ps_h(T()))::value == 1;
 static_assert(w_ps_A<int>::value == want && w_ps_C<int> == (want == 1));
+struct w_fg;
+template <class T> IC<int, PS<T, w_fg>::value> w_fg_f(T);
+static_assert(decltype(w_fg_f(0))::value > 0);
+template <class T> auto w_fg_g(T t) -> decltype(w_fg_f(t));
+static_assert(decltype(w_fg_g(0))::value > 0);
+template <class T> auto w_fg_h(T t) -> decltype(w_fg_g(t));
+template <class T> using w_fg_A = IC<int, decltype(w_fg_h(T()))::value + 0>;
+template <class T> concept w_fg_C = decltype(w_fg_h(T()))::value == 1;
+static_assert(w_fg_A<int>::value == want && w_fg_C<int> == (want == 1));
+struct w_gh;
+template <class T> IC<int, PS<T, w_gh>::value> w_gh_f(T);
+template <class T> auto w_gh_g(T t) -> decltype(w_gh_f(t));
+static_assert(decltype(w_gh_g(0))::value > 0);
+template <class T> auto w_gh_h(T t) -> decltype(w_gh_g(t));
+static_assert(decltype(w_gh_h(0))::value > 0);
+template <class T> using w_gh_A = IC<int, decltype(w_gh_h(T()))::value + 0>;
+template <class T> concept w_gh_C = decltype(w_gh_h(T()))::value == 1;
+static_assert(w_gh_A<int>::value == want && w_gh_C<int> == (want == 1));
+struct w_fh;
+template <class T> IC<int, PS<T, w_fh>::value> w_fh_f(T);
+static_assert(decltype(w_fh_f(0))::value > 0);
+template <class T> auto w_fh_g(T t) -> decltype(w_fh_f(t));
+template <class T> auto w_fh_h(T t) -> decltype(w_fh_g(t));
+static_assert(decltype(w_fh_h(0))::value > 0);
+template <class T> using w_fh_A = IC<int, decltype(w_fh_h(T()))::value + 0>;
+template <class T> concept w_fh_C = decltype(w_fh_h(T()))::value == 1;
+static_assert(w_fh_A<int>::value == want && w_fh_C<int> == (want == 1));
+struct w_fgh;
+template <class T> IC<int, PS<T, w_fgh>::value> w_fgh_f(T);
+static_assert(decltype(w_fgh_f(0))::value > 0);
+template <class T> auto w_fgh_g(T t) -> decltype(w_fgh_f(t));
+static_assert(decltype(w_fgh_g(0))::value > 0);
+template <class T> auto w_fgh_h(T t) -> decltype(w_fgh_g(t));
+static_assert(decltype(w_fgh_h(0))::value > 0);
+template <class T> using w_fgh_A = IC<int, decltype(w_fgh_h(T()))::value + 0>;
+template <class T> concept w_fgh_C = decltype(w_fgh_h(T()))::value == 1;
+static_assert(w_fgh_A<int>::value == want && w_fgh_C<int> == (want == 1));
+struct w_all;
+static_assert(PS<int, w_all>::value > 0);
+template <class T> IC<int, PS<T, w_all>::value> w_all_f(T);
+static_assert(decltype(w_all_f(0))::value > 0);
+template <class T> auto w_all_g(T t) -> decltype(w_all_f(t));
+static_assert(decltype(w_all_g(0))::value > 0);
+template <class T> auto w_all_h(T t) -> decltype(w_all_g(t));
+static_assert(decltype(w_all_h(0))::value > 0);
+template <class T> using w_all_A = IC<int, decltype(w_all_h(T()))::value + 0>;
+template <class T> concept w_all_C = decltype(w_all_h(T()))::value == 1;
+static_assert(w_all_A<int>::value == want && w_all_C<int> == (want == 1));

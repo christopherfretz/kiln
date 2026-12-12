@@ -13676,7 +13676,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   on the verdict (`cert=`), never on the presence of an edge. **A late charge stays pending until
   the end of the unit** (WP-5121). A committed key can be charged after an extent conserved it as
   certified: a key marked `diverged` (§18.14.12) by a later, same-identity attempt, or one whose
-  delegation target is charged later. Its key consumers see the charge through their edges; a bit has
+  delegation target is charged later. The forms WP-5107 listed as a known limit are of this kind: a
+  failed (SFINAE) candidate in a function template specialization's declared return type (`template
+  <class T> auto g(T t) -> decltype(probe(t));`, whose `probe` candidate fails on a name that a later
+  declaration makes viable) is conserved into that specialization's bit, which a consumer finding the
+  specialization in the function specialization memo reads, and a failed deduction in a
+  declaration's initializer is conserved into the declaration's bit. Its key consumers see the charge
+  through their edges; a bit has
   none, so an extent that ends clear after it conserved a certified key publishes its bit as
   *pending* on that key (the entity's declaration-extent bit, a function's exception-specification or
   body bit, a cached satisfaction's bit). A holder that reads a pending bit and finds it clear waits on
@@ -13688,8 +13694,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   accepted); a memoized satisfaction keeps them for the readers of its cache entry; a trait-form
   re-evaluation (WP-5059) gives its reader every wait taken while it ran, at the evaluation and at
   each reuse of its memo, and a `Clean` operand walk keeps the pending classes of its closure, read
-  again at each reuse. At the end of the
-  unit every key that waits on a key no longer certified is charged one miss (`unaccounted-misses`),
+  again at each reuse. At the end of the unit every key that waits on a key no longer certified is charged one miss (`unaccounted-misses`),
   exactly as an eager read of a set bit would have charged it, and the settlement repeats until no
   key changes; a wait that never receives a charge costs nothing, so the readers stay certified. The
   verdict is therefore the same whichever comes first in the unit, the read or the late charge. A
