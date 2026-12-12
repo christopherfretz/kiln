@@ -650,9 +650,10 @@ impl Substituter<'_, '_, '_> {
                 // template definition's; a namespace-scope function is
                 // itself. The scope's exit calls it, so it is referenced
                 // and used, as at the check (`cleanup_function`): a
-                // specialization's member is instantiated.
+                // specialization's member is instantiated. When no mapping
+                // is found the copy keeps the definition's function.
                 let at = kiln_source::Loc::from_raw(node.b);
-                let Ok(x) = self.find_instantiated_decl(f, at) else { continue };
+                let x = self.instantiated_cleanup_fn(f, at).unwrap_or(f);
                 if x != f {
                     self.sema.mark_function_referenced(x, at);
                     self.sema.mark_used_at(x, at);
@@ -663,6 +664,39 @@ impl Substituter<'_, '_, '_> {
             out.push(self.sema.ast.attrs.push(node));
         }
         out
+    }
+
+    /// The function the instantiation declared from pattern function `f`,
+    /// named by a `cleanup` argument at `at` ([`Self::subst_attr_nodes`]),
+    /// or `None` when there is no mapping. A specialization of a member
+    /// function template of a templated class (`sf<char>`) is
+    /// the specialization of the instantiation's member template for the
+    /// substituted arguments ([temp.inst]/3, [temp.spec.general]/1): one
+    /// that already exists (an explicit specialization, one an earlier use
+    /// declared) is found, else it is declared. Any other function is
+    /// [`Self::find_instantiated_decl`]'s.
+    fn instantiated_cleanup_fn(&mut self, f: DeclId, at: kiln_source::Loc) -> Option<DeclId> {
+        let Some((ft, args)) = self.sema.ast.spec_info(f).map(|(_, s)| (s.template, s.args)) else {
+            return self.find_instantiated_decl(f, at).ok();
+        };
+        if self.sema.kind_of(ft) != DeclKind::FunctionTemplate
+            || !self.sema.ast.decls.get(ft).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return Some(f);
+        }
+        let it = self.find_instantiated_decl(ft, at).ok().filter(|&it| it != ft)?;
+        let sugared = self.args(args, at).ok()?;
+        let ty = &self.sema.ast.types;
+        let canonical = ty.canonical_args(sugared);
+        if ty.args(sugared).len() != self.sema.template_params(it).len()
+            || ty.arg_list_flags(canonical).intersects(
+                kiln_ast::types::TypeFlags::DEPENDENT | kiln_ast::types::TypeFlags::UNEXPANDED_PACK,
+            )
+        {
+            return None;
+        }
+        let conv = crate::templ::args::ConvertedArgs { sugared, canonical };
+        self.sema.get_function_spec(it, &conv, at).ok()
     }
 
     /// A `const` / `pure` function whose substituted result is `void`

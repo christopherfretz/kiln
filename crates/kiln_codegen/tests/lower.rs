@@ -465,6 +465,87 @@ fn template_cleanup_calls_the_specialization() {
     }
 }
 
+/// [temp.inst]/3, [temp.expl.spec]: a `cleanup` argument naming a
+/// specialization of a member function template of the current
+/// instantiation (spec/landed/codegen/WP-807.md) calls the specialization
+/// of the instantiation's member template with the same arguments: written
+/// `sf<char>`, `sf<int>`, `su<int>` (parameter `U *`), `C::sf<char>` or
+/// `C<T>::template sf<char>`, also from a nested class and a local class.
+/// An existing specialization is the one called: an explicit
+/// specialization (defined, not `linkonce_odr`), one declared by an
+/// unevaluated `sizeof` before or after the use. No symbol of the
+/// template definition is referenced.
+#[test]
+fn template_cleanup_calls_the_member_template_specialization() {
+    let src = "template<class T> struct C {\n\
+                 template<class U> static void sf(int*) {}\n\
+                 template<class U> static void su(U*) {}\n\
+                 int a() { int v [[gnu::cleanup(sf<char>)]] = 0; return v; }\n\
+                 int b() { int v [[gnu::cleanup(sf<int>)]] = 0; return v; }\n\
+                 int c() { int v [[gnu::cleanup(su<int>)]] = 0; return v; }\n\
+                 int e() { int v __attribute__((cleanup(C::sf<char>))) = 0; return v; }\n\
+                 int f() { int v __attribute__((cleanup(C<T>::template sf<char>))) = 0; return v; }\n\
+               };\n\
+               template<class T> struct O {\n\
+                 template<class U> static void of(int*) {}\n\
+                 struct I { template<class U> static void inf(int*) {}\n\
+                   int h() { int v [[gnu::cleanup(inf<short>)]] = 0; \
+                   int w [[gnu::cleanup(of<short>)]] = 0; return v + w; } };\n\
+               };\n\
+               template<class T> struct LC {\n\
+                 template<class U> static void sf(int*) {}\n\
+                 int g() { struct L { int m() { int v [[gnu::cleanup(sf<char>)]] = 0; return v; } }; \
+                 return L().m(); }\n\
+               };\n\
+               template<class T> struct P {\n\
+                 template<class U> static void sf(int*) {}\n\
+                 int g() { int v [[gnu::cleanup(sf<int>)]] = 0; return v; }\n\
+                 int h() { int v [[gnu::cleanup(sf<short>)]] = 0; return v; }\n\
+                 int k() { int v [[gnu::cleanup(sf<long>)]] = 0; return v; }\n\
+               };\n\
+               template<> template<> void P<int>::sf<int>(int*) {}\n\
+               unsigned long z1 = sizeof(&P<int>::sf<short>);\n\
+               int u = C<char>().a() + C<char>().b() + C<char>().c() + C<char>().e() \
+               + C<double>().f() + O<double>::I().h() + LC<double>().g() \
+               + P<int>().g() + P<int>().h() + P<int>().k();\n\
+               unsigned long z2 = sizeof(&P<int>::sf<long>);\n";
+    let major = CodegenOptions::default().llvm_major;
+    for compat in [19, 22] {
+        let ir = kiln_ir_compat(src, major, compat).unwrap_or_else(|e| panic!("kiln failed: {e}"));
+        let calls = |sym: &str| {
+            ir.lines()
+                .filter(|l| {
+                    let l = l.trim_start();
+                    (l.starts_with("call void @") || l.starts_with("invoke void @"))
+                        && l.contains(&format!("@{sym}("))
+                })
+                .count()
+        };
+        for (sym, n) in [
+            ("_ZN1CIcE2sfIcEEvPi", 2),
+            ("_ZN1CIcE2sfIiEEvPi", 1),
+            ("_ZN1CIcE2suIiEEvPT_", 1),
+            ("_ZN1CIdE2sfIcEEvPi", 1),
+            ("_ZN1OIdE1I3infIsEEvPi", 2),
+            ("_ZN1OIdE2ofIsEEvPi", 1),
+            ("_ZN2LCIdE2sfIcEEvPi", 1),
+            ("_ZN1PIiE2sfIiEEvPi", 1),
+            ("_ZN1PIiE2sfIsEEvPi", 1),
+            ("_ZN1PIiE2sfIlEEvPi", 1),
+        ] {
+            assert_eq!(calls(sym), n, "{compat}: {sym}: {ir}");
+        }
+        // The explicit specialization is the one defined.
+        assert!(ir.contains("define dso_local void @_ZN1PIiE2sfIiEEvPi("), "{compat}: {ir}");
+        for def in ["_ZN1C2sf", "_ZN1C2su", "_ZN1O2of", "_ZN1O1I3inf", "_ZN2LC2sf", "_ZN1P2sf"] {
+            assert!(!ir.contains(def), "{compat}: {def}: {ir}");
+        }
+        if let Some(r) = opt(&ir) {
+            r.unwrap_or_else(|e| panic!("IR does not verify: {e}\n{ir}"));
+        }
+    }
+}
+
 /// clang's `annotate` on a statement ([dcl.attr.grammar]/5, [stmt.pre]/1;
 /// WP-1113): clang 22 accepts it and emits nothing for it, so the IR is
 /// that of the same statements without it (spec/codegen.md "clang

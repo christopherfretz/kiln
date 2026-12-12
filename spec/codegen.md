@@ -3516,8 +3516,11 @@ changes nothing:
   template names in the current instantiation or a local class is the
   specialization's (spec/landed/codegen/WP-807.md); clang 19 and 22 call
   the template definition's symbol (`_ZN1C2sfEPi` for `C<int>::sf`), so
-  the IR differs from clang's and follows GCC's. Checked by
-  `lower.rs` `template_cleanup_calls_the_specialization`, not by
+  the IR differs from clang's and follows GCC's. A member function
+  template's specialization (`sf<char>`) is the instantiation's
+  (`_ZN1CIcE2sfIcEEvPi`, clang `_ZN1C2sfIcEEvPi`). Checked by `lower.rs`
+  `template_cleanup_calls_the_specialization` and
+  `template_cleanup_calls_the_member_template_specialization`, not by
   `tests/codegen`.
 - **Uses of constant-initialized reference variables as lvalues.** A
   read through a reference to a `const` referee folds (above), but clang
