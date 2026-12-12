@@ -6,12 +6,12 @@
 17:16-17:17  type  'T' -> T@15:17 in=EI::type@17:9
 20:20-20:21  type  'T' -> T@20:17 in=SameType@21:8
 24:1-24:2  type  'T' -> T@23:17 in=declval@24:5
-31:25-31:30  expr  'probe' -> (dependent) in=W::W<T>@31:3 def=2+adl
+31:25-31:30  expr  'probe' -> (dependent) in=W::W<T>@31:3 held def=2+adl
 31:25-31:30  expr  'probe' def=probe@26:6
 31:25-31:30  expr  'probe' def=probe@27:6
 31:25-31:30  expr  'probe' -> probe@26:6 spec=W<int>::W@31:3 adl-ns= routes=ord(::->probe@26:6)
 31:39-31:40  type  'T' -> T@29:17 in=W::W<T>@31:3
-31:31-31:38  expr  'declval' -> (dependent) in=W::W<T>@31:3 def=1+adl
+31:31-31:38  expr  'declval' -> (dependent) in=W::W<T>@31:3 held def=1+adl
 31:31-31:38  expr  'declval' def=declval@24:5
 31:31-31:38  expr  'declval' -> declval<int>@24:5 found=declval@24:5 spec=W<int>::W@31:3 adl-ns= routes=ord(::->declval@24:5)
 36:3-36:4  type  'U' -> U@34:17 in=Wrap::x@36:5
@@ -19,7 +19,7 @@
 46:32-46:33  template  'W' -> W@30:8 in=(anonymous)@46:42
 46:20-46:22  template  'EI' -> EI@14:8 in=(anonymous)@46:42
 49:42-49:43  type  'T' -> T@43:17 in=r1_noexcept_param::value@49:21
-49:37-49:41  expr  'test' -> (dependent) in=r1_noexcept_param::value@49:21 def=2
+49:37-49:41  expr  'test' -> (dependent) in=r1_noexcept_param::value@49:21 held def=2
 49:37-49:41  expr  'test' def=r1_noexcept_param::test@46:15
 49:37-49:41  expr  'test' def=r1_noexcept_param::test@48:17
 49:37-49:41  expr  'test' -> r1_noexcept_param<int>::test<int>@46:15 found=r1_noexcept_param<int>::test@46:15 spec=r1_noexcept_param<int>@44:8 routes=none
@@ -34,7 +34,7 @@
 59:43-59:44  type  'U' -> U@58:19 in=r1_ret_array::test@59:17
 59:41-59:42  template  'W' -> W@30:8 in=r1_ret_array::test@59:17
 62:42-62:43  type  'T' -> T@56:17 in=r1_ret_array::value@62:21
-62:37-62:41  expr  'test' -> (dependent) in=r1_ret_array::value@62:21 def=2
+62:37-62:41  expr  'test' -> (dependent) in=r1_ret_array::value@62:21 held def=2
 62:37-62:41  expr  'test' def=r1_ret_array::test@59:17
 62:37-62:41  expr  'test' def=r1_ret_array::test@61:17
 62:37-62:41  expr  'test' -> r1_ret_array<int>::test<int>@59:17 found=r1_ret_array<int>::test@59:17 spec=r1_ret_array<int>@57:8 routes=none
@@ -52,7 +52,7 @@
 71:61-71:65  type  'type' -> (dependent) q=71:39 in=r1_default_targ::test@72:15 dep-lookup=type-member
 71:61-71:65  type  'type' -> EI<true>::type@17:9 spec=r1_default_targ<int>::test<int, void>@72:15
 75:42-75:43  type  'T' -> T@69:17 in=r1_default_targ::value@75:21
-75:37-75:41  expr  'test' -> (dependent) in=r1_default_targ::value@75:21 def=2
+75:37-75:41  expr  'test' -> (dependent) in=r1_default_targ::value@75:21 held def=2
 75:37-75:41  expr  'test' def=r1_default_targ::test@72:15
 75:37-75:41  expr  'test' def=r1_default_targ::test@74:17
 75:37-75:41  expr  'test' -> r1_default_targ<int>::test<int, void>@72:15 found=r1_default_targ<int>::test@72:15 spec=r1_default_targ<int>@70:8 routes=none
@@ -67,7 +67,7 @@
 85:25-85:26  type  'U' -> U@84:19 in=(anonymous)@85:27
 85:20-85:24  template  'Wrap' -> Wrap@35:8 in=(anonymous)@85:27
 88:42-88:43  type  'T' -> T@82:17 in=r1_by_value::value@88:21
-88:37-88:41  expr  'test' -> (dependent) in=r1_by_value::value@88:21 def=2
+88:37-88:41  expr  'test' -> (dependent) in=r1_by_value::value@88:21 held def=2
 88:37-88:41  expr  'test' def=r1_by_value::test@85:15
 88:37-88:41  expr  'test' def=r1_by_value::test@87:17
 88:37-88:41  expr  'test' -> r1_by_value<int>::test<int>@87:17 found=r1_by_value<int>::test@87:17 spec=r1_by_value<int>@83:8 routes=none
@@ -83,7 +83,7 @@
 101:9-101:18  nns  'BaseProbe' -> BaseProbe@95:8 found=BaseProbe@95:8 in=r1_using_decl::test@101:20 how=injected
 101:20-101:24  using-decl  'test' -> BaseProbe::test@97:15 q=101:9 in=r1_using_decl::test@101:20
 104:42-104:43  type  'T' -> T@99:17 in=r1_using_decl::value@104:21
-104:37-104:41  expr  'test' -> (dependent) in=r1_using_decl::value@104:21 def=2
+104:37-104:41  expr  'test' -> (dependent) in=r1_using_decl::value@104:21 held def=2
 104:37-104:41  expr  'test' def=BaseProbe::test@97:15 found=r1_using_decl::test@101:20
 104:37-104:41  expr  'test' def=r1_using_decl::test@103:17
 104:37-104:41  expr  'test' -> BaseProbe::test<int>@97:15 found=r1_using_decl<int>::test@101:20 spec=r1_using_decl<int>@100:8 routes=none
@@ -99,7 +99,7 @@
 117:61-117:62  type  'T' -> T@111:17 in=r1_explicit_arg::value@117:21
 117:59-117:60  template  'W' -> W@30:8 in=r1_explicit_arg::value@117:21
 117:42-117:49  template  'TagBool' -> TagBool@40:8 in=r1_explicit_arg::value@117:21
-117:37-117:41  expr  'test' -> (dependent) in=r1_explicit_arg::value@117:21 def=2
+117:37-117:41  expr  'test' -> (dependent) in=r1_explicit_arg::value@117:21 held def=2
 117:37-117:41  expr  'test' def=r1_explicit_arg::test@114:15
 117:37-117:41  expr  'test' def=r1_explicit_arg::test@116:17
 117:37-117:41  expr  'test' -> r1_explicit_arg<int>::test<TagBool<true>>@114:15 found=r1_explicit_arg<int>::test@114:15 spec=r1_explicit_arg<int>@112:8 routes=none
@@ -115,7 +115,7 @@
 134:25-134:26  type  'T' -> T@131:17 in=r1_other_class::value@133:21
 134:15-134:24  nns  'OtherHost' -> OtherHost@125:8 in=r1_other_class::value@133:21
 134:43-134:44  type  'T' -> T@131:17 in=r1_other_class::value@133:21
-134:38-134:42  expr  'test' -> (dependent) q=134:15 in=r1_other_class::value@133:21 dep-lookup=type-member
+134:38-134:42  expr  'test' -> (dependent) q=134:15 in=r1_other_class::value@133:21 dep-lookup=type-member held
 134:38-134:42  expr  'test' -> OtherHost<int>::test<int>@127:15 found=OtherHost<int>::test@127:15 spec=r1_other_class<int>@132:8
 137:48-137:49  type  'T' -> T@136:17 in=u_other_class@137:8
 137:33-137:47  nns  'r1_other_class' -> r1_other_class@132:8 in=u_other_class@137:8
@@ -126,12 +126,12 @@
 138:15-138:28  nns  'u_other_class' -> u_other_class@137:8 in=static_assert@138:1
 138:35-138:40  expr  'value' -> IC<bool, true>::value@10:22 q=138:15 in=static_assert@138:1
 147:42-147:43  type  'T' -> T@141:17 in=r1_declval_arg::value@147:21
-147:37-147:41  expr  'test' -> (dependent) in=r1_declval_arg::value@147:21 def=2
+147:37-147:41  expr  'test' -> (dependent) in=r1_declval_arg::value@147:21 held def=2
 147:37-147:41  expr  'test' def=r1_declval_arg::test@144:15
 147:37-147:41  expr  'test' def=r1_declval_arg::test@146:17
 147:37-147:41  expr  'test' -> r1_declval_arg<int>::test<int>@144:15 found=r1_declval_arg<int>::test@144:15 spec=r1_declval_arg<int>@142:8 routes=none
 147:53-147:54  type  'T' -> T@141:17 in=r1_declval_arg::value@147:21
-147:45-147:52  expr  'declval' -> (dependent) in=r1_declval_arg::value@147:21 def=1+adl
+147:45-147:52  expr  'declval' -> (dependent) in=r1_declval_arg::value@147:21 held def=1+adl
 147:45-147:52  expr  'declval' def=declval@24:5
 147:45-147:52  expr  'declval' -> declval<int>@24:5 found=declval@24:5 spec=r1_declval_arg<int>@142:8 adl-ns= routes=ord(::->declval@24:5)
 150:48-150:49  type  'T' -> T@149:17 in=u_declval_arg@150:8
@@ -153,7 +153,7 @@
 162:20-162:28  template  'SameType' -> SameType@21:8 in=(anonymous)@162:58
 165:54-165:55  type  'T' -> T@159:17 in=r1_dep_exc_addr::value@165:21
 165:42-165:53  template  'DepStaticFn' -> DepStaticFn@156:8 in=r1_dep_exc_addr::value@165:21
-165:37-165:41  expr  'test' -> (dependent) in=r1_dep_exc_addr::value@165:21 def=2
+165:37-165:41  expr  'test' -> (dependent) in=r1_dep_exc_addr::value@165:21 held def=2
 165:37-165:41  expr  'test' def=r1_dep_exc_addr::test@162:15
 165:37-165:41  expr  'test' def=r1_dep_exc_addr::test@164:17
 165:37-165:41  expr  'test' -> r1_dep_exc_addr<char>::test<DepStaticFn<char>>@164:17 found=r1_dep_exc_addr<char>::test@164:17 spec=r1_dep_exc_addr<char>@160:8 routes=none
@@ -170,18 +170,18 @@
 169:36-169:41  expr  'value' -> IC<bool, true>::value@10:22 q=169:15 in=static_assert@169:1
 170:16-170:30  nns  'u_dep_exc_addr' -> u_dep_exc_addr@168:8 in=static_assert@170:1
 170:38-170:43  expr  'value' -> IC<bool, false>::value@10:22 q=170:16 in=static_assert@170:1
-176:29-176:34  expr  'probe' -> (dependent) in=(anonymous)@176:54 def=2+adl
+176:29-176:34  expr  'probe' -> (dependent) in=(anonymous)@176:54 held def=2+adl
 176:29-176:34  expr  'probe' def=probe@26:6
 176:29-176:34  expr  'probe' def=probe@27:6
 176:29-176:34  expr  'probe' -> probe@26:6 spec=r1_decltype_probe<int>::test<int>@176:15 adl-ns= routes=ord(::->probe@26:6)
 176:43-176:44  type  'U' -> U@175:19 in=(anonymous)@176:54
-176:35-176:42  expr  'declval' -> (dependent) in=(anonymous)@176:54 def=1+adl
+176:35-176:42  expr  'declval' -> (dependent) in=(anonymous)@176:54 held def=1+adl
 176:35-176:42  expr  'declval' def=declval@24:5
 176:35-176:42  expr  'declval' -> declval<int>@24:5 found=declval@24:5 spec=r1_decltype_probe<int>::test<int>@176:15 adl-ns= routes=ord(::->declval@24:5)
 176:48-176:49  operator  ',' -> (dependent) in=(anonymous)@176:54 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 176:48-176:49  operator  ',' -> (builtin) spec=r1_decltype_probe<int>::test<int>@176:15 how=builtin routes=none
 179:42-179:43  type  'T' -> T@173:17 in=r1_decltype_probe::value@179:21
-179:37-179:41  expr  'test' -> (dependent) in=r1_decltype_probe::value@179:21 def=2
+179:37-179:41  expr  'test' -> (dependent) in=r1_decltype_probe::value@179:21 held def=2
 179:37-179:41  expr  'test' def=r1_decltype_probe::test@176:15
 179:37-179:41  expr  'test' def=r1_decltype_probe::test@178:17
 179:37-179:41  expr  'test' -> r1_decltype_probe<int>::test<int>@176:15 found=r1_decltype_probe<int>::test@176:15 spec=r1_decltype_probe<int>@174:8 routes=none
@@ -201,7 +201,7 @@
 192:32-192:33  operator  '(' -> (dependent) close=192:34 in=ce_two_stmts@190:16 search=operator():per-instantiation(member,conversions)
 192:32-192:33  operator  '(' -> PlainNt::operator()@187:8 spec=ce_two_stmts<PlainNt>@190:16 how=member routes=none search=operator():member+conversions
 195:44-195:46  type  'Fn' -> Fn@194:17 in=u_two_stmts@195:8
-195:31-195:43  expr  'ce_two_stmts' -> (dependent) in=u_two_stmts@195:8 def=1+adl
+195:31-195:43  expr  'ce_two_stmts' -> (dependent) in=u_two_stmts@195:8 held def=1+adl
 195:31-195:43  expr  'ce_two_stmts' def=ce_two_stmts@190:16
 195:31-195:43  expr  'ce_two_stmts' -> ce_two_stmts<PlainNt>@190:16 found=ce_two_stmts@190:16 spec=u_two_stmts<PlainNt>@195:8 adl-ns= routes=ord(::->ce_two_stmts@190:16)
 195:31-195:43  expr  'ce_two_stmts' -> ce_two_stmts<PlainNt>@190:16 found=ce_two_stmts@190:16 key=base-clause:u_two_stmts@195:8<PlainNt> adl-ns= routes=ord(::->ce_two_stmts@190:16)
@@ -212,7 +212,7 @@
 200:29-200:30  type  'T' -> T@199:17 in=p@200:31
 201:10-201:11  expr  'p' -> p@200:31 in=ce_ret_param@200:16
 204:44-204:45  type  'T' -> T@203:17 in=u_ret_param@204:8
-204:31-204:43  expr  'ce_ret_param' -> (dependent) in=u_ret_param@204:8 def=1+adl
+204:31-204:43  expr  'ce_ret_param' -> (dependent) in=u_ret_param@204:8 held def=1+adl
 204:31-204:43  expr  'ce_ret_param' def=ce_ret_param@200:16
 204:31-204:43  expr  'ce_ret_param' -> ce_ret_param<bool>@200:16 found=ce_ret_param@200:16 spec=u_ret_param<bool>@204:8 adl-ns= routes=ord(::->ce_ret_param@200:16)
 204:31-204:43  expr  'ce_ret_param' -> ce_ret_param<bool>@200:16 found=ce_ret_param@200:16 key=base-clause:u_ret_param@204:8<bool> adl-ns= routes=ord(::->ce_ret_param@200:16)

@@ -313,6 +313,21 @@ const OPERAND_WALK_CAP: u32 = 16;
 /// the bodies it reaches, each body once. Past it the evaluation charges.
 const BODY_CLOSURE_BUDGET: usize = 4096;
 
+/// The state of one variable initialization's walk through the
+/// constructor runs it reaches (WP-5115, `Sema::var_init_expr_charges`).
+#[derive(Default)]
+struct VarInitRun {
+    /// The first declarations of the functions whose run was queued.
+    seen: FxHashSet<DeclId>,
+    /// The local destructors [`Sema::body_stmt_parts`] already queued.
+    dtors: FxHashSet<DeclId>,
+    /// The statements and expressions walked in constructor runs, bounded
+    /// by [`BODY_CLOSURE_BUDGET`]: past it the variable charges.
+    nodes: usize,
+    /// Scratch for an expression's children.
+    children: Vec<ExprId>,
+}
+
 /// A memoized M2 operand walk of a class (spec/ast.md §18.14.11, WP-5033
 /// r3 F5), keyed by first declaration in `KeyScopes::operand_walks`. Both
 /// are pure functions of the class's (fixed) subobject structure and of
@@ -433,8 +448,33 @@ struct NsDecl {
     /// The lambda-expressions in the current declarator's initializer
     /// whose bodies, under a written return type, missed while the
     /// extent had not: read by the declarator unless the lambda-expression
-    /// is its whole initializer ([`Sema::ns_decl_release_lambda_body`]).
+    /// is its whole initializer ([`Sema::release_ns_lambda_body`]).
     lambda_bodies: Vec<ExprId>,
+}
+
+/// A lambda body's watch on the extent that holds its reads
+/// ([`Sema::hold_lambda_body`], WP-5089).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LambdaBodyHold {
+    /// The extent's depth and serial: released only while it is the
+    /// innermost open extent.
+    depth: u32,
+    serial: u32,
+    /// Whether the extent had missed at the body's start.
+    before: bool,
+    /// The extent's `charged` bit at the body's start, restored at its end.
+    charged: bool,
+    /// The extent is a namespace-scope declaration's, holding a body under
+    /// a written return type.
+    ns: bool,
+}
+
+impl LambdaBodyHold {
+    /// Whether the body is held out of a namespace-scope declaration's
+    /// extent ([`Sema::release_ns_lambda_body`]).
+    pub(crate) const fn is_ns(self) -> bool {
+        self.ns
+    }
 }
 
 /// A memoized computation's account in progress
@@ -716,6 +756,11 @@ struct Extent {
     /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
     /// records what the body reads, not what its evaluations' walks deny.
     body: bool,
+    /// Whether the extent was charged since the body of the innermost
+    /// lambda it holds began ([`Sema::hold_lambda_body`], WP-5089): unlike
+    /// `missed`, set by every charge, so a body's own miss is known
+    /// whatever the extent read before it.
+    charged: bool,
     /// Keyed substitutions the extent relied on whose verdict was not
     /// final yet (a target not committed, a cycle): resolved when the
     /// extent ends, an uncertified one charging it (rule K).
@@ -2900,6 +2945,9 @@ impl Sema<'_, '_> {
             None => (false, false),
         };
         if certified {
+            if let Some(k) = key {
+                self.ast.written_refs.note_subst_conserved_certified(k);
+            }
             return;
         }
         if !settled {
@@ -2931,7 +2979,13 @@ impl Sema<'_, '_> {
                 Some(k) => self.key_certified(k),
                 None => self.delegation_trivial(d),
             });
-        if !certified {
+        if certified {
+            for &d in &pending {
+                if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+                    self.ast.written_refs.note_subst_conserved_certified(k);
+                }
+            }
+        } else {
             let index = self.key_scopes.extents.len() - 1;
             let target = ChargeTarget {
                 holder: ExtentHolder::Extent,
@@ -5747,6 +5801,7 @@ impl Sema<'_, '_> {
                 if let Some(ext) = self.key_scopes.extents.get_mut(target.index) {
                     let newly = !ext.missed;
                     ext.missed = true;
+                    ext.charged = true;
                     if newly {
                         // An open extent's miss is read like `extent_miss`
                         // (a class under its own open extent, WP-5055 r4):
@@ -5851,6 +5906,7 @@ impl Sema<'_, '_> {
             const_eval_depth: self.key_scopes.const_eval_stamps.len() as u32,
             entity: self.ast.first(entity),
             missed: false,
+            charged: false,
             serial,
             through: None,
             body: false,
@@ -6341,8 +6397,7 @@ impl Sema<'_, '_> {
         let missed = self.finish_read_scope(r, |s| {
             let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
             let dependent = s.var_pattern_type_dependent(var);
-            (dependent || !s.templ.extent_miss.is_empty())
-                && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
+            init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
         });
         if missed {
             let _ = self.insert_var_init_miss(self.ast.first(var));
@@ -6627,20 +6682,65 @@ impl Sema<'_, '_> {
     /// here or earlier, so its reads are not this initialization's to
     /// note). The namespace-scope declaration extent (WP-5062) holds both
     /// in a variable of non-dependent type.
+    ///
+    /// Whatever the variable's type, the walk also follows each construction
+    /// (and each temporary's destructor) into the run of its constexpr
+    /// constructor (WP-5115), as the key path's body closure
+    /// ([`Self::body_closure`]) does: the ctor-initializers, written ones
+    /// and the implicit base and member constructions alike, the body, the
+    /// default arguments of the constructors these run, the default member
+    /// initializers they use, and the constexpr functions they call or name
+    /// (a lambda's call operator, a function template specialization, a
+    /// non-template constexpr function, a static member function, a virtual
+    /// member of a constructed class), each once
+    /// ([`Self::push_var_init_run`]). In a run, and in a default member
+    /// initializer the initializer uses directly (an aggregate's), a
+    /// `noexcept` operator that is not value-dependent charges, as for a
+    /// variable of dependent type; so does a function the key path would
+    /// charge: one whose body extent missed, or whose definition is
+    /// dependent with no complete `ConstexprBody` key over its body. A
+    /// class template's default member initializer, default argument or
+    /// ctor-initializer is resolved once at its definition, where neither
+    /// the part's read scope nor its declaration extent sees an exception
+    /// specification computed earlier, so `template <class T> constexpr
+    /// int w = Dk<int>().v;` over `int v = noexcept(W<long>()) ? 1 : 2;`
+    /// would otherwise prove a value that follows `W<long>`'s exception
+    /// specification. The run is bounded by [`BODY_CLOSURE_BUDGET`] nodes,
+    /// past which the variable charges. It fails closed, as the rule above
+    /// does: a `noexcept` over a clean exception specification charges
+    /// too, and so does a polymorphic class template specialization's
+    /// object.
+    #[allow(clippy::too_many_lines, reason = "closed initializer walk over ExprKind")]
     fn var_init_expr_charges(&self, var: DeclId, init: ExprId, dependent: bool) -> bool {
         let ast = &self.ast;
         let ex = &ast.exprs;
         let missed = |d: DeclId| self.templ.extent_miss.contains(&ast.first(d));
-        let mut pending = vec![init];
-        while let Some(e) = pending.pop() {
+        // Each entry carries whether it is part of the run of a
+        // construction's constructor (WP-5115): its ctor-initializers,
+        // written or implicit, its body, the default member initializers
+        // and default arguments they use, and the bodies of the functions
+        // they call.
+        let mut pending = vec![(init, false)];
+        let mut run = VarInitRun::default();
+        while let Some((e, ctor_run)) = pending.pop() {
+            if ctor_run {
+                run.nodes += 1;
+                if run.nodes > BODY_CLOSURE_BUDGET {
+                    return true;
+                }
+            }
             match ex.get(e).kind() {
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
                     let k = self.kind_of(d);
-                    if dependent && k.is_function() && self.var_init_body_charges(d) {
-                        return true;
-                    }
-                    if k == DeclKind::EnumConstant {
+                    if k.is_function() {
+                        if dependent && self.var_init_body_charges(d) {
+                            return true;
+                        }
+                        if ctor_run && !self.push_var_init_run(d, &mut run, &mut pending) {
+                            return true;
+                        }
+                    } else if k == DeclKind::EnumConstant {
                         if ast.decls.get(d).ctx().is_some_and(missed) {
                             return true;
                         }
@@ -6652,33 +6752,64 @@ impl Sema<'_, '_> {
                         return true;
                     }
                 }
-                ExprKind::CXXNoexceptExpr if dependent && !self.expr_is_value_dependent(e) => {
+                // In a constructor's run whatever the variable's type, as for
+                // a variable of dependent type.
+                ExprKind::CXXNoexceptExpr
+                    if (dependent || ctor_run) && !self.expr_is_value_dependent(e) =>
+                {
                     return true;
                 }
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
-                | ExprKind::UserDefinedLiteral
-                    if dependent
-                        && self.callee_decl(e).is_some_and(|f| self.var_init_body_charges(f)) =>
-                {
-                    return true;
+                | ExprKind::UserDefinedLiteral => {
+                    if let Some(f) = self.callee_decl(e) {
+                        if dependent && self.var_init_body_charges(f) {
+                            return true;
+                        }
+                        if ctor_run && !self.push_var_init_run(f, &mut run, &mut pending) {
+                            return true;
+                        }
+                    }
                 }
                 ExprKind::CXXConstructExpr
                 | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXInheritedCtorInitExpr
-                    if dependent && self.var_init_body_charges(ex.constructor(e)) =>
-                {
-                    return true;
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    let ctor = ex.constructor(e);
+                    if dependent && self.var_init_body_charges(ctor) {
+                        return true;
+                    }
+                    // Every construction runs its constructor (WP-5115). As
+                    // in the key path's body closure, a polymorphic class
+                    // template specialization's object charges, and a virtual
+                    // call on the object can dispatch to any virtual member
+                    // of its class.
+                    let ty = ex.get(e).ty();
+                    if self.is_polymorphic_template_spec_type(ty) {
+                        return true;
+                    }
+                    let mut runs = vec![ctor];
+                    self.push_virtual_members(ty, &mut runs);
+                    if runs.into_iter().any(|f| !self.push_var_init_run(f, &mut run, &mut pending))
+                    {
+                        return true;
+                    }
+                }
+                ExprKind::CXXBindTemporaryExpr => {
+                    let dtor = ex.bound_destructor(e);
+                    if dependent && self.var_init_body_charges(dtor) {
+                        return true;
+                    }
+                    if !self.push_var_init_run(dtor, &mut run, &mut pending) {
+                        return true;
+                    }
                 }
                 ExprKind::CXXDefaultArgExpr => {
-                    pending.extend(
-                        ast.decls.param(ex.default_arg_param(e)).and_then(|p| p.default_arg),
-                    );
+                    pending.extend(ast.default_arg_expr(e).map(|d| (d, ctor_run)));
                     continue;
                 }
                 ExprKind::CXXDefaultInitExpr => {
-                    pending.extend(ast.decls.field(ex.default_init_field(e)).and_then(|f| f.init));
+                    pending.extend(ast.default_init_expr(e).map(|d| (d, true)));
                     continue;
                 }
                 ExprKind::UnaryExprOrTypeTraitExpr
@@ -6689,9 +6820,71 @@ impl Sema<'_, '_> {
                 | ExprKind::ConceptSpecializationExpr => continue,
                 _ => {}
             }
-            ex.children_into(e, &ast.lists, &mut pending);
+            ex.children_into(e, &ast.lists, &mut run.children);
+            pending.extend(run.children.drain(..).map(|c| (c, ctor_run)));
         }
         false
+    }
+
+    /// Queues the run of constexpr function `f` that a variable's
+    /// initialization reaches through a construction (WP-5115,
+    /// [`Self::var_init_expr_charges`]), once per walk: its
+    /// ctor-initializers (written and implicit) and the expressions of its
+    /// body, each part of a constructor's run, and the destructors of its
+    /// local variables in turn. A function that is not constexpr runs in no
+    /// constant evaluation. `false` when the body has a statement form the
+    /// walk does not list ([`Self::body_stmt_parts`]): the variable charges.
+    fn push_var_init_run(
+        &self,
+        f: DeclId,
+        run: &mut VarInitRun,
+        pending: &mut Vec<(ExprId, bool)>,
+    ) -> bool {
+        let ast = &self.ast;
+        let constexpr = |g: DeclId| {
+            ast.decls.function(g).is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None)
+        };
+        let mut work = vec![f];
+        while let Some(g) = work.pop() {
+            if !self.kind_of(g).is_function() || !constexpr(g) {
+                continue;
+            }
+            if !run.seen.insert(ast.first(g)) {
+                continue;
+            }
+            // What the key path's body closure charges a function it names
+            // for: a body extent that missed, and a definition that is
+            // dependent with no complete `ConstexprBody` key over its body.
+            if self.body_missed(g)
+                || (self.has_dependent_constexpr_definition(g) && self.var_init_body_charges(g))
+            {
+                return false;
+            }
+            // A body not instantiated yet is its pattern's, as the key
+            // path's body closure takes it.
+            let def = Some(ast.definition(g).unwrap_or(g))
+                .filter(|&d| ast.decls.function(d).is_some_and(|x| x.body.is_some()))
+                .unwrap_or_else(|| {
+                    let p = ast.function_pattern(g);
+                    ast.definition(p).unwrap_or(p)
+                });
+            pending.extend(ast.ctor_inits(def).map(|i| (i.init, true)));
+            let mut stmts: Vec<kiln_ast::StmtId> =
+                ast.decls.function(def).and_then(|x| x.body).into_iter().collect();
+            let mut exprs = Vec::new();
+            let mut locals = Vec::new();
+            while let Some(s) = stmts.pop() {
+                run.nodes += 1;
+                if run.nodes > BODY_CLOSURE_BUDGET
+                    || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut locals, &mut run.dtors)
+                {
+                    return false;
+                }
+            }
+            pending.extend(exprs.into_iter().map(|e| (e, true)));
+            work.extend(locals);
+        }
+        true
     }
 
     /// Whether a variable initializer's call of, or reference to, function
@@ -17919,40 +18112,113 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// The start of the body of a lambda whose call operator's return type
-    /// is written: the body is not the closure's declaration, so it is
-    /// held out of the innermost namespace-scope declaration's extent, as
-    /// a function body is. Returns whether that extent had missed, for
-    /// [`Self::ns_decl_release_lambda_body`]; `None` when no such extent is
-    /// the innermost open one.
-    pub(crate) fn ns_decl_hold_lambda_body(&self) -> Option<bool> {
-        let i = self.ns_decl_innermost()?;
-        debug_assert_eq!(self.key_scopes.extents.len(), self.key_scopes.ns_decls[i].depth as usize);
-        self.key_scopes.extents.last().map(|e| e.missed)
+    /// The start of the body of a lambda (spec/ast.md §18.14.11, WP-5089):
+    /// the innermost open extent, when it is the holder of the body's
+    /// reads, is watched for the body's own miss
+    /// ([`Self::release_lambda_body`]). Under a written return type the
+    /// body is not the closure's declaration: it is held out of the
+    /// innermost namespace-scope declaration's extent, as a function body
+    /// is (`ns`). Under a deduced return type the extent is the closure's
+    /// own declaration extent. `None` when no extent holds the body's
+    /// reads.
+    pub(crate) fn hold_lambda_body(&mut self) -> Option<LambdaBodyHold> {
+        let ns = self.ns_decl_innermost().is_some();
+        if !ns && self.extent_holder() != ExtentHolder::Extent {
+            return None;
+        }
+        let depth = self.key_scopes.extents.len() as u32;
+        let e = self.key_scopes.extents.last_mut()?;
+        Some(LambdaBodyHold {
+            depth,
+            serial: e.serial,
+            before: e.missed,
+            charged: std::mem::replace(&mut e.charged, false),
+            ns,
+        })
+    }
+
+    /// Ends the watch `hold` ([`Self::hold_lambda_body`]) while its extent
+    /// is still the innermost open one: whether the body itself missed.
+    /// The extent's `charged` bit keeps the body's charge for an enclosing
+    /// lambda's watch.
+    fn take_lambda_body_charge(&mut self, hold: LambdaBodyHold) -> bool {
+        if self.key_scopes.extents.len() != hold.depth as usize {
+            return false;
+        }
+        let Some(e) = self.key_scopes.extents.last_mut() else { return false };
+        if e.serial != hold.serial {
+            return false;
+        }
+        let body = e.charged;
+        e.charged |= hold.charged;
+        body
+    }
+
+    /// The end of a body [`Self::hold_lambda_body`] watched outside a
+    /// namespace-scope declaration's extent (a body under a deduced return
+    /// type, before the closure's extent ends; a body under a written
+    /// return type in a class or another lambda's declaration), of the
+    /// lambda whose call operator is `call_op`; `formed`: the body did not
+    /// fail. A miss of the body itself puts the call operator in
+    /// `body_miss` (for a generic lambda, the call operator template's
+    /// pattern: a pattern bit, read by every specialization through its
+    /// pattern), so a constant evaluation that calls it charges, wherever
+    /// the closure came from, whether or not the call names it, and
+    /// whatever the extent read before the body (spec/ast.md §18.14.11,
+    /// WP-5089).
+    pub(crate) fn release_lambda_body(
+        &mut self,
+        hold: LambdaBodyHold,
+        call_op: Option<DeclId>,
+        formed: bool,
+    ) {
+        if self.take_lambda_body_charge(hold)
+            && formed
+            && let Some(c) = call_op
+        {
+            let _ = self.templ.body_miss.insert(self.ast.first(c));
+        }
     }
 
     /// The end of the lambda-expression `lambda` (`None` when its body
-    /// failed) whose body [`Self::ns_decl_hold_lambda_body`] held, the
-    /// extent having missed (`before`) at its start. A miss of the body
-    /// alone is kept aside: the declarator whose whole initializer the
-    /// lambda-expression is (a variable holding the closure) does not read
-    /// it, since its type is the closure's and its value the closure
-    /// object; any other declarator reads it (the body may be called in a
-    /// constant evaluation inside the declaration, an immediately invoked
-    /// lambda), and so does the declaration when the lambda is not in a
-    /// declarator's initializer. The body's miss itself goes to the
+    /// failed) whose body under a written return type
+    /// [`Self::hold_lambda_body`] held out of the innermost namespace-scope
+    /// declaration's extent. A miss of the body itself goes to the
     /// closure's call operator, static invoker and conversion function
-    /// ([`Self::insert_held_body_callers`]), so a call that names one of
-    /// them charges wherever the closure came from.
-    pub(crate) fn ns_decl_release_lambda_body(&mut self, before: bool, lambda: Option<ExprId>) {
+    /// ([`Self::insert_held_body_callers`]), so a use naming one (a call,
+    /// wherever the closure came from) charges, and to `body_miss` as in
+    /// [`Self::release_lambda_body`], whatever the declaration read before
+    /// the body and wherever the lambda-expression is written in it. The
+    /// declaration reads the miss too, unless the lambda-expression is in
+    /// a declarator's initializer: then the declarator whose whole
+    /// initializer it is (a variable holding the closure) does not read
+    /// it, since its type is the closure's and its value the closure
+    /// object, while any other declarator does (the body may be called in
+    /// a constant evaluation inside the declaration, an immediately
+    /// invoked lambda).
+    pub(crate) fn release_ns_lambda_body(
+        &mut self,
+        hold: LambdaBodyHold,
+        closure: DeclId,
+        call_op: Option<DeclId>,
+        lambda: Option<ExprId>,
+    ) {
         let Some(i) = self.ns_decl_innermost() else { return };
-        let in_init = self.key_scopes.ns_decls[i].at_init.is_some();
-        let Some(lambda) = lambda.filter(|_| in_init && !before) else { return };
-        let Some(e) = self.key_scopes.extents.last_mut() else { return };
-        if e.missed {
-            e.missed = false;
+        if !self.take_lambda_body_charge(hold) {
+            return;
+        }
+        let Some(lambda) = lambda else { return };
+        if self.key_scopes.ns_decls[i].at_init.is_some() {
+            if !hold.before
+                && let Some(e) = self.key_scopes.extents.last_mut()
+            {
+                e.missed = false;
+            }
             self.key_scopes.ns_decls[i].lambda_bodies.push(lambda);
-            self.insert_held_body_callers(lambda);
+        }
+        self.insert_held_body_callers(closure, call_op);
+        if let Some(c) = call_op {
+            let _ = self.templ.body_miss.insert(self.ast.first(c));
         }
     }
 
@@ -17962,9 +18228,7 @@ impl Sema<'_, '_> {
     /// lambda), in `extent_miss`. A use naming one (a call, an overload
     /// candidate, the conversion) charges; the closure type alone does not
     /// (spec/ast.md §18.14.11).
-    fn insert_held_body_callers(&mut self, lambda: ExprId) {
-        let data = self.ast.exprs.lambda(lambda);
-        let (closure, call_op) = (data.closure, data.call_op);
+    fn insert_held_body_callers(&mut self, closure: DeclId, call_op: Option<DeclId>) {
         let invoke = self.ast.symbols().intern("__invoke");
         let targets: Vec<DeclId> = self
             .ast

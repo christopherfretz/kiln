@@ -11,10 +11,10 @@
 19:62-19:63  base  'F' -> F@19:58 in=F@19:58 how=injected
 21:10-21:11  type  'T' -> T@20:17 in=F@21:8
 21:27-21:28  type  'P' -> P@20:26 in=F@21:8
-21:22-21:26  expr  'call' -> (dependent) in=F@21:8 def=1+adl
+21:22-21:26  expr  'call' -> (dependent) in=F@21:8 held def=1+adl
 21:22-21:26  expr  'call' def=call@17:34
 21:44-21:45  type  'T' -> T@20:17 in=F@21:8
-21:30-21:37  expr  'declval' -> (dependent) in=F@21:8 def=1+adl
+21:30-21:37  expr  'declval' -> (dependent) in=F@21:8 held def=1+adl
 21:30-21:37  expr  'declval' def=declval@14:24
 21:54-21:55  type  'P' -> P@20:26 in=F@21:8
 21:57-21:59  type  'Ps' -> Ps@20:38 in=F@21:8

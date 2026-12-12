@@ -18081,3 +18081,183 @@ static_assert(AF<int>::value == 2 && AFC<int>::value == 1);
         subst_child_lines(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
     assert_eq!(consumer_lines(via_replay), want, "module consumer (replay)");
 }
+
+/// The declarations of [`holder_charges_warm_forms_carry_through_pch_and_bmi`]
+/// (a header or a module interface): the prelude of
+/// `tests/conformance/written_refs/holder-charges-*.cpp` and one producer
+/// per warm form.
+const HOLDER_WARM_DECLS: &str = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+struct Meta {};
+struct Other {};
+template <bool B, class T> struct EI {};
+template <class T> struct EI<true, T> { using type = T; };
+struct D6 : Pick<noexcept(W<long>()), Meta, Other>::type {};
+struct D6C : Pick<__is_same(long, long), Meta, Other>::type {};
+using Hold = D6;
+template <class U> struct Wrap { using type = Hold; };
+template <class U> concept Cw = __is_base_of(Meta, typename U::type);
+constexpr int want = __is_base_of(Meta, Hold) ? 1 : 2;
+template <class T, class Tag, class = void> struct PS { static constexpr int value = 2; };
+template <class T, class Tag> struct PS<T, Tag, typename EI<Cw<Wrap<T>>, void>::type> {
+  static constexpr int value = 1;
+};
+struct hw_fn;
+template <class T> IC<int, PS<T, hw_fn>::value> hw_fn_f(T);
+struct hw_g;
+template <class T> IC<int, PS<T, hw_g>::value> hw_g_f(T);
+template <class T> auto hw_g_g(T t) -> decltype(hw_g_f(t));
+struct hw_class;
+template <class T> struct hw_class_B { using type = IC<int, PS<T, hw_class>::value>; };
+struct hw_alias;
+template <class T> using hw_alias_I = IC<int, PS<T, hw_alias>::value>;
+struct hw_sat;
+template <class T> concept hw_sat_C = PS<T, hw_sat>::value == 1;
+struct hw_partial;
+struct hw_default;
+template <class T, int V = PS<T, hw_default>::value> struct hw_default_D {
+  static constexpr int value = V;
+};
+struct hw_memfn;
+template <class T> struct hw_memfn_B { static auto get() -> IC<int, PS<T, hw_memfn>::value>; };
+struct hw_var;
+template <class T> IC<int, PS<T, hw_var>::value> hw_var_v;
+struct hw_chain_f;
+template <class T> IC<int, PS<T, hw_chain_f>::value> hw_chain_f_f(T);
+template <class T> auto hw_chain_f_g(T t) -> decltype(hw_chain_f_f(t));
+template <class T> auto hw_chain_f_h(T t) -> decltype(hw_chain_f_g(t));
+struct hw_chain_h;
+template <class T> IC<int, PS<T, hw_chain_h>::value> hw_chain_h_f(T);
+template <class T> auto hw_chain_h_g(T t) -> decltype(hw_chain_h_f(t));
+template <class T> auto hw_chain_h_h(T t) -> decltype(hw_chain_h_g(t));
+";
+
+/// The producers' first uses, made in the header or the module interface.
+const HOLDER_WARM_USES: &str = "\
+static_assert(decltype(hw_fn_f(0))::value > 0);
+static_assert(decltype(hw_g_g(0))::value > 0);
+static_assert(hw_class_B<int>::type::value > 0);
+static_assert(hw_alias_I<int>::value > 0);
+static_assert(hw_sat_C<int> || !hw_sat_C<int>);
+static_assert(PS<int, hw_partial>::value > 0);
+static_assert(hw_default_D<int>::value > 0);
+static_assert(decltype(hw_memfn_B<int>::get())::value > 0);
+static_assert(decltype(hw_var_v<int>)::value > 0);
+static_assert(decltype(hw_chain_f_f(0))::value > 0);
+static_assert(decltype(hw_chain_h_h(0))::value > 0);
+";
+
+/// The consumers, one key per warm form.
+const HOLDER_WARM_CONSUMER: &str = "\
+template <class T> using hw_fn_A = IC<int, decltype(hw_fn_f(T()))::value + 0>;
+template <class T> using hw_g_A = IC<int, decltype(hw_g_g(T()))::value + 0>;
+template <class T> using hw_class_A = IC<int, hw_class_B<T>::type::value + 0>;
+template <class T> using hw_alias_A = IC<int, hw_alias_I<T>::value + 0>;
+template <class T> using hw_sat_A = IC<int, hw_sat_C<T> ? 1 : 2>;
+template <class T> using hw_partial_A = IC<int, PS<T, hw_partial>::value + 0>;
+template <class T> using hw_default_A = IC<int, hw_default_D<T>::value + 0>;
+template <class T> using hw_memfn_A = IC<int, decltype(hw_memfn_B<T>::get())::value + 0>;
+template <class T> using hw_var_A = IC<int, decltype(hw_var_v<T>)::value + 0>;
+template <class T> using hw_chain_f_A = IC<int, decltype(hw_chain_f_h(T()))::value + 0>;
+template <class T> using hw_chain_h_A = IC<int, decltype(hw_chain_h_h(T()))::value + 0>;
+static_assert(hw_fn_A<int>::value == want && hw_g_A<int>::value == want);
+static_assert(hw_class_A<int>::value == want && hw_alias_A<int>::value == want);
+static_assert(hw_sat_A<int>::value == want && hw_partial_A<int>::value == want);
+static_assert(hw_default_A<int>::value == want && hw_memfn_A<int>::value == want);
+static_assert(hw_var_A<int>::value == want && hw_chain_f_A<int>::value == want);
+static_assert(hw_chain_h_A<int>::value == want);
+";
+
+/// spec/ast.md §18.14.11 (WP-5107, a charge follows its holder): eleven
+/// warm forms whose producer is formed in a PCH prefix or a module
+/// interface (a function specialization, an outer callee, a class, an
+/// alias, a satisfaction, a partial selection, a default argument, a member
+/// function, a variable, and the two ends of a three-level call chain). The
+/// consumer in the importing unit finds each in a memo and reads the
+/// carried bit: every consumer key is charged in both size twins and
+/// certified in the clean twin, at compat 19 and 22, the same verdict as
+/// one whole unit, through a PCH, a module image and a module replay.
+#[test]
+fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
+    let twins = [
+        ("int", HOLDER_WARM_DECLS.to_owned()),
+        (
+            "long",
+            HOLDER_WARM_DECLS.replace("sizeof(T) == sizeof(int)", "sizeof(T) == sizeof(long)"),
+        ),
+        ("clean", HOLDER_WARM_DECLS.replace("using Hold = D6;", "using Hold = D6C;")),
+    ];
+    let verdicts = |dump: &str| -> Vec<String> {
+        let mut v: Vec<String> = dump
+            .lines()
+            .filter_map(|l| l.strip_prefix("keys  key="))
+            .filter(|l| l.contains(" rows=") && l.contains(" cert="))
+            .filter(|l| l.split_once(':').is_some_and(|(_, r)| r.starts_with("hw_")))
+            .filter(|l| l.split_once('@').is_some_and(|(h, _)| h.ends_with("_A")))
+            .map(|l| {
+                let (head, rest) = l.split_once('@').unwrap();
+                let args = &rest[rest.find('<').unwrap()..=rest.find('>').unwrap()];
+                let cert = l.rsplit_once(" cert=").unwrap().1;
+                format!("{head}{args} cert={cert}")
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (world, decls) in &twins {
+            assert!(world == &"int" || decls != HOLDER_WARM_DECLS, "{world}");
+            let dir = scratch(&format!("holder-warm-{world}{}", &compat[15..]));
+            let header = format!("{decls}{HOLDER_WARM_USES}");
+            std::fs::write(dir.join("one.cpp"), format!("{header}{HOLDER_WARM_CONSUMER}")).unwrap();
+            std::fs::write(dir.join("h.h"), &header).unwrap();
+            std::fs::write(dir.join("use.cpp"), HOLDER_WARM_CONSUMER).unwrap();
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport {{\n{decls}}}\n{HOLDER_WARM_USES}"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{HOLDER_WARM_CONSUMER}"))
+                .unwrap();
+            let run = |args: &[&str]| {
+                let o = Command::new(kilnpp())
+                    .args(args)
+                    .current_dir(&dir)
+                    .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                let (code, stderr) =
+                    (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+                assert_eq!(code, 0, "{world} {args:?}:\n{stderr}");
+                assert!(!stderr.contains("internal check failed"), "{world} {args:?}:\n{stderr}");
+                String::from_utf8_lossy(&o.stdout).into_owned()
+            };
+            let std = "-std=c++20";
+            let keys = "-fkiln-written-ref-keys";
+            let dump = [std, keys, compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
+            let one = verdicts(&run(&[&dump[..], &["one.cpp"]].concat()));
+            let cert = if *world == "clean" { "1" } else { "0" };
+            assert_eq!(one.len(), 11, "{world} {compat}: {one:#?}");
+            for line in &one {
+                assert!(line.ends_with(&format!(" cert={cert}")), "{world} {compat}: {one:#?}");
+            }
+            let _ = run(&[std, keys, compat, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let pch = verdicts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+            assert_eq!(pch, one, "{world} {compat}: PCH consumer");
+            let image = "-fkiln-bmi-image";
+            let _ = run(&[std, keys, compat, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            let via_image =
+                verdicts(&run(
+                    &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+                ));
+            assert_eq!(via_image, one, "{world} {compat}: module consumer (image)");
+            let via_replay =
+                verdicts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+            assert_eq!(via_replay, one, "{world} {compat}: module consumer (replay)");
+        }
+    }
+}

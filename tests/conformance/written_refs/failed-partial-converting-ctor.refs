@@ -8,13 +8,13 @@
 18:62-18:63  base  'F' -> F@18:58 in=F@18:58 how=injected
 20:10-20:11  type  'T' -> T@19:17 in=F@20:8
 20:22-20:23  nns  'P' -> P@19:26 in=F@20:8
-20:25-20:35  expr  'PrintValue' -> (dependent) q=20:22 in=F@20:8 dep-lookup=type-member
+20:25-20:35  expr  'PrintValue' -> (dependent) q=20:22 in=F@20:8 dep-lookup=type-member held
 20:25-20:35  expr  'PrintValue' -> P1::PrintValue@26:25 key=partial:F@20:8<X, void, P1, pack<P2>...> failed
 20:25-20:35  expr  'PrintValue' -> P2::PrintValue<X>@24:44 found=P2::PrintValue@24:44 key=partial:F@20:8<X, void, P2, pack<>...>
 20:25-20:35  expr  'PrintValue' -> P3::PrintValue@32:25 key=partial:F@20:8<X, void, P3, pack<P2>...> failed
 20:25-20:35  expr  'PrintValue' -> P4::PrintValue@37:25 key=partial:F@20:8<X, void, P4, pack<P2>...> failed
 20:50-20:51  type  'T' -> T@19:17 in=F@20:8
-20:36-20:43  expr  'declval' -> (dependent) in=F@20:8 def=1+adl
+20:36-20:43  expr  'declval' -> (dependent) in=F@20:8 held def=1+adl
 20:36-20:43  expr  'declval' def=declval@14:24
 20:36-20:43  expr  'declval' -> declval<const X &>@14:24 found=declval@14:24 key=partial:F@20:8<X, void, P1, pack<P2>...> adl-ns= routes=ord(::->declval@14:24) failed
 20:36-20:43  expr  'declval' -> declval<const X &>@14:24 found=declval@14:24 key=partial:F@20:8<X, void, P2, pack<>...> adl-ns= routes=ord(::->declval@14:24)

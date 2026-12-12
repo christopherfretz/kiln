@@ -3,14 +3,14 @@
 15:20-15:23  type  'Box' -> ops::Box@12:8 q=15:15 in=(anonymous)@15:23 routes=qual(ops@10:11->ops::Box@12:8)
 16:19-16:20  type  'T' -> T@16:16 in=val@16:21
 17:44-17:45  type  'T' -> T@17:16 in=Add@17:25
-17:40-17:43  expr  'val' -> (dependent) in=Add@17:25 def=1+adl
+17:40-17:43  expr  'val' -> (dependent) in=Add@17:25 held def=1+adl
 17:40-17:43  expr  'val' def=val@16:21
 17:40-17:43  expr  'val' -> val<empty_ns::Empty>@16:21 found=val@16:21 spec=Add@17:25 adl-ns= routes=ord(::->val@16:21)
 17:40-17:43  expr  'val' -> val<ops::Tag>@16:21 found=val@16:21 spec=Add@17:25 adl-ns= routes=ord(::->val@16:21)
 17:40-17:43  expr  'val' -> val<empty_ns::Empty>@16:21 found=val@16:21 key=alias:Add@17:25<empty_ns::Empty> adl-ns= routes=ord(::->val@16:21) failed
 17:40-17:43  expr  'val' -> val<ops::Tag>@16:21 found=val@16:21 key=alias:Add@17:25<ops::Tag> adl-ns= routes=ord(::->val@16:21) failed
 17:55-17:56  type  'T' -> T@17:16 in=Add@17:25
-17:51-17:54  expr  'val' -> (dependent) in=Add@17:25 def=1+adl
+17:51-17:54  expr  'val' -> (dependent) in=Add@17:25 held def=1+adl
 17:51-17:54  expr  'val' def=val@16:21
 17:51-17:54  expr  'val' -> val<empty_ns::Empty>@16:21 found=val@16:21 spec=Add@17:25 adl-ns= routes=ord(::->val@16:21)
 17:51-17:54  expr  'val' -> val<ops::Tag>@16:21 found=val@16:21 spec=Add@17:25 adl-ns= routes=ord(::->val@16:21)
@@ -20,7 +20,7 @@
 17:49-17:50  operator  '+' -> (unresolved) key=alias:Add@17:25<empty_ns::Empty> adl-ns=empty_ns@7:11 adl-cls=empty_ns::Empty@8:8 adl-bring=empty_ns@7:11<-empty_ns::Empty@8:8 routes=none failed
 17:49-17:50  operator  '+' -> (unresolved) key=alias:Add@17:25<ops::Tag> adl-ns=ops@10:11 adl-cls=ops::Tag@11:8 adl-bring=ops@10:11<-ops::Tag@11:8 routes=adl-ns(ops@10:11->ops::operator+@13:5) failed
 18:45-18:46  type  'T' -> T@18:16 in=Neg@18:25
-18:41-18:44  expr  'val' -> (dependent) in=Neg@18:25 def=1+adl
+18:41-18:44  expr  'val' -> (dependent) in=Neg@18:25 held def=1+adl
 18:41-18:44  expr  'val' def=val@16:21
 18:41-18:44  expr  'val' -> val<ops::Tag>@16:21 found=val@16:21 spec=Neg@18:25 adl-ns= routes=ord(::->val@16:21)
 18:41-18:44  expr  'val' -> val<ops::Tag>@16:21 found=val@16:21 key=alias:Neg@18:25<ops::Tag> adl-ns= routes=ord(::->val@16:21) failed

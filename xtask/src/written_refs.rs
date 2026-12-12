@@ -142,6 +142,10 @@ pub(crate) struct CensusReport {
     pub written_rows_under_declared_performer: u64,
     /// Extent-accounting charge counts for events (a)–(h) (spec/ast.md §18.14.11, WP-5026).
     pub extent_charges: [u64; 10],
+    /// Keys marked `diverged` after an extent conserved them as certified
+    /// (spec/ast.md §18.14.11, WP-5107): a late charge the extent's bit
+    /// does not see. Expected 0; printed only when not.
+    pub late_charges: u64,
     /// Where the `Subst` chains of nested keys end: `construct`, `reason`,
     /// `cycle`, `dead` (spec/ast.md §18.14.12, WP-5087).
     pub nested_place: [u64; 4],
@@ -909,6 +913,10 @@ impl CensusReport {
                 }
                 continue;
             }
+            if let Some(count) = line.strip_prefix("census-late-charges ") {
+                self.late_charges += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("census-nested-place ") {
                 add_fields(rest, &NESTED_PLACE_FIELDS, &mut self.nested_place);
                 continue;
@@ -1082,6 +1090,9 @@ impl CensusReport {
                 "extent-charges: a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
                 ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
             );
+        }
+        if self.late_charges != 0 {
+            let _ = writeln!(out, "late-charges={}", self.late_charges);
         }
         if self.nested_place.iter().any(|&n| n != 0) {
             let _ = writeln!(
@@ -1370,6 +1381,9 @@ impl CensusReport {
                             .map_err(|e| format!("bad extent-charges `{k}` count `{v}`: {e}"))?;
                     }
                 }
+            } else if let Some(v) = line.strip_prefix("late-charges=") {
+                rep.late_charges =
+                    v.parse().map_err(|e| format!("bad late-charges count `{v}`: {e}"))?;
             } else if let Some(rest) = line.strip_prefix("nested-place:") {
                 parse_fields(rest, &NESTED_PLACE_FIELDS, &mut rep.nested_place)?;
             } else if let Some(rest) = line.strip_prefix("operand-rows:") {
@@ -1502,11 +1516,13 @@ impl CensusReport {
                 baseline.shadow_repeat_mismatches, self.shadow_repeat_mismatches
             ));
         }
-        // Fail-closed counts may only fall (§18.14.12, WP-5087): a rise
-        // needs `--update` and a reason.
+        // Fail-closed counts may only fall (§18.14.12, WP-5087), and so may
+        // late charges (§18.14.11, WP-5107): a rise needs `--update` and a
+        // reason.
         for (field, g, b) in [
             ("operand-rows unkeyed", self.operand_rows[1], baseline.operand_rows[1]),
             ("nested-place reason", self.nested_place[1], baseline.nested_place[1]),
+            ("late-charges", self.late_charges, baseline.late_charges),
         ] {
             if g > b {
                 errs.push(format!("{name}: {field} rose from {b} to {g}"));
@@ -3469,5 +3485,24 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let parsed = CensusReport::parse_text(&formatted).expect("parse");
         assert_eq!(parsed.extent_charges, rep.extent_charges);
         assert_eq!(parsed.format_text(), formatted);
+    }
+
+    #[test]
+    fn late_charges_ingest_and_round_trip() {
+        let mut rep = CensusReport { files: 2, ..Default::default() };
+        rep.ingest("census-late-charges 0\n");
+        assert!(!rep.format_text().contains("late-charges"), "{}", rep.format_text());
+        rep.ingest("census-late-charges 2\n");
+        rep.ingest("census-late-charges 1\n");
+        assert_eq!(rep.late_charges, 3);
+        let formatted = rep.format_text();
+        assert!(formatted.contains("late-charges=3\n"), "{formatted}");
+        let parsed = CensusReport::parse_text(&formatted).expect("parse");
+        assert_eq!(parsed.late_charges, 3);
+        assert_eq!(parsed.format_text(), formatted);
+        let base = CensusReport { files: 2, ..Default::default() };
+        let errs = rep.check_regressions(&base, "t");
+        assert!(errs.iter().any(|e| e == "t: late-charges rose from 0 to 3"), "{errs:?}");
+        assert!(base.check_regressions(&rep, "t").is_empty());
     }
 }

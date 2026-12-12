@@ -1,6 +1,6 @@
 9:20-9:21  type  'T' -> T@9:17 in=dv@9:24
 11:46-11:47  type  'T' -> T@11:17 in=K@11:28
-11:43-11:45  expr  'dv' -> (dependent) in=K@11:28 def=1+adl
+11:43-11:45  expr  'dv' -> (dependent) in=K@11:28 held def=1+adl
 11:43-11:45  expr  'dv' def=dv@9:24
 11:43-11:45  expr  'dv' -> dv<X &>@9:24 found=dv@9:24 spec=K@11:28 adl-ns= routes=ord(::->dv@9:24)
 11:43-11:45  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 spec=K@11:28 adl-ns= routes=ord(::->dv@9:24)
@@ -11,7 +11,7 @@
 12:15-12:16  concept  'K' -> K@11:28 in=static_assert@12:1
 13:16-13:17  concept  'K' -> K@11:28 in=static_assert@13:1
 14:47-14:48  type  'T' -> T@14:17 in=KT@14:28
-14:44-14:46  expr  'dv' -> (dependent) in=KT@14:28 def=1+adl
+14:44-14:46  expr  'dv' -> (dependent) in=KT@14:28 held def=1+adl
 14:44-14:46  expr  'dv' def=dv@9:24
 14:44-14:46  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 spec=KT@14:28 adl-ns= routes=ord(::->dv@9:24)
 14:44-14:46  expr  'dv' -> dv<int &>@9:24 found=dv@9:24 key=sat:KT@14:28<int &> adl-ns= routes=ord(::->dv@9:24) unsatisfied

@@ -229,7 +229,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 200 (WP-5075) carries `TemplState::body_miss` in `refs`, after
 /// `member_extent_miss`: the `constexpr` functions whose parsed body read
 /// an unproved part.
-pub(crate) const IMAGE_VERSION: u32 = 200;
+/// Version 201 (WP-5114) validates the dependent-call record of entries in
+/// `refs` (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
+pub(crate) const IMAGE_VERSION: u32 = 201;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
