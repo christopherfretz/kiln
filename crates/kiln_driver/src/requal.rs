@@ -12,7 +12,7 @@ use kiln_ast::exact_map::is_before_in_tu;
 pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
-pub use kiln_ast::ns_lookup::{BoundarySide, SplitSide};
+pub use kiln_ast::ns_lookup::{BoundarySide, ProjectedNamespace, SplitSide};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
     NsViewError, PositionedLookup, RequalTag,
@@ -278,6 +278,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .projected_owner(decl)
             .map_err(lookup_refusal)?
             .ok_or(RequalReason::NotNamespaceMember)
+    }
+
+    /// Returns the canonical identity, immediate parent, name and flags of a namespace
+    /// in this session's checked projection. The returned namespace and parent IDs
+    /// can be used in further queries on this session.
+    ///
+    /// # Errors
+    /// The target is invalid or its binding or ancestry lacks usable evidence.
+    pub fn projected_namespace(&self, target: NsRef) -> Result<ProjectedNamespace, RequalReason> {
+        self.edited_lookup()?.projected_namespace(target).map_err(lookup_refusal)
     }
 
     /// Returns the projected semantic namespace of the entity denoted by written

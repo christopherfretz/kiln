@@ -4258,6 +4258,21 @@ traversal order for split projections, or directly indexing
 they can be passed directly to `requal_admissible` or `respell_admissible` on
 that session.
 
+`RequalSession::projected_namespace(&self, target)` reads the namespace's
+metadata through `NamespaceLookupAt::projected_namespace` in the same checked
+projection. It accepts `NsRef::Real` and `NsRef::New`, including IDs returned
+by projected ownership. The `ProjectedNamespace` record contains the canonical
+namespace ID, its immediate projected parent and name, and its own inline and
+anonymous flags. Query successive parents to walk the chain to the translation
+unit. The translation unit has no parent or name and both flags are false.
+An unnamed namespace has a parent and the anonymous flag and has no name
+(`[namespace.unnamed]`). The inline flag follows the first opening of the
+resulting namespace (`[namespace.def.general]`), including when the split
+separates an inline original from a plain reopening. Aliases and merged
+namespaces report the canonical target's metadata. Rehomes report the new
+parent. Invalid IDs and unprovable alias bindings or ancestry refuse. IDs
+belong to the session that assigned them.
+
 `RequalSession::projected_ref_owner(&self, row)` resolves written reference
 `row` to its target entity (and, when `RouteState::Complete`, every recorded
 candidate route, as well as the declared `Using`/`UsingEnum` on a `UsingDecl`
