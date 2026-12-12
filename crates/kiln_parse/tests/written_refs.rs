@@ -43602,6 +43602,94 @@ fn constexpr_bodies_value_flip_twins() {
     }
 }
 
+/// The keys of `addr-deduced-return.cpp` that certify in its clean twin:
+/// the address of a specialization with a written return type. The
+/// `x_addr_ovs*` sets keep two viable specializations after substitution,
+/// so `&f<T>` stays an overload set (the path that notes the entry once).
+const ADDR_WRITTEN_RETURN: [&str; 8] = [
+    "alias:x_addr_A<int>",
+    "alias:x_addr_ovtp_A<int>",
+    "alias:x_addr_ntp_A<int>",
+    "alias:x_addr_msp_A<int>",
+    "alias:x_addr_mfp_A<int>",
+    "alias:x_addr_ovs_A<int>",
+    "alias:x_addr_ovsm_A<int>",
+    "alias:x_addr_ovsc_A<int>",
+];
+
+/// The keys of `addr-deduced-return.cpp` charged in both twins: the
+/// address of a specialization whose return type is deduced from its body,
+/// an on-demand part (a known limit, WP-5105, as for a call).
+const ADDR_DEDUCED_RETURN: [&str; 10] = [
+    "alias:x_addr_auto_A<int>",
+    "alias:x_addr_dauto_A<int>",
+    "alias:x_addr_warm_A<int>",
+    "alias:x_addr_ovt_A<int>",
+    "alias:x_addr_ovn_A<int>",
+    "alias:x_addr_nt_A<int>",
+    "alias:x_addr_ms_A<int>",
+    "alias:x_addr_mf_A<int>",
+    "alias:x_addr_mcs_A<int>",
+    "alias:x_addr_mc_A<int>",
+];
+
+/// The compiler's own certification verdict per key label of a dump (as
+/// [`key_closures`] labels them: the header without its location).
+fn key_certs(dump: &str) -> std::collections::BTreeMap<String, bool> {
+    dump.lines()
+        .filter_map(|l| l.strip_prefix("keys  key="))
+        .filter(|l| l.contains(" rows="))
+        .filter_map(|l| {
+            let (header, rest) = l.split_once(' ')?;
+            let cert = rest.split(' ').find_map(|t| t.strip_prefix("cert="))?;
+            let (name, tail) = header.split_once('@')?;
+            let args = &tail[tail.find('<')?..];
+            Some((format!("{name}{args}"), cert == "1"))
+        })
+        .collect()
+}
+
+/// WP-5126: the address of a function template specialization taken in an
+/// alias template, through a target type ([temp.deduct.funcaddr]) and
+/// without one (`addr-deduced-return.cpp`, reduced from real code). A
+/// deduced return type (`auto`, `decltype(auto)`) keeps `&f<T>` an overload
+/// set after substitution, as does a set of two viable specializations
+/// with written return types (`x_addr_ovs*`); the verifier failed its alias
+/// key ("uncovered row without a alias mark") because the substitution
+/// noted the entry twice and the set's resolution credited it once. Under the verifier at
+/// compat 19 and 22: with `Hold = D6` (its base reads a missed `noexcept`)
+/// every key is charged and not certified; in the clean twin (`D6C`) the
+/// written-return forms certify with a zero account and the deduced-return
+/// forms stay charged (fail closed). No key of the file reports a short
+/// reach.
+#[test]
+fn addr_deduced_return_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/addr-deduced-return.cpp");
+    let clean = src.replace("using Hold = D6;", "using Hold = D6C;");
+    assert!(clean != src, "the twin switch is missing");
+    for compat in [19, 22] {
+        for (world, twin) in [("charged", src), ("clean", &clean[..])] {
+            let (keys, dump) = key_closures("addr_deduced_return.cpp", twin, compat);
+            let certs = key_certs(&dump);
+            let at = |label: &str| format!("{label} {world} compat {compat}:\n{dump}");
+            assert!(!dump.contains("unaccounted-reach-short="), "{}", at("reach-short"));
+            for label in ADDR_WRITTEN_RETURN {
+                if world == "clean" {
+                    assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
+                    assert_eq!(certs.get(label), Some(&true), "{}", at(label));
+                } else {
+                    assert!(keys.get(label).is_some_and(|&(_, c)| c), "{}", at(label));
+                    assert_eq!(certs.get(label), Some(&false), "{}", at(label));
+                }
+            }
+            for label in ADDR_DEDUCED_RETURN {
+                assert!(keys.get(label).is_some_and(|&(_, c)| c), "{}", at(label));
+                assert_eq!(certs.get(label), Some(&false), "{}", at(label));
+            }
+        }
+    }
+}
+
 /// Parses `src` (C++20) at `clang_compat`, recording written references
 /// (with keys and the end-of-unit verifier) when `recording`, and returns
 /// the errors as `(line, col, message)` with the dump (empty when not

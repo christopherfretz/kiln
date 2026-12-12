@@ -14362,6 +14362,16 @@ Over-reporting is acceptable; under-reporting is a defect.
     expansions such as `typename Ts::X...`, or re-substitution) must have a
     qualifying row (or positive not-reached mark) for every reach, else it is
     recorded in `subst_reach_short(K)` and counted as unaccounted.
+    One substitution of a pattern node is one reach. An uncalled name that
+    stays an overload set after substitution (`&f<T>` whose one
+    specialization still has an undeduced placeholder return type, which
+    keeps the template-id unresolved until a target type arrives, WP-4841;
+    or `&f`) is reached once, where the callee's rebuild notes it, and
+    credited when its use resolves the set ([temp.deduct.funcaddr], a
+    no-target context); the enclosing node does not note the same rebuild
+    again (WP-5126). A rebuild that resolved to the specialization is a
+    second note, with its own row. Such a key is still charged when the
+    return type is deduced from the body (an on-demand part, below).
   - **Empty pack expansions and probe truncation.** `Substituter::sweep_empty`
     suspends with `SuspendKind::EmptySweep` (distinct from `SuspendKind::Trial`)
     so visited recording sites positively mark entries not-reached on the
