@@ -3096,7 +3096,11 @@ the bodies are built, each referenced function specialization or
 member function marked `USED` is marked used again at its location
 (`mark_used_at`), which instantiates a `constexpr` definition at once
 and queues any other for the end of the importer's translation unit,
-as replay's own use does. Constants the unit computed for
+as replay's own use does. These replayed marks are the importer's
+odr-use records of kind `Imported` (spec/ast.md §29.6.6). An entity the
+image owns has no other record: it answers `Used` when the importer
+odr-uses it and `Unknown(not-recorded)` otherwise, never `NotUsed`. The
+image carries no odr-use records (spec/ast.md §29.6.11). Constants the unit computed for
 specializations stay in the constant section (WP-1046), so
 initializers evaluated in the interface are not evaluated again.
 

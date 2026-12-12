@@ -1000,7 +1000,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     // continues and one that does not drops; a prefix without records
     // (the driver refuses such a snapshot, but a prefix parsed in process
     // without recording has none) leaves the prefix unrecorded
-    // (spec/ast.md §29.6.6, §29.6.9).
+    // (spec/ast.md §29.6.6, §29.6.11).
     if opts.odr_uses || opts.verify_odr_uses {
         if !p.s.ast.odr_uses.is_on() {
             p.s.ast.odr_uses.enable();

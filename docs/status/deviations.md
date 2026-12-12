@@ -156,3 +156,26 @@ triaged when the GCC differential found it (docs/plans/m6-reflection.md
 | [meta.reflection.result] `reflect_object` ("suitable for use as a constant template argument" of type `T&`), [dcl.struct.bind]/5-7, [temp.arg.nontype]/2-3, [expr.const]: a structured binding names an element or member of the decomposed variable `e` (or the object a tuple-like binding's holding reference is bound to); with `e` of static storage duration that object is a valid reference template argument whether or not `e` is constexpr, as `template<int& R>` arguments naming bindings are (WP-1783) | `reflect_object(b)` is an object reflection of that object, its splice an lvalue naming it; a binding of a decomposed temporary or of an automatic decomposition fails | GCC 16.1 throws "reflect_object failed" for a binding of a constexpr decomposition and a tuple-like binding, and rejects one of a non-constexpr decomposition ("the value of '<structured bindings>' is not usable in a constant expression"), though it accepts `X<b>` for `template<int& R>` there; it also rejects a constexpr decomposition's binding as a `template<const int& R>` argument ("the address of '<structured bindings>' is not a valid template argument"); clang 22 accepts the template arguments | spec/reflection-values.md §3 item 2 | tests/conformance/meta.reflection.result/reflect-object-structured-binding.cpp, reflect-object-structured-binding-run.cpp, reflect-object-structured-binding-neg.cpp, tests/conformance/temp.arg.nontype/structured-binding-reference.cpp |
 | [meta.reflection.result] `reflect_object` ("suitable for use as a constant template argument" of reference type), [temp.arg.nontype]/2-3, [expr.prim.splice]/2, [GNU] complex parts: the real or imaginary part of a complex object (`__real__ z`, `__imag__ z`, an lvalue of the element type) is a subobject a reference template argument may designate, as kiln's (and clang's) template arguments allow (WP-1743) | `reflect_object(__real__ z)` is an object reflection, and its splice is an lvalue naming that part | GCC 16.1 rejects such a template argument ("is not a variable or function") and throws from `reflect_object` ("reflect_object failed"); clang 19/22 accept the template argument (clang 22 then crashes mangling it) | spec/reflection.md §5 "Value and object splices" | tests/conformance/expr.prim.splice/object-complex-part-run.cpp, tests/conformance/temp.arg.nontype/complex-part-reference.cpp |
 | [temp.deduct.type]/20 (CWG2900 wording): if P contains `<i>` and the type of `i` differs from the type of the corresponding template parameter of the template named by the enclosing simple-template-id, deduction fails; this also holds when `i`'s type is dependent and known only after substitution (WP-4563) | `template<class T, int N = 0> struct Dep; template<class T, typename T::type N> struct Dep<T *, N>` does not match `Dep<HasShort *, 0>` (N's type is `short`, Dep's parameter is `int`), so the primary is used; it matches `Dep<HasInt *, 0>` | clang 19/22 match the partial specialization; GCC 16.1 does not match (as kiln) | spec/sema-templates.md §6.2 | tests/conformance/temp.dep/cwg1558-dependent-nttp-type-mismatch.cpp |
+
+## Odr-use query: where the answer is not the standard's
+
+`Ast::odr_use` (spec/ast.md §29.6, WP-5133, WP-5141) answers whether the
+unit odr-uses a function or variable. `NotUsed` is sound; `Used` may
+over-approximate, and every case is listed here and in spec/ast.md
+§29.6.7. Each is safe for a client that unions the answers. There is no
+known under-approximation: `KILN_VERIFY_ODR_USES` (spec/ast.md §29.6.10)
+checks the answers against every definition and the module.
+
+| Case | Answer | Why |
+|---|---|---|
+| `x;` or `(void)x;` on a variable that is not a constant | `Used` | kiln marks it, as clang does |
+| the operand of a requires-clause | `Used` | marked as an evaluated operand, as clang 19 does |
+| D3, a name outside a function body of a template (a template-head, class scope, a default argument or member initializer, a variable template's initializer) | `Used` (`pattern-unheld`) | the naming has no tracked instantiation unit |
+| D3, a name in a branch that every instantiation discards (dependent condition) | `Used` | the definition does not say which branch an instantiation takes |
+| D3, a variable in a type-dependent full-expression of an instantiated unit | `Used` | the deciding conversion is built only by the instantiation |
+| D3, a generic lambda's body or a local class member, counted with the enclosing function | `Used` | the lambda or member may never be called |
+| D2, a base's allocation function when the derived class whose constructor is defined declares its own | `Used` | the clause does not run the lookup |
+| a speculative mark (a tentative parse, a rolled-back trial) | `Used` | marks are never retracted |
+| a use in an imported unit (`imported`) | `Used` | the importer may carry it (spec/ast.md §29.6.6) |
+| a trivial destructor | `Unknown(trivial-destructor)` | sema does not mark it; generated code never calls it |
+| an entity an imported unit owns and the importer does not use | `Unknown(not-recorded)` | the module image carries no records |

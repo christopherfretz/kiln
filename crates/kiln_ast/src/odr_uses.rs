@@ -318,7 +318,7 @@ struct Derived {
 
 /// The odr-use records of a unit (`Ast::odr_uses`). Off by default; one
 /// branch per mark site when off. Written into PCH snapshots with the
-/// AST (spec/ast.md §29.6.9): a consumer that records continues the
+/// AST (spec/ast.md §29.6.11): a consumer that records continues the
 /// prefix's records.
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub struct OdrUses {

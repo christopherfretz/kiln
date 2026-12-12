@@ -27,7 +27,7 @@
 //! | `fn_names` | transient | not written; read back empty and off: the consumer sets recording from its own options and marks the prefix unrecorded (spec/ast.md §24.6; stage B carries it) |
 //! | `split_greaters` | state | as data (spec/ast.md §21.2) |
 //! | `builtin_literals` | transient | not written; read back empty: a consumer's table holds its own literals only (spec/ast.md §22.4) |
-//! | `odr_uses` | state | as data, its query cache left out: a consumer that records continues the prefix's records, and one that does not drops them; a consumer that records refuses a snapshot made without records (spec/ast.md §29.6.9) |
+//! | `odr_uses` | state | as data, its query cache left out: a consumer that records continues the prefix's records, and one that does not drops them; a consumer that records refuses a snapshot made without records (spec/ast.md §29.6.11) |
 
 use std::sync::Arc;
 
