@@ -2767,6 +2767,14 @@ from a snapshot, refusing every span as the compile without it does;
 through a real `.pch` against `-include`) and
 `crates/kiln_lex/tests/flags_directives.rs` (`lex_line_start`).
 
+**Written macro token (`PpRecord::written_macro_token`, WP-5176).**
+Given the full span of one file token, this query identifies a recorded
+replacement-list token or collected macro argument. It uses the original
+definition or argument even when preprocessing delivers no copy. A
+replacement-list operator or parameter and plain file text give `Ok(None)`.
+A gap or an unusable source range gives `NoWritten`. The fates query still
+supplies the evidence for each copy of the token.
+
 **Replacement-list token spans (`PpRecord::body_tokens`, WP-5023).**
 `PpRecord::body_tokens(sm, def, first, last) -> Option<Written>` returns
 the source bytes `[lo, hi)` of body tokens `first..=last` (inclusive,

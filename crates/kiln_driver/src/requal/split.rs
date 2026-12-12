@@ -23,6 +23,7 @@ use kiln_source::{Loc, SourceManager, Span};
 use crate::placement::{PlacementReason, placement_admissible};
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
+use super::landing::{HeaderPlan, RenamedHeader};
 use super::member::check_macro;
 use super::{
     AddedUsingDirective, RequalReason, RequalSession, check_namespace_token, check_root_boundary,
@@ -144,16 +145,21 @@ pub(super) fn build_split_session<'a, 'c>(
     let (old_root_primary, old_root, order, by_opening) =
         collect_and_propagate_segments(ast, sm, opts, segments)?;
 
-    // Validate every root opening whose initial segment moves (`namespace old_root` -> `new_root`).
-    for &op in &order {
-        let def = ast.namespace_def(op).expect("validated opening");
-        if skip_cxx_linkage(ast, def.parent) == ast.tu {
-            let seg0 = by_opening[&op][0];
-            if seg0.side == SplitSide::Moved {
-                validate_renamed_root_header(&session, def, old_root, new_root, seg0.input_idx)?;
-            }
-        }
+    let renamed: Vec<_> = order
+        .iter()
+        .filter_map(|&op| {
+            let def = ast.namespace_def(op).expect("validated opening");
+            let first = by_opening[&op][0];
+            (skip_cxx_linkage(ast, def.parent) == ast.tu && first.side == SplitSide::Moved)
+                .then_some((def, first.input_idx))
+        })
+        .collect();
+    let mut headers = HeaderPlan::new(old_root, new_root, renamed.iter().map(|(def, _)| def.decl));
+    for (def, idx) in renamed {
+        let site = validate_renamed_root_header(&session, def, old_root, new_root, &headers, idx)?;
+        headers.edits.push(RenamedHeader { opening: def.decl, site });
     }
+    session.header_plan = Some(Box::new(headers));
 
     // Validate every explicit cut boundary on every explicitly segmented opening.
     for &op in &order {
@@ -207,6 +213,7 @@ pub(super) fn build_split_session<'a, 'c>(
                 .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
         session = RequalSession {
             opening_split: true,
+            header_plan: session.header_plan.take(),
             unplaced_members: std::mem::take(&mut session.unplaced_members),
             ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
         };
@@ -739,47 +746,31 @@ fn validate_renamed_root_header(
     root: kiln_ast::decl_extents::NamespaceDef,
     old_root: Symbol,
     new_root: Symbol,
+    headers: &HeaderPlan,
     seg_idx: Option<usize>,
-) -> Result<(), SplitSegmentRefusal> {
+) -> Result<Loc, SplitSegmentRefusal> {
     use RequalReason as R;
-    let Some(name) = root.name else {
-        return Err(SplitSegmentRefusal::new(
-            seg_idx,
-            Some(root.decl),
-            None,
-            None,
-            R::UnsupportedForm,
-        ));
-    };
-    let raw = lex_written_name(session, name, name.hi).map_err(|reason| {
-        SplitSegmentRefusal::new(seg_idx, Some(root.decl), Some(name.lo), None, reason)
-    })?;
+    let refuse =
+        |at, decl, reason| SplitSegmentRefusal::new(seg_idx, Some(root.decl), at, decl, reason);
+    let name = root.name.ok_or_else(|| refuse(None, None, R::UnsupportedForm))?;
+    if name.lo.is_macro() || name.hi.is_macro() {
+        return headers.certify_name(session, name).map_err(|failure| {
+            let boundary = failure.at.or_else(|| Some(session.sm.expansion_loc(name.lo)));
+            refuse(boundary, failure.opening, failure.reason)
+        });
+    }
+    let raw = lex_written_name(session, name, name.hi)
+        .map_err(|reason| refuse(Some(name.lo), None, reason))?;
     if !matches!(raw.as_slice(), [token] if token.kind == TokKind::Identifier(old_root) && token.span == name)
     {
-        return Err(SplitSegmentRefusal::new(
-            seg_idx,
-            Some(root.decl),
-            Some(name.lo),
-            None,
-            R::UnsupportedForm,
-        ));
+        return Err(refuse(Some(name.lo), None, R::UnsupportedForm));
     }
     match session.ast.macro_state_at(new_root, name.lo) {
-        Some(MacroState::Defined(_)) => Err(SplitSegmentRefusal::new(
-            seg_idx,
-            Some(root.decl),
-            Some(name.lo),
-            None,
-            R::QualifierIsMacro(new_root),
-        )),
-        Some(MacroState::Undefined) => Ok(()),
-        None => Err(SplitSegmentRefusal::new(
-            seg_idx,
-            Some(root.decl),
-            Some(name.lo),
-            None,
-            R::NoEvidence,
-        )),
+        Some(MacroState::Defined(_)) => {
+            Err(refuse(Some(name.lo), None, R::QualifierIsMacro(new_root)))
+        }
+        Some(MacroState::Undefined) => Ok(name.lo),
+        None => Err(refuse(Some(name.lo), None, R::NoEvidence)),
     }
 }
 

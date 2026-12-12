@@ -4169,7 +4169,33 @@ reopen chain, including C++17 nested-namespace-definition components sharing a
 brace). Whole-opening renames (`start: None, end: None`
 with no cuts) keep their original header and still accept attributed openings,
 nested inline openings, and openings nested inside braced `extern "C++" { }`
-blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused). A `SplitSegmentRefusal` identifies the opening whose edit failed and the
+blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused).
+
+A root opening whose first segment is `Moved` needs a header rename
+(WP-5176). For a macro-delivered name, the edit replaces the one written
+identifier in its replacement list or argument. The file instance must be
+live, unique, and outside precompiled text. The token's exact bytes must spell
+the old root. Replacement lists are subject to the placement certificate's
+parameter and redefinition checks ([cpp.subst], [cpp.replace.general]/2).
+Every recorded fate must be `Delivered`, and every delivered copy must name a
+root opening whose first segment is `Moved`. A retained opening or a delivery
+outside a namespace header refuses with `Landing(LandingDiffers)`. The
+destination name must be free of macros at rescan ([cpp.rescan]). A failed
+certificate identifies the requesting opening and the file location of the
+failed fate when available. For a retained header copy it also identifies
+that opening in `decl`.
+
+`RequalSession::renamed_headers` lists one `RenamedHeader` per renamed root
+opening, with the file location of the identifier to replace. Openings
+sharing one site need one edit. `RequalSession::header_site` checks a
+replacement-list or argument token in any split session, including an
+all-`Retained` plan. It gives the number of certified copies and permits
+zero for a valid replacement-list token that has no fate in the unit.
+Every unit that reads a shared site must certify it. A unit that reads the
+file and has no constructible split session has no certificate. The first
+segment may be empty and `Retained` if the original header is to stay.
+
+A `SplitSegmentRefusal` identifies the opening whose edit failed and the
 segment, boundary and declaration when available, with its `RequalReason`.
 The position is a file location. For a token delivered by a macro it is the
 start of the outermost invocation. Omitting every segment of the named root

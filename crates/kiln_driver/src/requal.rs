@@ -49,7 +49,9 @@ pub use in_place::{
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
-pub use landing::{Before, Landing, LandingReason, PlacementCertificate, placement_certificate};
+pub use landing::{
+    Before, Landing, LandingReason, PlacementCertificate, RenamedHeader, placement_certificate,
+};
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, UnchangedDeclarator,
     respell_member_declarator_admissible,
@@ -72,6 +74,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    header_plan: Option<Box<landing::HeaderPlan>>,
     unplaced_members: Vec<UnplacedMember>,
     placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
@@ -117,6 +120,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            header_plan: None,
             unplaced_members: Vec::new(),
             placements: Vec::new(),
             original: OnceCell::new(),
@@ -247,6 +251,26 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
             .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
+    }
+
+    /// One file edit site per root opening whose first segment moves. Two
+    /// openings can share a site when a macro supplies their names.
+    #[must_use]
+    pub fn renamed_headers(&self) -> &[RenamedHeader] {
+        self.header_plan.as_ref().map_or(&[], |plan| &plan.edits)
+    }
+
+    /// Certifies a macro-written root rename at a file token in this split
+    /// session. The result counts delivered copies that name renamed
+    /// openings. Zero indicates a valid replacement-list token with no
+    /// delivered copy or other fate in this unit.
+    ///
+    /// # Errors
+    /// The session is not a split, the token is not a macro argument or
+    /// replacement-list token, or the site and all of its copies cannot
+    /// be certified.
+    pub fn header_site(&self, site: Loc) -> Result<usize, RequalReason> {
+        self.header_plan.as_ref().ok_or(RequalReason::UnsupportedForm)?.query(self, site)
     }
 
     /// Members in cut openings that could not be placed. Queries that depend

@@ -26,6 +26,10 @@ use kiln_source::{Loc, Span};
 use super::{RequalReason, RequalSession, check_root_boundary, check_spelling, is_live};
 use crate::placement::precedes_line_splice;
 
+mod header;
+pub(super) use header::HeaderPlan;
+pub use header::RenamedHeader;
+
 /// Why one landing of a macro-written edit is refused
 /// ([`RequalReason::Landing`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -409,15 +413,11 @@ fn check_site(
     use RequalReason as R;
     let sm = session.sm;
     let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
-    let index = session.source_index()?;
-    let sources = index.sources.files.get(&site.file).ok_or(R::NoEvidence)?;
-    let base = Loc::from_raw(w.to_raw() - site.lo);
-    let mut live = sources.instances.iter().copied().filter(|&b| {
-        !sm.is_snapshot_prefix_loc(b) && !sm.is_partial_entry(b) && is_live(sm, session.pp, b, w)
-    });
-    if sources.precompiled || live.next() != Some(base) || live.next().is_some() {
+    let live = unique_live_site(session, site.file, site.lo)?;
+    if live != w {
         return Err(R::NoEvidence);
     }
+    let base = Loc::from_raw(live.to_raw() - site.lo);
     let bytes = sm.text(site.file).get(site.lo as usize..site.hi as usize).ok_or(R::NoEvidence)?;
     if bytes
         .match_indices(['\r', '\n'])
@@ -453,6 +453,28 @@ fn check_site(
         }
     }
     Ok(())
+}
+
+/// Finds the unique live instance of the source bytes the edit would change.
+fn unique_live_site(
+    session: &RequalSession<'_, '_>,
+    file: kiln_source::FileId,
+    offset: u32,
+) -> Result<Loc, RequalReason> {
+    use RequalReason as R;
+    let sm = session.sm;
+    let index = session.source_index()?;
+    let sources = index.sources.files.get(&file).ok_or(R::NoEvidence)?;
+    let mut live = sources.instances.iter().copied().filter(|&base| {
+        !sm.is_snapshot_prefix_loc(base)
+            && !sm.is_partial_entry(base)
+            && is_live(sm, session.pp, base, base.with_offset(offset))
+    });
+    let base = live.next().ok_or(R::NoEvidence)?;
+    if sources.precompiled || live.next().is_some() {
+        return Err(R::NoEvidence);
+    }
+    Ok(base.with_offset(offset))
 }
 
 /// The definition whose replacement list holds the site: an added
