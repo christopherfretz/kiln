@@ -1,8 +1,9 @@
 //! The entity a friend declaration of a templated class's pattern declares
 //! (spec/ast.md §4.4 "Friend declarations"; WP-5134). A tooling client keys
-//! an entity by its first declaration (`Ast::first`): every written
-//! declaration of one entity, the friend in a class template's pattern
-//! included, has one key.
+//! an entity by `Ast::entity_key`: every written declaration of one entity,
+//! the friend in a class template's pattern included, has one key. The
+//! redeclaration chains outside the patterns stay as without the friends
+//! (`assert_chains_untouched`, run on every unit of this file).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -37,7 +38,46 @@ fn unit(src: &str, compat: u32) -> Unit {
         sink.take().iter().filter(|d| d.level >= Level::Error).map(|d| d.message.clone()).collect();
     assert!(errors.is_empty(), "compat {compat}: unexpected errors: {errors:?}");
     drop(engine);
-    Unit { ast, sm }
+    let u = Unit { ast, sm };
+    assert_chains_untouched(&u.ast, &format!("compat {compat}"));
+    u
+}
+
+/// The invariant of spec/ast.md §4.4 ("Invariant"): a friend of a templated
+/// class's pattern that keys an entity is alone in its redeclaration group,
+/// and a friend linked off a chain is never visited from it. For every
+/// other declaration `d`, none of `first`, `prev`, `latest`, `definition`
+/// and `redecls_of` of `d` is such a friend, and following `prev` from `d`
+/// ends at `first(d)`. A join of a later declaration into a friend's group
+/// (what `Ast::link_after_pattern_friend` did before the side relation)
+/// fails here.
+fn assert_chains_untouched(ast: &Ast, ctx: &str) {
+    let keying = |x: DeclId| ast.pattern_friend_declared(x).is_some();
+    let special = |x: DeclId| ast.is_pattern_friend_link(x) || keying(x);
+    for d in ast.decls.ids() {
+        if keying(d) {
+            let p = ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+            assert_eq!(ast.redecls_of(p).collect::<Vec<_>>(), [p], "{ctx}: keying friend {d:?}");
+            assert_eq!(ast.first(d), d, "{ctx}: keying friend {d:?}");
+            continue;
+        }
+        if special(d) {
+            continue;
+        }
+        let first = ast.first(d);
+        let reached = [Some(first), ast.prev(d), Some(ast.latest(d)), ast.definition(d)];
+        for x in reached.into_iter().flatten().chain(ast.redecls_of(d)) {
+            assert!(!special(x), "{ctx}: {d:?} reaches pattern friend {x:?}");
+        }
+        let mut at = d;
+        let mut steps = 0;
+        while let Some(p) = ast.prev(at) {
+            at = p;
+            steps += 1;
+            assert!(steps <= 4096, "{ctx}: a cyclic `prev` chain from {d:?}");
+        }
+        assert_eq!(at, first, "{ctx}: `prev` from {d:?} ends at {at:?}, not at `first`");
+    }
 }
 
 fn name_of(ast: &Ast, d: DeclId) -> String {
@@ -80,9 +120,10 @@ fn decls_named(u: &Unit, name: &str) -> Vec<(String, String)> {
                 && !u.ast.decls.get(d).has(DeclFlags::IMPLICIT)
                 && !u.ast.decls.get(d).has(DeclFlags::INJECTED)
                 && written(&u.ast, d)
+                && u.ast.spec_info(d).is_none()
                 && name_of(&u.ast, d).rsplit("::").next() == Some(name)
         })
-        .map(|d| (pos(u, d), pos(u, u.ast.first(d))))
+        .map(|d| (pos(u, d), pos(u, u.ast.entity_key(d))))
         .collect()
 }
 
@@ -319,11 +360,12 @@ fn a_linked_pattern_friend_stays_off_the_chain() {
 /// [namespace.memdef]/3: a friend that is the first declaration declares a
 /// new entity ordinary lookup does not find. A later namespace-scope
 /// declaration redeclares it, so the friend keys the entity
-/// ([temp.friend]/1). In a templated class the friend stays off the chain of
-/// the later declaration, which keeps no previous declaration: lookup,
-/// instantiation and codegen read that chain as before
-/// (`Ast::link_after_pattern_friend`). In a non-template class the later
-/// declaration links to the friend, its previous declaration.
+/// ([temp.friend]/1). In a templated class the friend only keys the later
+/// declaration (`Ast::link_after_pattern_friend`, `Ast::entity_key`): that
+/// declaration stays the first of its own chain, which lookup,
+/// instantiation and codegen read as before, and the friend stays alone in
+/// its group. In a non-template class the later declaration links to the
+/// friend, its previous declaration.
 #[test]
 fn first_declaration_friends_are_new_friend_only_entities() {
     const PLAIN: &str =
@@ -344,22 +386,23 @@ fn first_declaration_friends_are_new_friend_only_entities() {
                 "{ctx}"
             );
             // One key; the friend stays off the later declaration's chain.
-            assert_eq!((u.ast.first(l), u.ast.prev(l)), (d, None), "{ctx}");
+            assert_eq!((u.ast.entity_key(l), u.ast.first(l), u.ast.prev(l)), (d, l, None), "{ctx}");
             assert_eq!(u.ast.pattern_friend_first(l), Some(d), "{ctx}");
+            assert_eq!(u.ast.pattern_friend_declared(d), Some(l), "{ctx}");
             assert_eq!(u.ast.pattern_friend_first(d), None, "{ctx}");
             // `C<int>`'s friend, instantiated after `l`, redeclares `l`.
             let chain: Vec<DeclId> = u.ast.redecls_of(l).collect();
-            assert_eq!(u.ast.redecls_of(d).collect::<Vec<_>>(), chain, "{ctx}");
+            assert_eq!(u.ast.redecls_of(d).collect::<Vec<_>>(), [d], "{ctx}");
             assert_eq!((chain.len(), chain.last()), (2, Some(&l)), "{ctx}");
             assert_eq!(u.ast.prev(chain[0]), Some(l), "{ctx}");
-            assert!(u.ast.is_pattern_friend_link(d) && !u.ast.is_pattern_friend_link(l), "{ctx}");
-            assert_eq!(u.ast.definition(pattern(&u, d)), u.ast.definition(pattern(&u, l)), "{ctx}");
+            assert!(!u.ast.is_pattern_friend_link(d) && !u.ast.is_pattern_friend_link(l), "{ctx}");
+            assert_eq!(u.ast.definition(pattern(&u, d)), None, "{ctx}");
         }
         // A class keeps the type of its namespace declaration.
         let (fr, ns) = (decl_at(&u, "Fresh", "7:62"), decl_at(&u, "Fresh", "8:26"));
         let ty = u.ast.decls.get(pattern(&u, ns)).ty();
         assert!(ty.is_some(), "compat {compat}");
-        assert_eq!(u.ast.decls.get(pattern(&u, fr)).ty(), ty, "compat {compat}");
+        assert_ne!(u.ast.decls.get(pattern(&u, fr)).ty(), ty, "compat {compat}");
         assert_eq!(Some(u.ast.tag_type(pattern(&u, ns))), ty, "compat {compat}");
         let v = unit(PLAIN, compat);
         let (z, z2) = (decl_at(&v, "z", "1:23"), decl_at(&v, "z", "2:6"));
@@ -548,15 +591,15 @@ void dd(int);
 /// declares that entity, keyed by the friend: a class template declared
 /// with another class-key, the friends instantiated by a
 /// specialization before the namespace declaration (`C3<int>`), two friends
-/// of different class templates (the second joins the first), and a
+/// of different class templates (the second is linked to the first), and a
 /// declaration in a linkage specification (`extern "C++"`), also when a
 /// friend definition of the function comes first (`dd`). Not
 /// linked: a friend definition, which keeps a first declaration of its own
 /// (as when it redeclares, `a_pattern_friend_definition_keeps_its_own_first_declaration`),
 /// a declaration of another function (`other(long)`, and the function
-/// template `late` of line 8), and a function template (`gfresh`): its
-/// specializations are made from its first declaration's pattern, which,
-/// a friend's, would be a level deeper than the namespace template's.
+/// template `late` of line 8), and a function template (`gfresh`): the
+/// joining rule covers non-template functions and class templates only
+/// (WP-5145).
 #[test]
 fn later_declarations_join_first_declaration_friends() {
     let expected: [(&str, &[(&str, &str)]); 9] = [
@@ -588,7 +631,11 @@ fn later_declarations_join_first_declaration_friends() {
                     || u.ast.decls.get(chain[1]).kind() == DeclKind::ClassTemplate,
                 "{ctx}"
             );
-            assert_eq!((u.ast.first(chain[1]), u.ast.prev(chain[1])), (f, None), "{ctx}");
+            assert_eq!(
+                (u.ast.entity_key(chain[1]), u.ast.first(chain[1]), u.ast.prev(chain[1])),
+                (f, chain[1], None),
+                "{ctx}"
+            );
             assert_eq!(u.ast.pattern_friend_first(chain[1]), Some(f), "{ctx}");
             assert_eq!(
                 u.ast.friend_entity(friend_of(&u, f)),
@@ -601,10 +648,14 @@ fn later_declarations_join_first_declaration_friends() {
         assert_eq!(u.ast.friend_entity(friend_of(&u, t1)), FriendEntity::NewFriendOnly(t1));
         assert_eq!(u.ast.friend_entity(friend_of(&u, t2)), FriendEntity::Redeclares(t1));
         assert_eq!(u.ast.prev(t2), Some(t1));
-        assert!(u.ast.is_pattern_friend_link(t1) && u.ast.is_pattern_friend_link(t2));
+        assert!(!u.ast.is_pattern_friend_link(t1) && u.ast.is_pattern_friend_link(t2));
         let (n1, n2) = (decl_at(&u, "two", "15:6"), decl_at(&u, "two", "16:6"));
-        assert_eq!(u.ast.redecls_of(t1).collect::<Vec<_>>(), [n2, n1], "compat {compat}");
-        assert_eq!(u.ast.definition(t1), Some(n2), "compat {compat}");
+        assert_eq!(u.ast.redecls_of(t1).collect::<Vec<_>>(), [t1], "compat {compat}");
+        assert_eq!(u.ast.pattern_friend_declared(t1), Some(n1), "compat {compat}");
+        assert_eq!(u.ast.redecls_of(n1).collect::<Vec<_>>(), [n2, n1], "compat {compat}");
+        assert_eq!((u.ast.first(n2), u.ast.entity_key(n2)), (n1, t1), "compat {compat}");
+        assert_eq!(u.ast.definition(n1), Some(n2), "compat {compat}");
+        assert_eq!(u.ast.definition(t1), None, "compat {compat}");
     }
 }
 
@@ -639,7 +690,10 @@ C<int> c;
         );
         assert_eq!(keys(&u, "fresh"), BTreeSet::from(["1:42".to_owned()]), "compat {compat}");
         assert_eq!(u.ast.prev(def), Some(d), "compat {compat}");
-        assert_eq!(u.ast.definition(f), Some(def), "compat {compat}");
+        assert_eq!(u.ast.definition(f), None, "compat {compat}");
+        assert_eq!(u.ast.pattern_friend_declared(f), Some(d), "compat {compat}");
+        assert_eq!(u.ast.definition(d), Some(def), "compat {compat}");
+        assert_eq!((u.ast.first(def), u.ast.entity_key(def)), (d, f), "compat {compat}");
         assert_eq!(friend_kind(&u, f), FriendKind::Undeclared, "compat {compat}");
         assert!(!u.ast.redecls_of(def).any(|x| x == f), "compat {compat}");
     }
@@ -684,8 +738,8 @@ fn in_pattern(u: &Unit, d: DeclId) -> bool {
 /// Checks `src` at both compatibility levels: each name of `names` has its
 /// number of keys; every written friend of such a name answers
 /// `NewFriendOnly` of itself when it keys its entity and `Redeclares` of
-/// the entity's first declaration when it joined one; and the chain of a
-/// group a declaration outside the patterns joined visits no friend of a
+/// the entity's key (`Ast::entity_key`) when it redeclares one; and the
+/// chain of a declaration outside the patterns visits no friend of a
 /// templated class.
 fn check_keys(case: &str, src: &str, names: &[(&str, usize)]) {
     for compat in [19, 22] {
@@ -704,7 +758,7 @@ fn check_keys(case: &str, src: &str, names: &[(&str, usize)]) {
             if !names.iter().any(|&(n, _)| name.rsplit("::").next() == Some(n)) {
                 continue;
             }
-            let first = u.ast.first(t);
+            let first = u.ast.entity_key(t);
             let first = u.ast.described_template(first).unwrap_or(first);
             let want = match u.ast.friend_entity(f) {
                 FriendEntity::NamedPerSpecialization(_) => continue,
@@ -1217,12 +1271,12 @@ fn a_later_pattern_friend_joins_the_first_when_declared() {
 
 /// [namespace.memdef]/3: a first-declaration friend of a non-templated class
 /// declares the entity in its namespace, as a namespace-scope declaration
-/// does, so it joins an earlier friend of a templated class; the
+/// does, so it is keyed by an earlier friend of a templated class; the
 /// namespace-scope declaration after it redeclares it.
 #[test]
 fn a_friend_of_a_non_templated_class_joins_like_a_namespace_declaration() {
     check_shapes(NON_TEMPLATED);
-    // The definition of a non-templated class's friend joins too, and the
+    // The definition of a non-templated class's friend is keyed too, and the
     // second templated class's friend then redeclares it.
     check_keys(
         "struct friend definition",
@@ -1235,9 +1289,9 @@ fn a_friend_of_a_non_templated_class_joins_like_a_namespace_declaration() {
 }
 
 /// A specialization instantiated between the friends and the namespace
-/// declaration declares the entity first in the namespace: its friend joins
-/// the group of the friend that keys the entity, also when it is
-/// instantiated from a friend that joined another.
+/// declaration declares the entity first in the namespace: its friend is
+/// keyed by the friend that keys the entity, also when it is instantiated
+/// from a friend linked to another.
 #[test]
 fn instantiation_order_does_not_split_an_entity() {
     check_shapes(INSTANTIATION_ORDER);
@@ -1313,4 +1367,35 @@ fn a_deleted_pattern_friend_does_not_delete_the_namespace_function() {
             "compat {compat}: {errs:?}"
         );
     }
+}
+
+/// The invariant of spec/ast.md §4.4 over the module-level sources of this
+/// file and every shape (`assert_chains_untouched`, which `unit` runs on
+/// every unit the other tests compile too): no declaration outside the
+/// patterns reaches a friend of a templated class's pattern through its
+/// chain, so `first`, `prev`, `latest` and `definition` of those
+/// declarations are what they are without the friends.
+#[test]
+fn no_chain_outside_the_patterns_reaches_a_pattern_friend() {
+    let shapes =
+        [CONTEXTS, APART, FRIEND_TO_FRIEND, NON_TEMPLATED, INSTANTIATION_ORDER, DEFINITIONS];
+    let mut sources: Vec<(String, String)> =
+        [("REPRO", REPRO), ("FORMS", FORMS), ("OFF_CHAIN", OFF_CHAIN), ("LATER", LATER)]
+            .iter()
+            .map(|&(n, s)| (n.to_owned(), s.to_owned()))
+            .collect();
+    for (case, _, _, src) in shapes.iter().flat_map(|s| s.iter()) {
+        sources.push(((*case).to_owned(), shape_src(src)));
+    }
+    let mut keyed = 0;
+    for (case, src) in &sources {
+        for compat in [19, 22] {
+            let u = unit(src, compat);
+            assert_chains_untouched(&u.ast, &format!("{case} compat {compat}"));
+            keyed +=
+                u.ast.decls.ids().filter(|&d| u.ast.pattern_friend_declared(d).is_some()).count();
+        }
+    }
+    // The sources do key entities: the invariant is not checked vacuously.
+    assert!(keyed > 50, "{keyed} keying friends");
 }

@@ -4427,9 +4427,9 @@ impl Sema<'_, '_> {
         // instantiations ([temp.friend]/9, [temp.inst]/3; clang leaves a
         // friend of a dependent context out of its namespace's lookup).
         // One that redeclared an earlier function (a qualified friend)
-        // stands for it, as one that joined another friend's group does
-        // once a declaration outside a pattern declared the entity
-        // (`is_undeclared_pattern_friend_fn`).
+        // stands for it (`is_undeclared_pattern_friend_fn`); one keying an
+        // entity, or linked to a friend that keys one, never does: the
+        // declaration outside a pattern keyed by it is found instead.
         found.retain(|&x| !self.is_undeclared_pattern_friend_fn(x));
         if qualifier.is_some() {
             // A declaration whose parameter needed the missing-`typename`
@@ -11582,8 +11582,10 @@ impl Sema<'_, '_> {
 
     /// Whether function (template) `f` is a friend declared in a templated
     /// class that redeclaration lookup does not see: the first declaration
-    /// of its entity, or one that joined such a friend of another templated
-    /// class which no declaration outside a pattern has redeclared yet
+    /// of its entity (keying it or not), or one linked off the group of
+    /// such a friend of another templated class whose chain is that friend
+    /// alone: a declaration outside a pattern keyed by the friend heads its
+    /// own chain (`Ast::link_after_pattern_friend`) and is found instead
     /// (WP-5134). A friend that redeclares an earlier function stands for
     /// that function.
     pub(crate) fn is_undeclared_pattern_friend_fn(&self, f: DeclId) -> bool {
@@ -13762,7 +13764,7 @@ impl Sema<'_, '_> {
     /// (WP-3781), redeclares the entity an earlier such friend declared
     /// first, attached to the same module, off the chain
     /// (`Ast::link_pattern_friend`, [temp.friend]/1); else it is listed for
-    /// a later declaration of `ns` to join (`pattern_friend_class_firsts`).
+    /// a later declaration of `ns` to be keyed by (`pattern_friend_class_firsts`).
     fn list_pattern_friend_class_first(&mut self, ns: DeclId, n: Symbol, keyword: TagKeyword) {
         let Some(t) = self.friend_class_template else { return };
         if self.ast.first(t) != t || self.friend_head_names_enclosing(t) {
@@ -13821,12 +13823,13 @@ impl Sema<'_, '_> {
     /// non-templated class, or an instantiated friend), declares the entity
     /// a non-template friend function of a templated class's pattern
     /// declared first, if the friend, declared now, would redeclare `d`
-    /// (`pattern_friend_prev`): `d` joins that friend's redeclaration group
+    /// (`pattern_friend_prev`): `d` is keyed by that friend
     /// ([namespace.memdef]/3, [temp.friend]/1;
-    /// `Ast::link_after_pattern_friend`, spec/ast.md §4.4). Lookup does not
-    /// change: the friend stays off `d`'s chain. A function template is not
-    /// linked: its specializations are made from its first declaration's
-    /// pattern, which, a friend's, is a level deeper.
+    /// `Ast::link_after_pattern_friend`, spec/ast.md §4.4), a side relation:
+    /// `d` stays the first declaration of its own chain, so lookup and every
+    /// property read from it do not change. A function template is not
+    /// linked: the joining rule covers non-template functions and class
+    /// templates only (WP-5145).
     pub(crate) fn link_after_pattern_friend_fn(&mut self, d: DeclId) {
         if self.ast.decls.get(d).has(DeclFlags::INVALID)
             || self.ast.prev(d).is_some()
@@ -13899,7 +13902,7 @@ impl Sema<'_, '_> {
     /// not a definition, with a type that depends on none of the class's
     /// parameters and no trailing requires-clause (spec/ast.md §4.4;
     /// WP-5134). A later declaration of its namespace that the friend would
-    /// redeclare joins its group.
+    /// redeclare is keyed by it.
     fn keys_pattern_friend_fn(&self, x: DeclId) -> bool {
         self.kind_of(x) == DeclKind::Function
             && self.is_dependent_friend_fn(x)
@@ -13949,9 +13952,9 @@ impl Sema<'_, '_> {
 
     /// Links `d` after `friends`, friends of templated classes that are each
     /// the first declaration of an entity `d` declares, in declaration
-    /// order: the first one keys the entity (`Ast::link_after_pattern_friend`)
-    /// and the others join it off the chain (`Ast::link_pattern_friend`),
-    /// before `d` becomes its latest declaration. A friend function
+    /// order: the first one keys the entity (`Ast::link_after_pattern_friend`,
+    /// which changes no redeclaration group) and the others are linked off
+    /// its group (`Ast::link_pattern_friend`). A friend function
     /// definition keeps a first declaration of its own, and a friend
     /// attached to another module than `d` declares another entity
     /// ([basic.link]/11): both are left alone. Returns the friends linked.
@@ -13976,7 +13979,7 @@ impl Sema<'_, '_> {
             linked.extend(joined);
             return linked;
         }
-        debug_assert!(joined.is_empty(), "friends linked to a friend `d` did not join");
+        debug_assert!(joined.is_empty(), "friends linked to a friend `d` did not key it");
         Vec::new()
     }
 
@@ -13984,10 +13987,10 @@ impl Sema<'_, '_> {
     /// namespace outside any templated class (at namespace scope, or a
     /// friend of a non-templated class), declares the class template a
     /// friend of a templated class's pattern declared first (`template
-    /// <class U> friend class X;`, `pattern_friend_class_firsts`): `t` joins
-    /// that friend's redeclaration group, as the friend, declared now, would
-    /// redeclare `t` (`link_pattern_friend_class_template`,
-    /// `Ast::link_after_pattern_friend`, spec/ast.md §4.4).
+    /// <class U> friend class X;`, `pattern_friend_class_firsts`): `t` is
+    /// keyed by that friend, as the friend, declared now, would redeclare `t`
+    /// (`link_pattern_friend_class_template`, `Ast::link_after_pattern_friend`,
+    /// spec/ast.md §4.4); `t` stays the first declaration of its own chain.
     fn link_after_pattern_friend_class(&mut self, t: DeclId, keyword: TagKeyword) {
         let n = *self.ast.decls.get(t);
         let (Some(ctx), Some(sym)) = (n.ctx(), n.name().as_ident()) else { return };
@@ -14012,10 +14015,10 @@ impl Sema<'_, '_> {
 
     /// WP-5134: `inst`, a friend class template a specialization of a
     /// templated class instantiated from `x`, its pattern's friend that is
-    /// the first declaration of its entity (or one that joined such a
-    /// friend), declares that class template first in its namespace: it
-    /// joins the group of the friend that keys the entity, as a later class
-    /// template declaration of the namespace does
+    /// the first declaration of its entity (or one linked off such a
+    /// friend's group), declares that class template first in its namespace:
+    /// it is keyed by the friend that keys the entity, as a later class
+    /// template declaration of the namespace is
     /// (`link_after_pattern_friend_class`).
     pub(crate) fn link_instantiated_pattern_friend_class(&mut self, inst: DeclId, x: DeclId) {
         let n = *self.ast.decls.get(x);
@@ -14037,7 +14040,7 @@ impl Sema<'_, '_> {
     /// WP-5134: `p`, the imported pattern of a friend class template of a
     /// templated class that its module unit listed as the first declaration
     /// of its entity (`list_pattern_friend_class_first`), is listed again
-    /// for a later class template of its namespace in this unit to join.
+    /// to key a later class template of its namespace in this unit.
     pub(crate) fn list_imported_pattern_friend_class(&mut self, p: DeclId) {
         let t = self.ast.described_template(p).unwrap_or(p);
         let n = *self.ast.decls.get(t);
@@ -14067,7 +14070,7 @@ impl Sema<'_, '_> {
     /// pattern friend (`link_pattern_friend_class_template`); in a
     /// non-templated class, when it redeclares nothing, it declares the
     /// template in its namespace now, as a declaration outside the class
-    /// does, so it joins a pattern friend that declared it first
+    /// does, so it is keyed by a pattern friend that declared it first
     /// (`link_after_pattern_friend_class`, spec/ast.md §4.4).
     fn link_new_friend_class_template(
         &mut self,

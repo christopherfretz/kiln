@@ -1,7 +1,7 @@
 10:41-10:46  redecl  'Fresh' -> f6::Fresh@9:77 in=f6::Fresh@10:41
 10:56-10:61  redecl  'fresh' -> f6::fresh@9:96 in=f6::fresh@10:56
 11:1-11:3  nns  'f6' -> f6@9:11 in=p6@11:17 routes=ord(::->f6@10:11)
-11:5-11:10  template  'Fresh' -> f6::Fresh@9:77 q=11:1 in=p6@11:17 routes=qual(f6@9:11->f6::Fresh@10:41)
+11:5-11:10  template  'Fresh' -> f6::Fresh@10:41 q=11:1 in=p6@11:17 routes=qual(f6@9:11->f6::Fresh@10:41)
 11:33-11:35  nns  'f6' -> f6@9:11 in=g6@11:26 routes=ord(::->f6@10:11)
 11:37-11:42  expr  'fresh' -> f6::fresh@10:56 q=11:33 in=g6@11:26 routes=qual(f6@9:11->f6::fresh@10:56)
 14:79-14:84  elaborated  'Fresh' -> c21::Fresh@13:79 in=c21::Fresh@14:79
@@ -11,7 +11,7 @@
 18:42-18:47  redecl  'Fresh' -> c34::Fresh@16:79 in=c34::Fresh@18:42
 18:57-18:62  redecl  'fresh' -> c34::fresh@16:98 in=c34::fresh@18:57
 19:1-19:4  nns  'c34' -> c34@16:11 in=p34@19:18 routes=ord(::->c34@18:11)
-19:6-19:11  template  'Fresh' -> c34::Fresh@16:79 q=19:1 in=p34@19:18 routes=qual(c34@16:11->c34::Fresh@18:42)
+19:6-19:11  template  'Fresh' -> c34::Fresh@17:60 q=19:1 in=p34@19:18 routes=qual(c34@16:11->c34::Fresh@18:42)
 22:79-22:84  elaborated  'Fresh' -> c47::Fresh@21:79 in=c47::Fresh@22:79
 22:98-22:103  elaborated  'fresh' -> c47::fresh@21:98 in=c47::C2::@22:98
 23:1-23:4  nns  'c47' -> c47@21:11 in=c2@23:14 routes=ord(::->c47@22:11)
@@ -19,6 +19,6 @@
 24:42-24:47  redecl  'Fresh' -> c47::Fresh@21:79 in=c47::Fresh@24:42
 24:57-24:62  redecl  'fresh' -> c47::fresh@21:98 in=c47::fresh@24:57
 25:1-25:4  nns  'c47' -> c47@21:11 in=p47@25:18 routes=ord(::->c47@24:11)
-25:6-25:11  template  'Fresh' -> c47::Fresh@21:79 q=25:1 in=p47@25:18 routes=qual(c47@21:11->c47::Fresh@24:42)
+25:6-25:11  template  'Fresh' -> c47::Fresh@22:79 q=25:1 in=p47@25:18 routes=qual(c47@21:11->c47::Fresh@24:42)
 25:36-25:39  nns  'c47' -> c47@21:11 in=g47@25:28 routes=ord(::->c47@24:11)
 25:41-25:46  expr  'fresh' -> c47::fresh@24:57 q=25:36 in=g47@25:28 routes=qual(c47@21:11->c47::fresh@24:57)

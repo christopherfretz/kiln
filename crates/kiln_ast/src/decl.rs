@@ -2008,6 +2008,16 @@ pub struct ColdDeclData {
     /// (`Ast::closure_owner`, spec/ast.md §5.9; WP-2023). Independent of
     /// the mangling context (`LambdaMangling`).
     pub closure_owner: ColdMap<DeclId, DeclId>,
+    /// The first declaration outside any templated class of an entity (a
+    /// template through its pattern) -> the friend of a templated class's
+    /// pattern that declared the entity first and keys it
+    /// (`Ast::link_after_pattern_friend`, `Ast::entity_key`, spec/ast.md
+    /// §4.4; WP-5134). An identity relation only: no redeclaration group
+    /// reads it. 1:1 and insert-only.
+    pub pattern_friend_key: ColdMap<DeclId, DeclId>,
+    /// The inverse of `pattern_friend_key` (a friend keys one chain;
+    /// `Ast::pattern_friend_declared`).
+    pub pattern_friend_keyed: ColdMap<DeclId, DeclId>,
     /// The namespace definition (one opening of `ctx`'s namespace) a
     /// namespace-scope declaration belongs to when that is not `ctx`
     /// (`DeclArena::written_ns`, spec/ast.md §4.2; WP-2725): the latest
@@ -2091,6 +2101,8 @@ impl Default for ColdDeclData {
             compound_literal: ColdMap::new("compound_literal"),
             init_fp: ColdMap::new("init_fp"),
             closure_owner: ColdMap::new("closure_owner"),
+            pattern_friend_key: ColdMap::new("pattern_friend_key"),
+            pattern_friend_keyed: ColdMap::new("pattern_friend_keyed"),
             written_ns: ColdMap::new("written_ns"),
             friend_form: ColdMap::new("friend_form"),
             friend_spec_locs: ColdMap::new("friend_spec_locs"),
@@ -2104,7 +2116,7 @@ impl Default for ColdDeclData {
 }
 
 impl ColdDeclData {
-    fn rows(&self) -> [MemRow; 44] {
+    fn rows(&self) -> [MemRow; 46] {
         [
             self.lexical_ctx.mem_row(),
             self.written_ns.mem_row(),
@@ -2143,6 +2155,8 @@ impl ColdDeclData {
             self.compound_literal.mem_row(),
             self.init_fp.mem_row(),
             self.closure_owner.mem_row(),
+            self.pattern_friend_key.mem_row(),
+            self.pattern_friend_keyed.mem_row(),
             self.friend_form.mem_row(),
             self.friend_spec_locs.mem_row(),
             self.friend_bindings.mem_row(),

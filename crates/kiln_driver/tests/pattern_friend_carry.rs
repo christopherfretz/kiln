@@ -1,8 +1,13 @@
 //! The entity a friend of a templated class's pattern declares (spec/ast.md
 //! §4.4 "Friend declarations", WP-5134) through `kiln++`: a PCH snapshot
 //! ([cpp.include]) and a module's declaration image ([module.import]) give
-//! the same first declarations and `Ast::friend_entity` answers as the
-//! declarations parsed in the unit, at `-fclang-compat=19` and `22`.
+//! the same entity keys (`Ast::entity_key`) and `Ast::friend_entity`
+//! answers as the declarations parsed in the unit, at `-fclang-compat=19`
+//! and `22`. Every unit compiled in-process, imported declarations
+//! included, also keeps the redeclaration chains outside the patterns free
+//! of pattern friends (`assert_chains_untouched`); a restored PCH snapshot
+//! is compared with `-include` through the AST dump, whose `prev=` links
+//! `Ast::prev` computes.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -103,6 +108,7 @@ fn answers_of(cl: &[String], with_use: bool) -> Vec<String> {
     let cl: Vec<String> = cl.to_vec();
     let r = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| {
         let (ast, sm) = (fe.ast, fe.sm);
+        assert_chains_untouched(ast, &format!("{cl:?}"));
         let in_use = |d: DeclId| {
             sm.line_col(sm.spelling_loc(ast.decls.get(d).loc()))
                 .is_some_and(|lc| sm.file_name(lc.file).ends_with("use.cpp"))
@@ -131,7 +137,7 @@ fn answers_of(cl: &[String], with_use: bool) -> Vec<String> {
                         && !n.has(kiln_ast::decl::DeclFlags::INJECTED) =>
                 {
                     AstNames::new(ast).write_decl_name(d, false, &mut name);
-                    let first = pos(ast, sm, ast.first(d));
+                    let first = pos(ast, sm, ast.entity_key(d));
                     out.push(format!("{name} {}: first {first}", pos(ast, sm, d)));
                 }
                 _ => {}
@@ -143,6 +149,39 @@ fn answers_of(cl: &[String], with_use: bool) -> Vec<String> {
     .unwrap();
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
     r.value.unwrap()
+}
+
+/// The invariant of spec/ast.md §4.4 ("Invariant"): a friend of a templated
+/// class's pattern that keys an entity is alone in its redeclaration group,
+/// and a friend linked off a chain is never visited from it; following
+/// `prev` from any other declaration ends at its `first`.
+fn assert_chains_untouched(ast: &Ast, ctx: &str) {
+    let keying = |x: DeclId| ast.pattern_friend_declared(x).is_some();
+    let special = |x: DeclId| ast.is_pattern_friend_link(x) || keying(x);
+    for d in ast.decls.ids() {
+        if keying(d) {
+            let p = ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+            assert_eq!(ast.redecls_of(p).collect::<Vec<_>>(), [p], "{ctx}: keying friend {d:?}");
+            assert_eq!(ast.first(d), d, "{ctx}: keying friend {d:?}");
+            continue;
+        }
+        if special(d) {
+            continue;
+        }
+        let first = ast.first(d);
+        let reached = [Some(first), ast.prev(d), Some(ast.latest(d)), ast.definition(d)];
+        for x in reached.into_iter().flatten().chain(ast.redecls_of(d)) {
+            assert!(!special(x), "{ctx}: {d:?} reaches pattern friend {x:?}");
+        }
+        let mut at = d;
+        let mut steps = 0;
+        while let Some(p) = ast.prev(at) {
+            at = p;
+            steps += 1;
+            assert!(steps <= 4096, "{ctx}: a cyclic `prev` chain from {d:?}");
+        }
+        assert_eq!(at, first, "{ctx}: `prev` from {d:?} ends at {at:?}, not at `first`");
+    }
 }
 
 fn args(list: &[&str]) -> Vec<String> {
@@ -323,8 +362,8 @@ void fresh(int);
 Fresh<int>* p; void g() { fresh(1); }
 ";
 
-/// A module implementation unit's namespace-scope declarations join the
-/// groups of the first-declaration friends its interface declared, as in
+/// A module implementation unit's namespace-scope declarations are keyed by
+/// the first-declaration friends its interface declared, as in
 /// one unit, whether the interface is replayed (kind 1) or imported from
 /// its declaration image (kind 2).
 #[test]
@@ -387,6 +426,7 @@ fn shape(src: &str) -> String {
 fn fresh_keys(cl: &[String]) -> (usize, usize) {
     let r = run_front_end("kiln++", cl, FrontEndOptions::default(), |fe| {
         let (ast, sm) = (fe.ast, fe.sm);
+        assert_chains_untouched(ast, &format!("{cl:?}"));
         let at = |d: DeclId| {
             let lc = sm.line_col(sm.spelling_loc(ast.decls.get(d).loc())).expect("a location");
             format!("{}:{}:{}", sm.file_name(lc.file), lc.line, lc.col)
@@ -404,7 +444,7 @@ fn fresh_keys(cl: &[String]) -> (usize, usize) {
             if name.rsplit("::").next()
                 == Some(if n.kind() == DeclKind::Function { "fresh" } else { "Fresh" })
             {
-                into.push(at(ast.first(d)));
+                into.push(at(ast.entity_key(d)));
             }
         }
         for v in [&mut classes, &mut fns] {
@@ -429,7 +469,7 @@ const IFACE_C: &str =
 const IMPL_LT: &str = "module pf;\nnamespace n { LT }\nn::Fresh<int>* p;\n";
 
 /// spec/ast.md §4.4: a declaration that the importing unit attaches to the
-/// friend's module joins the friend's group, whatever namespace block,
+/// friend's module is keyed by the friend, whatever namespace block,
 /// partition or other friend it is in; one attached to the global module
 /// or another module (a non-module importer, `extern "C++"` in a module
 /// unit, another module) is another entity.
@@ -878,7 +918,7 @@ fn pch_prefixes_join_first_declaration_friends() {
 
 /// Header units: their declarations are attached to the global module, so
 /// a later declaration in the importing unit (a non-module unit or a
-/// module unit) joins a header unit's friend, imported in-process
+/// module unit) is keyed by a header unit's friend, imported in-process
 /// (`import "p.h"`) or from a module file of kind 1 or 2.
 #[test]
 fn header_unit_friends_join_like_global_module_declarations() {
@@ -942,8 +982,8 @@ fn header_unit_friends_join_like_global_module_declarations() {
 }
 
 /// The private module fragment is part of the module's interface unit
-/// ([module.private.frag]): its later declarations and friends join the
-/// interface's friends, and an importer sees one entity.
+/// ([module.private.frag]): its later declarations and friends are keyed by
+/// the interface's friends, and an importer sees one entity.
 #[test]
 fn private_module_fragment_declarations_join_first_declaration_friends() {
     let iface = "export module pf;\nexport namespace n { template <class T> class C1 { FR }; }\nmodule :private;\n";

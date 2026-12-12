@@ -2071,20 +2071,21 @@ impl Ast {
         true
     }
 
-    /// Makes `d`, a first declaration of a function or class template
-    /// outside any class, a declaration of the entity `f`,
-    /// a friend of a templated class's pattern, declared first
-    /// (spec/ast.md §4.4 "Friend declarations", WP-5134;
-    /// [namespace.memdef]/3, [temp.friend]/1): `d` joins `f`'s group, so
-    /// `first(d)` is `f`, but `d` keeps no previous declaration and the
-    /// group's latest declaration and definition are `d`'s, so
-    /// [`Ast::redecls_of`] never visits `f` and lookup, instantiation and
-    /// codegen read `d`'s chain as before. A class keeps `d`'s type, which
-    /// `f` takes ([`Ast::tag_type`] reads the first declaration's). A
-    /// template is linked through its pattern. `d` and `f` must each still
-    /// be alone in the group they were created with, and `f` must be a
-    /// friend that is not a definition; returns whether it was linked
-    /// (`false`, changing nothing, otherwise).
+    /// Records that `d`, the first declaration outside any templated class
+    /// of a function or class template, declares the entity `f`, a friend
+    /// of a templated class's pattern, declared first (spec/ast.md §4.4
+    /// "Friend declarations", WP-5134; [namespace.memdef]/3,
+    /// [temp.friend]/1): `f` keys the entity, in a side relation of the
+    /// arena (`ColdDeclData::pattern_friend_key` and its inverse). No
+    /// redeclaration group changes: `first`, `prev`, `latest`,
+    /// `definition`, `redecls_of` and the types answer for `d`, for every
+    /// redeclaration of it and for `f` exactly as without the relation, so
+    /// every property of the entity stays its chain's; only
+    /// [`Ast::entity_key`] of the entity's declarations is `f`. A template
+    /// is recorded through its pattern. `d` must be the first declaration
+    /// of its group and keyed by no friend, `f` a friend that is alone in
+    /// its own group, not a definition, and keying no other entity; returns
+    /// whether it was recorded (`false`, changing nothing, otherwise).
     pub fn link_after_pattern_friend(&mut self, d: DeclId, f: DeclId) -> bool {
         let pattern =
             |ast: &Self, x: DeclId| ast.template_info(x).and_then(|t| t.pattern).unwrap_or(x);
@@ -2096,37 +2097,54 @@ impl Ast {
         if own.group == target.group
             || own.prev.is_some()
             || group.first != dp
-            || group.latest != dp
             || target.prev.is_some()
             || fgroup.first != fp
             || fgroup.latest != fp
             || fgroup.definition.is_some()
             || self.decls.get(fp).misc().friend() == crate::decl::FriendKind::None
             || self.decls.get(dp).kind() != self.decls.get(fp).kind()
+            || self.decls.cold.pattern_friend_key.contains(dp)
+            || self.decls.cold.pattern_friend_keyed.contains(fp)
         {
             return false;
         }
-        // Journals `fp`, no longer its group's latest declaration.
-        self.redecls.push_redecl(target.group, dp);
-        if let Some(def) = group.definition {
-            let _ = self.redecls.set_definition(target.group, def);
-        }
-        self.decls.relink_redecl(dp, Redecl { prev: None, group: target.group });
-        if let Some(t) = self.described_template(dp) {
-            self.decls.unmark_first(t);
-        }
-        if self.decls.get(dp).kind() == DeclKind::CXXRecord
-            && let Some(ty) = self.decls.get(dp).ty()
-        {
-            self.decls.set_ty(fp, ty);
-        }
+        let _ = self.decls.cold.pattern_friend_key.insert(dp, fp);
+        let _ = self.decls.cold.pattern_friend_keyed.insert(fp, dp);
         true
     }
 
+    /// The declaration that keys `d`'s entity for a client that asks which
+    /// entity a declaration belongs to (spec/ast.md §4.4 "The entity key",
+    /// WP-5134): [`Ast::first`], or, when a friend of a templated class's
+    /// pattern declared the entity first ([`Ast::link_after_pattern_friend`]),
+    /// that friend; a template answers a template, a pattern or a
+    /// non-template the declaration itself, like `first`. O(1), idempotent,
+    /// and equal for all declarations of one entity, the pattern friends
+    /// linked to it included. Never used for a property of the entity
+    /// (linkage, language linkage, export, attachment, default arguments,
+    /// ...): those are the redeclaration chain's (`first`).
+    pub fn entity_key(&self, d: DeclId) -> DeclId {
+        let first = self.first(d);
+        if self.decls.cold.pattern_friend_key.is_empty() {
+            return first;
+        }
+        // Like `first`: a template answers a template, a pattern (or a
+        // non-template) the declaration itself.
+        match self.template_info(first).and_then(|t| t.pattern) {
+            Some(p) => match self.decls.cold.pattern_friend_key.get(p) {
+                Some(&f) => self.described_template(f).unwrap_or(f),
+                None => first,
+            },
+            None => self.decls.cold.pattern_friend_key.get(first).copied().unwrap_or(first),
+        }
+    }
+
     /// Whether `d` (a template through its pattern) is a friend declaration
-    /// linked off its entity's chain ([`Ast::link_pattern_friend`],
-    /// [`Ast::link_after_pattern_friend`]): it shares its entity's group
-    /// but [`Ast::redecls_of`] its entity does not visit it (WP-5134).
+    /// linked off its entity's chain ([`Ast::link_pattern_friend`]): it
+    /// shares its entity's group but [`Ast::redecls_of`] its entity does
+    /// not visit it (WP-5134). A friend that keys its entity
+    /// ([`Ast::link_after_pattern_friend`]) is alone in its group and does
+    /// not answer true.
     pub fn is_pattern_friend_link(&self, d: DeclId) -> bool {
         let dp = self.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
         self.decls.get(dp).misc().friend() != crate::decl::FriendKind::None
@@ -2134,15 +2152,26 @@ impl Ast {
             && !self.redecls_of(dp).any(|x| x == dp)
     }
 
-    /// The friend [`Ast::link_after_pattern_friend`] made the first
-    /// declaration of `d`'s entity when `d` (a template through its
-    /// pattern) has no previous declaration of its own (WP-5134): the
+    /// The friend that keys the entity of `d` (a template through its
+    /// pattern) when `d` is the entity's first declaration outside any
+    /// templated class ([`Ast::link_after_pattern_friend`], WP-5134): the
     /// friend's declaration (its template, for a template).
     pub fn pattern_friend_first(&self, d: DeclId) -> Option<DeclId> {
         let dp = self.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
-        let r = self.decls.redecl(dp).filter(|r| r.prev.is_none())?;
-        let first = self.redecls.get(r.group).first;
-        (first != dp).then(|| self.described_template(first).unwrap_or(first))
+        let f = *self.decls.cold.pattern_friend_key.get(dp)?;
+        Some(self.described_template(f).unwrap_or(f))
+    }
+
+    /// The first declaration outside any templated class of the entity
+    /// that `f` (a template through its pattern), a friend of a templated
+    /// class's pattern, keys ([`Ast::link_after_pattern_friend`], WP-5134):
+    /// the head of the chain lookup, instantiation and codegen read (a
+    /// template for a template); the inverse of
+    /// [`Ast::pattern_friend_first`].
+    pub fn pattern_friend_declared(&self, f: DeclId) -> Option<DeclId> {
+        let fp = self.template_info(f).and_then(|t| t.pattern).unwrap_or(f);
+        let d = *self.decls.cold.pattern_friend_keyed.get(fp)?;
+        Some(self.described_template(d).unwrap_or(d))
     }
 
     /// All declarations of `d`'s entity, latest first.

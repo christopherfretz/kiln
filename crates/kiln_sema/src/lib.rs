@@ -1623,7 +1623,7 @@ pub struct Sema<'a, 'sm> {
     /// The friend class templates of templated classes that are the first
     /// declaration of their entity, by enclosing namespace and name, in
     /// declaration order: a later declaration of the class template outside
-    /// any templated class joins the first one's redeclaration group
+    /// any templated class is keyed by the first one
     /// (`link_after_pattern_friend_class`; WP-5134). Such a friend is not
     /// in its namespace's lookup table ([temp.friend]/1, WP-3781). The key
     /// is the lookup table's (`Ast::lookup_local`: the namespace's primary

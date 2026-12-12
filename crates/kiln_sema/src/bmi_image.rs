@@ -243,11 +243,13 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `dependent_member_specs`: the friends of templated classes linked off
 /// their entity's chain (`Ast::link_pattern_friend`), whose records carry
 /// no previous declaration, then the `pattern_friend_firsts` section: the
-/// declarations whose entity such a friend declared first
-/// (`Ast::link_after_pattern_friend`), then the `pattern_friend_class_firsts`
-/// section: the friend class templates that are still the first declaration
-/// of their entity, which a later class template of their namespace joins
-/// (`Sema::pattern_friend_class_firsts`), in an importing unit too.
+/// declarations keyed by such a friend that declared their entity first
+/// (`Ast::link_after_pattern_friend`, a side relation: the declaration's
+/// record is an ordinary first declaration), then the
+/// `pattern_friend_class_firsts` section: the friend class templates that
+/// are still the first declaration of their entity, which key a later class
+/// template of their namespace (`Sema::pattern_friend_class_firsts`), in an
+/// importing unit too.
 pub(crate) const IMAGE_VERSION: u32 = 205;
 
 /// "None" in an index or offset field.
@@ -984,15 +986,15 @@ struct Image {
     pattern_friend_links: Vec<(u32, u32)>,
     /// WP-5134: `(decl_rec, friend_rec)` ascending by declaration: a
     /// declaration with no previous declaration (a class or function
-    /// record, a template's pattern) whose entity the friend of a templated
-    /// class `friend_rec` declared first (`Ast::link_after_pattern_friend`,
-    /// spec/ast.md §4.4).
+    /// record, a template's pattern) keyed by `friend_rec`, the friend of a
+    /// templated class that declared its entity first
+    /// (`Ast::link_after_pattern_friend`, spec/ast.md §4.4).
     pattern_friend_firsts: Vec<(u32, u32)>,
     /// WP-5134: the class records, ascending, of the patterns of friend
     /// class templates of templated classes that are still the first
     /// declaration of their entity (`Sema::pattern_friend_class_firsts`,
     /// spec/ast.md §4.4): a later class template of their namespace, in
-    /// this unit or an importing one, joins their group.
+    /// this unit or an importing one, is keyed by them.
     pattern_friend_class_firsts: Vec<u32>,
     /// WP-1934: the written-reference table (spec/ast.md §18.10.2), the
     /// last section.
@@ -5788,8 +5790,8 @@ impl Writer<'_, '_, '_> {
     /// The friends of templated classes linked off their entity's chain
     /// (WP-5134): each record's previous declaration, which its own record
     /// leaves out (`prev` is [`NONE`]) so that an importer builds it off the
-    /// chain too, and the declarations whose entity such a friend declared
-    /// first, with that friend.
+    /// chain too, and the declarations keyed by such a friend that declared
+    /// their entity first (`Ast::pattern_friend_first`), with that friend.
     fn pattern_friend_links_section(&mut self) -> W<()> {
         let ast = &self.s.ast;
         let mut out = Vec::new();
@@ -5823,7 +5825,7 @@ impl Writer<'_, '_, '_> {
         firsts.sort_unstable();
         self.img.pattern_friend_links = out;
         self.img.pattern_friend_firsts = firsts;
-        // The friend class templates a later class template may still join,
+        // The friend class templates that may still key a later class template,
         // in an importing unit too; another module's are its image's.
         let mut classes = Vec::new();
         for &t in self.s.pattern_friend_class_firsts.values().flatten() {
@@ -7437,8 +7439,8 @@ impl Sema<'_, '_> {
             self.image_friends(img, &ids, c, ri);
             self.builder().complete_record_definition(c, DefinitionBits::from_bits(bits));
         }
-        // WP-5134: the friend class templates a later class template of
-        // their namespace, in this unit too, joins.
+        // WP-5134: the friend class templates that key a later class
+        // template of their namespace, in this unit too.
         for &f in &img.pattern_friend_class_firsts {
             self.list_imported_pattern_friend_class(ids[f as usize]);
         }

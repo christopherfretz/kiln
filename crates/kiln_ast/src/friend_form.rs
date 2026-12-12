@@ -148,7 +148,7 @@ impl Ast {
     pub fn friend_entity(&self, fd: DeclId) -> FriendEntity {
         // A template stands for its pattern, as for `first`.
         let entity = |d: DeclId| {
-            let first = self.first(d);
+            let first = self.entity_key(d);
             self.described_template(first).unwrap_or(first)
         };
         let binding = self.friend_binding(fd);

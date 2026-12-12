@@ -1,10 +1,10 @@
 // The entity a first-declaration friend of a templated class keys
-// (spec/ast.md §4.4, [temp.friend]/1, [namespace.memdef]/3): later
-// declarations of it in any block of the namespace resolve to the friend
-// (f6), a second templated class's friend redeclares the first friend
-// (c21), a non-templated class's friend joins it like a namespace-scope
-// declaration (c34), and so does a specialization's friend instantiated
-// from a friend that joined another (c47).
+// (spec/ast.md §4.4, [temp.friend]/1, [namespace.memdef]/3): declarative
+// names of it in any block of the namespace name the friend (f6), a second
+// templated class's friend redeclares the first friend (c21), a
+// non-templated class's friend is keyed like a namespace-scope declaration
+// (c34), as is a specialization's friend instantiated from a friend linked
+// to another (c47). Uses name the declaration lookup selected.
 //@ written-refs: pattern-friend-joins.refs
 namespace f6 { template <class T> class C { template <class U> friend class Fresh; friend void fresh(int); }; }
 namespace f6 { template <class U> class Fresh {}; void fresh(int); }
