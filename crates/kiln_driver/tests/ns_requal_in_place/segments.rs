@@ -409,7 +409,7 @@ fn vfs_whole_opening_regressions_and_edited_openings_completeness() {
                 SplitSegmentRefusal {
                     segment: None,
                     opening: Some(mixed),
-                    boundary: None,
+                    boundary: Some(ast.namespace_def(mixed).unwrap().namespace_kw),
                     decl: None,
                     reason: R::UnsupportedForm,
                 }
@@ -1163,7 +1163,7 @@ fn split_segment_refusal_payloads_for_nesting_and_files() {
                 SplitSegmentRefusal {
                     segment: Some(1),
                     opening: Some(vfs),
-                    boundary: None,
+                    boundary: Some(ast.namespace_def(vfs).unwrap().namespace_kw),
                     decl: Some(vfs),
                     reason: R::UnsupportedForm
                 }
@@ -2175,7 +2175,7 @@ namespace legacy { int kept() { return 23; } }
                 SplitSegmentRefusal {
                     segment: Some(0),
                     opening: Some(moved_root),
-                    boundary: None,
+                    boundary: Some(ast.namespace_def(moved_root).unwrap().namespace_kw),
                     decl: Some(linkage),
                     reason: R::UnsupportedForm,
                 }

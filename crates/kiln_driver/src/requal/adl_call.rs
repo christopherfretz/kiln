@@ -29,18 +29,23 @@
 //! A hidden friend `F` ([namespace.memdef]/3) is invisible to qualified
 //! lookup and refuses with `HiddenEntity`.
 
+use std::collections::HashSet;
+
 use kiln_ast::decl::DeclKind;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclNameKind;
-use kiln_ast::ns_lookup::{NamespaceLookupAt, PositionedLookup};
+use kiln_ast::ns_lookup::{NamespaceLookupAt, NsRef, PositionedLookup};
 use kiln_ast::written_refs::{
     ROUTES_AMBIGUOUS, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
 use kiln_source::Loc;
 
-use super::{RequalReason, RequalSession, WrittenName, found_key, is_function_name};
+use super::{
+    RequalReason, RequalSession, WrittenName, default_args, found_key, is_function_name,
+    lookup_refusal,
+};
 
 /// A non-dependent unqualified call, written outside a macro, whose
 /// lookup refused with `HiddenEntity` because argument-dependent lookup
@@ -146,4 +151,143 @@ fn declaring_namespace(ast: &Ast, raw: DeclId) -> Option<DeclId> {
         }
     }
     None
+}
+
+/// WP-5162: certifies an argument-dependent call as written in the edited
+/// program. With `X`/`X'` the ordinary unqualified lookup sets at the call
+/// before and after the edit, `A'` the search of each namespace associated
+/// after the edit, and the friends of the associated classes unchanged
+/// (the argument types are the same entities, [basic.lookup.argdep]/3, 4),
+/// the edited call's candidates are `C' = X' + A' + friends`. Every entry
+/// of `X'` and `A'` is proved to be in the written call's candidates `C`,
+/// and the selected function is proved to be in `C'`; the selected function
+/// is better than every other viable candidate of `C`, so it is of `C'`
+/// ([over.match.best]/2).
+///
+/// The namespaces associated after the edit are the projected owners of
+/// the recorded bringers (the associated classes, enumerations and
+/// templates that brought each namespace, at their outermost class).
+/// These searches include inline namespaces and skip using-directives.
+pub(super) fn check_unqualified_call(
+    session: &RequalSession<'_, '_>,
+    (id, row): (WrittenRefId, &WrittenRef),
+    original: &WrittenName,
+    enclosing: DeclId,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    if refs.route_state(id) != RouteState::Complete
+        || refs.route_flags(id) & ROUTES_AMBIGUOUS != 0
+        || row.enclosing.is_none()
+    {
+        return Err(R::HiddenEntity);
+    }
+    let adl = refs.adl_set(id).ok_or(R::HiddenEntity)?;
+    let before = session.original_lookup()?;
+    let after = session.edited_lookup()?;
+    let (at, name) = (original.start, original.name);
+    let ordinary = |lookup: &NamespaceLookupAt<'_, '_>| {
+        lookup
+            .lookup(at, enclosing, &[], false, name, LookupKind::Ordinary)
+            .map_err(lookup_refusal)?
+            .ok_or(R::QualifierUnstable)
+    };
+    let entries = |found: PositionedLookup| match found.found {
+        NsLookupResult::NotFound => Ok(Vec::new()),
+        NsLookupResult::Found(entries) => Ok(entries),
+        NsLookupResult::Ambiguous(_) => Err(R::QualifierUnstable),
+    };
+    let key = |lookup, decl, found| {
+        found_key(ast, lookup, LookupKind::Ordinary, decl, found).ok_or(R::NoEvidence)
+    };
+
+    // C, as far as it can be named: X and the declarations of the
+    // associated namespaces before the call.
+    let written_scopes: Vec<_> = adl.namespaces().iter().copied().map(NsRef::Real).collect();
+    let written_adl =
+        before.adl_candidates_at(at, enclosing, &written_scopes, name).map_err(lookup_refusal)?;
+    let mut written = HashSet::new();
+    for found in written_adl.into_iter().chain([ordinary(before)?]) {
+        for entry in entries(found)? {
+            written.insert(key(before, entry.decl, entry.found)?.0);
+        }
+    }
+
+    // The namespaces associated after the edit.
+    let mut associated: Vec<NsRef> = Vec::new();
+    for (_, bringers) in adl.namespaces_with_bringers() {
+        if bringers.is_empty() {
+            return Err(R::HiddenEntity);
+        }
+        for &bringer in bringers {
+            let owner = session.projected_owner(outermost_class(ast, bringer))?;
+            if !associated.contains(&owner) {
+                associated.push(owner);
+            }
+        }
+    }
+
+    // C' = X' + A' (+ the same friends): every entry is a function of C.
+    let mut edited = HashSet::new();
+    let edited_adl =
+        after.adl_candidates_at(at, enclosing, &associated, name).map_err(lookup_refusal)?;
+    let edited_ordinary = ordinary(after)?;
+    if let NsLookupResult::Found(entries) = &edited_ordinary.found {
+        for entry in entries {
+            let decl = ast.strip_shadow(entry.found);
+            let lexical = ast.decls.lexical_ctx(decl);
+            if declaring_namespace(ast, decl).is_none()
+                || lexical.is_some_and(|ctx| is_function_name(ast.decls.get(ctx).kind()))
+            {
+                return Err(R::QualifierUnstable);
+            }
+        }
+    }
+    for found in edited_adl.into_iter().chain([edited_ordinary]) {
+        default_args::check_default_argument_scope(session, (id, row), name, &found)?;
+        for entry in entries(found)? {
+            let (decl, _) = key(after, entry.decl, entry.found)?;
+            if !is_function_name(ast.decls.get(decl).kind()) || !written.contains(&decl) {
+                return Err(R::QualifierUnstable);
+            }
+            edited.insert(decl);
+        }
+    }
+
+    // The selected function is in C': a friend of an associated class, or
+    // found again by X' or A'.
+    let mut keeps_selection = false;
+    for route in refs.routes(id) {
+        match route.kind {
+            RouteKind::AdlFriend { .. } => keeps_selection = true,
+            RouteKind::Ordinary { .. } | RouteKind::AdlNamespace { .. } => {
+                let selected = key(before, ast.strip_shadow(route.found), route.found)?.0;
+                keeps_selection |= edited.contains(&selected);
+            }
+            _ => return Err(R::HiddenEntity),
+        }
+    }
+    if refs.routes(id).is_empty() {
+        Err(R::HiddenEntity)
+    } else if keeps_selection {
+        Ok(())
+    } else {
+        Err(R::QualifierUnstable)
+    }
+}
+
+/// The outermost class enclosing `d` (or `d`): the declaration whose
+/// innermost enclosing namespace is associated ([basic.lookup.argdep]/3).
+fn outermost_class(ast: &Ast, d: DeclId) -> DeclId {
+    let mut d = d;
+    while let Some(ctx) = ast.decls.get(d).ctx() {
+        if matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+            || ast.is_transparent(ctx)
+        {
+            break;
+        }
+        d = ctx;
+    }
+    d
 }

@@ -3856,13 +3856,32 @@ query refuses with:
   specialized template that partial ordering would prefer), or a
   non-function. Such an entry could beat `F`, so the query does not
   assume it loses;
-- `HiddenEntity`, as before, for a spelling left unqualified, a callee
+- `HiddenEntity`, as before, for a callee
   name received from a macro (a respelling would change every use of
   the macro, and the certificate covers one call site), an
   operator-function-id written as a call, a unit that uses modules, and
   a site whose lookup runs in more than one scope (an in-place split).
   An operator expression (`a + b`, [over.match.oper]) has no editable
   name and keeps its refusal.
+
+**Keeping a call that used argument-dependent lookup (WP-5162).** Let
+`X` and `X'` be ordinary unqualified lookup at the call in the unit and
+the projection, and let `A` and `A'` be the direct searches of their
+associated namespace sets, without using-directives. The projected
+associated namespaces come from the projected owners of the recorded
+bringers at their outermost enclosing classes, including the inline
+namespace set. Associated classes still contribute their hidden friends.
+The query certifies the unqualified spelling with an empty path when
+every entry in `X'` allows argument-dependent lookup and every entry of
+`X'` and `A'` belongs to `X` or `A`. The selected function must be in
+`X'` or `A'` or be a recorded hidden friend. Overload resolution again
+selects it from this subset of the written candidates. The default
+argument rule below applies to `X'` and `A'`. A changed candidate set
+that fails these conditions refuses with `QualifierUnstable`. A callee
+from a macro, an operator-function-id, a unit that uses modules, an
+incomplete route, an associated namespace recorded without bringers, or
+a lookup in several scopes keeps `HiddenEntity`. A function declared
+only as a friend has no projected namespace owner.
 
 **Default arguments of a function declared in several scopes (WP-5135
 round 2).** A found set compared by entity does not tell which
@@ -4112,11 +4131,31 @@ before and after `C`. The nested split stack invariant requires `C`'s initial
 segment side to match `P`'s active side at `C`'s entry and `C`'s final segment
 side to match `P`'s active side at `C`'s exit.
 
+The reopened headers use one `namespace` header per brace group and the
+names of its namespace declarations. The new root name is used for a moved
+segment. A header or brace delivered by a macro can be left in place.
+Explicit boundaries lie between the opening and closing braces, using the end
+of the outermost invocation for an opening brace and the start for a closing
+brace. An invocation delivering both braces leaves no cut site and refuses
+with `InsideMacroInvocation` (WP-5162).
+
 The no-straddle rule applies to leaf/text-owning declarations and unsegmented
 nested namespace openings (segmented nested openings may straddle their parent's
-tiling). Any non-namespace declaration or unsegmented nested opening whose
-`decl_extent.full` straddles a boundary, lacks an extent, or cannot be ordered
-against the opening's boundaries is refused. Every boundary is also refused if
+tiling). A declaration or unsegmented nested opening whose `decl_extent.full`
+straddles a boundary is refused. An unsegmented nested opening whose extent is
+unavailable or cannot be ordered against the boundaries is also refused. A
+synthesized member declaration of a class template specialization, such as an
+instantiated definition of a static data member, writes no text. A member of an
+implicit instantiation is placed using its written pattern. Any other member
+whose extent is unavailable, cannot be ordered against the boundaries, or is
+owned by another module unit is unplaced (WP-5162). The session still builds.
+`RequalSession::unplaced_members` lists those declarations and their openings.
+An individual query refuses with `NoEvidence` when its lookup searches for an
+unplaced declaration, needs the owner of an entity with an unplaced
+redeclaration or specialization, walks an unplaced using-directive, or is
+written inside an unplaced declaration. Other queries can still be certified.
+
+Every boundary is refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
 linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
 `export { ... }` block (including namespaces lexically nested under one, naming
@@ -4130,10 +4169,11 @@ reopen chain, including C++17 nested-namespace-definition components sharing a
 brace). Whole-opening renames (`start: None, end: None`
 with no cuts) keep their original header and still accept attributed openings,
 nested inline openings, and openings nested inside braced `extern "C++" { }`
-blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused). Every refusal from
-`RequalSession::with_split_segments` returns a `SplitSegmentRefusal` naming the
-offending segment index, opening `DeclId`, boundary `Loc`, and declaration
-`DeclId` where applicable, together with the closed `RequalReason`.
+blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused). A `SplitSegmentRefusal` identifies the opening whose edit failed and the
+segment, boundary and declaration when available, with its `RequalReason`.
+The position is a file location. For a token delivered by a macro it is the
+start of the outermost invocation. Omitting every segment of the named root
+opening lets that opening stay wholly retained on a subsequent query.
 
 In the projected lookup (`NamespaceLookupAt::with_split_segments`), each
 declaration and written `UsingDirective` resolves in the projected `NsRef`

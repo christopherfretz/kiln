@@ -1032,6 +1032,49 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
     }
 
+    /// Finds the namespace-scope function candidates contributed by the
+    /// given associated scopes at a call. The inline namespace closure
+    /// participates, independently of using-directives.
+    ///
+    /// # Errors
+    /// A namespace, the call site or a candidate's placement is uncertain.
+    pub fn adl_candidates_at(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        scopes: &[NsRef],
+        name: DeclName,
+    ) -> Result<Vec<PositionedLookup>, NsViewError> {
+        let view = &self.view;
+        view.take_fail();
+        let (_, at) = self.edit_scope(at, enclosing)?;
+        let edges = ExactEdges::for_lookup(self, LookupKind::Ordinary, LookupLimit::Site(at));
+        let mut searched = HashSet::new();
+        let mut results = Vec::new();
+        for &scope in scopes {
+            let mut root = self.namespace(scope)?;
+            while self
+                .split
+                .as_ref()
+                .map_or_else(|| view.is_inline(root), |split| split.is_inline_scope(view.ast, root))
+            {
+                root = self
+                    .parent(root)
+                    .ok_or_else(|| NsViewError::Unanswerable(view.real_above(root)))?;
+            }
+            if searched.insert(root) {
+                let mut candidates = edges.own(root, name);
+                candidates.raw.retain(|&d| {
+                    let kind = view.ast.decls.get(view.ast.strip_shadow(d)).kind();
+                    kind.is_function() || kind == DeclKind::FunctionTemplate
+                });
+                let matches = view.finish(edges.classify(candidates))?;
+                results.push(PositionedLookup { namespace: Some(root), found: matches.found });
+            }
+        }
+        Ok(results)
+    }
+
     /// Replays the first class qualifier of a written out-of-line member
     /// declarator while that class is being moved. The lookup checks
     /// partial redeclaration moves and destination conflicts while allowing

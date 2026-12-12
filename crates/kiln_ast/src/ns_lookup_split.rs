@@ -12,7 +12,7 @@ use crate::templates::SpecKind;
 use crate::written_refs::WrittenRefId;
 use crate::{Ast, DeclId};
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, SourceManager};
+use kiln_source::{Loc, SourceManager, Span};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -485,19 +485,16 @@ impl OpeningSplit {
         sm: &SourceManager,
         d: DeclId,
     ) -> Result<NsRef, NsViewError> {
-        let mut target = ast.shadow_using(d).unwrap_or(d);
-        if let Some((_, spec)) = ast.spec_info(target)
-            && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
-        {
-            target = spec.template;
-        }
+        let target = written_pattern(ast, ast.shadow_using(d).unwrap_or(d));
         let mut member = target;
         let mut parent = ast.decls.lexical_ctx(member).unwrap_or(ast.tu);
         while !matches!(
             ast.decls.get(parent).kind(),
             DeclKind::Namespace | DeclKind::TranslationUnit
         ) {
-            member = parent;
+            // WP-5162: a member of an implicit instantiation (a hidden
+            // friend of `R<int>`) is placed where the template is written.
+            member = written_pattern(ast, parent);
             let Some(next) = ast.decls.lexical_ctx(member) else {
                 return Ok(NsRef::Real(ast.tu));
             };
@@ -510,11 +507,18 @@ impl OpeningSplit {
         if plan.segments.len() == 1 {
             return Ok(plan.segments[0].ns);
         }
-        let (lo, hi) = decl_file_span(ast, sm, member).ok_or(NsViewError::Unanswerable(d))?;
-        if plan.cuts().any(|b| loc_lt(sm, lo, b) && loc_lt(sm, b, hi)) {
-            return Err(NsViewError::Unanswerable(d));
+        let mut owner = None;
+        for span in ast.split_member_spans(sm, member) {
+            let (lo, hi) = span.ok_or(NsViewError::Unanswerable(d))?;
+            if plan.cuts().any(|b| loc_lt(sm, lo, b) && loc_lt(sm, b, hi)) {
+                return Err(NsViewError::Unanswerable(d));
+            }
+            let side = plan.segment_at(sm, lo).ns;
+            if owner.replace(side).is_some_and(|prev| prev != side) {
+                return Err(NsViewError::SplitRedeclaration(d));
+            }
         }
-        Ok(plan.segment_at(sm, lo).ns)
+        owner.ok_or(NsViewError::Unanswerable(d))
     }
 
     pub(super) fn projected_namespace_owner(
@@ -747,6 +751,10 @@ impl OpeningSplit {
         let semantic = ast.enclosing_namespace_by_ctx(d);
         let lexical = self.decl_scope(ast, sm, d)?;
         Ok(if self.original(lexical) == semantic { lexical } else { NsRef::Real(semantic) })
+    }
+
+    pub(super) fn is_inline_scope(&self, ast: &Ast, ns: NsRef) -> bool {
+        self.inline.get(&ns).copied().unwrap_or_else(|| ast.is_inline_namespace(self.original(ns)))
     }
 
     pub(super) fn inline_set(&self, ast: &Ast, ns: NsRef) -> Vec<NsRef> {
@@ -1261,16 +1269,73 @@ fn verify_child_alignment(
     Ok(())
 }
 
+/// The declaration whose text places `d`: the template of an implicit
+/// instantiation, which writes no text of its own, and `d` otherwise.
+fn written_pattern(ast: &Ast, d: DeclId) -> DeclId {
+    if let Some((_, spec)) = ast.spec_info(d)
+        && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+    {
+        return spec.template;
+    }
+    instantiated_member_pattern(ast, d).unwrap_or(d)
+}
+
+fn instantiated_member_pattern(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if ast.decl_extent(d).is_some() {
+        return None;
+    }
+    let (_, member) = ast.member_spec_info(ast.first(d))?;
+    (member.kind != SpecKind::ExplicitSpecialization).then_some(member.instantiated_from)
+}
+
+impl Ast {
+    /// Whether this declaration is an instantiated member that writes no text.
+    pub fn split_instantiated_member(&self, d: DeclId) -> bool {
+        instantiated_member_pattern(self, d).is_some()
+    }
+
+    /// Each written range used to place a declaration in a cut opening.
+    /// A missing, unordered, or foreign-module extent yields `None`.
+    /// A declaration that shares another declaration's written text uses
+    /// that carrier's extent when it has no rows of its own.
+    pub fn split_member_spans<'a>(
+        &'a self,
+        sm: &'a SourceManager,
+        d: DeclId,
+    ) -> impl Iterator<Item = Option<(Loc, Loc)>> + 'a {
+        let local = self.modules.owner(d).unit == 0;
+        let mut rows = self.decl_extents.rows_of(d).peekable();
+        let fallback = if !local {
+            Some(None)
+        } else if rows.peek().is_none() {
+            Some(decl_file_span(self, sm, d))
+        } else {
+            None
+        };
+        fallback
+            .into_iter()
+            .chain(rows.take_while(move |_| local).map(move |row| extent_file_span(sm, row.full)))
+    }
+}
+
 fn decl_file_span(ast: &Ast, sm: &SourceManager, d: DeclId) -> Option<(Loc, Loc)> {
     let ext = ast
         .decl_extent(d)
         .or_else(|| ast.described_template(d).and_then(|t| ast.decl_extent(t)))
         .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(|p| ast.decl_extent(p)))
         .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))?;
-    let lo = if ext.full.lo.is_macro() { sm.expansion_span(ext.full.lo).lo } else { ext.full.lo };
-    let hi = if ext.full.hi.is_macro() { sm.expansion_span(ext.full.hi).hi } else { ext.full.hi };
-    (lo.is_file() && hi.is_file() && sm.entry_bounds(lo).is_some() && sm.entry_bounds(hi).is_some())
-        .then_some((lo, hi))
+    extent_file_span(sm, ext.full)
+}
+
+fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
+    let lo = sm.expansion_loc(span.lo);
+    let hi = if span.hi.is_macro() { sm.expansion_span(span.hi).hi } else { span.hi };
+    (lo.is_file()
+        && hi.is_file()
+        && sm.entry_bounds(lo).is_some()
+        && sm.entry_bounds(hi).is_some()
+        && loc_le(sm, lo, hi))
+    .then_some((lo, hi))
 }
 
 fn loc_lt(sm: &SourceManager, a: Loc, b: Loc) -> bool {

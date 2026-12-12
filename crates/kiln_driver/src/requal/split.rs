@@ -52,12 +52,22 @@ pub struct SplitSegmentRefusal {
     pub segment: Option<usize>,
     /// Offending physical lexical namespace opening, if known.
     pub opening: Option<DeclId>,
-    /// Offending cut or directive boundary location, if known.
+    /// File location of the refusal, or of the opening when no cut or
+    /// directive site is available.
     pub boundary: Option<Loc>,
     /// Offending declaration (for example, a straddling declaration or block), if known.
     pub decl: Option<DeclId>,
     /// Closed refusal reason.
     pub reason: RequalReason,
+}
+
+/// A text-owning member whose placement in a cut opening could not be proved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnplacedMember {
+    /// Lexical opening whose segments could contain this declaration.
+    pub opening: DeclId,
+    /// Declaration without a usable extent in this unit.
+    pub decl: DeclId,
 }
 
 impl SplitSegmentRefusal {
@@ -120,7 +130,7 @@ pub(super) fn build_split_session<'a, 'c>(
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
 
-    let session = RequalSession {
+    let mut session = RequalSession {
         opening_split: true,
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
@@ -165,7 +175,7 @@ pub(super) fn build_split_session<'a, 'c>(
         build_effective_segments(ast, sm, opts, old_root_primary, &by_opening)?;
 
     for op in segmented_openings {
-        validate_no_straddle(ast, sm, op, &effective[&op])?;
+        validate_no_straddle(ast, sm, op, &effective[&op], &mut session.unplaced_members)?;
     }
 
     let (directives, directive_meta) = validate_added_directives(&session, added, &effective)?;
@@ -184,7 +194,6 @@ pub(super) fn build_split_session<'a, 'c>(
     // renames certifies only if some respelling of that directive certifies
     // on its row. Directives without one dangle; marking them can take
     // another directive's respelling away, so repeat until none is left.
-    let mut session = session;
     let mut dangling = HashSet::new();
     loop {
         let found = uncertifiable_renamed_directives(&session);
@@ -198,6 +207,7 @@ pub(super) fn build_split_session<'a, 'c>(
                 .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
         session = RequalSession {
             opening_split: true,
+            unplaced_members: std::mem::take(&mut session.unplaced_members),
             ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
         };
         session.edited.set(Ok(lookup)).expect("new requalification session");
@@ -1034,6 +1044,7 @@ fn validate_no_straddle(
     sm: &SourceManager,
     op: DeclId,
     segs: &[IndexedSegment],
+    unplaced: &mut Vec<UnplacedMember>,
 ) -> Result<(), SplitSegmentRefusal> {
     use RequalReason as R;
     for d in ast.members(op) {
@@ -1041,6 +1052,7 @@ fn validate_no_straddle(
         if decl.kind() == DeclKind::UsingShadow
             || decl.kind() == DeclKind::Namespace
             || decl.has(DeclFlags::IMPLICIT)
+            || ast.split_instantiated_member(d)
         {
             continue;
         }
@@ -1049,35 +1061,12 @@ fn validate_no_straddle(
         {
             continue;
         }
-        if ast.modules.owner(d).unit != 0 {
-            return Err(SplitSegmentRefusal::new(
-                segs[0].input_idx,
-                Some(op),
-                None,
-                Some(d),
-                R::NoEvidence,
-            ));
-        }
-        let spans = decl_file_spans(ast, sm, d);
-        if spans.is_empty() {
-            return Err(SplitSegmentRefusal::new(
-                segs[0].input_idx,
-                Some(op),
-                None,
-                Some(d),
-                R::NoEvidence,
-            ));
-        }
-        for (lo, hi) in spans {
-            if loc_lt(sm, hi, lo) {
-                return Err(SplitSegmentRefusal::new(
-                    segs[0].input_idx,
-                    Some(op),
-                    None,
-                    Some(d),
-                    R::NoEvidence,
-                ));
-            }
+        let mut placement_unknown = false;
+        for span in ast.split_member_spans(sm, d) {
+            let Some((lo, hi)) = span else {
+                placement_unknown = true;
+                continue;
+            };
             if let Some((seg_idx, b)) = straddled_boundary(sm, segs, lo, hi) {
                 return Err(SplitSegmentRefusal::new(
                     seg_idx,
@@ -1087,6 +1076,9 @@ fn validate_no_straddle(
                     R::UnsupportedForm,
                 ));
             }
+        }
+        if placement_unknown {
+            unplaced.push(UnplacedMember { opening: op, decl: d });
         }
     }
     Ok(())
@@ -1152,6 +1144,9 @@ fn is_opening_or_descendant(ast: &Ast, mut cur: DeclId, ancestor: DeclId) -> boo
 }
 
 fn enclosing_linkage_or_export(ast: &Ast, mut d: DeclId) -> Option<DeclId> {
+    if d >= ast.decls.next_id() {
+        return None;
+    }
     loop {
         if matches!(ast.decls.get(d).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
             return Some(d);
@@ -1222,17 +1217,6 @@ fn decl_file_span(ast: &Ast, sm: &SourceManager, d: DeclId) -> Option<(Loc, Loc)
         .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(|p| ast.decl_extent(p)))
         .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))?;
     extent_file_span(sm, ext.full)
-}
-
-fn decl_file_spans(ast: &Ast, sm: &SourceManager, d: DeclId) -> Vec<(Loc, Loc)> {
-    let mut rows: Vec<_> =
-        ast.decl_extents.rows_of(d).filter_map(|e| extent_file_span(sm, e.full)).collect();
-    if rows.is_empty()
-        && let Some(span) = decl_file_span(ast, sm, d)
-    {
-        rows.push(span);
-    }
-    rows
 }
 
 fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {

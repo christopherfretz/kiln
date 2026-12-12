@@ -60,7 +60,7 @@ pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
-pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
+pub use split::{OpeningWrapSegment, SplitSegmentRefusal, UnplacedMember};
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
 
@@ -72,6 +72,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    unplaced_members: Vec<UnplacedMember>,
     placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
@@ -116,6 +117,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            unplaced_members: Vec::new(),
             placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
@@ -245,6 +247,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
             .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
+    }
+
+    /// Members in cut openings that could not be placed. Queries that depend
+    /// on one of these members refuse with `NoEvidence`.
+    #[must_use]
+    pub fn unplaced_members(&self) -> &[UnplacedMember] {
+        &self.unplaced_members
     }
 
     /// Gives the tag-specific refusal at a file-spelled name location.
@@ -960,8 +969,7 @@ fn check_namespace_spelling_impl(
         }
         return check_conversion_spelling(session, row, &original, replaced, target, rooted);
     }
-    // WP-5135: a call whose lookup ran argument-dependent lookup can be
-    // certified once qualified, by its candidates (`adl_call`).
+    // Compare candidates when the written call ran argument-dependent lookup.
     let found_kind = lookup_kind(session.ast, id, row, declarative);
     let adl_call = matches!(found_kind, Err(R::HiddenEntity))
         && adl_call::is_adl_call(session, row, &original);
@@ -978,9 +986,7 @@ fn check_namespace_spelling_impl(
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
     let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
     let rooted = rooted || (unchanged && original.rooted);
-    if adl_call && !rooted && path.is_empty() {
-        return Err(R::HiddenEntity);
-    }
+    let adl_as_written = adl_call && !rooted && path.is_empty();
     let definition =
         if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
     if rooted && definition.is_some_and(is_tag_definition_kind) {
@@ -1006,6 +1012,14 @@ fn check_namespace_spelling_impl(
         rooted,
         check_boundary,
     )?;
+    if adl_as_written {
+        if !scopes.is_only(row.enclosing.unwrap_or(session.ast.tu)) {
+            return Err(R::HiddenEntity);
+        }
+        adl_call::check_unqualified_call(session, (id, row), &original, scopes.first)?;
+        lookup.check_added_conflicts().map_err(lookup_refusal)?;
+        return Ok(path);
+    }
     let name = original.name;
     let original_lookup = session.original_lookup()?;
     let expected = if adl_call {
