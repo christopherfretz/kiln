@@ -103,10 +103,10 @@ fn guarded_pair_nominates_a_later_subnamespace() {
             }
         });
 
-        let edited = Sources::new(&OWN.replace("namespace legacy", "namespace acme"), SRC);
+        let edited = Sources::new(&OWN.replace("namespace legacy {", "namespace acme {"), SRC);
         std::fs::write(edited.0.join("keep.h"), KEEP).unwrap();
         let program = SRC
-            .replace("namespace legacy", "namespace acme")
+            .replace("namespace legacy {", "namespace acme {")
             .replace("return owned_fn()", "return acme::owned_fn()")
             + "\nint main() { return user() != 7 || independent() != 11; }\n";
         let unguarded = program
@@ -278,7 +278,7 @@ fn an_added_nomination_cannot_rely_on_a_dangling_written_directive() {
             &sources,
             compat,
             &format!("#define BLOCKED\n{guarded}"),
-            Some("no namespace named 'unavailable'"),
+            Some("no namespace named 'route'"),
         );
     }
 }
