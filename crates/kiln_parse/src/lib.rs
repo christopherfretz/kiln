@@ -59,6 +59,9 @@ pub use kiln_ast::assoc::{
     AssocIncompleteReason, AssocIncompleteReasons, AssocSet, associated_entities,
     associated_entities_with_bringers,
 };
+pub use kiln_ast::odr_uses::{
+    OdrUnknown, OdrUse, OdrUseKind, OdrUseKinds, OdrUseState, OdrWitness,
+};
 pub use kiln_ast::side_effects::has_side_effects;
 pub use kiln_ast::visibility::{Visibility, VisibilityOptions, visibility};
 pub use kiln_sema::session::{
@@ -185,6 +188,9 @@ pub struct ParseOptions {
     /// Self-check every function-name record (`KILN_FN_NAMES_VERIFY`,
     /// spec/ast.md §24.7); implies [`Self::fn_names`].
     pub fn_names_verify: bool,
+    /// Record the per-entity odr-use records (`-fkiln-odr-uses`,
+    /// `-fkiln-dump-odr-uses`; spec/ast.md §29.6): off by default.
+    pub odr_uses: bool,
     /// Record the declaration-extent table (`-fkiln-decl-extents`,
     /// `-fkiln-dump-decl-extents`; spec/ast.md §19): off by default.
     pub decl_extents: bool,
@@ -312,6 +318,7 @@ impl Default for ParseOptions {
             static_init_facts: false,
             fn_names: false,
             fn_names_verify: false,
+            odr_uses: false,
             decl_order_verify: false,
             decl_extents: false,
             clause_extents: false,
@@ -567,6 +574,9 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_written_ref_marks(opts.written_ref_marks);
     s.set_discard_check(opts.discard_check.clone());
     s.ast.static_init_facts = opts.static_init_facts;
+    if opts.odr_uses {
+        s.ast.odr_uses.enable();
+    }
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
     s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
@@ -986,6 +996,13 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_discard_check(opts.discard_check.clone());
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;
+    // The consumer records from its own options. A restored snapshot
+    // carries no records, and a prefix parsed here without recording has
+    // none: either way the prefix is unrecorded (spec/ast.md §29.6.6).
+    if opts.odr_uses && !p.s.ast.odr_uses.is_on() {
+        p.s.ast.odr_uses.enable();
+        p.s.ast.odr_uses.set_prefix_unrecorded();
+    }
     // The consumer's target decides availability (spec/sema.md
     // "Availability").
     p.s.ast.availability_target = opts.availability_target;

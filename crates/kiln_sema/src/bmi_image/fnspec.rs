@@ -221,7 +221,7 @@ impl Sema<'_, '_> {
             }
             let loc = main.get(img.decls[r as usize].loc);
             if bits & 1 != 0 {
-                self.mark_function_referenced(s, loc);
+                self.mark_function_referenced_as(s, loc, kiln_ast::odr_uses::OdrUseKind::Imported);
             } else {
                 self.ast.decls.set_flags(s, DeclFlags::REFERENCED);
             }
