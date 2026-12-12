@@ -12988,7 +12988,20 @@ not substituted has `NotReached`. An expanded parameter type pack has
 one `Type` slot per substituted element, or `NotReached` for an empty
 expansion. A committed failed match records the slots it reached and
 uses `Failed` for a slot whose substitution failed and `NotReached`
-for slots it skipped.
+for slots it skipped. A call in a slot whose argument fails to
+copy-initialize a class parameter (no converting constructor accepts it,
+or the selected one is deleted or inaccessible) fails that slot in the
+immediate context whether the argument is of class type or not (a scoped
+enumeration, WP-5119): no call is built over a recovered argument for
+the slot to hold. Likewise a braced list in a slot whose element fails
+to initialize (an array element, an aggregate member or a scalar's
+element, from a nested list or by copy-initialization) fails that slot:
+the list is not built over a recovered element. This holds wherever the
+match is first instantiated, including while another braced list is
+being initialized (an element of that list needs the match, for example
+through a constructor template's default template argument): each list
+has its own error state, so the outer list is affected only through the
+element that needed the match.
 
 A concept-id occupies one atom slot in the calling key. If its partial
 mapping led to a completed check, that slot holds the resulting boolean
