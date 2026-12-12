@@ -544,10 +544,11 @@ keys  key=alias:CV9@116:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:CV9@116:26<int> place=written:template@117:13
 keys  key=alias:CV9@116:26<int> made=tokenless:116:44  builtin-conversion -> (builtin) in=CV9@116:26 spec=CV9@116:26 how=builtin
 keys  key=alias:CV9@116:26<int> root[0]=IC<int, cn9 + 0 * sizeof(int)>
-keys  key=alias:D16@137:26<int> rows=1 unaccounted=0 cert=1
+keys  key=alias:D16@137:26<int> rows=1 unaccounted=1 cert=0
 keys  key=alias:D16@137:26<int> place=written:template@138:13
 keys  key=alias:D16@137:26<int> made=spec:137:48-137:49 expr 'k' -> K27<int>::k@136:72 spec=D16@137:26
 keys  key=alias:D16@137:26<int> root[0]=IC<int, K27<int>::k>
+keys  key=alias:D16@137:26<int> unaccounted-misses=1
 keys  key=alias:F1@233:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:F1@233:26<int> place=written:template@234:13
 keys  key=alias:F1@233:26<int> root[0]=IC<int, fw>

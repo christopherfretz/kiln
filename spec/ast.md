@@ -14149,19 +14149,52 @@ Over-reporting is acceptable; under-reporting is a defect.
   memo, the holder is certified only if that key or entity is (an extent when its bit is clear). A
   bit carries no explanation: a key charged through one shows its own miss and no edge to the key
   behind it, and the edges that do appear can differ between orders and twins, so a consumer decides
-  on the verdict (`cert=`), never on the presence of an edge. A late charge does not reach a settled
-  bit: a key marked `diverged` (§18.14.12) after an extent conserved it as certified charges its own
-  account and its key consumers, not the extent's readers. This is a known limit, which WP-5121
-  fixes. Its general form is a failed attempt conserved as certified into the bit of an entity that
-  relied on it, then marked diverged by a later attempt at the same identity: a failed (SFINAE)
-  candidate in a function template specialization's declared return type (`template <class T> auto
-  g(T t) -> decltype(probe(t));`, whose `probe` candidate fails on a name that a later declaration
-  makes viable) is conserved into that specialization's bit, and so is a failed deduction in a
-  declaration's initializer. A consumer that finds the specialization in the function specialization
-  memo reads only the clear bit and stays certified, even when it is formed after the divergence, so
-  the order of consumers does not matter. The census counts late charges (`census-late-charges`) in
-  the unit that parses the divergence only: a unit that restores a PCH snapshot or imports a module
-  whose producer saw the divergence shows 0 (0 in the header TUs). **A charged child placed under its parent.** For a holder
+  on the verdict (`cert=`), never on the presence of an edge. **A late charge stays pending until
+  the end of the unit** (WP-5121). A committed key can be charged after an extent conserved it as
+  certified: a key marked `diverged` (§18.14.12) by a later, same-identity attempt, or one whose
+  delegation target is charged later. The forms WP-5107 listed as a known limit are of this kind: a
+  failed (SFINAE) candidate in a function template specialization's declared return type (`template
+  <class T> auto g(T t) -> decltype(probe(t));`, whose `probe` candidate fails on a name that a later
+  declaration makes viable) is conserved into that specialization's bit, which a consumer finding the
+  specialization in the function specialization memo reads, and a failed deduction in a
+  declaration's initializer is conserved into the declaration's bit. Its key consumers see the charge
+  through their edges; a bit has
+  none, so an extent that ends clear after it conserved a certified key publishes its bit as
+  *pending* on that key (the entity's declaration-extent bit, a function's exception-specification or
+  body bit, a cached satisfaction's bit). A head part that ends clear while it waited (a class
+  template's default template argument, a partial or explicit specialization's template-argument
+  list, WP-5106) leaves the head bits its miss would set pending on one vertex for its waits, and the
+  readers of a head bit (a specialization name formed, a pattern chosen) read a pending one, so a name
+  that selects an explicit specialization declared with a late-charged argument is charged with it. The waits form a graph of edges, never copied lists: a
+  holder keeps one edge per thing it relied on directly, to a certified key it conserved or to the
+  *vertex* of a pending bit it read clear (where a set bit would have charged it). A key holder keeps
+  its edges with its key when it commits; an extent holder that ends clear publishes its bit as
+  pending on one new vertex with its edges; a holder that closes with no key of its own (a succeeded
+  deduction, a key scope that commits nothing, an observed extent that ends clear) gives the holder
+  below one edge for all of its own (the published vertex, or a new vertex that wraps them), as it
+  hands a charge; a deduced-default attempt gives its caller one edge for the signature's waits and
+  one for the default's (only when the deduction is accepted); a memoized computation keeps one edge
+  for every wait taken while it ran, which its readers take at each reuse (a cached satisfaction as
+  its bit's vertex, a trait-form re-evaluation (WP-5059) at the evaluation and at each reuse of its
+  memo, a `Clean` operand walk for the pending classes of its closure). A vertex never changes once
+  made and names only older vertices, so a reader that read a bit keeps the vertex it read; a bit
+  published again (an extent that runs again) is pending on a new vertex for both runs, and the
+  operand walks that kept the older one are walked again. The work is one edge per read and one
+  vertex per hand-off, linear in the unit however long a chain of readers is. At the end of the unit
+  one pass, linear in the keys, their delegations and the graph's edges, finds every key that is not
+  certified (on its own account, through a delegation, or through its own wait), and charges each
+  waiting key that reaches such a key other than itself one miss (`unaccounted-misses`), exactly as an
+  eager read of a set bit would have charged it; a wait that never receives a charge costs nothing, so
+  the readers stay certified. The verdict is therefore the same whichever comes first in the unit,
+  the read or the late charge. A PCH prefix does not settle (the unit that includes it does); the
+  graph is part of the template state, which a PCH snapshot carries whole and a module image carries
+  as the part its pending bits and waiting keys reach, renumbered in order, and a module unit settles
+  its own keys and carries the waits still open to the importer, whose end of unit settles them
+  again. A shadow replay or an image build records no wait (it commits no key). Known
+  approximations, all conservative or bounded: a wait taken inside a lambda body held out of a
+  namespace-scope declaration's extent stays on the declaration; a wait the module image cannot name
+  is dropped. The census counts the late charges a conserve could not keep as a wait
+  (`census-late-charges`; 0 by construction). **A charged child placed under its parent.** For a holder
   that is a key this is also visible as an edge. A recording key that
   closes (succeeded, failed or rejected; a `Deduction` key only when failed or rejected) records a
   delegation to every attempt key homed in it and placed at its `Subst` place or at a row it
@@ -14378,30 +14411,84 @@ Over-reporting is acceptable; under-reporting is a defect.
   or, under the class's own open extent, when that extent has already missed. A member alias template
   that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
   helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
-  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. Head
-  reads: the rule L and rule M reads logged since the defining head of a template began (template heads
-  open, no instantiation running) are its pattern's, for a template formed through the
-  template-declaration path (`Sema::finish_template_pattern`) or a templated class whose extent
-  `begin_class_extent` opens. A class template's, member class template's or partial specialization's
-  are replayed into its class extent when that opens; a function or alias template's into an extent of
-  the pattern when the template is formed; a variable template's, with its initializer's, when its head
-  ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
-  P), by the lookups that find it (rule M) and by the instantiation of a variable template's
-  specialization. Most head reads that are not replayed are
-  still charged, since a namespace-scope declaration's extent (below, WP-5062) opens before its
-  template head: a default template argument written on an out-of-line member class template or a
-  function template redeclaration, rule K reads in a head, an aliased type, a declaration or a variable
-  initializer (a missed alias key committed under it), rule M reads at namespace scope (a member whose
-  own declaration missed, found from a namespace-scope template's head, aliased type or initializer), a
-  concept's constraint expression, a variable template partial specialization's initializer, and an
-  explicit specialization's template-argument list in a class.
-  Known limits of head reads, later work (WP-5106, the template head as a holder): a default template
-  argument written on a class template's forward declaration, a variable template partial
-  specialization's head, and the template-argument list of a class's explicit
-  specialization at namespace scope are not replayed and not charged. Not a head read, and also a known limit: a
+  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear, except a
+  class template's default argument: the class template's bit is its head bit, read where the
+  default is taken (forming the specialization name, or taking the default outside a template-id's
+  argument list) and charged to that reader, so that bit alone opens no key of the default (every
+  repeat of a default that substitutes to a new type each time, a lambda-expression's closure, stays
+  keyless); a key the default opens for another reason still reads it. Head
+  reads (rule H, WP-5106): what a template head reads while it is parsed (no instantiation running:
+  rules K, L, M and P, a completion) charges the extent open around its declaration, a
+  namespace-scope declaration's (below, WP-5062) or, in a class, the extent of the member-declaration
+  (a dependent class's per-member extent; in a non-dependent class an extent that only takes the head
+  and is observed by the class's). Where a class the declaration defines begins its own extent, what
+  was read before is the head's part and the class body's reads are its own extent's; a re-opening
+  of the class's extent (late-parsed member parts) is not. A missed head part sets bits, under the
+  first declaration, by what the declaration declared: a class template its own (its default template
+  arguments); a class template partial specialization its own only; a variable template partial
+  specialization its own and its primary template's; an explicit specialization
+  of a class, function or variable template its primary template's; an explicitly specialized member
+  of an implicit instantiation the template of the enclosing specialization's; a variable template
+  partial specialization's initializer only that partial specialization's own. A primary template's
+  bit covers its head and its explicit specializations (which specialization is explicit decides what
+  a name denotes). Readers: a key opening over a pattern (rule P: the template's and the pattern's
+  bits), a deduction key (the function template's), the instantiation of a variable template's
+  specialization (the variable template's), forming a specialization name of a class template
+  (checking its template arguments, `Sema::note_class_template_head_bit`): the template's bit and the
+  bit of each member template it was instantiated from, so an identity-only use (`In9<U>*`,
+  `__is_same(In9<U>, In9<U, Meta>)`) that opens no key over the template reads its default argument
+  too; and the choice of a class template specialization's pattern (`Sema::note_partial_head_bits`,
+  under the instantiation's extent): the own bit of each partial specialization of its template and
+  of each member template it was instantiated from, since choosing its pattern matches it against
+  every one of them. It is read where the pattern is chosen, whatever comes of it (accepted,
+  rejected, ambiguous, or chosen with no definition: a declared-only primary template or partial
+  specialization), not where a body is instantiated; a declared explicit specialization is matched
+  against none and reads none. A class partial specialization's head decides only which
+  pattern a specialization is instantiated from, not what its name denotes, so an identity-only use
+  does not read it. An extent that reaches a variable template specialization's initializer that nothing else
+  proves settles it against the initializer's key as rule K settles a child key (WP-5105 §4.4); a
+  trait-form initializer is left to its re-evaluation and work budget (WP-5059): a certified key proves the read, a verdict not final yet (or a
+  key not committed yet) stays pending until the extent ends, and a final uncertified one charges.
+  So a head that
+  reads `std::is_nothrow_move_constructible_v<S>` binds no bit, while one that reads an uncertified
+  satisfaction key (`std::ranges::range<M>`, whose own key is uncertified) does. A namespace-scope
+  declaration's extent resolves its pending rule K edges where its parts are accounted (the
+  decl-specifiers' end, each declarator and its initializer, where a class it defines begins, and
+  its end); they were dropped before. A key formed after a missed head charges,
+  whichever specialization it selects. A key formed before the declaration read a clear bit, and
+  keeps its certificate only for a use that caused an implicit instantiation the later declaration
+  would have matched: a class specialization instantiated before a partial or explicit
+  specialization that would have matched it makes the program ill-formed, no diagnostic required. A
+  name only formed, or a class whose members were not instantiated yet, fixes nothing: an explicit
+  specialization of the class or of one of its members may still follow (known limits, below). A
+  nested-name-specifier in a
+  namespace-scope declaration that names a class in `extent_miss` is held, not read, until the part
+  that wrote it is accounted, and is then excused when the class encloses the entity that part
+  declares (an out-of-line member definition, as inside the class); otherwise it charges the
+  declaration's extent. A qualifier in the decl-specifiers is read by every declarator: each
+  declarator settles the decl-specifiers' qualifiers and its own against its own entity, before its
+  initializer's or its part's state is taken, so `C::T C::a{}` is excused and the `n2` of
+  `C::T C::a{}, n2{};` charges. Where a class the declaration defines begins, and at the
+  declaration's end, the qualifiers still held are excused only when the class encloses every entity
+  the declaration declares. Under `KILN_VERIFY_WRITTEN_REFS=1`, a missed
+  namespace-scope declaration that declared a templated entity, bound no bit and charged no observer
+  is an internal-check failure. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
-  default argument read, so its reader is not charged by a missed base choice it found. A declaration at namespace scope is accounted the same way, through an
+  default argument read, so its reader is not charged by a missed base choice it found.
+
+  **Known limits of the head bits (WP-5106).** Not charged yet, while the value flips: a name formed
+  (or a class completed) before an explicit specialization whose head missed, of the class or of one
+  of its members (a static data member, a member function, a member class), and a member of a class
+  specialization used without completing the class in the reader (a member function or member alias
+  template passed as a template argument), including one of a specialization whose pattern a missed
+  partial specialization head chose. WP-5142 (rule S: selection facts read at completion and at such
+  a member use) closes them. An out-of-line member definition whose owner is chosen by a missed read
+  (a partial specialization's, or a non-template class named through a missed choice) charges only
+  the owner it reached in this world, not one a reader of the other owner uses: WP-5143.
+  `extent-head-gaps.cpp` (F20) pins each as a gap.
+
+  A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
   decl-specifiers; a namespace definition, linkage specification or export block is not a declaration of
   its own, each declaration in it is) and is kept through its declarators and initializers. A function
@@ -14546,10 +14633,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
-  explicit or partial specialization declared by a missed argument (complete until that argument
-  selects it, then charged). Planned: pattern bits for the
-  remaining "not held" clauses (template members and heads). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
+  exists. (An explicit or partial specialization declared by a missed argument sets its primary
+  template's head bit, below, WP-5106.) Planned: pattern bits for the
+  remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
   template-head default argument), which no bit records, or in a concept definition, whose bit is the
@@ -14628,6 +14715,28 @@ Over-reporting is acceptable; under-reporting is a defect.
   work. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  **Body bits are late-read on every path** (WP-5131). A body that ends
+  clear while it waited on a late charge (it conserved a certified key, a
+  failed deduction in a call above all, or read a pending bit) leaves its
+  bit pending (WP-5121, below), and every reader of a body bit reads a
+  pending one through one accessor: the root walk and its body closure at
+  each function they name or reach (the function's own bit and its
+  patterns'), a variable initializer's constructor run, the static proof
+  of an on-demand body, and a `ConstexprBody` key's close (its pattern's
+  bit). A memoized computation that read one keeps the edge for its later
+  readers (a cached satisfaction, a trait-form re-evaluation). A body that
+  relied on a failed deduction that a later attempt marks diverged thus
+  charges every key that evaluates it, directly or through a nested call,
+  a lambda called in a body, a member function, a variable it initialized
+  or a cached satisfaction, whether the key reads it before or after the
+  late charge; a body whose own failed run commits a key already marked
+  diverged sets its bit at once. A body defined after the divergence makes
+  a deduction that succeeds there, relies on no failed key, and its
+  readers stay certified, as the readers of a variable initialized there
+  do. Before WP-5131 the root walk and the body closure read only a set
+  bit, so a body that relied on a late-charged key left every key that
+  evaluated it certified (`late-charge-constexpr-body.cpp`; the module
+  twins carry the pending bit through a declaration image).
   Not covered: a lambda's call operator defined outside every `constexpr`
   body (a namespace-scope lambda) has no body extent (its body's own miss
   is the pattern bit above, WP-5089), and a namespace-scope variable's
@@ -14639,7 +14748,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   and is charged when the choice is missed (rule L's definition), whether the class was first
   instantiated under the reader or before it (by `sizeof`, a member use, a PCH prefix or a module
   image): the completion link (`Sema::link_completion`) queues the read as a lookup does (one in a
-  template head is logged and replayed into the pattern's extent like a lookup's), for every
+  template head charges the extent around the head, rule H), for every
   caller, for the class and each of its direct and indirect bases (a class derived from a missed
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),
@@ -15826,10 +15935,11 @@ special-member, type-trait, and partial-specialization match attempts:
   `census-nested-place construct=<n> reason=<n> cycle=<n> dead=<n>`,
   `census-operand-rows made=<n> unkeyed=<n> unattributed=<n>`, and (WP-5107)
   `census-late-charges <count>`: the keys marked `diverged` after an extent
-  conserved them as certified (§18.14.11, a known limit until WP-5121;
-  parse-local, not carried by a snapshot or image, so a PCH or module
-  producer's late charges show 0 in its consumers), which the census reports as `late-charges=<n>` when
-  not zero and ratchets (it may only fall).
+  conserved them as certified without keeping a wait on them (§18.14.11;
+  parse-local, not carried by a snapshot or image; 0 since WP-5121, where
+  every such conserve keeps a wait settled at the end of the unit), which
+  the census reports as `late-charges=<n>` when not zero and ratchets (it
+  may only fall).
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links

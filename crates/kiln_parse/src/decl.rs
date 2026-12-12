@@ -215,6 +215,10 @@ impl Parser<'_, '_> {
         // Opt-in: every static variable's initialization and destruction
         // kinds, once nothing more is instantiated (spec/ast.md §25).
         self.s.record_static_init_facts();
+        // The written-ref keys that wait on a late charge are settled
+        // once nothing more is parsed or instantiated (spec/ast.md
+        // §18.14.11, WP-5121).
+        self.s.settle_late_charges();
         drop(phase);
         // No row comes after the parse: the declaration-extent table
         // gives back its spare capacity (spec/ast.md §19.8, WP-2092).

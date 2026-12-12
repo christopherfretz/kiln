@@ -18353,3 +18353,121 @@ fn holder_charges_warm_forms_carry_through_pch_and_bmi() {
         }
     }
 }
+
+/// Producer declarations for `late_charges_settle_through_pch_and_bmi`: a
+/// function template specialization whose declared return type makes a
+/// failed deduction (`lc_g<lc::Tag>`, reduced from real code) and a
+/// variable whose initializer makes one (`lc_v`).
+const LATE_DECLS: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+namespace lc { struct Tag {}; }
+template <class T> auto lc_probe(T t) -> decltype(lc_first(t), 0);
+long lc_probe(...);
+template <class T> auto lc_g(T t) -> decltype(lc_probe(t));
+template <class T> constexpr auto lc_p(T t) -> decltype(lc_first(t), 0) { return 0; }
+constexpr long lc_p(...) { return 1; }
+constexpr long lc_v = lc_p(lc::Tag{});
+";
+
+/// Forms `lc_g<lc::Tag>` (a module's non-exported use).
+const LATE_USES: &str = "static_assert(sizeof(lc_g(lc::Tag{})) == sizeof(long));\n";
+
+/// The consumer: two readers before the late charges, the declaration
+/// that makes them (both calls now pass the step their first attempts
+/// failed at), and two readers after.
+const LATE_CONSUMER: &str = "\
+template <class T> using lc_A1 = IC<int, sizeof(decltype(lc_g(T{})))>;
+template <class T> using lc_B1 = IC<long, lc_v + 0 * sizeof(T)>;
+using lc_a1 = lc_A1<lc::Tag>;
+using lc_b1 = lc_B1<char>;
+namespace lc { int lc_first(Tag); }
+int lc_after = lc_probe(lc::Tag{});
+long lc_after_v = lc_p(lc::Tag{});
+template <class T> using lc_A2 = IC<int, sizeof(decltype(lc_g(T{})))>;
+template <class T> using lc_B2 = IC<long, lc_v + 0 * sizeof(T)>;
+using lc_a2 = lc_A2<lc::Tag>;
+using lc_b2 = lc_B2<char>;
+";
+
+/// spec/ast.md §18.14.11 (WP-5121, a late charge stays pending until the
+/// end of the unit): the producer's bits are published clear but pending
+/// on a certified `Deduction` key, in a PCH prefix or a module interface.
+/// The importing unit marks both keys `diverged`; the consumers that read
+/// the carried bits, before the late charges and after them, are charged at
+/// its end of unit, and certified in the clean twin (no `lc_first`), at
+/// compat 19 and 22, the same verdict as one whole unit, through a PCH, a
+/// module image and a module replay.
+#[test]
+fn late_charges_settle_through_pch_and_bmi() {
+    let twins = [
+        ("charged", LATE_CONSUMER.to_owned()),
+        ("clean", LATE_CONSUMER.replace("namespace lc { int lc_first(Tag); }\n", "")),
+    ];
+    let verdicts = |dump: &str| -> Vec<String> {
+        let mut v: Vec<String> = dump
+            .lines()
+            .filter_map(|l| l.strip_prefix("keys  key=alias:lc_"))
+            .filter(|l| l.contains(" rows=") && l.contains(" cert="))
+            .map(|l| {
+                let (head, rest) = l.split_once('@').unwrap();
+                let args = &rest[rest.find('<').unwrap()..=rest.find('>').unwrap()];
+                let cert = l.rsplit_once(" cert=").unwrap().1;
+                format!("{head}{args} cert={cert}")
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (world, consumer) in &twins {
+            assert!(world == &"charged" || consumer != LATE_CONSUMER, "{world}");
+            let dir = scratch(&format!("late-charges-{world}{}", &compat[15..]));
+            let header = format!("{LATE_DECLS}{LATE_USES}");
+            std::fs::write(dir.join("one.cpp"), format!("{header}{consumer}")).unwrap();
+            std::fs::write(dir.join("h.h"), &header).unwrap();
+            std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+            std::fs::write(
+                dir.join("m.cppm"),
+                format!("export module m;\nexport {{\n{LATE_DECLS}}}\n{LATE_USES}"),
+            )
+            .unwrap();
+            std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+            let run = |args: &[&str]| {
+                let o = Command::new(kilnpp())
+                    .args(args)
+                    .current_dir(&dir)
+                    .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                let (code, stderr) =
+                    (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+                assert_eq!(code, 0, "{world} {args:?}:\n{stderr}");
+                assert!(!stderr.contains("internal check failed"), "{world} {args:?}:\n{stderr}");
+                String::from_utf8_lossy(&o.stdout).into_owned()
+            };
+            let std = "-std=c++20";
+            let keys = "-fkiln-written-ref-keys";
+            let dump = [std, keys, compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
+            let one = verdicts(&run(&[&dump[..], &["one.cpp"]].concat()));
+            let cert = if *world == "clean" { "1" } else { "0" };
+            assert_eq!(one.len(), 4, "{world} {compat}: {one:#?}");
+            for line in &one {
+                assert!(line.ends_with(&format!(" cert={cert}")), "{world} {compat}: {one:#?}");
+            }
+            let _ = run(&[std, keys, compat, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let pch = verdicts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+            assert_eq!(pch, one, "{world} {compat}: PCH consumer");
+            let image = "-fkiln-bmi-image";
+            let _ = run(&[std, keys, compat, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            let via_image =
+                verdicts(&run(
+                    &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+                ));
+            assert_eq!(via_image, one, "{world} {compat}: module consumer (image)");
+            let via_replay =
+                verdicts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+            assert_eq!(via_replay, one, "{world} {compat}: module consumer (replay)");
+        }
+    }
+}
