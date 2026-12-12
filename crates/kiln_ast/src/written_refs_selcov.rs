@@ -275,6 +275,48 @@ impl SelectionCoverageIndex {
         })
     }
 
+    fn classify_spans(&mut self, ast: &Ast, entries: usize) {
+        let spans = &mut self.spans;
+        // Widest first, so that painting leaves each entry with its
+        // innermost span. An enclosing region can have exactly the same
+        // entries as a single part within it.
+        let priority = |p: &PatternPart| match p.span.part {
+            _ if is_template_parm(ast, p.decl) => 0,
+            RegionPart::Members => 1,
+            RegionPart::Body => 2,
+            RegionPart::ConstexprBody => 3,
+            _ => 4,
+        };
+        spans.sort_by_key(|p| {
+            let s = p.span;
+            (std::cmp::Reverse(s.hi - s.lo), s.lo, priority(p), p.decl, s.part, s.index)
+        });
+        self.shared.resize(spans.len(), false);
+        let mut start = 0;
+        for same_extent in spans.chunk_by(|a, b| a.span.lo == b.span.lo && a.span.hi == b.span.hi) {
+            let end = start + same_extent.len();
+            if same_extent.len() > 1 {
+                let highest = priority(&same_extent[same_extent.len() - 1]);
+                let mut entities = same_extent
+                    .iter()
+                    .filter(|p| highest != 0 && priority(p) == highest)
+                    .map(|p| entity_of(ast, p.decl));
+                if let Some(first) = entities.next()
+                    && entities.any(|d| d != first)
+                {
+                    self.shared[start..end].fill(true);
+                }
+            }
+            start = end;
+        }
+        self.innermost.resize(entries, 0);
+        for (n, &PatternPart { span: s, .. }) in spans.iter().enumerate() {
+            let hi = (s.hi as usize).min(entries);
+            let lo = (s.lo as usize).min(hi);
+            self.innermost[lo..hi].fill(n as u32 + 1);
+        }
+    }
+
     fn parts_of(&self, decl: DeclId) -> &[PatternPart] {
         self.parts.get(&decl).map_or(&[], Vec::as_slice)
     }
@@ -528,51 +570,6 @@ impl WrittenRefs {
         for decls in member_args.values_mut() {
             decls.sort_unstable();
         }
-        // Widest first, so that painting leaves each entry with its
-        // innermost span. An enclosing region can have exactly the same
-        // entries as a single part within it.
-        let priority = |p: &PatternPart| match p.span.part {
-            _ if is_template_parm(ast, p.decl) => 0,
-            RegionPart::Members => 1,
-            RegionPart::Body => 2,
-            RegionPart::ConstexprBody => 3,
-            _ => 4,
-        };
-        spans.sort_by_key(|p| {
-            let s = p.span;
-            (std::cmp::Reverse(s.hi - s.lo), s.lo, priority(p), p.decl, s.part, s.index)
-        });
-        let mut shared = vec![false; spans.len()];
-        let mut start = 0;
-        for same_extent in spans.chunk_by(|a, b| a.span.lo == b.span.lo && a.span.hi == b.span.hi) {
-            let end = start + same_extent.len();
-            if same_extent.len() > 1 {
-                let highest = priority(&same_extent[same_extent.len() - 1]);
-                let mut entities = same_extent
-                    .iter()
-                    .filter(|p| highest != 0 && priority(p) == highest)
-                    .map(|p| entity_of(ast, p.decl));
-                if let Some(first) = entities.next()
-                    && entities.any(|d| d != first)
-                {
-                    shared[start..end].fill(true);
-                }
-            }
-            start = end;
-        }
-        let mut innermost = vec![0u32; self.len()];
-        for (n, &PatternPart { span: s, .. }) in spans.iter().enumerate() {
-            let hi = (s.hi as usize).min(innermost.len());
-            let lo = (s.lo as usize).min(hi);
-            innermost[lo..hi].fill(n as u32 + 1);
-        }
-        let constraint_roots = spans
-            .iter()
-            .filter(|p| p.span.part == RegionPart::Constraint)
-            .filter_map(|&PatternPart { decl, span, .. }| {
-                Some(((decl, span.lo), constraint_root(self, ast, sm, decl, span)?))
-            })
-            .collect();
         let mut nodes = vec![false; self.len()];
         for (_, id) in self.pattern_nodes() {
             if let Some(n) = nodes.get_mut(id.index()) {
@@ -604,9 +601,6 @@ impl WrittenRefs {
             spans,
             parts,
             member_args,
-            shared,
-            constraint_roots,
-            innermost,
             nodes,
             unclassified_holders: FxHashMap::default(),
             uncovered_holders: FxHashSet::default(),
@@ -616,7 +610,17 @@ impl WrittenRefs {
             misses_at,
             misses_of,
             unit_miss,
+            ..SelectionCoverageIndex::default()
         };
+        index.classify_spans(ast, self.len());
+        index.constraint_roots = index
+            .spans
+            .iter()
+            .filter(|p| p.span.part == RegionPart::Constraint)
+            .filter_map(|&PatternPart { decl, span, .. }| {
+                Some(((decl, span.lo), constraint_root(self, ast, sm, decl, span)?))
+            })
+            .collect();
         for (id, entry) in self.iter() {
             if entry.flags & REF_DEPENDENT == 0 {
                 continue;
