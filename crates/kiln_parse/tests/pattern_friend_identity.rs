@@ -538,6 +538,9 @@ void two(int);
 void two(int) {}
 template <class T> class C8 { friend void lk(int); };
 extern \"C++\" { void lk(int); }
+template <class T> class C9 { friend void dd(int) {} };
+template <class T> class C10 { friend void dd(int); };
+void dd(int);
 ";
 
 /// WP-5134 review F3, every form: a namespace-scope declaration after a
@@ -546,7 +549,8 @@ extern \"C++\" { void lk(int); }
 /// with another class-key, the friends instantiated by a
 /// specialization before the namespace declaration (`C3<int>`), two friends
 /// of different class templates (the second joins the first), and a
-/// declaration in a linkage specification (`extern "C++"`). Not
+/// declaration in a linkage specification (`extern "C++"`), also when a
+/// friend definition of the function comes first (`dd`). Not
 /// linked: a friend definition, which keeps a first declaration of its own
 /// (as when it redeclares, `a_pattern_friend_definition_keeps_its_own_first_declaration`),
 /// a declaration of another function (`other(long)`, and the function
@@ -555,7 +559,7 @@ extern \"C++\" { void lk(int); }
 /// a friend's, would be a level deeper than the namespace template's.
 #[test]
 fn later_declarations_join_first_declaration_friends() {
-    let expected: [(&str, &[(&str, &str)]); 8] = [
+    let expected: [(&str, &[(&str, &str)]); 9] = [
         ("gfresh", &[("1:62", "1:62"), ("2:25", "2:25")]),
         ("SF", &[("1:106", "1:106"), ("3:26", "1:106")]),
         ("fdef", &[("4:42", "4:42"), ("5:6", "5:6")]),
@@ -564,6 +568,7 @@ fn later_declarations_join_first_declaration_friends() {
         ("other", &[("11:43", "11:43"), ("12:6", "12:6")]),
         ("two", &[("13:43", "13:43"), ("14:43", "13:43"), ("15:6", "13:43"), ("16:6", "13:43")]),
         ("lk", &[("17:43", "17:43"), ("18:21", "17:43")]),
+        ("dd", &[("19:43", "19:43"), ("20:44", "20:44"), ("21:6", "20:44")]),
     ];
     for compat in [19, 22] {
         let u = unit(LATER, compat);

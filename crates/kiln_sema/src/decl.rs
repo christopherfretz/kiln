@@ -13843,8 +13843,15 @@ impl Sema<'_, '_> {
     /// the first declaration of an entity `d` declares, in declaration
     /// order: the first one keys the entity (`Ast::link_after_pattern_friend`)
     /// and the others join it off the chain (`Ast::link_pattern_friend`),
-    /// before `d` becomes its latest declaration. Returns the friends linked.
+    /// before `d` becomes its latest declaration; friend definitions are
+    /// left alone. Returns the friends linked.
     fn link_after_pattern_friends(&mut self, d: DeclId, friends: &[DeclId]) -> Vec<DeclId> {
+        // A friend function definition keeps a first declaration of its own.
+        let friends: Vec<DeclId> = friends
+            .iter()
+            .copied()
+            .filter(|&x| self.kind_of(x) != DeclKind::Function || self.ast.definition(x) != Some(x))
+            .collect();
         let Some((&first, rest)) = friends.split_first() else { return Vec::new() };
         let mut linked = vec![first];
         let mut joined = Vec::new();
