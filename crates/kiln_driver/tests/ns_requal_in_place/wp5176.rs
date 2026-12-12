@@ -2,7 +2,9 @@
 
 use kiln_driver::{
     LandingReason as L, OpeningWrapSegment, RenamedHeader, SplitSegmentRefusal, SplitSide,
+    placement_certificate, respell_admissible,
 };
+use kiln_pp::IncOutcome;
 use kiln_source::{FileId, Loc};
 
 use super::member::clang;
@@ -227,6 +229,7 @@ fn a_header_refusal_names_the_failing_fate() {
             reason: L::LandingDiffers,
             retained_copy: false,
         },
+        // A replacement-list copy or argument can be stringized ([cpp.stringize]).
         Refused {
             source: "#define NAME legacy\n#define S2(x) #x\n#define S(x) S2(x)\nnamespace NAME { int a; }\nconst char *s = S(NAME);\n",
             at: "S(NAME)",
@@ -239,6 +242,7 @@ fn a_header_refusal_names_the_failing_fate() {
             reason: L::Stringized,
             retained_copy: false,
         },
+        // Pasting consumes the argument's token ([cpp.concat]).
         Refused {
             source: "#define BOTH(n) namespace n { int a; } int n##_x;\nBOTH(legacy)\n",
             at: "BOTH(legacy)",
@@ -263,12 +267,14 @@ fn a_header_refusal_names_the_failing_fate() {
             reason: L::Directive,
             retained_copy: false,
         },
+        // Changing a body token to a parameter changes substitution ([cpp.subst]).
         Refused {
             source: "#define BEGIN(acme) namespace legacy { int acme; }\nBEGIN(x)\n",
             at: "BEGIN(x)",
             reason: L::QualifierIsParameter,
             retained_copy: false,
         },
+        // Both definitions must still agree ([cpp.replace.general]/2).
         Refused {
             source: "#define OPEN namespace legacy {\n#define OPEN namespace legacy {\nOPEN int a; }\n",
             at: "OPEN int a",
@@ -297,6 +303,7 @@ fn a_header_refusal_names_the_failing_fate() {
     }
 }
 
+/// A destination identifier must survive rescanning at the invocation ([cpp.rescan]).
 #[test]
 fn written_bytes_and_rescan_at_the_invocation_are_checked() {
     for compat in ["19", "22"] {
@@ -334,6 +341,112 @@ fn header_file(fe: &FrontEnd<'_, '_>) -> FileId {
             Path::new(fe.sm.file_name(file)).file_name().is_some_and(|name| name == "lookup.h")
         })
         .unwrap()
+}
+
+/// The same bytes are active in one of two entered inclusions ([cpp.cond]).
+/// Text after `#endif` keeps the guarded case from skipping its second entry.
+const ONE_LIVE_INCLUDE: [(usize, &str, &str); 2] = [
+    (
+        0,
+        "#ifndef HEADER_ONCE\n#define HEADER_ONCE\n",
+        "#include \"lookup.h\"\n#include \"lookup.h\"\n",
+    ),
+    (
+        1,
+        "#ifdef SECOND_READ\n",
+        "#include \"lookup.h\"\n#define SECOND_READ\n#include \"lookup.h\"\n",
+    ),
+];
+
+fn inclusion_sites(fe: &FrontEnd<'_, '_>, header: &str, name: &str) -> [Loc; 2] {
+    let file = header_file(fe);
+    let offset = u32::try_from(header.find(name).unwrap()).unwrap();
+    let sites: Vec<_> = fe
+        .pp
+        .record()
+        .unwrap()
+        .incs()
+        .iter()
+        .filter(|inc| inc.file == Some(file))
+        .filter_map(|inc| match inc.outcome {
+            IncOutcome::Entered { base } => Some(base.with_offset(offset)),
+            _ => None,
+        })
+        .collect();
+    sites.try_into().expect("two entered inclusions of lookup.h")
+}
+
+#[test]
+fn macro_root_rename_accepts_the_only_live_include() {
+    for compat in ["19", "22"] {
+        for (live, guard, includes) in ONE_LIVE_INCLUDE {
+            let header = format!("{guard}#define NAME legacy\n#endif\nextern int padding;\n");
+            let source = format!("{includes}namespace NAME {{ int a = 3; }}\n");
+            let sources = Sources::new(&header, &source);
+            let mut edited = header.clone();
+            sources.check(compat, |fe| {
+                let at = inclusion_sites(fe, &header, "legacy")[live];
+                let [opening] = legacy_openings(fe).try_into().unwrap();
+                let session = split(fe, &[opening], &[whole(opening, Moved)]).unwrap();
+                assert_eq!(session.renamed_headers(), [RenamedHeader { opening, site: at }]);
+                assert_eq!(session.header_site(at), Ok(1));
+                let (file, offset) = fe.sm.offset_of(at).unwrap();
+                assert_eq!(session.header_site(fe.sm.loc(file, offset)), Ok(1));
+                let offset = offset as usize;
+                edited.replace_range(offset..offset + "legacy".len(), "acme");
+            });
+            std::fs::write(sources.0.join("lookup.h"), edited).unwrap();
+            clang(&sources, compat, &format!("{source}int main() {{ return acme::a - 3; }}"), None);
+        }
+    }
+}
+
+#[test]
+fn qualifier_edit_accepts_the_only_live_include() {
+    for compat in ["19", "22"] {
+        for (live, guard, includes) in ONE_LIVE_INCLUDE {
+            let header = format!(
+                "{guard}#define DEFINE int C::f() {{ return 9; }}\n#endif\nextern int padding;\n"
+            );
+            let source = format!(
+                "namespace legacy {{ struct C {{ static int f(); }}; }}\n{includes}\n\
+                 namespace legacy {{ DEFINE }}\nint main() {{ return legacy::C::f() - 9; }}\n"
+            );
+            let sources = Sources::new(&header, &source);
+            let mut edited = header.clone();
+            sources.check(compat, |fe| {
+                let at = inclusion_sites(fe, &header, "C::f")[live];
+                let id = fe
+                    .ast
+                    .written_refs
+                    .iter()
+                    .find_map(|(id, r)| {
+                        (r.role == RefRole::Nns && fe.sm.spelling_loc(r.range.lo) == at)
+                            .then_some(id)
+                    })
+                    .expect("macro qualifier from the live inclusion");
+                let session = RequalSession::new(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let target = NsRef::Real(legacy_openings(fe)[0]);
+                let cert = placement_certificate(&session, id, 0, target, false).unwrap();
+                assert_eq!(cert.admissible(), Ok(()));
+                assert_eq!(cert.landings.len(), 1);
+                let (file, offset) = fe.sm.offset_of(at).unwrap();
+                assert_eq!((cert.site.file, cert.site.lo), (file, offset));
+                assert_eq!(
+                    respell_admissible(&session, id, 0, target, false),
+                    Ok(vec![fe.interner.intern("legacy")])
+                );
+                edited.insert_str(cert.site.lo as usize, "legacy::");
+            });
+            std::fs::write(sources.0.join("lookup.h"), edited).unwrap();
+            clang(&sources, compat, &source, None);
+        }
+    }
 }
 
 #[test]
@@ -433,6 +546,7 @@ fn header_sites_require_a_full_record_and_one_live_file_instance() {
     }
 }
 
+/// A pragma can alter the destination macro during rescanning ([cpp.rescan]).
 #[test]
 fn a_pragma_can_change_the_destination_during_rescan() {
     let src = r#"#pragma push_macro("acme")
