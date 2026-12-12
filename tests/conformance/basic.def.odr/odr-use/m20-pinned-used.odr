@@ -1,0 +1,5 @@
+odr-use used via-specialization "H::test(type-parameter-0-0 *)" witness 12:13 in "c"
+odr-use not-used - "H::test(...)"
+odr-use not-used - "H::v"
+odr-use used named "H::test<int>(int *)" witness 12:13 in "c"
+odr-use not-used - "c"
