@@ -966,9 +966,9 @@ fields used by fewer than ~5% of decls of a kind go there.
   A member function, member function template, member class or member
   enumeration defined out of line is instantiated into its class's
   declaration and adds nothing to the opening. A member variable template
-  specialization is listed in its class. So every member of a namespace
-  opening without a `decl_extents` row is either `IMPLICIT` or has a
-  `TemplLink` whose kind is an instantiation kind.
+  specialization is listed in its class. A reader therefore recognizes an
+  instantiated entry by its `TemplLink` and instantiation kind. It does not
+  have to infer "not written" from a missing extent.
 - **Using-directives** (WP-339): `using_dirs: FxHashMap<DeclId,
   Vec<DeclId>>` records, per namespace or TU (primary context), the
   namespaces its namespace-scope `using namespace` directives nominate
