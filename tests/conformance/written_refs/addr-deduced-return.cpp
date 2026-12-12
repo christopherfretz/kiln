@@ -152,3 +152,33 @@ template <class U> struct x_addr_mc_S { template <class T> auto f(T) { return IC
 template <class R, class C, class A> R x_addr_mc_ret(R (C::*)(A));
 template <class T> using x_addr_mc_A = IC<int, decltype(x_addr_mc_ret(&x_addr_mc_S<T>::template f<T>))::value + 0>;
 static_assert(x_addr_mc_A<int>::value == want);
+
+// x_addr_ovs: an overload set of two templates with written return types
+// that stays a set after substitution (both viable for T = int), resolved
+// by the target type's parameter.
+struct x_addr_ovs;
+template <class T> IC<int, PS<T, x_addr_ovs>::value> x_addr_ovs_f(T);
+template <class T> IC<int, 9> x_addr_ovs_f(T*);
+template <class R> R x_addr_ovs_ret(R (*)(int));
+template <class T> using x_addr_ovs_A = IC<int, decltype(x_addr_ovs_ret(&x_addr_ovs_f<T>))::value + 0>;
+static_assert(x_addr_ovs_A<int>::value == want);
+
+// x_addr_ovsm: the same set of non-static member templates, through `R (C::*)(int)`.
+struct x_addr_ovsm;
+struct x_addr_ovsm_S {
+  template <class T> IC<int, PS<T, x_addr_ovsm>::value> f(T);
+  template <class T> IC<int, 9> f(T*);
+};
+template <class R, class C> R x_addr_ovsm_ret(R (C::*)(int));
+template <class T> using x_addr_ovsm_A = IC<int, decltype(x_addr_ovsm_ret(&x_addr_ovsm_S::f<T>))::value + 0>;
+static_assert(x_addr_ovsm_A<int>::value == want);
+
+// x_addr_ovsc: the same set resolved by a `static_cast` to a function pointer type.
+struct x_addr_ovsc;
+template <class T> IC<int, PS<T, x_addr_ovsc>::value> x_addr_ovsc_f(T);
+template <class T> IC<int, 9> x_addr_ovsc_f(T*);
+template <class R> R x_addr_ovsc_ret(R (*)(int));
+template <class T>
+using x_addr_ovsc_A =
+    IC<int, decltype(x_addr_ovsc_ret(static_cast<IC<int, PS<T, x_addr_ovsc>::value> (*)(int)>(&x_addr_ovsc_f<T>)))::value + 0>;
+static_assert(x_addr_ovsc_A<int>::value == want);

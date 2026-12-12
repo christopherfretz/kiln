@@ -10,4 +10,4 @@
 //@ std: c++26
 //
 import addr_deduced_return_mod;
-int use() { return am::x_addr_auto_A<int>::value + am::x_addr_auto_A<long>::value + am::x_addr_A<long>::value + am::x_addr_mf_A<long>::value + am::in_unit(); }
+int use() { return am::x_addr_auto_A<int>::value + am::x_addr_auto_A<long>::value + am::x_addr_A<long>::value + am::x_addr_mf_A<long>::value + am::x_addr_ovs_A<long>::value + am::in_unit(); }

@@ -31,5 +31,10 @@ template <class T> using x_addr_auto_A = IC<int, decltype(ret(&x_addr_auto_f<T>)
 struct x_addr_mf;
 struct x_addr_mf_S { template <class T> auto f(T) { return IC<int, PS<T, x_addr_mf>::value>(); } };
 template <class T> using x_addr_mf_A = IC<int, decltype(mret(&x_addr_mf_S::f<T>))::value + 0>;
-inline int in_unit() { return x_addr_A<int>::value + x_addr_auto_A<int>::value + x_addr_mf_A<int>::value; }
+struct x_addr_ovs;
+template <class T> IC<int, PS<T, x_addr_ovs>::value> x_addr_ovs_f(T);
+template <class T> IC<int, 9> x_addr_ovs_f(T*);
+template <class A, class R> R ovs_ret(R (*)(A));
+template <class T> using x_addr_ovs_A = IC<int, decltype(ovs_ret<T>(&x_addr_ovs_f<T>))::value + 0>;
+inline int in_unit() { return x_addr_A<int>::value + x_addr_auto_A<int>::value + x_addr_mf_A<int>::value + x_addr_ovs_A<int>::value; }
 } // namespace am

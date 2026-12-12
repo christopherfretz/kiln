@@ -7,12 +7,12 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 420  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=319 b=160 c=244 d=359 e=58 f=14 g=2603 h=43 i=980 j=81
+extent-charges: a=319 b=160 c=244 d=359 e=58 f=14 g=2609 h=43 i=983 j=81
 nested-place: construct=351 reason=60 cycle=0 dead=0
-operand-rows: made=2232 unkeyed=39 unattributed=0
-kind=alias keys=1381 complete=596 certified=584 no-account=0 rows=913 unkeyed=11 failed=41 rejected=0 diverged=3
+operand-rows: made=2248 unkeyed=39 unattributed=0
+kind=alias keys=1384 complete=596 certified=584 no-account=0 rows=929 unkeyed=11 failed=41 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 784  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 787  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=489 complete=174 certified=170 no-account=0 rows=486 unkeyed=0
@@ -40,7 +40,7 @@ kind=nttp-type keys=86 complete=60 certified=59 no-account=0 rows=101 unkeyed=5 
   unaccounted by reason: silent 0  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=669 complete=538 certified=502 no-account=0 rows=667 unkeyed=0 failed=211 rejected=0 diverged=0
+kind=partial keys=672 complete=541 certified=502 no-account=0 rows=670 unkeyed=0 failed=214 rejected=0 diverged=0
   unaccounted by role:   expr 16  member 1  nns 3  operator 14  template 2  type 13
   unaccounted by reason: silent 48  miss 130  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
@@ -814,6 +814,9 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_nt_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_ntp_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_ovn_A
+  kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_ovs_A
+  kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_ovsc_A
+  kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_ovsm_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_ovt_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_ovtp_A
   kind=alias unaccounted=1 no-account=0 tus=1 template=x_addr_warm_A

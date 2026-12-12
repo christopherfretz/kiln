@@ -42832,13 +42832,18 @@ fn constexpr_bodies_value_flip_twins() {
 }
 
 /// The keys of `addr-deduced-return.cpp` that certify in its clean twin:
-/// the address of a specialization with a written return type.
-const ADDR_WRITTEN_RETURN: [&str; 5] = [
+/// the address of a specialization with a written return type. The
+/// `x_addr_ovs*` sets keep two viable specializations after substitution,
+/// so `&f<T>` stays an overload set (the path that notes the entry once).
+const ADDR_WRITTEN_RETURN: [&str; 8] = [
     "alias:x_addr_A<int>",
     "alias:x_addr_ovtp_A<int>",
     "alias:x_addr_ntp_A<int>",
     "alias:x_addr_msp_A<int>",
     "alias:x_addr_mfp_A<int>",
+    "alias:x_addr_ovs_A<int>",
+    "alias:x_addr_ovsm_A<int>",
+    "alias:x_addr_ovsc_A<int>",
 ];
 
 /// The keys of `addr-deduced-return.cpp` charged in both twins: the
@@ -42877,9 +42882,10 @@ fn key_certs(dump: &str) -> std::collections::BTreeMap<String, bool> {
 /// alias template, through a target type ([temp.deduct.funcaddr]) and
 /// without one (`addr-deduced-return.cpp`, reduced from real code). A
 /// deduced return type (`auto`, `decltype(auto)`) keeps `&f<T>` an overload
-/// set after substitution; the verifier failed its alias key ("uncovered
-/// row without a alias mark") because the substitution noted the entry
-/// twice and the set's resolution credited it once. Under the verifier at
+/// set after substitution, as does a set of two viable specializations
+/// with written return types (`x_addr_ovs*`); the verifier failed its alias
+/// key ("uncovered row without a alias mark") because the substitution
+/// noted the entry twice and the set's resolution credited it once. Under the verifier at
 /// compat 19 and 22: with `Hold = D6` (its base reads a missed `noexcept`)
 /// every key is charged and not certified; in the clean twin (`D6C`) the
 /// written-return forms certify with a zero account and the deduced-return
