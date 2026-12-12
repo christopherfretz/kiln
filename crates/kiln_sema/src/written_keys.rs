@@ -3588,6 +3588,20 @@ impl Sema<'_, '_> {
                         fn_default_of = Some(self.ast.first(f.template));
                     }
                 }
+                // The deduction that substitutes a function template's
+                // default ends its walk: without a recording `Deduction`
+                // scope of its own (checked above), the deduction is
+                // transparent and the default belongs to the home the
+                // deduction runs in. An implicit deduction guide's
+                // deduction records no key, and inside an alias or another
+                // key the default's selections are that key's, as the
+                // deduction's own frames open no home boundary (I5,
+                // WP-5110).
+                FrameKind::DeducedArgSubstitution
+                    if fn_default_of.is_some_and(|ft| self.ast.first(f.template) == ft) =>
+                {
+                    fn_default_of = None;
+                }
                 FrameKind::LambdaSubstitution
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation

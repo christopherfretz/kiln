@@ -15551,9 +15551,16 @@ special-member, type-trait, and partial-specialization match attempts:
   `Key(scope)` (innermost recording key scope, disambiguated by stack index and
   monotonic `serial`), `Entity { entity, synth_class }` (innermost entity
   instantiation or synthesized special-member/inheriting-constructor home), or
-  `Unit` (top-level parsing/checking). In addition to synthesized member bodies,
-  lazy declaration of an implicit special member (`declare_implicit`,
-  `SynthKind::Declaring`) and an inheriting constructor's deletion check
+  `Unit` (top-level parsing/checking). A function template's default template
+  argument, substituted by a deduction, has that deduction's recording
+  `Deduction` scope as its home; a deduction without one (an implicit
+  deduction guide's, which records no key) is transparent, and the default's
+  home is the home the deduction runs in, so CTAD inside an alias template
+  places a partial specialization that a guide's default selects at the alias
+  key (WP-5110; the deduction's frames open no home boundary, I5; tests
+  `ctad-alias-default-partial`, `ctad-class-default-partial`). In addition to
+  synthesized member bodies, lazy declaration of an implicit special member
+  (`declare_implicit`, `SynthKind::Declaring`) and an inheriting constructor's deletion check
   (`find_inheriting_ctor`, `SynthKind::Inheriting`) push a `SynthContext` so
   selection attempts during lazy declaration stay owned by the class being
   declared rather than leaking to the triggering caller or enclosing template

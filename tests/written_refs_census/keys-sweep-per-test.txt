@@ -630,6 +630,7 @@ tests/conformance/written_refs/addr-deduced-return.cpp unrecorded-selection=11
 tests/conformance/written_refs/attempt-pass-region.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
+tests/conformance/written_refs/ctad-class-default-partial.cpp unrecorded-selection=2
 tests/conformance/written_refs/deduction-value-reads.cpp unrecorded-selection=2
 tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-selection=1
 tests/conformance/written_refs/discard-mark-ctad.cpp unrecorded-selection=2
