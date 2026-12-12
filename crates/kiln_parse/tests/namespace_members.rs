@@ -1903,12 +1903,16 @@ fn check_instantiated_member(
     assert_eq!(ast.templ_link(d), ast.templ_link(first), "{tag}: the member's template link");
     let (_, info) = ast.member_spec_info(d).unwrap_or_else(|| panic!("{tag}: member record"));
     assert_eq!(info.kind, kind, "{tag}: instantiation kind");
-    // The pattern member (the in-class declaration of the template's member).
-    let pattern = ast.instantiated_from(d).expect("pattern");
+    // The member's record names the pattern member (the in-class
+    // declaration of the template's member).
+    let pattern = info.instantiated_from;
     assert_eq!(Some(pattern), ast.instantiated_from(first), "{tag}: pattern member");
     assert!(ast.is_in_class_static(pattern), "{tag}: pattern is the in-class member");
-    // The out-of-line definition it was instantiated from: written in `n`.
-    let def = ast.templates.instantiated_from_map(d).expect("out-of-line definition");
+    // `instantiated_from` is the out-of-line definition it was instantiated
+    // from, written in `n`.
+    let def = ast.instantiated_from(d).expect("out-of-line definition");
+    assert_eq!(ast.templates.instantiated_from_map(d), Some(def), "{tag}");
+    assert_ne!(def, pattern, "{tag}");
     assert_eq!(ast.first(def), pattern, "{tag}: the pattern's out-of-line definition");
     assert!(ast.decl_extent(def).is_some(), "{tag}: the definition is written");
     assert_eq!(ast.decls.lexical_ctx(def), Some(n), "{tag}: written in n");

@@ -943,9 +943,9 @@ fields used by fewer than ~5% of decls of a kind go there.
   `TemplLink::MemberOfSpecialization`, as the member's explicit
   instantiation directive redeclarations do
   (`AstBuilder::share_templ_link`). So `member_spec_info(d)` is the
-  member's record, and `instantiated_from(d)` is the in-class member of the
-  pattern. The out-of-line definition `d` was instantiated from stays in the
-  sparse map (`TemplateTables::instantiated_from_map(d)`). The kind follows
+  member's record, whose `instantiated_from` is the in-class member of the
+  pattern. `instantiated_from(d)` is still the out-of-line definition `d`
+  was instantiated from, recorded in the sparse map (§8.2). The kind follows
   the rule for variable template specializations and class template
   specializations:
   - An implicit instantiation is `ImplicitInstantiation`.
@@ -5437,8 +5437,11 @@ for decls with a `TemplLink`, and a sparse map for other kinds
 decls), so every instantiated decl reaches its pattern in O(1).
 A static data member definition instantiated from the member's
 out-of-line definition shares the member's `MemberOfSpecialization`
-link, so `instantiated_from` is the in-class member, and records that
-out-of-line definition in the sparse map (§4.3, WP-5090).
+link and records that out-of-line definition in the sparse map. For a
+redeclaration (not the first declaration) with a `MemberOfSpecialization`
+link, a sparse map entry comes first, so `instantiated_from` of such a
+definition is the out-of-line definition, and `member_spec_info` gives the
+member's record with the in-class member (§4.3, WP-5090).
 A member-template parameter whose default is substituted reaches its
 pattern through the sparse map in either recording mode (WP-4637).
 An unnamed member class (`struct { T x; } m;`, an anonymous struct or
