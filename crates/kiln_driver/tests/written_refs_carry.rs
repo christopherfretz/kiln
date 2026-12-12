@@ -16925,13 +16925,14 @@ struct C : TO<C, short> { using TO::f; TO *p; };\n\
 /// `in_place_t` constructors guarded by the variable template form
 /// `is_constructible_v<_Tp, _Args...>` under an entity extent. Evaluated
 /// again under its reader, it charges what the trait reads: nothing for
-/// `int`. Under holder totality (WP-5068 rule L) `std::__optional_eq_t<n::M,
-/// n::M>` and its siblings still charge: the lookups that conversion makes
-/// leave `MA` through `std::optional<int>`'s base set, whose `BaseClause`
-/// key carries an unaccounted miss of its own (as before WP-5068), so the
-/// lookups read an uncertified base choice (spec/ast.md §18.14.11) and the
-/// keys are pinned as charged in `pre`; `post` moves `M` out of `n`, so the
-/// `n::M` keys are absent.
+/// `int`. Under holder totality (WP-5068 rule L) the lookups that
+/// conversion makes leave `MA` through `std::optional<int>`'s base set and
+/// read its base choice; its `BaseClause` key, which reads
+/// `__and_v<is_copy_constructible<int>, is_copy_assignable<int>>` (and the
+/// move pair), certifies since WP-5139 (rule R4), so in `pre` (C++17, no
+/// constrained `optional` constructors) `std::__optional_eq_t<n::M, n::M>`
+/// and its siblings are pinned as complete; `post` moves `M` out of `n`,
+/// so the `n::M` keys are absent.
 /// The value-flip control `MA : optional<DT<T>>` (`DT<int>` default
 /// constructible, `DT<long>` not, through `H<T>`'s unkeyed noexcept) still
 /// charges at both compats (at compat 22 the special member selection
@@ -17005,7 +17006,7 @@ bool eq(const std::optional<n::M> &a, const std::optional<n::M> &b) {{ return a 
             continue;
         }
         for k in keys {
-            assert_eq!(pre.get(k).map(String::as_str), Some("3 unaccounted=1"), "{compat} pre {k}");
+            assert_eq!(pre.get(k).map(String::as_str), Some("3 unaccounted=0"), "{compat} pre {k}");
         }
         let post = run("post.cpp", "-std=c++17");
         assert!(post.keys().all(|k| !k.contains("n::M")), "{compat} post: {post:?}");
