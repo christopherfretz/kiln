@@ -20651,6 +20651,43 @@ mod tests {
         });
     }
 
+    #[test]
+    fn quiet_class_frames_count_only_with_keys() {
+        for keys in [false, true] {
+            with_sema(|s| {
+                s.ast.written_refs.set_keys_on(keys);
+                let class = test_class(s, &[], &[]);
+                let quiet = s.ast.written_refs.enter_quiet();
+                assert!(s.push_inst_frame(
+                    FrameKind::ConstraintSubstitution,
+                    class,
+                    class,
+                    Loc::INVALID
+                ));
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), 0);
+                assert!(s.push_inst_frame(
+                    FrameKind::ClassInstantiation,
+                    class,
+                    class,
+                    Loc::INVALID
+                ));
+                s.pop_inst_frame();
+                s.pop_inst_frame();
+                s.ast.written_refs.leave_quiet(quiet);
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
+
+                assert!(s.push_inst_frame(
+                    FrameKind::ClassInstantiation,
+                    class,
+                    class,
+                    Loc::INVALID
+                ));
+                s.pop_inst_frame();
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
+            });
+        }
+    }
+
     /// §18.14.3: the owning frame routes rows to its scope; a real
     /// instantiation frame inside it does not; closing unlinks the frame.
     /// Keys off, nothing opens.
