@@ -137,8 +137,7 @@ impl Ast {
     /// If `fd` is not a friend declaration.
     pub fn friend_entity(&self, fd: DeclId) -> FriendEntity {
         let t = match self.decls.friend_target(fd) {
-            FriendTarget::Decl(t) => t,
-            FriendTarget::Type { owned_tag: Some(t), .. } => t,
+            FriendTarget::Decl(t) | FriendTarget::Type { owned_tag: Some(t), .. } => t,
             FriendTarget::Type { owned_tag: None, .. } => return FriendEntity::Type,
         };
         // A template stands for its pattern, as for `first`.
