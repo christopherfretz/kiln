@@ -719,7 +719,10 @@ impl Verifier<'_> {
     /// member whose address it takes. A variable named
     /// otherwise is read as a constant or bound to a reference parameter,
     /// which the walk does not tell apart, so it is not checked (module
-    /// comment); nor are unevaluated operands.
+    /// comment); nor are unevaluated operands. Nor is a reference whose
+    /// referent the address is of: a constant expression names a
+    /// reference only when it is usable in constant expressions, which
+    /// is no odr-use ([basic.def.odr]/5).
     fn arg_expr(&mut self, e: ExprId) {
         let ast = self.ast;
         let x = &ast.exprs;
@@ -729,8 +732,10 @@ impl Verifier<'_> {
             match n.kind() {
                 E::DeclRefExpr | E::MemberExpr => {
                     let d = x.decl(e);
+                    let node = ast.decls.get(d);
+                    let addr = addr && !node.ty().is_some_and(|t| ast.types.is_reference(t));
                     if x.non_odr_use(e) == NonOdrUse::None
-                        && (addr || ast.decls.get(d).kind().is_function())
+                        && (addr || node.kind().is_function())
                         && !self.pure_virtual_not_named(e)
                     {
                         self.check(d, n.loc(), OdrSite::Name);
