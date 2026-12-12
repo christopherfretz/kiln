@@ -1,7 +1,7 @@
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 struct Meta {};
-struct Other {};
+struct Other {}; int g(int); long g(long);
 template <class U> concept C0 = noexcept(W<long>()) && sizeof(U) > 0;
 template <class T> using R0A = IC<bool, C0<T>>;
 using r0a = R0A<int>;
@@ -11,5 +11,5 @@ template <class U> concept C2 = []() -> bool { return noexcept(W<long>()); }() &
 template <class U> concept C3 = ([](auto...) { return noexcept(W<long>()); })() && sizeof(U) > 0;
 template <class U> concept C4 = (sizeof(U) > 0) == noexcept(W<long>());
 template <class U> concept CC = ([](auto...) -> bool { return sizeof(int) == 4; })() && sizeof(U) > 0;
-template <class U> concept CD = sizeof(U) > 0 && requires(U u) { u + 1; } && true;
+template <class U> concept CD = sizeof(U) > 0 && requires(U u) { u + 1; } && sizeof(g(U{})) == sizeof(int);
 static_assert(!C1<int> && !C2<int> && !C3<int> && CC<int> && CD<int>);

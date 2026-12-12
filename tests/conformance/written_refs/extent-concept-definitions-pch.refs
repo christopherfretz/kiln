@@ -33,6 +33,12 @@ extent_concept_definitions_pch.h:14:66-14:67  expr  'u' -> u@extent_concept_defi
 extent_concept_definitions_pch.h:14:68-14:69  operator  '+' -> (dependent) in=CD@extent_concept_definitions_pch.h:14:28 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 extent_concept_definitions_pch.h:14:68-14:69  operator  '+' -> (builtin) spec=CD@extent_concept_definitions_pch.h:14:28 how=builtin routes=none
 extent_concept_definitions_pch.h:14:68-14:69  operator  '+' -> (builtin) key=sat:CD@extent_concept_definitions_pch.h:14:28<int> how=builtin routes=none
+extent_concept_definitions_pch.h:14:85-14:86  expr  'g' -> (dependent) in=CD@extent_concept_definitions_pch.h:14:28 held def=2+adl
+extent_concept_definitions_pch.h:14:85-14:86  expr  'g' def=g@extent_concept_definitions_pch.h:4:22
+extent_concept_definitions_pch.h:14:85-14:86  expr  'g' def=g@extent_concept_definitions_pch.h:4:35
+extent_concept_definitions_pch.h:14:85-14:86  expr  'g' -> g@extent_concept_definitions_pch.h:4:22 spec=CD@extent_concept_definitions_pch.h:14:28 adl-ns= routes=ord(::->g@extent_concept_definitions_pch.h:4:22)
+extent_concept_definitions_pch.h:14:85-14:86  expr  'g' -> g@extent_concept_definitions_pch.h:4:22 key=sat:CD@extent_concept_definitions_pch.h:14:28<int> adl-ns= routes=ord(::->g@extent_concept_definitions_pch.h:4:22)
+extent_concept_definitions_pch.h:14:87-14:88  type  'U' -> U@extent_concept_definitions_pch.h:14:17 in=CD@extent_concept_definitions_pch.h:14:28
 extent_concept_definitions_pch.h:15:16-15:18  concept  'C1' -> C1@extent_concept_definitions_pch.h:9:28 in=static_assert@extent_concept_definitions_pch.h:15:1
 extent_concept_definitions_pch.h:15:28-15:30  concept  'C2' -> C2@extent_concept_definitions_pch.h:10:28 in=static_assert@extent_concept_definitions_pch.h:15:1
 extent_concept_definitions_pch.h:15:40-15:42  concept  'C3' -> C3@extent_concept_definitions_pch.h:11:28 in=static_assert@extent_concept_definitions_pch.h:15:1
@@ -244,14 +250,15 @@ keys  key=sat:CC@extent_concept_definitions_pch.h:13:28<int> made=spec:extent_co
 keys  key=sat:CC@extent_concept_definitions_pch.h:13:28<int> root[0]=(...)()
 keys  key=sat:CC@extent_concept_definitions_pch.h:13:28<int> root[1]=sizeof(int) > 0
 keys  key=sat:CC@extent_concept_definitions_pch.h:13:28<int> unaccounted-misses=1
-keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> rows=1 unaccounted=0 cert=1
+keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> rows=2 unaccounted=0 cert=1
 keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> place=subst:alias:RD@45:26<int>
 keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> place=subst:sat:fd@47:40<int>
 keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> place=written:concept@extent_concept_definitions_pch.h:15:62
 keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> made=spec:extent_concept_definitions_pch.h:14:68-extent_concept_definitions_pch.h:14:69 operator '+' -> (builtin) spec=CD@extent_concept_definitions_pch.h:14:28 how=builtin routes=none
+keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> made=spec:extent_concept_definitions_pch.h:14:85-extent_concept_definitions_pch.h:14:86 expr 'g' -> g@extent_concept_definitions_pch.h:4:22 spec=CD@extent_concept_definitions_pch.h:14:28 adl-ns= routes=ord(::->g@extent_concept_definitions_pch.h:4:22)
 keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> root[0]=sizeof(int) > 0
 keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> root[1]=requires (int u) { }
-keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> root[2]=true
+keys  key=sat:CD@extent_concept_definitions_pch.h:14:28<int> root[2]=sizeof (g(int{})) == sizeof(int)
 keys  key=sat:f1@29:40<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f1@29:40<int> delegation=sat:C1@extent_concept_definitions_pch.h:9:28<int>
 keys  key=sat:f1@29:40<int> place=spec:expr@31:40 in=F1@31:26

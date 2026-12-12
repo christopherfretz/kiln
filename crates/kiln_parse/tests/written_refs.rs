@@ -40632,8 +40632,11 @@ fn wp5089_generic_lambda_pattern_bits_order_independent() {
 /// in a generic lambda's body under a written and a deduced return type,
 /// as the operand of a dependent atom, and as an operand no satisfaction
 /// check of `C16<int>` evaluates (conservative); then a clean lambda's body
-/// and a constraint whose operands are all dependent.
-const WP5125_CONSTRAINTS: [(&str, bool); 8] = [
+/// and two constraints whose operands are all dependent, the second
+/// through calls of overload sets (a free function found by
+/// argument-dependent lookup and a member of a constant), whose names read
+/// nothing until the satisfaction check resolves the calls.
+const WP5125_CONSTRAINTS: [(&str, bool); 9] = [
     ("noexcept(W<long>()) && sizeof(U) > 0", false),
     ("([]() -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", false),
     ("([](auto...) -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", false),
@@ -40642,6 +40645,7 @@ const WP5125_CONSTRAINTS: [(&str, bool); 8] = [
     ("sizeof(U) > 100 && noexcept(W<long>())", false),
     ("([](auto...) -> bool { return sizeof(int) == 4; })() && sizeof(U) > 0", true),
     ("sizeof(U) > 0 && requires(U u) { u + 1; } && true", true),
+    ("sizeof(U) > 0 && sizeof(g(U{})) == sizeof(m.h(U{}))", true),
 ];
 
 /// WP-5125: the readers of `C16<int>` in `wp5125_source`, as `(use,
@@ -40678,8 +40682,11 @@ fn wp5125_source(
         "\
 template <class T, T V> struct IC {{ static constexpr T value = V; }};
 template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
-struct Meta {{}};
+struct Meta {{ int h(int) const; long h(long) const; }};
 struct Other {{}};
+int g(int);
+long g(long);
+constexpr Meta m{{}};
 "
     );
     let primer_decl = "constexpr bool primer = noexcept(W<long>());\n";
@@ -40737,7 +40744,7 @@ fn wp5125_certified(dump: &str, key: &str) -> Option<bool> {
 /// satisfaction key `sat:C16<int>` charge; a template constrained by the
 /// concept charges through its satisfaction key `sat:f<int>`. The clean
 /// lambda's concept-id readers stay complete, and the readers of the
-/// constraint whose operands are all dependent stay certified (but the
+/// constraints whose operands are all dependent stay certified (but the
 /// nested requirement's and the abbreviated template's, which their
 /// requires-expression and invented parameter charge by themselves).
 #[test]

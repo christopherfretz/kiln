@@ -18131,7 +18131,16 @@ impl Sema<'_, '_> {
                     return;
                 }
                 let node = self.ast.exprs.get(x);
-                if !(node.is_instantiation_dependent()
+                // An overload set's name (the callee of a call whose
+                // arguments depend) reads nothing by itself: the call's
+                // resolution is the satisfaction key's substitution. Its
+                // operands (a member's object expression) are walked.
+                let overload_set = matches!(
+                    node.kind(),
+                    ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr
+                );
+                if !(overload_set
+                    || node.is_instantiation_dependent()
                     || node.is_type_dependent()
                     || node.is_value_dependent())
                 {
