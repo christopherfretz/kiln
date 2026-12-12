@@ -39713,10 +39713,12 @@ fn wp5058_var_init_structured_binding_size_charges() {
 /// implicit base or member initialization runs (`EA2`, `EA4`); a default
 /// member initializer calling a lambda (`EL`), a function template
 /// specialization (`EM1`), a constexpr function (`EM2`) or a static member
-/// function (`EM3`); a written mem-initializer (`EQ1`). Each variable row
-/// agrees with the key reading the same construction directly (`KA2`,
-/// `KL`, `KQ1`), and so does each clean twin (`CA2`/`CKA2`, `CL`/`CKL`,
-/// `CM1`/`CKM1`, `CQ1`/`CKQ1`; the lambda is conservative on both paths).
+/// function (`EM3`); a written mem-initializer (`EQ1`); a virtual override
+/// called through a base reference (`EV`), which the construction's virtual
+/// members reach. Each variable row agrees with the key reading the same
+/// construction directly (`KA2`, `KL`, `KQ1`, `KV`), and so does each clean
+/// twin (`CA2`/`CKA2`, `CL`/`CKL`, `CM1`/`CKM1`, `CQ1`/`CKQ1`, `CEV`/`CKV`;
+/// the lambda is conservative on both paths).
 /// At both compat levels, under the verifier.
 #[test]
 fn wp5115_var_init_nsdmi_noexcept_charges() {
@@ -39724,9 +39726,12 @@ fn wp5115_var_init_nsdmi_noexcept_charges() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-nsdmi.cpp");
     let charged = [
         "E1", "T1", "K1", "E2", "E3", "E4", "E5", "CE1", "EA2", "EA4", "KA2", "EL", "KL", "EM1",
-        "EM2", "EM3", "EQ1", "KQ1", "CL", "CKL",
+        "EM2", "EM3", "EQ1", "KQ1", "CL", "CKL", "EV", "KV",
     ];
-    let complete = ["CE2", "CE3", "CA2", "CA4", "CKA2", "CM1", "CKM1", "CM2", "CM3", "CQ1", "CKQ1"];
+    let complete = [
+        "CE2", "CE3", "CA2", "CA4", "CKA2", "CM1", "CKM1", "CM2", "CM3", "CQ1", "CKQ1", "CEV",
+        "CKV",
+    ];
     // A variable row and the key reading the same construction directly.
     let agree = [
         ("EA2", "KA2"),
@@ -39738,6 +39743,8 @@ fn wp5115_var_init_nsdmi_noexcept_charges() {
         ("CL", "CKL"),
         ("CM1", "CKM1"),
         ("CQ1", "CKQ1"),
+        ("EV", "KV"),
+        ("CEV", "CKV"),
     ];
     for compat in [19, 22] {
         for (size, v) in [("int", 2), ("long", 1)] {
@@ -39755,6 +39762,7 @@ static_assert(em2::value == {v} && em3::value == {v} && eq1::value == {v} && kq1
 static_assert(ca2::value == 2 && ca4::value == 2 && cka2::value == 2 && cl::value == 1);
 static_assert(ckl::value == 1 && cm1::value == 1 && ckm1::value == 1 && cm2::value == 1);
 static_assert(cm3::value == 1 && cq1::value == 1 && ckq1::value == 1);
+static_assert(ev::value == {v} && kv::value == {v} && cev::value == 1 && ckv::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("var_init_nsdmi.cpp", &twin, compat);

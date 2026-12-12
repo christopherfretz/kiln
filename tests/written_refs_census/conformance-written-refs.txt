@@ -7,12 +7,12 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 409  unswept:spec-replay 2
 written-rows-under-declared-performer=38
-extent-charges: a=324 b=172 c=246 d=361 e=47 f=14 g=2600 h=43 i=985 j=83
+extent-charges: a=324 b=173 c=247 d=362 e=47 f=14 g=2600 h=43 i=987 j=83
 nested-place: construct=346 reason=60 cycle=0 dead=0
-operand-rows: made=2165 unkeyed=39 unattributed=0
-kind=alias keys=1398 complete=607 certified=595 no-account=0 rows=839 unkeyed=11 failed=41 rejected=0 diverged=3
+operand-rows: made=2167 unkeyed=39 unattributed=0
+kind=alias keys=1402 complete=609 certified=597 no-account=0 rows=839 unkeyed=11 failed=41 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 790  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 792  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=489 complete=174 certified=170 no-account=0 rows=486 unkeyed=0
@@ -134,6 +134,7 @@ unaccounted leaves by template family:
   kind=sat unaccounted=0 no-account=4 tus=1 template=f(A)::(anonymous class)::operator()
   kind=alias unaccounted=3 no-account=0 tus=2 template=AH
   kind=alias unaccounted=3 no-account=0 tus=2 template=AP
+  kind=alias unaccounted=3 no-account=0 tus=3 template=EV
   kind=alias unaccounted=3 no-account=0 tus=3 template=FT
   kind=alias unaccounted=3 no-account=0 tus=1 template=KSl
   kind=alias unaccounted=3 no-account=0 tus=1 template=KTrC
@@ -190,7 +191,6 @@ unaccounted leaves by template family:
   kind=alias unaccounted=2 no-account=0 tus=1 template=Ctor2
   kind=alias unaccounted=2 no-account=0 tus=1 template=Cv
   kind=alias unaccounted=2 no-account=0 tus=1 template=DC
-  kind=alias unaccounted=2 no-account=0 tus=2 template=EV
   kind=alias unaccounted=2 no-account=0 tus=2 template=Empty2
   kind=alias unaccounted=2 no-account=0 tus=2 template=EqTriv
   kind=alias unaccounted=2 no-account=0 tus=2 template=FL
@@ -650,6 +650,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=KE
   kind=alias unaccounted=1 no-account=0 tus=1 template=KL
   kind=alias unaccounted=1 no-account=0 tus=1 template=KQ1
+  kind=alias unaccounted=1 no-account=0 tus=1 template=KV
   kind=alias unaccounted=1 no-account=0 tus=1 template=LA
   kind=alias unaccounted=1 no-account=0 tus=1 template=LB
   kind=alias unaccounted=1 no-account=0 tus=1 template=LC

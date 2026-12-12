@@ -23,9 +23,12 @@
 // default member initializer that calls a lambda (`EL`, key `KL`), a
 // function template specialization (`EM1`), a constexpr function (`EM2`)
 // or a static member function (`EM3`); and a written mem-initializer
-// (`EQ1`, key `KQ1`). Their clean twins agree with the key path: complete
-// (`CA2`, `CA4`, `CM1`-`CM3`, `CQ1`, keys `CKA2`, `CKM1`, `CKQ1`), except
-// the lambda, which both paths charge (conservative, `CL`, key `CKL`).
+// (`EQ1`, key `KQ1`); and a virtual override that the default member
+// initializer calls through a base reference, since a construction runs
+// every virtual member of its class (`EV`, key `KV`). Their clean twins
+// agree with the key path: complete (`CA2`, `CA4`, `CM1`-`CM3`, `CQ1`,
+// `CEV`, keys `CKA2`, `CKM1`, `CKQ1`, `CKV`), except the lambda, which both
+// paths charge (conservative, `CL`, key `CKL`).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-nsdmi.refs
@@ -139,6 +142,17 @@ template <class T> using EQ1 = IC<int, wq1<T>>;
 using eq1 = EQ1<int>;
 template <class T> using KQ1 = IC<int, Q1<int>().v + 0 * sizeof(T)>;
 using kq1 = KQ1<int>;
+struct VB { constexpr virtual bool f() const { return false; } };
+struct VD : VB {
+  constexpr bool f() const override { return noexcept(W<long>()); }
+};
+constexpr bool callf(const VB& b) { return b.f(); }
+template <class U> struct V1 { int v = callf(VD()) ? 1 : 2; constexpr V1() {} };
+template <class T> constexpr int wv = V1<int>().v;
+template <class T> using EV = IC<int, wv<T>>;
+using ev = EV<int>;
+template <class T> using KV = IC<int, V1<int>().v + 0 * sizeof(T)>;
+using kv = KV<int>;
 
 // ... and their clean twins, which agree with the key path.
 template <class U> struct CA1 {
@@ -187,3 +201,10 @@ template <class T> using CQ1 = IC<int, cwq1<T>>;
 using cq1 = CQ1<int>;
 template <class T> using CKQ1 = IC<int, CQ1s<int>().v + 0 * sizeof(T)>;
 using ckq1 = CKQ1<int>;
+struct CVD : VB { constexpr bool f() const override { return true; } };
+template <class U> struct CV1 { int v = callf(CVD()) ? 1 : 2; constexpr CV1() {} };
+template <class T> constexpr int cwv = CV1<int>().v;
+template <class T> using CEV = IC<int, cwv<T>>;
+using cev = CEV<int>;
+template <class T> using CKV = IC<int, CV1<int>().v + 0 * sizeof(T)>;
+using ckv = CKV<int>;
