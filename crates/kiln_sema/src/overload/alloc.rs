@@ -272,7 +272,11 @@ impl Sema<'_, '_> {
             let expected = self.ast.types.function(QualType::VOID, &want, info, ExcSpec::None);
             let collecting = self.push_attempt_collector();
             let res = self.deduce_decl(found, None, expected, loc);
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             self.propagate_selection_attempts(attempts);
             res.ok()?
         } else {

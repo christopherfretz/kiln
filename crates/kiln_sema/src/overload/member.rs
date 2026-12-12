@@ -585,7 +585,11 @@ impl Sema<'_, '_> {
             (c.func(), c.found)
         });
         self.end_set(set);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let Some((d, f)) = won else {
             self.discard_explicit_nttp_resolutions(m.targs);
             self.stash_expr_attempts(x, attempts);

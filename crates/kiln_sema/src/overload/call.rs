@@ -312,7 +312,11 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let r = self
             .resolve_unresolved_call_inner(callee, named, addr, args, braced, &mut facts, explain);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if let Some(w) = wref {
             let head = self.ast.exprs.get(named).loc();
             let perf = crate::performer::Performer::written_expr(w, head);
@@ -683,7 +687,7 @@ impl Sema<'_, '_> {
     /// spec/sema-overload.md §2.3), else a non-viable candidate that
     /// keeps the deduction failure for its note (§10.4).
     #[allow(clippy::too_many_arguments, reason = "add_candidate's parts and the template's")]
-    pub(crate) fn add_template_candidate(
+    pub(crate) fn add_template_candidate_body(
         &mut self,
         set: &mut OverloadCandidateSet,
         ft: DeclId,

@@ -432,7 +432,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// references (`REF_DEPENDENT_CALL`, `REF_CALL_HELD` in `extra_flags`).
 /// Version 317 (WP-5118) carries the substitution keys' spelling records
 /// (`subst_key_spelling`) in written references.
-pub(crate) const FORMAT_VERSION: u32 = 317;
+/// Version 318 (WP-5127) adds `OverloadCandidateSet::dm_discarded`, the
+/// debug check that no candidate of a discarded trial is viable at
+/// selection (spec/ast.md §18.14.14).
+pub(crate) const FORMAT_VERSION: u32 = 318;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -479,6 +482,9 @@ fn excluded(args: &Args) -> Args {
         written_refs: d.written_refs,
         written_ref_keys: d.written_ref_keys,
         written_ref_marks: d.written_ref_marks,
+        // The use graph of the discarded-only marks is the consumer's own
+        // (spec/ast.md §18.14.14): a prefix carries none of it yet.
+        discard_check: d.discard_check,
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,

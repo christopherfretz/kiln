@@ -468,6 +468,7 @@ impl Sema<'_, '_> {
                     {
                         let start = c.ics.start as usize;
                         set.cands.truncate(n);
+                        set.dm_discarded.retain(|&i| (i as usize) < n);
                         set.ics.truncate(start);
                     }
                 }

@@ -54,9 +54,25 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
     Out {
         code: o.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
         stderr,
     }
+}
+
+/// A dump without its discarded-only marks and their census counts
+/// (spec/ast.md §18.14.14). A PCH or module image does not carry the use
+/// graph yet, so keys imported from one stay unmarked (fail closed) while
+/// a textual include marks them; every other line must still match, and
+/// the conformance goldens pin the marks.
+fn without_discard_marks(dump: &str) -> String {
+    let mut out = String::with_capacity(dump.len());
+    for l in dump.lines() {
+        if !l.contains(" discarded-only=") && !l.starts_with("census-discarded-only-") {
+            out.push_str(l);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 #[test]
@@ -787,7 +803,6 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
         return false;
     }
     let Some((name, _)) = owner.rsplit_once('@') else { return false };
-    let deduce = format!("deduce:{name}(");
     let parents = |child: &str| -> Vec<&str> {
         dump.lines()
             .filter_map(|l| l.strip_prefix("keys  key=")?.split_once(" place=subst:"))
@@ -807,7 +822,7 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
         if !seen.insert(h) {
             continue;
         }
-        if h.starts_with(&deduce) {
+        if deduction_of(h, name) {
             let summary = format!("keys  key={h} rows=");
             if dump.lines().any(|l| {
                 l.starts_with(&summary)
@@ -817,6 +832,29 @@ fn nested_key_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool
             }
         }
         todo.extend(parents(h));
+    }
+    false
+}
+
+/// Whether `header` is a deduction key of function template `name`
+/// (`ns::f`, `C::f`). A member template of a class template specialization
+/// is keyed with its class's arguments (`deduce:C<int>::f(`), which a
+/// keys-off miss's owner does not name (`C::f`).
+fn deduction_of(header: &str, name: &str) -> bool {
+    let Some(rest) = header.strip_prefix("deduce:") else { return false };
+    if rest.strip_prefix(name).is_some_and(|args| args.starts_with('(')) {
+        return true;
+    }
+    let mut depth = 0u32;
+    let mut pattern = String::new();
+    for ch in rest.chars() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            '(' if depth == 0 => return pattern == name,
+            _ if depth == 0 => pattern.push(ch),
+            _ => {}
+        }
     }
     false
 }
@@ -9562,7 +9600,7 @@ fn kiln_verified(dir: &Path, args: &[&str]) -> Out {
     assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
     Out {
         code: o.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
         stderr,
     }
 }
@@ -9829,7 +9867,7 @@ struct M {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -10409,7 +10447,7 @@ static_assert(UsingAndOwnAfter<BaseM>{}.dmi == 8);
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -10660,7 +10698,7 @@ fn wp4843_member_template_default_dependent_nns_pch_and_bmi_round_trip() {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -12872,7 +12910,7 @@ fn bmi_delegation_account_reconciles_and_reverses_on_commit() {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13436,7 +13474,7 @@ HoldSize<double> hs_cold;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13640,7 +13678,7 @@ HPack<double> hk_cold;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -13853,7 +13891,7 @@ extern template legacy::Val legacy::vt<legacy::Alt>;
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -14081,7 +14119,7 @@ static_assert(a && !b && !c && d && e && f && g && h);
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };
@@ -14420,7 +14458,7 @@ static_assert(UseFn<int>::value && !UseFn<long>::value);
             .unwrap();
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
         }
     };

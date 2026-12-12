@@ -2325,6 +2325,7 @@ keys  key=base-clause:SQC@154:27<long> root[0]=Pick<__is_same(TAC<long>, Meta), 
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 fail=sema_no_member at=180:52
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 place=spec:expr@182:42 in=And<SN<long>>@182:27
+keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 discarded-only=candidate:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0>@180:25 for=spec:expr@182:42 in=And<SN<long>>@182:27@182:42
 keys  key=deduce:and_fn(int) -> IC<bool, (<dependent type>)type-parameter-0-0::value> template<type-parameter-0-0><SN<long>>#signature/e1 unaccounted-misses=1
 keys  key=default:DefA@289:44<long>#1 rows=0 unaccounted=0 cert=0
 keys  key=default:DefA@289:44<long>#1 delegation=alias:TA@72:26<long>

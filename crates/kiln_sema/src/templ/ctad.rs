@@ -2193,7 +2193,11 @@ impl Sema<'_, '_> {
         let out = self.deduce_ctad_guides(
             declared, args, braced, how, init, loc, name_loc, name, tmpl, &guides,
         );
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_selection_attempts(attempts);
         out
     }

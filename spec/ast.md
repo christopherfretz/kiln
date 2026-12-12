@@ -12894,6 +12894,10 @@ target identity with a numeric account reverses the charge (§18.14.11,
 §18.14.12; WP-4998).
 No key is committed inside a tentative parse that is then rolled back
 past its template (debug-asserted).
+A rollback also makes the use graph of the discarded-only marks forget
+what it dropped or let be reused, by going live, and clears the marks
+(§18.14.14). The graph is not carried: a carried key has no node and is
+never marked.
 
 **PCH snapshot.** The section (§18.10.1) carries `keys_on` (whether the
 producer recorded keys), the keys and rows as they are, the roots (one
@@ -13040,6 +13044,13 @@ keys (<n> files)`, `unrecorded  module <key> keys (<main file's base
 name>, <n> files)`, `unrecorded  module <key> keys left out (<k> keys,
 <r> rows)`. With keys off the dump is byte-identical to the dump without
 the keyed table, and with keys on it differs only by these lines.
+A key with a discarded-only mark (§18.14.14) has one more line per named
+root after its other lines, `keys  key=<...> discarded-only=candidate:<the
+candidate exactly as a `deduce:` key header prints the function>@<its first declaration's
+position> for=<the place as an attempt line prints it>@<the call's
+position>`, the last one ending in ` more=<n>` when roots are not named;
+the census dump adds `census-discarded-only-keys`, `-roots`, `-more` and
+`-unplaced`.
 
 ```
 22:59-22:61  operator  '<<' -> a::operator<<@15:5 key=partial:shl@22:27<a::X, void> how=adl
@@ -13155,6 +13166,20 @@ validation, a unit without keys), `crates/kiln_parse/tests/written_refs.rs`
 snapshot made without keys is a `PrefixKeys` gap and one made with keys
 is none; a module unit compiled without keys is a `ModuleKeys` gap and
 one compiled with them is none).
+
+The discarded-only marks (§18.14.14) add the `discard-mark-*` files of
+`tests/conformance/written_refs/` (the reduced request and its contrast,
+a viable loser, memo twins in both orders through a class, a function
+template specialization, the satisfaction cache, an alias, a partial
+specialization match and a variable template, a candidate discarded in
+one call and viable in another in both orders, nesting both ways,
+candidates tried in a discarded template's default argument, a class
+instantiated in a trial and used later, operators, constructor and
+conversion sets, guides, seventeen roots, two candidates that differ
+only in their return type, the two pinned limits, the unchanged account,
+two PCH files and a module unit with its image), the rollback rule and the
+selection check in `crates/kiln_sema/src/discard_marks.rs`, and the
+two-pass harness (`cargo xtask written-refs discard-check`).
 
 Stage 1 adds: in `written_refs_subst.rs`, the slot size, roots committed
 with their keys (an empty root, a refused commit, truncation) and the
@@ -15329,7 +15354,11 @@ special-member, type-trait, and partial-specialization match attempts:
   module-private `NotedAttempt { key, home }` (stamped only by `stamp_attempt`
   at note/completion time, or restamped by `rehome` at a keyless key-scope
   close). Propagation, stashing, taking, draining, and merging preserve that
-  stamp. A single sink `Sema::sink_attempt` (holding the only call to
+  stamp. A discarded trial of §18.14.14 rides the same buffers as a
+  `NotedTrial { trial, home }` beside the attempts (`AttemptBuf`), stamped
+  by `stamp_trial` or restamped by `rehome_trial`, and is placed by the
+  same sink rules (`sink_trial`); a site that drops its buffer drops the
+  trial, which leaves its keys unmarked. A single sink `Sema::sink_attempt` (holding the only call to
   `Ast::link_attempt(place, key, owner)` in `kiln_sema` outside tests) routes
   solely by the attempt's carried stamp and rejects any place whose owning
   entity does not match, any stale key scope, or any invalid restamp
@@ -16108,6 +16137,163 @@ pack with a `decltype` element and a root type, the run start and the
 `order_dependent` flag); and `kiln_ast`'s
 `subst_spellings_round_trip_and_validation` (carriage, the flag and the
 run start included, the keyless drop, classification, corrupt records).
+
+#### 18.14.14 Discarded-only marks (WP-5127)
+
+A **discarded-only mark** on a key says that every use of the key in the
+unit is inside the trial of an overload candidate that resolution then
+removed from the viable set (failed deduction or substitution,
+unsatisfied constraints, no conversion), and names the outermost such
+candidates and the calls they were tried for. Downstream refactoring
+tooling that compares the keys of a unit before and after an edit uses
+it to tell a key that only a discarded candidate formed from a real
+change. The mark adds information only: keys, rows, attempts, places,
+charges and certification are the same with and without it, and the
+dump with marks minus its `discarded-only=` lines and its
+`census-discarded-only-` lines is byte-identical to the dump with
+`-fkiln-discard-marks=off`.
+
+A mark never implies that the discarded trial had no effect beyond its
+keys: the instantiations a trial forced (a class completed, a
+specialization's signature built) stay real, and whatever they formed
+outside the marked keys is live. Comparing the outcomes of the two
+compilations stays the consumer's backstop.
+
+**The use graph.** The mark is decided once, at the end of the unit, by
+liveness over a use graph, so it does not depend on the order in which
+memoized work was first formed and later reused. A node is a trial (one
+attempt to add one candidate to one candidate set), a memoized entity (a
+class template specialization's definition, a function template
+specialization's signature) or a key scope, bound to the key it commits.
+A node is live or dead; it only goes from dead to live. An edge `a -> b`
+says that whatever uses `a` uses `b`. The **context** of a point is
+`Live` or a node, derived from a stack of entries (trial, frame,
+bracket) stamped with the depths of the instantiation frames, the key
+scopes, the implicit-member synthesis stack and the constant-evaluation
+stack at their push: no trial open is `Live`; a synthesis or
+constant-evaluation boundary above the top entry is `Live`; a key scope
+above the top entry is that scope's node (`Live` without one); otherwise
+the top entry's context. A use reported under `Live` makes its target
+live, with everything reachable from it; under a node it adds the edge.
+The graph is transient (no snapshot field).
+
+- **T (trials).** The four candidate funnels (`add_candidate`,
+  `add_template_candidate`, `add_conversion_candidate`,
+  `add_conversion_template_candidate`, spec/sema-overload.md §10.1)
+  each bracket their body with a trial; its node is made the first time
+  something is reported under it. At the close, a trial that pushed at
+  least one candidate, none of them viable, is **discarded**: nothing
+  uses its node. Otherwise (a viable candidate, a loser included, or
+  nothing pushed) it is a conduit: an edge from the context it opened in
+  to its node. In debug builds selection asserts that no candidate of a
+  trial recorded as discarded is viable (`best_viable`).
+- **F (frames).** An instantiation frame pushed inside a trial: a class
+  instantiation or member class is the class's entity node (rule E);
+  the substitution steps re-run at every use (deduced, explicit and
+  prior argument substitution, default template argument, partial
+  specialization deduction, alias template, constraint check and
+  substitution, concept check, requirement instantiation) are
+  transparent; every other kind (member function, function body,
+  exception specification, default member initializer, static data
+  member, variable template initializer, lambda, deduction guide,
+  enumeration, default function argument, and any kind added later) is
+  an opaque `Live` entry.
+- **E (entities).** Instantiating a class specialization's definition
+  (`instantiate_class_as`, before its extent opens) or a function
+  template specialization's signature (`get_function_spec_signature`,
+  `finish_function_spec_explicit`) inside a trial brackets the work
+  with the entity's node, found by declaration. Every completion request
+  (`link_completion_as`) and every specialization memo hit
+  (`probe_function_spec_memo`) reports a use of the entity. An entity
+  with no node is live.
+- **S (key scopes).** A scope opened inside a trial under a node context
+  gets a node, used by that context; a scope for an identity that has a
+  key uses the key's node (none: live); a variable-initializer or
+  constant-evaluation-body scope gets none. At the close a new key is
+  bound to the scope's node; an identity whose key was live makes the
+  node live; one whose key was dead joins the two nodes (an edge each
+  way); a close without a key makes the node live, except a deduction
+  that succeeded, failed, was rejected or ran to its end with failed
+  associated constraints and no evidence, which stays a conduit (an
+  aborted deduction is live). Every attempt stamp (`stamp_attempt`)
+  reports a use of its key.
+- **Z (end of unit).** After the unit's last instantiation, before the
+  table is verified, dumped or carried: a trial still open is live; the
+  **roots** are the discarded trials whose context is live (a discarded
+  trial under a dead context hangs under it, and its keys name the outer
+  root); a key whose node is dead and reached from a root is marked.
+
+Whatever the rules do not cover is live, and live means unmarked: a
+wrong mark would turn a real change into evidence, a missing one only
+loses precision. Candidates that do not go through the four funnels
+(built-in candidates, surrogate call functions, the address of an
+overload set, deduction outside a candidate set) open no trial; their
+keys belong to the enclosing context. Speculation that is not overload
+resolution (a failed partial specialization match, a false
+requires-expression) is not a discarded candidate. Two limits are pinned
+by tests so that lifting one shows: (1) the keys of a variable template's
+initializer and (2) those formed in an opaque frame (a member function
+body) are live even inside a discarded trial.
+
+**Roots and places.** A root is recorded as `DiscardTrial { candidate,
+place, at }`: the candidate's first declaration (for a function
+template, its pattern), the place of the call as attempts name it
+(§18.14.12) and the candidate set's location. The trial's place goes
+through the attempts' sink as a `NotedTrial` beside `NotedAttempt`
+(§18.14.12) and must resolve to the same `SelectionPlace` record the
+call's attempts use; a buffer that drops a trial leaves it without a
+place. A key reached by a root without a live place is not marked (fail
+closed) and the root is counted (`census-discarded-only-unplaced`). Up
+to 16 roots are named per key, in trial order; the rest are counted
+(` more=<n>`). A consumer that has to check every call treats a mark
+with unnamed roots as a gate.
+
+**Rollback.** At a rollback of the table (§18.14.5) every node bound to
+a key at or above the lowest key index the rollback dropped, and every
+entity node of a declaration above its mark, goes live and loses its
+binding; a trial whose candidate is above the mark goes live, and a
+trial place the rollback dropped is forgotten. A surviving key that was
+renumbered has no node, which reads as live. The graph forgets by going
+live; it never rebinds. Marks already set are cleared by a rollback.
+
+**Carriage.** A PCH or a module image does not carry the use graph yet:
+a key carried from a prefix or an image has no node, so it is live in
+the consumer and never marked (fail closed), and neither section holds
+marks. `discard-mark-pch-trial-in-prefix.cpp` and
+`discard-mark-pch-use-in-prefix.cpp` pin it for a PCH (the prefix's keys
+unmarked, the unit's own trial marked), and
+`discard-mark-module-image.cpp` for a module image (the importer shows
+the unit's partial-match key unmarked; `discard-mark-module-unit.cpp`
+pins the same unit's own dump, where it is marked), until the dead
+subgraph is carried. An import that replays the unit (a kind-1 module
+file, which has no image) re-forms its trials and marks the key as the
+unit's own dump does, so the image test is a SKIP under `--bmi-kind 1`
+(`requires: bmi-image`, spec/harness.md).
+
+**API.** `subst_discard_marks(key)` (the `(key, root)` pairs, empty when
+not marked), `subst_discard_more(key)` (roots not named),
+`discard_trial(id)`, `discard_candidate_designator(id)` (the candidate in
+exactly the function key form a `deduce:` key header prints, return
+type, template head and requires-clause included, then `@` and the
+position of its first declaration; two overloads that differ only in
+their return type get distinct designators,
+`discard-mark-return-type-designators.cpp`),
+`subst_discard_marked_len()`.
+
+**Driver.** On whenever keys are (`-fkiln-written-ref-keys`); the hidden
+`-fkiln-discard-marks=off` turns it off. The two-pass check runs with
+`-fkiln-discard-trials-log=<path>` (the first pass writes the identity
+of every trial, `D|` when it was discarded and `V|` when it was viable,
+sorted) and `-fkiln-discard-trials-skip=<path>` (the second pass reads
+the log and skips every trial that was discarded and never viable,
+leaving a non-viable placeholder candidate in its set); a key marked by
+the first pass must be absent from the second (`cargo xtask
+written-refs discard-check`).
+
+**Verifier.** A marked key exists; every named root has a candidate
+declaration at or below the table's declarations and a live place; no
+key has unnamed roots without a named one; the marks are sorted and
+unique.
 
 ### 18.15 Token-less selections (WP-3706)
 

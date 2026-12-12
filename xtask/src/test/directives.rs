@@ -349,6 +349,10 @@ pub struct TestSpec {
     /// test's program must find the undefined-behaviour and address sanitizer runtimes (compiler-rt);
     /// otherwise the test is a SKIP. The runner probes for them.
     pub requires_sanitizer_runtime: bool,
+    /// `requires: bmi-image`: the test's module files must be able to carry
+    /// a declaration image, so it is a SKIP under `--bmi-kind 1`, whose
+    /// kind-1 files carry none and are imported by replay.
+    pub requires_bmi_image: bool,
     /// `verify`: the outcome is clang's `-verify` check of the test's
     /// `expected-*` comments, under the compiler and the oracle.
     pub verify: bool,
@@ -620,6 +624,7 @@ struct Parser {
     requires_target: Option<String>,
     requires_host: Option<String>,
     requires_sanitizer_runtime: bool,
+    requires_bmi_image: bool,
     /// Line of `verify` (0: absent).
     verify_line: usize,
     /// Line of the first `diag:` / `strict-diags` (0: none).
@@ -712,6 +717,7 @@ impl Parser {
             requires_target: None,
             requires_host: None,
             requires_sanitizer_runtime: false,
+            requires_bmi_image: false,
             verify_line: 0,
             diag_line: 0,
             requires_clang: None,
@@ -1248,8 +1254,8 @@ impl Parser {
     fn requires_directive(&mut self, line: usize, value: &str) {
         let usage = format!(
             "expected `requires: target-<arch>` (<arch> one of {}), `requires: clang>=X[.Y[.Z]]`, \
-             `requires: clang<X[.Y[.Z]]`, `requires: llvm>=N`, `requires: llvm<N` or \
-             `requires: sanitizer-runtime`",
+             `requires: clang<X[.Y[.Z]]`, `requires: llvm>=N`, `requires: llvm<N`, \
+             `requires: sanitizer-runtime` or `requires: bmi-image`",
             TARGET_ARCHES.join(" ")
         );
         if value == "sanitizer-runtime" {
@@ -1257,6 +1263,11 @@ impl Parser {
                 self.err(line, "duplicate `requires: sanitizer-runtime`");
             }
             self.requires_sanitizer_runtime = true;
+        } else if value == "bmi-image" {
+            if self.requires_bmi_image {
+                self.err(line, "duplicate `requires: bmi-image`");
+            }
+            self.requires_bmi_image = true;
         } else if let Some(f) = value.strip_prefix("host-") {
             if !HOST_FEATURES.contains(&f) {
                 self.err(
@@ -1662,6 +1673,7 @@ impl Parser {
             requires_target: self.requires_target,
             requires_host: self.requires_host,
             requires_sanitizer_runtime: self.requires_sanitizer_runtime,
+            requires_bmi_image: self.requires_bmi_image,
             verify,
             requires_clang: self.requires_clang,
             requires_clang_below: self.requires_clang_below,
@@ -2042,6 +2054,16 @@ mod tests {
         assert!(!ok("//@ expect: run\n").requires_sanitizer_runtime);
         let e = errs("//@ requires: sanitizer-runtime\n//@ requires: sanitizer-runtime\n");
         assert!(e.iter().any(|e| e.contains("duplicate `requires: sanitizer-runtime`")), "{e:?}");
+    }
+
+    #[test]
+    fn requires_bmi_image_directive() {
+        let s = ok("//@ module: m=Inputs/m.cppm\n//@ requires: bmi-image\n");
+        assert!(s.requires_bmi_image);
+        assert!(!ok("//@ module: m=Inputs/m.cppm\n").requires_bmi_image);
+        let e =
+            errs("//@ module: m=Inputs/m.cppm\n//@ requires: bmi-image\n//@ requires: bmi-image\n");
+        assert!(e.iter().any(|e| e.contains("duplicate `requires: bmi-image`")), "{e:?}");
     }
 
     /// WP-810: `requires: host-sve` parses, rejects unknown features and

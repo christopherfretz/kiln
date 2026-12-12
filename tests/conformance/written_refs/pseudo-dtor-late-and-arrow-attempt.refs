@@ -215,14 +215,17 @@ spec-miss  88:58 spec=EL@88:27 frame=discarded-no-key
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 fail=sema_operator_arrow_not_pointer
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 place=written:expr@104:51
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 discarded-only=candidate:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0>@102:25 for=written:expr@104:51@104:51
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><ArrowToY>#signature/e1 unaccounted-reach-short=102:54 operator '->'
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 rows=1 unaccounted=1 failed cert=0
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 fail=sema_member_reference_suggestion
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 place=written:expr@104:40
+keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 discarded-only=candidate:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0>@102:25 for=written:expr@104:40@104:40
 keys  key=deduce:fe(int) -> decltype(dv<type-parameter-0-0 &>()->~X() , 1) template<type-parameter-0-0><Z>#signature/e1 unaccounted-reach-short=102:54 operator '->'
 keys  key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 rows=2 unaccounted=0 failed cert=1
 keys  key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 fail=sema_dtor_name_undeclared at=100:56
 keys  key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 place=written:expr@104:27
+keys  key=deduce:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0><int>#signature/e1 discarded-only=candidate:fl(int) -> decltype(dv<type-parameter-0-0 &>().~Q() , 1) template<type-parameter-0-0>@100:25 for=written:expr@104:27@104:27
 keys  key=partial:E@71:27<Arrow2HopBad, void> rows=1 unaccounted=2 failed cert=0
 keys  key=partial:E@71:27<Arrow2HopBad, void> fail=sema_operator_arrow_not_pointer
 keys  key=partial:E@71:27<Arrow2HopBad, void> place=written:nns@79:16

@@ -1523,6 +1523,15 @@ pub enum OvlOutcome { Success(u32), NoViable, Ambiguous, Deleted(u32) }
 ```
 Deleted candidates are viable; access is checked after selection.
 
+The four funnels `add_candidate`, `add_template_candidate`,
+`add_conversion_candidate` and `add_conversion_template_candidate` are
+the only places a candidate of a declared function is added to a set;
+each brackets its body (`*_body`) with a trial of the discarded-only
+marks (spec/ast.md §18.14.14), and a new funnel must open one too.
+`OverloadCandidateSet::dm_discarded` lists, in debug builds, the
+candidates of trials recorded as discarded, none of which may be viable
+at selection.
+
 ### 10.2 Entry points (`Sema`) and `AstBuilder` constructors
 ```rust
 fn resolve_call(&mut self, callee: ExprId /*ULE|UME*/, args: &[ExprId], rparen: SourceLoc) -> ExprId;

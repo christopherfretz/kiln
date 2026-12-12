@@ -2010,9 +2010,11 @@ impl Sema<'_, '_> {
             return self.instantiate_member_class(spec, poi);
         }
         let Some((tmpl, args)) = self.spec_args(spec) else { return false };
+        let dm = self.dm_class_begin(spec);
         let extent = self.begin_extent(spec);
         let ok = self.instantiate_class_spec_extent(spec, tmpl, args, poi, diagnose, implicit);
         self.end_extent(extent, Some(spec));
+        self.dm_bracket_end(dm);
         ok
     }
 

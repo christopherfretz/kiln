@@ -18,6 +18,8 @@ keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type t
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 fail=sema_ambiguous_member_types at=16:31
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 place=written:expr@19:20
 keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 place=written:expr@20:34
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 discarded-only=candidate:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0>@16:36 for=written:expr@19:20@19:20
+keys  key=deduce:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0><Both>#signature/e0 discarded-only=candidate:pick(type-parameter-0-0) -> typename type-parameter-0-0::type template<type-parameter-0-0>@16:36 for=written:expr@20:34@20:34
 token-less  17:25  builtin-conversion -> (builtin) in=pick@17:6 how=builtin
 token-less  19:33  builtin-conversion -> (builtin) in=use@19:5 how=builtin
 token-less  19:39  builtin-conversion -> (builtin) in=use@19:5 how=builtin

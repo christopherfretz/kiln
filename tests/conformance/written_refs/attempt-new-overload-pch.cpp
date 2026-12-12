@@ -4,10 +4,10 @@
 // repeat notes its own call's argument count, and the extra route names
 // `g(const K &, int)`, which one argument cannot call, so the key is not
 // diverged. attempt-new-overload-pch-include.cpp includes the prefix as text
-// and has the same golden.
+// and has the same golden (§18.14.14 marks off).
 //@ pch: Inputs/attempt_new_overload_pch.h
 //@ written-refs: attempt-new-overload-pch.refs
-//@ args: -fkiln-written-ref-keys
+//@ args: -fkiln-written-ref-keys -fkiln-discard-marks=off
 //@ std: c++17
 namespace n { int g(const K &, int); }
 bool a2 = probe<n::K>(0);

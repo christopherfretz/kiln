@@ -1849,6 +1849,10 @@ impl Sema<'_, '_> {
                 let msg = format!("{open} entity extent(s) open at the end of the unit");
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
             }
+            // The discarded-only marks (spec/ast.md §18.14.14).
+            for msg in self.ast.written_refs.discard_mark_faults(self.ast.decls.len()) {
+                self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
         }
     }
 

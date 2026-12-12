@@ -205,15 +205,18 @@ keys  key=sat:CE@extent_concept_definitions_mod.cppm:14:35<int> root[1]=h<(sizeo
 keys  key=sat:f2@19:40<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f2@19:40<int> delegation=sat:C2@extent_concept_definitions_mod.cppm:8:35<int>
 keys  key=sat:f2@19:40<int> place=spec:expr@21:40 in=F2@21:26
+keys  key=sat:f2@19:40<int> discarded-only=candidate:f2(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C2<type-parameter-0-0>)@19:40 for=spec:expr@21:40 in=F2@21:26@21:40
 keys  key=sat:f2@19:40<int> root[0]=C2<int>
 keys  key=sat:f2@19:40<int> unaccounted-misses=1
 keys  key=sat:f3@23:6<int> rows=0 unaccounted=? unsatisfied cert=0
 keys  key=sat:f3@23:6<int> delegation=sat:C3@extent_concept_definitions_mod.cppm:9:35<int>
 keys  key=sat:f3@23:6<int> place=spec:expr@25:40 in=F3@25:26
+keys  key=sat:f3@23:6<int> discarded-only=candidate:f3(type-parameter-0-0) -> Meta template<type-parameter-0-0 requires(C3<type-parameter-0-0>)>@23:6 for=spec:expr@25:40 in=F3@25:26@25:40
 keys  key=sat:f3@23:6<int> root[0]=C3<int>
 keys  key=sat:f6@32:40<int> rows=0 unaccounted=1 unsatisfied cert=0
 keys  key=sat:f6@32:40<int> delegation=sat:C6@extent_concept_definitions_mod.cppm:13:35<int>
 keys  key=sat:f6@32:40<int> place=spec:expr@34:40 in=F6@34:26
+keys  key=sat:f6@32:40<int> discarded-only=candidate:f6(type-parameter-0-0) -> Meta template<type-parameter-0-0> head requires(C6<type-parameter-0-0>)@32:40 for=spec:expr@34:40 in=F6@34:26@34:40
 keys  key=sat:f6@32:40<int> root[0]=C6<int>
 keys  key=sat:f6@32:40<int> unaccounted-misses=1
 token-less  extent_concept_definitions_mod.cppm:7:75  builtin-conversion -> (builtin) in=C1@extent_concept_definitions_mod.cppm:7:35 how=builtin
