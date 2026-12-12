@@ -14062,6 +14062,30 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// WP-5134: links `d`, a friend class template just declared in its own
+    /// record, with its entity: in a templated class (`dependent`), as a
+    /// pattern friend (`link_pattern_friend_class_template`); in a
+    /// non-templated class, when it redeclares nothing, it declares the
+    /// template in its namespace now, as a declaration outside the class
+    /// does, so it joins a pattern friend that declared it first
+    /// (`link_after_pattern_friend_class`, spec/ast.md §4.4).
+    fn link_new_friend_class_template(
+        &mut self,
+        d: DeclId,
+        prev: Option<DeclId>,
+        keyword: TagKeyword,
+        (ns, n): (DeclId, Symbol),
+        dependent: bool,
+    ) {
+        if dependent {
+            self.link_pattern_friend_class_template(d, prev, keyword, (ns, n));
+        } else if prev.is_none()
+            && let Some(t) = self.friend_class_template
+        {
+            self.link_after_pattern_friend_class(t, keyword);
+        }
+    }
+
     /// `template<class U> friend class X;` ([temp.friend]/1): `X` names
     /// a class template of the innermost enclosing namespace (its
     /// injected-class-name is not considered), else declares one there,
@@ -14180,15 +14204,7 @@ impl Sema<'_, '_> {
         self.mark_pattern_next();
         let d = self.builder().record(h, Self::tag_kind_of(keyword), None);
         self.friend_class_template = self.finish_template_pattern(d);
-        if dependent {
-            self.link_pattern_friend_class_template(d, prev, keyword, (ns, n));
-        } else if prev.is_none()
-            && let Some(t) = self.friend_class_template
-        {
-            // A friend of a non-templated class declares the template in
-            // its namespace now, as a declaration outside the class does.
-            self.link_after_pattern_friend_class(t, keyword);
-        }
+        self.link_new_friend_class_template(d, prev, keyword, (ns, n), dependent);
         let candidate = if dependent {
             prev.and_then(|p| self.ast.described_template(p))
         } else {
