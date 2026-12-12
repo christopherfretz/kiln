@@ -534,6 +534,9 @@ int moves = 5;
 }
 int use(){ return legacy::var<int> - 2; }
 ";
+    let file_scope = src
+        .replace("template int var<int>;\n", "")
+        .replace("int use()", "template int legacy::var<int>;\nint use()");
     for compat in ["19", "22"] {
         let sources = Sources::new("", src);
         sources.check(compat, |fe| {
@@ -541,19 +544,37 @@ int use(){ return legacy::var<int> - 2; }
             let read = row_at(fe, src, "var<int> -", RefRole::Expr);
             let retained = session(fe, src, &[(0, &cut_at("int moves"))]).unwrap();
             assert!(retained.unplaced_members().is_empty());
-            assert_eq!(rooted(fe, &retained, inst, 0), Ok("legacy".to_owned()));
+            assert_eq!(as_written(fe, &retained, inst), Ok(String::new()));
+            assert_eq!(rooted(fe, &retained, inst, 0), Err(R::GccPortability));
             assert_eq!(rooted(fe, &retained, read, 1), Ok("legacy".to_owned()));
 
             let moved = session(fe, src, &[(0, &cut_at("template int var<int>"))]).unwrap();
             assert!(moved.unplaced_members().is_empty());
             assert_eq!(rooted(fe, &moved, inst, 0), Err(R::QualifierUnstable));
         });
+        let file_sources = Sources::new("", &file_scope);
+        file_sources.check(compat, |fe| {
+            let inst = row_at(fe, &file_scope, "var<int>;", RefRole::SpecTarget);
+            let retained = session(fe, &file_scope, &[(0, &cut_at("int moves"))]).unwrap();
+            assert!(retained.unplaced_members().is_empty());
+            assert_eq!(rooted(fe, &retained, inst, 1), Ok("legacy".to_owned()));
+        });
         clang(
             &sources,
             compat,
             "namespace legacy { template<class T> int var = 2; int keep = 1;
-template int ::legacy::var<int>; }
+template int var<int>; }
 namespace acme { int moves = 5; }
+int main(){ return ::legacy::var<int> == 2 && acme::moves == 5 ? 0 : 1; }
+",
+            None,
+        );
+        clang(
+            &file_sources,
+            compat,
+            "namespace legacy { template<class T> int var = 2; int keep = 1; }
+namespace acme { int moves = 5; }
+template int ::legacy::var<int>;
 int main(){ return ::legacy::var<int> == 2 && acme::moves == 5 ? 0 : 1; }
 ",
             None,
