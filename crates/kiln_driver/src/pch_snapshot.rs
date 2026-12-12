@@ -433,7 +433,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 317 (WP-5134) adds `Sema::pattern_friend_class_firsts`, the
 /// friend class templates of templated classes that are the first
 /// declaration of their entity, which a later class template joins.
-pub(crate) const FORMAT_VERSION: u32 = 317;
+/// Version 318 (WP-5134) adds `TemplState::pattern_friend_fn_defs`, the
+/// friend functions of templated classes declared as definitions, which
+/// never key their entity.
+pub(crate) const FORMAT_VERSION: u32 = 318;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
