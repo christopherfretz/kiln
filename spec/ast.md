@@ -14045,7 +14045,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   and every delegation and attempt edge it records is certified in turn (rule K). A keyed substitution
   relied on with no recording key owner is a pending edge of the innermost extent, resolved when the
   extent ends; a succeeded deduction, which commits nothing, hands its delegations and misses to the
-  holder that ran it. The one exemption is the `BaseClause` key of the extent's own class. A key thus
+  holder that ran it. The one exemption is the `BaseClause` key of the extent's own class. A class's
+  declaration extent is such an extent (WP-5077): an alias key with misses committed or reused in a
+  member typedef of a non-template class (`struct Y { using t = NX<long>; };`) puts the class in
+  `extent_miss`, so a later key over it (`MT<Y>` reading `Y::t`) charges, whichever of the key and the
+  class came first; the class's bit is class-wide, so a sibling member that reads no miss charges too,
+  and a nested class charges its enclosing class. In a class template, a dependent member's miss is its
+  own member extent's, so the instantiation's sibling members stay complete, while a non-dependent
+  member's miss is the pattern's and every instantiation charges as a whole. A key certified when the
+  class commits it and charged late keeps the class's bit (or the dependent member's) pending, and its
+  readers charge before or after the late charge; the bits are carried by a PCH and a module image
+  (`extent-class-committed-keys.cpp`, `extent-class-committed-keys-module-*.cpp`). A key thus
   relies on other work only through an edge it records, an entity whose bit it reads, or a proved
   part; an extent only through its bit; and on a specialization's partial
   selection only if every attempt key, accepted or failed, exists with account zero, for a variable
