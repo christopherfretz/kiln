@@ -292,7 +292,8 @@ impl Parser<'_, '_> {
         };
         let ast = &self.s.ast;
         let spec = ast.spec_info(target).map(|(_, i)| i.template);
-        let first = ast.first(target);
+        // A declarative name names its entity's key (`Ast::entity_key`).
+        let first = ast.entity_key(target);
         let (entity, role) = if let Some(t) = spec {
             (Some(t), RefRole::SpecTarget)
         } else if qualified || first != target {
