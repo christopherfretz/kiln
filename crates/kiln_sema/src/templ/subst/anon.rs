@@ -648,11 +648,14 @@ impl Substituter<'_, '_, '_> {
                 // member of the current instantiation or of a local
                 // class, a block-scope function declaration), not the
                 // template definition's; a namespace-scope function is
-                // itself.
+                // itself. The scope's exit calls it, so it is referenced
+                // and used, as at the check (`cleanup_function`): a
+                // specialization's member is instantiated.
                 let at = kiln_source::Loc::from_raw(node.b);
                 let Ok(x) = self.find_instantiated_decl(f, at) else { continue };
                 if x != f {
-                    self.sema.mark_cleanup_fn_used(x, at);
+                    self.sema.mark_function_referenced(x, at);
+                    self.sema.mark_used_at(x, at);
                 }
                 out.push(self.sema.ast.attrs.push(AttrNode { a: x.raw(), ..node }));
                 continue;
