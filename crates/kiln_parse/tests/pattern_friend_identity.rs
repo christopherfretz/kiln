@@ -663,9 +663,7 @@ fn shape_src(src: &str) -> String {
 /// ordinary redeclaration of the entity it names.)
 fn in_pattern(u: &Unit, d: DeclId) -> bool {
     let p = pattern(u, d);
-    if u.ast.decls.get(p).misc().friend() == FriendKind::None
-        || u.ast.decl_qualifier(p).is_some()
-    {
+    if u.ast.decls.get(p).misc().friend() == FriendKind::None || u.ast.decl_qualifier(p).is_some() {
         return false;
     }
     let mut c = u.ast.decls.lexical_ctx(p);

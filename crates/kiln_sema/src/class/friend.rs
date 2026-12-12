@@ -1621,9 +1621,8 @@ impl Sema<'_, '_> {
         if deferred && def {
             let _ = self.templ.pattern_friend_fn_defs.insert(f);
         } else if deferred && linkable {
-            let prev = bound.or_else(|| {
-                if head.is_none() { self.earlier_pattern_friend_fn(f) } else { None }
-            });
+            let prev = bound
+                .or_else(|| if head.is_none() { self.earlier_pattern_friend_fn(f) } else { None });
             if let Some(p) = prev {
                 self.ast.link_pattern_friend(target, p);
             }

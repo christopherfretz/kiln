@@ -13843,9 +13843,7 @@ impl Sema<'_, '_> {
             .redecl_candidates(ns, name, &new)
             .into_iter()
             .filter(|&(x, fl)| {
-                !fl.contains(LookupFlags::VIA_INLINE)
-                    && x != d
-                    && self.keys_pattern_friend_fn(x)
+                !fl.contains(LookupFlags::VIA_INLINE) && x != d && self.keys_pattern_friend_fn(x)
             })
             .map(|(x, _)| x)
             .collect();
