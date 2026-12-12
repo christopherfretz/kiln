@@ -3816,9 +3816,9 @@ query refuses with:
 The certificate covers the respelled call only. A qualified name
 suppresses argument-dependent lookup for that call alone, and other
 calls keep their own lookups and certificates. The recorded routes and
-associated set are the evidence. Kiln does not rerun overload
-resolution: the finished unit no longer has a semantic state that
-could. Tests: `crates/kiln_driver/tests/ns_requal/wp5135.rs`, and the
+associated set are the evidence. The query does not rerun overload
+resolution: resolution is internal to sema, and the finished semantic
+state no longer owns the AST that requalification reads. Tests: `crates/kiln_driver/tests/ns_requal/wp5135.rs`, and the
 clang-oracle matrix `requal_diff_adl_call_qualification_matrix` in
 `crates/kiln_driver/tests/requal_diff.rs`.
 An edit gives `NoEvidence` when either spelling relies on unrooted lookup
