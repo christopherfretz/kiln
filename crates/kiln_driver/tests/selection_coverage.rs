@@ -464,47 +464,38 @@ fn an_entity_miss_covers_other_sites_and_its_holder() {
         for keys in [false, true] {
             let args =
                 ["-std=c++20", "-fsyntax-only", compat, path.to_str().unwrap()].map(str::to_owned);
-            let out = run_front_end(
-                "kiln++",
-                &args,
-                FrontEndOptions {
-                    written_refs: true,
-                    written_ref_keys: keys,
-                    ..Default::default()
-                },
-                |fe| {
-                    let ast = fe.ast;
-                    let refs = &ast.written_refs;
-                    let index = refs.selection_coverage_index(ast, fe.sm);
-                    let (site, entry) = refs
-                        .iter()
-                        .find(|(_, row)| {
-                            row.flags & REF_DEPENDENT != 0
-                                && fe.sm.offset_of(row.range.lo).is_some_and(|(_, off)| {
-                                    off as usize == source.find("o.m").unwrap() + 2
-                                })
-                        })
-                        .expect("dependent member in the body");
-                    let site = refs.selection_coverage(ast, &index, site);
-                    let holder = refs.holder_coverage(ast, &index, entry.enclosing.unwrap());
-                    if keys {
-                        assert!(
-                            matches!(site, SelectionCoverage::Incomplete(CoverageGap::Miss { .. })),
-                            "{site:?}"
-                        );
-                        assert!(
-                            matches!(
-                                holder,
-                                SelectionCoverage::Incomplete(CoverageGap::Miss { .. })
-                            ),
-                            "{holder:?}"
-                        );
-                    } else {
-                        let off = SelectionCoverage::Incomplete(CoverageGap::KeysOff);
-                        assert_eq!((site, holder), (off, off));
-                    }
-                },
-            )
+            let mut options = FrontEndOptions::default();
+            options.written_refs = true;
+            options.written_ref_keys = keys;
+            let out = run_front_end("kiln++", &args, options, |fe| {
+                let ast = fe.ast;
+                let refs = &ast.written_refs;
+                let index = refs.selection_coverage_index(ast, fe.sm);
+                let (site, entry) = refs
+                    .iter()
+                    .find(|(_, row)| {
+                        row.flags & REF_DEPENDENT != 0
+                            && fe.sm.offset_of(row.range.lo).is_some_and(|(_, off)| {
+                                off as usize == source.find("o.m").unwrap() + 2
+                            })
+                    })
+                    .expect("dependent member in the body");
+                let site = refs.selection_coverage(ast, &index, site);
+                let holder = refs.holder_coverage(ast, &index, entry.enclosing.unwrap());
+                if keys {
+                    assert!(
+                        matches!(site, SelectionCoverage::Incomplete(CoverageGap::Miss { .. })),
+                        "{site:?}"
+                    );
+                    assert!(
+                        matches!(holder, SelectionCoverage::Incomplete(CoverageGap::Miss { .. })),
+                        "{holder:?}"
+                    );
+                } else {
+                    let off = SelectionCoverage::Incomplete(CoverageGap::KeysOff);
+                    assert_eq!((site, holder), (off, off));
+                }
+            })
             .unwrap();
             assert!(out.value.is_some(), "{out:?}");
         }
