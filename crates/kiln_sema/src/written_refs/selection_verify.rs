@@ -3,12 +3,12 @@
 use kiln_ast::types::TypeFlags;
 use kiln_ast::written_refs::{
     PatternPart, PatternRoot, REF_DEPENDENT, SUBST_DEPENDENT, SelectionCoverage,
-    SelectionCoverageIndex, SelectionPlace, SubstKind, SubstRef, WrittenRefId,
+    SelectionCoverageIndex, SelectionPlace, SubstKeyId, SubstKind, SubstRef, WrittenRefId,
 };
 use kiln_ast::{ArgListId, DeclId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 use crate::templ::args::{LevelMode, MultiLevelArgs};
@@ -19,7 +19,7 @@ use crate::templ::written::{WrittenScope, WrittenSide};
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Run {
     Specialization(DeclId),
-    Key(kiln_ast::written_refs::SubstKeyId),
+    Key(SubstKeyId),
 }
 
 struct Replay {
@@ -149,23 +149,22 @@ impl Sema<'_, '_> {
                 Some(Replay { entity, levels, pair_context: owner, shown: info.args, at })
             }
             Run::Key(id) => {
+                if let Some(run) = self
+                    .written_memos
+                    .selection_satisfactions
+                    .as_ref()
+                    .and_then(|runs| runs.get(&ast.written_refs.subst_key(id).identity()))
+                {
+                    return Some(Replay {
+                        entity: run.entity,
+                        levels: run.levels.clone(),
+                        pair_context: self.inst_lexical_class(run.entity),
+                        shown: run.shown,
+                        at: run.at,
+                    });
+                }
                 let (entity, levels, shown) = self.selection_key_arguments(id, part)?;
-                let at = ast
-                    .written_refs
-                    .subst_attempt_places(id)
-                    .iter()
-                    .find_map(|&place| match place {
-                        SelectionPlace::Written(entry) => {
-                            Some(ast.written_refs.get(entry).range.lo)
-                        }
-                        SelectionPlace::SpecEntry { spec, .. } => {
-                            ast.spec_info(spec).map(|(_, info)| info.point_of_instantiation)
-                        }
-                        SelectionPlace::Spec(_)
-                        | SelectionPlace::Subst(_)
-                        | SelectionPlace::TokenLess(_) => None,
-                    })
-                    .unwrap_or(Loc::INVALID);
+                let at = self.selection_key_point(id).unwrap_or(Loc::INVALID);
                 Some(Replay {
                     entity,
                     levels,
@@ -177,9 +176,52 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Follows a carried key's use chain to a written selection or to its
+    /// owning specialization's point of instantiation.
+    fn selection_key_point(&self, id: SubstKeyId) -> Option<Loc> {
+        let ast = &self.ast;
+        let refs = &ast.written_refs;
+        let spec_point = |spec| {
+            ast.member_spec_info(spec)
+                .map(|(_, info)| info.point_of_instantiation)
+                .filter(|at| at.is_valid())
+                .or_else(|| ast.spec_info(spec).map(|(_, info)| info.point_of_instantiation))
+                .filter(|at| at.is_valid())
+        };
+        let mut pending = vec![id];
+        let mut seen = FxHashSet::default();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) {
+                continue;
+            }
+            for &place in refs.subst_attempt_places(key) {
+                let at = match place {
+                    SelectionPlace::Written(entry) => Some(refs.get(entry).range.lo),
+                    SelectionPlace::Spec(row) => spec_point(refs.spec(row).spec),
+                    SelectionPlace::SpecEntry { spec, .. } => spec_point(spec),
+                    SelectionPlace::TokenLess(row) => {
+                        let row = refs.token_less(row);
+                        match row.spec {
+                            Some(spec) => spec_point(spec),
+                            None => Some(row.loc),
+                        }
+                    }
+                    SelectionPlace::Subst(parent) => {
+                        pending.push(parent);
+                        None
+                    }
+                };
+                if let Some(at) = at.filter(|at| at.is_valid()) {
+                    return Some(at);
+                }
+            }
+        }
+        None
+    }
+
     fn selection_key_arguments(
         &self,
-        id: kiln_ast::written_refs::SubstKeyId,
+        id: SubstKeyId,
         part: PatternPart,
     ) -> Option<(DeclId, MultiLevelArgs, ArgListId)> {
         let ast = &self.ast;

@@ -9,11 +9,12 @@ use kiln_ast::ids::ArgListId;
 use kiln_ast::written_refs::{
     LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD,
     SUBST_DEPENDENT, SpecMiss, SpecMissFrame, SpecRef, SpecRefId, SpecUnkeyedKind, SubstDelegation,
-    SubstKeyId, SubstKind, SubstOutcome, WrittenRefs,
+    SubstIdentity, SubstKeyId, SubstKind, SubstOutcome, WrittenRefs,
 };
 use kiln_source::{Loc, fx::FxHashMap};
 
 use crate::Sema;
+use crate::templ::args::MultiLevelArgs;
 use crate::templ::concepts::AtomKey;
 use crate::written_keys::is_qualifying_subst_row;
 
@@ -61,6 +62,14 @@ struct Capture {
     events: Vec<(DeclId, Event)>,
 }
 
+#[derive(Debug)]
+pub(crate) struct SelectionSatisfaction {
+    pub(crate) entity: DeclId,
+    pub(crate) levels: MultiLevelArgs,
+    pub(crate) shown: ArgListId,
+    pub(crate) at: Loc,
+}
+
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub(crate) struct WrittenMemos {
     pub(crate) rhs: FxHashMap<(DeclId, ArgListId), Arc<[WrittenMemoFact]>>,
@@ -70,6 +79,10 @@ pub(crate) struct WrittenMemos {
     captures: Vec<Capture>,
     #[snap(skip)]
     selection_replay: Option<Vec<SpecRefId>>,
+    /// Live verifier contexts for local satisfaction runs. Carried runs use
+    /// the key and its recorded places.
+    #[snap(skip)]
+    pub(crate) selection_satisfactions: Option<FxHashMap<SubstIdentity, SelectionSatisfaction>>,
 }
 
 impl WrittenMemos {
@@ -133,6 +146,28 @@ impl WrittenMemos {
 }
 
 impl Sema<'_, '_> {
+    pub(crate) fn remember_selection_satisfaction(
+        &mut self,
+        key: Option<SubstKeyId>,
+        entity: DeclId,
+        levels: &MultiLevelArgs,
+        shown: ArgListId,
+        at: Loc,
+    ) {
+        let (Some(runs), Some(key)) = (&mut self.written_memos.selection_satisfactions, key) else {
+            return;
+        };
+        let refs = &self.ast.written_refs;
+        if !refs.subst_rows(key).is_empty() {
+            runs.entry(refs.subst_key(key).identity()).or_insert_with(|| SelectionSatisfaction {
+                entity,
+                levels: levels.clone(),
+                shown,
+                at,
+            });
+        }
+    }
+
     pub(crate) fn begin_alias_written_memo(&mut self, owner: DeclId) -> bool {
         if !self.records_written_refs() {
             return false;

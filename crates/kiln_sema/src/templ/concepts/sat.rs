@@ -508,7 +508,8 @@ impl Sema<'_, '_> {
                     s.key_scope_set_root(id, &roots);
                 }
                 let outcome = if ok { KeyOutcome::Substituted } else { KeyOutcome::Unsatisfied };
-                let _ = s.key_scope_close_as(id, completed, outcome);
+                let committed = s.key_scope_close_as(id, completed, outcome);
+                s.remember_selection_satisfaction(committed, entity, levels, shown, loc);
             }
             if completed {
                 s.note_completed_written_substitution(identity);

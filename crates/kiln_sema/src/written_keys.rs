@@ -2387,6 +2387,7 @@ impl Sema<'_, '_> {
     pub fn set_verify_written_refs(&mut self, verify: bool) {
         self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
         self.key_scopes.unbound_holders = verify.then(Vec::new);
+        self.written_memos.selection_satisfactions = verify.then(FxHashMap::default);
     }
 
     /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
