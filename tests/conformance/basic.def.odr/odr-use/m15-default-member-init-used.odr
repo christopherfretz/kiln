@@ -1,0 +1,19 @@
+odr-use used default-member-init "d1()" witness 12:20
+odr-use used default-member-init "d2()" witness 13:27
+odr-use used default-member-init "d3()" witness 14:27
+odr-use used default-member-init "d4()" witness 15:20
+odr-use used default-member-init "gv" witness 16:22
+odr-use used implicit "K::K()" witness 21:5 in "user()"
+odr-use not-used - "user()"
+odr-use not-used - "user()::i"
+odr-use used implicit "I::I()" witness 18:5 in "user()"
+odr-use unknown(trivial-destructor) - "I::~I()"
+odr-use not-used - "user()::a"
+odr-use unknown(trivial-destructor) - "A::~A()"
+odr-use not-used - "user()::d"
+odr-use unknown(trivial-destructor) - "D::~D()"
+odr-use not-used - "user()::k"
+odr-use unknown(trivial-destructor) - "K::~K()"
+odr-use not-used - "user()::v"
+odr-use used implicit "V::V()" witness 22:5 in "user()"
+odr-use unknown(trivial-destructor) - "V::~V()"

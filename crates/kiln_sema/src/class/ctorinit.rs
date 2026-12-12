@@ -1335,8 +1335,11 @@ impl Sema<'_, '_> {
         });
         // Error recovery may have dropped an expression that held a use:
         // an entity with no record is not `NotUsed` (spec/ast.md §29.6.6).
-        if self.ast.odr_uses.is_on() && self.diags.error_count() > 0 {
-            self.ast.odr_uses.set_invalid_unit();
+        if self.ast.odr_uses.is_on() {
+            self.flush_odr_pattern_vars();
+            if self.diags.error_count() > 0 {
+                self.ast.odr_uses.set_invalid_unit();
+            }
         }
     }
 

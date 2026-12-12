@@ -1,9 +1,9 @@
-odr-use used pattern-unheld,pattern "ge" witness 14:49 pattern 14:49
-odr-use used pattern-unheld,pattern "gc" witness 16:53 pattern 16:53
-odr-use used pattern-unheld,pattern "gd" witness 18:67 pattern 18:67
+odr-use used pattern-instantiated,pattern "ge" witness 14:49 pattern 14:49
+odr-use used pattern-instantiated,pattern "gc" witness 16:53 pattern 16:53
+odr-use used pattern-instantiated,pattern "gd" witness 18:67 pattern 18:67
 odr-use used via-specialization "f1()" witness 15:10 in "u1"
-odr-use used via-specialization,pattern-unheld,pattern "f1()::x" witness 14:62 in "f1<int>()" pattern 14:62
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&ge>::X()" witness 14:53 in "f1<int>()" pattern 14:53
+odr-use used via-specialization,pattern-instantiated,pattern "f1()::x" witness 14:62 in "f1<int>()" pattern 14:62
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&ge>::X()" witness 14:53 in "f1<int>()" pattern 14:53
 odr-use unknown(trivial-destructor) - "X<&ge>::~X()"
 odr-use not-used - "u1"
 odr-use used named "f1<int>()" witness 15:10 in "u1"
@@ -13,159 +13,159 @@ odr-use not-used - "u3"
 odr-use used named "f3<int>()" witness 17:10 in "u3"
 odr-use used via-specialization "f4()" witness 19:10 in "u4"
 odr-use used via-specialization "f4()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()(type-parameter-1-0) const" witness 18:53 in "f4<int>()"
-odr-use used via-specialization,pattern-unheld,pattern "f4()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()(type-parameter-1-0) const::x" witness 18:80 in "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const" pattern 18:80
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&gd>::X()" witness 18:71 in "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const" pattern 18:71
+odr-use used via-specialization,pattern-instantiated,pattern "f4()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()(type-parameter-1-0) const::x" witness 18:80 in "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const" pattern 18:80
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&gd>::X()" witness 18:71 in "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const" pattern 18:71
 odr-use unknown(trivial-destructor) - "X<&gd>::~X()"
 odr-use not-used - "f4()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator auto (*)(type-parameter-1-0)() const"
 odr-use not-used - "f4()::(lambda at m21-block-scope-extern-used.cpp:18:53)::__invoke(type-parameter-1-0)"
 odr-use not-used - "u4"
 odr-use used named "f4<int>()" witness 19:10 in "u4"
 odr-use used via-specialization "p1()" witness 24:10 in "v1"
-odr-use used via-specialization,pattern-unheld,pattern "p1()::ha" witness 23:49 pattern 23:49
-odr-use used via-specialization,pattern-unheld,pattern "p1()::x" witness 23:62 in "p1<int>()" pattern 23:62
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&p1()::ha>::X()" witness 23:53 in "p1<int>()" pattern 23:53
+odr-use used via-specialization,pattern-instantiated,pattern "p1()::ha" witness 23:49 pattern 23:49
+odr-use used via-specialization,pattern-instantiated,pattern "p1()::x" witness 23:62 in "p1<int>()" pattern 23:62
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&p1()::ha>::X()" witness 23:53 in "p1<int>()" pattern 23:53
 odr-use unknown(trivial-destructor) - "X<&p1()::ha>::~X()"
 odr-use not-used - "v1"
 odr-use used named "p1<int>()" witness 24:10 in "v1"
-odr-use used pattern-unheld "ha" witness 23:49
+odr-use used pattern-instantiated "ha" witness 23:49
 odr-use used via-specialization "p3()" witness 27:10 in "v3"
-odr-use used via-specialization,pattern-unheld,pattern "p3()::hc" witness 26:53 pattern 26:53
+odr-use used via-specialization,pattern-instantiated,pattern "p3()::hc" witness 26:53 pattern 26:53
 odr-use not-used - "v3"
 odr-use used named "p3<int>()" witness 27:10 in "v3"
-odr-use used named,pattern-unheld "hc" witness 26:53 in "p3<int>()"
+odr-use used named,pattern-instantiated "hc" witness 26:53 in "p3<int>()"
 odr-use used via-specialization "p6()" witness 31:10 in "v6"
-odr-use used via-specialization,pattern-unheld,pattern "p6()::hf" witness 29:53 pattern 29:53
+odr-use used via-specialization,pattern-instantiated,pattern "p6()::hf" witness 29:53 pattern 29:53
 odr-use not-used - "p6()::a"
-odr-use used pattern-unheld "hf" witness 29:53
+odr-use used pattern-instantiated "hf" witness 29:53
 odr-use not-used - "v6"
 odr-use used named "p6<int>()" witness 31:10 in "v6"
 odr-use used via-specialization "p7()" witness 33:10 in "v7"
-odr-use used via-specialization,pattern-unheld,pattern "p7()::hg" witness 32:67 pattern 32:67
+odr-use used via-specialization,pattern-instantiated,pattern "p7()::hg" witness 32:67 pattern 32:67
 odr-use used via-specialization "p7()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()(type-parameter-1-0) const" witness 32:53 in "p7<int>()"
-odr-use used via-specialization,pattern-unheld,pattern "p7()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()(type-parameter-1-0) const::x" witness 32:80 in "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const" pattern 32:80
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&p7()::hg>::X()" witness 32:71 in "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const" pattern 32:71
+odr-use used via-specialization,pattern-instantiated,pattern "p7()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()(type-parameter-1-0) const::x" witness 32:80 in "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const" pattern 32:80
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&p7()::hg>::X()" witness 32:71 in "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const" pattern 32:71
 odr-use unknown(trivial-destructor) - "X<&p7()::hg>::~X()"
 odr-use not-used - "p7()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator auto (*)(type-parameter-1-0)() const"
 odr-use not-used - "p7()::(lambda at m21-block-scope-extern-used.cpp:32:53)::__invoke(type-parameter-1-0)"
 odr-use not-used - "v7"
 odr-use used named "p7<int>()" witness 33:10 in "v7"
-odr-use used pattern-unheld "hg" witness 32:67
+odr-use used pattern-instantiated "hg" witness 32:67
 odr-use used via-specialization "N::p9()" witness 39:13 in "v9"
-odr-use used via-specialization,pattern-unheld,pattern "N::p9()::hi" witness 36:49 pattern 36:49
-odr-use used via-specialization,pattern-unheld,pattern "N::p9()::x" witness 36:62 in "N::p9<int>()" pattern 36:62
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&N::p9()::hi>::X()" witness 36:53 in "N::p9<int>()" pattern 36:53
+odr-use used via-specialization,pattern-instantiated,pattern "N::p9()::hi" witness 36:49 pattern 36:49
+odr-use used via-specialization,pattern-instantiated,pattern "N::p9()::x" witness 36:62 in "N::p9<int>()" pattern 36:62
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&N::p9()::hi>::X()" witness 36:53 in "N::p9<int>()" pattern 36:53
 odr-use unknown(trivial-destructor) - "X<&N::p9()::hi>::~X()"
-odr-use used pattern-unheld "N::hi" witness 36:49
+odr-use used pattern-instantiated "N::hi" witness 36:49
 odr-use not-used - "v9"
 odr-use used named "N::p9<int>()" witness 39:13 in "v9"
 odr-use used via-specialization "C::m()" witness 42:20 in "v10"
-odr-use used via-specialization,pattern-unheld,pattern "C::m()::hj" witness 40:59 pattern 40:59
-odr-use used via-specialization,pattern-unheld,pattern "C::m()::x" witness 40:72 in "C<int>::m()" pattern 40:72
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&C::m()::hj>::X()" witness 40:63 in "C<int>::m()" pattern 40:63
+odr-use used via-specialization,pattern-instantiated,pattern "C::m()::hj" witness 40:59 pattern 40:59
+odr-use used via-specialization,pattern-instantiated,pattern "C::m()::x" witness 40:72 in "C<int>::m()" pattern 40:72
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&C::m()::hj>::X()" witness 40:63 in "C<int>::m()" pattern 40:63
 odr-use unknown(trivial-destructor) - "X<&C::m()::hj>::~X()"
-odr-use used pattern-unheld "hj" witness 40:59
+odr-use used pattern-instantiated "hj" witness 40:59
 odr-use not-used - "v10"
 odr-use used named "C<int>::m()" witness 42:20 in "v10"
 odr-use not-used - "C<int>::C()"
 odr-use used via-specialization "two()" witness 44:10 in "w1"
-odr-use used via-specialization,pattern-unheld,pattern "two()::hk" witness 43:50 pattern 43:50
-odr-use used via-specialization,pattern-unheld,pattern "two()::x" witness 43:63 in "two<int>()" pattern 43:63
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&two()::hk>::X()" witness 43:54 in "two<int>()" pattern 43:54
+odr-use used via-specialization,pattern-instantiated,pattern "two()::hk" witness 43:50 pattern 43:50
+odr-use used via-specialization,pattern-instantiated,pattern "two()::x" witness 43:63 in "two<int>()" pattern 43:63
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&two()::hk>::X()" witness 43:54 in "two<int>()" pattern 43:54
 odr-use unknown(trivial-destructor) - "X<&two()::hk>::~X()"
 odr-use not-used - "w1"
 odr-use used named "two<int>()" witness 44:10 in "w1"
 odr-use used named "two<long>()" witness 44:23 in "w1"
-odr-use used pattern-unheld "hk" witness 43:50
+odr-use used pattern-instantiated "hk" witness 43:50
 odr-use used via-specialization "two_a()" witness 48:25 in "w2"
-odr-use used via-specialization,pattern-unheld,pattern "two_a()::hm" witness 46:52 pattern 46:52
-odr-use used via-specialization,pattern-unheld,pattern "two_a()::x" witness 46:65 in "two_a<int>()" pattern 46:65
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&two_a()::hm>::X()" witness 46:56 in "two_a<int>()" pattern 46:56
+odr-use used via-specialization,pattern-instantiated,pattern "two_a()::hm" witness 46:52 pattern 46:52
+odr-use used via-specialization,pattern-instantiated,pattern "two_a()::x" witness 46:65 in "two_a<int>()" pattern 46:65
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&two_a()::hm>::X()" witness 46:56 in "two_a<int>()" pattern 46:56
 odr-use unknown(trivial-destructor) - "X<&two_a()::hm>::~X()"
 odr-use used via-specialization "two_b()" witness 48:10 in "w2"
 odr-use used via-specialization "two_b()::hm" witness 46:52
 odr-use not-used - "w2"
 odr-use used named "two_b<int>()" witness 48:10 in "w2"
 odr-use used named "two_a<int>()" witness 48:25 in "w2"
-odr-use used pattern-unheld "hm" witness 46:52
+odr-use used pattern-instantiated "hm" witness 46:52
 odr-use used via-specialization "ex1()" witness 51:10 in "w3"
-odr-use used via-specialization,pattern-unheld,pattern "ex1()::hn" witness 50:62 pattern 50:62
+odr-use used via-specialization,pattern-instantiated,pattern "ex1()::hn" witness 50:62 pattern 50:62
 odr-use used via-specialization "ex1()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const" witness 50:54 in "ex1<int>()"
-odr-use used via-specialization,pattern-unheld,pattern "ex1()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const::x" witness 50:75 in "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const" pattern 50:75
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&ex1()::hn>::X()" witness 50:66 in "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const" pattern 50:66
+odr-use used via-specialization,pattern-instantiated,pattern "ex1()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const::x" witness 50:75 in "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const" pattern 50:75
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&ex1()::hn>::X()" witness 50:66 in "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const" pattern 50:66
 odr-use unknown(trivial-destructor) - "X<&ex1()::hn>::~X()"
 odr-use not-used - "ex1()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator auto (*)()() const"
 odr-use not-used - "ex1()::(lambda at m21-block-scope-extern-used.cpp:50:54)::__invoke()"
 odr-use not-used - "w3"
 odr-use used named "ex1<int>()" witness 51:10 in "w3"
-odr-use used pattern-unheld "hn" witness 50:62
+odr-use used pattern-instantiated "hn" witness 50:62
 odr-use used via-specialization "ex2()" witness 57:10 in "w4"
 odr-use used via-specialization "ex2()::L::m()" witness 55:14 in "ex2<int>()"
-odr-use used via-specialization,pattern-unheld,pattern "ex2()::L::m()::ho" witness 54:42 pattern 54:42
-odr-use used via-specialization,pattern-unheld,pattern "ex2()::L::m()::x" witness 54:55 in "ex2<int>()::L::m()" pattern 54:55
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&ex2()::L::m()::ho>::X()" witness 54:46 in "ex2<int>()::L::m()" pattern 54:46
+odr-use used via-specialization,pattern-instantiated,pattern "ex2()::L::m()::ho" witness 54:42 pattern 54:42
+odr-use used via-specialization,pattern-instantiated,pattern "ex2()::L::m()::x" witness 54:55 in "ex2<int>()::L::m()" pattern 54:55
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&ex2()::L::m()::ho>::X()" witness 54:46 in "ex2<int>()::L::m()" pattern 54:46
 odr-use unknown(trivial-destructor) - "X<&ex2()::L::m()::ho>::~X()"
 odr-use not-used - "w4"
 odr-use used named "ex2<int>()" witness 57:10 in "w4"
-odr-use used pattern-unheld "ho" witness 54:42
+odr-use used pattern-instantiated "ho" witness 54:42
 odr-use used via-specialization "ex3()" witness 60:10 in "w5"
-odr-use used via-specialization,pattern-unheld,pattern "ex3()::hp" witness 59:53 pattern 59:53
-odr-use used via-specialization,pattern-unheld,pattern "ex3()::x" witness 59:78 in "ex3<int>()" pattern 59:78
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&ex3()::hp[1]>::X()" witness 59:60 in "ex3<int>()" pattern 59:60
+odr-use used via-specialization,pattern-instantiated,pattern "ex3()::hp" witness 59:53 pattern 59:53
+odr-use used via-specialization,pattern-instantiated,pattern "ex3()::x" witness 59:78 in "ex3<int>()" pattern 59:78
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&ex3()::hp[1]>::X()" witness 59:60 in "ex3<int>()" pattern 59:60
 odr-use unknown(trivial-destructor) - "X<&ex3()::hp[1]>::~X()"
-odr-use used via-specialization,pattern-unheld,pattern "ex3()::y" witness 59:87 in "ex3<int>()" pattern 59:87
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&ex3()::hp[0]>::X()" witness 59:69 in "ex3<int>()" pattern 59:69
+odr-use used via-specialization,pattern-instantiated,pattern "ex3()::y" witness 59:87 in "ex3<int>()" pattern 59:87
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&ex3()::hp[0]>::X()" witness 59:69 in "ex3<int>()" pattern 59:69
 odr-use unknown(trivial-destructor) - "X<&ex3()::hp[0]>::~X()"
 odr-use not-used - "w5"
 odr-use used named "ex3<int>()" witness 60:10 in "w5"
-odr-use used pattern-unheld "hp" witness 59:53
+odr-use used pattern-instantiated "hp" witness 59:53
 odr-use used via-specialization "ex4()" witness 63:10 in "w6"
-odr-use used via-specialization,pattern-unheld,pattern "ex4()::hq" witness 62:56 pattern 62:56
-odr-use used via-specialization,pattern-unheld,pattern "ex4()::x" witness 62:69 in "ex4<int>()" pattern 62:69
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "XR<ex4()::hq>::XR()" witness 62:60 in "ex4<int>()" pattern 62:60
+odr-use used via-specialization,pattern-instantiated,pattern "ex4()::hq" witness 62:56 pattern 62:56
+odr-use used via-specialization,pattern-instantiated,pattern "ex4()::x" witness 62:69 in "ex4<int>()" pattern 62:69
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "XR<ex4()::hq>::XR()" witness 62:60 in "ex4<int>()" pattern 62:60
 odr-use unknown(trivial-destructor) - "XR<ex4()::hq>::~XR()"
 odr-use not-used - "w6"
 odr-use used named "ex4<int>()" witness 63:10 in "w6"
-odr-use used pattern-unheld "hq" witness 62:56
+odr-use used pattern-instantiated "hq" witness 62:56
 odr-use used via-specialization "M::ex5()" witness 68:13 in "w7"
-odr-use used via-specialization,pattern-unheld,pattern "M::ex5()::hr" witness 66:50 pattern 66:50
-odr-use used via-specialization,pattern-unheld,pattern "M::ex5()::x" witness 66:63 in "M::ex5<int>()" pattern 66:63
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&M::ex5()::hr>::X()" witness 66:54 in "M::ex5<int>()" pattern 66:54
+odr-use used via-specialization,pattern-instantiated,pattern "M::ex5()::hr" witness 66:50 pattern 66:50
+odr-use used via-specialization,pattern-instantiated,pattern "M::ex5()::x" witness 66:63 in "M::ex5<int>()" pattern 66:63
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&M::ex5()::hr>::X()" witness 66:54 in "M::ex5<int>()" pattern 66:54
 odr-use unknown(trivial-destructor) - "X<&M::ex5()::hr>::~X()"
 odr-use not-used - "w7"
 odr-use used named "M::ex5<int>()" witness 68:13 in "w7"
-odr-use used pattern-unheld "M::hr" witness 66:50
-odr-use used named,pattern-unheld "f1<int>()::x" witness 14:62 in "f1<int>()"
+odr-use used pattern-instantiated "M::hr" witness 66:50
+odr-use used named,pattern-instantiated "f1<int>()::x" witness 14:62 in "f1<int>()"
 odr-use not-used - "f3<int>()::a"
 odr-use used via-specialization "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()(type-parameter-0-0) const" witness 18:53 in "f4<int>()"
-odr-use used via-specialization,pattern-unheld,pattern "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()(type-parameter-0-0) const::x" witness 18:80 in "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const" pattern 18:80
+odr-use used via-specialization,pattern-instantiated,pattern "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()(type-parameter-0-0) const::x" witness 18:80 in "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const" pattern 18:80
 odr-use not-used - "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator auto (*)(type-parameter-0-0)() const"
 odr-use not-used - "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::__invoke(type-parameter-0-0)"
 odr-use unknown(trivial-destructor) - "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::~(lambda at m21-block-scope-extern-used.cpp:18:53)()"
 odr-use used implicit "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const" witness 18:53 in "f4<int>()"
-odr-use used named,pattern-unheld "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const::x" witness 18:80 in "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const"
-odr-use used named,pattern-unheld "p1<int>()::x" witness 23:62 in "p1<int>()"
+odr-use used named,pattern-instantiated "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const::x" witness 18:80 in "f4<int>()::(lambda at m21-block-scope-extern-used.cpp:18:53)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "p1<int>()::x" witness 23:62 in "p1<int>()"
 odr-use not-used - "p6<int>()::a"
 odr-use used via-specialization "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()(type-parameter-0-0) const" witness 32:53 in "p7<int>()"
-odr-use used via-specialization,pattern-unheld,pattern "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()(type-parameter-0-0) const::x" witness 32:80 in "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const" pattern 32:80
+odr-use used via-specialization,pattern-instantiated,pattern "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()(type-parameter-0-0) const::x" witness 32:80 in "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const" pattern 32:80
 odr-use not-used - "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator auto (*)(type-parameter-0-0)() const"
 odr-use not-used - "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::__invoke(type-parameter-0-0)"
 odr-use unknown(trivial-destructor) - "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::~(lambda at m21-block-scope-extern-used.cpp:32:53)()"
 odr-use used implicit "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const" witness 32:53 in "p7<int>()"
-odr-use used named,pattern-unheld "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const::x" witness 32:80 in "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const"
-odr-use used named,pattern-unheld "N::p9<int>()::x" witness 36:62 in "N::p9<int>()"
-odr-use used named,pattern-unheld "C<int>::m()::x" witness 40:72 in "C<int>::m()"
-odr-use used named,pattern-unheld "two<int>()::x" witness 43:63 in "two<int>()"
-odr-use used named,pattern-unheld "two<long>()::x" witness 43:63 in "two<long>()"
-odr-use used named,pattern-unheld "two_a<int>()::x" witness 46:65 in "two_a<int>()"
+odr-use used named,pattern-instantiated "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const::x" witness 32:80 in "p7<int>()::(lambda at m21-block-scope-extern-used.cpp:32:53)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "N::p9<int>()::x" witness 36:62 in "N::p9<int>()"
+odr-use used named,pattern-instantiated "C<int>::m()::x" witness 40:72 in "C<int>::m()"
+odr-use used named,pattern-instantiated "two<int>()::x" witness 43:63 in "two<int>()"
+odr-use used named,pattern-instantiated "two<long>()::x" witness 43:63 in "two<long>()"
+odr-use used named,pattern-instantiated "two_a<int>()::x" witness 46:65 in "two_a<int>()"
 odr-use used implicit "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const" witness 50:54 in "ex1<int>()"
-odr-use used named,pattern-unheld "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const::x" witness 50:75 in "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const"
+odr-use used named,pattern-instantiated "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const::x" witness 50:75 in "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator()() const"
 odr-use not-used - "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::operator int (*)()() const"
 odr-use not-used - "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::__invoke()"
 odr-use unknown(trivial-destructor) - "ex1<int>()::(lambda at m21-block-scope-extern-used.cpp:50:54)::~(lambda at m21-block-scope-extern-used.cpp:50:54)()"
 odr-use used named "ex2<int>()::L::m()" witness 55:14 in "ex2<int>()"
-odr-use used named,pattern-unheld "ex2<int>()::L::m()::x" witness 54:55 in "ex2<int>()::L::m()"
+odr-use used named,pattern-instantiated "ex2<int>()::L::m()::x" witness 54:55 in "ex2<int>()::L::m()"
 odr-use not-used - "ex2<int>()::L::L()"
-odr-use used named,pattern-unheld "ex3<int>()::x" witness 59:78 in "ex3<int>()"
-odr-use used named,pattern-unheld "ex3<int>()::y" witness 59:87 in "ex3<int>()"
-odr-use used named,pattern-unheld "ex4<int>()::x" witness 62:69 in "ex4<int>()"
-odr-use used named,pattern-unheld "M::ex5<int>()::x" witness 66:63 in "M::ex5<int>()"
+odr-use used named,pattern-instantiated "ex3<int>()::x" witness 59:78 in "ex3<int>()"
+odr-use used named,pattern-instantiated "ex3<int>()::y" witness 59:87 in "ex3<int>()"
+odr-use used named,pattern-instantiated "ex4<int>()::x" witness 62:69 in "ex4<int>()"
+odr-use used named,pattern-instantiated "M::ex5<int>()::x" witness 66:63 in "M::ex5<int>()"
