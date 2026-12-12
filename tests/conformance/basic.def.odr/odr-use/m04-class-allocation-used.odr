@@ -1,0 +1,15 @@
+odr-use used implicit "A::A()" witness 23:4 in "D::D()"
+odr-use used class-allocation "A::operator new(unsigned long)" witness 13:4
+odr-use used class-allocation "A::operator delete(void *)" witness 13:4
+odr-use not-used - "A::A(const A &)"
+odr-use not-used - "A::A(A &&)"
+odr-use not-used - "B::~B()"
+odr-use not-used - "B::operator new(unsigned long)"
+odr-use used class-allocation "B::operator delete(void *)" witness 19:4
+odr-use not-used - "D::D()"
+odr-use not-used - "D::D(const D &)"
+odr-use unknown(trivial-destructor) - "A::~A()"
+odr-use not-used - "D::D(D &&)"
+odr-use used implicit,virtual "C::~C()" witness 28:4
+odr-use used implicit,class-allocation "C::operator delete(void *)" witness 28:4
+odr-use not-used - "C::operator=(const C &)"

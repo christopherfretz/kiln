@@ -1,0 +1,4 @@
+odr-use not-used - "H::test(type-parameter-0-0 *)"
+odr-use not-used - "H::test(...)"
+odr-use not-used - "H::v"
+odr-use not-used - "H::test<int>(int *)"

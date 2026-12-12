@@ -439,6 +439,7 @@ pub(crate) const HEADER_LEN: usize = 12;
 /// identity table, gives the argument for each): they cannot change the
 /// front end's state at the end of the prefix, or they are compared by
 /// their effect in a component of their own ([`identity`]).
+#[expect(clippy::too_many_lines, reason = "one line per excluded field of `Args`")]
 fn excluded(args: &Args) -> Args {
     let d = Args::default();
     Args {
@@ -478,11 +479,11 @@ fn excluded(args: &Args) -> Args {
         // A prefix records no static-initialization facts; the consumer
         // records its own (spec/ast.md §25.5).
         static_init_facts: d.static_init_facts,
-        // The function-name span table is not carried (stage A): a
-        // consumer recording it marks the prefix unrecorded
-        // (spec/ast.md §24.6).
+        // Not carried; a consumer recording them marks the prefix unrecorded.
         fn_names: d.fn_names,
         dump_fn_names: d.dump_fn_names,
+        odr_uses: d.odr_uses,
+        dump_odr_uses: d.dump_odr_uses,
         dump_decl_extents: d.dump_decl_extents,
         dump_expr_extents: d.dump_expr_extents,
         dump_stmt_extents: d.dump_stmt_extents,
@@ -1804,6 +1805,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
+        (args.dump_odr_uses, "-fkiln-dump-odr-uses"),
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),
         (args.dump_stmt_extents, "-fkiln-dump-stmt-extents"),
         (args.dump_friend_forms, "-fkiln-dump-friend-forms"),

@@ -99,7 +99,7 @@ impl Sema<'_, '_> {
         match body {
             Some(b) => {
                 let _ = self.builder().set_body(d, b);
-                self.mark_used(d);
+                self.mark_used_as(d, Some(use_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
             }
             None => self.invalidate(d),
         }

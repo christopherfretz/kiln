@@ -969,7 +969,7 @@ impl Sema<'_, '_> {
             let at = self.eloc(r);
             if !self.in_discarded_statement() {
                 if !self.defer_default_use(d, at) {
-                    self.mark_used(d);
+                    self.mark_used_as(d, Some(at), kiln_ast::odr_uses::OdrUseKind::Named);
                 }
                 self.module_note_odr_use(d, at);
                 self.note_undefined_use(d, at);
@@ -1405,13 +1405,6 @@ impl Sema<'_, '_> {
             )
     }
 
-    /// Marks `d` odr-used ([basic.def.odr]/5; clang's `markUsed`, kept on
-    /// the first declaration).
-    pub(crate) fn mark_used(&mut self, d: DeclId) {
-        let f = self.ast.first(d);
-        self.ast.decls.set_flags(f, DeclFlags::USED);
-    }
-
     /// Whether function `d` has an invalid parameter (a `void`
     /// parameter, an erroneous default argument), which made it invalid
     /// at its declaration.
@@ -1421,13 +1414,18 @@ impl Sema<'_, '_> {
 
     /// [`Sema::mark_used`] for a use at `loc`: a member function of a
     /// class template specialization is instantiated ([temp.inst]/5).
-    pub(crate) fn mark_used_at(&mut self, d: DeclId, loc: Loc) {
+    pub(crate) fn mark_used_at(
+        &mut self,
+        d: DeclId,
+        loc: Loc,
+        kind: kiln_ast::odr_uses::OdrUseKind,
+    ) {
         if self.unevaluated > 0 || self.in_discarded_statement() {
             return;
         }
         let in_template = self.in_template();
         if !in_template && !self.defer_default_use(d, loc) {
-            self.mark_used(d);
+            self.mark_used_as(d, Some(loc), kind);
         }
         // An evaluated reflection can need a concrete function's definition
         // while the enclosing template pattern is being parsed.
@@ -3368,7 +3366,7 @@ impl Sema<'_, '_> {
                     if let Some(ule) = self.deferring_template_id_use {
                         self.defer_template_id_use(ule, e, d, at, true);
                     } else {
-                        self.mark_function_referenced(d, at);
+                        self.mark_function_named(d, at);
                         self.note_immediate_ref(e, d);
                     }
                 }
@@ -3379,6 +3377,10 @@ impl Sema<'_, '_> {
             }
         } else if matches!(n.kind(), DeclKind::Function | DeclKind::CXXMethod) {
             let at = self.eloc(e);
+            if self.unevaluated == 0 && self.ast.odr_uses.is_on() && !self.in_discarded_statement()
+            {
+                self.note_odr_pattern(d, at);
+            }
             self.exc_spec_needed(d, at);
             if let Some(ule) = self.deferring_template_id_use {
                 if self.unevaluated == 0 && self.in_template() {
@@ -3390,6 +3392,14 @@ impl Sema<'_, '_> {
         } else if self.unevaluated == 0
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar | DeclKind::Binding)
         {
+            if n.kind() == DeclKind::Var
+                && self.ast.odr_uses.is_on()
+                && !self.ast.is_function_local(d)
+                && !self.in_discarded_statement()
+            {
+                let at = self.eloc(e);
+                self.note_odr_pattern(d, at);
+            }
             self.note_potential_capture(e, d);
         }
         // A consteval-only leaf, also in a template definition: it is

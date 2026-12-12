@@ -475,7 +475,7 @@ impl Sema<'_, '_> {
             // The range is implicitly used as a placeholder; the loop
             // variable's `auto` or class-template placeholder is deduced
             // at instantiation ([stmt.ranged]/1, [temp.dep.type]/7, WP-3916).
-            self.ast.decls.set_flags(range_var, DeclFlags::USED);
+            self.mark_used_as(range_var, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
             let n = *self.ast.decls.get(loop_var);
             if !n.has(DeclFlags::INVALID)
                 && let Some(t) = n.ty()

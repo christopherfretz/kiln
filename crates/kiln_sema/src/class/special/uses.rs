@@ -204,7 +204,7 @@ impl Sema<'_, '_> {
             }
             return;
         }
-        self.mark_function_referenced(u.decl, u.loc);
+        self.mark_function_named(u.decl, u.loc);
         if u.imm == Some(false) {
             if u.shared {
                 self.note_shared_immediate_ref_if_fn(u.at, u.decl);

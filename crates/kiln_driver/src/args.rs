@@ -930,6 +930,16 @@ pub struct Args {
     /// `-fkiln-dump-fn-names` (`-fsyntax-only` and codegen): record the
     /// function-name span table and print it (spec/ast.md §24.6).
     pub dump_fn_names: bool,
+    /// `-fkiln-odr-uses`: record the per-entity odr-use records
+    /// (spec/ast.md §29.6) for a tooling client; `-fkiln-dump-odr-uses`
+    /// sets it too. Not part of either identity: a snapshot and a module
+    /// image carry no records, so a consumer that records answers
+    /// `Unknown(not-recorded)` for what it cannot see.
+    pub odr_uses: bool,
+    /// `-fkiln-dump-odr-uses` (`-fsyntax-only` and codegen): record the
+    /// odr-use records and print the answer for every function and
+    /// variable of the main file (spec/ast.md §29.6.8).
+    pub dump_odr_uses: bool,
     /// `-fkiln-dump-decl-extents` (`-fsyntax-only` and codegen): print the
     /// declaration-extent table (spec/ast.md §19.6).
     pub dump_decl_extents: bool,
@@ -2582,6 +2592,11 @@ impl Args {
             }
             "-fkiln-static-init-facts" => self.static_init_facts = true,
             "-fkiln-fn-names" => self.fn_names = true,
+            "-fkiln-odr-uses" => self.odr_uses = true,
+            "-fkiln-dump-odr-uses" => {
+                self.odr_uses = true;
+                self.dump_odr_uses = true;
+            }
             "-fkiln-dump-fn-names" => {
                 self.fn_names = true;
                 self.dump_fn_names = true;

@@ -3447,7 +3447,7 @@ impl Sema<'_, '_> {
         let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
         for (f, at) in uses {
-            self.mark_used(f);
+            self.mark_used_as(f, Some(at), kiln_ast::odr_uses::OdrUseKind::DefaultArg);
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }

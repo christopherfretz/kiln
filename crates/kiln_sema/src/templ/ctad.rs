@@ -2401,7 +2401,7 @@ impl Sema<'_, '_> {
                     None
                 } else {
                     // clang `MarkFunctionReferenced` on the selected guide.
-                    self.mark_used(f);
+                    self.mark_used_as(f, None, kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
                     let ty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
                     let ret = self.ast.types.proto_of(ty.ty()).or_else(|| self.ast.types.proto(ty));
                     let ret = ret.map_or(QualType::ERROR, FuncProto::ret);

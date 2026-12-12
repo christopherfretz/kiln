@@ -3099,7 +3099,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        self.mark_used(f);
+        self.mark_used_as(f, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
         let fty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
         let cal = conv::raw_cast(
             self,

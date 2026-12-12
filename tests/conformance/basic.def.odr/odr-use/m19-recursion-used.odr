@@ -1,0 +1,3 @@
+odr-use used recursive "r1(int)" witness 7:28 in "r1(int)"
+odr-use used named "m2(int)" witness 9:28 in "m1(int)"
+odr-use used named "m1(int)" witness 10:28 in "m2(int)"

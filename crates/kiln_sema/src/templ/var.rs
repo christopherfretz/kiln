@@ -1127,7 +1127,7 @@ impl Sema<'_, '_> {
     /// The explicit instantiation definition of variable template
     /// specialization `v` at `name_loc`, once checked.
     fn explicit_var_spec_def(&mut self, v: DeclId, name_loc: Loc, anchor: Option<DeclId>) {
-        self.mark_used(v);
+        self.mark_used_as(v, Some(name_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
         if self.var_pattern_def(v).is_none() {
             // Defined later: instantiated, and emitted, at the end of the
             // TU (clang `PerformPendingInstantiations`), or an error at
@@ -1415,6 +1415,6 @@ impl Sema<'_, '_> {
         } else if let Some(after) = anchor {
             self.ast.templates.add_explicit_member_inst(after, m);
         }
-        self.mark_used(m);
+        self.mark_used_as(m, Some(name_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
     }
 }

@@ -112,7 +112,7 @@ impl Sema<'_, '_> {
             return None;
         }
         self.mark_function_referenced(f, at);
-        self.mark_used_at(f, at);
+        self.mark_used_at(f, at, kiln_ast::odr_uses::OdrUseKind::Implicit);
         Some(f)
     }
 

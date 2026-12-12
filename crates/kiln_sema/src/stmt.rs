@@ -1932,7 +1932,7 @@ impl Sema<'_, '_> {
     /// `goto name;` ([stmt.goto]).
     pub fn act_on_goto(&mut self, name: Symbol, name_loc: Loc, loc: Loc) -> StmtId {
         let d = self.label_decl(name, name_loc);
-        self.ast.decls.set_flags(d, DeclFlags::USED);
+        self.mark_used_as(d, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
         if let Some(l) = self.func.as_mut().and_then(|f| f.labels.get_mut(d)) {
             l.first_use.get_or_insert(name_loc);
         }
@@ -2006,7 +2006,7 @@ impl Sema<'_, '_> {
     /// `ActOnAddrLabel`, which marks it used).
     pub fn act_on_asm_goto_label(&mut self, name: Symbol, name_loc: Loc) -> DeclId {
         let d = self.label_decl(name, name_loc);
-        self.ast.decls.set_flags(d, DeclFlags::USED);
+        self.mark_used_as(d, None, kiln_ast::odr_uses::OdrUseKind::Implicit);
         if let Some(l) = self.func.as_mut().and_then(|f| f.labels.get_mut(d)) {
             l.first_use.get_or_insert(name_loc);
         }
