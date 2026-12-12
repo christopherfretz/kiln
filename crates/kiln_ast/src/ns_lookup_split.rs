@@ -741,7 +741,7 @@ impl OpeningSplit {
         expected: NsRef,
     ) -> Result<(), NsViewError> {
         for r in ast.redecls_of(spec) {
-            if ast.decls.get(r).has(DeclFlags::INVALID) {
+            if ast.decls.get(r).has(DeclFlags::INVALID) || ast.is_var_instantiation_backing(r) {
                 continue;
             }
             let r_home = semantic_namespace(ast, r);
@@ -778,6 +778,7 @@ impl OpeningSplit {
             }
             for r in ast.redecls_of(spec) {
                 if ast.decls.get(r).has(DeclFlags::INVALID)
+                    || ast.is_var_instantiation_backing(r)
                     || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
                 {
                     continue;

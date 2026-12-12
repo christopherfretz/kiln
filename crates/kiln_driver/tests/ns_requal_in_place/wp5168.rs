@@ -727,7 +727,7 @@ int legacy::both() { extern int lm(); return lm(); }\n";
             "Redecl user@32 | QualifierUnstable | acme | acme | acme acme acme",
             "Expr le@65 | QualifierUnstable | QualifierUnstable | QualifierUnstable",
             "Redecl both@85 | QualifierUnstable | acme | acme | acme acme acme",
-            "Expr lm@118 | ok | acme | acme",
+            "Expr lm@118 | ok | QualifierUnstable | QualifierUnstable",
         ],
     );
     let edited = source
@@ -862,7 +862,10 @@ template int legacy::held<int>;\n";
     for compat in ["19", "22"] {
         Sources::new(header, source).check(compat, |fe| {
             let got = lines(fe, header, source);
-            for row in got.iter().filter(|row| row.starts_with("SpecTarget value@")) {
+            let specializations: Vec<_> =
+                got.iter().filter(|row| row.starts_with("SpecTarget value@")).collect();
+            assert_eq!(specializations.len(), 3, "{got:#?}");
+            for row in specializations {
                 assert!(row.contains("| QualifierUnstable | acme | acme |"), "{row}");
             }
             assert!(

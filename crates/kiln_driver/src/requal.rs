@@ -1142,16 +1142,14 @@ fn certify_friend_only_declarator(
     else {
         return Ok(false);
     };
-    if !written.found.is_not_found() || written.namespace.is_none() {
+    // The resolved declarator records its entity even when ordinary
+    // lookup has no route for it. Require the original qualifier to name
+    // that entity's namespace and replay the earlier friend in the split.
+    let original_owner = NsRef::Real(ast.enclosing_namespace_by_ctx(entity));
+    if !written.found.is_not_found() || written.namespace != Some(original_owner) {
         return Ok(false);
     }
     let spelling = DeclarativeSpelling::OrdinaryFunctionDefinition;
-    if !before
-        .owns_at(at, enclosing, written.namespace, entity, kind, spelling)
-        .map_err(lookup_refusal)?
-    {
-        return Err(R::NoEvidence);
-    }
 
     let edited = session.edited_lookup()?;
     let after = lookup_edited_namespace(
