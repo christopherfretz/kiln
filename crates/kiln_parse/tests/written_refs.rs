@@ -39491,13 +39491,22 @@ const WP5058_VAR_COMPLETE: [&str; 14] = [
     "alias:CA19<int>",
     "alias:CA20<int>",
 ];
-const WP5058_VAR_GAPS_CLOSED: [&str; 5] =
-    ["alias:G11<int>", "alias:G12<int>", "alias:G13<int>", "alias:G14<int>", "alias:G17<int>"];
-const WP5058_VAR_GAPS: [&str; 2] = ["alias:G15<int>", "alias:G16<int>"];
+/// The former gaps: closed by the template definition parts' read scopes
+/// (WP-5078) and, for a non-template constructor's body (`G16`), by the
+/// walk of a construction's constructor run (WP-5115).
+const WP5058_VAR_GAPS_CLOSED: [&str; 6] = [
+    "alias:G11<int>",
+    "alias:G12<int>",
+    "alias:G13<int>",
+    "alias:G14<int>",
+    "alias:G16<int>",
+    "alias:G17<int>",
+];
+const WP5058_VAR_GAPS: [&str; 1] = ["alias:G15<int>"];
 /// The clean twins of the former gaps a template definition part's read
-/// scope closes (WP-5078).
-const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 4] =
-    ["alias:CG11<int>", "alias:CG12<int>", "alias:CG13<int>", "alias:CG14<int>"];
+/// scope (WP-5078) or a constructor run's walk (WP-5115) closes.
+const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
+    ["alias:CG11<int>", "alias:CG12<int>", "alias:CG13<int>", "alias:CG14<int>", "alias:CG16<int>"];
 
 /// WP-5058 (spec/ast.md §18.14.11): a variable's initialization records the
 /// classes it reads where it is written and where it is instantiated, so a
@@ -39556,6 +39565,7 @@ static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *)
 static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
 static_assert(cg11::value == 1 && cg12::value == 1 && cg13::value == 1 && cg14::value == 1);
 static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
+static_assert(cg16::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("var_init_flip.cpp", &twin, compat);
@@ -39686,26 +39696,49 @@ fn wp5058_var_init_structured_binding_size_charges() {
 }
 
 /// WP-5115 (spec/ast.md §18.14.11): a variable's initialization follows a
-/// construction into its constexpr constructor's ctor-initializers and the
-/// default member initializers they use, and charges a `noexcept` operator
-/// in a default member initializer whatever the variable's type. With
-/// `W`'s `noexcept` over `sizeof(int)` and over `sizeof(long)` (computed
-/// first by `pre`), the `int` variable template over a class
-/// template's constructor (`E1`, complete before), through a base class
-/// (`E2`) and a member subobject (`E3`), flips its value and charges like
-/// the variable of type `T` (`T1`) and the key reading the construction
-/// directly (`K1`); so do a static data member (`E4`) and an aggregate's
-/// default member initializer (`E5`). The twin over a clean exception
-/// specification charges too (conservative, `CE1`); the twins whose
-/// default member initializer reads nothing or a clean constant keep their
-/// value and stay complete (`CE2`, `CE3`). At both compat levels, under
-/// the verifier.
+/// construction into the run of its constexpr constructor, as the key
+/// path's body closure does, and charges a `noexcept` operator in it
+/// whatever the variable's type. With `W`'s `noexcept` over `sizeof(int)`
+/// and over `sizeof(long)` (computed first by `pre`), the `int` variable
+/// template over a class template's constructor (`E1`, complete before),
+/// through a base class (`E2`) and a member subobject (`E3`), flips its
+/// value and charges like the variable of type `T` (`T1`) and the key
+/// reading the construction directly (`K1`); so do a static data member
+/// (`E4`) and an aggregate's default member initializer (`E5`). The twin
+/// over a clean exception specification charges too (conservative, `CE1`);
+/// the twins whose default member initializer reads nothing or a clean
+/// constant keep their value and stay complete (`CE2`, `CE3`).
+///
+/// r2 (all complete before): the default argument of the constructor an
+/// implicit base or member initialization runs (`EA2`, `EA4`); a default
+/// member initializer calling a lambda (`EL`), a function template
+/// specialization (`EM1`), a constexpr function (`EM2`) or a static member
+/// function (`EM3`); a written mem-initializer (`EQ1`). Each variable row
+/// agrees with the key reading the same construction directly (`KA2`,
+/// `KL`, `KQ1`), and so does each clean twin (`CA2`/`CKA2`, `CL`/`CKL`,
+/// `CM1`/`CKM1`, `CQ1`/`CKQ1`; the lambda is conservative on both paths).
+/// At both compat levels, under the verifier.
 #[test]
 fn wp5115_var_init_nsdmi_noexcept_charges() {
     use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-nsdmi.cpp");
-    let charged = ["E1", "T1", "K1", "E2", "E3", "E4", "E5", "CE1"];
-    let complete = ["CE2", "CE3"];
+    let charged = [
+        "E1", "T1", "K1", "E2", "E3", "E4", "E5", "CE1", "EA2", "EA4", "KA2", "EL", "KL", "EM1",
+        "EM2", "EM3", "EQ1", "KQ1", "CL", "CKL",
+    ];
+    let complete = ["CE2", "CE3", "CA2", "CA4", "CKA2", "CM1", "CKM1", "CM2", "CM3", "CQ1", "CKQ1"];
+    // A variable row and the key reading the same construction directly.
+    let agree = [
+        ("EA2", "KA2"),
+        ("EA4", "KA2"),
+        ("EL", "KL"),
+        ("EQ1", "KQ1"),
+        ("CA2", "CKA2"),
+        ("CA4", "CKA2"),
+        ("CL", "CKL"),
+        ("CM1", "CKM1"),
+        ("CQ1", "CKQ1"),
+    ];
     for compat in [19, 22] {
         for (size, v) in [("int", 2), ("long", 1)] {
             let mut twin =
@@ -39716,6 +39749,12 @@ fn wp5115_var_init_nsdmi_noexcept_charges() {
 static_assert(e1::value == {v} && tt1::value == {v} && k1::value == {v});
 static_assert(e2::value == {v} && e3::value == {v} && e4::value == {v} && e5::value == {v});
 static_assert(ce1::value == 1 && ce2::value == 1 && ce3::value == 1);
+static_assert(ea2::value == {v} && ea4::value == {v} && ka2::value == {v});
+static_assert(el::value == {v} && kl::value == {v} && em1::value == {v});
+static_assert(em2::value == {v} && em3::value == {v} && eq1::value == {v} && kq1::value == {v});
+static_assert(ca2::value == 2 && ca4::value == 2 && cka2::value == 2 && cl::value == 1);
+static_assert(ckl::value == 1 && cm1::value == 1 && ckm1::value == 1 && cm2::value == 1);
+static_assert(cm3::value == 1 && cq1::value == 1 && ckq1::value == 1);
 "
             );
             let (accounts, dump) = key_accounts("var_init_nsdmi.cpp", &twin, compat);
@@ -39727,6 +39766,13 @@ static_assert(ce1::value == 1 && ce2::value == 1 && ce3::value == 1);
                     accounts.get(&label),
                     Some(&Some(want)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (var, key) in agree {
+                assert_eq!(
+                    accounts.get(&at(var)),
+                    accounts.get(&at(key)),
+                    "{var} vs {key} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
         }

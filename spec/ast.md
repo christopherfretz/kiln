@@ -13584,15 +13584,29 @@ Over-reporting is acceptable; under-reporting is a defect.
   dependent lookup, unless a complete `ConstexprBody` key accounts for its body; with no such key it
   charges. It fails closed: it proves neither an exception specification nor a body, so the same
   shapes over clean parts charge too. Whatever the variable's type, the walk also follows each
-  construction into its constexpr constructor's ctor-initializers (nested constructions, base and
-  member ones, included) and so into the default member initializers the constructor uses, and it
-  charges a `noexcept` operator in a default member initializer however it is reached (WP-5115): a
-  class template's default member initializer is resolved once at its definition, where neither the
-  part's read scope nor its declaration extent sees an exception specification computed earlier, so
-  `template <class T> constexpr int w = Dk<int>().v;` over `int v = noexcept(W<long>()) ? 1 : 2;`
-  in `Dk`'s definition charges its readers as the same initializer of type `T` does. This also fails
-  closed (a `noexcept` over a clean exception specification charges); a written mem-initializer is
-  the constructor's body, not followed for this rule (WP-5105).
+  construction (and each temporary's destructor) into the run of its constexpr constructor
+  (WP-5115), as the key path's body closure does: its ctor-initializers, written mem-initializers and
+  the implicit base and member constructions alike, its body, the default arguments of the
+  constructors these run, the default member initializers they use, and the constexpr functions they
+  call or name (a lambda's call operator, a function template specialization, a non-template
+  constexpr function, a static member function, a virtual member of a constructed class), each walked
+  once per initialization. In such a run, and in a default member initializer the initializer uses
+  directly (an aggregate's), a `noexcept` operator that is not value-dependent charges, as for a
+  variable of dependent type, and so does a function the body closure would charge: one whose body
+  extent missed, or whose definition is dependent with no complete `ConstexprBody` key over its body.
+  A class template's default member initializer, default argument or ctor-initializer is resolved
+  once at its definition, where neither the part's read scope nor its declaration extent sees an
+  exception specification computed earlier, so `template <class T> constexpr int w = Dk<int>().v;`
+  over `int v = noexcept(W<long>()) ? 1 : 2;` in `Dk`'s definition charges its readers, as the same
+  initializer of type `T` and a key reading `Dk<int>().v` do; so do `A2<int>().v` for `struct A2 :
+  A1<int> { constexpr A2() {} }` over `constexpr A1(int x = noexcept(W<long>()) ? 1 : 2)`, a default
+  member initializer `int v = g() ? 1 : 2;` over `constexpr bool g() { return noexcept(W<long>()); }`
+  (or over a lambda, a function template specialization or a static member function with that body),
+  and a written mem-initializer `v(noexcept(W<long>()) ? 1 : 2)`. The run is bounded by the body
+  closure's node budget (past it, or at a body statement form the closure does not list, the variable
+  charges). It fails closed: a `noexcept` over a clean exception specification charges, and so does a
+  polymorphic class template specialization's object; a twin that reads nothing stays complete as its
+  key does (a lambda is charged by both).
   So a chain of variables of any kind (`constexpr int n = m;`, a static data member, a reference, an
   aggregate, a variable template or a class template's static data member instantiated here or
   earlier) charges each reader. The walk also charges for a read of an enumerator whose enumeration
@@ -13604,10 +13618,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   the account is order-dependent (a concept-id first checked for another reader; where a declaration
   extent holds the first check, the reader charges through its bit); a class template's non-type
   default template argument (`template <class T, int N = X(S{}).v>`); and the body of a non-template
-  constexpr function or constructor called by a variable template's initializer
-  (`template <class T> constexpr T v = fx();`). The member declaration extents (WP-5068) and the
-  namespace-scope declaration extents (WP-5062) hold the non-dependent reads in the other parts of a
-  template's definition (a function template's body, a default argument, a default member
+  constexpr function called by a variable template's initializer outside a construction's run
+  (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
+  declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
+  non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
   initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
   The other declaration parts whose non-dependent parts are resolved
   once where they are written run under the same read scope (WP-5078): a templated function's body

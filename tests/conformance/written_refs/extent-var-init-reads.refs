@@ -409,6 +409,18 @@
 210:58-210:59  type  'T' -> T@210:17 in=G17@210:26
 210:32-210:34  template  'IC' -> IC@38:32 in=G17@210:26
 211:13-211:16  template  'G17' -> G17@210:26 in=g17@211:7
+216:24-216:25  mem-init  'v' -> CX2::v@215:7 in=CX2::CX2@216:13
+216:26-216:27  type  'X' -> X@48:8 in=CX2::CX2@216:13
+216:28-216:30  type  'SC' -> SC@47:8 in=CX2::CX2@216:13
+216:34-216:35  member  'v' -> X::v@49:7 in=CX2::CX2@216:13
+218:30-218:31  type  'T' -> T@218:17 in=cv16@218:32
+218:39-218:42  type  'CX2' -> CX2@214:8 in=cv16@218:32
+218:46-218:47  member  'v' -> CX2::v@215:7 in=cv16@218:32
+219:36-219:37  type  'T' -> T@219:17 in=CG16@219:26
+219:44-219:45  type  'T' -> T@219:17 in=CG16@219:26
+219:39-219:43  expr  'cv16' -> cv16@218:32 in=CG16@219:26
+219:33-219:35  template  'IC' -> IC@38:32 in=CG16@219:26
+220:14-220:18  template  'CG16' -> CG16@219:26 in=cg16@220:7
 keys  key=alias:A10@99:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:A10@99:26<int> place=written:template@100:13
 keys  key=alias:A10@99:26<int> root[0]=IC<int, v10>
@@ -538,6 +550,9 @@ keys  key=alias:CG14@194:26<int> place=written:template@195:14
 keys  key=alias:CG14@194:26<int> made=spec:194:50-194:51 expr 'v' -> CE14<int>::v@193:41 spec=CG14@194:26 naming=CE14<int>@193:27
 keys  key=alias:CG14@194:26<int> made=tokenless:194:50  builtin-conversion -> (builtin) in=CG14@194:26 spec=CG14@194:26 how=builtin
 keys  key=alias:CG14@194:26<int> root[0]=IC<int, CE14<int>::v>
+keys  key=alias:CG16@219:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:CG16@219:26<int> place=written:template@220:14
+keys  key=alias:CG16@219:26<int> root[0]=IC<int, cv16>
 keys  key=alias:CK@145:26<D6> rows=0 unaccounted=0 cert=1
 keys  key=alias:CK@145:26<D6> place=written:template@146:13
 keys  key=alias:CK@145:26<D6> root[0]=IC<bool, ck>
@@ -571,9 +586,10 @@ keys  key=alias:G14@182:26<int> unaccounted-misses=1
 keys  key=alias:G15@201:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:G15@201:26<int> place=written:template@202:13
 keys  key=alias:G15@201:26<int> root[0]=IC<int, v15>
-keys  key=alias:G16@208:26<int> rows=0 unaccounted=0 cert=1
+keys  key=alias:G16@208:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:G16@208:26<int> place=written:template@209:13
 keys  key=alias:G16@208:26<int> root[0]=IC<int, v16>
+keys  key=alias:G16@208:26<int> unaccounted-misses=1
 keys  key=alias:G17@210:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:G17@210:26<int> place=written:template@211:13
 keys  key=alias:G17@210:26<int> made=tokenless:210:45  builtin-conversion -> (builtin) in=G17@210:26 spec=G17@210:26 how=builtin
@@ -690,3 +706,5 @@ token-less  205:27  builtin-conversion -> (builtin) in=X2::X2@205:13 how=builtin
 token-less  210:42  builtin-conversion -> (builtin) in=G17@210:26 how=builtin
 token-less  210:45  builtin-conversion -> (builtin) in=G17@210:26 spec=G17@210:26 how=builtin
 token-less  210:47  builtin-conversion -> (builtin) in=G17@210:26 how=builtin
+token-less  216:28  conversion-function -> SC::operator D6C *@47:23 in=CX2::CX2@216:13 how=member
+token-less  216:28  builtin-conversion -> (builtin) in=CX2::CX2@216:13 how=builtin
