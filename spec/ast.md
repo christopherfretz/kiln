@@ -13874,7 +13874,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   or, under the class's own open extent, when that extent has already missed. A member alias template
   that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
   helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
-  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. Head
+  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear, except a
+  class template's default argument: the class template's bit is its head bit, read where the
+  default is taken (forming the specialization name, or taking the default outside a template-id's
+  argument list) and charged to that reader, so it opens no key of the default (every repeat of a
+  default that substitutes to a new type each time, a lambda-expression's closure, stays keyless). Head
   reads (rule H, WP-5106): what a template head reads while it is parsed (no instantiation running:
   rules K, L, M and P, a completion) charges the extent open around its declaration, a
   namespace-scope declaration's (below, WP-5062) or, in a class, the extent of the member-declaration
@@ -13883,18 +13887,24 @@ Over-reporting is acceptable; under-reporting is a defect.
   was read before is the head's part and the class body's reads are its own extent's; a re-opening
   of the class's extent (late-parsed member parts) is not. A missed head part sets bits, under the
   first declaration, by what the declaration declared: a class template its own (its default template
-  arguments); a partial specialization its own and its primary template's; an explicit specialization
+  arguments); a class template partial specialization its own only; a variable template partial
+  specialization its own and its primary template's; an explicit specialization
   of a class, function or variable template its primary template's; an explicitly specialized member
   of an implicit instantiation the template of the enclosing specialization's; a variable template
   partial specialization's initializer only that partial specialization's own. A primary template's
-  bit covers its head and its specialization set (its argument lists decide which specialization a
-  name selects). Readers: a key opening over a pattern (rule P: the template's and the pattern's
+  bit covers its head and its explicit specializations (which specialization is explicit decides what
+  a name denotes). Readers: a key opening over a pattern (rule P: the template's and the pattern's
   bits), a deduction key (the function template's), the instantiation of a variable template's
-  specialization (the variable template's), and forming a specialization name of a class template
+  specialization (the variable template's), forming a specialization name of a class template
   (checking its template arguments, `Sema::note_class_template_head_bit`): the template's bit and the
   bit of each member template it was instantiated from, so an identity-only use (`In9<U>*`,
   `__is_same(In9<U>, In9<U, Meta>)`) that opens no key over the template reads its default argument
-  too. An extent that reaches a variable template specialization's initializer that nothing else
+  too; and the instantiation of a class template specialization (`Sema::note_partial_head_bits`,
+  under the instantiation's extent): the own bit of each partial specialization of its template and
+  of each member template it was instantiated from, since choosing its pattern matches it against
+  every one of them, accepted or rejected. A class partial specialization's head decides only which
+  pattern a specialization is instantiated from, not what its name denotes, so an identity-only use
+  does not read it. An extent that reaches a variable template specialization's initializer that nothing else
   proves settles it against the initializer's key as rule K settles a child key (WP-5105 §4.4); a
   trait-form initializer is left to its re-evaluation and work budget (WP-5059): a certified key proves the read, a verdict not final yet (or a
   key not committed yet) stays pending until the extent ends, and a final uncertified one charges.
@@ -13904,12 +13914,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration's extent resolves its pending rule K edges where its parts are accounted (the
   decl-specifiers' end, each declarator and its initializer, where a class it defines begins, and
   its end); they were dropped before. A key formed after a missed head charges,
-  whichever specialization it selects; a key formed
+  whichever specialization it selects; a key formed, or a class specialization instantiated,
   before the declaration read a clear bit and keeps its certificate (a later partial or explicit
   specialization that would have matched it is ill-formed). A nested-name-specifier in a
-  namespace-scope declaration that names a class in `extent_miss` is not a read when the class
-  encloses an entity the declaration declares (an out-of-line member definition, as inside the
-  class); any other charges the declaration. Under `KILN_VERIFY_WRITTEN_REFS=1`, a missed
+  namespace-scope declaration that names a class in `extent_miss` is held, not read, until the part
+  that wrote it is accounted, and is then excused when the class encloses the entity that part
+  declares (an out-of-line member definition, as inside the class); otherwise it charges the
+  declaration's extent. A qualifier in the decl-specifiers is read by every declarator: each
+  declarator settles the decl-specifiers' qualifiers and its own against its own entity, before its
+  initializer's or its part's state is taken, so `C::T C::a{}` is excused and the `n2` of
+  `C::T C::a{}, n2{};` charges. Where a class the declaration defines begins, and at the
+  declaration's end, the qualifiers still held are excused only when the class encloses every entity
+  the declaration declares. Under `KILN_VERIFY_WRITTEN_REFS=1`, a missed
   namespace-scope declaration that declared a templated entity, bound no bit and charged no observer
   is an internal-check failure. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after

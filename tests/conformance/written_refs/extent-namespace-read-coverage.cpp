@@ -74,10 +74,11 @@ using cA1 = Ret<UC1>;
 
 // Open paths outside the rule's two clauses (follow-ups): an enumeration
 // passed as a template argument (`E9`'s enum-base reads the unproved
-// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`). An explicit or
-// partial specialization declared by a missed argument sets its primary
-// template's head bit (WP-5106), so `XA12`, `XA12V` and `XA13` charge
-// whichever specialization the argument selects. A variable named before
+// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`). An explicit
+// specialization declared by a missed argument sets its primary template's
+// head bit, and a partial specialization's own bit is read by every
+// instantiation of its primary (WP-5106), so `XA12`, `XA12V` and `XA13`
+// charge whichever specialization the argument selects. A variable named before
 // its definition charges through the bit its initialization's read scope
 // sets (WP-5058).
 enum E9 : Pick<noexcept(W<long>()), char, int>::type {};

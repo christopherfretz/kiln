@@ -8,11 +8,15 @@
 // body is not the head), X14 (a qualifier naming the declarator's own class
 // is not a read), X17 (a partial specialization's initializer binds only
 // that partial specialization), and the O rows formed before the declaration
-// that sets the bit (O1a, O5a, O9a; O9c is a clean twin), X19 (a class
+// that sets the bit (O1a, O5a, O9a; O9c is a clean twin), O5b (it reads
+// `Od5<char, int>`, whose pattern was chosen before the partial
+// specialization that misses was declared: an identity-only name does not
+// read a partial specialization's head bit, an instantiation does), X19 (a class
 // body's miss is not its head's, late-parsed member parts included) and X20
 // (a head that reads a certified variable template or satisfaction key, and
-// an explicit specialization whose arguments name such a class). O7a charges
-// for another reason: its value is delegated to a `constexpr` body.
+// an explicit specialization whose arguments name such a class), and X22
+// (the clean twins of the X21 qualifier rows). O7a charges for another
+// reason: its value is delegated to a `constexpr` body.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-head-rule-h.refs
@@ -264,3 +268,71 @@ template <class X> struct HH { static constexpr int v = 1; };
 template <> struct HH<UO1<int>> { static constexpr int v = 2; };
 template <class U> using X20c = IC<int, HH<U>::v>;
 using x20c = X20c<int>;
+// X21 a qualifier naming a class in `extent_miss` (`QF`, whose member alias
+// reads a missed base choice) charges a declaration that does not declare
+// a member of it: a variable's decl-specifiers (with and without an
+// initializer, and for every declarator after an out-of-line member
+// definition of the same decl-specifiers), a variable template's type, a
+// variable template partial specialization's argument list (read where the
+// primary is used, whichever specialization is chosen), a function
+// template's return type and head, and a class template partial
+// specialization's argument list. X22 are the clean twins (`QG` has no
+// miss).
+struct QF { using T = SN<long>::type; static T a; };
+QF::T n21a;
+template <class U> using X21a = IC<bool, __is_same(decltype(n21a), Meta) && sizeof(U)>;
+using x21a = X21a<char>;
+QF::T QF::a{}, n21b{};
+template <class U> using X21b = IC<bool, __is_same(decltype(n21b), Meta) && sizeof(U)>;
+using x21b = X21b<char>;
+template <class U> QF::T vt21 = {};
+template <class U> using X21c = decltype(vt21<U>);
+using x21c = X21c<char>;
+template <class U> constexpr int vp21 = 1;
+template <class U> constexpr int vp21<Pick<true, U, QF::T>> = 2;
+template <class U> using X21d = IC<int, vp21<Pick<true, U, Other>>>;
+using x21d = X21d<char>;
+template <class U> QF::T ff21(U);
+template <class U> using X21e = decltype(ff21(U{}));
+using x21e = X21e<char>;
+template <class U, class V = QF::T> V fh21(U);
+template <class U> using X21f = decltype(fh21(U{}));
+using x21f = X21f<char>;
+template <class X, class Y> struct PS21 { static constexpr int val = 0; };
+template <class X> struct PS21<X, QF::T> { static constexpr int val = 1; };
+template <class U> using X21g = IC<int, PS21<U, Other>::val>;
+using x21g = X21g<char>;
+struct QG { using T = Meta; static T a; };
+QG::T n22a;
+template <class U> using X22a = IC<bool, __is_same(decltype(n22a), Meta) && sizeof(U)>;
+using x22a = X22a<char>;
+QG::T QG::a{}, n22b{};
+template <class U> using X22b = IC<bool, __is_same(decltype(n22b), Meta) && sizeof(U)>;
+using x22b = X22b<char>;
+template <class U> QG::T vt22 = {};
+template <class U> using X22c = decltype(vt22<U>);
+using x22c = X22c<char>;
+template <class U> constexpr int vp22 = 1;
+template <class U> constexpr int vp22<Pick<true, U, QG::T>> = 2;
+template <class U> using X22d = IC<int, vp22<Pick<true, U, Other>>>;
+using x22d = X22d<char>;
+template <class U> QG::T ff22(U);
+template <class U> using X22e = decltype(ff22(U{}));
+using x22e = X22e<char>;
+template <class U, class V = QG::T> V fh22(U);
+template <class U> using X22f = decltype(fh22(U{}));
+using x22f = X22f<char>;
+template <class X, class Y> struct PS22 { static constexpr int val = 0; };
+template <class X> struct PS22<X, QG::T> { static constexpr int val = 1; };
+template <class U> using X22g = IC<int, PS22<U, Meta>::val>;
+using x22g = X22g<char>;
+// X23 a lambda-expression in a class template's default argument, whose
+// body reads a missed alias: the head misses and sets the template's head
+// bit, which every formation of `D23<>` reads. The default substitutes to
+// a new closure type each time, and opens no key of its own: no repeat of
+// it diverges.
+using GT23 = Pick<noexcept(W<long>()), MB, OB>::type;
+template <class L = decltype([](auto...) -> bool { return __is_same(GT23::type, Meta); })> struct D23 { using type = L; };
+static_assert(D23<>::type{}() || !D23<>::type{}());
+template <class T> using X23 = IC<bool, D23<>::type{}() && sizeof(T)>;
+using x23 = X23<int>;

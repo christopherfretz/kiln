@@ -2287,6 +2287,8 @@ impl Sema<'_, '_> {
         // The reads the pattern's definition made non-dependently
         // (spec/ast.md §18.14.11).
         self.note_pattern_extent_miss(def);
+        // Its pattern was chosen among the partial specializations.
+        self.note_partial_head_bits(spec);
         let mut sub = Substituter::new(self, args);
         sub.entity = Some(spec);
         sub.map_contexts(outer);

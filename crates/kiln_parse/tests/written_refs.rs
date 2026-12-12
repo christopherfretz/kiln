@@ -39375,10 +39375,13 @@ const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
 ];
 
 /// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
-/// keys stay certified in both worlds; every other `X`/`O` row charges.
-const WP5106_RULE_H_CERTIFIED: [&str; 14] = [
-    "O1a", "O5a", "O9a", "O9c", "X13b", "X14", "X17", "X19a", "X19b", "X19c", "X19d", "X20a",
-    "X20b", "X20c",
+/// keys stay certified in both worlds; every other `X`/`O` row charges
+/// (the `X21` qualifier rows among them). `X22` are the `X21` rows' clean
+/// twins. `O5b` reads a specialization instantiated before the partial
+/// specialization that misses.
+const WP5106_RULE_H_CERTIFIED: [&str; 22] = [
+    "O1a", "O5a", "O5b", "O9a", "O9c", "X13b", "X14", "X17", "X19a", "X19b", "X19c", "X19d",
+    "X20a", "X20b", "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
 ];
 
 /// Rule H (spec/ast.md §18.14.11, WP-5106): a head read charges the
@@ -39392,6 +39395,12 @@ fn wp5106_rule_h_matrix() {
             let twin =
                 src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
             let (_, dump) = key_accounts("rule_h.cpp", &twin, compat);
+            // X23: a default that substitutes to a new closure type each
+            // time opens no key, so no repeat diverges.
+            assert!(
+                !dump.lines().any(|l| l.starts_with("keys  key=") && l.contains(" diverged")),
+                "diverged key sizeof({size}) compat {compat}:\n{dump}"
+            );
             let mut rows = std::collections::BTreeMap::new();
             for l in dump.lines() {
                 let Some(rest) = l.strip_prefix("keys  key=alias:") else { continue };

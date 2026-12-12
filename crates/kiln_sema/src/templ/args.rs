@@ -2751,6 +2751,11 @@ impl Sema<'_, '_> {
     ) -> Result<TemplateArg, ()> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("default_template_arg");
+        // A default taken outside a template-id's argument list (template
+        // template argument deduction, default-argument checking) reads
+        // the head's bit as [`Self::check_template_args`] does
+        // (spec/ast.md §18.14.11, WP-5106).
+        self.note_class_template_head_bit(tmpl);
         self.default_template_arg_impl(tmpl, depth, p, def, loc, None, prior)
     }
 
