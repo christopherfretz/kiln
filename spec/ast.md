@@ -14079,16 +14079,41 @@ Over-reporting is acceptable; under-reporting is a defect.
   the call reads the callers' `extent_miss` bits only.
   **Concept bits** (WP-5125). A concept definition is the holder of its constraint-expression's
   non-dependent reads, which are made under the concept's namespace-scope declaration extent. At the
-  end of the constraint-expression every non-dependent operand of it, written in it or in the body of
-  a lambda written in it (generic or not, under a written or a deduced return type), is accounted as
-  the root of a constant evaluation is (the default-deny root walk and its body closure, H5, WP-4641)
-  under that extent, so a read that raises no charge where it is written (an unproved form over a part
-  an earlier read already formed, such as `noexcept` over an exception specification already
-  instantiated) charges the extent whether or not it was the first read of its part. A dependent
-  operand is walked into, down to its non-dependent operands; what depends on the concept's parameters
-  is substituted and evaluated by the satisfaction key that checks it, and charges nothing here, nor
-  does an overload set's name (an unresolved lookup or member, the callee of a call whose arguments
-  depend), which reads nothing until that key resolves the call; its object expression is walked. The
+  end of the constraint-expression a walk reaches every operand of it through a closed visitor (one
+  arm per expression kind, type kind, template-argument kind, nested-name-specifier kind and
+  template-name kind, no catch-all; `kiln_sema` `concept_operands.rs`). For each node it lists the
+  sub-expressions and the expressions written in the node's types (a cast's, `sizeof`'s, `alignof`'s,
+  `typeid`'s, a trait's, a `new`-expression's, a functional or unresolved construction's, a compound
+  literal's, a pseudo-destructor's, a generic selection's, an `offsetof`'s, a conversion function
+  name's) and name (the qualifier and the explicit template arguments of a resolved, unresolved or
+  dependent-scope name or member, a concept-id's arguments, a splice's arguments, a pack's partial
+  substitution); for a requires-expression, its parameters' types and every requirement (a simple or
+  nested requirement's expression, a type requirement's type, a compound requirement's expression and
+  type-constraint); for a lambda-expression, the captures' initializers, the body's statements and
+  local declarations (a variable's written type, an alias's type, a `static_assert`'s operands), the
+  call operator's written type (parameter and return types, the `noexcept` operand), each parameter's
+  type and default argument, the trailing requires-clause and a generic lambda's template head
+  (type-constraints, non-type parameter types, default arguments, requires-clause); for a
+  statement-expression, its body. In a type it lists every bound, width, size, `decltype` and
+  `typeof` operand, pack index, splice, `noexcept` operand and template argument expression, through
+  qualifiers, template names and the types the type is written of; what a name denotes (a typedef's
+  or alias's type, a class, a substituted or deduced type) was formed where it was declared and is not
+  walked. Each non-dependent operand is accounted as the root of a constant evaluation is (the
+  default-deny root walk and its body closure, H5, WP-4641) under the extent, so a read that raises no
+  charge where it is written (an unproved form over a part an earlier read already formed, such as
+  `noexcept` over an exception specification already instantiated) charges the extent whether or not
+  it was the first read of its part. The root walk does not enter types, so the expressions written
+  in the types and names under a non-dependent operand are roots in turn. A dependent operand is
+  walked into, down to its non-dependent operands; what depends on the concept's parameters is
+  substituted and evaluated by the satisfaction key that checks it, and charges nothing here, nor does
+  an overload set's name (an unresolved lookup, the callee of a call whose arguments depend), which
+  reads nothing until that key resolves the call; its explicit template arguments and qualifier are
+  walked. Fail closed: the extent is charged at a part the visitor cannot enumerate (a canonical
+  profile standing for an expression, a dependent or not yet parsed exception specification, an
+  unresolved member access, a dependent default argument or member initializer, a dependent literal
+  operator call or expansion-statement element), at a local declaration other than a variable,
+  structured binding, alias, `static_assert`, using-declaration, using-directive or namespace alias,
+  at a statement form the body closure does not list, and past the closure's node budget. The
   extent's miss puts the concept in `extent_miss`, its bit, which every reader of the concept reads: a
   concept-id names it (a use, above) wherever it is written (an alias template's pattern, a nested
   requirement, a requires-clause, a type-constraint, an abbreviated function template's placeholder,
@@ -14098,10 +14123,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   concept's atoms. So a concept-id's reader and the satisfaction keys under it charge in every order
   (an earlier read of the part before or after the definition, an earlier check of the same
   satisfaction outside every key, a second reader), and through a PCH or a module image, which carry
-  `extent_miss`: no format change. A constraint whose operands are all dependent leaves the bit clear,
-  and its readers keep their certificates. Conservative: an operand that no satisfaction check
-  evaluates (the second operand of a conjunction whose first is false) still sets the bit, and so does
-  a lambda body's statement form the body closure does not list. A class template's member declarations are held by
+  `extent_miss`: no format change. A constraint whose operands are all dependent, or whose
+  non-dependent operands the root walk proves, leaves the bit clear, and its readers keep their
+  certificates. Conservative: an operand that no satisfaction check evaluates (the second operand of a
+  conjunction whose first is false) still sets the bit.
+  A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the

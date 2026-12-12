@@ -18090,24 +18090,33 @@ impl Sema<'_, '_> {
 
     /// The end of a concept definition's constraint-expression `e`, under
     /// the concept's namespace-scope declaration extent (spec/ast.md
-    /// §18.14.11, WP-5125): the definition is the holder of the
-    /// constraint's non-dependent reads. Each non-dependent operand of
-    /// the constraint, written in it or in the body of a lambda written in
-    /// it, is accounted as a constant evaluation's root is (the default-deny
-    /// root walk and its body closure), so a read that raises no charge
-    /// where it is written (an unproved form over a part an earlier read
-    /// already formed, such as `noexcept` over an exception specification
-    /// already instantiated) still charges the extent. The extent's miss
-    /// puts the concept in `extent_miss`, its bit: every concept-id
-    /// naming it and every key substituting it (a satisfaction key of the
-    /// concept, or of a template whose constraint names it) reads that bit,
-    /// so their accounts do not depend on whether the read was the first of
-    /// its part. A dependent operand is walked into, down to its
-    /// non-dependent operands: what depends on the concept's parameters is
-    /// substituted and evaluated by the satisfaction key that checks it,
-    /// and charges nothing here. Past [`BODY_CLOSURE_BUDGET`] nodes, or at
-    /// a statement form the body closure does not list, the extent is
-    /// charged.
+    /// §18.14.11 "Concept bits", WP-5125): the definition is the holder of
+    /// the constraint's non-dependent reads. The walk reaches every operand
+    /// of the constraint through the closed visitor
+    /// [`Self::constraint_operands`]: the sub-expressions of each node, the
+    /// expressions written in its types, names, explicit template
+    /// arguments, nested-name-specifiers and requirements, a lambda's
+    /// declarator and body, a statement-expression's body. Each
+    /// non-dependent operand is accounted as a constant evaluation's root is
+    /// (the default-deny root walk and its body closure), so a read that
+    /// raises no charge where it is written (an unproved form over a part an
+    /// earlier read already formed, such as `noexcept` over an exception
+    /// specification already instantiated) still charges the extent; the
+    /// root walk does not enter types, so the expressions written in the
+    /// types and names under a non-dependent operand are roots in turn. A
+    /// dependent operand is walked into, down to its non-dependent
+    /// operands: what depends on the concept's parameters is substituted
+    /// and evaluated by the satisfaction key that checks it, and charges
+    /// nothing here; an overload set's name reads nothing by itself (the
+    /// call's resolution is the key's), but its explicit template arguments
+    /// and qualifier are walked. The extent's miss puts the concept in
+    /// `extent_miss`, its bit: every concept-id naming it and every key
+    /// substituting it (a satisfaction key of the concept, or of a template
+    /// whose constraint names it) reads that bit, so their accounts do not
+    /// depend on whether the read was the first of its part. The extent is
+    /// charged (fail closed) at a part the visitor cannot enumerate, at a
+    /// statement or local declaration form the walk does not list, and past
+    /// [`BODY_CLOSURE_BUDGET`] nodes.
     pub(crate) fn hold_concept_constraint(&mut self, e: ExprId) {
         if !self.extent_events_possible()
             || self.ns_decl_innermost().is_none()
@@ -18118,8 +18127,12 @@ impl Sema<'_, '_> {
         let missed = |this: &Self| this.key_scopes.extents.last().is_none_or(|x| x.missed);
         let mut exprs = vec![e];
         let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        // The nodes under a non-dependent operand, whose types and names
+        // the root walk does not enter, and the expressions they hold.
+        let (mut sub, mut held) = (Vec::new(), Vec::new());
         let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
         let mut nodes = 0usize;
+        let charge = |this: &mut Self| this.note_extent_miss(None, ExtentChargeEvent::NodeKind);
         loop {
             while let Some(x) = exprs.pop() {
                 nodes += 1;
@@ -18127,43 +18140,61 @@ impl Sema<'_, '_> {
                     return;
                 }
                 if nodes > BODY_CLOSURE_BUDGET {
-                    self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                    charge(self);
                     return;
                 }
                 let node = self.ast.exprs.get(x);
-                // An overload set's name (the callee of a call whose
-                // arguments depend) reads nothing by itself: the call's
-                // resolution is the satisfaction key's substitution. Its
-                // operands (a member's object expression) are walked.
                 let overload_set = matches!(
                     node.kind(),
                     ExprKind::UnresolvedLookupExpr | ExprKind::UnresolvedMemberExpr
                 );
-                if !(overload_set
+                if overload_set
                     || node.is_instantiation_dependent()
                     || node.is_type_dependent()
-                    || node.is_value_dependent())
+                    || node.is_value_dependent()
                 {
-                    self.note_key_constexpr_eval(x);
+                    if !self.constraint_operands(x, true, &mut exprs, &mut held, &mut stmts) {
+                        charge(self);
+                        return;
+                    }
+                    exprs.append(&mut held);
                     continue;
                 }
-                if node.kind() == ExprKind::LambdaExpr {
-                    let data = self.ast.exprs.lambda(x);
-                    stmts.extend(data.body);
-                    exprs.extend(
-                        data.inits.into_iter().flat_map(|l| self.ast.lists.iter::<ExprId>(l)),
-                    );
-                    continue;
+                self.note_key_constexpr_eval(x);
+                if missed(self) {
+                    return;
                 }
-                self.ast.exprs.children_into(x, &self.ast.lists, &mut exprs);
+                sub.push(x);
+                while let Some(y) = sub.pop() {
+                    nodes += 1;
+                    if nodes > BODY_CLOSURE_BUDGET
+                        || !self.constraint_operands(y, false, &mut sub, &mut held, &mut stmts)
+                    {
+                        charge(self);
+                        return;
+                    }
+                }
+                exprs.append(&mut held);
             }
             let Some(s) = stmts.pop() else { break };
             nodes += 1;
             if nodes > BODY_CLOSURE_BUDGET
+                || !self.stmt_decl_operands(s, &mut exprs)
                 || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen)
             {
-                self.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+                charge(self);
                 return;
+            }
+        }
+        // The destructors of the class objects the bodies declare run where
+        // the bodies are evaluated: their bodies are a closure of their own.
+        if !work.is_empty() {
+            let mut ev = None;
+            self.with_body_extents_hidden(|this| {
+                ev = this.body_closure(work, Vec::new(), ExtentHolder::Extent);
+            });
+            if let Some(ev) = ev {
+                self.note_extent_miss(None, ev);
             }
         }
     }
