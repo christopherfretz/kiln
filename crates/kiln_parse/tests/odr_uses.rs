@@ -360,9 +360,11 @@ fn d3_lambda_outside_a_function_body_has_no_unit() {
     };
     let mut src = String::from("template <int N> struct TA {};\ntemplate <int *P> struct TP {};\n");
     for n in 1..=15 {
-        src += &format!(
-            "constexpr int b{n}() {{ return 1; }} constexpr int t{n}() {{ return 1; }} int gv{n}; void c{n}(int *);\n"
-        );
+        writeln!(
+            src,
+            "constexpr int b{n}() {{ return 1; }} constexpr int t{n}() {{ return 1; }} int gv{n}; void c{n}(int *);"
+        )
+        .unwrap();
     }
     let shapes = [
         format!(

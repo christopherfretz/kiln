@@ -170,20 +170,20 @@ fn implicit_unused(ast: &Ast, d: DeclId) -> bool {
 /// pattern (a local class member and a closure's call operator of an
 /// instantiated function included).
 fn made_by_instantiation(ast: &Ast, f: DeclId) -> bool {
-    let mut c = Some(f);
+    let mut cur = Some(f);
     for _ in 0..256 {
-        let Some(x) = c else { break };
-        let n = ast.decls.get(x);
-        let k = n.kind();
-        if k.is_function() || kiln_ast::assoc::is_class_kind(k) {
-            if pattern_step(ast, ast.first(x)).is_some() {
+        let Some(decl) = cur else { break };
+        let node = ast.decls.get(decl);
+        let kind = node.kind();
+        if kind.is_function() || kiln_ast::assoc::is_class_kind(kind) {
+            if pattern_step(ast, ast.first(decl)).is_some() {
                 return true;
             }
-            if k.is_function() && n.has(DeclFlags::DEPENDENT_CTX) {
+            if kind.is_function() && node.has(DeclFlags::DEPENDENT_CTX) {
                 return false;
             }
         }
-        c = n.ctx();
+        cur = node.ctx();
     }
     false
 }
@@ -701,7 +701,7 @@ impl Verifier<'_> {
                         base: PtrBase::Decl(x) | PtrBase::Function(x), ..
                     }) => self.check(x, loc, OdrSite::Type),
                     Some(Scalar::MemberPtr { member, .. }) => {
-                        self.check(member, loc, OdrSite::Type)
+                        self.check(member, loc, OdrSite::Type);
                     }
                     _ => {}
                 },
