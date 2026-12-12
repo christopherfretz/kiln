@@ -879,6 +879,7 @@ impl Sema<'_, '_> {
                 && !sfinae_trapped
             {
                 self.check_skip_root_type(k, u);
+                self.key_scope_check_spelling_root(k, u, dependent_args);
             }
         }
         self.templ.dependent_subst_frame = saved_dep;

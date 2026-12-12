@@ -542,6 +542,8 @@ impl Sema<'_, '_> {
             rest,
             formed,
             root: None,
+            run_start: 0,
+            order_dependent: false,
         })
     }
 

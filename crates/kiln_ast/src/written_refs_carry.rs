@@ -508,7 +508,10 @@ impl WrittenRefs {
             return Err("a substitution key region_decl out of order or out of range");
         }
         if !s.subst_key_spelling.windows(2).all(|w| w[0].0 < w[1].0)
-            || !s.subst_key_spelling.iter().all(|&(id, _)| key_ok(id))
+            || !s
+                .subst_key_spelling
+                .iter()
+                .all(|&(id, x)| key_ok(id) && x.run_start as usize <= id.index())
         {
             return Err("a substitution key spelling out of order or out of range");
         }
@@ -2607,17 +2610,33 @@ mod tests {
             rest: SpellingRest::Default,
             formed: false,
             root: None,
+            run_start: 0,
+            order_dependent: false,
         };
         t.set_subst_spelling(k, sp);
+        // Another run that spells the key as the record does (however it
+        // obtained the arguments) leaves it; one whose arguments or root
+        // print differently marks it order-dependent.
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k, &sp));
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k2, &sp));
+        let formed = KeySpelling { written: 0, formed: true, ..sp };
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k, &formed));
+        let swapped = KeySpelling { args: ast.types.arg_list(&[chr, int]), ..sp };
+        assert!(ast.written_refs.subst_spelling_differs(&ast, k, &swapped));
+        let rooted = KeySpelling { root: Some(crate::types::BuiltinType::Int.qual_type()), ..sp };
+        assert!(ast.written_refs.subst_spelling_differs(&ast, k, &rooted));
+        let t = &mut ast.written_refs;
+        t.mark_subst_spelling_order_dependent(k);
+        let sp = KeySpelling { order_dependent: true, ..sp };
         assert_eq!(t.subst_spelling(k), Some(&sp));
         assert!(t.subst_spelling(k2).is_none());
-        let items = ast.written_refs.subst_spellings(&ast.types, k);
+        let items = ast.written_refs.subst_spellings(&ast, k);
         let args: Vec<_> =
             items.iter().filter(|(s, _)| matches!(s, SpellingSite::Arg { .. })).collect();
         assert_eq!(args.len(), n);
         assert!(matches!(args[0].1, Spelling::Written(SpellingForm::Arg(_))));
         assert_eq!(args[n - 1].1, Spelling::CanonicalOnly(CanonicalOnly::Default));
-        let unrecorded = ast.written_refs.subst_spellings(&ast.types, k2);
+        let unrecorded = ast.written_refs.subst_spellings(&ast, k2);
         assert!(
             unrecorded
                 .iter()
@@ -2634,7 +2653,7 @@ mod tests {
         plain.get_written_refs(&mut rd, (true, false), 0).expect("read");
         assert_eq!(plain.written_refs.subst_key_len(), 0);
         assert!(plain.written_refs.subst_spelling_faults(&plain.types).is_empty());
-        let corrupt: [Corrupt; 3] = [
+        let corrupt: [Corrupt; 4] = [
             ("of no key", |s| s.subst_key_spelling[0].0 = SubstKeyId::from_index(7)),
             ("out of order", |s| {
                 let x = s.subst_key_spelling[0];
@@ -2644,6 +2663,7 @@ mod tests {
                 s.subst_key_spelling[0].1.root =
                     Some(crate::ids::QualType::unqual(crate::ids::TypeId::new(u32::MAX >> 4)));
             }),
+            ("a run that starts after its key", |s| s.subst_key_spelling[0].1.run_start = 1),
         ];
         let (mut ast2, _) = with_args();
         assert_eq!(ast2.types.arg_list(&[int, chr]), l);

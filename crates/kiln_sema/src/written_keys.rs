@@ -986,6 +986,9 @@ pub(crate) struct KeyScope {
     open_collector: Option<usize>,
     /// For `Skip` scopes of an already-committed key, that committed key id.
     existing_key: Option<SubstKeyId>,
+    /// `WrittenRefs::subst_key_len()` when this scope opened: the keys
+    /// committed from here on were committed by its run (§18.14.13).
+    key_mark: u32,
     /// The instantiated entities whose caller events
     /// ([`WrittenRefs::inst_caller_events`]) this scope already visited or
     /// queued for lazy materialization (§18.9.3, WP-4987, WP-4999, WP-5039).
@@ -2316,6 +2319,7 @@ impl Sema<'_, '_> {
             KeyMode::Record
         };
         let open_collector = self.innermost_collector_index();
+        let key_mark = u32::try_from(self.ast.written_refs.subst_key_len()).unwrap_or(u32::MAX);
         let spec_mark = self.ast.written_refs.spec_len_raw();
         let tl_mark = self.ast.written_refs.token_less_len_raw();
         let index = self.key_scopes.scopes.len();
@@ -2374,6 +2378,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key,
+            key_mark,
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
@@ -2407,6 +2412,7 @@ impl Sema<'_, '_> {
         let template = self.ast.first(template);
         let region_decl = self.inst_template(template);
         let open_collector = self.innermost_collector_index();
+        let key_mark = u32::try_from(self.ast.written_refs.subst_key_len()).unwrap_or(u32::MAX);
         let spec_mark = self.ast.written_refs.spec_len_raw();
         let tl_mark = self.ast.written_refs.token_less_len_raw();
         let index = self.key_scopes.scopes.len();
@@ -2465,6 +2471,7 @@ impl Sema<'_, '_> {
             tl_mark,
             open_collector,
             existing_key: None,
+            key_mark,
             inst_given: Vec::new(),
             inst_given_set: FxHashSet::default(),
             inst_materialized: 0,
@@ -2575,8 +2582,11 @@ impl Sema<'_, '_> {
     /// Sets the spelling of scope `id` (§18.14.13, WP-5118): the converted
     /// arguments of the template-id its site converted, sugared, how many
     /// came from the template-id's arguments, where the others came from,
-    /// and whether the template-id was formed by the compiler. Nothing for a scope that does not
-    /// record, or arguments that do not line up with the scope's.
+    /// and whether the template-id was formed by the compiler. Nothing for
+    /// arguments that do not line up with the scope's. A later run of a
+    /// committed key (not a silenced trial, not an image build) compares
+    /// its spelling with the key's record, which it marks order-dependent
+    /// when the sugar differs; a scope that does not record keeps nothing.
     pub(crate) fn key_scope_set_spelling(
         &mut self,
         id: KeyScopeId,
@@ -2585,21 +2595,35 @@ impl Sema<'_, '_> {
         formed: bool,
         rest: kiln_ast::written_refs::SpellingRest,
     ) {
-        if !self.key_scope_records(id) {
-            return;
-        }
-        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return };
         if self.ast.types.canonical_args(args) != s.args {
             return;
         }
-        s.spelling = Some(kiln_ast::written_refs::KeySpelling {
+        let sp = kiln_ast::written_refs::KeySpelling {
             args,
             written: u16::try_from(written.min(self.ast.types.args(args).len()))
                 .unwrap_or(u16::MAX),
             rest,
             formed,
             root: None,
-        });
+            run_start: s.key_mark,
+            order_dependent: false,
+        };
+        if let Some(existing) = s.existing_key
+            && id.0 >= self.key_scopes.silenced()
+            && self.key_scopes.image_builds == 0
+            && let Some(rec) = self.ast.written_refs.subst_spelling(existing)
+        {
+            // The root as built comes later
+            // (`key_scope_check_spelling_root`).
+            let sp = kiln_ast::written_refs::KeySpelling { root: rec.root, ..sp };
+            if self.ast.written_refs.subst_spelling_differs(&self.ast, existing, &sp) {
+                self.ast.written_refs.mark_subst_spelling_order_dependent(existing);
+            }
+        }
+        if self.key_scope_records(id) {
+            self.key_scopes.scopes[id.0 as usize].spelling = Some(sp);
+        }
     }
 
     /// Sets the root type of scope `id`'s spelling (§18.14.13): the type
@@ -2616,6 +2640,37 @@ impl Sema<'_, '_> {
         };
         if let Some(sp) = s.spelling.as_mut().filter(|_| changed) {
             sp.root = Some(built);
+        }
+    }
+
+    /// For a later run of a committed key (scope `id` of an existing key,
+    /// not a silenced trial, not an image build), compares the root type
+    /// it built (`dependent`: its arguments are dependent, so the record
+    /// keeps a root that canonicalizing changed, as
+    /// [`Self::key_scope_set_spelling_root`] does) with the key's record,
+    /// which it marks order-dependent when they print differently
+    /// (§18.14.13).
+    pub(crate) fn key_scope_check_spelling_root(
+        &mut self,
+        id: KeyScopeId,
+        built: QualType,
+        dependent: bool,
+    ) {
+        if self.key_scopes.image_builds != 0 || id.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let Some(existing) = self.key_scopes.scopes.get(id.0 as usize).and_then(|s| s.existing_key)
+        else {
+            return;
+        };
+        let Some(&rec) = self.ast.written_refs.subst_spelling(existing) else { return };
+        let root = match self.ast.written_refs.subst_root(existing) {
+            [slot] if dependent => slot.as_type().filter(|&r| r != built).map(|_| built),
+            _ => None,
+        };
+        let run = kiln_ast::written_refs::KeySpelling { root, ..rec };
+        if self.ast.written_refs.subst_spelling_differs(&self.ast, existing, &run) {
+            self.ast.written_refs.mark_subst_spelling_order_dependent(existing);
         }
     }
 

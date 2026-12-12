@@ -3733,7 +3733,7 @@ fn variant_visit_keys_are_spelled() {
             for (id, k) in refs.subst_keys() {
                 let mut name = String::new();
                 kiln_ast::types::TypeNames::write_decl_name(ast, k.template, true, &mut name);
-                let items = refs.subst_spellings(&ast.types, id);
+                let items = refs.subst_spellings(&ast, id);
                 let positions: usize = ast
                     .types
                     .args(k.args)

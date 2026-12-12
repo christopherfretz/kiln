@@ -15462,10 +15462,26 @@ that has one, `WrittenRefs::subst_spelling(id)`):
 | `rest` | `SpellingRest`: where the other positions came from: `Default` (the parameters' default template arguments, formed during the conversion, [temp.arg.general]/9), `Deduced` (a deduction's, explicitly specified ones included), `Specialization` (a specialization's arguments) |
 | `formed` | the template-id was formed by the compiler (an enclosing pattern's substitution, an implicit use) rather than written: its arguments are the substituted forms of the arguments the enclosing pattern wrote |
 | `root` | for a definition-time `Alias` or `NttpType` key, the root type as the run built it, before §18.14.10 canonicalized it (only when that changed it) |
+| `run_start` | how many keys were committed before that run's key scope opened: the keys at indices `run_start..` below the key's own were committed during its run (keys are appended in commit order) |
+| `order_dependent` | a later run of the key converted arguments, or built a root, that print differently from the record's (below) |
 
 A key's site records it once, on its first completed run, through
 `Sema::key_scope_set_spelling` (dropped when the sugared arguments do not
-canonicalize to the key's), and the commit stores it with the key:
+canonicalize to the key's), and the commit stores it with the key. A
+key's canonical arguments can be reached from several definitions (two
+aliases that both convert `get_t<0, Pack>...`): a shared key's record
+carries its first run's sugar, so its forms name the parameters of the
+definition that ran it first. A later run of an existing key (not in a
+silenced trial, not while an image is built) compares its sugared
+arguments and root with the record, by their printed forms and the
+operand positions of their `decltype`s (not how the arguments were
+obtained: a definition writes a template-id that each substitution of it
+forms again with the same forms), and sets `order_dependent` when they
+differ: the record is still deterministic for a given unit, but a
+client that reorders the definitions sees another spelling. libstdc++'s
+`ranges::borrowed_subrange_t<_Range1>` is such a known limit: its key is
+shared with other range algorithms' uses, its forms name whichever
+parameter ran first, and it is flagged.
 
 | kind | recorded by | `args`, `written`, `rest` |
 |---|---|---|
@@ -15475,7 +15491,7 @@ canonicalize to the key's), and the commit stores it with the key:
 | `Satisfaction` | the check's caller (`TemplState::sat_spelling`) | the checked arguments: a template-id's constraints as for `Alias`, a concept-id's as its conversion (a normalized constraint's partial mapping too, §18.14.11: its holes stay `TemplateArg::NULL`), a function template's or partial specialization's deduced arguments (0, `Deduced`), a member of a specialization's (0, `Specialization`), a type-constraint's (0, `Deduced`) |
 | others | not recorded | - |
 
-**Items.** `WrittenRefs::subst_spellings(types, id)` classifies, on demand,
+**Items.** `WrittenRefs::subst_spellings(ast, id)` classifies, on demand,
 every item of key `id` as a `SpellingSite` with a `Spelling`:
 
 - `Arg { index, elem }` for each converted argument (each element of a
@@ -15498,14 +15514,28 @@ every item of key `id` as a `SpellingSite` with a `Spelling`:
   its `root`, or the root slots, each walked through alias and typedef
   sugar; failing that, in the same forms of the keys the key's delegations
   name (the default arguments and aliases its substitution ran, §18.14.11),
-  breadth first, each key once; else `CanonicalOnly(ProfileOnly)`: the dump
+  breadth first, each key once, borrowing only from a key the key owns:
+  one committed during the key's own run (index in `run_start..` below
+  the key's), or one whose record's sugared arguments name template
+  parameters and only parameters of the key's own template (made outside
+  the run, but its forms are already in the key's own terms). A match
+  found only in a key it does not own is
+  `CanonicalOnly(SharedDelegation)`: that record's forms name another
+  definition's parameters (a shared key's record carries its first run's
+  sugar, above); none at all is `CanonicalOnly(ProfileOnly)`: the dump
   prints the profile's first spelling in the unit, which need not be this
   key's. At clang compat 19 an alias is substituted with canonical
   arguments (§18.14.1), so a definition-time alias root can hold a
   `decltype` only canonically; the written form is then the one of the
   default argument key that formed it (libstdc++'s `__visit_result_t`
   delegates to `__get_t`'s third default, whose argument is the written
-  `decltype(__variant::__as(std::declval<_Variants>()))`).
+  `decltype(__variant::__as(std::declval<_Variants>()))`: that key is
+  committed by the alias's own definition, outside the run, and owned
+  because its arguments name only `__visit_result_t`'s parameters). Of two
+  aliases sharing the default key, the one whose definition formed it
+  first is written and the other is `shared-delegation`
+  (`subst-spelling-shared-compat19.cpp`); at compat 22 each alias's root
+  holds its own `decltype` and both are written.
 
 `CanonicalOnly` is non-exhaustive. A `decltype` inside an expression (a
 root `Expr` slot, an expression argument) is spelled by that expression's
@@ -15516,18 +15546,21 @@ own nodes, not an item.
 key's `root[...]` lines, one line per item:
 
 ```text
-keys  <key> spelling arg[<i>(.<j>)]=written:<arg>|formed:<arg>|canonical-only:<reason>
-keys  <key> spelling deduced[<i>(.<j>)]=canonical-only:deduced
-keys  <key> spelling arg-decltype[<i>.<n>]=written:<decltype> @<operand position>|canonical-only:profile-only
-keys  <key> spelling decltype[<slot>.<n>]=written:<decltype> @<operand position>|canonical-only:profile-only
+keys  <key> spelling [order-dependent ]arg[<i>(.<j>)]=written:<arg>|formed:<arg>|canonical-only:<reason>
+keys  <key> spelling [order-dependent ]deduced[<i>(.<j>)]=canonical-only:deduced
+keys  <key> spelling [order-dependent ]arg-decltype[<i>.<n>]=written:<decltype> @<operand position>|canonical-only:<decltype reason>
+keys  <key> spelling [order-dependent ]decltype[<slot>.<n>]=written:<decltype> @<operand position>|canonical-only:<decltype reason>
 ```
 
 with `<reason>` one of `default`, `deduced`, `specialization`, `failed`,
-`not-recorded`, `profile-only`. The corpus has no `not-recorded` and no
-`profile-only` item at either compat (`kiln_driver`'s
-`corpus_keys_have_spelling_records`). Without the switch the dump is unchanged.
+`not-recorded`, `profile-only`, `shared-delegation`, `<decltype reason>`
+one of `profile-only`, `shared-delegation`, and `order-dependent` on every
+line of a key whose record is flagged. The corpus has no `not-recorded`
+and no `profile-only` item at either compat (`kiln_driver`'s
+`corpus_keys_have_spelling_records`), and `<bits/stdc++.h>` at
+`-std=c++20` none of the three at compat 19 or 22. Without the switch the dump is unchanged.
 
-**Cost.** One map entry (`(SubstKeyId, KeySpelling)`, 16 bytes, in
+**Cost.** One map entry (`(SubstKeyId, KeySpelling)`, 24 bytes, in
 `written_refs.subst` of `-fkiln-memory-report`) per recorded key; the
 sugared argument lists are the ones the conversion interned anyway (the
 `types.args` counts do not move), nothing is stored per argument, and items
@@ -15542,19 +15575,26 @@ file with keys off.
 key, the key, the argument list and the root type in range; remapped by
 compaction; `FORMAT_VERSION = 315`). Module images carry it on the key
 (`IMAGE_VERSION = 201`, key flag `4` after the failure point: `written`,
-`formed | rest << 1`, the sugared arguments as the key's own are encoded,
+`formed | order_dependent << 1 | rest << 2`, the run start as an image
+key index (the producer's `run_start` mapped to the number of image keys
+before it), the sugared arguments as the key's own are encoded,
 a pack as its element count and then its elements, a `Satisfaction` or
 `NttpType` key's holes as the hole tag, a `decltype` as its expression
 with its profile, then an optional root type), validated against the key's
 arguments (the same count, each pack the same length, each hole where the
 key has one); a record the
 producer cannot encode is left out alone (the key keeps its other state)
-and one the importer cannot rebuild is dropped. An imported key that maps
-to a key the importer already has keeps the importer's record.
+and one the importer cannot rebuild is dropped. A newly committed
+imported key's run starts at the first key the import committed among the
+image keys from its run start on (its own index if none). An imported key
+that maps to a key the importer already has keeps the importer's record,
+compared as a later run: it is flagged `order_dependent` when the image's
+record spells differently or is flagged itself.
 
 **Checks.** `KILN_VERIFY_WRITTEN_REFS=1` reports a record whose arguments
 are not its key's canonical arguments, with more written positions than
-arguments, or with a root type for a key whose root is no single type.
+arguments, with a root type for a key whose root is no single type, or
+with a run that starts after its key (also refused in a snapshot).
 
 **Tests.** `tests/conformance/written_refs/subst-spelling-*.cpp` (a
 `visit`-like alias chain with packs, defaults formed during the
@@ -15562,17 +15602,25 @@ substitution, `decltype` in default arguments and an alias of an alias, at
 compat 22 and 19; written, formed, defaulted, `decltype` and satisfaction
 arguments; `subst-spelling-paths.cpp`: each recording path above, and the
 `Deduction`, `PartialMatch`, `BaseClause`, `VarInit` and `ConstexprBody`
-fallbacks), carried through the PCH corpus tests, and through a module's
+fallbacks, and partial mappings with a non-type parameter's type and
+default after the hole and a default before it;
+`subst-spelling-shared.cpp` and `-compat19.cpp`: two aliases sharing a
+default key, in both definition orders, the shared key `order-dependent`
+and, at compat 19, the second alias's root `decltype` `shared-delegation`),
+carried through the PCH corpus tests, and through a module's
 declaration image by `subst-spelling-module-image.cpp` (packs, `decltype`
-arguments, defaults; `subst-spelling-module-replay.cpp` replays the unit,
-the same golden); `kiln_parse`'s `variant_visit_keys_are_spelled` (the
+arguments, defaults, an `order-dependent` shared default key, partial
+mappings with a hole before a non-type parameter and a default before a
+hole; `subst-spelling-module-replay.cpp` replays the unit, the same
+golden); `kiln_parse`'s `variant_visit_keys_are_spelled` (the
 host's `<variant>`, `std::visit`, every key's arguments covered, none
 unrecorded, the alias root's `decltype` written at compat 19 and 22);
 `kiln_driver`'s `corpus_keys_have_spelling_records` (above);
 `kiln_sema`'s `key_spellings_with_packs_round_trip` (image carriage of a
-pack with a `decltype` element and a root type); and `kiln_ast`'s
-`subst_spellings_round_trip_and_validation` (carriage, the keyless drop,
-classification, corrupt records).
+pack with a `decltype` element and a root type, the run start and the
+`order_dependent` flag); and `kiln_ast`'s
+`subst_spellings_round_trip_and_validation` (carriage, the flag and the
+run start included, the keyless drop, classification, corrupt records).
 
 ### 18.15 Token-less selections (WP-3706)
 

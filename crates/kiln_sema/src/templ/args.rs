@@ -1613,6 +1613,9 @@ impl Sema<'_, '_> {
                     }
                 } else {
                     self.check_skip_root_type(key, t);
+                    let dependent =
+                        nttp_deleg.is_some_and(|d| self.default_arg_prior_is_dependent(d.args));
+                    self.key_scope_check_spelling_root(key, t, dependent);
                 }
             }
             self.pop_inst_frame();

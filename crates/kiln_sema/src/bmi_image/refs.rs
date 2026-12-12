@@ -511,6 +511,10 @@ pub(super) struct SpellRec {
     rest: u8,
     args: Vec<ArgRec>,
     root: Option<QRef>,
+    /// The image index of the first key the key's run committed (the
+    /// image keys from here up to the key itself are its run's).
+    run_start: u32,
+    order_dependent: bool,
 }
 
 /// Failure point with image entry index, child delegation index and the
@@ -1624,7 +1628,11 @@ impl Writer<'_, '_, '_> {
         if !out.keys_on {
             return key_map;
         }
+        // Per producer key, the image index the next carried key takes: a
+        // spelling's run start in image indices.
+        let mut image_index_at: Vec<u32> = Vec::with_capacity(t.subst_key_len());
         for (id, k) in t.subst_keys() {
+            image_index_at.push(out.keys.len() as u32);
             let rows = t.subst_rows(id);
             let rec = (|| {
                 let mut recs = Vec::with_capacity(rows.len());
@@ -1742,6 +1750,8 @@ impl Writer<'_, '_, '_> {
                             Some(q) => Some(self.qref(q).ok()?),
                             None => None,
                         },
+                        run_start: *image_index_at.get(sp.run_start as usize)?,
+                        order_dependent: sp.order_dependent,
                     })
                 });
                 let key = KeyRec {
@@ -2596,7 +2606,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         }
         if let Some(sp) = &k.spelling {
             b.u16(sp.written);
-            b.u8(u8::from(sp.formed) | sp.rest << 1);
+            b.u8(u8::from(sp.formed) | u8::from(sp.order_dependent) << 1 | sp.rest << 2);
+            b.u32(sp.run_start);
             b.args(&sp.args);
             match sp.root {
                 None => b.u8(0),
@@ -3009,6 +3020,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let spelling = if flags & KEY_SPELLING != 0 {
             let written = r.u16()?;
             let bits = r.u8()?;
+            let run_start = r.u32()?;
             let args = r.args_with_holes(matches!(
                 SubstKind::from_u8(kind),
                 Some(SubstKind::Satisfaction | SubstKind::NttpType)
@@ -3018,7 +3030,15 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
                 1 => Some(r.q()?),
                 _ => return bad("bad written-reference key spelling"),
             };
-            Some(SpellRec { written, formed: bits & 1 != 0, rest: bits >> 1, args, root })
+            Some(SpellRec {
+                written,
+                formed: bits & 1 != 0,
+                order_dependent: bits & 2 != 0,
+                rest: bits >> 2,
+                args,
+                root,
+                run_start,
+            })
         } else {
             None
         };
@@ -4657,7 +4677,8 @@ impl Sema<'_, '_> {
         let mut at = 0usize;
         let mut rows = Vec::new();
         let mut imported_delegations = Vec::new();
-        let mut key_ids = Vec::with_capacity(t.keys.len());
+        let mut key_ids: Vec<Option<SubstKeyId>> = Vec::with_capacity(t.keys.len());
+        let keys_before = self.ast.written_refs.subst_key_len();
         for k in &t.keys {
             let recs = &t.key_rows[at..at + k.rows as usize];
             at += k.rows as usize;
@@ -4780,7 +4801,13 @@ impl Sema<'_, '_> {
                     },
                 );
                 if let (Some(id), Some(sp)) = (id, &k.spelling) {
-                    self.image_key_spelling(img, tys, cx.ids, id, sp);
+                    // The run's first key the importer committed from
+                    // this image: its own keys, and the image's keys it
+                    // had already, are no record this run made.
+                    let first = (sp.run_start as usize..key_ids.len())
+                        .find_map(|i| key_ids[i].filter(|&k| k.index() >= keys_before));
+                    let run_start = first.map_or(id.index(), SubstKeyId::index);
+                    self.image_key_spelling(img, tys, cx.ids, id, sp, run_start);
                 }
                 if let Some(id) = id
                     && k.unaccounted != SUBST_NO_ACCOUNT
@@ -4790,6 +4817,11 @@ impl Sema<'_, '_> {
                 }
                 let mapped =
                     id.or_else(|| self.ast.written_refs.subst_key_of(kind, template, args, extra));
+                if let (None, Some(had), Some(sp)) = (id, mapped, &k.spelling) {
+                    // A key the importer had: the image's run is a later
+                    // run of it (§18.14.13).
+                    self.image_key_spelling(img, tys, cx.ids, had, sp, had.index());
+                }
                 Some(mapped)
             })();
             if let Some(mapped) = ok {
@@ -4884,9 +4916,12 @@ impl Sema<'_, '_> {
         Some(self.ast.types.canonical_args(args))
     }
 
-    /// Key `id`'s spelling from its record (spec/ast.md §18.14.13):
-    /// nothing when an argument or the root does not rebuild, or the
-    /// arguments are not the key's.
+    /// Key `id`'s spelling from its record (spec/ast.md §18.14.13), its
+    /// run starting at key `run_start`: nothing when an argument or the
+    /// root does not rebuild, or the arguments are not the key's. A key
+    /// that has a record keeps it; the image's is another run of the key,
+    /// which marks the record order-dependent when the sugar differs or
+    /// the image's record was.
     fn image_key_spelling(
         &mut self,
         img: &Image,
@@ -4894,6 +4929,7 @@ impl Sema<'_, '_> {
         ids: &[DeclId],
         id: SubstKeyId,
         sp: &SpellRec,
+        run_start: usize,
     ) {
         let error = TemplateArg::ty(QualType::ERROR);
         let holes = sp.args.contains(&ArgRec::Hole);
@@ -4920,20 +4956,23 @@ impl Sema<'_, '_> {
             None => None,
         };
         let Some(rest) = kiln_ast::written_refs::SpellingRest::from_u8(sp.rest) else { return };
-        let refs = &mut self.ast.written_refs;
-        if self.ast.types.canonical_args(args) != refs.subst_key(id).args {
+        if self.ast.types.canonical_args(args) != self.ast.written_refs.subst_key(id).args {
             return;
         }
-        refs.set_subst_spelling(
-            id,
-            kiln_ast::written_refs::KeySpelling {
-                args,
-                written: sp.written,
-                rest,
-                formed: sp.formed,
-                root,
-            },
-        );
+        let rec = kiln_ast::written_refs::KeySpelling {
+            args,
+            written: sp.written,
+            rest,
+            formed: sp.formed,
+            root,
+            run_start: u32::try_from(run_start).unwrap_or(u32::MAX),
+            order_dependent: sp.order_dependent,
+        };
+        if self.ast.written_refs.subst_spelling(id).is_none() {
+            self.ast.written_refs.set_subst_spelling(id, rec);
+        } else if self.ast.written_refs.subst_spelling_differs(&self.ast, id, &rec) {
+            self.ast.written_refs.mark_subst_spelling_order_dependent(id);
+        }
     }
 
     /// Root slot `x` of a carried key (spec/ast.md §18.14.10): an
@@ -5902,7 +5941,21 @@ mod tests {
         let sugared = producer.ast.types.arg_list(&[int, TemplateArg::pack(sugar_pack)]);
         let built = producer.ast.types.pointer_to(dt);
         let root = [RootSlot::ty(producer.ast.types.pointer_to(QualType::BOOL))];
+        let one = producer.ast.types.arg_list(&[int]);
         let t = &mut producer.ast.written_refs;
+        // A key the next key's run committed, whose record a later run
+        // found order-dependent.
+        let d = t.commit_subst(kind, SubstOutcome::Substituted, tu, one, 0, &[], &root).unwrap();
+        let inner = KeySpelling {
+            args: one,
+            written: 1,
+            rest: SpellingRest::Default,
+            formed: true,
+            root: None,
+            run_start: 0,
+            order_dependent: true,
+        };
+        t.set_subst_spelling(d, inner);
         let id = t.commit_subst(kind, SubstOutcome::Substituted, tu, canon, 0, &[], &root).unwrap();
         let spelling = KeySpelling {
             args: sugared,
@@ -5910,6 +5963,8 @@ mod tests {
             rest: SpellingRest::Default,
             formed: false,
             root: Some(built),
+            run_start: 0,
+            order_dependent: false,
         };
         t.set_subst_spelling(id, spelling);
 
@@ -5917,8 +5972,9 @@ mod tests {
         let mut refs = RefsRec::default();
         writer.ref_keys(&[], &mut RefMemos::default(), &mut refs);
         assert_eq!(refs.keys_left_out, [0, 0]);
-        let sp = refs.keys[0].spelling.as_ref().expect("the pack's spelling is carried");
+        let sp = refs.keys[1].spelling.as_ref().expect("the pack's spelling is carried");
         assert!(matches!(sp.args.as_slice(), [ArgRec::Type(_), ArgRec::Pack(2), _, _]));
+        assert_eq!((sp.run_start, sp.order_dependent), (0, false));
         writer.img.refs = Refs::Table(Box::new(refs));
         (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
 
@@ -5928,10 +5984,15 @@ mod tests {
         assert_eq!(diag.error_count(), 0);
         let types = &consumer.ast.types;
         let t = &consumer.ast.written_refs;
-        assert_eq!(t.subst_key_len(), 1);
-        let (id, _) = t.subst_keys().next().unwrap();
+        assert_eq!(t.subst_key_len(), 2);
+        let (d, _) = t.subst_keys().next().unwrap();
+        let (id, _) = t.subst_keys().nth(1).unwrap();
+        let inner = *t.subst_spelling(d).expect("the inner key's spelling");
+        assert_eq!((inner.formed, inner.order_dependent, inner.run_start), (true, true, 0));
         let sp = *t.subst_spelling(id).expect("the importer rebuilds the spelling");
         assert_eq!((sp.written, sp.rest, sp.formed), (2, SpellingRest::Default, false));
+        // The run that made the inner key's record is the outer key's.
+        assert_eq!((sp.run_start, sp.order_dependent), (d.index() as u32, false));
         let [_, pack] = types.args(sp.args) else { panic!("two arguments") };
         let ArgView::Pack(elems) = pack.view() else { panic!("a pack") };
         let ArgView::Type(first) = types.args(elems)[0].view() else { panic!("a type") };
@@ -5939,7 +6000,7 @@ mod tests {
         let root = sp.root.expect("the root as built");
         assert!(matches!(types.view(root.ty()), TypeView::Pointer(_)));
         assert_eq!(Some(types.canonical(root)), t.subst_root(id)[0].as_type());
-        let items = t.subst_spellings(types, id);
+        let items = t.subst_spellings(&consumer.ast, id);
         let site = SpellingSite::Arg { index: 1, elem: Some(0) };
         assert!(
             items.contains(&(site, Spelling::Written(SpellingForm::Arg(TemplateArg::ty(first))))),

@@ -43,10 +43,64 @@ pub struct KeySpelling {
     /// The root's type as the run built it, before a definition-time root
     /// was canonicalized (§18.14.10), when that changed it.
     pub root: Option<QualType>,
+    /// The number of keys committed before the key's run opened: the keys
+    /// its run committed (the records it made) are those from this index
+    /// up to the key itself. A delegated key's record is borrowed only
+    /// when it was made in this run.
+    pub run_start: u32,
+    /// A later run of the key converted a template-id whose sugar differs
+    /// from the record's: the record holds the sugar of whichever run
+    /// formed the key first, which depends on instantiation order.
+    pub order_dependent: bool,
 }
 
-// §18.14.13 Cost: a record is 12 bytes (16 with its key in the table).
-const _: () = assert!(size_of::<KeySpelling>() == 12);
+// §18.14.13 Cost: a record is 20 bytes (24 with its key in the table).
+const _: () = assert!(size_of::<KeySpelling>() == 20);
+
+impl KeySpelling {
+    /// Whether `other`, another run's record of the same key, spells the
+    /// key as this record does: sugared arguments and root that print the
+    /// same, with their `decltype` operands at the same positions. How the
+    /// arguments were obtained (written positions, rest, formed) is not
+    /// compared: a definition writes a template-id that each substitution
+    /// of it then forms again, with the same forms.
+    pub fn spells_as(&self, ast: &crate::Ast, other: &KeySpelling) -> bool {
+        self.args == other.args && self.root == other.root
+            || printed(ast, self) == printed(ast, other)
+    }
+}
+
+/// A record's sugared arguments and root as [`KeySpelling::spells_as`]
+/// compares them: their text, and the positions of their `decltype` types'
+/// operands.
+fn printed(ast: &crate::Ast, s: &KeySpelling) -> (String, Vec<kiln_source::Loc>) {
+    let names = crate::diag_names::DiagNames::new(ast, None, 22);
+    let mut out = String::new();
+    for &x in ast.types.args(s.args) {
+        crate::types::write_template_arg(&ast.types, &names, x, &mut out);
+        out.push('\0');
+    }
+    let mut items = vec![Item::Args(s.args)];
+    if let Some(q) = s.root {
+        out.push('\u{1}');
+        crate::types::write_type(
+            &ast.types,
+            &names,
+            q,
+            crate::types::PrintOptions::default(),
+            &mut out,
+        );
+        items.push(Item::Ty(q));
+    }
+    let at = decltypes_of(&ast.types, &items, false)
+        .into_iter()
+        .filter_map(|q| match ast.types.view(q.ty()) {
+            TypeView::Decltype { expr, .. } => Some(ast.begin_loc(expr)),
+            _ => None,
+        })
+        .collect();
+    (out, at)
+}
 
 /// Where a [`KeySpelling`]'s positions past its written ones came from
 /// (§18.14.13).
@@ -162,6 +216,11 @@ pub enum CanonicalOnly {
     /// failed slot (the key's `(no value)`, §18.14.11) has no converted
     /// argument to spell.
     Failed,
+    /// The `decltype` type's written form is only in the record of a key
+    /// the key delegates to that an earlier run made (a key shared with
+    /// another template's substitution): that record carries the earlier
+    /// run's sugar, which can name another template's parameters.
+    SharedDelegation,
 }
 
 /// An item's spelling (§18.14.13).
@@ -187,6 +246,7 @@ impl CanonicalOnly {
             CanonicalOnly::NotRecorded => "not-recorded".to_owned(),
             CanonicalOnly::ProfileOnly => "profile-only".to_owned(),
             CanonicalOnly::Failed => "failed".to_owned(),
+            CanonicalOnly::SharedDelegation => "shared-delegation".to_owned(),
         }
     }
 }
@@ -196,6 +256,27 @@ impl WrittenRefs {
     pub fn set_subst_spelling(&mut self, id: SubstKeyId, s: KeySpelling) {
         if self.subst_keys_on() {
             self.subst.key_spelling.insert(id, s);
+        }
+    }
+
+    /// Whether `s`, another run of committed key `id`, spells the key
+    /// differently from its record (§18.14.13): [`KeySpelling::spells_as`]
+    /// fails, or `s` is order-dependent itself (a module's record). False
+    /// for a key without a record.
+    pub fn subst_spelling_differs(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+        s: &KeySpelling,
+    ) -> bool {
+        self.subst_spelling(id).is_some_and(|r| s.order_dependent || !r.spells_as(ast, s))
+    }
+
+    /// Marks key `id`'s record order-dependent (§18.14.13): another run
+    /// spelled the key differently ([`Self::subst_spelling_differs`]).
+    pub fn mark_subst_spelling_order_dependent(&mut self, id: SubstKeyId) {
+        if let Some(r) = self.subst.key_spelling.get_mut(&id) {
+            r.order_dependent = true;
         }
     }
 
@@ -221,6 +302,8 @@ impl WrittenRefs {
                 Some("has arguments that are not the key's canonical arguments")
             } else if usize::from(s.written) > n {
                 Some("has more written positions than arguments")
+            } else if s.run_start as usize > id.index() {
+                Some("has a run that starts after its key")
             } else if s.root.is_some()
                 && !matches!(self.subst_root(id), [x] if x.tag == RootTag::Type)
             {
@@ -242,9 +325,10 @@ impl WrittenRefs {
     /// order. Computed on demand from the key and its [`KeySpelling`].
     pub fn subst_spellings(
         &self,
-        types: &TypeContext,
+        ast: &crate::Ast,
         id: SubstKeyId,
     ) -> Vec<(SpellingSite, Spelling)> {
+        let types = &ast.types;
         let k = self.subst_key(id);
         let canon = types.args(k.args);
         let rec = self.subst_spelling(id).copied().filter(|s| aligned(types, s.args, k.args));
@@ -308,7 +392,7 @@ impl WrittenRefs {
                 }
             }
         }
-        self.push_decltype_spellings(types, id, rec, &mut out);
+        self.push_decltype_spellings(ast, id, rec, &mut out);
         out
     }
 
@@ -316,11 +400,12 @@ impl WrittenRefs {
     /// appended to `out`.
     fn push_decltype_spellings(
         &self,
-        types: &TypeContext,
+        ast: &crate::Ast,
         id: SubstKeyId,
         rec: Option<KeySpelling>,
         out: &mut Vec<(SpellingSite, Spelling)>,
     ) {
+        let types = &ast.types;
         let canon = types.args(self.subst_key(id).args);
         let slots = self.subst_root(id);
         let mut items: Vec<(SpellingSite, QualType)> = Vec::new();
@@ -345,17 +430,23 @@ impl WrittenRefs {
             .map(|(_, q)| types.canonical(*q).ty())
             .collect();
         let mut written_of: FxHashMap<TypeId, QualType> = FxHashMap::default();
+        let mut shared: FxHashSet<TypeId> = FxHashSet::default();
         if !open.is_empty() {
-            self.find_written_decltypes(types, id, rec, &mut open, &mut written_of);
+            self.find_written_decltypes(ast, id, rec, &mut open, &mut written_of, &mut shared);
         }
         for (site, q) in items {
             let s = match types.view(q.ty()) {
                 TypeView::Decltype { .. } => Spelling::Written(SpellingForm::Type(q)),
-                _ => written_of
-                    .get(&types.canonical(q).ty())
-                    .map_or(Spelling::CanonicalOnly(CanonicalOnly::ProfileOnly), |&w| {
-                        Spelling::Written(SpellingForm::Type(w))
-                    }),
+                _ => {
+                    let c = types.canonical(q).ty();
+                    match written_of.get(&c) {
+                        Some(&w) => Spelling::Written(SpellingForm::Type(w)),
+                        None if shared.contains(&c) => {
+                            Spelling::CanonicalOnly(CanonicalOnly::SharedDelegation)
+                        }
+                        None => Spelling::CanonicalOnly(CanonicalOnly::ProfileOnly),
+                    }
+                }
             };
             out.push((site, s));
         }
@@ -367,20 +458,37 @@ impl WrittenRefs {
     /// as built and its root slots, each through its aliases' and
     /// typedefs' underlying types; then, for what is still open, the same
     /// forms of the keys its delegations name (the defaults and aliases it
-    /// substituted), breadth first, each key once. Removes what it finds
-    /// from `open`.
+    /// substituted), breadth first, each key once. A delegated key counts
+    /// when key `id`'s own run made it ([`KeySpelling::run_start`]), or
+    /// when its record is anchored to key `id` already: every template
+    /// parameter its sugared arguments name is one of key `id`'s
+    /// template's (the template's own definition made it; see
+    /// [`anchored`]). Any other (an earlier run made it for another
+    /// template, its record carrying that run's sugar) only adds what it
+    /// would spell to `shared`. Removes what it finds from `open`.
     fn find_written_decltypes(
         &self,
-        types: &TypeContext,
+        ast: &crate::Ast,
         id: SubstKeyId,
         rec: Option<KeySpelling>,
         open: &mut FxHashSet<TypeId>,
         written_of: &mut FxHashMap<TypeId, QualType>,
+        shared: &mut FxHashSet<TypeId>,
     ) {
+        let types = &ast.types;
+        let own_run = rec.map_or(id.index(), |s| s.run_start as usize)..id.index();
+        let template = self.subst_key(id).template;
+        let mut own_params: Option<Vec<crate::ids::DeclId>> = None;
         let mut seen: FxHashSet<SubstKeyId> = FxHashSet::default();
         seen.insert(id);
         let mut queue = std::collections::VecDeque::from([(id, rec)]);
         while let Some((k, rec)) = queue.pop_front() {
+            let owned = k == id
+                || own_run.contains(&k.index())
+                || rec.is_some_and(|s| {
+                    let own = own_params.get_or_insert_with(|| template_params(ast, template));
+                    anchored(ast, own, s.args)
+                });
             let mut sources = Vec::new();
             if let Some(s) = rec {
                 sources.push(Item::Args(s.args));
@@ -392,8 +500,10 @@ impl WrittenRefs {
             for q in decltypes_of(types, &sources, true) {
                 if matches!(types.view(q.ty()), TypeView::Decltype { .. }) {
                     let c = types.canonical(q).ty();
-                    if open.remove(&c) {
+                    if owned && open.remove(&c) {
                         written_of.insert(c, q);
+                    } else if !owned && open.contains(&c) {
+                        shared.insert(c);
                     }
                 }
             }
@@ -422,8 +532,13 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         let types = &ast.types;
-        for (site, s) in self.subst_spellings(types, id) {
-            let _ = write!(out, "keys  {key} spelling ");
+        let flag = if self.subst_spelling(id).is_some_and(|s| s.order_dependent) {
+            "order-dependent "
+        } else {
+            ""
+        };
+        for (site, s) in self.subst_spellings(ast, id) {
+            let _ = write!(out, "keys  {key} spelling {flag}");
             match site {
                 SpellingSite::Arg { index, elem } => {
                     let _ = write!(out, "arg[{index}");
@@ -492,6 +607,134 @@ fn aligned(types: &TypeContext, s: ArgListId, c: ArgListId) -> bool {
             (ArgView::Pack(_), _) | (_, ArgView::Pack(_)) => false,
             _ => true,
         })
+}
+
+/// The parameters of template `d` (none for a declaration that is no
+/// template).
+fn template_params(ast: &crate::Ast, d: crate::ids::DeclId) -> Vec<crate::ids::DeclId> {
+    ast.template_info(d).map_or_else(Vec::new, |info| {
+        ast.lists.iter::<crate::ids::DeclId>(ast.templates.param_list(info.params).params).collect()
+    })
+}
+
+/// Whether sugared arguments `args`, a record another run made, are
+/// anchored to a key whose template has parameters `own` (§18.14.13):
+/// they name at least one template parameter (a type parameter, through
+/// sugar but not into a `decltype`'s operand, whose substitution follows
+/// the arguments before it; a non-type parameter as a dependent
+/// argument; a template template parameter), and every one they name is
+/// in `own`. A canonical parameter, or a dependent argument that names no
+/// single parameter, is not anchored.
+fn anchored(ast: &crate::Ast, own: &[crate::ids::DeclId], args: ArgListId) -> bool {
+    use crate::types::TemplateName;
+    let types = &ast.types;
+    let mut named = false;
+    let mut param = |d: crate::ids::DeclId| {
+        named = true;
+        own.contains(&d)
+    };
+    let mut seen_ty: FxHashSet<TypeId> = FxHashSet::default();
+    let mut stack: Vec<Item> = vec![Item::Args(args)];
+    while let Some(it) = stack.pop() {
+        match it {
+            Item::Args(l) => {
+                for &a in types.args(l) {
+                    match a.view() {
+                        ArgView::Type(q) => stack.push(Item::Ty(q)),
+                        ArgView::Pack(p) => stack.push(Item::Args(p)),
+                        ArgView::Expr { profile: Some(_), expr } => {
+                            let e = ast.exprs.get(expr);
+                            if e.kind() != crate::expr::ExprKind::DeclRefExpr
+                                || !param(ast.exprs.decl(expr))
+                            {
+                                return false;
+                            }
+                        }
+                        ArgView::Profile(_) => return false,
+                        ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
+                            if let TemplateName::Template(d) = types.template_name_view(n)
+                                && ast.template_parm(d).is_some()
+                                && !param(d)
+                            {
+                                return false;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Item::Nns(n) => {
+                if let Some(p) = types.nns_prefix(n) {
+                    stack.push(Item::Nns(p));
+                }
+                if let Nns::Type { ty, .. } = types.nns_view(n) {
+                    stack.push(Item::Ty(ty));
+                }
+            }
+            Item::Ty(q) => {
+                if !seen_ty.insert(q.ty()) {
+                    continue;
+                }
+                match types.view(q.ty()) {
+                    TypeView::TemplateTypeParm(d) => {
+                        if !param(d) {
+                            return false;
+                        }
+                    }
+                    TypeView::CanonTemplateTypeParm { .. } => return false,
+                    TypeView::Pointer(t)
+                    | TypeView::LValueRef(t)
+                    | TypeView::RValueRef(t)
+                    | TypeView::IncompleteArray(t)
+                    | TypeView::Paren(t)
+                    | TypeView::Complex(t)
+                    | TypeView::Atomic(t)
+                    | TypeView::ExtQual { base: t, .. }
+                    | TypeView::VariableArray { elem: t, .. }
+                    | TypeView::DependentSizedArray { elem: t, .. }
+                    | TypeView::Vector { elem: t, .. }
+                    | TypeView::DependentVector { elem: t, .. }
+                    | TypeView::DependentAddrSpace { pointee: t, .. }
+                    | TypeView::SubstTemplateTypeParm { replacement: t, .. }
+                    | TypeView::PackExpansion { pattern: t, .. }
+                    | TypeView::PackIndexing { pattern: t, .. }
+                    | TypeView::Attributed { modified: t, .. }
+                    | TypeView::Decayed { original: t, .. }
+                    | TypeView::UnaryTransform { base: t, .. }
+                    | TypeView::TypeOf { operand: TypeOfOperand::Type(t), .. } => {
+                        stack.push(Item::Ty(t));
+                    }
+                    TypeView::SubstTemplateTypeParmPack { pack, .. } => {
+                        stack.push(Item::Args(pack));
+                    }
+                    TypeView::ConstantArray(a) => stack.push(Item::Ty(a.elem)),
+                    TypeView::QualifiedArray { base, .. } => {
+                        stack.push(Item::Ty(QualType::unqual(base)));
+                    }
+                    TypeView::MemberPointer { pointee, class } => {
+                        stack.push(Item::Ty(QualType::unqual(class)));
+                        stack.push(Item::Ty(pointee));
+                    }
+                    TypeView::Function(p) => {
+                        stack.push(Item::Ty(p.ret()));
+                        stack.extend(types.params(&p).iter().map(|&t| Item::Ty(t)));
+                    }
+                    TypeView::Elaborated { nns, named, .. } => {
+                        stack.extend(nns.map(Item::Nns));
+                        stack.push(Item::Ty(named));
+                    }
+                    TypeView::DependentName { nns, .. } => stack.push(Item::Nns(nns)),
+                    TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+                        stack.push(Item::Nns(nns));
+                        stack.push(Item::Args(args));
+                    }
+                    TypeView::TemplateSpecialization { args, .. } => stack.push(Item::Args(args)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    named
 }
 
 /// The walk items of root slot `x`: its type or its argument list.
