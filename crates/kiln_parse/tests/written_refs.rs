@@ -39562,16 +39562,116 @@ fn wp5074_held_keys_charge_once_and_alias_reads_under_extents() {
     }
 }
 
-/// Known gaps (spec/ast.md §18.14.11, later work, WP-5106): template-head
-/// reads that are not charged yet. Each key of `extent-head-gaps.cpp` flips
-/// its value with `W`'s `noexcept` (checked by [`WP5068_HEAD_GAP_ASSERTS`])
-/// yet is certified in both worlds; a fix flips these pins deliberately.
-const WP5068_HEAD_GAPS: [&str; 2] = [
+/// The head gaps of WP-5068 that the head bit closes (spec/ast.md
+/// §18.14.11, WP-5106): a missed namespace-scope declaration of a class
+/// template sets its template's bit, a missed explicit specialization sets
+/// its primary template's, and forming a specialization name reads it.
+/// Each key of `extent-head-gaps.cpp` flips its value with `W`'s `noexcept`
+/// (checked by [`WP5068_HEAD_GAP_ASSERTS`]) and charges (`cert=0`).
+const WP5106_HEAD_GAPS_CLOSED: [&str; 2] = [
     // F14: a default written on a forward declaration of a class template.
     "alias:GA2<char>",
     // F18: a namespace-scope explicit specialization's template-argument list.
     "alias:GD1<Other>",
 ];
+
+/// The twins of the head bit (WP-5106, F19 of `extent-head-gaps.cpp`):
+/// certified are the clean twins of `GA2` and `GD1` and a key committed
+/// before the explicit specialization that misses; charged, one committed
+/// after it.
+const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
+    ("alias:CGA2<char>", true),
+    ("alias:CGD1<Other>", true),
+    ("alias:GO1<char>", true),
+    ("alias:GO2<char>", false),
+];
+
+/// The known gaps of the head bits (WP-5106 round 4, F20 of
+/// `extent-head-gaps.cpp`, spec/ast.md §18.14.11 "Known limits"): each
+/// value flips, and the reader stays certified in the world where
+/// `SN<long>::type` is `Other`. Pinned as `(label, cert where Other, cert
+/// where Meta)`; WP-5142 and WP-5143 close them.
+const WP5106_HEAD_GAPS_KNOWN: [(&str, bool, bool); 8] = [
+    ("alias:GT1<GE1<Meta>>", true, true),
+    ("alias:GT3<GE3<Meta>>", true, false),
+    ("alias:GT5<GE5<Meta>>", true, true),
+    ("alias:GN1<(bool (*)())&GM1<Meta>::f()>", true, false),
+    ("alias:GN7<(bool (*)())&GM7<char, Meta>::f()>", true, true),
+    ("alias:GN12<GM12<char, Meta>::Al>", true, true),
+    ("alias:GI1s<char>", true, false),
+    ("alias:GI3s<char>", true, false),
+];
+
+/// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
+/// keys stay certified in both worlds; every other `X`/`O` row charges
+/// (the `X21` qualifier rows among them). `X22` are the `X21` rows' clean
+/// twins. `O5b` reads a specialization instantiated before the partial
+/// specialization that misses. `X8k1` and `X8k10` are the clean twins of
+/// the `X8` rows that choose a pattern with no definition (WP-5106 round 4).
+const WP5106_RULE_H_CERTIFIED: [&str; 24] = [
+    "O1a", "O5a", "O5b", "O9a", "O9c", "X8k1", "X8k10", "X13b", "X14", "X17", "X19a", "X19b",
+    "X19c", "X19d", "X20a", "X20b", "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
+];
+
+/// The values of the `X8` rows whose partial specialization head is read
+/// where the pattern is chosen (WP-5106 round 4): `{m}` is whether
+/// `SN<long>::type` is `Meta`, so each flips with `W`. `x8c11` is left out:
+/// clang does not apply a partial specialization of an explicitly
+/// specialized member template there, so its value is not an oracle fact.
+const WP5106_RULE_H_X8_ASSERTS: &str = r"
+static_assert(x8c1::value == {m} && x8c1b::value == {m} && x8c6::value == {m});
+static_assert(x8c8::value == {m} && x8c12::value == {m});
+static_assert(x8d1::value == {m} && x8d2::value == {m} && x8d3::value == {m});
+static_assert(x8d6::value == {m} && x8d7::value == {m} && x8d8::value == {m});
+static_assert(x8d9::value == {m} && !x8k1::value && x8k10::value);
+";
+
+/// Rule H (spec/ast.md §18.14.11, WP-5106): a head read charges the
+/// declaration's extent and sets the head bits; precision and order twins
+/// stay certified. Both worlds, compat 19 and 22, verify mode clean.
+#[test]
+fn wp5106_rule_h_matrix() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-head-rule-h.cpp");
+    for compat in [19, 22] {
+        for (size, m) in [("int", "false"), ("long", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            twin.push_str(&WP5106_RULE_H_X8_ASSERTS.replace("{m}", m));
+            let (_, dump) = key_accounts("rule_h.cpp", &twin, compat);
+            // X23: a default that substitutes to a new closure type each
+            // time opens no key, so no repeat diverges.
+            assert!(
+                !dump.lines().any(|l| l.starts_with("keys  key=") && l.contains(" diverged")),
+                "diverged key sizeof({size}) compat {compat}:\n{dump}"
+            );
+            let mut rows = std::collections::BTreeMap::new();
+            for l in dump.lines() {
+                let Some(rest) = l.strip_prefix("keys  key=alias:") else { continue };
+                if !l.contains(" rows=") {
+                    continue;
+                }
+                let rest = rest.strip_prefix("N2::").unwrap_or(rest);
+                let name: String = rest.chars().take_while(char::is_ascii_alphanumeric).collect();
+                if !name.starts_with(['X', 'O']) {
+                    continue;
+                }
+                let cert = l.ends_with("cert=1");
+                rows.entry(name).and_modify(|c: &mut bool| *c &= cert).or_insert(cert);
+            }
+            assert!(rows.len() >= 40, "rows sizeof({size}) compat {compat}:\n{dump}");
+            for (name, cert) in &rows {
+                assert_eq!(
+                    *cert,
+                    WP5106_RULE_H_CERTIFIED.contains(&name.as_str()),
+                    "{name} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for name in WP5106_RULE_H_CERTIFIED {
+                assert!(rows.contains_key(name), "{name} sizeof({size}) compat {compat}:\n{dump}");
+            }
+        }
+    }
+}
 
 /// The head gaps of WP-5068 that the namespace-scope declaration extent
 /// (WP-5062) closes: it opens before the template head, so the head's reads
@@ -39612,14 +39712,19 @@ static_assert(__is_same(gh1, {exp}) && __is_same(gh2, {exp}) && gh3::value == {e
 static_assert(__is_same(nr::type, {exp}));
 static_assert(gc1::value == {e} && gc2::value == {m});
 static_assert(gf5::value == {o} && gd1::value == {o});
+static_assert(gt1::value == {m} && gt3::value == {m} && gt5::value == {m});
+static_assert(gn1::value == {m} && gn7::value == {m} && gn12::value == {m});
+static_assert(gi1s::value == {m} && gi3s::value == {m});
 ";
 
-/// WP-5068 round 6: the known head gaps (WP-5106) stay certified in both
-/// worlds at compat 19 and 22 while their values flip; the ones the
-/// namespace-scope declaration extent closes (WP-5062) and the twin read in
-/// a member alias template of a non-template class (`NR::rd`) charge.
+/// WP-5068 round 6: the head gaps charge in both worlds at compat 19 and 22
+/// while their values flip: those the namespace-scope declaration extent
+/// closes (WP-5062), those the head bit closes (WP-5106), and the twin read
+/// in a member alias template of a non-template class (`NR::rd`). The head
+/// bit's clean and order twins keep their certificates; its known gaps
+/// (WP-5106 round 4) are pinned as they are, their values flipping.
 #[test]
-fn wp5068_head_gaps_pinned_open() {
+fn wp5068_head_gaps_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-head-gaps.cpp");
     for compat in [19, 22] {
         for (size, exp, e, m, o) in
@@ -39636,17 +39741,24 @@ fn wp5068_head_gaps_pinned_open() {
             );
             let (_, dump) = key_accounts("head_gaps.cpp", &twin, compat);
             let certs = wp5068_certs(&dump);
-            for label in WP5068_HEAD_GAPS {
-                // Known gap, WP-5106: certified although the value flips.
+            for (label, cert) in WP5106_HEAD_TWINS {
                 assert_eq!(
                     certs.get(label).copied(),
-                    Some(true),
+                    Some(cert),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5062_HEAD_GAPS_CLOSED {
+            for (label, other, meta) in WP5106_HEAD_GAPS_KNOWN {
+                let cert = if exp == "Other" { other } else { meta };
                 assert_eq!(
                     certs.get(label).copied(),
+                    Some(cert),
+                    "known gap {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5062_HEAD_GAPS_CLOSED.iter().chain(&WP5106_HEAD_GAPS_CLOSED) {
+                assert_eq!(
+                    certs.get(*label).copied(),
                     Some(false),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
@@ -39815,8 +39927,8 @@ static_assert(cg16::value == 1);
 /// constant-evaluation walk charges (conservative, WP-5062). The former
 /// gaps the declaration extents close charge (a satisfaction answered from
 /// the cache, `C1`; a local variable of a non-template constexpr function,
-/// `B14`). The gap flips and stays complete: a class template's non-type
-/// default template argument (`D16`). WP-5058 r5: a variable of dependent
+/// `B14`), and so does a class template's non-type default template
+/// argument through the template's head bit (`D16`, WP-5106). WP-5058 r5: a variable of dependent
 /// type charges for a `noexcept` operator and for a call of a function
 /// template specialization (`N1`-`N4`, failing closed: their twins over a
 /// clean `noexcept` and body, `CN1`-`CN4`, charge too, conservative); a
@@ -39836,10 +39948,10 @@ fn wp5058_var_init_chains_charge() {
     let charged = [
         "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V14", "CV5", "CV6", "CV7", "C1",
         "B14", "N1", "N2", "N3", "N4", "CN1", "CN2", "CN3", "CN4", "SA1", "SA2", "SA3", "SA4",
-        "F1", "F2", "F3", "F4", "CF1", "CF2", "CF3", "CF4",
+        "F1", "F2", "F3", "F4", "CF1", "CF2", "CF3", "CF4", "D16",
     ];
     let complete =
-        ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "D16", "CSA1", "CSA2", "CSA3", "CSA4"];
+        ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "CSA1", "CSA2", "CSA3", "CSA4"];
     for compat in [19, 22] {
         for (size, v) in [("int", 2), ("long", 1)] {
             let mut twin =
@@ -40656,8 +40768,16 @@ static_assert(k64::value == {yes});
 /// through the concept's bit (WP-5125). A variable whose initializer read
 /// a missed class charges through its own bit (WP-5058) where it is read
 /// before its definition (`XA11`, `XA11S`) or by a template-head default
-/// argument (`XB4`).
-const WP5062_COVERAGE_CHARGED: [&str; 62] = [
+/// argument (`XB4`). An explicit or partial specialization declared by a
+/// missed argument sets its primary template's head bit (WP-5106), read by
+/// `XA12`, `XA12V` and `XA13`, and so does a class template's default
+/// template argument, read by `XB4B` and `XB10`.
+const WP5062_COVERAGE_CHARGED: [&str; 67] = [
+    "alias:XB4B<int>",
+    "alias:XB10<int>",
+    "alias:XA12<Meta>",
+    "alias:XA12V<Meta>",
+    "alias:XA13<int>",
     "alias:XA10<E9>",
     "alias:Ret<UA1>",
     "alias:Ret<UA2>",
@@ -40726,21 +40846,15 @@ const WP5062_COVERAGE_CHARGED: [&str; 62] = [
 /// (`XO3`, WP-5058: proved, not default-denied), and the readers of the
 /// open paths (the rule's "not held" clauses and the paths outside it,
 /// WP-5111), complete while their values flip.
-const WP5062_COVERAGE_COMPLETE: [&str; 7] = [
-    "alias:Ret<UC1>",
-    "alias:XO3<int>",
-    "alias:XA12<Meta>",
-    "alias:XB4B<int>",
-    "alias:XB9<int>",
-    "alias:XB10<int>",
-    "alias:XB13<int>",
-];
+const WP5062_COVERAGE_COMPLETE: [&str; 4] =
+    ["alias:Ret<UC1>", "alias:XO3<int>", "alias:XB9<int>", "alias:XB13<int>"];
 
 /// WP-5062: the read-coverage rows flip with `W`'s `noexcept` at compat 19
-/// and 22: the charged rows stay charged, the open rows stay complete, and
-/// the variable template's explicit specialization and the class template's
-/// partial specialization declared by a missed argument (`XA12V<Meta>`,
-/// `XA13<int>`) are complete until that argument selects them.
+/// and 22: the charged rows stay charged and the open rows stay complete.
+/// An explicit or partial specialization declared by a missed argument sets
+/// its primary template's head bit (WP-5106), so its readers (`XA12<Meta>`,
+/// `XA12V<Meta>`, `XA13<int>`) charge whichever specialization the argument
+/// selects.
 #[test]
 fn wp5062_namespace_read_coverage_value_flip_twins() {
     use std::fmt::Write as _;
@@ -40790,14 +40904,6 @@ static_assert(oLCC::value);
                 assert_eq!(
                     accounts.get(label),
                     Some(&Some(0)),
-                    "{label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
-            let a12v = u16::from(size == "long");
-            for label in ["alias:XA12V<Meta>", "alias:XA13<int>"] {
-                assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(a12v)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }

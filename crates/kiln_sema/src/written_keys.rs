@@ -450,6 +450,21 @@ struct NsDecl {
     /// extent had not: read by the declarator unless the lambda-expression
     /// is its whole initializer ([`Sema::release_ns_lambda_body`]).
     lambda_bodies: Vec<ExprId>,
+    /// The classes in `extent_miss` whose completion a nested-name-specifier
+    /// requested while this extent was the innermost one, not yet charged:
+    /// a qualifier naming a class the declared entity is a member of is
+    /// not a read of it (an out-of-line definition, as inside the class;
+    /// spec/ast.md §18.14.11, WP-5106). Settled where the entity is known
+    /// ([`Sema::settle_ns_decl_quals`]), before any part's state is taken.
+    quals: Vec<DeclId>,
+    /// The deferred qualifier reads of a simple-declaration's
+    /// decl-specifiers: every declarator reads them, so each declarator
+    /// settles them against its own entity.
+    spec_quals: Vec<DeclId>,
+    /// Whether a class body began in the declaration: its class head was
+    /// accounted where the class's extent began
+    /// ([`Sema::note_class_head_extent`], WP-5106).
+    class_body: bool,
 }
 
 /// A lambda body's watch on the extent that holds its reads
@@ -1313,6 +1328,14 @@ struct PatternMemberExtent {
     last: Option<DeclId>,
     /// The written-name table's length then.
     names: usize,
+    /// Whether the class is in a dependent context: otherwise the extent
+    /// only takes the declaration's head (WP-5106) and observes the rest.
+    dependent: bool,
+    /// `extents.len()` with this extent open.
+    depth: u32,
+    /// Whether the extent had missed where a class the declaration defines
+    /// began its own extent: the class head's part (WP-5106).
+    head: Option<bool>,
 }
 
 /// A variable template specialization's initializer that is one builtin
@@ -1711,6 +1734,10 @@ pub(crate) struct KeyScopes {
     /// trait's location (WP-5055 §3.5; reported at the end of the unit).
     #[cfg(debug_assertions)]
     stray_trait_reads: Vec<(Loc, DeclId)>,
+    /// Templated entities declared by a missed namespace-scope declaration
+    /// whose miss bound no bit and charged no observer (WP-5106; recorded
+    /// with `KILN_VERIFY_WRITTEN_REFS=1`, reported at the end of the unit).
+    unbound_holders: Option<Vec<DeclId>>,
     /// Cleared buffers for the next scopes.
     pool: Vec<Vec<SubstRef>>,
     /// Cleared root buffers for the next scopes.
@@ -1791,18 +1818,6 @@ pub(crate) struct KeyScopes {
     /// (the template-parameter shadow check): its base-choice and member
     /// bit reads are not reads of the unit (rules L and M). Transient.
     reads_muted: std::cell::Cell<u32>,
-    /// The base-choice and member-bit reads (rules L and M) made while a
-    /// template head is open outside instantiation, with the written-refs
-    /// position of each: a partial specialization's template-argument list
-    /// is read before its class extent opens, which takes them over
-    /// ([`Sema::begin_class_extent`]). Cleared when no head is open.
-    /// Transient.
-    head_reads: std::cell::RefCell<Vec<(u32, DeclId, bool)>>,
-    /// The variable templates whose head is open, with the number of heads
-    /// open when each took its head: its head's, declaration's and
-    /// initializer's reads are taken over when that head ends
-    /// ([`Sema::note_template_head_reads`]). Transient.
-    pub(crate) head_vars: Vec<(usize, DeclId, DeclId)>,
     /// Memoized [`Sema::base_choice_missed`] answers of complete classes,
     /// valid for `base_choice_partials` partial specializations (purity
     /// depends on them). Transient.
@@ -2319,6 +2334,7 @@ impl Sema<'_, '_> {
     /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
     pub fn set_verify_written_refs(&mut self, verify: bool) {
         self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
+        self.key_scopes.unbound_holders = verify.then(Vec::new);
     }
 
     /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
@@ -4897,7 +4913,20 @@ impl Sema<'_, '_> {
             .chain(&self.suspended_defining)
             .any(|&x| self.ast.first(x) == spec);
         if self.templ.extent_miss.contains(&spec) {
-            if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
+            let deferred = !reads_bases
+                && !being_defined
+                && self.inst.stack.is_empty()
+                && self.ns_decl_innermost().is_some();
+            if deferred {
+                // A qualifier at namespace scope: charged when the declared
+                // entity is known, unless it is a member of `spec`
+                // ([`Self::settle_ns_decl_quals`], WP-5106).
+                if let Some(n) = self.key_scopes.ns_decls.last_mut()
+                    && !n.quals.contains(&spec)
+                {
+                    n.quals.push(spec);
+                }
+            } else if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             } else {
                 // Excused by the reader's context (WP-5059 r3).
@@ -7632,61 +7661,8 @@ impl Sema<'_, '_> {
         if self.key_scopes.extents.iter().any(|e| e.entity == first) {
             return None;
         }
-        let me = self.begin_member_extent(r, true);
-        // A class template's head (its default template arguments) and a
-        // partial specialization's template-argument list were read before
-        // this extent opened (rules L and M): those reads are the
-        // pattern's too, read by every instantiation (F12).
-        if me.active
-            && (self.kind_of(r) == DeclKind::ClassTemplatePartialSpecialization
-                || self.ast.partial_spec_info(r).is_some()
-                || self.ast.described_template(r).is_some())
-        {
-            self.replay_head_reads();
-        }
-        Some(me)
-    }
-
-    /// Queues the reads (rules L and M) made since the innermost template
-    /// head began ([`KeyScopes::head_reads`]) on the innermost holder,
-    /// the extent of the entity that head declares.
-    fn replay_head_reads(&mut self) {
-        let Some(start) = self.head_refs_start() else { return };
-        let target = self.charge_target();
-        let counted =
-            self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
-        // Logged in written-refs order: the head's reads are the tail.
-        let reads = self.key_scopes.head_reads.get_mut();
-        let from = reads.iter().rposition(|&(pos, ..)| pos < start).map_or(0, |i| i + 1);
-        let replay: Vec<(DeclId, bool)> = reads[from..].iter().map(|&(_, c, m)| (c, m)).collect();
-        let q = self.key_scopes.base_choice_reads.get_mut();
-        for (class, member) in replay {
-            q.push(BaseChoiceRead { class, member, target, counted, owner: None });
-        }
-    }
-
-    /// The reads (rules L and M) a function, variable or alias template's
-    /// head made, and, for a variable template, its declaration and
-    /// initializer, are its pattern's (spec/ast.md §18.14.11, F12): read
-    /// under an extent of `pattern`, a miss puts `pattern` and its
-    /// template declaration `template` in `extent_miss`, the bit its keys
-    /// (rule P) and the lookups that find it (rule M) read. Not observed:
-    /// the holder the reads were made under was charged by them.
-    pub(crate) fn note_template_head_reads(&mut self, pattern: DeclId, template: DeclId) {
-        if !self.extent_events_possible()
-            || !self.inst.stack.is_empty()
-            || self.key_scopes.head_reads.get_mut().is_empty()
-        {
-            return;
-        }
-        let me = self.begin_member_extent(pattern, false);
-        if !me.active {
-            return;
-        }
-        self.replay_head_reads();
-        if self.end_member_extent_as(me, Some((Some(pattern), MemberFact::Declaration))) {
-            let _ = self.insert_extent_miss(template);
-        }
+        self.note_class_head_extent(r);
+        Some(self.begin_member_extent(r, true))
     }
 
     /// Ends an extent begun by [`Self::begin_class_extent`]. The extent is
@@ -7790,8 +7766,9 @@ impl Sema<'_, '_> {
     }
 
     /// A variable template's specialization reads the definition-time bit
-    /// of its template (rule P; its head's, declaration's and initializer's
-    /// reads, [`Self::note_template_head_reads`]): called under the
+    /// of its template (rule P; set by a missed namespace-scope
+    /// declaration of it or of its partial or explicit specialization,
+    /// [`Self::head_bit_target`]): called under the
     /// specialization's extent, as a class instantiation reads its
     /// pattern's ([`Self::note_pattern_extent_miss`]).
     pub(crate) fn note_var_template_bit(&mut self, tmpl: DeclId) {
@@ -7808,8 +7785,15 @@ impl Sema<'_, '_> {
     /// Whether a substitution delegated to with no key is provably
     /// trivial ([`WrittenRefs::is_delegation_trivial`]) and reads no
     /// pattern whose bit is set (rule P): a set bit makes the key open.
+    /// A class template's bit is its head bit, read where its default is
+    /// taken ([`Self::note_class_template_head_bit`]) and charged to that
+    /// reader: it opens no key of its default of its own, so every repeat
+    /// of a default that substitutes to a new type each time (a
+    /// lambda-expression's closure) is keyless alike.
     pub(crate) fn delegation_trivial(&self, d: SubstDelegation) -> bool {
-        !self.pattern_bit_set(d.template)
+        let head_bit =
+            d.kind == SubstKind::DefaultArg && self.kind_of(d.template) == DeclKind::ClassTemplate;
+        (head_bit || !self.pattern_bit_set(d.template))
             && self.ast.written_refs.is_delegation_trivial(&self.ast, d)
     }
 
@@ -7954,13 +7938,6 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        // A read in a template head is its template's whatever holds it
-        // now (F12): logged for the pattern's extent to take over.
-        for &class in through {
-            if self.base_choice_candidate(class) {
-                self.log_head_read(class, false);
-            }
-        }
         let (holder, tees) = self.extent_holder_tees();
         let target = self.charge_target_for(holder);
         let ks = &self.key_scopes;
@@ -8016,23 +7993,6 @@ impl Sema<'_, '_> {
                 (t, Some((id, t.serial)))
             })
             .collect()
-    }
-
-    /// Logs a rule L or M read made in a template head
-    /// ([`KeyScopes::head_reads`]).
-    fn log_head_read(&self, class: DeclId, member: bool) {
-        if !self.templ.heads.is_empty() && self.inst.stack.is_empty() {
-            let pos = u32::try_from(self.ast.written_refs.len()).unwrap_or(u32::MAX);
-            self.key_scopes.head_reads.borrow_mut().push((pos, class, member));
-        }
-    }
-
-    /// Forgets the head reads ([`KeyScopes::head_reads`]) once no
-    /// template head is open.
-    pub(crate) fn clear_head_reads(&mut self) {
-        if self.templ.heads.is_empty() {
-            self.key_scopes.head_reads.get_mut().clear();
-        }
     }
 
     /// Whether the read `r` is accounted through an edge its row owner
@@ -8155,7 +8115,6 @@ impl Sema<'_, '_> {
             return;
         };
         let hit = self.ast.first(hit);
-        self.log_head_read(hit, true);
         let (holder, tees) = self.extent_holder_tees();
         let target = self.charge_target_for(holder);
         let held = matches!(
@@ -8358,27 +8317,38 @@ impl Sema<'_, '_> {
     pub fn act_on_start_member_declaration(&mut self) {
         let c = self.ctx;
         let open = matches!(self.kind_of(c), DeclKind::CXXRecord)
-            && self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
             && self.key_scopes.extents.last().is_some_and(|e| e.entity == self.ast.first(c))
+            && self.inst.stack.is_empty()
             && self.extent_events_possible();
         let entry = open.then(|| {
+            let dependent = self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX);
             let last = self.ast.decls.member_list(c).and_then(|m| m.last);
             let names = self.ast.written_refs.len();
             let me = self.begin_member_extent(c, true);
-            self.key_scopes.member_extent_marks.push(self.key_scopes.extents.len() as u32);
-            PatternMemberExtent { me, class: c, last, names }
+            let depth = self.key_scopes.extents.len() as u32;
+            if dependent {
+                self.key_scopes.member_extent_marks.push(depth);
+            }
+            PatternMemberExtent { me, class: c, last, names, dependent, depth, head: None }
         });
         self.key_scopes.pattern_member_extents.push(entry);
     }
 
     /// Ends [`Self::act_on_start_member_declaration`]'s extent.
     pub fn act_on_finish_member_declaration(&mut self) {
-        let Some(Some(PatternMemberExtent { me, class: c, last, names })) =
+        let Some(Some(PatternMemberExtent { me, class: c, last, names, dependent, head, .. })) =
             self.key_scopes.pattern_member_extents.pop()
         else {
             return;
         };
         self.drain_base_choice_reads();
+        if !dependent {
+            let missed = self.end_member_extent_as(me, None);
+            if head.unwrap_or(missed) {
+                self.note_member_head_bits(c, last);
+            }
+            return;
+        }
         // A member of a dependent context the declaration names (a
         // sibling, or a member of an enclosing class template) whose own
         // declaration missed is read by it: its type or value is fixed by
@@ -8398,15 +8368,84 @@ impl Sema<'_, '_> {
             }
         }
         let _ = self.key_scopes.member_extent_marks.pop();
-        if self.end_member_extent_as(me, None) {
+        let missed = self.end_member_extent_as(me, None);
+        if missed {
             // Rare (a miss): the members it declared follow `last`.
-            let declared: Vec<DeclId> = match last {
-                Some(l) => self.ast.decls.members(c).skip_while(|&d| d != l).skip(1).collect(),
-                None => self.ast.decls.members(c).collect(),
-            };
-            for d in declared {
+            for d in self.members_declared_after(c, last) {
                 self.note_member_miss(d);
             }
+        }
+        if head.unwrap_or(missed) {
+            self.note_member_head_bits(c, last);
+        }
+    }
+
+    /// The members of class `c` after `last` (all of them for `None`).
+    fn members_declared_after(&self, c: DeclId, last: Option<DeclId>) -> Vec<DeclId> {
+        match last {
+            Some(l) => self.ast.decls.members(c).skip_while(|&d| d != l).skip(1).collect(),
+            None => self.ast.decls.members(c).collect(),
+        }
+    }
+
+    /// A member-declaration whose head part missed sets the head bit of
+    /// each member template, partial or explicit specialization it
+    /// declared ([`Self::head_bit_target`], spec/ast.md §18.14.11,
+    /// WP-5106).
+    fn note_member_head_bits(&mut self, c: DeclId, last: Option<DeclId>) {
+        for d in self.members_declared_after(c, last) {
+            self.insert_head_bits(d);
+        }
+    }
+
+    /// Sets the bits a missed head of `d` binds: its head bit
+    /// ([`Self::head_bit_target`]) and, for a partial specialization, its
+    /// own (rule P reads it where a key opens over it). A class template
+    /// partial specialization binds its own bit only: its head decides
+    /// which pattern a specialization of the primary is instantiated from,
+    /// read where one is ([`Self::note_partial_head_bits`]), not what a
+    /// specialization name denotes. Returns whether `d` has a head bit.
+    fn insert_head_bits(&mut self, d: DeclId) -> bool {
+        let Some(t) = self.head_bit_target(d) else { return false };
+        if self.ast.partial_spec_info(d).is_some() {
+            let _ = self.insert_extent_miss(self.ast.first(d));
+            if self.ast.decls.var(d).is_none() {
+                return true;
+            }
+        }
+        let _ = self.insert_extent_miss(t);
+        true
+    }
+
+    /// The pattern of class template specialization `spec` is chosen
+    /// (spec/ast.md §18.14.11, WP-5106): choosing it matches `spec` against
+    /// every partial specialization of its template, so a partial
+    /// specialization whose head missed (its own bit, of the template or of
+    /// a member template it was instantiated from) charges the
+    /// instantiation. Read where the pattern is chosen, on every outcome:
+    /// accepted, rejected, ambiguous, or chosen with no definition (a
+    /// declared-only primary or partial specialization), not only where a
+    /// body is instantiated. Called under the instantiation's extent, as
+    /// [`Self::note_pattern_extent_miss`].
+    pub(crate) fn note_partial_head_bits(&mut self, spec: DeclId) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let Some((_, info)) = self.ast.spec_info(spec) else { return };
+        let mut t = Some(self.ast.first(info.template));
+        for _ in 0..16 {
+            let Some(d) = t else { return };
+            let missed = self.ast.templates.partials_of(d).iter().any(|&i| {
+                self.ast
+                    .templates
+                    .partial(i)
+                    .is_some_and(|p| self.templ.extent_miss.contains(&self.ast.first(p.partial)))
+            });
+            if missed {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                return;
+            }
+            t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
         }
     }
 
@@ -8942,6 +8981,48 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// WP-5105 §4.4 for an extent holder (spec/ast.md §18.14.11): an extent
+    /// is one bit and carries no delegation edge, so a variable template
+    /// specialization's initializer it reaches, when nothing else proves the
+    /// read, is settled against the initializer's key as rule K settles a
+    /// child key
+    /// ([`Self::conserve_child_key`]). A certified key proves the read; a
+    /// verdict that is not final yet (or a key not committed yet) stays
+    /// pending until the extent ends ([`Self::resolve_extent_pending`]); a
+    /// final uncertified one is not taken, so the caller charges. A
+    /// trait-form initializer is never settled this way: its re-evaluation
+    /// (WP-5059) proves or charges it, its work budget included. False for
+    /// every other holder.
+    fn delegate_on_extent(
+        &mut self,
+        holder: ExtentHolder,
+        var: DeclId,
+        d: SubstDelegation,
+    ) -> bool {
+        if holder != ExtentHolder::Extent || self.trait_form_initializer(var).is_some() {
+            return false;
+        }
+        let Some(ext) = self.key_scopes.extents.last() else { return false };
+        if ext.missed || self.is_no_value_suppressed(ExtentHolder::Extent) {
+            return false;
+        }
+        let (certified, settled) = match self.ast.written_refs.subst_delegation_key(d) {
+            Some(k) => self.key_certified_settled(k),
+            None => (false, false),
+        };
+        if certified {
+            return true;
+        }
+        if settled {
+            return false;
+        }
+        let ext = self.key_scopes.extents.last_mut().expect("checked above");
+        if !ext.pending.contains(&d) {
+            ext.pending.push(d);
+        }
+        true
+    }
+
     /// The arguments a holder's own-expression proofs read: a key's, or an
     /// entity extent's. `None` for a `Deduction` scope, whose arguments are
     /// known only at its close (WP-5102), and for the other holders.
@@ -9016,7 +9097,8 @@ impl Sema<'_, '_> {
                             self.key_scopes.trait_init_ctx.wrapping_add(1);
                     }
                 }
-                if let Some(d) = self.collect_var_init_delegation(entity)
+                let var_init = self.collect_var_init_delegation(entity);
+                if let Some(d) = var_init
                     && self.record_read_delegation(holder, d, teed)
                 {
                     return true;
@@ -9026,7 +9108,8 @@ impl Sema<'_, '_> {
                 {
                     return true;
                 }
-                kind == OnDemandPart::Initializer && self.reevaluate_trait_initializer(entity)
+                (kind == OnDemandPart::Initializer && self.reevaluate_trait_initializer(entity))
+                    || var_init.is_some_and(|d| self.delegate_on_extent(holder, entity, d))
             }
             OnDemandPart::DefaultArg => self.default_arg_is_proved(entity),
             OnDemandPart::DefaultMemberInit => self.field_nsdmi_is_proved(entity),
@@ -10078,6 +10161,7 @@ impl Sema<'_, '_> {
                             VarInitAccount::Delegate(deleg) => {
                                 if !self.record_read_delegation(holder, deleg, &mut delegated)
                                     && !self.reevaluate_trait_initializer(decl)
+                                    && !self.delegate_on_extent(holder, decl, deleg)
                                 {
                                     charge = Some(ExtentChargeEvent::VarInit);
                                 }
@@ -10322,7 +10406,9 @@ impl Sema<'_, '_> {
                             match self.var_template_init_account(e, None) {
                                 VarInitAccount::Complete => {}
                                 VarInitAccount::Delegate(deleg) => {
-                                    if !self.record_delegation_on_holder(holder, deleg) {
+                                    if !self.record_delegation_on_holder(holder, deleg)
+                                        && !self.delegate_on_extent(holder, decl, deleg)
+                                    {
                                         return Some(ExtentChargeEvent::VarInit);
                                     }
                                 }
@@ -18431,6 +18517,9 @@ impl Sema<'_, '_> {
             declarators: Vec::new(),
             suspended: None,
             lambda_bodies: Vec::new(),
+            quals: Vec::new(),
+            spec_quals: Vec::new(),
+            class_body: false,
         });
     }
 
@@ -18442,14 +18531,56 @@ impl Sema<'_, '_> {
         (n.suspended.is_none() && self.key_scopes.extents.len() == n.depth as usize).then_some(i)
     }
 
+    /// Settles the qualifier reads deferred on the innermost
+    /// namespace-scope declaration's extent ([`NsDecl::quals`], and the
+    /// decl-specifiers' [`NsDecl::spec_quals`], which stay for the next
+    /// declarator) against the entities `declared` by the part being
+    /// accounted: a class that encloses every one of them is excused, any
+    /// other charges the extent (spec/ast.md §18.14.11, WP-5106). Runs
+    /// before the part's state is taken, so the charge is in it.
+    fn settle_ns_decl_quals(&mut self, declared: &[DeclId]) {
+        let Some(n) = self.key_scopes.ns_decls.last_mut() else { return };
+        if n.quals.is_empty() && n.spec_quals.is_empty() {
+            return;
+        }
+        let quals = std::mem::take(&mut n.quals);
+        let n = self.key_scopes.ns_decls.last().expect("checked above");
+        let depth = n.depth as usize;
+        let encloses = |c: DeclId, d: DeclId| {
+            let mut p = self.ast.semantic_parent(d);
+            for _ in 0..32 {
+                let Some(x) = p else { return false };
+                if self.ast.first(x) == c {
+                    return true;
+                }
+                p = self.ast.semantic_parent(x);
+            }
+            false
+        };
+        let excused = |c: DeclId| !declared.is_empty() && declared.iter().all(|&d| encloses(c, d));
+        if quals.iter().chain(&n.spec_quals).any(|&c| !excused(c))
+            && let Some(e) = depth.checked_sub(1).and_then(|i| self.key_scopes.extents.get_mut(i))
+            && !e.missed
+        {
+            e.missed = true;
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        }
+    }
+
     /// The end of a namespace-scope simple-declaration's decl-specifiers:
     /// every declarator reads them, each its own part besides.
     pub fn act_on_namespace_decl_specifiers(&mut self) {
         if let Some(i) = self.ns_decl_innermost() {
             // The decl-specifiers' base-choice reads are every declarator's.
             self.drain_base_choice_reads();
+            // So are the keyed parts they reached (WP-5105 §4.4).
+            self.resolve_extent_pending();
             let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
-            self.key_scopes.ns_decls[i].head_missed = Some(missed);
+            let n = &mut self.key_scopes.ns_decls[i];
+            n.head_missed = Some(missed);
+            // And their qualifiers, settled against each declarator.
+            let quals = std::mem::take(&mut n.quals);
+            n.spec_quals = quals;
         }
     }
 
@@ -18459,8 +18590,11 @@ impl Sema<'_, '_> {
     /// ([`Self::initializer_read_by_uses`]).
     pub fn act_on_namespace_declarator_init(&mut self, v: Option<DeclId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
-        // The declarator's base-choice reads are not the initializer's.
+        // The declarator's base-choice reads are not the initializer's, nor
+        // are its qualifiers and the decl-specifiers'.
+        self.settle_ns_decl_quals(v.as_slice());
         self.drain_base_choice_reads();
+        self.resolve_extent_pending();
         let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
         let read = v.is_none_or(|v| self.initializer_read_by_uses(v));
         self.key_scopes.ns_decls[i].at_init = Some((missed, read));
@@ -18489,9 +18623,11 @@ impl Sema<'_, '_> {
     /// state.
     pub fn act_on_namespace_declarator(&mut self, v: Option<DeclId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
+        self.settle_ns_decl_quals(v.as_slice());
         // The base-choice reads the declarator made are applied before its
-        // part is accounted.
+        // part is accounted, and so are the keyed parts it reached.
         self.drain_base_choice_reads();
+        self.resolve_extent_pending();
         let Some(head) = self.key_scopes.ns_decls[i].head_missed else { return };
         let at_init = self.key_scopes.ns_decls[i].at_init.take();
         let bodies = std::mem::take(&mut self.key_scopes.ns_decls[i].lambda_bodies);
@@ -18506,6 +18642,16 @@ impl Sema<'_, '_> {
             if missed && self.is_ns_decl_target(v) {
                 let _ = self.insert_extent_miss(self.ast.first(v));
             }
+            // A partial specialization's initializer is read only by the
+            // specializations instantiated from it (its own bit), not by
+            // the primary's other specializations.
+            let head_part_missed = match at_init {
+                Some((before, _)) if self.ast.partial_spec_info(v).is_some() => before,
+                _ => missed,
+            };
+            if head_part_missed && !self.key_scopes.ns_decls[i].class_body {
+                let _ = self.insert_head_bits(v);
+            }
             self.key_scopes.ns_decls[i].declarators.push(v);
         }
         self.key_scopes.ns_decls[i].declarator_missed |= missed;
@@ -18515,10 +18661,18 @@ impl Sema<'_, '_> {
     /// puts every entity the declaration added to its context (other than
     /// the declarators already accounted) in `extent_miss`.
     pub fn act_on_finish_namespace_decl(&mut self) {
-        let Some(mut n) = self.key_scopes.ns_decls.pop() else { return };
-        if let Some(e) = n.suspended.take() {
+        let Some(last) = self.key_scopes.ns_decls.last_mut() else { return };
+        if let Some(e) = last.suspended.take() {
             self.key_scopes.extents.push(e);
         }
+        if !last.quals.is_empty() || !last.spec_quals.is_empty() {
+            let (ctx, after) = (last.ctx, last.last);
+            let mut declared: Vec<DeclId> = self.ast.decls.members_after(ctx, after).collect();
+            declared
+                .extend(self.key_scopes.ns_decls.last().map_or(&[][..], |n| &n.declarators[..]));
+            self.settle_ns_decl_quals(&declared);
+        }
+        let Some(n) = self.key_scopes.ns_decls.pop() else { return };
         let depth = n.depth as usize;
         debug_assert_eq!(
             self.key_scopes.extents.len(),
@@ -18528,6 +18682,7 @@ impl Sema<'_, '_> {
         self.key_scopes.unobservable_exc_depth = n.me.saved_unobservable;
         if depth > 0 && depth == self.key_scopes.extents.len() {
             self.drain_base_choice_reads();
+            self.resolve_extent_pending();
         }
         let missed = if depth > 0 && depth <= self.key_scopes.extents.len() {
             self.key_scopes.extents.remove(depth - 1).missed
@@ -18541,9 +18696,15 @@ impl Sema<'_, '_> {
                 .members_after(n.ctx, n.last)
                 .filter(|d| !n.declarators.contains(d))
                 .collect();
+            if self.key_scopes.unbound_holders.is_some() {
+                self.check_ns_decl_bound(&n, &targets);
+            }
             for d in targets {
                 if self.is_ns_decl_target(d) {
                     let _ = self.insert_extent_miss(self.ast.first(d));
+                }
+                if missed && !n.class_body {
+                    let _ = self.insert_head_bits(d);
                 }
             }
         }
@@ -18553,6 +18714,50 @@ impl Sema<'_, '_> {
         self.maybe_clear_trait_holders();
         #[cfg(debug_assertions)]
         self.sync_read_audit();
+    }
+
+    /// The binding table's verify check (spec/ast.md §18.14.11, WP-5106):
+    /// a missed namespace-scope declaration that declared a templated
+    /// entity binds its miss to a bit (an entity's, a head's, its class's
+    /// extent) or charges an observer. A form that binds nothing loses the
+    /// charge and is recorded ([`Self::report_unbound_holders`]).
+    fn check_ns_decl_bound(&mut self, n: &NsDecl, targets: &[DeclId]) {
+        if n.class_body || n.me.observed || n.depth != 1 {
+            return;
+        }
+        let declared = || n.declarators.iter().chain(targets).copied();
+        if declared().any(|d| self.is_ns_decl_target(d) || self.head_bit_target(d).is_some()) {
+            return;
+        }
+        let templated = declared().find(|&d| {
+            matches!(
+                self.kind_of(d),
+                DeclKind::ClassTemplate
+                    | DeclKind::FunctionTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::Concept
+                    | DeclKind::ClassTemplatePartialSpecialization
+            ) || self.ast.spec_info(d).is_some()
+                || self.ast.member_spec_info(self.ast.first(d)).is_some()
+        });
+        if let (Some(d), Some(v)) = (templated, self.key_scopes.unbound_holders.as_mut()) {
+            v.push(d);
+        }
+    }
+
+    /// Reports the missed namespace-scope declarations whose miss bound
+    /// nothing ([`Self::check_ns_decl_bound`]) as `drv_verify_written_refs`
+    /// errors.
+    pub(crate) fn report_unbound_holders(&self) {
+        let Some(v) = &self.key_scopes.unbound_holders else { return };
+        for &d in v {
+            let msg =
+                format!("missed declaration of '{}' binds no bit", self.qualified_decl_name(d));
+            self.diag(kiln_diag::DiagId::drv_verify_written_refs, self.ast.decls.get(d).loc())
+                .arg(msg)
+                .emit(self.diags);
+        }
     }
 
     /// The start of function `f`'s body: a body is not a declaration, so
@@ -18886,6 +19091,115 @@ impl Sema<'_, '_> {
                     | DeclKind::Concept
             ))
             && self.ast.spec_info(d).is_none_or(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+    }
+
+    /// The head bit a namespace-scope declaration of `d` sets when its
+    /// extent missed (spec/ast.md §18.14.11, WP-5106): a class template's
+    /// own (its default template arguments, read where a specialization
+    /// name is formed, [`Self::note_class_template_head_bit`]), and for a
+    /// partial specialization or an explicit specialization, its primary
+    /// template's (its argument list decides which specialization a name
+    /// selects; a variable template's bit is read where a specialization
+    /// of it is instantiated, a function template's by its deduction
+    /// keys), and for an explicitly specialized member of an implicit
+    /// instantiation, the enclosing class template's. Found by template
+    /// link: a class specialization is a `CXXRecord`. A class template
+    /// partial specialization's head sets its own bit instead
+    /// ([`Self::insert_head_bits`]).
+    fn head_bit_target(&self, d: DeclId) -> Option<DeclId> {
+        let n = self.ast.decls.get(d);
+        if n.has(DeclFlags::IMPLICIT) {
+            return None;
+        }
+        if n.kind() == DeclKind::ClassTemplate {
+            return Some(self.ast.first(d));
+        }
+        if let Some((_, i)) = self.ast.partial_spec_info(d) {
+            return Some(self.ast.first(i.template));
+        }
+        if self.ast.member_spec_info(self.ast.first(d)).is_some() {
+            // A member of an implicit instantiation declared at namespace
+            // scope (a redeclaration of the instantiated member) is an
+            // explicitly specialized one: which
+            // specialization's member is explicit is a property of the
+            // enclosing class template's set.
+            let mut c = self.ast.semantic_parent(d);
+            for _ in 0..16 {
+                let p = c?;
+                if let Some((_, i)) = self.ast.spec_info(p) {
+                    return Some(self.ast.first(i.template));
+                }
+                c = self.ast.semantic_parent(p);
+            }
+            return None;
+        }
+        let (_, i) = self.ast.spec_info(d)?;
+        (i.kind == SpecKind::ExplicitSpecialization).then(|| self.ast.first(i.template))
+    }
+
+    /// Class `r`'s extent is about to begin inside a namespace-scope
+    /// declaration (spec/ast.md §18.14.11, WP-5106): what the declaration
+    /// read before (a class template's head, a specialization's
+    /// template-argument list) is the head's; a miss by then sets the head
+    /// bit of `r`'s template, or of its primary template. The class body's
+    /// own reads are its extent's.
+    fn note_class_head_extent(&mut self, r: DeclId) {
+        if self.inst.stack.is_empty()
+            && self.ast.closure_owner(r).is_none()
+            && let Some(Some(p)) = self.key_scopes.pattern_member_extents.last()
+            && p.head.is_none()
+            && p.depth as usize == self.key_scopes.extents.len()
+            && self.ns_decl_innermost().is_none()
+        {
+            self.resolve_extent_pending();
+            let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
+            if let Some(Some(p)) = self.key_scopes.pattern_member_extents.last_mut() {
+                p.head = Some(missed);
+            }
+            return;
+        }
+        let Some(i) = self.ns_decl_innermost() else { return };
+        // Only where the class's extent first opens: a later re-opening
+        // (late-parsed member parts) comes after the body.
+        if !self.inst.stack.is_empty()
+            || self.ast.closure_owner(r).is_some()
+            || self.key_scopes.ns_decls[i].class_body
+        {
+            return;
+        }
+        self.key_scopes.ns_decls[i].class_body = true;
+        self.settle_ns_decl_quals(&[r]);
+        self.drain_base_choice_reads();
+        self.resolve_extent_pending();
+        if !self.key_scopes.extents.last().is_some_and(|e| e.missed) {
+            return;
+        }
+        let head = self.ast.described_template(r).unwrap_or(r);
+        let _ = self.insert_head_bits(head);
+    }
+
+    /// Forming a specialization name of class template `tmpl` (spec/ast.md
+    /// §18.14.11, WP-5106): its arguments are checked against its head,
+    /// defaults are taken from it, and the name selects among its
+    /// specializations, so a head bit set by a missed declaration
+    /// ([`Self::head_bit_target`]) of it, or of the member template it was
+    /// instantiated from, charges the reader.
+    pub(crate) fn note_class_template_head_bit(&mut self, tmpl: DeclId) {
+        if self.templ.extent_miss.is_empty() || !self.extent_events_recorded() {
+            return;
+        }
+        let mut t = Some(self.ast.first(tmpl));
+        for _ in 0..16 {
+            let Some(d) = t else { return };
+            if self.kind_of(d) != DeclKind::ClassTemplate {
+                return;
+            }
+            if self.templ.extent_miss.contains(&d) {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                return;
+            }
+            t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
+        }
     }
 
     /// Whether the extent bit of `d` (a first declaration) is set, or `d`

@@ -14297,30 +14297,84 @@ Over-reporting is acceptable; under-reporting is a defect.
   or, under the class's own open extent, when that extent has already missed. A member alias template
   that reads none of the missed members stays complete (a libstdc++ `chrono::duration` or `basic_string`
   helper alias). Every key reads the definition-time bit of the pattern it substitutes when it opens
-  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear. Head
-  reads: the rule L and rule M reads logged since the defining head of a template began (template heads
-  open, no instantiation running) are its pattern's, for a template formed through the
-  template-declaration path (`Sema::finish_template_pattern`) or a templated class whose extent
-  `begin_class_extent` opens. A class template's, member class template's or partial specialization's
-  are replayed into its class extent when that opens; a function or alias template's into an extent of
-  the pattern when the template is formed; a variable template's, with its initializer's, when its head
-  ends. That extent's miss puts the pattern and its template in `extent_miss`, read by its keys (rule
-  P), by the lookups that find it (rule M) and by the instantiation of a variable template's
-  specialization. Most head reads that are not replayed are
-  still charged, since a namespace-scope declaration's extent (below, WP-5062) opens before its
-  template head: a default template argument written on an out-of-line member class template or a
-  function template redeclaration, rule K reads in a head, an aliased type, a declaration or a variable
-  initializer (a missed alias key committed under it), rule M reads at namespace scope (a member whose
-  own declaration missed, found from a namespace-scope template's head, aliased type or initializer), a
-  concept's constraint expression, a variable template partial specialization's initializer, and an
-  explicit specialization's template-argument list in a class.
-  Known limits of head reads, later work (WP-5106, the template head as a holder): a default template
-  argument written on a class template's forward declaration, a variable template partial
-  specialization's head, and the template-argument list of a class's explicit
-  specialization at namespace scope are not replayed and not charged. Not a head read, and also a known limit: a
+  (rule P), as an alias key does; a keyless delegation is trivial only if that bit is clear, except a
+  class template's default argument: the class template's bit is its head bit, read where the
+  default is taken (forming the specialization name, or taking the default outside a template-id's
+  argument list) and charged to that reader, so that bit alone opens no key of the default (every
+  repeat of a default that substitutes to a new type each time, a lambda-expression's closure, stays
+  keyless); a key the default opens for another reason still reads it. Head
+  reads (rule H, WP-5106): what a template head reads while it is parsed (no instantiation running:
+  rules K, L, M and P, a completion) charges the extent open around its declaration, a
+  namespace-scope declaration's (below, WP-5062) or, in a class, the extent of the member-declaration
+  (a dependent class's per-member extent; in a non-dependent class an extent that only takes the head
+  and is observed by the class's). Where a class the declaration defines begins its own extent, what
+  was read before is the head's part and the class body's reads are its own extent's; a re-opening
+  of the class's extent (late-parsed member parts) is not. A missed head part sets bits, under the
+  first declaration, by what the declaration declared: a class template its own (its default template
+  arguments); a class template partial specialization its own only; a variable template partial
+  specialization its own and its primary template's; an explicit specialization
+  of a class, function or variable template its primary template's; an explicitly specialized member
+  of an implicit instantiation the template of the enclosing specialization's; a variable template
+  partial specialization's initializer only that partial specialization's own. A primary template's
+  bit covers its head and its explicit specializations (which specialization is explicit decides what
+  a name denotes). Readers: a key opening over a pattern (rule P: the template's and the pattern's
+  bits), a deduction key (the function template's), the instantiation of a variable template's
+  specialization (the variable template's), forming a specialization name of a class template
+  (checking its template arguments, `Sema::note_class_template_head_bit`): the template's bit and the
+  bit of each member template it was instantiated from, so an identity-only use (`In9<U>*`,
+  `__is_same(In9<U>, In9<U, Meta>)`) that opens no key over the template reads its default argument
+  too; and the choice of a class template specialization's pattern (`Sema::note_partial_head_bits`,
+  under the instantiation's extent): the own bit of each partial specialization of its template and
+  of each member template it was instantiated from, since choosing its pattern matches it against
+  every one of them. It is read where the pattern is chosen, whatever comes of it (accepted,
+  rejected, ambiguous, or chosen with no definition: a declared-only primary template or partial
+  specialization), not where a body is instantiated; a declared explicit specialization is matched
+  against none and reads none. A class partial specialization's head decides only which
+  pattern a specialization is instantiated from, not what its name denotes, so an identity-only use
+  does not read it. An extent that reaches a variable template specialization's initializer that nothing else
+  proves settles it against the initializer's key as rule K settles a child key (WP-5105 §4.4); a
+  trait-form initializer is left to its re-evaluation and work budget (WP-5059): a certified key proves the read, a verdict not final yet (or a
+  key not committed yet) stays pending until the extent ends, and a final uncertified one charges.
+  So a head that
+  reads `std::is_nothrow_move_constructible_v<S>` binds no bit, while one that reads an uncertified
+  satisfaction key (`std::ranges::range<M>`, whose own key is uncertified) does. A namespace-scope
+  declaration's extent resolves its pending rule K edges where its parts are accounted (the
+  decl-specifiers' end, each declarator and its initializer, where a class it defines begins, and
+  its end); they were dropped before. A key formed after a missed head charges,
+  whichever specialization it selects. A key formed before the declaration read a clear bit, and
+  keeps its certificate only for a use that caused an implicit instantiation the later declaration
+  would have matched: a class specialization instantiated before a partial or explicit
+  specialization that would have matched it makes the program ill-formed, no diagnostic required. A
+  name only formed, or a class whose members were not instantiated yet, fixes nothing: an explicit
+  specialization of the class or of one of its members may still follow (known limits, below). A
+  nested-name-specifier in a
+  namespace-scope declaration that names a class in `extent_miss` is held, not read, until the part
+  that wrote it is accounted, and is then excused when the class encloses the entity that part
+  declares (an out-of-line member definition, as inside the class); otherwise it charges the
+  declaration's extent. A qualifier in the decl-specifiers is read by every declarator: each
+  declarator settles the decl-specifiers' qualifiers and its own against its own entity, before its
+  initializer's or its part's state is taken, so `C::T C::a{}` is excused and the `n2` of
+  `C::T C::a{}, n2{};` charges. Where a class the declaration defines begins, and at the
+  declaration's end, the qualifiers still held are excused only when the class encloses every entity
+  the declaration declares. Under `KILN_VERIFY_WRITTEN_REFS=1`, a missed
+  namespace-scope declaration that declared a templated entity, bound no bit and charged no observer
+  is an internal-check failure. Not a head read, and also a known limit: a
   call that uses a member function's default function argument (a complete-class context, parsed after
   the class's members, of a member function or member function template) does not read what that
-  default argument read, so its reader is not charged by a missed base choice it found. A declaration at namespace scope is accounted the same way, through an
+  default argument read, so its reader is not charged by a missed base choice it found.
+
+  **Known limits of the head bits (WP-5106).** Not charged yet, while the value flips: a name formed
+  (or a class completed) before an explicit specialization whose head missed, of the class or of one
+  of its members (a static data member, a member function, a member class), and a member of a class
+  specialization used without completing the class in the reader (a member function or member alias
+  template passed as a template argument), including one of a specialization whose pattern a missed
+  partial specialization head chose. WP-5142 (rule S: selection facts read at completion and at such
+  a member use) closes them. An out-of-line member definition whose owner is chosen by a missed read
+  (a partial specialization's, or a non-template class named through a missed choice) charges only
+  the owner it reached in this world, not one a reader of the other owner uses: WP-5143.
+  `extent-head-gaps.cpp` (F20) pins each as a gap.
+
+  A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
   decl-specifiers; a namespace definition, linkage specification or export block is not a declaration of
   its own, each declaration in it is) and is kept through its declarators and initializers. A function
@@ -14465,10 +14519,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
-  explicit or partial specialization declared by a missed argument (complete until that argument
-  selects it, then charged). Planned: pattern bits for the
-  remaining "not held" clauses (template members and heads). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
+  exists. (An explicit or partial specialization declared by a missed argument sets its primary
+  template's head bit, below, WP-5106.) Planned: pattern bits for the
+  remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
   template-head default argument), which no bit records, or in a concept definition, whose bit is the
@@ -14558,7 +14612,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   and is charged when the choice is missed (rule L's definition), whether the class was first
   instantiated under the reader or before it (by `sizeof`, a member use, a PCH prefix or a module
   image): the completion link (`Sema::link_completion`) queues the read as a lookup does (one in a
-  template head is logged and replayed into the pattern's extent like a lookup's), for every
+  template head charges the extent around the head, rule H), for every
   caller, for the class and each of its direct and indirect bases (a class derived from a missed
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),
