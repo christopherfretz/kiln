@@ -64,6 +64,7 @@ pub use requal::{
     respell_member_declarator_admissible, respell_member_declarator_in_place,
     respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
     respell_out_of_line_in_place,
+    respell_stringized_argument_admissible,
 };
 pub mod rsp;
 pub mod sanitize;
