@@ -1069,9 +1069,35 @@ impl OpeningSplit {
             .collect::<Option<_>>()
             .ok_or(refuse)?;
         let at = ast.decl_extent(decl).ok_or(refuse)?.name.lo;
-        let target =
-            lookup.resolve_split_nomination(scope, at, false, &path, global)?.ok_or(refuse)?;
-        (self.original(target) == original).then_some(target).ok_or(refuse)
+        if let Some(target) = lookup.resolve_split_nomination(scope, at, false, &path, global)?
+            && self.original(target) == original
+        {
+            return Ok(target);
+        }
+        // WP-5136: a using-directive whose nominee the split renames keeps
+        // nominating that namespace. The client respells it (certified on
+        // its row), so its text need not find the renamed namespace; some
+        // spelling must, the rooted path at the directive's position.
+        if !alias
+            && at.is_file()
+            && let Some(renamed) = self.renamed_whole(original)
+        {
+            let full = lookup.path(renamed)?.ok_or(refuse)?;
+            if lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(renamed) {
+                return Ok(renamed);
+            }
+        }
+        Err(refuse)
+    }
+
+    /// The destination of namespace `primary` when the split moves every
+    /// opening and segment of it, so no part stays on the retained side.
+    fn renamed_whole(&self, primary: DeclId) -> Option<NsRef> {
+        let starts = |ns| self.ns_starts.get(&ns).is_some_and(|starts| !starts.is_empty());
+        if starts(NsRef::Real(primary)) {
+            return None;
+        }
+        self.by_original.get(&primary).copied().filter(|&ns| starts(ns))
     }
 
     pub(super) fn namespace(
@@ -1283,6 +1309,57 @@ fn lexical_namespace(ast: &Ast, mut d: DeclId) -> DeclId {
 }
 
 impl NamespaceLookupAt<'_, '_> {
+    /// The namespace that written using-directive `directive` nominates in
+    /// this split projection. A directive whose nominee the split renames
+    /// nominates the renamed namespace (WP-5136): the client respells it,
+    /// and [`Self::split_directive_respelling`] checks the spelling.
+    ///
+    /// # Errors
+    /// The view is not a split projection, `directive` is not a written
+    /// using-directive, or no spelling at its position nominates its
+    /// nominee.
+    pub fn split_directive_nominee(&self, directive: DeclId) -> Result<NsRef, NsViewError> {
+        let split = self.split_directive(directive)?;
+        self.view.take_fail();
+        split.written_target(self, directive)
+    }
+
+    /// The namespace that the nomination `path` (after `::` when `rooted`)
+    /// finds when written in place of written using-directive `directive`'s
+    /// nomination in this split projection, or `None` when it finds none.
+    ///
+    /// # Errors
+    /// The view is not a split projection, `directive` is not a written
+    /// using-directive, or the lookup is unanswerable.
+    pub fn split_directive_respelling(
+        &self,
+        directive: DeclId,
+        path: &[Symbol],
+        rooted: bool,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let split = self.split_directive(directive)?;
+        let refuse = NsViewError::Unanswerable(directive);
+        let ast = self.view.ast;
+        let exact = self.view.exact.as_ref().ok_or(refuse)?;
+        let scope = split.decl_scope(ast, exact.sm, directive)?;
+        let at = ast.decl_extent(directive).ok_or(refuse)?.name.lo;
+        self.view.take_fail();
+        self.resolve_split_nomination(scope, at, false, path, rooted)
+    }
+
+    fn split_directive(&self, directive: DeclId) -> Result<&OpeningSplit, NsViewError> {
+        self.view.check_decl(directive)?;
+        let decl = self.view.ast.decls.get(directive);
+        match &self.split {
+            Some(split)
+                if decl.kind() == DeclKind::UsingDirective && !decl.has(DeclFlags::IMPLICIT) =>
+            {
+                Ok(split)
+            }
+            _ => Err(NsViewError::Unanswerable(directive)),
+        }
+    }
+
     pub(super) fn add_split_directives(
         &mut self,
         sm: &SourceManager,

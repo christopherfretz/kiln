@@ -6,11 +6,12 @@ use kiln_ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
-    BoundarySide, NamespaceLookupAt, NsCounterfactual, NsViewError, SplitSegment, SplitSide,
+    BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitSegment, SplitSide,
     SplitUsingDirective,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
+use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
 use kiln_parse::keywords::{Keywords, alternative_token};
@@ -24,8 +25,8 @@ use crate::placement::{PlacementReason, placement_admissible};
 use super::in_place::{outer_opening, skip_cxx_linkage};
 use super::member::check_macro;
 use super::{
-    AddedUsingDirective, RequalReason, RequalSession, check_source_site, lex_written_name,
-    lookup_refusal,
+    AddedUsingDirective, RequalReason, RequalSession, check_namespace_token, check_root_boundary,
+    check_source_site, lex_written_name, lookup_refusal, written_macro, written_name,
 };
 
 /// One contiguous half-open wrap segment `[start, end)` within a physical
@@ -153,6 +154,64 @@ pub(super) fn build_split_session<'a, 'c>(
     }
     session.edited.set(lookup).expect("new requalification session");
     Ok(session)
+}
+
+/// WP-5136: respelling the nomination of a written using-directive whose
+/// nominee namespace the split renames. The projection keeps the directive
+/// nominating the renamed namespace ([`NamespaceLookupAt::split_directive_nominee`]);
+/// the proposed spelling must nominate that same namespace at the
+/// directive's position, else `QualifierUnstable` (the spelling as written,
+/// which no longer finds it, included). `None` for any other row or a
+/// directive whose nominee the split does not rename.
+pub(super) fn renamed_directive_spelling(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+) -> Result<Option<Vec<Symbol>>, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    if id.index() >= refs.len() {
+        return Ok(None);
+    }
+    let row = refs.get(id);
+    if row.role != RefRole::UsingDirective {
+        return Ok(None);
+    }
+    let Some(directive) =
+        row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
+    else {
+        return Ok(None);
+    };
+    let lookup = session.edited_lookup()?;
+    let Ok(nominee @ NsRef::New(_)) = lookup.split_directive_nominee(directive) else {
+        return Ok(None);
+    };
+    let original = written_name(session, id, row)?;
+    if original.in_macro || !row.range.lo.is_file() {
+        return Err(written_macro(session, row.range.lo)
+            .map_or(R::InsideMacroInvocation, R::QualifierIsMacro));
+    }
+    check_namespace_token(ast, &original, true)?;
+    let suffix = original.qualifier.get(usize::from(replaced)..).ok_or(R::UnsupportedForm)?;
+    let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
+    let rooted = rooted || (replaced == 0 && path.is_empty() && original.rooted);
+    if rooted != original.rooted {
+        check_root_boundary(session, original.start, original.start, rooted)?;
+    }
+    for &component in &path {
+        check_macro(session, component, original.start)?;
+    }
+    let spelling: Vec<_> =
+        path.iter().chain(suffix).copied().chain(std::iter::once(original.terminal)).collect();
+    let nominated =
+        lookup.split_directive_respelling(directive, &spelling, rooted).map_err(lookup_refusal)?;
+    if nominated != Some(nominee) {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(Some(path))
 }
 
 fn validate_edited_openings(

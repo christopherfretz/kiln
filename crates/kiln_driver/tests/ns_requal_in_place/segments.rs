@@ -355,7 +355,11 @@ fn vfs_whole_opening_regressions_and_edited_openings_completeness() {
                 &[added],
             )
             .unwrap();
-            assert_eq!(respell_admissible(&both_whole, f, 0, tu, false), Err(R::NoEvidence));
+            // `legacy` moves wholly: `using namespace legacy;` keeps
+            // nominating the renamed namespace (WP-5136) instead of
+            // dangling, so `vfs` finds the moved namespace and the stale
+            // targets refuse as unstable rather than for lack of evidence.
+            assert_eq!(respell_admissible(&both_whole, f, 0, tu, false), Err(R::QualifierUnstable));
             assert_eq!(
                 respell_admissible(&both_whole, f, 1, old_view, true),
                 Err(R::QualifierGlues)
@@ -363,7 +367,7 @@ fn vfs_whole_opening_regressions_and_edited_openings_completeness() {
             for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
                 assert_eq!(
                     respell_namespace_declarator_admissible(&both_whole, f, 1, old_view, form),
-                    Err(R::NoEvidence),
+                    Err(R::QualifierUnstable),
                     "c{compat}, both_whole, {form:?}"
                 );
             }
