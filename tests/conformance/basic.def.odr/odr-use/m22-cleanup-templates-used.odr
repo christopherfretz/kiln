@@ -1,34 +1,34 @@
-odr-use used pattern-unheld,pattern "cl(int *)" witness 14:32 pattern 14:32
+odr-use used pattern-instantiated,pattern "cl(int *)" witness 14:32 pattern 14:32
 odr-use used via-specialization "f7()" witness 17:10 in "u7"
-odr-use used via-specialization,pattern-unheld,pattern "f7()::cl2(int *)" witness 13:32 pattern 13:32
-odr-use used via-specialization,pattern-unheld,pattern "f7()::v" witness 15:10 in "f7<int>()" pattern 15:10
-odr-use used via-specialization,pattern-unheld,pattern "f7()::w" witness 15:14 in "f7<int>()" pattern 15:14
+odr-use used via-specialization,pattern-instantiated,pattern "f7()::cl2(int *)" witness 13:32 pattern 13:32
+odr-use used via-specialization,pattern-instantiated,pattern "f7()::v" witness 15:10 in "f7<int>()" pattern 15:10
+odr-use used via-specialization,pattern-instantiated,pattern "f7()::w" witness 15:14 in "f7<int>()" pattern 15:14
 odr-use not-used - "u7"
 odr-use used named "f7<int>()" witness 17:10 in "u7"
-odr-use used implicit,pattern-unheld "cl2(int *)" witness 13:32 in "f7<int>()"
-odr-use used via-specialization,pattern-unheld,pattern "C::sf(int *)" witness 21:42 in "C<int>::g()" pattern 21:42
+odr-use used implicit,pattern-instantiated "cl2(int *)" witness 13:32 in "f7<int>()"
+odr-use used via-specialization,pattern-instantiated,pattern "C::sf(int *)" witness 21:42 in "C<int>::g()" pattern 21:42
 odr-use used via-specialization "C::g()" witness 23:19 in "u8"
-odr-use used via-specialization,pattern-unheld,pattern "C::g()::v" witness 21:60 in "C<int>::g()" pattern 21:60
+odr-use used via-specialization,pattern-instantiated,pattern "C::g()::v" witness 21:60 in "C<int>::g()" pattern 21:60
 odr-use not-used - "u8"
 odr-use used implicit "C<int>::sf(int *)" witness 21:42 in "C<int>::g()"
 odr-use used named "C<int>::g()" witness 23:19 in "u8"
 odr-use not-used - "C<int>::C()"
 odr-use used via-specialization "f9()" witness 31:10 in "u9"
-odr-use used via-specialization,pattern-unheld,pattern "f9()::L::lf(int *)" witness 27:44 in "f9<int>()::L::m()" pattern 27:44
+odr-use used via-specialization,pattern-instantiated,pattern "f9()::L::lf(int *)" witness 27:44 in "f9<int>()::L::m()" pattern 27:44
 odr-use used via-specialization "f9()::L::m()" witness 29:14 in "f9<int>()"
-odr-use used via-specialization,pattern-unheld,pattern "f9()::L::m()::v" witness 27:62 in "f9<int>()::L::m()" pattern 27:62
+odr-use used via-specialization,pattern-instantiated,pattern "f9()::L::m()::v" witness 27:62 in "f9<int>()::L::m()" pattern 27:62
 odr-use not-used - "u9"
 odr-use used named "f9<int>()" witness 31:10 in "u9"
 odr-use used via-specialization "P1::a(int *)" witness 43:35 in "P1<int>::m()"
 odr-use used via-specialization "P1::b(int *)" witness 44:35 in "P1<int>::m()"
 odr-use used via-specialization "P1::c(int *)" witness 45:35 in "P1<int>::m()"
 odr-use used via-specialization "P1::m()" witness 49:20 in "u1"
-odr-use used via-specialization,pattern-unheld,pattern "P1::m()::v1" witness 46:12 in "P1<int>::m()" pattern 46:12
-odr-use used pattern-unheld,pattern "P1::a<int>(int *)" witness 43:35 pattern 43:35
-odr-use used via-specialization,pattern-unheld,pattern "P1::m()::v2" witness 46:17 in "P1<int>::m()" pattern 46:17
-odr-use used pattern-unheld,pattern "P1::b<int>(int *)" witness 44:35 pattern 44:35
-odr-use used via-specialization,pattern-unheld,pattern "P1::m()::v3" witness 46:22 in "P1<int>::m()" pattern 46:22
-odr-use used pattern-unheld,pattern "P1::c<int>(int *)" witness 45:35 pattern 45:35
+odr-use used via-specialization,pattern-instantiated,pattern "P1::m()::v1" witness 46:12 in "P1<int>::m()" pattern 46:12
+odr-use used pattern-instantiated,pattern "P1::a<int>(int *)" witness 43:35 pattern 43:35
+odr-use used via-specialization,pattern-instantiated,pattern "P1::m()::v2" witness 46:17 in "P1<int>::m()" pattern 46:17
+odr-use used pattern-instantiated,pattern "P1::b<int>(int *)" witness 44:35 pattern 44:35
+odr-use used via-specialization,pattern-instantiated,pattern "P1::m()::v3" witness 46:22 in "P1<int>::m()" pattern 46:22
+odr-use used pattern-instantiated,pattern "P1::c<int>(int *)" witness 45:35 pattern 45:35
 odr-use not-used - "u1"
 odr-use used via-specialization "P1<int>::a(int *)" witness 43:35 in "P1<int>::m()"
 odr-use used via-specialization "P1<int>::b(int *)" witness 44:35 in "P1<int>::m()"
@@ -39,12 +39,12 @@ odr-use used via-specialization "P2::a(int *)" witness 56:35 in "P2<int>::m<long
 odr-use used via-specialization "P2::b(int *)" witness 57:35 in "P2<int>::m<long>()"
 odr-use used via-specialization "P2::c(int *)" witness 58:35 in "P2<int>::m<long>()"
 odr-use used via-specialization "P2::m()" witness 62:20 in "u2"
-odr-use used via-specialization,pattern-unheld,pattern "P2::m()::v1" witness 59:12 in "P2<int>::m<long>()" pattern 59:12
-odr-use used pattern-unheld,pattern "P2::a<int>(int *)" witness 56:35 pattern 56:35
-odr-use used via-specialization,pattern-unheld,pattern "P2::m()::v2" witness 59:17 in "P2<int>::m<long>()" pattern 59:17
-odr-use used pattern-unheld,pattern "P2::b<int>(int *)" witness 57:35 pattern 57:35
-odr-use used via-specialization,pattern-unheld,pattern "P2::m()::v3" witness 59:22 in "P2<int>::m<long>()" pattern 59:22
-odr-use used pattern-unheld,pattern "P2::c<int>(int *)" witness 58:35 pattern 58:35
+odr-use used via-specialization,pattern-instantiated,pattern "P2::m()::v1" witness 59:12 in "P2<int>::m<long>()" pattern 59:12
+odr-use used pattern-instantiated,pattern "P2::a<int>(int *)" witness 56:35 pattern 56:35
+odr-use used via-specialization,pattern-instantiated,pattern "P2::m()::v2" witness 59:17 in "P2<int>::m<long>()" pattern 59:17
+odr-use used pattern-instantiated,pattern "P2::b<int>(int *)" witness 57:35 pattern 57:35
+odr-use used via-specialization,pattern-instantiated,pattern "P2::m()::v3" witness 59:22 in "P2<int>::m<long>()" pattern 59:22
+odr-use used pattern-instantiated,pattern "P2::c<int>(int *)" witness 58:35 pattern 58:35
 odr-use not-used - "u2"
 odr-use used via-specialization "P2<int>::a(int *)" witness 56:35 in "P2<int>::m<long>()"
 odr-use used via-specialization "P2<int>::b(int *)" witness 57:35 in "P2<int>::m<long>()"
@@ -55,12 +55,12 @@ odr-use used named "P2<int>::m<long>()" witness 62:20 in "u2"
 odr-use used via-specialization "P3::a(int *)" witness 69:37 in "P3<int>::N::m()"
 odr-use used via-specialization "P3::N::b(int *)" witness 70:37 in "P3<int>::N::m()"
 odr-use used via-specialization "P3::N::m()" witness 76:23 in "u3"
-odr-use used via-specialization,pattern-unheld,pattern "P3::N::m()::v1" witness 72:14 in "P3<int>::N::m()" pattern 72:14
-odr-use used pattern-unheld,pattern "P3::a<int>(int *)" witness 69:37 pattern 69:37
-odr-use used via-specialization,pattern-unheld,pattern "P3::N::m()::v2" witness 72:19 in "P3<int>::N::m()" pattern 72:19
-odr-use used pattern-unheld,pattern "P3::N::b<int>(int *)" witness 70:37 pattern 70:37
-odr-use used via-specialization,pattern-unheld,pattern "P3::N::m()::v3" witness 72:24 in "P3<int>::N::m()" pattern 72:24
-odr-use used pattern-unheld,pattern "P3::N::b<long>(int *)" witness 71:37 pattern 71:37
+odr-use used via-specialization,pattern-instantiated,pattern "P3::N::m()::v1" witness 72:14 in "P3<int>::N::m()" pattern 72:14
+odr-use used pattern-instantiated,pattern "P3::a<int>(int *)" witness 69:37 pattern 69:37
+odr-use used via-specialization,pattern-instantiated,pattern "P3::N::m()::v2" witness 72:19 in "P3<int>::N::m()" pattern 72:19
+odr-use used pattern-instantiated,pattern "P3::N::b<int>(int *)" witness 70:37 pattern 70:37
+odr-use used via-specialization,pattern-instantiated,pattern "P3::N::m()::v3" witness 72:24 in "P3<int>::N::m()" pattern 72:24
+odr-use used pattern-instantiated,pattern "P3::N::b<long>(int *)" witness 71:37 pattern 71:37
 odr-use not-used - "u3"
 odr-use used via-specialization "P3<int>::a(int *)" witness 69:37 in "P3<int>::N::m()"
 odr-use used via-specialization "P3<int>::N::b(int *)" witness 70:37 in "P3<int>::N::m()"
@@ -70,13 +70,13 @@ odr-use used via-specialization "P4::a(int *)" witness 82:46 in "P4<int>::m()::(
 odr-use used via-specialization "P4::b(int *)" witness 83:52
 odr-use used via-specialization "P4::m()" witness 86:20 in "u4"
 odr-use used via-specialization "P4::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const" witness 82:12 in "P4<int>::m()"
-odr-use used via-specialization,pattern-unheld,pattern "P4::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const::v" witness 82:68 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const" pattern 82:68
-odr-use used pattern-unheld,pattern "P4::a<int>(int *)" witness 82:46 pattern 82:46
+odr-use used via-specialization,pattern-instantiated,pattern "P4::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const::v" witness 82:68 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const" pattern 82:68
+odr-use used pattern-instantiated,pattern "P4::a<int>(int *)" witness 82:46 pattern 82:46
 odr-use not-used - "P4::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator auto (*)()() const"
 odr-use not-used - "P4::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::__invoke()"
 odr-use used via-specialization "P4::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()(type-parameter-1-0) const" witness 83:12 in "P4<int>::m()"
-odr-use used via-specialization,pattern-unheld,pattern "P4::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()(type-parameter-1-0) const::v" witness 83:78 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const" pattern 83:78
-odr-use used pattern-unheld,pattern "P4::b<int>(int *)" witness 83:52 pattern 83:52
+odr-use used via-specialization,pattern-instantiated,pattern "P4::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()(type-parameter-1-0) const::v" witness 83:78 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const" pattern 83:78
+odr-use used pattern-instantiated,pattern "P4::b<int>(int *)" witness 83:52 pattern 83:52
 odr-use not-used - "P4::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator auto (*)(type-parameter-1-0)() const"
 odr-use not-used - "P4::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::__invoke(type-parameter-1-0)"
 odr-use not-used - "u4"
@@ -84,9 +84,9 @@ odr-use used via-specialization "P4<int>::a(int *)" witness 82:46 in "P4<int>::m
 odr-use used via-specialization "P4<int>::b(int *)" witness 83:52
 odr-use used named "P4<int>::m()" witness 86:20 in "u4"
 odr-use not-used - "P4<int>::P4()"
-odr-use used via-specialization,pattern-unheld,pattern "P5::a(int *)" witness 90:42 in "P5<int>::m()" pattern 90:46
+odr-use used via-specialization,pattern-instantiated,pattern "P5::a(int *)" witness 90:42 in "P5<int>::m()" pattern 90:46
 odr-use used via-specialization "P5::m()" witness 92:20 in "u5"
-odr-use used via-specialization,pattern-unheld,pattern "P5::m()::v" witness 90:63 in "P5<int>::m()" pattern 90:63
+odr-use used via-specialization,pattern-instantiated,pattern "P5::m()::v" witness 90:63 in "P5<int>::m()" pattern 90:63
 odr-use not-used - "u5"
 odr-use used implicit "P5<int>::a(int *)" witness 90:42 in "P5<int>::m()"
 odr-use used named "P5<int>::m()" witness 92:20 in "u5"
@@ -98,10 +98,10 @@ odr-use used via-specialization "D1::d(int *)" witness 104:25 in "D1<int>::m()"
 odr-use used via-specialization "D1::e(int *)" witness 105:8 in "D1<int>::m()"
 odr-use used via-specialization "D1::m()" witness 110:21 in "ud1"
 odr-use not-used - "D1::m()::x"
-odr-use used via-specialization,pattern-unheld,pattern "D1::m()::y" witness 106:11 in "D1<int>::m()" pattern 106:11
-odr-use used via-specialization,pattern-unheld,pattern "D1::m()::z" witness 106:20 in "D1<int>::m()" pattern 106:20
-odr-use used via-specialization,pattern-unheld,pattern "D1::m()::w" witness 106:29 in "D1<int>::m()" pattern 106:29
-odr-use used via-specialization,pattern-unheld,pattern "D1::m()::q" witness 106:38 in "D1<int>::m()" pattern 106:38
+odr-use used via-specialization,pattern-instantiated,pattern "D1::m()::y" witness 106:11 in "D1<int>::m()" pattern 106:11
+odr-use used via-specialization,pattern-instantiated,pattern "D1::m()::z" witness 106:20 in "D1<int>::m()" pattern 106:20
+odr-use used via-specialization,pattern-instantiated,pattern "D1::m()::w" witness 106:29 in "D1<int>::m()" pattern 106:29
+odr-use used via-specialization,pattern-instantiated,pattern "D1::m()::q" witness 106:38 in "D1<int>::m()" pattern 106:38
 odr-use not-used - "ud1"
 odr-use used via-specialization "D1<int>::a(int *)" witness 101:12 in "D1<int>::m()"
 odr-use used via-specialization "D1<int>::b(int *)" witness 102:9 in "D1<int>::m()"
@@ -116,10 +116,10 @@ odr-use used via-specialization "D2::c(int *)" witness 118:29 in "D2<int>::l()::
 odr-use used via-specialization "D2::m()" witness 120:21 in "ud2"
 odr-use used via-specialization "D2::N::m()" witness 120:46 in "ud2"
 odr-use used via-specialization "D2::l()" witness 120:62 in "ud2"
-odr-use used via-specialization,pattern-unheld,pattern "D2::m()::y" witness 116:53 in "D2<int>::m<long>()" pattern 116:53
-odr-use used via-specialization,pattern-unheld,pattern "D2::N::m()::y" witness 117:45 in "D2<int>::N::m()" pattern 117:45
+odr-use used via-specialization,pattern-instantiated,pattern "D2::m()::y" witness 116:53 in "D2<int>::m<long>()" pattern 116:53
+odr-use used via-specialization,pattern-instantiated,pattern "D2::N::m()::y" witness 117:45 in "D2<int>::N::m()" pattern 117:45
 odr-use used via-specialization "D2::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const" witness 118:20 in "D2<int>::l()"
-odr-use used via-specialization,pattern-unheld,pattern "D2::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const::y" witness 118:46 in "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const" pattern 118:46
+odr-use used via-specialization,pattern-instantiated,pattern "D2::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const::y" witness 118:46 in "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const" pattern 118:46
 odr-use not-used - "D2::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator auto (*)()() const"
 odr-use not-used - "D2::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::__invoke()"
 odr-use not-used - "ud2"
@@ -132,10 +132,10 @@ odr-use not-used - "D2<int>::D2()"
 odr-use used named "D2<int>::m<long>()" witness 120:21 in "ud2"
 odr-use used named "D2<int>::N::m()" witness 120:46 in "ud2"
 odr-use not-used - "D2<int>::N::N()"
-odr-use used via-specialization,pattern-unheld,pattern "D3::a(int *)" witness 125:17 in "D3<int>::m()" pattern 125:17
-odr-use used via-specialization,pattern-unheld,pattern "D3::b(int *)" witness 125:34 in "D3<int>::m()" pattern 125:34
+odr-use used via-specialization,pattern-instantiated,pattern "D3::a(int *)" witness 125:17 in "D3<int>::m()" pattern 125:17
+odr-use used via-specialization,pattern-instantiated,pattern "D3::b(int *)" witness 125:34 in "D3<int>::m()" pattern 125:34
 odr-use used via-specialization "D3::m()" witness 127:21 in "ud3"
-odr-use used via-specialization,pattern-unheld,pattern "D3::m()::y" witness 125:63 in "D3<int>::m()" pattern 125:63
+odr-use used via-specialization,pattern-instantiated,pattern "D3::m()::y" witness 125:63 in "D3<int>::m()" pattern 125:63
 odr-use not-used - "D3::m()::x"
 odr-use not-used - "ud3"
 odr-use used named "D3<int>::a(int *)" witness 125:17 in "D3<int>::m()"
@@ -144,12 +144,12 @@ odr-use used named "D3<int>::m()" witness 127:21 in "ud3"
 odr-use not-used - "D3<int>::D3()"
 odr-use used via-specialization "E1::sf(int *)" witness 135:35 in "E1<int>::m()"
 odr-use used via-specialization "E1::m()" witness 142:21 in "ue1"
-odr-use used via-specialization,pattern-unheld,pattern "E1::m()::v1" witness 137:12 in "E1<int>::m()" pattern 137:12
-odr-use used pattern-unheld,pattern "E1::sf<int>(int *)" witness 134:35 pattern 134:35
-odr-use used via-specialization,pattern-unheld,pattern "E1::m()::v2" witness 137:17 in "E1<int>::m()" pattern 137:17
-odr-use used pattern-unheld,pattern "E1::sf<short>(int *)" witness 135:35 pattern 135:35
-odr-use used via-specialization,pattern-unheld,pattern "E1::m()::v3" witness 137:22 in "E1<int>::m()" pattern 137:22
-odr-use used pattern-unheld,pattern "E1::sf<long>(int *)" witness 136:35 pattern 136:35
+odr-use used via-specialization,pattern-instantiated,pattern "E1::m()::v1" witness 137:12 in "E1<int>::m()" pattern 137:12
+odr-use used pattern-instantiated,pattern "E1::sf<int>(int *)" witness 134:35 pattern 134:35
+odr-use used via-specialization,pattern-instantiated,pattern "E1::m()::v2" witness 137:17 in "E1<int>::m()" pattern 137:17
+odr-use used pattern-instantiated,pattern "E1::sf<short>(int *)" witness 135:35 pattern 135:35
+odr-use used via-specialization,pattern-instantiated,pattern "E1::m()::v3" witness 137:22 in "E1<int>::m()" pattern 137:22
+odr-use used pattern-instantiated,pattern "E1::sf<long>(int *)" witness 136:35 pattern 136:35
 odr-use used via-specialization "E1<int>::sf(int *)" witness 135:35 in "E1<int>::m()"
 odr-use used named "E1<int>::m()" witness 142:21 in "ue1"
 odr-use used implicit "E1<int>::sf<int>(int *)" witness 134:35 in "E1<int>::m()"
@@ -159,84 +159,84 @@ odr-use not-used - "ue1"
 odr-use not-used - "E1<int>::E1()"
 odr-use not-used - "ue2"
 odr-use used implicit "E1<int>::sf<long>(int *)" witness 136:35 in "E1<int>::m()"
-odr-use used named,pattern-unheld "f7<int>()::v" witness 15:10 in "f7<int>()"
-odr-use used named,pattern-unheld "f7<int>()::w" witness 15:14 in "f7<int>()"
-odr-use used named,pattern-unheld "C<int>::g()::v" witness 21:60 in "C<int>::g()"
+odr-use used named,pattern-instantiated "f7<int>()::v" witness 15:10 in "f7<int>()"
+odr-use used named,pattern-instantiated "f7<int>()::w" witness 15:14 in "f7<int>()"
+odr-use used named,pattern-instantiated "C<int>::g()::v" witness 21:60 in "C<int>::g()"
 odr-use used implicit "f9<int>()::L::lf(int *)" witness 27:44 in "f9<int>()::L::m()"
 odr-use used named "f9<int>()::L::m()" witness 29:14 in "f9<int>()"
-odr-use used named,pattern-unheld "f9<int>()::L::m()::v" witness 27:62 in "f9<int>()::L::m()"
+odr-use used named,pattern-instantiated "f9<int>()::L::m()::v" witness 27:62 in "f9<int>()::L::m()"
 odr-use not-used - "f9<int>()::L::L()"
-odr-use used named,pattern-unheld "P1<int>::m()::v1" witness 46:12 in "P1<int>::m()"
+odr-use used named,pattern-instantiated "P1<int>::m()::v1" witness 46:12 in "P1<int>::m()"
 odr-use used implicit "P1<int>::a<int>(int *)" witness 43:35 in "P1<int>::m()"
-odr-use used named,pattern-unheld "P1<int>::m()::v2" witness 46:17 in "P1<int>::m()"
+odr-use used named,pattern-instantiated "P1<int>::m()::v2" witness 46:17 in "P1<int>::m()"
 odr-use used implicit "P1<int>::b<int>(int *)" witness 44:35 in "P1<int>::m()"
-odr-use used named,pattern-unheld "P1<int>::m()::v3" witness 46:22 in "P1<int>::m()"
+odr-use used named,pattern-instantiated "P1<int>::m()::v3" witness 46:22 in "P1<int>::m()"
 odr-use used implicit "P1<int>::c<int>(int *)" witness 45:35 in "P1<int>::m()"
-odr-use used named,pattern-unheld "P2<int>::m<long>()::v1" witness 59:12 in "P2<int>::m<long>()"
+odr-use used named,pattern-instantiated "P2<int>::m<long>()::v1" witness 59:12 in "P2<int>::m<long>()"
 odr-use used implicit "P2<int>::a<int>(int *)" witness 56:35 in "P2<int>::m<long>()"
-odr-use used named,pattern-unheld "P2<int>::m<long>()::v2" witness 59:17 in "P2<int>::m<long>()"
+odr-use used named,pattern-instantiated "P2<int>::m<long>()::v2" witness 59:17 in "P2<int>::m<long>()"
 odr-use used implicit "P2<int>::b<int>(int *)" witness 57:35 in "P2<int>::m<long>()"
-odr-use used named,pattern-unheld "P2<int>::m<long>()::v3" witness 59:22 in "P2<int>::m<long>()"
+odr-use used named,pattern-instantiated "P2<int>::m<long>()::v3" witness 59:22 in "P2<int>::m<long>()"
 odr-use used implicit "P2<int>::c<int>(int *)" witness 58:35 in "P2<int>::m<long>()"
-odr-use used named,pattern-unheld "P3<int>::N::m()::v1" witness 72:14 in "P3<int>::N::m()"
+odr-use used named,pattern-instantiated "P3<int>::N::m()::v1" witness 72:14 in "P3<int>::N::m()"
 odr-use used implicit "P3<int>::a<int>(int *)" witness 69:37 in "P3<int>::N::m()"
-odr-use used named,pattern-unheld "P3<int>::N::m()::v2" witness 72:19 in "P3<int>::N::m()"
+odr-use used named,pattern-instantiated "P3<int>::N::m()::v2" witness 72:19 in "P3<int>::N::m()"
 odr-use used implicit "P3<int>::N::b<int>(int *)" witness 70:37 in "P3<int>::N::m()"
-odr-use used named,pattern-unheld "P3<int>::N::m()::v3" witness 72:24 in "P3<int>::N::m()"
+odr-use used named,pattern-instantiated "P3<int>::N::m()::v3" witness 72:24 in "P3<int>::N::m()"
 odr-use used implicit "P3<int>::N::b<long>(int *)" witness 71:37 in "P3<int>::N::m()"
 odr-use used implicit "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const" witness 82:12 in "P4<int>::m()"
-odr-use used named,pattern-unheld "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const::v" witness 82:68 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const"
+odr-use used named,pattern-instantiated "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const::v" witness 82:68 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const"
 odr-use used implicit "P4<int>::a<int>(int *)" witness 82:46 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const"
 odr-use not-used - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator int (*)()() const"
 odr-use not-used - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::__invoke()"
 odr-use unknown(trivial-destructor) - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::~(lambda at m22-cleanup-templates-used.cpp:82:12)()"
 odr-use used via-specialization "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()(type-parameter-0-0) const" witness 83:12 in "P4<int>::m()"
-odr-use used via-specialization,pattern-unheld,pattern "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()(type-parameter-0-0) const::v" witness 83:78 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const" pattern 83:78
-odr-use used pattern-unheld,pattern "P4<int>::b<int>(int *)" witness 83:52 pattern 83:52
+odr-use used via-specialization,pattern-instantiated,pattern "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()(type-parameter-0-0) const::v" witness 83:78 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const" pattern 83:78
+odr-use used pattern-instantiated,pattern "P4<int>::b<int>(int *)" witness 83:52 pattern 83:52
 odr-use not-used - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator auto (*)(type-parameter-0-0)() const"
 odr-use not-used - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::__invoke(type-parameter-0-0)"
 odr-use unknown(trivial-destructor) - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::~(lambda at m22-cleanup-templates-used.cpp:83:12)()"
 odr-use used implicit "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const" witness 83:12 in "P4<int>::m()"
-odr-use used named,pattern-unheld "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const::v" witness 83:78 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const"
-odr-use used named,pattern-unheld "P5<int>::m()::v" witness 90:63 in "P5<int>::m()"
+odr-use used named,pattern-instantiated "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const::v" witness 83:78 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const"
+odr-use used named,pattern-instantiated "P5<int>::m()::v" witness 90:63 in "P5<int>::m()"
 odr-use used named "D1<int>::a<int>(int *)" witness 101:12 in "D1<int>::m()"
 odr-use not-used - "D1<int>::m()::x"
 odr-use used named "D1<int>::b<int>(int *)" witness 102:9 in "D1<int>::m()"
-odr-use used named,pattern-unheld "D1<int>::m()::y" witness 106:11 in "D1<int>::m()"
+odr-use used named,pattern-instantiated "D1<int>::m()::y" witness 106:11 in "D1<int>::m()"
 odr-use used implicit "TF<&D1<int>::b<int>(int *)>::TF()" witness 102:17 in "D1<int>::m()"
 odr-use unknown(trivial-destructor) - "TF<&D1<int>::b<int>(int *)>::~TF()"
 odr-use used named "D1<int>::c<int>(int *)" witness 103:13 in "D1<int>::m()"
-odr-use used named,pattern-unheld "D1<int>::m()::z" witness 106:20 in "D1<int>::m()"
+odr-use used named,pattern-instantiated "D1<int>::m()::z" witness 106:20 in "D1<int>::m()"
 odr-use used implicit "TF<&D1<int>::c<int>(int *)>::TF()" witness 103:21 in "D1<int>::m()"
 odr-use unknown(trivial-destructor) - "TF<&D1<int>::c<int>(int *)>::~TF()"
 odr-use used named "D1<int>::d<int>(int *)" witness 104:25 in "D1<int>::m()"
-odr-use used named,pattern-unheld "D1<int>::m()::w" witness 106:29 in "D1<int>::m()"
+odr-use used named,pattern-instantiated "D1<int>::m()::w" witness 106:29 in "D1<int>::m()"
 odr-use used implicit "TF<&D1<int>::d<int>(int *)>::TF()" witness 104:33 in "D1<int>::m()"
 odr-use unknown(trivial-destructor) - "TF<&D1<int>::d<int>(int *)>::~TF()"
 odr-use used named "D1<int>::e<int>(int *)" witness 105:8 in "D1<int>::m()"
-odr-use used named,pattern-unheld "D1<int>::m()::q" witness 106:38 in "D1<int>::m()"
+odr-use used named,pattern-instantiated "D1<int>::m()::q" witness 106:38 in "D1<int>::m()"
 odr-use used implicit "TF<&D1<int>::e<int>(int *)>::TF()" witness 105:16 in "D1<int>::m()"
 odr-use unknown(trivial-destructor) - "TF<&D1<int>::e<int>(int *)>::~TF()"
 odr-use used named "D2<int>::a<int>(int *)" witness 116:36 in "D2<int>::m<long>()"
-odr-use used named,pattern-unheld "D2<int>::m<long>()::y" witness 116:53 in "D2<int>::m<long>()"
+odr-use used named,pattern-instantiated "D2<int>::m<long>()::y" witness 116:53 in "D2<int>::m<long>()"
 odr-use used implicit "TF<&D2<int>::a<int>(int *)>::TF()" witness 116:44 in "D2<int>::m<long>()"
 odr-use unknown(trivial-destructor) - "TF<&D2<int>::a<int>(int *)>::~TF()"
 odr-use used named "D2<int>::b<int>(int *)" witness 117:28 in "D2<int>::N::m()"
-odr-use used named,pattern-unheld "D2<int>::N::m()::y" witness 117:45 in "D2<int>::N::m()"
+odr-use used named,pattern-instantiated "D2<int>::N::m()::y" witness 117:45 in "D2<int>::N::m()"
 odr-use used implicit "TF<&D2<int>::b<int>(int *)>::TF()" witness 117:36 in "D2<int>::N::m()"
 odr-use unknown(trivial-destructor) - "TF<&D2<int>::b<int>(int *)>::~TF()"
 odr-use used implicit "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const" witness 118:20 in "D2<int>::l()"
 odr-use used named "D2<int>::c<int>(int *)" witness 118:29 in "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const"
-odr-use used named,pattern-unheld "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const::y" witness 118:46 in "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const"
+odr-use used named,pattern-instantiated "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const::y" witness 118:46 in "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const"
 odr-use used implicit "TF<&D2<int>::c<int>(int *)>::TF()" witness 118:37 in "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator()() const"
 odr-use unknown(trivial-destructor) - "TF<&D2<int>::c<int>(int *)>::~TF()"
 odr-use not-used - "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::operator int (*)()() const"
 odr-use not-used - "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::__invoke()"
 odr-use unknown(trivial-destructor) - "D2<int>::l()::(lambda at m22-cleanup-templates-used.cpp:118:20)::~(lambda at m22-cleanup-templates-used.cpp:118:20)()"
-odr-use used named,pattern-unheld "D3<int>::m()::y" witness 125:63 in "D3<int>::m()"
+odr-use used named,pattern-instantiated "D3<int>::m()::y" witness 125:63 in "D3<int>::m()"
 odr-use used implicit "TF<&D3<int>::a(int *)>::TF()" witness 125:20 in "D3<int>::m()"
 odr-use unknown(trivial-destructor) - "TF<&D3<int>::a(int *)>::~TF()"
 odr-use not-used - "D3<int>::m()::x"
-odr-use used named,pattern-unheld "E1<int>::m()::v1" witness 137:12 in "E1<int>::m()"
-odr-use used named,pattern-unheld "E1<int>::m()::v2" witness 137:17 in "E1<int>::m()"
-odr-use used named,pattern-unheld "E1<int>::m()::v3" witness 137:22 in "E1<int>::m()"
+odr-use used named,pattern-instantiated "E1<int>::m()::v1" witness 137:12 in "E1<int>::m()"
+odr-use used named,pattern-instantiated "E1<int>::m()::v2" witness 137:17 in "E1<int>::m()"
+odr-use used named,pattern-instantiated "E1<int>::m()::v3" witness 137:22 in "E1<int>::m()"

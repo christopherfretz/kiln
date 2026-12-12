@@ -18,6 +18,7 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{ExprFlags, ExprKind, NonOdrUse};
+use kiln_ast::types::{ArgView, TemplateArg};
 use kiln_ast::{DeclId, ExprId};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
@@ -104,7 +105,7 @@ impl Sema<'_, '_> {
         };
         let args = self.ast.types.args(l).to_vec();
         for a in args {
-            if let kiln_ast::types::ArgView::Expr { expr, .. } = a.view() {
+            if let ArgView::Expr { expr, .. } = a.view() {
                 // `&fn` as a non-type template argument points to the `&`
                 // (matching `note_template_arg_use(f, self.eloc(e))`).
                 if self.ast.exprs.get(expr).kind() == ExprKind::UnaryOperator
@@ -389,6 +390,26 @@ impl Sema<'_, '_> {
             self.replay_shared_unevaluated_defaults(e);
         }
         unevaluated
+    }
+
+    /// [`Sema::mark_shared_expr_referenced`] for a shared expression that
+    /// is a constant expression of its own whatever the context of the
+    /// request (a default template argument, a `noexcept`-specifier):
+    /// clang rebuilds it in a constant-evaluated context, so what it names
+    /// is odr-used even when the request comes from an unevaluated operand.
+    pub(crate) fn mark_shared_expr_evaluated(&mut self, e: ExprId) {
+        let saved = std::mem::replace(&mut self.unevaluated, 0);
+        self.mark_shared_expr_referenced(e);
+        self.unevaluated = saved;
+    }
+
+    /// Marks what a non-dependent default template argument `def` names
+    /// when a specialization uses it ([`Sema::mark_shared_expr_evaluated`];
+    /// type and template defaults name no function or variable to mark).
+    pub(crate) fn mark_used_default_template_arg(&mut self, def: TemplateArg) {
+        if let ArgView::Expr { expr, .. } = def.view() {
+            self.mark_shared_expr_evaluated(expr);
+        }
     }
 
     /// Replaying an omitted argument marks the declarations it uses even

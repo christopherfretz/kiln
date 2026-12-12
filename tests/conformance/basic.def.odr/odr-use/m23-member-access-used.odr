@@ -1,16 +1,16 @@
 odr-use used named "S::sa" witness 20:20 in "n1(S)"
 odr-use used named "S::sb" witness 21:18 in "n2()"
-odr-use used pattern-unheld,pattern "S::sc" witness 26:39 pattern 26:39
-odr-use used pattern-unheld,pattern "S::sd" witness 28:37 pattern 28:37
-odr-use used pattern-unheld,pattern "S::se" witness 30:37 pattern 30:37
+odr-use used pattern-instantiated,pattern "S::sc" witness 26:39 pattern 26:39
+odr-use used pattern-instantiated,pattern "S::sd" witness 28:37 pattern 28:37
+odr-use used pattern-instantiated,pattern "S::se" witness 30:37 pattern 30:37
 odr-use used named "S::sg" witness 23:22 in "n5()"
-odr-use used pattern-unheld,pattern "S::sh" witness 33:41 pattern 33:41
+odr-use used pattern-instantiated,pattern "S::sh" witness 33:41 pattern 33:41
 odr-use used named "S::fa()" witness 22:20 in "n3(S)"
 odr-use used named "S::fb()" witness 22:31 in "n3(S)"
-odr-use used pattern-unheld,pattern "S::fc()" witness 31:37 pattern 31:37
+odr-use used pattern-instantiated,pattern "S::fc()" witness 31:37 pattern 31:37
 odr-use used via-specialization "S::svt" witness 35:52
 odr-use used via-specialization "vt" witness 35:34
-odr-use used named,pattern-unheld,pattern "gs" witness 21:15 in "n2()" pattern 28:34
+odr-use used named,pattern-instantiated,pattern "gs" witness 21:15 in "n2()" pattern 28:34
 odr-use used implicit "S::S()" witness 18:3 in "gs"
 odr-use unknown(trivial-destructor) - "S::~S()"
 odr-use not-used - "n1(S)"
@@ -31,24 +31,24 @@ odr-use unknown(trivial-destructor) - "Y<&S::fb()>::~Y()"
 odr-use not-used - "n5()"
 odr-use not-used - "n5()::a"
 odr-use used via-specialization "t1(S)" witness 27:10 in "u1"
-odr-use used via-specialization,pattern-unheld,pattern "t1(S)::x" witness 26:52 in "t1<int>(S)" pattern 26:52
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&S::sc>::X()" witness 26:43 in "t1<int>(S)" pattern 26:43
+odr-use used via-specialization,pattern-instantiated,pattern "t1(S)::x" witness 26:52 in "t1<int>(S)" pattern 26:52
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&S::sc>::X()" witness 26:43 in "t1<int>(S)" pattern 26:43
 odr-use unknown(trivial-destructor) - "X<&S::sc>::~X()"
 odr-use not-used - "u1"
 odr-use used named "t1<int>(S)" witness 27:10 in "u1"
 odr-use used via-specialization "t2()" witness 29:10 in "u2"
-odr-use used via-specialization,pattern-unheld,pattern "t2()::x" witness 28:50 in "t2<int>()" pattern 28:50
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&S::sd>::X()" witness 28:41 in "t2<int>()" pattern 28:41
+odr-use used via-specialization,pattern-instantiated,pattern "t2()::x" witness 28:50 in "t2<int>()" pattern 28:50
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&S::sd>::X()" witness 28:41 in "t2<int>()" pattern 28:41
 odr-use unknown(trivial-destructor) - "X<&S::sd>::~X()"
 odr-use not-used - "u2"
 odr-use used named "t2<int>()" witness 29:10 in "u2"
-odr-use not-used - "t3()"
-odr-use used pattern-unheld,pattern "t3()::x" witness 30:50 pattern 30:50
-odr-use used pattern-unheld,pattern,const-eval-definition "X<&S::se>::X()" witness 30:41 pattern 30:41
+odr-use used via-specialization "t3()" witness 37:10 in "u3"
+odr-use used via-specialization,pattern-instantiated,pattern "t3()::x" witness 30:50 in "t3<int>()" pattern 30:50
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&S::se>::X()" witness 30:41 in "t3<int>()" pattern 30:41
 odr-use unknown(trivial-destructor) - "X<&S::se>::~X()"
 odr-use used via-specialization "t4()" witness 32:10 in "u4"
-odr-use used via-specialization,pattern-unheld,pattern "t4()::y" witness 31:50 in "t4<int>()" pattern 31:50
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "Y<&S::fc()>::Y()" witness 31:41 in "t4<int>()" pattern 31:41
+odr-use used via-specialization,pattern-instantiated,pattern "t4()::y" witness 31:50 in "t4<int>()" pattern 31:50
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "Y<&S::fc()>::Y()" witness 31:41 in "t4<int>()" pattern 31:41
 odr-use unknown(trivial-destructor) - "Y<&S::fc()>::~Y()"
 odr-use not-used - "u4"
 odr-use used named "t4<int>()" witness 32:10 in "u4"
@@ -57,24 +57,27 @@ odr-use not-used - "t6()::a"
 odr-use not-used - "u6"
 odr-use used named "t6<int>()" witness 34:10 in "u6"
 odr-use used via-specialization "t7()" witness 36:10 in "u7"
-odr-use used pattern-unheld,pattern "vt<int>" witness 35:34 pattern 35:34
-odr-use used via-specialization,pattern-unheld,pattern "t7()::x" witness 35:91 in "t7<int>()" pattern 35:91
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&vt<int>>::X()" witness 35:43 in "t7<int>()" pattern 35:43
+odr-use used pattern-instantiated,pattern "vt<int>" witness 35:34 pattern 35:34
+odr-use used via-specialization,pattern-instantiated,pattern "t7()::x" witness 35:91 in "t7<int>()" pattern 35:91
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&vt<int>>::X()" witness 35:43 in "t7<int>()" pattern 35:43
 odr-use unknown(trivial-destructor) - "X<&vt<int>>::~X()"
-odr-use used pattern-unheld,pattern "S::svt<int>" witness 35:52 pattern 35:52
-odr-use used via-specialization,pattern-unheld,pattern "t7()::y" witness 35:100 in "t7<int>()" pattern 35:100
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&S::svt<int>>::X()" witness 35:62 in "t7<int>()" pattern 35:62
+odr-use used pattern-instantiated,pattern "S::svt<int>" witness 35:52 pattern 35:52
+odr-use used via-specialization,pattern-instantiated,pattern "t7()::y" witness 35:100 in "t7<int>()" pattern 35:100
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&S::svt<int>>::X()" witness 35:62 in "t7<int>()" pattern 35:62
 odr-use unknown(trivial-destructor) - "X<&S::svt<int>>::~X()"
-odr-use used pattern-unheld,pattern "S::svt<long>" witness 35:71 pattern 35:71
-odr-use used via-specialization,pattern-unheld,pattern "t7()::z" witness 35:109 in "t7<int>()" pattern 35:109
-odr-use used implicit,pattern-unheld,pattern,const-eval-definition "X<&S::svt<long>>::X()" witness 35:82 in "t7<int>()" pattern 35:82
+odr-use used pattern-instantiated,pattern "S::svt<long>" witness 35:71 pattern 35:71
+odr-use used via-specialization,pattern-instantiated,pattern "t7()::z" witness 35:109 in "t7<int>()" pattern 35:109
+odr-use used implicit,pattern-instantiated,pattern,const-eval-definition "X<&S::svt<long>>::X()" witness 35:82 in "t7<int>()" pattern 35:82
 odr-use unknown(trivial-destructor) - "X<&S::svt<long>>::~X()"
 odr-use not-used - "u7"
 odr-use used named "t7<int>()" witness 36:10 in "u7"
-odr-use used named,pattern-unheld "t1<int>(S)::x" witness 26:52 in "t1<int>(S)"
-odr-use used named,pattern-unheld "t2<int>()::x" witness 28:50 in "t2<int>()"
-odr-use used named,pattern-unheld "t4<int>()::y" witness 31:50 in "t4<int>()"
+odr-use not-used - "u3"
+odr-use used named "t3<int>()" witness 37:10 in "u3"
+odr-use used named,pattern-instantiated "t1<int>(S)::x" witness 26:52 in "t1<int>(S)"
+odr-use used named,pattern-instantiated "t2<int>()::x" witness 28:50 in "t2<int>()"
+odr-use used named,pattern-instantiated "t4<int>()::y" witness 31:50 in "t4<int>()"
 odr-use not-used - "t6<int>()::a"
-odr-use used named,pattern-unheld "t7<int>()::x" witness 35:91 in "t7<int>()"
-odr-use used named,pattern-unheld "t7<int>()::y" witness 35:100 in "t7<int>()"
-odr-use used named,pattern-unheld "t7<int>()::z" witness 35:109 in "t7<int>()"
+odr-use used named,pattern-instantiated "t7<int>()::x" witness 35:91 in "t7<int>()"
+odr-use used named,pattern-instantiated "t7<int>()::y" witness 35:100 in "t7<int>()"
+odr-use used named,pattern-instantiated "t7<int>()::z" witness 35:109 in "t7<int>()"
+odr-use used named,pattern-instantiated "t3<int>()::x" witness 30:50 in "t3<int>()"

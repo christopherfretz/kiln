@@ -443,7 +443,18 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (rule S).
 /// Version 321 (WP-5133) adds the odr-use options (`Args::odr_uses`,
 /// `Args::dump_odr_uses`), excluded from the identity.
-pub(crate) const FORMAT_VERSION: u32 = 321;
+/// Version 322 (WP-5134) adds `Sema::pattern_friend_class_firsts`, the
+/// friend class templates of templated classes that are the first
+/// declaration of their entity, which key a later class template,
+/// `TemplState::pattern_friend_fn_defs`, the friend functions of templated
+/// classes declared as definitions, which never key their entity, and the
+/// arena's cold maps `ColdDeclData::pattern_friend_key` and
+/// `pattern_friend_keyed`, the side relation between a friend that declared
+/// an entity first and the declaration it keys.
+/// Version 323 (WP-5141) writes the odr-use records of `Ast::odr_uses`
+/// (spec/ast.md §29.6.11), the links from an instantiation to its pattern
+/// included, and the `odr-use records` identity component.
+pub(crate) const FORMAT_VERSION: u32 = 323;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -501,6 +512,7 @@ fn excluded(args: &Args) -> Args {
         dump_fn_names: d.dump_fn_names,
         odr_uses: d.odr_uses,
         dump_odr_uses: d.dump_odr_uses,
+        odr_uses_off: d.odr_uses_off,
         dump_decl_extents: d.dump_decl_extents,
         dump_expr_extents: d.dump_expr_extents,
         dump_stmt_extents: d.dump_stmt_extents,
@@ -703,6 +715,12 @@ const MEMBER_ALIAS_KEY_POLICY: &str = "4";
 const BLOCK_DIRECTIVE_LOOKUP: &str = "block using-directive lookup";
 const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 
+/// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
+/// their version, or "off". A consumer that records refuses a snapshot
+/// without them; one that does not accepts either.
+const ODR_USE_RECORDS: &str = "odr-use records";
+const ODR_USE_RECORDS_VERSION: &str = "1";
+
 /// The producer recorded written destructor type names and `dtor_written_type`
 /// when written references are enabled (WP-4668).
 const DESTRUCTOR_WRITTEN_TYPES: &str = "destructor written types";
@@ -737,6 +755,10 @@ fn identity_and_list(
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
+    add(
+        ODR_USE_RECORDS,
+        if args.records_odr_uses() { ODR_USE_RECORDS_VERSION } else { "off" }.to_owned(),
+    );
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1370,6 +1392,9 @@ fn snapshot_head(
     if let Some(why) = cxx_policy_difference(&id, std) {
         return Err((Refusal::configuration(why), false));
     }
+    if args.records_odr_uses() && component(&id, ODR_USE_RECORDS) != Some(ODR_USE_RECORDS_VERSION) {
+        return Err((Refusal::configuration("odr-use records differ"), false));
+    }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
     // only, as a decoding error), not a configuration refusal.
@@ -1379,7 +1404,12 @@ fn snapshot_head(
     // the working directory only when the prefix names a file relatively
     // (spec/pch.md "Lookup-tolerant search path").
     let anywhere = lookups.absolute() && rec.files.iter().all(|f| f.spelled.starts_with('/'));
-    let skip: &[&str] = if anywhere { &[SEARCH_PATH, WORKING_DIRECTORY] } else { &[SEARCH_PATH] };
+    // The odr-use records were compared above, one way only.
+    let skip: &[&str] = if anywhere {
+        &[SEARCH_PATH, WORKING_DIRECTORY, ODR_USE_RECORDS]
+    } else {
+        &[SEARCH_PATH, ODR_USE_RECORDS]
+    };
     let (theirs, ours) = (without(&id, skip), without(&mine, skip));
     let owned = |v: Vec<&(String, String)>| v.into_iter().cloned().collect::<Vec<_>>();
     if let Some(why) = first_difference(&owned(theirs), &owned(ours)) {
