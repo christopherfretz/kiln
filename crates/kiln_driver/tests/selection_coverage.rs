@@ -367,3 +367,121 @@ fn an_invalid_redeclaration_never_certifies() {
         assert_eq!(section(&dump, "1:32"), ["incomplete(unit-errors)"], "{dump}");
     }
 }
+
+#[test]
+fn an_entity_miss_covers_other_sites_and_its_holder() {
+    use kiln_ast::written_refs::{CoverageGap, REF_DEPENDENT, SelectionCoverage};
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch("selection-coverage-miss");
+    let source = "struct S { struct X { int m; }; };\n\
+                  template<class T> int k(decltype([] { return requires(typename T::X p) { p.m; }; }()) = {}) {\n\
+                    typename T::X o{};\n\
+                    return o.m;\n\
+                  }\n\
+                  int r = k<S>();\n";
+    let path = dir.join("miss.cpp");
+    std::fs::write(&path, source).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for keys in [false, true] {
+            let args =
+                ["-std=c++20", "-fsyntax-only", compat, path.to_str().unwrap()].map(str::to_owned);
+            let out = run_front_end(
+                "kiln++",
+                &args,
+                FrontEndOptions {
+                    written_refs: true,
+                    written_ref_keys: keys,
+                    ..Default::default()
+                },
+                |fe| {
+                    let ast = fe.ast;
+                    let refs = &ast.written_refs;
+                    let index = refs.selection_coverage_index(ast, fe.sm);
+                    let (site, entry) = refs
+                        .iter()
+                        .find(|(_, row)| {
+                            row.flags & REF_DEPENDENT != 0
+                                && fe.sm.offset_of(row.range.lo).is_some_and(|(_, off)| {
+                                    off as usize == source.find("o.m").unwrap() + 2
+                                })
+                        })
+                        .expect("dependent member in the body");
+                    let site = refs.selection_coverage(ast, &index, site);
+                    let holder = refs.holder_coverage(ast, &index, entry.enclosing.unwrap());
+                    if keys {
+                        assert!(
+                            matches!(site, SelectionCoverage::Incomplete(CoverageGap::Miss { .. })),
+                            "{site:?}"
+                        );
+                        assert!(
+                            matches!(
+                                holder,
+                                SelectionCoverage::Incomplete(CoverageGap::Miss { .. })
+                            ),
+                            "{holder:?}"
+                        );
+                    } else {
+                        let off = SelectionCoverage::Incomplete(CoverageGap::KeysOff);
+                        assert_eq!((site, holder), (off, off));
+                    }
+                },
+            )
+            .unwrap();
+            assert!(out.value.is_some(), "{out:?}");
+        }
+    }
+}
+
+#[test]
+fn equivalent_copies_keep_the_same_selection_when_a_candidate_changes() {
+    let dir = scratch("selection-coverage-flip");
+    let source = "namespace n {\n\
+                  struct X {};\n\
+                  constexpr int pick(X, long) { return 1; }\n\
+                  #ifdef FLIP\n\
+                  constexpr int pick(X, int) { return 2; }\n\
+                  #endif\n\
+                  template<class T> constexpr int test(T t) requires (pick(t, 0) == 1);\n\
+                  template<class T> constexpr int test(T u) requires (pick(u, 0) == 1) { return 1; }\n\
+                  constexpr int test(...) { return 2; }\n\
+                  }\n\
+                  #ifdef FLIP\n\
+                  static_assert(n::test(n::X{}) == 2);\n\
+                  #else\n\
+                  static_assert(n::test(n::X{}) == 1);\n\
+                  #endif\n";
+    std::fs::write(dir.join("flip.cpp"), source).unwrap();
+    for (compat, clang) in
+        [("-fclang-compat=19", "clang++-19"), ("-fclang-compat=22", "clang++-22")]
+    {
+        for flip in [false, true] {
+            let mut args = vec!["-std=c++20", "-fsyntax-only", "flip.cpp"];
+            if flip {
+                args.push("-DFLIP");
+            }
+            match Command::new(clang).current_dir(&dir).args(&args).output() {
+                Ok(result) => assert!(
+                    result.status.success(),
+                    "{clang}\n{}",
+                    String::from_utf8_lossy(&result.stderr)
+                ),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => panic!("{clang}: {err}"),
+            }
+            args.extend([compat, "-fkiln-dump-selection-coverage"]);
+            let out = kiln(&dir, &args);
+            assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+            let dump = String::from_utf8(out.stdout).unwrap();
+            let sites =
+                [positions(source, "pick(t,")[0].clone(), positions(source, "pick(u,")[0].clone()];
+            for (site, twin) in [(&sites[0], &sites[1]), (&sites[1], &sites[0])] {
+                let expected = format!("complete part=Constraint[0] twins={twin} rows=");
+                assert!(
+                    section(&dump, site).iter().any(|row| row.starts_with(&expected)),
+                    "{compat}\n{dump}"
+                );
+            }
+        }
+    }
+}
