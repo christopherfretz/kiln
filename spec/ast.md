@@ -14044,24 +14044,46 @@ Over-reporting is acceptable; under-reporting is a defect.
   non-dependent read made while parsing a template pattern at a point that is not itself a
   namespace-scope declaration head. That is: a
   function-template default argument or requires-clause; a template-head default argument; a concept
-  definition; a function body under a written return type; and the body of a call operator that is
-  specialized after the declaration containing its lambda-expression has ended. The last clause is
-  the generic-lambda boundary: what matters is whether the call operator's specialization is
-  instantiated while the containing declaration's extent is still open, not where the lambda is
-  written; a generic lambda's non-dependent body reads are otherwise charged only when they are the
-  translation unit's first read of that part. A call through a `constexpr` variable or static data
-  member holding a closure charges whatever the body reads (conservative: a clean closure charges
-  too), so it is no evidence for that boundary. A constant evaluation that calls a function walks its
-  body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
+  definition; and a function body under a written return type. The body of a call operator that is
+  specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
+  wherever the lambda is written) is not held by that declaration either, but it is no gap outside a
+  concept definition: every specialization reads its pattern's bit (pattern bits, below), and a
+  constant evaluation that calls it walks its body (WP-4641), so its readers charge in every order.
+  A call through a `constexpr` variable or static data member holding a closure charges whatever the
+  body reads (conservative: a clean closure charges too). A constant evaluation that calls a function
+  walks its body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
   lambda in a template-head default argument and a generic lambda's body (other than one in a concept
-  definition) charge the key that evaluates the call, conservatively. A class template's member declarations are held by
+  definition) charge the key that evaluates the call, conservatively.
+  **Pattern bits** (WP-5089, the pilot of the mechanism for template patterns). A lambda's body is
+  watched from its start to its end on the extent that holds its reads: under a written return type
+  the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
+  another open extent that is the holder (a class's, an enclosing closure's); under a deduced return
+  type the closure's own declaration extent. A charge that extent takes in that span is the body's own
+  miss, whatever the extent had taken before. It puts the call operator's first declaration in
+  `body_miss`: for a generic lambda (an `auto` parameter, a C++23 explicit object parameter) the
+  pattern of the call operator template, which every specialization reads through its pattern, so a
+  constant evaluation that calls the operator or any of its specializations charges, whether or not
+  the call names it (an overloaded `operator()` on a closure object whose type came from a default
+  template argument names nothing a naming probe sees). Under a namespace-scope declaration the call
+  operator (and its template), static invoker and conversion function also go to `extent_miss`,
+  wherever the lambda-expression is written in the declaration (an initializer, a template-head
+  default argument, an alias-declaration's type), so a use naming one charges. The bits are carried
+  by `body_miss` and `extent_miss` (PCH snapshots and module images): no format change. Not covered:
+  a body read that raises no charge where it is written (an unproved form over a part an earlier read
+  already formed, such as `noexcept` over an exception specification already instantiated) sets no
+  bit; only an evaluation's body closure re-checks it, and so a concept definition's reader of such a
+  body is the concept-definition clause above (as for a non-generic lambda or a plain constraint: the
+  satisfaction key under the reader charges in every order, the reader itself only when the body's
+  read was the first of its part). The bit is read where `body_miss` is read for any function (a
+  constant evaluation's body closure, a written body's pattern check); a use that does not evaluate
+  the call reads the callers' `extent_miss` bits only. A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
   enum-base's extent puts in `extent_miss`, WP-5078), a name bound before its declaration's bit exists, and an
   explicit or partial specialization declared by a missed argument (complete until that argument
   selects it, then charged). Planned: pattern bits for the
-  remaining "not held" clauses (the generic call operator template included). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  remaining "not held" clauses (template members and heads, concept definitions). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
   template-head default argument, a concept definition), which no bit records. A type trait the walk
@@ -14140,7 +14162,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
   Not covered: a lambda's call operator defined outside every `constexpr`
-  body (a namespace-scope lambda), and a namespace-scope variable's
+  body (a namespace-scope lambda) has no body extent (its body's own miss
+  is the pattern bit above, WP-5089), and a namespace-scope variable's
   initializer. A
   specialization's own completion is linked as for any other read. The class's own `BaseClause` key
   holds a charge of its base-specifier choice and the class stays out of `extent_miss` (D2), so a
