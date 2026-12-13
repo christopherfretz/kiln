@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 315)
+u32 FORMAT_VERSION                      little-endian (now 329)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -481,6 +481,33 @@ functions whose parsed or instantiated body read a part no written proof or
 key covers (a body extent, spec/ast.md §18.14.11): a key whose evaluation
 calls one after the prefix charges as one in the prefix's own evaluation did.
 
+Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
+string-literal operands in `PpRecord::fates` (validated on restore against
+the restored source manager and expansion count alongside `puncts`).
+
+Version 325 (WP-5182) changes `PpRecord`'s `Stage3::cond_prov` from
+`Vec<Provenance>` to `Vec<CondProv>` (still 1 byte per conditional row,
+packing 2-bit local provenance in bits 0..2 and 2-bit ambient provenance in
+bits 2..4) and adds the transient `#[snap(skip)]` `Stage3::scope_state` for
+`PpRecord::cond_local_provenance` and `PpRecord::cond_ambient_provenance`
+(spec/pp.md "Preprocessing record"). Because every scope in a completed PCH
+prefix has closed before snapshot write, `scope_state` writes zero bytes to
+the snapshot and starts empty on restore (restored `push_prov` frames fall back
+to `SCOPE_ALWAYS` automatically).
+
+Version 326 (WP-5183) adds `SkippedInclusion::guarded_by_has_include` to
+`PpRecord` for locally proven positive `__has_include` /
+`__has_include_next` guards on skipped `#include` / `#include_next`
+directives (spec/pp.md "Preprocessing record").
+
+Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag `36`) in
+`WrittenRefsSection::token_less` for on-demand selected-constructor rows at
+direct-initialization, mem-initializer, default/value-initialization, and
+same-class copy-initialization places (spec/ast.md §18.14.12, §18.15.2).
+
+Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
+diagnostic id, which changes only the schema hash.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -668,14 +695,19 @@ does the snapshot (WP-1403).
 **The lookup log.** The producer records every header lookup the prefix
 performed (spec/pp.md "Lookup log"): for each `#include`,
 `#include_next`, `#import`, `__has_include`, `__has_include_next`,
-`#embed` and `__has_embed` evaluated (nothing is looked up in a skipped
-group), its key (the spelling, `"..."` or `<...>`, the includer's
+`#embed` and `__has_embed` evaluated (and, when
+`-fkiln-pp-record-resolve-skipped` is enabled, each skipped-group
+`HeaderName` probe via `IncludeResolver::probe_skipped`, WP-5181; nothing
+is looked up in a skipped group otherwise), its key (the spelling, `"..."`
+or `<...>`, the includer's
 directory where the form tries it, and for the `_next` forms the
 directory the search continues after) and its result (not found; found
 relative to the includer; or found in search directory `D` with `D`'s
 characteristic, user, system or `extern "C"` system). A lookup of an
 absolute name does not use the search list; it is recorded too, with
-its result (WP-2620; a found file is also in the record's file list).
+its result (WP-2620; a found file is also in the record's file list when
+the file was opened, whereas an identify-only skipped probe stays out of
+the record's file list and is checked by `stat` without reading it).
 Equal keys are recorded once.
 
 **The comparison.** The consumer compares the `include search path`

@@ -706,3 +706,224 @@ fn conformance_corpus_orphan_sweep() {
         eprintln!("  {o:>5}/{tot:<6}  {f}");
     }
 }
+
+/// WP-5193: friend function templates whose head or trailing `requires`-clause
+/// uses a `requires`-expression (`a + b`) must not allocate orphaned expression
+/// copies during pattern matching or class template instantiation (0, 1, or 2
+/// specializations, unqualified and qualified, with unrelated overloads present).
+#[test]
+fn friend_head_constraint_requires_fn_has_zero_orphans() {
+    let cases = [
+        // Unqualified head requires-expression, 0 / 1 / 2 instantiations.
+        (
+            "unqualified_0",
+            "namespace n {
+               template <class U> requires requires(U a, U b) { a + b; } int f(U);
+               template <class T> struct S {
+                 template <class U> requires requires(U a, U b) { a + b; } friend int f(U);
+               };
+             }",
+        ),
+        (
+            "unqualified_1",
+            "namespace n {
+               template <class U> requires requires(U a, U b) { a + b; } int f(U);
+               template <class T> struct S {
+                 template <class U> requires requires(U a, U b) { a + b; } friend int f(U);
+               };
+               S<int> s1;
+             }",
+        ),
+        (
+            "unqualified_2_with_unrelated_overload",
+            "namespace n {
+               template <class U> requires (sizeof(U) > 4) int f(U);
+               template <class U> requires requires(U a, U b) { a + b; } int f(U);
+               template <class T> struct S {
+                 template <class U> requires requires(U a, U b) { a + b; } friend int f(U);
+               };
+               S<int> s1;
+               S<double> s2;
+             }",
+        ),
+        // Qualified (`n::` and `::n::`) head and trailing requires-expressions.
+        (
+            "qualified_2_head_and_trailing",
+            "namespace n {
+               template <class U> requires requires(U a, U b) { a + b; } int f(U);
+               template <class U> int g(U) requires requires(U a, U b) { a + b; };
+               template <class T> struct S {
+                 template <class U> requires requires(U a, U b) { a + b; } friend int n::f(U);
+                 template <class U> requires requires(U a, U b) { a + b; } friend int ::n::f(U);
+                 template <class U> friend int n::g(U) requires requires(U a, U b) { a + b; };
+               };
+               S<int> s1;
+               S<double> s2;
+             }",
+        ),
+    ];
+    for (label, src) in cases {
+        let opts = ParseOptions { std: Std::Cxx20, ..ParseOptions::default() };
+        let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+        assert!(!has_error, "{label}: unexpected errors: {diags:?}");
+        let orphans = ast.unreachable_exprs();
+        assert!(
+            orphans.is_empty(),
+            "{label}: found {} orphaned expr(s) out of {}: {:?}",
+            orphans.len(),
+            ast.exprs.len(),
+            orphans.iter().map(|&e| (e.raw(), ast.exprs.get(e).kind())).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// WP-5193: friend class templates with head `requires`-clauses must leave zero
+/// orphaned expressions across 0, 1, and 2 instantiations.
+#[test]
+fn friend_class_template_head_requires_has_zero_orphans() {
+    let src = "namespace n {
+                 template <class U> requires requires(U a, U b) { a + b; } struct Box;
+                 template <class T> struct S {
+                   template <class U> requires requires(U a, U b) { a + b; } friend struct Box;
+                   template <class U> requires requires(U a, U b) { a + b; } friend struct n::Box;
+                 };
+                 S<int> s1;
+                 S<double> s2;
+               }";
+    let opts = ParseOptions { std: Std::Cxx20, ..ParseOptions::default() };
+    let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+    assert!(!has_error, "unexpected errors: {diags:?}");
+    let orphans = ast.unreachable_exprs();
+    assert!(
+        orphans.is_empty(),
+        "found {} orphaned expr(s) out of {}: {:?}",
+        orphans.len(),
+        ast.exprs.len(),
+        orphans.iter().map(|&e| (e.raw(), ast.exprs.get(e).kind())).collect::<Vec<_>>()
+    );
+}
+
+const CONSTRAINED_FRIEND_ORPHAN_CASES: &[(&str, &str)] = &[
+    (
+        "constrained_then_unconstrained_unqual",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           template <class U> int f(U);
+           template <C U> int f(U);
+           template <class T> struct S {
+             template <C U> friend int f(U);
+             template <class U> friend int f(U);
+           };
+           S<int> s1;
+         }",
+    ),
+    (
+        "constrained_then_unconstrained_qual",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           template <class U> int f(U);
+           template <C U> int f(U);
+           template <class T> struct S {
+             template <C U> friend int n::f(U);
+             template <class U> friend int ::n::f(U);
+           };
+           S<int> s1;
+           S<char> s2;
+         }",
+    ),
+    (
+        "mixed_overload_set_two_insts",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           int f(int);
+           template <class U> int f(U);
+           template <C U> int f(U);
+           template <class U> int f(U) requires (sizeof(U) > 2);
+           template <class T> struct S {
+             template <C U> friend int f(U);
+             template <class U> friend int f(U);
+             template <class U> friend int n::f(U) requires (sizeof(U) > 2);
+           };
+           S<int> s1;
+           S<char> s2;
+         }",
+    ),
+    (
+        "enclosing_static_constexpr_decl",
+        "namespace n {
+           template <class U> requires requires(U a, U b) { a + b; } int f(U);
+           template <class T> struct S {
+             static constexpr bool ok = true;
+             template <class U> requires (ok && requires(U a, U b) { a + b; }) friend int f(U);
+           };
+           S<int> s1;
+         }",
+    ),
+    (
+        "enclosing_static_constexpr_def",
+        "namespace n {
+           template <class U> requires requires(U a, U b) { a + b; } int f(U);
+           template <class T> struct S {
+             static constexpr bool ok = true;
+             template <class U> requires (ok && requires(U a, U b) { a + b; })
+             friend int f(U) { return 0; }
+           };
+           S<int> s1;
+         }",
+    ),
+    (
+        "nested_ttp_head_requires_and_concept",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           template <template <class W> requires C<W> class TT> int f();
+           template <template <C W> class TT> int g();
+           template <class T> struct S {
+             template <template <class W> requires C<W> class TT> friend int f();
+             template <template <class W> requires C<W> class TT> friend int n::f();
+             template <template <C W> class TT> friend int ::n::g();
+           };
+           S<int> s1;
+           S<double> s2;
+         }",
+    ),
+    (
+        "trailing_requires_naming_own_param_and_enclosing",
+        "namespace n {
+           template <class U> int f(U u) requires (sizeof(u) > 0);
+           template <class U> int g(U u) requires requires { u + u; };
+           template <class U> int h(int x, U y) requires (sizeof(y) > 0);
+           template <class T> struct S {
+             template <class U> friend int f(U u) requires (sizeof(u) > 0);
+             template <class U> friend int n::g(U u) requires requires { u + u; };
+             template <class U> friend int h(T x, U y) requires (sizeof(y) > 0);
+             template <class U> friend int hd(T x, U y) requires (sizeof(x) > 0) { return 0; }
+           };
+           S<int> s1;
+           S<char> s2;
+         }",
+    ),
+];
+
+/// WP-5193: mixed constrained and unconstrained friend function templates in an
+/// overload set (across unqualified, `n::`, and `::n::` spellings) and friend
+/// constraints naming an enclosing static constexpr member (declaration and
+/// definition forms) must leave zero orphaned expressions.
+#[test]
+fn constrained_friend_overloads_and_enclosing_member_have_zero_orphans() {
+    for compat in [19, 22] {
+        for &(label, src) in CONSTRAINED_FRIEND_ORPHAN_CASES {
+            let opts =
+                ParseOptions { std: Std::Cxx20, clang_compat: compat, ..ParseOptions::default() };
+            let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+            assert!(!has_error, "compat {compat} {label}: unexpected errors: {diags:?}");
+            let orphans = ast.unreachable_exprs();
+            assert!(
+                orphans.is_empty(),
+                "compat {compat} {label}: found {} orphaned expr(s) out of {}: {:?}",
+                orphans.len(),
+                ast.exprs.len(),
+                orphans.iter().map(|&e| (e.raw(), ast.exprs.get(e).kind())).collect::<Vec<_>>()
+            );
+        }
+    }
+}

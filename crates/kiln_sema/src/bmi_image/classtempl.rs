@@ -550,7 +550,11 @@ impl Writer<'_, '_, '_> {
                 (Some(a), _) => self.arg_rec(a)?,
                 // WP-1300: any other expression as written.
                 (None, ArgView::Expr { expr, profile }) => {
-                    ArgRec::Expr(self.texpr(expr)?, profile.is_some())
+                    let i = self.texpr(expr)?;
+                    if let Some(p) = profile {
+                        self.profile_texprs.entry(p).or_insert(i);
+                    }
+                    ArgRec::Expr(i, profile.is_some())
                 }
                 (None, _) => return Err(super::spec::ARG_EXPR),
             });

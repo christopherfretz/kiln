@@ -8,8 +8,8 @@ use crate::consts::{ConstValue, PtrBase, Scalar};
 use crate::decl::{CtorInitKind, FriendTarget, VarEvalState};
 use crate::expr::{ExprFlags, ExprKind, GenericControl, OffsetofComponent, OffsetofStep};
 use crate::ids::{
-    AnnId, ArgListId, AttrId, ConstValueId, ExprId, ListId, NnsId, QualType, RawId, ReflectionId,
-    StmtId, TypeId,
+    AnnId, ArgListId, AttrId, ConstValueId, DeclId, ExprId, ListId, NnsId, QualType, RawId,
+    ReflectionId, StmtId, TemplateParamListId, TypeId,
 };
 use crate::reflect::Reflectee;
 use crate::roles::{Role, Words, attr_roles};
@@ -208,6 +208,33 @@ impl<'a> Reach<'a> {
         }
     }
 
+    fn mark_template_param_list(&mut self, list: TemplateParamListId, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        let ast = self.ast;
+        let pl = ast.templates.param_list(list);
+        if let Some(r) = pl.requires {
+            self.mark_expr(r);
+        }
+        for p in ast.lists.iter::<DeclId>(pl.params) {
+            if let Some(t) = ast.decls.get(p).ty() {
+                self.mark_qual(t);
+            }
+            if let Some(parm) = ast.template_parm(p) {
+                if let Some(c) = parm.constraint {
+                    self.mark_expr(c);
+                }
+                if let Some(inner) = parm.params {
+                    self.mark_template_param_list(inner, depth + 1);
+                }
+            }
+            if let Some(&def) = ast.templates.defaults.get(p) {
+                self.mark_arg(def);
+            }
+        }
+    }
+
     fn mark_annot(&mut self, a: AnnId) {
         let n = *self.ast.annots.get(a);
         self.mark_expr(n.expr);
@@ -401,6 +428,9 @@ impl<'a> Reach<'a> {
                     if let Some(req) = row.requires {
                         self.mark_expr(req);
                     }
+                    for h in ast.lists.iter::<TemplateParamListId>(row.heads) {
+                        self.mark_template_param_list(h, 0);
+                    }
                 }
             }
             if ast.decls.record(d).is_some() {
@@ -421,10 +451,13 @@ impl<'a> Reach<'a> {
                     self.mark_expr(r);
                 }
             }
-            if let Some(parm) = ast.template_parm(d)
-                && let Some(c) = parm.constraint
-            {
-                self.mark_expr(c);
+            if let Some(parm) = ast.template_parm(d) {
+                if let Some(c) = parm.constraint {
+                    self.mark_expr(c);
+                }
+                if let Some(p) = parm.params {
+                    self.mark_template_param_list(p, 0);
+                }
             }
             if let Some((_, spec)) = ast.spec_info(d) {
                 self.mark_args(spec.args);
@@ -933,8 +966,8 @@ impl<'a> Reach<'a> {
         if let Some(&e) = types.expr_origins.get(&t) {
             self.mark_expr(e);
         }
-        if let Some(&args) = types.alias_converted.get(&t) {
-            self.mark_args(args);
+        if let Some(&c) = types.alias_converted.get(&t) {
+            self.mark_args(c.args);
         }
         let mark_operand = |r: &mut Self, o: ExprOperand| match o {
             ExprOperand::Expr(e) => r.mark_expr(e),

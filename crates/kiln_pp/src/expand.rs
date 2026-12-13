@@ -322,6 +322,7 @@ impl Preprocessor<'_, '_> {
     fn expand_macro_inner(&mut self, t: PpTok, def: &Def, full: bool) -> Option<PpTok> {
         let parent = if full { self.rec_parent() } else { u32::MAX };
         if let Some(b) = def.builtin {
+            self.macro_exp_count = self.macro_exp_count.wrapping_add(1);
             self.macro_history_expansion(t.tok.span, def);
             self.callbacks.macro_expands(&t.tok, def, t.tok.span);
             if full {
@@ -346,6 +347,7 @@ impl Preprocessor<'_, '_> {
                 Err(Some(eof)) => return Some(eof),
             }
         }
+        self.macro_exp_count = self.macro_exp_count.wrapping_add(1);
         def.used.set(true);
         let rec = if full {
             let e = self.rec_expansion(def, t.tok.span.lo, end_tok, parent, args.as_mut());
@@ -1473,6 +1475,7 @@ impl Preprocessor<'_, '_> {
         let seq0 = self.shadow_seq();
         let name_span = t.tok.span;
         let mut text = String::new();
+        let mut guard_atom: Option<crate::preprocessor::IncludeGuardAtom> = None;
         let mut kind = TokKind::PpNumber;
         // The token whose location the result takes (clang reuses `Tok`).
         let mut at = t.tok.span;
@@ -1578,10 +1581,11 @@ impl Preprocessor<'_, '_> {
             }
             Builtin::HasInclude | Builtin::HasIncludeNext => {
                 match self.eval_has_include(t, b == Builtin::HasIncludeNext) {
-                    Ok((v, rparen)) => {
+                    Ok((v, rparen, atom)) => {
                         let _ = write!(text, "{}", u32::from(v));
                         query = Some(u32::from(v));
                         at = rparen;
+                        guard_atom = atom;
                     }
                     Err(r) => return Some(r),
                 }
@@ -1629,6 +1633,12 @@ impl Preprocessor<'_, '_> {
         }
         let mut r = PpTok::new(self.scratch_tok(&text, kind, at, name_span, EntryKind::Builtin));
         self.rec_cur = old;
+        if let Some(atom) = guard_atom
+            && r.tok.span.lo.is_macro()
+            && r.tok.span.lo != at.lo
+        {
+            self.register_if_guard_atom(r.tok.span.lo, atom);
+        }
         if b.is_position_sensitive() {
             self.note_position_literal(r.tok.span.lo);
         }

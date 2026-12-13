@@ -332,6 +332,32 @@ impl Substituter<'_, '_, '_> {
                     self.sema.ast.written_refs.note_pattern_head(dst, head);
                 }
             }
+            if r != e
+                && self.sema.ast.written_refs.subst_keys_on()
+                && self.sema.in_template()
+                && self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(kiln_ast::written_refs::PatternNode::ExprType(r))
+                    .is_none()
+                && let Some(entry) = self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_entry(kiln_ast::written_refs::PatternNode::ExprType(e))
+            {
+                let dst = kiln_ast::written_refs::PatternNode::ExprType(r);
+                self.sema.ast.written_refs.note_pattern_node(dst, entry);
+                if let Some(head) = self
+                    .sema
+                    .ast
+                    .written_refs
+                    .pattern_head(kiln_ast::written_refs::PatternNode::ExprType(e))
+                {
+                    self.sema.ast.written_refs.note_pattern_head(dst, head);
+                }
+            }
         }
         if scoped {
             self.sema.ast.exprs.round_scope = round;

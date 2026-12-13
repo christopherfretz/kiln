@@ -157,7 +157,28 @@ impl Writer<'_, '_, '_> {
     fn written_arg_rec(&mut self, a: TemplateArg) -> W<ArgRec> {
         match a.view() {
             ArgView::Expr { expr, profile } => {
-                Ok(ArgRec::Expr(self.texpr(expr)?, profile.is_some()))
+                let i = self.texpr(expr)?;
+                if let Some(p) = profile {
+                    self.profile_texprs.entry(p).or_insert(i);
+                }
+                Ok(ArgRec::Expr(i, profile.is_some()))
+            }
+            ArgView::Profile(p) => {
+                if let Some(&i) = self.profile_texprs.get(&p) {
+                    return Ok(ArgRec::Expr(i, true));
+                }
+                let expr = self
+                    .s
+                    .ast
+                    .types
+                    .profile_expr(p)
+                    .ok_or("a dependent template argument without its expression")?;
+                let i = match self.texpr_memo.get(&expr).copied() {
+                    Some(i) => i,
+                    None => self.texpr(expr)?,
+                };
+                self.profile_texprs.entry(p).or_insert(i);
+                Ok(ArgRec::Expr(i, true))
             }
             _ => self.arg_rec(a),
         }
@@ -171,7 +192,11 @@ impl Writer<'_, '_, '_> {
         for a in args {
             out.push(match a.view() {
                 ArgView::Expr { expr, profile } => {
-                    ArgRec::Expr(self.texpr(expr)?, profile.is_some())
+                    let i = self.texpr(expr)?;
+                    if let Some(p) = profile {
+                        self.profile_texprs.entry(p).or_insert(i);
+                    }
+                    ArgRec::Expr(i, profile.is_some())
                 }
                 _ => self.arg_rec(a)?,
             });

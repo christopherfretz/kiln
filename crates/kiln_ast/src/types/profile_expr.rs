@@ -38,10 +38,15 @@ use super::kinds::TypeFlags;
 use crate::ast::Ast;
 use crate::decl::{DeclKind, ParamData};
 use crate::expr::{ExprDeps, ExprFlags, ExprKind as K, TypeidOperand};
-use crate::ids::{ArgListId, DeclId, ExprId, ListId, NnsId, ProfileId, QualType, RawId};
+use crate::ids::{
+    ArgListId, DeclId, ExprId, ListId, NnsId, ProfileId, QualType, RawId, TemplateNameId,
+};
 use crate::names::DeclNameView;
 use crate::templates::Requirement;
-use crate::types::{ArgView, Nns, TagKeyword, TypeView};
+use crate::types::{
+    ArgView, ExcSpec, ExprOperand, Nns, NoexceptValue, TagKeyword, TemplateName, TypeOfOperand,
+    TypeView,
+};
 use kiln_source::symbol::Symbol;
 
 /// An absent optional operand.
@@ -70,6 +75,49 @@ const R_TYPE: u32 = 2;
 const R_COMPOUND: u32 = 3;
 const R_NESTED: u32 = 4;
 
+/// A read-only template-parameter depth shift for equivalence checks
+/// (WP-5193): levels `< target` stay unchanged, levels in `target..source`
+/// depend on an enclosing template and fail matching, and levels `>= source`
+/// shift down by `source - target`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DepthShift {
+    /// Target depth (levels strictly below this stay unchanged).
+    pub target: u16,
+    /// Source depth (levels `>= source` shift down to `target + (d - source)`).
+    pub source: u16,
+}
+
+impl DepthShift {
+    /// Identity shift (no level shifts; no level rejected).
+    pub const NONE: Self = Self { target: 0, source: 0 };
+
+    /// Creates a shift from `source` down to `target`.
+    pub const fn new(target: u16, source: u16) -> Self {
+        Self { target, source }
+    }
+
+    /// Whether `source > target` (an actual shift is active).
+    #[inline]
+    pub const fn is_active(self) -> bool {
+        self.source > self.target
+    }
+
+    /// Maps template depth `d`, returning `None` if `d` falls in the
+    /// rejected enclosing-template range `self.target..self.source`.
+    #[inline]
+    pub const fn map_depth(self, d: u32) -> Option<u32> {
+        let target = self.target as u32;
+        let source = self.source as u32;
+        if source <= target || d < target {
+            Some(d)
+        } else if d < source {
+            None
+        } else {
+            Some(d - (source - target))
+        }
+    }
+}
+
 /// One pending item of the profile walk.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Work {
@@ -79,6 +127,55 @@ pub(crate) enum Work {
     Opt(Option<ExprId>),
     /// Emit this word.
     Word(u32),
+    /// Profile this canonicalized type under a depth shift.
+    Type(QualType),
+    /// Profile this optional canonicalized type under a depth shift.
+    OptType(Option<QualType>),
+    /// Profile this canonicalized type already at `target` depth (no shift).
+    TargetType(QualType),
+    /// Restore `ProfileWalk::mode` after profiling a `TargetType` subtree.
+    RestoreMode(Option<DepthShift>),
+    /// Profile this template argument list under a depth shift.
+    Args(Option<ArgListId>),
+    /// Profile this nested-name-specifier under a depth shift.
+    Nns(Option<NnsId>),
+    /// Profile this template name under a depth shift.
+    TemplateName(TemplateNameId),
+}
+
+/// Optional read-only remapping overlay applied during shifted equivalence
+/// comparison ([`Ast::exprs_equivalent_shifted_remapped_in`]; WP-5193):
+/// - `decls`: maps pattern declarations (e.g. an enclosing class template's
+///   member `S<T>::ok`) to their instantiated counterparts (`S<int>::ok`).
+/// - `parms`: maps pattern function parameters (`ParmVar`) to their
+///   already-substituted types.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct ProfileRemap<'a> {
+    /// `(pattern_decl, instantiated_decl)` pairs.
+    pub decls: &'a [(DeclId, DeclId)],
+    /// `(pattern_parm_var, substituted_type)` pairs.
+    pub parms: &'a [(DeclId, QualType)],
+}
+
+impl ProfileRemap<'_> {
+    /// Empty remapping (no substitutions).
+    pub const NONE: ProfileRemap<'static> = ProfileRemap { decls: &[], parms: &[] };
+
+    /// True if no declaration or parameter remappings are present.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.decls.is_empty() && self.parms.is_empty()
+    }
+}
+
+/// Mutable buffers and mode for one profile walk.
+struct ProfileWalk<'a> {
+    out: &'a mut Vec<u32>,
+    stack: &'a mut Vec<Work>,
+    mode: Option<DepthShift>,
+    remap: ProfileRemap<'a>,
+    remap_decls_active: bool,
+    failed: bool,
 }
 
 /// Reusable buffers for [`Ast::profile_expr`] (kept on the
@@ -202,7 +299,7 @@ impl Ast {
     /// equivalent to `t.P::f()` even when they name the same class
     /// (spec/abi.md "Mangling", WP-1029). A level that is not one
     /// identifier (a template-id, a splice) keeps its canonical word.
-    fn spelled_nns_words(&self, nns: NnsId, out: &mut Vec<u32>) {
+    fn spelled_nns_words(&self, nns: NnsId, w: &mut ProfileWalk<'_>) {
         let mut chain = Vec::new();
         let mut cur = Some(nns);
         while let Some(n) = cur {
@@ -215,24 +312,25 @@ impl Ast {
                 Nns::Global | Nns::Splice(_) => None,
             };
         }
-        out.push(chain.len() as u32);
+        w.out.push(chain.len() as u32);
         let name = |d: DeclId| match self.names.view(self.decls.get(d).name()) {
             DeclNameView::Identifier(s) => s.index(),
             _ => d.raw(),
         };
         for &n in chain.iter().rev() {
             match self.types.nns_view(n) {
-                Nns::Global => out.extend([1, 0]),
-                Nns::Namespace { ns, .. } => out.extend([2, name(ns)]),
-                Nns::NamespaceAlias { alias, .. } => out.extend([3, name(alias)]),
+                Nns::Global => w.out.extend([1, 0]),
+                Nns::Namespace { ns, .. } => w.out.extend([2, name(ns)]),
+                Nns::NamespaceAlias { alias, .. } => w.out.extend([3, name(alias)]),
                 Nns::Type { ty, template_kw: false, .. }
                     if let Some(s) = self.spelled_type_name(ty) =>
                 {
-                    out.extend([4, s.index()]);
+                    w.out.extend([4, s.index()]);
                 }
-                Nns::Identifier { name, .. } => out.extend([5, name.index()]),
+                Nns::Identifier { name, .. } => w.out.extend([5, name.index()]),
                 Nns::Type { .. } | Nns::Splice(_) => {
-                    out.extend([6, self.types.canonical_nns(n).raw()]);
+                    w.out.push(6);
+                    self.emit_nns(Some(n), w);
                 }
             }
         }
@@ -263,20 +361,577 @@ impl Ast {
         s.a == s.b
     }
 
+    /// True if `a` (at `shift.target`) and `b` (at `shift.source`) are
+    /// equivalent after shifting `b`'s template parameter depths `>= shift.source`
+    /// down by `shift.source - shift.target`, returning `false` if `b` names
+    /// any template parameter in `shift.target..shift.source` (WP-5193).
+    /// Read-only: allocates no AST expressions, declarations, or types.
+    pub fn exprs_equivalent_shifted_in(
+        &self,
+        a: ExprId,
+        b: ExprId,
+        shift: DepthShift,
+        s: &mut EquivScratch,
+    ) -> bool {
+        self.exprs_equivalent_shifted_remapped_in(a, b, shift, ProfileRemap::NONE, s)
+    }
+
+    /// [`Self::exprs_equivalent_shifted_in`] with an additional read-only
+    /// [`ProfileRemap`] applied to `b` (WP-5193). Allocates no AST nodes.
+    pub fn exprs_equivalent_shifted_remapped_in(
+        &self,
+        a: ExprId,
+        b: ExprId,
+        shift: DepthShift,
+        remap: ProfileRemap<'_>,
+        s: &mut EquivScratch,
+    ) -> bool {
+        if !shift.is_active() && remap.is_empty() {
+            return self.exprs_equivalent_in(a, b, s);
+        }
+        let decls_active = !remap.decls.is_empty();
+        s.a.clear();
+        s.b.clear();
+        if !self.profile_walk_mode(
+            Work::Expr(a),
+            Some(DepthShift::NONE),
+            ProfileRemap::NONE,
+            decls_active,
+            &mut s.a,
+            &mut s.stack,
+        ) {
+            return false;
+        }
+        if !self.profile_walk_mode(
+            Work::Expr(b),
+            Some(shift),
+            remap,
+            decls_active,
+            &mut s.b,
+            &mut s.stack,
+        ) {
+            return false;
+        }
+        s.a == s.b
+    }
+
+    /// True if canonical types `a` (at `shift.target`) and `b` (at
+    /// `shift.source`) are equivalent after applying `shift` to `b`, returning
+    /// `false` if `b` names any template parameter in
+    /// `shift.target..shift.source` (WP-5193). Read-only.
+    pub fn types_equivalent_shifted_in(
+        &self,
+        a: QualType,
+        b: QualType,
+        shift: DepthShift,
+        s: &mut EquivScratch,
+    ) -> bool {
+        if !shift.is_active()
+            || (!self.types.qflags(a).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                && !self.types.qflags(b).intersects(TypeFlags::DEPENDENT_INSTANTIATION))
+        {
+            return self.types.same_type(a, b);
+        }
+        s.a.clear();
+        s.b.clear();
+        if !self.profile_walk_mode(
+            Work::Type(a),
+            Some(DepthShift::NONE),
+            ProfileRemap::NONE,
+            false,
+            &mut s.a,
+            &mut s.stack,
+        ) {
+            return false;
+        }
+        if !self.profile_walk_mode(
+            Work::Type(b),
+            Some(shift),
+            ProfileRemap::NONE,
+            false,
+            &mut s.b,
+            &mut s.stack,
+        ) {
+            return false;
+        }
+        s.a == s.b
+    }
+
     fn profile_walk(&self, root: ExprId, out: &mut Vec<u32>, stack: &mut Vec<Work>) {
+        let _ =
+            self.profile_walk_mode(Work::Expr(root), None, ProfileRemap::NONE, false, out, stack);
+    }
+
+    fn profile_walk_mode(
+        &self,
+        root: Work,
+        mode: Option<DepthShift>,
+        remap: ProfileRemap<'_>,
+        remap_decls_active: bool,
+        out: &mut Vec<u32>,
+        stack: &mut Vec<Work>,
+    ) -> bool {
         stack.clear();
-        stack.push(Work::Expr(root));
-        while let Some(w) = stack.pop() {
-            match w {
-                Work::Word(x) => out.push(x),
-                Work::Opt(None) => out.push(NONE),
-                Work::Opt(Some(e)) | Work::Expr(e) => self.profile_node(e, out, stack),
+        stack.push(root);
+        let mut w = ProfileWalk { out, stack, mode, remap, remap_decls_active, failed: false };
+        while let Some(item) = w.stack.pop() {
+            if w.failed {
+                return false;
+            }
+            match item {
+                Work::Word(x) => w.out.push(x),
+                Work::Opt(None) | Work::OptType(None) => w.out.push(NONE),
+                Work::Opt(Some(e)) | Work::Expr(e) => self.profile_node(e, &mut w),
+                Work::Type(q) | Work::OptType(Some(q)) => self.profile_type_shifted(q, &mut w),
+                Work::TargetType(q) => {
+                    let saved = w.mode;
+                    w.mode = Some(DepthShift::NONE);
+                    w.stack.push(Work::RestoreMode(saved));
+                    w.stack.push(Work::Type(q));
+                }
+                Work::RestoreMode(saved) => w.mode = saved,
+                Work::Args(l) => self.profile_args_shifted(l, &mut w),
+                Work::Nns(n) => self.profile_nns_shifted(n, &mut w),
+                Work::TemplateName(tn) => self.profile_tname_shifted(tn, &mut w),
             }
         }
+        !w.failed
+    }
+
+    fn map_decl(&self, d: DeclId, w: &ProfileWalk<'_>) -> DeclId {
+        let first = self.first(d);
+        if w.remap.decls.is_empty() {
+            return first;
+        }
+        w.remap
+            .decls
+            .iter()
+            .find(|&&(k, _)| k == d || k == first)
+            .map_or(first, |&(_, v)| self.first(v))
     }
 
     fn canon_word(&self, q: QualType) -> u32 {
         self.types.canonical(q).raw()
+    }
+
+    fn emit_type(&self, q: QualType, w: &mut ProfileWalk<'_>) {
+        if w.mode.is_some() {
+            w.stack.push(Work::Type(q));
+        } else {
+            w.out.push(self.canon_word(q));
+        }
+    }
+
+    fn emit_opt_type(&self, q: Option<QualType>, w: &mut ProfileWalk<'_>) {
+        if w.mode.is_some() {
+            w.stack.push(Work::OptType(q));
+        } else {
+            w.out.push(self.opt_canon_word(q));
+        }
+    }
+
+    fn emit_args(&self, l: Option<ArgListId>, w: &mut ProfileWalk<'_>) {
+        if w.mode.is_some() {
+            w.stack.push(Work::Args(l));
+        } else {
+            w.out.push(self.args_word(l));
+        }
+    }
+
+    fn emit_nns(&self, n: Option<NnsId>, w: &mut ProfileWalk<'_>) {
+        if w.mode.is_some() {
+            w.stack.push(Work::Nns(n));
+        } else {
+            w.out.push(self.nns_word(n));
+        }
+    }
+
+    fn emit_tname(&self, tn: TemplateNameId, w: &mut ProfileWalk<'_>) {
+        if w.mode.is_some() {
+            w.stack.push(Work::TemplateName(tn));
+        } else {
+            w.out.push(self.types.canonical_template_name(tn).raw());
+        }
+    }
+
+    fn push_expr_operand(&self, op: ExprOperand, stack: &mut Vec<Work>) {
+        match op {
+            ExprOperand::Expr(e) => stack.extend([Work::Word(1), Work::Expr(e)]),
+            ExprOperand::Profile(p) => match self.types.profile_expr(p) {
+                Some(e) => stack.extend([Work::Word(1), Work::Expr(e)]),
+                None => stack.extend([Work::Word(2), Work::Word(p.raw())]),
+            },
+        }
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one arm per canonical TypeView variant")]
+    fn profile_type_shifted(&self, q: QualType, w: &mut ProfileWalk<'_>) {
+        let shift = w.mode.unwrap_or(DepthShift::NONE);
+        let c = self.types.canonical(q);
+        if !w.remap_decls_active
+            && !self.types.qflags(c).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        {
+            w.out.extend([0, c.raw()]);
+            return;
+        }
+        w.out.extend([1, u32::from(c.quals_bits())]);
+        let mark = w.stack.len();
+        match self.types.view(c.ty()) {
+            TypeView::CanonTemplateTypeParm { depth, index, pack } => {
+                let Some(d) = shift.map_depth(depth) else {
+                    w.failed = true;
+                    return;
+                };
+                w.out.extend([1, d, index, u32::from(pack)]);
+            }
+            TypeView::TemplateTypeParm(decl) => {
+                w.out.push(1);
+                if let Some(p) = self.template_parm(decl) {
+                    let Some(d) = shift.map_depth(u32::from(p.depth)) else {
+                        w.failed = true;
+                        return;
+                    };
+                    w.out.extend([d, u32::from(p.index), u32::from(p.pack)]);
+                } else {
+                    w.out.extend([0, self.first(decl).raw(), 0]);
+                }
+            }
+            TypeView::Pointer(x) => {
+                w.out.push(2);
+                w.stack.push(Work::Type(x));
+            }
+            TypeView::LValueRef(x) => {
+                w.out.push(3);
+                w.stack.push(Work::Type(x));
+            }
+            TypeView::RValueRef(x) => {
+                w.out.push(4);
+                w.stack.push(Work::Type(x));
+            }
+            TypeView::IncompleteArray(x) => {
+                w.out.push(5);
+                w.stack.push(Work::Type(x));
+            }
+            TypeView::Complex(x) => {
+                w.out.push(6);
+                w.stack.push(Work::Type(x));
+            }
+            TypeView::Atomic(x) => {
+                w.out.push(7);
+                w.stack.push(Work::Type(x));
+            }
+            TypeView::ExtQual { base, word } => {
+                w.out.extend([8, word]);
+                w.stack.push(Work::Type(base));
+            }
+            TypeView::QualifiedArray { quals, base } => {
+                w.out.extend([9, u32::from(quals.bits())]);
+                w.stack.push(Work::Type(QualType::unqual(base)));
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                w.out.push(10);
+                w.stack.extend([Work::Type(pointee), Work::Type(QualType::unqual(class))]);
+            }
+            TypeView::ConstantArray(ca) => {
+                w.out.extend([11, ca.size as u32, (ca.size >> 32) as u32]);
+                w.stack.push(Work::Type(ca.elem));
+            }
+            TypeView::VariableArray { elem, size } => {
+                w.out.push(12);
+                w.stack.extend([Work::Type(elem), Work::Expr(size)]);
+            }
+            TypeView::DependentBitInt { signed, width } => {
+                w.out.extend([13, u32::from(signed)]);
+                self.push_expr_operand(width, w.stack);
+            }
+            TypeView::DependentSizedArray { elem, size } => {
+                w.out.push(14);
+                w.stack.push(Work::Type(elem));
+                self.push_expr_operand(size, w.stack);
+            }
+            TypeView::DependentVector { elem, size, kind } => {
+                w.out.extend([15, kind as u32]);
+                w.stack.push(Work::Type(elem));
+                self.push_expr_operand(size, w.stack);
+            }
+            TypeView::DependentAddrSpace { pointee, space } => {
+                w.out.push(16);
+                w.stack.push(Work::Type(pointee));
+                self.push_expr_operand(space, w.stack);
+            }
+            TypeView::Function(p) => {
+                let params = self.types.params(&p);
+                w.out.extend([
+                    17,
+                    p.info().bits(),
+                    u32::from(p.info().param_abis()),
+                    params.len() as u32,
+                ]);
+                w.stack.push(Work::Type(p.ret()));
+                for &pt in params {
+                    w.stack.push(Work::Type(pt));
+                }
+                match self.types.exc_spec(&p) {
+                    ExcSpec::None => w.stack.push(Work::Word(0)),
+                    ExcSpec::Nothrow => w.stack.push(Work::Word(1)),
+                    ExcSpec::DynamicNone => w.stack.push(Work::Word(2)),
+                    ExcSpec::NothrowAttr => w.stack.push(Work::Word(3)),
+                    ExcSpec::BasicNoexcept => w.stack.push(Work::Word(4)),
+                    ExcSpec::Dynamic(tl) => {
+                        let ts = self.types.type_list_types(tl);
+                        w.stack.extend([Work::Word(5), Work::Word(ts.len() as u32)]);
+                        for &t in ts {
+                            w.stack.push(Work::Type(t));
+                        }
+                    }
+                    ExcSpec::NoexceptExpr { expr, value } => match value {
+                        NoexceptValue::False => w.stack.push(Work::Word(0)),
+                        NoexceptValue::True => w.stack.push(Work::Word(1)),
+                        NoexceptValue::Dependent(prof) => {
+                            let e = self.types.profile_expr(prof).unwrap_or(expr);
+                            w.stack.extend([Work::Word(6), Work::Expr(e)]);
+                        }
+                    },
+                    ExcSpec::DependentNoexcept(prof) => match self.types.profile_expr(prof) {
+                        Some(e) => w.stack.extend([Work::Word(6), Work::Expr(e)]),
+                        None => w.stack.extend([Work::Word(7), Work::Word(prof.raw())]),
+                    },
+                    ExcSpec::Deferred(d) => w.stack.extend([Work::Word(8), Work::Word(d.raw())]),
+                }
+            }
+            TypeView::TemplateSpecialization { name, args, .. } => {
+                w.out.push(18);
+                w.stack.extend([Work::TemplateName(name), Work::Args(Some(args))]);
+            }
+            TypeView::DependentName { keyword, nns, name } => {
+                w.out.extend([19, keyword as u32, name.index()]);
+                w.stack.push(Work::Nns(Some(nns)));
+            }
+            TypeView::DependentTemplateSpecialization { keyword, nns, name, args } => {
+                w.out.extend([20, keyword as u32, name.index()]);
+                w.stack.extend([Work::Nns(Some(nns)), Work::Args(Some(args))]);
+            }
+            TypeView::PackExpansion { pattern, num_expansions } => {
+                w.out.extend([21, num_expansions.unwrap_or(0)]);
+                w.stack.push(Work::Type(pattern));
+            }
+            TypeView::PackIndexing { pattern, index, .. } => {
+                w.out.push(22);
+                w.stack.push(Work::Type(pattern));
+                self.push_expr_operand(index, w.stack);
+            }
+            TypeView::DependentDecltype(prof) => {
+                w.out.push(23);
+                match self.types.profile_expr(prof) {
+                    Some(e) => w.stack.extend([Work::Word(1), Work::Expr(e)]),
+                    None => w.stack.extend([Work::Word(2), Work::Word(prof.raw())]),
+                }
+            }
+            TypeView::Decltype { expr, .. } => {
+                w.out.push(23);
+                w.stack.extend([Work::Word(1), Work::Expr(expr)]);
+            }
+            TypeView::TypeOf { operand, unqual, .. } => {
+                w.out.extend([24, u32::from(unqual)]);
+                match operand {
+                    TypeOfOperand::Expr(e) => w.stack.extend([Work::Word(1), Work::Expr(e)]),
+                    TypeOfOperand::Profile(p) => match self.types.profile_expr(p) {
+                        Some(e) => w.stack.extend([Work::Word(1), Work::Expr(e)]),
+                        None => w.stack.extend([Work::Word(2), Work::Word(p.raw())]),
+                    },
+                    TypeOfOperand::Type(t) => w.stack.extend([Work::Word(3), Work::Type(t)]),
+                }
+            }
+            TypeView::UnaryTransform { kind, base, .. } => {
+                w.out.extend([25, kind as u32]);
+                w.stack.push(Work::Type(base));
+            }
+            TypeView::Auto { keyword, deduced, concept, args, pack } => {
+                w.out.extend([
+                    26,
+                    keyword as u32,
+                    u32::from(pack),
+                    concept.map_or(NONE, |d| self.first(d).raw()),
+                ]);
+                w.stack.extend([Work::OptType(deduced), Work::Args(args)]);
+            }
+            TypeView::DeducedTemplateSpecialization { name, deduced } => {
+                w.out.push(27);
+                w.stack.extend([Work::TemplateName(name), Work::OptType(deduced)]);
+            }
+            TypeView::Splice { operand, .. } => {
+                w.out.push(28);
+                self.push_expr_operand(operand, w.stack);
+            }
+            TypeView::SubstTemplateTypeParmPack { associated, index, pack } => {
+                w.out.extend([29, self.first(associated).raw(), index]);
+                w.stack.push(Work::Args(Some(pack)));
+            }
+            TypeView::Record(d) => w.out.extend([30, self.map_decl(d, w).raw()]),
+            TypeView::Enum(d) => w.out.extend([31, self.map_decl(d, w).raw()]),
+            TypeView::UnresolvedUsing(d) => w.out.extend([32, self.map_decl(d, w).raw()]),
+            TypeView::BitInt { signed, width, .. } => {
+                w.out.extend([33, u32::from(signed), width]);
+            }
+            TypeView::Vector { elem, count, kind, .. } => {
+                w.out.extend([34, count, kind as u32]);
+                w.stack.push(Work::Type(elem));
+            }
+            TypeView::Invalid | TypeView::Builtin(_) => w.out.extend([35, c.raw()]),
+            TypeView::Paren(x)
+            | TypeView::Typedef { underlying: x, .. }
+            | TypeView::Using { underlying: x, .. }
+            | TypeView::Elaborated { named: x, .. }
+            | TypeView::SubstTemplateTypeParm { replacement: x, .. }
+            | TypeView::InjectedClassName { injected: x, .. }
+            | TypeView::Attributed { equivalent: x, .. }
+            | TypeView::Decayed { adjusted: x, .. } => {
+                w.out.push(36);
+                w.stack.push(Work::Type(x));
+            }
+        }
+        w.stack[mark..].reverse();
+    }
+
+    fn profile_args_shifted(&self, l: Option<ArgListId>, w: &mut ProfileWalk<'_>) {
+        let Some(l) = l else {
+            w.out.push(NONE);
+            return;
+        };
+        let canon = self.types.canonical_args(l);
+        let args = self.types.args(canon);
+        if !w.remap_decls_active
+            && !self.types.arg_list_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            && !args.iter().any(|a| matches!(a.view(), ArgView::Expr { profile: None, .. }))
+        {
+            w.out.extend([0, canon.raw()]);
+            return;
+        }
+        w.out.extend([1, args.len() as u32]);
+        let mark = w.stack.len();
+        for &a in args {
+            match a.view() {
+                ArgView::Type(t) => w.stack.extend([Work::Word(1), Work::Type(t)]),
+                ArgView::Expr { expr, profile } => {
+                    let e = profile.and_then(|p| self.types.profile_expr(p)).unwrap_or(expr);
+                    w.stack.extend([Work::Word(2), Work::Expr(e)]);
+                }
+                ArgView::Profile(p) => match self.types.profile_expr(p) {
+                    Some(e) => w.stack.extend([Work::Word(2), Work::Expr(e)]),
+                    None => w.stack.extend([Work::Word(3), Work::Word(p.raw())]),
+                },
+                ArgView::Value { value, ty } => {
+                    w.stack.extend([Work::Word(4), Work::Word(value.raw()), Work::Type(ty)]);
+                }
+                ArgView::Template(tn) => w.stack.extend([Work::Word(5), Work::TemplateName(tn)]),
+                ArgView::TemplateExpansion { name, num_expansions } => {
+                    w.stack.extend([
+                        Work::Word(6),
+                        Work::Word(num_expansions.unwrap_or(0)),
+                        Work::TemplateName(name),
+                    ]);
+                }
+                ArgView::Pack(inner) => w.stack.extend([Work::Word(7), Work::Args(Some(inner))]),
+                ArgView::Null => w.stack.push(Work::Word(8)),
+            }
+        }
+        w.stack[mark..].reverse();
+    }
+
+    fn profile_nns_shifted(&self, n: Option<NnsId>, w: &mut ProfileWalk<'_>) {
+        let Some(n) = n else {
+            w.out.push(NONE);
+            return;
+        };
+        let canon = self.types.canonical_nns(n);
+        if !w.remap_decls_active
+            && !self.types.nns_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        {
+            w.out.extend([0, canon.raw()]);
+            return;
+        }
+        let mark = w.stack.len();
+        match self.types.nns_view(canon) {
+            Nns::Global => w.out.push(1),
+            Nns::Namespace { prefix, ns } | Nns::NamespaceAlias { prefix, ns, .. } => {
+                w.out.extend([2, self.first(ns).raw()]);
+                w.stack.push(Work::Nns(prefix));
+            }
+            Nns::Type { prefix, ty, template_kw } => {
+                w.out.extend([3, u32::from(template_kw)]);
+                w.stack.extend([Work::Nns(prefix), Work::Type(ty)]);
+            }
+            Nns::Identifier { prefix, name } => {
+                w.out.extend([4, name.index()]);
+                w.stack.push(Work::Nns(prefix));
+            }
+            Nns::Splice(e) => {
+                w.out.push(5);
+                w.stack.push(Work::Expr(e));
+            }
+        }
+        w.stack[mark..].reverse();
+    }
+
+    fn profile_tname_shifted(&self, tn: TemplateNameId, w: &mut ProfileWalk<'_>) {
+        let shift = w.mode.unwrap_or(DepthShift::NONE);
+        let canon = self.types.canonical_template_name(tn);
+        if !w.remap_decls_active
+            && !self.types.template_name_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        {
+            w.out.extend([0, canon.raw()]);
+            return;
+        }
+        let mark = w.stack.len();
+        match self.types.template_name_view(canon) {
+            TemplateName::Template(d) => w.out.extend([1, self.map_decl(d, w).raw()]),
+            TemplateName::Qualified { underlying, .. } | TemplateName::Using { underlying, .. } => {
+                w.stack.push(Work::TemplateName(underlying));
+            }
+            TemplateName::DependentIdentifier { nns, name } => {
+                w.out.extend([2, name.index()]);
+                w.stack.push(Work::Nns(Some(nns)));
+            }
+            TemplateName::DependentOperator { nns, op } => {
+                w.out.extend([3, u32::from(op)]);
+                w.stack.push(Work::Nns(Some(nns)));
+            }
+            TemplateName::TemplateTemplateParm { depth, index, pack, .. }
+            | TemplateName::CanonTemplateTemplateParm { depth, index, pack } => {
+                let Some(d) = shift.map_depth(depth) else {
+                    w.failed = true;
+                    return;
+                };
+                w.out.extend([4, d, index, u32::from(pack)]);
+            }
+            TemplateName::SubstTemplateTemplateParm { replacement, .. } => {
+                w.stack.push(Work::TemplateName(replacement));
+            }
+            TemplateName::SubstTemplateTemplateParmPack { associated, index, args } => {
+                w.out.extend([5, self.first(associated).raw(), index]);
+                w.stack.push(Work::Args(Some(args)));
+            }
+            TemplateName::Overloaded(ds) => {
+                let decls = self.types.name_decls(ds);
+                w.out.extend([6, decls.len() as u32]);
+                for &d in decls {
+                    w.out.push(self.first(d).raw());
+                }
+            }
+            TemplateName::Splice { expr, profile } => {
+                let e = profile.and_then(|p| self.types.profile_expr(p)).unwrap_or(expr);
+                w.out.push(7);
+                w.stack.push(Work::Expr(e));
+            }
+            TemplateName::SpliceProfile(prof) => match self.types.profile_expr(prof) {
+                Some(e) => {
+                    w.out.push(7);
+                    w.stack.push(Work::Expr(e));
+                }
+                None => w.out.extend([8, prof.raw()]),
+            },
+        }
+        w.stack[mark..].reverse();
     }
 
     /// The words of the type a dependent `^^type-id` reflects: a
@@ -285,7 +940,7 @@ impl Ast {
     /// alias, not its type ([meta.reflection], as
     /// [`Ast::reflection_type`] keeps it once substituted), so `^^AT<T>`
     /// and `^^A<T>` differ; any other type is its canonical type.
-    fn reflected_type_words(&self, q: QualType, out: &mut Vec<u32>) {
+    fn reflected_type_words(&self, q: QualType, w: &mut ProfileWalk<'_>) {
         use super::TypeView;
         let mut cur = q;
         while cur.quals_bits() == 0 {
@@ -294,21 +949,20 @@ impl Ast {
                 TypeView::Using { underlying, .. } => cur = underlying,
                 TypeView::Paren(inner) => cur = inner,
                 TypeView::Typedef { decl, .. } => {
-                    out.extend([1, self.first(decl).raw()]);
+                    w.out.extend([1, self.map_decl(decl, w).raw()]);
                     return;
                 }
                 TypeView::TemplateSpecialization { name, args, alias: true, .. } => {
-                    out.extend([
-                        2,
-                        self.types.canonical_template_name(name).raw(),
-                        self.types.canonical_args(args).raw(),
-                    ]);
+                    w.out.push(2);
+                    self.emit_tname(name, w);
+                    self.emit_args(Some(args), w);
                     return;
                 }
                 _ => break,
             }
         }
-        out.extend([0, self.canon_word(q)]);
+        w.out.push(0);
+        self.emit_type(q, w);
     }
 
     fn opt_canon_word(&self, q: Option<QualType>) -> u32 {
@@ -324,22 +978,32 @@ impl Ast {
     }
 
     /// The words identifying declaration `d` (canonical rules above).
-    fn decl_words(&self, d: DeclId, out: &mut Vec<u32>) {
+    fn decl_words(&self, d: DeclId, w: &mut ProfileWalk<'_>) {
         let node = self.decls.get(d);
         match node.kind() {
             DeclKind::TemplateTypeParm
             | DeclKind::NonTypeTemplateParm
             | DeclKind::TemplateTemplateParm => {
                 let Some(p) = self.template_parm(d) else {
-                    out.extend([D_DECL, self.first(d).raw()]);
+                    w.out.extend([D_DECL, self.first(d).raw()]);
                     return;
                 };
-                let pos = (u32::from(p.depth) << 16) | u32::from(p.index);
+                let depth = match w.mode {
+                    Some(sh) => {
+                        let Some(d) = sh.map_depth(u32::from(p.depth)) else {
+                            w.failed = true;
+                            return;
+                        };
+                        d
+                    }
+                    None => u32::from(p.depth),
+                };
+                let pos = (depth << 16) | u32::from(p.index);
                 if node.kind() == DeclKind::NonTypeTemplateParm {
-                    out.extend([D_NTTP, pos, u32::from(p.pack)]);
-                    self.nttp_type_words(node.ty(), out);
+                    w.out.extend([D_NTTP, pos, u32::from(p.pack)]);
+                    self.nttp_type_words(node.ty(), w);
                 } else {
-                    out.extend([D_TEMPLATE_PARM, pos, u32::from(p.pack)]);
+                    w.out.extend([D_TEMPLATE_PARM, pos, u32::from(p.pack)]);
                 }
             }
             DeclKind::ParmVar => {
@@ -357,10 +1021,19 @@ impl Ast {
                     | (u32::from(pack) << 16)
                     | (u32::from(in_requires) << 17)
                     | (depth << 18);
-                out.extend([D_PARM, pos, self.opt_canon_word(node.ty())]);
+                w.out.extend([D_PARM, pos]);
+                if let Some(&(_, ty)) = w.remap.parms.iter().find(|&&(p, _)| p == d) {
+                    if w.mode.is_some() {
+                        w.stack.push(Work::TargetType(ty));
+                    } else {
+                        w.out.push(self.canon_word(ty));
+                    }
+                } else {
+                    self.emit_opt_type(node.ty(), w);
+                }
             }
-            DeclKind::ContractResultName => out.push(D_RESULT_NAME),
-            _ => out.extend([D_DECL, self.first(d).raw()]),
+            DeclKind::ContractResultName => w.out.push(D_RESULT_NAME),
+            _ => w.out.extend([D_DECL, self.map_decl(d, w).raw()]),
         }
     }
 
@@ -372,16 +1045,18 @@ impl Ast {
     /// `C2<decltype(D)>` of two templates names one type and their atoms
     /// can subsume ([temp.param]/5, [temp.constr.order]). Two words:
     /// `[0, canonical type]` or `[1, keyword | pack | qualifiers]`.
-    fn nttp_type_words(&self, q: Option<QualType>, out: &mut Vec<u32>) {
+    fn nttp_type_words(&self, q: Option<QualType>, w: &mut ProfileWalk<'_>) {
         if let Some(q) = q {
             let c = self.types.canonical(q);
             if let TypeView::Auto { keyword, deduced: None, pack, .. } = self.types.view(c.ty()) {
-                let w = keyword as u32 | (u32::from(pack) << 4) | (u32::from(c.quals_bits()) << 8);
-                out.extend([1, w]);
+                let bits =
+                    keyword as u32 | (u32::from(pack) << 4) | (u32::from(c.quals_bits()) << 8);
+                w.out.extend([1, bits]);
                 return;
             }
         }
-        out.extend([0, self.opt_canon_word(q)]);
+        w.out.push(0);
+        self.emit_opt_type(q, w);
     }
 
     /// The written template arguments of a reference to `d`. A
@@ -390,7 +1065,7 @@ impl Ast {
     /// `VisitDeclRefExpr` profiles no written arguments): its
     /// non-dependent argument expressions have no profile, so keeping them
     /// would make `mag<1>` in a redeclared requires-clause differ.
-    fn ref_args(&self, d: DeclId, l: Option<ArgListId>, out: &mut Vec<u32>, stack: &mut Vec<Work>) {
+    fn ref_args(&self, d: DeclId, l: Option<ArgListId>, w: &mut ProfileWalk<'_>) {
         match l {
             Some(l)
                 if !self.types.arg_list_flags(l).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
@@ -399,9 +1074,9 @@ impl Ast {
                         DeclKind::FunctionTemplate | DeclKind::VarTemplate
                     ) =>
             {
-                out.push(NONE);
+                w.out.push(NONE);
             }
-            _ => self.push_args(l, out, stack),
+            _ => self.push_args(l, w),
         }
     }
 
@@ -411,20 +1086,24 @@ impl Ast {
     /// parameter has converted yet), [`ARGS_EXPR`] and each argument, an
     /// expression by its profile, so a redeclaration's equivalent
     /// arguments are equal ([temp.over.link]/5; WP-1169).
-    fn push_args(&self, l: Option<ArgListId>, out: &mut Vec<u32>, stack: &mut Vec<Work>) {
-        let Some(l) = l else { return out.push(NONE) };
+    fn push_args(&self, l: Option<ArgListId>, w: &mut ProfileWalk<'_>) {
+        if w.mode.is_some() {
+            w.stack.push(Work::Args(l));
+            return;
+        }
+        let Some(l) = l else { return w.out.push(NONE) };
         let canon = self.types.canonical_args(l);
         let args = self.types.args(canon);
         if !args.iter().any(|a| matches!(a.view(), ArgView::Expr { profile: None, .. })) {
-            return out.push(canon.raw());
+            return w.out.push(canon.raw());
         }
-        out.extend([ARGS_EXPR, args.len() as u32]);
+        w.out.extend([ARGS_EXPR, args.len() as u32]);
         for &a in args {
             match a.view() {
                 ArgView::Expr { expr, profile: None } => {
-                    stack.extend([Work::Word(a.kind as u32), Work::Expr(expr)]);
+                    w.stack.extend([Work::Word(a.kind as u32), Work::Expr(expr)]);
                 }
-                _ => stack.extend([a.kind as u32, a.a, a.b].map(Work::Word)),
+                _ => w.stack.extend([a.kind as u32, a.a, a.b].map(Work::Word)),
             }
         }
     }
@@ -435,95 +1114,97 @@ impl Ast {
         stack.extend(self.lists.iter::<ExprId>(l).map(Work::Expr));
     }
 
-    /// Emits the header words of `e` to `out` and pushes its remaining
-    /// items (in order) onto `stack`.
+    /// Emits the header words of `e` to `w.out` and pushes its remaining
+    /// items (in order) onto `w.stack`.
     #[allow(clippy::too_many_lines, reason = "one arm per expression kind")]
-    fn profile_node(&self, e: ExprId, out: &mut Vec<u32>, stack: &mut Vec<Work>) {
+    fn profile_node(&self, e: ExprId, w: &mut ProfileWalk<'_>) {
         let x = &self.exprs;
         let n = *x.get(e);
         let k = n.kind();
         let aux = u32::from(n.aux());
-        let id = |w: u32| ExprId::from_raw(w);
-        let mark = stack.len();
+        let id = |raw: u32| ExprId::from_raw(raw);
+        let mark = w.stack.len();
         match k {
             // ----- transparent nodes
             K::ImplicitCastExpr
             | K::ConstantExpr
             | K::MaterializeTemporaryExpr
             | K::CXXBindTemporaryExpr
-            | K::ExprWithCleanups => stack.push(Work::Opt(id(n.a()))),
-            K::SubstNonTypeTemplateParmExpr => stack.push(Work::Opt(id(n.b()))),
+            | K::ExprWithCleanups => w.stack.push(Work::Opt(id(n.a()))),
+            K::SubstNonTypeTemplateParmExpr => w.stack.push(Work::Opt(id(n.b()))),
             K::OpaqueValueExpr => match x.opaque_source(e) {
-                Some(s) => stack.push(Work::Expr(s)),
-                None => out.push(tag(k, 0)),
+                Some(s) => w.stack.push(Work::Expr(s)),
+                None => w.out.push(tag(k, 0)),
             },
 
             // ----- literals: value and type
             K::IntegerLiteral => {
-                out.extend([tag(k, 0), self.canon_word(n.ty())]);
+                w.out.push(tag(k, 0));
+                self.emit_type(n.ty(), w);
                 match x.int_value(e) {
-                    Some(v) => out.extend([0, v as u32, (v >> 32) as u32]),
-                    None => out.extend([1, x.literal_const(e).map_or(NONE, RawId::raw)]),
+                    Some(v) => w.out.extend([0, v as u32, (v >> 32) as u32]),
+                    None => w.out.extend([1, x.literal_const(e).map_or(NONE, RawId::raw)]),
                 }
             }
-            K::FloatingLiteral => out.extend([
-                tag(k, 0),
-                self.canon_word(n.ty()),
-                x.literal_const(e).map_or(NONE, RawId::raw),
-            ]),
-            K::CharacterLiteral => out.extend([tag(k, aux), self.canon_word(n.ty()), n.a()]),
+            K::FloatingLiteral => {
+                w.out.push(tag(k, 0));
+                self.emit_type(n.ty(), w);
+                w.out.push(x.literal_const(e).map_or(NONE, RawId::raw));
+            }
+            K::CharacterLiteral => {
+                w.out.push(tag(k, aux));
+                self.emit_type(n.ty(), w);
+                w.out.push(n.a());
+            }
             // Interned by (encoding, code units); the type carries the length.
-            K::StringLiteral => out.extend([tag(k, 0), self.canon_word(n.ty()), n.a()]),
-            K::CXXBoolLiteralExpr => out.push(tag(k, u32::from(x.bool_value(e)))),
+            K::StringLiteral => {
+                w.out.push(tag(k, 0));
+                self.emit_type(n.ty(), w);
+                w.out.push(n.a());
+            }
+            K::CXXBoolLiteralExpr => w.out.push(tag(k, u32::from(x.bool_value(e)))),
             // A label is local to its function: its declaration identifies it.
-            K::AddrLabelExpr => out.extend([tag(k, 0), n.a()]),
+            K::AddrLabelExpr => w.out.extend([tag(k, 0), n.a()]),
             K::CXXNullPtrLiteralExpr
             | K::GNUNullExpr
             | K::ImplicitValueInitExpr
             | K::CXXScalarValueInitExpr => {
-                out.extend([tag(k, 0), self.canon_word(n.ty())]);
+                w.out.push(tag(k, 0));
+                self.emit_type(n.ty(), w);
             }
 
             // ----- names
             K::DeclRefExpr => {
-                out.push(tag(k, 0));
-                self.decl_words(x.decl(e), out);
-                self.ref_args(
-                    x.decl(e),
-                    x.decl_ref_extra(e).and_then(|r| r.template_args),
-                    out,
-                    stack,
-                );
+                w.out.push(tag(k, 0));
+                self.decl_words(x.decl(e), w);
+                self.ref_args(x.decl(e), x.decl_ref_extra(e).and_then(|r| r.template_args), w);
             }
             K::MemberExpr => {
-                out.push(tag(k, u32::from(n.has(ExprFlags::ARROW))));
-                self.decl_words(x.decl(e), out);
-                self.ref_args(
-                    x.decl(e),
-                    x.decl_ref_extra(e).and_then(|r| r.template_args),
-                    out,
-                    stack,
-                );
-                stack.push(Work::Opt(id(n.a())));
+                w.out.push(tag(k, u32::from(n.has(ExprFlags::ARROW))));
+                self.decl_words(x.decl(e), w);
+                self.ref_args(x.decl(e), x.decl_ref_extra(e).and_then(|r| r.template_args), w);
+                w.stack.push(Work::Opt(id(n.a())));
             }
-            K::CXXThisExpr => out.push(tag(k, u32::from(x.this_is_implicit(e)))),
-            K::PredefinedExpr | K::SourceLocExpr => out.push(tag(k, aux)),
+            K::CXXThisExpr => w.out.push(tag(k, u32::from(x.this_is_implicit(e)))),
+            K::PredefinedExpr | K::SourceLocExpr => w.out.push(tag(k, aux)),
             K::UnresolvedLookupExpr => {
-                out.extend([tag(k, aux & 1), n.a()]);
+                w.out.extend([tag(k, aux & 1), n.a()]);
                 // `V<args>` for a variable template template parameter:
                 // the parameter by position (P2841R7 [temp.over.link]/5).
                 if let Some(d) = self.lists.iter::<DeclId>(ListId::new(n.b())).next()
                     && self.decls.get(d).kind() == DeclKind::TemplateTemplateParm
                 {
-                    out.pop();
-                    self.decl_words(d, out);
+                    w.out.pop();
+                    self.decl_words(d, w);
                 }
-                out.push(self.nns_word(self.templates.expr_nns.get(e).copied()));
-                self.push_args(self.templates.expr_targs.get(e).copied(), out, stack);
+                self.emit_nns(self.templates.expr_nns.get(e).copied(), w);
+                self.push_args(self.templates.expr_targs.get(e).copied(), w);
             }
             K::DependentScopeDeclRefExpr => {
-                out.extend([tag(k, 0), self.nns_word(NnsId::from_raw(n.a())), n.b()]);
-                self.push_args(self.templates.expr_targs.get(e).copied(), out, stack);
+                w.out.push(tag(k, 0));
+                self.emit_nns(NnsId::from_raw(n.a()), w);
+                w.out.push(n.b());
+                self.push_args(self.templates.expr_targs.get(e).copied(), w);
             }
             K::CXXDependentScopeMemberExpr => {
                 let base = id(n.a());
@@ -539,91 +1220,92 @@ impl Ast {
                                 && self.exprs.this_is_implicit(b))
                     })
                     .and(nns);
-                out.extend([
-                    tag(k, arrow | u32::from(spelled.is_some()) << 1),
-                    n.b(),
-                    if spelled.is_some() { NONE } else { self.nns_word(nns) },
-                ]);
-                self.push_args(self.templates.expr_targs.get(e).copied(), out, stack);
-                if let Some(q) = spelled {
-                    self.spelled_nns_words(q, out);
+                w.out.extend([tag(k, arrow | u32::from(spelled.is_some()) << 1), n.b()]);
+                if spelled.is_some() {
+                    w.out.push(NONE);
+                } else {
+                    self.emit_nns(nns, w);
                 }
-                stack.push(Work::Opt(base));
+                self.push_args(self.templates.expr_targs.get(e).copied(), w);
+                if let Some(q) = spelled {
+                    self.spelled_nns_words(q, w);
+                }
+                w.stack.push(Work::Opt(base));
             }
             K::SizeOfPackExpr => {
-                out.push(tag(k, 0));
+                w.out.push(tag(k, 0));
                 match DeclId::from_raw(n.a()) {
-                    Some(d) => self.decl_words(d, out),
-                    None => out.push(NONE),
+                    Some(d) => self.decl_words(d, w),
+                    None => w.out.push(NONE),
                 }
             }
 
             // ----- operators
             K::UnaryOperator | K::ParenExpr | K::PackExpansionExpr | K::CXXNoexceptExpr => {
                 let detail = if k == K::UnaryOperator { aux } else { 0 };
-                out.push(tag(k, detail));
-                stack.push(Work::Opt(id(n.a())));
+                w.out.push(tag(k, detail));
+                w.stack.push(Work::Opt(id(n.a())));
             }
             K::BinaryOperator | K::ArraySubscriptExpr | K::PackIndexingExpr => {
                 let detail = if k == K::BinaryOperator { aux } else { 0 };
-                out.push(tag(k, detail));
-                stack.extend([Work::Opt(id(n.a())), Work::Opt(id(n.b()))]);
+                w.out.push(tag(k, detail));
+                w.stack.extend([Work::Opt(id(n.a())), Work::Opt(id(n.b()))]);
             }
             K::CompoundAssignOperator => {
-                out.push(tag(k, aux));
-                stack.extend([Work::Opt(id(n.a())), Work::Expr(x.compound_assign(e).rhs)]);
+                w.out.push(tag(k, aux));
+                w.stack.extend([Work::Opt(id(n.a())), Work::Expr(x.compound_assign(e).rhs)]);
             }
             K::ConditionalOperator => {
                 let [t, f] = x.cond_arms(e);
-                out.push(tag(k, 0));
-                stack.extend([Work::Opt(id(n.a())), Work::Expr(t), Work::Expr(f)]);
+                w.out.push(tag(k, 0));
+                w.stack.extend([Work::Opt(id(n.a())), Work::Expr(t), Work::Expr(f)]);
             }
             K::CXXFoldExpr => {
-                out.push(tag(k, aux));
-                stack.extend([Work::Opt(id(n.a())), Work::Opt(id(n.b()))]);
+                w.out.push(tag(k, aux));
+                w.stack.extend([Work::Opt(id(n.a())), Work::Opt(id(n.b()))]);
             }
             K::CallExpr | K::CXXMemberCallExpr | K::CXXOperatorCallExpr => {
                 let detail = if k == K::CXXOperatorCallExpr { aux } else { 0 };
-                out.push(tag(k, detail));
-                stack.push(Work::Opt(id(n.a())));
-                self.push_list(ListId::new(n.b()), stack);
+                w.out.push(tag(k, detail));
+                w.stack.push(Work::Opt(id(n.a())));
+                self.push_list(ListId::new(n.b()), w.stack);
             }
             // Profiled in its syntactic form, like clang.
-            K::PseudoObjectExpr => stack.push(Work::Expr(x.pseudo_syntactic(e, &self.lists))),
+            K::PseudoObjectExpr => w.stack.push(Work::Expr(x.pseudo_syntactic(e, &self.lists))),
             K::CXXRewrittenBinaryOperator => {
                 let (op, written) = x.rewritten_written(e);
-                out.push(tag(k, op as u32));
-                self.push_list(written, stack);
+                w.out.push(tag(k, op as u32));
+                self.push_list(written, w.stack);
             }
             K::InitListExpr if let Some(written) = x.syntactic_list(e) => {
                 // A semantic list can give nested designators and written
                 // subobject braces the same tree. Profile their written
                 // clauses so a dependent type retains the right expression.
-                stack.push(Work::Expr(written));
+                w.stack.push(Work::Expr(written));
             }
             K::BinaryConditionalOperator | K::ParenListExpr | K::InitListExpr => {
-                out.push(tag(k, 0));
-                self.push_list(ListId::new(n.a()), stack);
+                w.out.push(tag(k, 0));
+                self.push_list(ListId::new(n.a()), w.stack);
             }
             K::DesignatedInitExpr => {
                 // clang `VisitDesignatedInitExpr`: the designators, then
                 // the initializer.
                 let ds = x.designators(e);
-                out.push(tag(k, ds.len() as u32));
+                w.out.push(tag(k, ds.len() as u32));
                 for d in ds {
                     match *d {
                         crate::expr::Designator::Field { name, .. } => {
-                            stack.extend([Work::Word(1), Work::Word(name.index())]);
+                            w.stack.extend([Work::Word(1), Work::Word(name.index())]);
                         }
                         crate::expr::Designator::Index { index, .. } => {
-                            stack.extend([Work::Word(2), Work::Expr(index)]);
+                            w.stack.extend([Work::Word(2), Work::Expr(index)]);
                         }
                         crate::expr::Designator::Range { first, last, .. } => {
-                            stack.extend([Work::Word(3), Work::Expr(first), Work::Expr(last)]);
+                            w.stack.extend([Work::Word(3), Work::Expr(first), Work::Expr(last)]);
                         }
                     }
                 }
-                stack.push(Work::Opt(id(n.a())));
+                w.stack.push(Work::Opt(id(n.a())));
             }
 
             // ----- casts and construction: the written type matters
@@ -634,44 +1316,46 @@ impl Ast {
             | K::CXXReinterpretCastExpr
             | K::CXXDynamicCastExpr
             | K::BuiltinBitCastExpr => {
-                out.extend([
-                    tag(k, aux | ((n.value_category() as u32) << 8)),
-                    self.canon_word(n.ty()),
-                ]);
-                stack.push(Work::Opt(id(n.a())));
+                w.out.push(tag(k, aux | ((n.value_category() as u32) << 8)));
+                self.emit_type(n.ty(), w);
+                w.stack.push(Work::Opt(id(n.a())));
             }
             K::CXXUnresolvedConstructExpr => {
                 let t = x.unresolved_construct_type(e);
-                out.extend([tag(k, aux & 1), self.canon_word(t)]);
-                self.push_list(ListId::new(n.a()), stack);
+                w.out.push(tag(k, aux & 1));
+                self.emit_type(t, w);
+                self.push_list(ListId::new(n.a()), w.stack);
             }
             K::CXXParenListInitExpr => {
-                out.extend([tag(k, 0), self.canon_word(n.ty())]);
-                self.push_list(ListId::new(n.a()), stack);
+                w.out.push(tag(k, 0));
+                self.emit_type(n.ty(), w);
+                self.push_list(ListId::new(n.a()), w.stack);
             }
             // ImplicitValueInit / CXXScalarValueInit: with the null literals above.
             K::CXXConstructExpr | K::CXXTemporaryObjectExpr => {
-                out.extend([tag(k, 0), self.canon_word(n.ty())]);
-                self.decl_words(x.constructor(e), out);
-                self.push_list(ListId::new(n.b()), stack);
+                w.out.push(tag(k, 0));
+                self.emit_type(n.ty(), w);
+                self.decl_words(x.constructor(e), w);
+                self.push_list(ListId::new(n.b()), w.stack);
             }
             K::CompoundLiteralExpr => {
-                out.extend([tag(k, 0), self.canon_word(n.ty())]);
-                stack.push(Work::Opt(id(n.a())));
+                w.out.push(tag(k, 0));
+                self.emit_type(n.ty(), w);
+                w.stack.push(Work::Opt(id(n.a())));
             }
             K::CXXDefaultArgExpr => {
-                out.push(tag(k, 0));
-                self.decl_words(x.default_arg_param(e), out);
+                w.out.push(tag(k, 0));
+                self.decl_words(x.default_arg_param(e), w);
             }
             K::CXXDefaultInitExpr => {
-                out.push(tag(k, 0));
-                self.decl_words(x.default_init_field(e), out);
+                w.out.push(tag(k, 0));
+                self.decl_words(x.default_init_field(e), w);
             }
             K::ArrayInitLoopExpr | K::DesignatedInitUpdateExpr => {
-                out.push(tag(k, 0));
-                stack.extend([Work::Opt(id(n.a())), Work::Opt(id(n.b()))]);
+                w.out.push(tag(k, 0));
+                w.stack.extend([Work::Opt(id(n.a())), Work::Opt(id(n.b()))]);
             }
-            K::ArrayInitIndexExpr | K::NoInitExpr => out.push(tag(k, 0)),
+            K::ArrayInitIndexExpr | K::NoInitExpr => w.out.push(tag(k, 0)),
 
             // ----- memory, exceptions, RTTI
             K::CXXNewExpr => {
@@ -681,109 +1365,121 @@ impl Ast {
                 let detail = u32::from(n.has(ExprFlags::GLOBAL))
                     | (u32::from(n.has(ExprFlags::ARRAY_FORM)) << 1)
                     | ((x.new_init_style(e) as u32) << 2);
-                out.extend([tag(k, detail), self.canon_word(ne.allocated_ty)]);
-                stack.extend([Work::Opt(ne.array_size), Work::Opt(ne.init)]);
+                w.out.push(tag(k, detail));
+                self.emit_type(ne.allocated_ty, w);
+                w.stack.extend([Work::Opt(ne.array_size), Work::Opt(ne.init)]);
                 match ne.placement {
-                    Some(p) => self.push_list(p, stack),
-                    None => stack.push(Work::Word(0)),
+                    Some(p) => self.push_list(p, w.stack),
+                    None => w.stack.push(Work::Word(0)),
                 }
             }
             K::CXXDeleteExpr => {
                 let detail = u32::from(n.has(ExprFlags::GLOBAL))
                     | (u32::from(n.has(ExprFlags::ARRAY_FORM)) << 1);
-                out.push(tag(k, detail));
-                stack.push(Work::Opt(id(n.a())));
+                w.out.push(tag(k, detail));
+                w.stack.push(Work::Opt(id(n.a())));
             }
             K::CXXThrowExpr => {
-                out.push(tag(k, 0));
-                stack.push(Work::Opt(x.throw_operand(e)));
+                w.out.push(tag(k, 0));
+                w.stack.push(Work::Opt(x.throw_operand(e)));
             }
             // `p->~T` (WP-121): the object, the arrow and the destroyed type.
             K::CXXPseudoDestructorExpr => {
                 let (base, arrow, destroyed) = x.pseudo_destructor(e);
-                out.extend([tag(k, u32::from(arrow)), self.canon_word(destroyed)]);
-                stack.push(Work::Expr(base));
+                w.out.push(tag(k, u32::from(arrow)));
+                self.emit_type(destroyed, w);
+                w.stack.push(Work::Expr(base));
             }
             K::CXXTypeidExpr => match x.typeid_operand(e) {
-                TypeidOperand::Type(t) => out.extend([tag(k, 1), self.canon_word(t)]),
+                TypeidOperand::Type(t) => {
+                    w.out.push(tag(k, 1));
+                    self.emit_type(t, w);
+                }
                 TypeidOperand::Expr(o) => {
-                    out.push(tag(k, 0));
-                    stack.push(Work::Expr(o));
+                    w.out.push(tag(k, 0));
+                    w.stack.push(Work::Expr(o));
                 }
             },
 
             // ----- traits
             K::UnaryExprOrTypeTraitExpr => {
                 if n.has(ExprFlags::ARG_IS_TYPE) {
-                    out.extend([tag(k, aux | 0x100), self.opt_canon_word(x.trait_type_arg(e))]);
+                    w.out.push(tag(k, aux | 0x100));
+                    self.emit_opt_type(x.trait_type_arg(e), w);
                 } else {
-                    out.push(tag(k, aux));
-                    stack.push(Work::Opt(id(n.a())));
+                    w.out.push(tag(k, aux));
+                    w.stack.push(Work::Opt(id(n.a())));
                 }
             }
             K::TypeTraitExpr => {
                 let l = x.type_trait_args(e);
-                out.extend([tag(k, aux), self.lists.len(l) as u32]);
+                w.out.extend([tag(k, aux), self.lists.len(l) as u32]);
                 for t in self.lists.iter::<QualType>(l) {
-                    out.push(self.canon_word(t));
+                    self.emit_type(t, w);
                 }
             }
             K::ArrayTypeTraitExpr => {
-                out.extend([tag(k, aux), self.canon_word(x.array_trait_type(e))]);
-                stack.push(Work::Opt(x.array_trait(e).dim));
+                w.out.push(tag(k, aux));
+                self.emit_type(x.array_trait_type(e), w);
+                w.stack.push(Work::Opt(x.array_trait(e).dim));
             }
             K::ExpressionTraitExpr => {
-                out.push(tag(k, aux));
-                stack.push(Work::Expr(x.expression_trait_operand(e)));
+                w.out.push(tag(k, aux));
+                w.stack.push(Work::Expr(x.expression_trait_operand(e)));
             }
             K::IntegerPackExpr => {
-                out.push(tag(k, 0));
-                stack.push(Work::Opt(id(n.a())));
+                w.out.push(tag(k, 0));
+                w.stack.push(Work::Opt(id(n.a())));
             }
             K::RequiresExpr => match self.requires_of(e) {
                 Some(r) => {
-                    out.extend([tag(k, 0), self.lists.len(r.params) as u32]);
+                    w.out.extend([tag(k, 0), self.lists.len(r.params) as u32]);
                     for p in self.lists.iter::<DeclId>(r.params) {
-                        out.push(self.opt_canon_word(self.decls.get(p).ty()));
+                        self.emit_opt_type(self.decls.get(p).ty(), w);
                     }
                     let reqs = self.templates.requirements(r);
-                    out.push(reqs.len() as u32);
+                    w.out.push(reqs.len() as u32);
                     for req in reqs {
                         match *req {
                             Requirement::Simple(s) => {
-                                stack.extend([Work::Word(R_SIMPLE), Work::Expr(s)]);
+                                w.stack.extend([Work::Word(R_SIMPLE), Work::Expr(s)]);
                             }
                             Requirement::Type(t, _) => {
-                                stack.extend([Work::Word(R_TYPE), Work::Word(self.canon_word(t))]);
+                                w.stack.push(Work::Word(R_TYPE));
+                                if w.mode.is_some() {
+                                    w.stack.push(Work::Type(t));
+                                } else {
+                                    w.stack.push(Work::Word(self.canon_word(t)));
+                                }
                             }
                             Requirement::Compound { expr, noexcept, constraint } => {
-                                let w = R_COMPOUND | (u32::from(noexcept.is_some()) << 8);
-                                stack.extend([
-                                    Work::Word(w),
+                                let word = R_COMPOUND | (u32::from(noexcept.is_some()) << 8);
+                                w.stack.extend([
+                                    Work::Word(word),
                                     Work::Expr(expr),
                                     Work::Opt(constraint),
                                 ]);
                             }
                             Requirement::Nested(c) => {
-                                stack.extend([Work::Word(R_NESTED), Work::Expr(c)]);
+                                w.stack.extend([Work::Word(R_NESTED), Work::Expr(c)]);
                             }
                         }
                     }
                 }
-                None => out.extend([tag(k, 0) | UNIQUE, e.raw()]),
+                None => w.out.extend([tag(k, 0) | UNIQUE, e.raw()]),
             },
             K::ConceptSpecializationExpr => {
-                out.push(tag(k, 0));
+                w.out.push(tag(k, 0));
                 match DeclId::from_raw(n.a()) {
                     // A concept template parameter by position (P2841R7
                     // [temp.over.link]/5).
                     Some(c) if self.decls.get(c).kind() == DeclKind::TemplateTemplateParm => {
-                        self.decl_words(c, out);
+                        self.decl_words(c, w);
                     }
-                    Some(c) => out.push(self.first(c).raw()),
-                    None => out.push(NONE),
+                    Some(c) => w.out.push(self.first(c).raw()),
+                    None => w.out.push(NONE),
                 }
-                out.push(self.args_word(ArgListId::from_raw(n.b())));
+                self.emit_args(ArgListId::from_raw(n.b()), w);
             }
 
             // ----- a reflection: its value (interned, so equal values
@@ -798,28 +1494,28 @@ impl Ast {
             K::CXXReflectExpr => {
                 use crate::reflect::Reflectee;
                 if let Some(v) = x.reflect_value(e) {
-                    out.extend([tag(k, 2), v.raw()]);
+                    w.out.extend([tag(k, 2), v.raw()]);
                 } else if let Some(name) = x.reflect_dependent_name(e) {
-                    out.push(tag(k, 3));
-                    stack.push(Work::Expr(name));
+                    w.out.push(tag(k, 3));
+                    w.stack.push(Work::Expr(name));
                 } else {
                     match self.reflect_operand(e) {
                         Reflectee::Type(q) => {
-                            out.push(tag(k, 1));
-                            self.reflected_type_words(q, out);
+                            w.out.push(tag(k, 1));
+                            self.reflected_type_words(q, w);
                         }
-                        Reflectee::Template(t) => out.extend([
-                            tag(k, 4),
-                            self.types.canonical_template_name(t).raw(),
-                            self.nns_word(self.templates.expr_nns.get(e).copied()),
-                        ]),
+                        Reflectee::Template(t) => {
+                            w.out.push(tag(k, 4));
+                            self.emit_tname(t, w);
+                            self.emit_nns(self.templates.expr_nns.get(e).copied(), w);
+                        }
                         Reflectee::Decl(d) => {
-                            out.push(tag(k, 5));
-                            self.decl_words(d, out);
+                            w.out.push(tag(k, 5));
+                            self.decl_words(d, w);
                             let l = self.templates.expr_targs.get(e).copied();
-                            self.ref_args(d, l, out, stack);
+                            self.ref_args(d, l, w);
                         }
-                        _ => out.extend([tag(k, 0) | UNIQUE, e.raw()]),
+                        _ => w.out.extend([tag(k, 0) | UNIQUE, e.raw()]),
                     }
                 }
             }
@@ -835,9 +1531,10 @@ impl Ast {
             K::CXXSpliceExpr => {
                 let base = x.splice_base(e);
                 let form = base.map_or(0, |(_, arrow)| 1 + u32::from(arrow));
-                out.extend([tag(k, form), self.args_word(x.splice_template_args(e))]);
-                stack.push(Work::Expr(x.splice_operand(e)));
-                stack.push(Work::Opt(base.map(|(b, _)| b)));
+                w.out.push(tag(k, form));
+                self.emit_args(x.splice_template_args(e), w);
+                w.stack.push(Work::Expr(x.splice_operand(e)));
+                w.stack.push(Work::Opt(base.map(|(b, _)| b)));
             }
 
             // ----- no equivalence rule: equal only to itself
@@ -863,8 +1560,8 @@ impl Ast {
             | K::ConvertVectorExpr
             | K::ExtVectorElementExpr
             | K::RecoveryExpr
-            | K::CXXExpansionSelectExpr => out.extend([tag(k, 0) | UNIQUE, e.raw()]),
+            | K::CXXExpansionSelectExpr => w.out.extend([tag(k, 0) | UNIQUE, e.raw()]),
         }
-        stack[mark..].reverse();
+        w.stack[mark..].reverse();
     }
 }

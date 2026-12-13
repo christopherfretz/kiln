@@ -981,6 +981,8 @@ impl Sema<'_, '_> {
             if !self.in_discarded_statement() {
                 if !self.defer_default_use(d, at) {
                     self.mark_used_as(d, Some(at), kind);
+                } else if self.ast.odr_uses.is_on() && self.odr_dmi_field().is_some() {
+                    self.note_odr_use(self.ast.first(d), Some(at), kind);
                 }
                 self.module_note_odr_use(d, at);
                 self.note_undefined_use(d, at);
@@ -1435,8 +1437,12 @@ impl Sema<'_, '_> {
             return;
         }
         let in_template = self.in_template();
-        if !in_template && !self.defer_default_use(d, loc) {
-            self.mark_used_as(d, Some(loc), kind);
+        if !in_template {
+            if !self.defer_default_use(d, loc) {
+                self.mark_used_as(d, Some(loc), kind);
+            } else if self.ast.odr_uses.is_on() && self.odr_dmi_field().is_some() {
+                self.note_odr_use(self.ast.first(d), Some(loc), kind);
+            }
         }
         if in_template && self.ast.odr_uses.is_on() {
             // The pattern witness of a mark a template definition holds
