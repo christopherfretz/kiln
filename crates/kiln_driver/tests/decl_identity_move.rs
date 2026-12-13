@@ -1,5 +1,6 @@
 //! Selective namespace correspondence ([basic.scope.scope], [namespace.def],
-//! [namespace.udecl], [temp.over.link], [temp.spec], [temp.friend]).
+//! [namespace.udecl], [temp.over.link], [dcl.spec.auto.general], [temp.spec],
+//! [temp.friend]).
 
 #![forbid(unsafe_code)]
 
@@ -213,6 +214,51 @@ fn declared_return_placeholders_survive_definition_and_instantiation() {
             parse(&after, &named("x").replace(" x,", " a,").replace("(x)", "(a)"), compat, key);
         assert_eq!(first, renamed);
         assert_ne!(first, parse(&before, &named("y"), compat, key));
+    }
+}
+
+#[test]
+fn non_type_template_parameter_heads_keep_placeholder_identity() {
+    let dir = scratch("identity-nttp-placeholders");
+    let original = dir.join("original.cpp");
+    let redeclared = dir.join("redeclared.cpp");
+    let concepts = "template<class T> concept C = true; template<class T> concept D = true;";
+    let reversed = "template<class T> concept D = true; template<class T> concept C = true;";
+    let heads = [
+        // [temp.param] ignores top-level cv-qualification of the parameter type.
+        ("auto", "const auto", "int h();", "h"),
+        ("decltype(auto)", "decltype(auto)", "int h();", "h"),
+        ("C auto", "C auto", "int h();", "h"),
+        ("D auto", "D auto", "int h();", "h"),
+        ("auto...", "auto...", "int h();", "h"),
+        ("int", "int", "int h();", "h"),
+        ("auto", "auto", "struct K;", "K"),
+    ];
+    for compat in [19, 22] {
+        let mut distinct = Vec::new();
+        for (head, other_head, declaration, name) in heads {
+            let read = |fe: &FrontEnd<'_, '_>, count| {
+                let ast = fe.ast;
+                let decl = lookup(ast, lookup(ast, ast.tu, "legacy"), name);
+                let key = plain(fe, decl);
+                let redecls: Vec<_> = ast.redecls_of(decl).collect();
+                assert_eq!(redecls.len(), count, "{head} {name}");
+                for d in redecls {
+                    assert_eq!(plain(fe, d), key, "{head} {name}");
+                }
+                key
+            };
+            let first = format!("template<{head} N> {declaration}");
+            let renamed = format!("template<{other_head} Other> {declaration}");
+            let source = format!("{concepts}\nnamespace legacy {{ {first} }}");
+            let other = format!("{reversed}\nnamespace legacy {{ {renamed} }}");
+            let both = format!("{reversed}\nnamespace legacy {{ {renamed} {first} }}");
+            let key = parse(&original, &source, compat, |fe| read(fe, 1));
+            assert_eq!(key, parse(&redeclared, &other, compat, |fe| read(fe, 1)), "{head} {name}");
+            assert_eq!(key, parse(&redeclared, &both, compat, |fe| read(fe, 2)), "{head} {name}");
+            assert!(!distinct.contains(&key), "{head} {name}");
+            distinct.push(key);
+        }
     }
 }
 

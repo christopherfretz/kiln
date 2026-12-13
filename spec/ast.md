@@ -11781,8 +11781,9 @@ type uses the same canonical type encoding as a leading return type. A
 declared placeholder records its keyword (`auto` or `decltype(auto)`) and,
 when constrained, the concept's identity and its canonical arguments. The
 template pattern keeps that form when the body is parsed and when an
-instantiation deduces a concrete result ([dcl.spec.auto.general]). The
-encoding of dependent return expressions includes qualified identifiers
+instantiation deduces a concrete result ([dcl.spec.auto.general]). Placeholder
+non-type template parameter types in template heads use the same encoding.
+The encoding of dependent return expressions includes qualified identifiers
 with their qualifier, terminal name and any explicit template arguments.
 An alias return type may reach these expressions through its canonical
 underlying type. Function parameter references record their scope depth,
