@@ -741,12 +741,7 @@ impl Parser<'_, '_> {
         let outer_lead = self.ext_lead.take();
         if self.at(Punct::LBrace) {
             let open = self.bump().span.lo;
-            let members_mark = self
-                .s
-                .ast
-                .written_refs
-                .subst_keys_on()
-                .then(|| self.s.ast.written_refs.len() as u32);
+            let members_mark = self.s.written_ref_len();
             self.with_decl_order_exempt(|p| {
                 while !p.at(Punct::RBrace) && !p.at_eof() {
                     p.parse_member_declaration();
@@ -763,9 +758,7 @@ impl Parser<'_, '_> {
                     p.expect_closing(Punct::RBrace, Punct::LBrace, open);
                 }
             });
-            if let Some(mark) = members_mark {
-                self.s.note_member_spec_region(r, mark);
-            }
+            self.s.note_member_spec_region(r, members_mark);
             self.ext_body(Some(r), open);
             // clang `ParseCXXMemberSpecification`: GNU attributes after
             // the `}` appertain to the class.
@@ -973,7 +966,6 @@ impl Parser<'_, '_> {
             self.with_late_ambient(target_decl, kiln_sema::AmbientPart::LateDefaultArg, |p| {
                 p.begin_replay_late(t);
                 let wmark = p.s.written_ref_mark();
-                let default_lo = p.s.written_ref_len();
                 let eq = p.bump().span.lo;
                 if let Some(&param) = params.get(i) {
                     p.s.act_on_start_delayed_default_arg(param);
@@ -1017,10 +1009,9 @@ impl Parser<'_, '_> {
                 p.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, params.get(i).copied());
                 p.s.end_default_arg_uses(mark, arg);
                 p.s.act_on_end_delayed_default_arg();
-                let param = params.get(i).copied();
-                p.s.claim_written_refs(wmark, param);
-                if let Some(param) = param {
-                    p.s.note_function_default_region(param, default_lo);
+                p.s.claim_written_refs(wmark, params.get(i).copied());
+                if let (Some(&param), Some(wmark)) = (params.get(i), wmark) {
+                    p.s.note_function_default_region(param, wmark.entries);
                 }
                 p.finish_replay();
             });
