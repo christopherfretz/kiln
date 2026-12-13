@@ -129,13 +129,24 @@ impl Sema<'_, '_> {
     /// Whether function `old` has the `enable_if` conditions `new`, in
     /// order (clang `Sema::IsOverload`).
     pub(crate) fn same_enable_if(&self, old: DeclId, new: ListId) -> bool {
+        self.same_enable_if_shifted(old, new, kiln_ast::types::DepthShift::NONE)
+    }
+
+    /// Shifted [`Self::same_enable_if`] (WP-5193).
+    pub(crate) fn same_enable_if_shifted(
+        &self,
+        old: DeclId,
+        new: ListId,
+        shift: kiln_ast::types::DepthShift,
+    ) -> bool {
         let a: Vec<ExprId> = self
             .enable_if_attrs(old)
             .into_iter()
             .filter_map(|(_, n)| ExprId::from_raw(n.a))
             .collect();
         let b: Vec<ExprId> = self.ast.lists.iter::<ExprId>(new).collect();
-        a.len() == b.len() && a.iter().zip(&b).all(|(&x, &y)| self.exprs_equivalent(x, y))
+        a.len() == b.len()
+            && a.iter().zip(&b).all(|(&x, &y)| self.exprs_equivalent_shifted(x, y, shift))
     }
 
     /// The message of `enable_if` attribute `node`, as the note prints it

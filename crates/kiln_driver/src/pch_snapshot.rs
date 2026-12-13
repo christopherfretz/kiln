@@ -456,7 +456,27 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// included, and the `odr-use records` identity component.
 /// Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
 /// string-literal operands in the snapshot-carried fate logs.
-pub(crate) const FORMAT_VERSION: u32 = 324;
+/// Version 325 (WP-5182) packs local and ambient conditional provenance into
+/// `Stage3::cond_prov` (`Vec<CondProv>`, 1 byte per conditional row) and adds
+/// the transient `#[snap(skip)]` `Stage3::scope_state` for
+/// `PpRecord::cond_local_provenance` / `cond_ambient_provenance`.
+/// Version 326 (WP-5183) adds `SkippedInclusion::guarded_by_has_include` to
+/// `PpRecord` for locally proven positive `__has_include` /
+/// `__has_include_next` guards on skipped `#include` / `#include_next`
+/// directives (spec/pp.md "Preprocessing record").
+/// Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) for
+/// selected-constructor rows at direct-init/mem-init/default-init places.
+/// Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
+/// diagnostic id, which changes only the schema hash.
+/// Version 329 (WP-5197) widens `TypeContext::alias_converted` values from
+/// `ArgListId` to `AliasConvertedArgs { args, written }` and records full
+/// canonical converted argument tuples for dependent alias template
+/// specialization sites as well as non-dependent ones (validated on restore).
+/// Version 330 (WP-5196) adds `Lookup::skipped_probe` in the head's
+/// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
+/// (`stat`-only) even in producer-searched directories and on the same
+/// search list.
+pub(crate) const FORMAT_VERSION: u32 = 330;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -1246,11 +1266,14 @@ pub(crate) fn find(
     // prefix when every lookup the prefix performed finds what it found.
     // WP-2620: with the same list, the lookups of absolute names are
     // still repeated (their misses are not the search list's).
+    // WP-5196: skipped-group probes are also re-checked (`stat`-only) even
+    // on the same list and in producer-searched directories, because unopened
+    // skipped targets are not in `rec.files` and misses may now resolve.
     let known: std::collections::HashSet<&str> =
         rec.files.iter().map(|f| f.spelled.as_str()).collect();
     let mut fs = kiln_pp::RealFs::in_dir(args.work_dir.clone());
     let repeated = if same_list {
-        lookups.check_absolute(&mut fs, &|p| known.contains(p))
+        lookups.check_same_list(&list, &args.embed_dirs, &mut fs, &|p| known.contains(p))
     } else {
         lookups.check(
             &list,
@@ -1272,8 +1295,10 @@ pub(crate) fn find(
             ms(checked.saturating_sub(hashed)),
             ms(validated.saturating_sub(checked)),
             rec.files.len(),
-            if same_list {
+            if same_list && !lookups.has_skipped_probes() {
                 "not repeated (the same search list)".to_owned()
+            } else if same_list {
+                format!("skipped probes repeated {:.2} ms", ms(looked.saturating_sub(validated)))
             } else {
                 format!("repeated {:.2} ms", ms(looked.saturating_sub(validated)))
             },

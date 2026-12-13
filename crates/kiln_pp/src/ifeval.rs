@@ -89,7 +89,8 @@ impl IfEvaluator for IfEval {
 }
 
 /// A preprocessor value: 64 bits, signed (`intmax_t`) or unsigned
-/// (`uintmax_t`), with clang's `PPValue` range and identifier.
+/// (`uintmax_t`), with clang's `PPValue` range and identifier, plus the local
+/// Boolean `__has_include` / `__has_include_next` guard bitsets (WP-5183).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Val {
     v: u64,
@@ -101,11 +102,17 @@ struct Val {
     /// (`PPValue::getIdentifier`): `x(` is then a call of an undefined
     /// function-like macro.
     ident: Option<Symbol>,
+    /// Bit `i` is set iff guard atom `i` being 0 forces this expression to 0
+    /// (`v != 0 => atom_i != 0`).
+    must_true: u64,
+    /// Bit `i` is set iff guard atom `i` being 0 forces this expression to
+    /// nonzero (`v == 0 => atom_i != 0`).
+    must_false: u64,
 }
 
 impl Val {
     const fn new(v: u64, unsigned: bool) -> Self {
-        Val { v, unsigned, span: Span::INVALID, ident: None }
+        Val { v, unsigned, span: Span::INVALID, ident: None, must_true: 0, must_false: 0 }
     }
 
     const fn signed(v: u64) -> Self {
@@ -265,6 +272,8 @@ impl<'c> Ev<'c> {
         if !self.at_end() {
             let span = self.tok.span;
             self.cx.emit(Diag::new(DiagId::pp_expected_eol_in_expr, span));
+        } else if v.must_true != 0 || v.must_false != 0 {
+            self.cx.report_include_guards(v.must_true, v.must_false);
         }
         Ok(v)
     }
@@ -297,6 +306,8 @@ impl<'c> Ev<'c> {
                 self.bump();
                 let mut v = self.value(live)?.from(tok.span.lo);
                 v.v = v.v.wrapping_neg();
+                v.must_true = 0;
+                v.must_false = 0;
                 if !v.unsigned && v.v == i64::MIN as u64 && live {
                     self.cx.emit(Diag::new(DiagId::pp_expr_overflow, tok.span).range(v.span));
                 }
@@ -310,7 +321,10 @@ impl<'c> Ev<'c> {
             Some(Punct::Exclaim) => {
                 self.bump();
                 let v = self.value(live)?;
-                Ok(Val::signed(u64::from(v.v == 0)).at(v.span).from(tok.span.lo))
+                let mut r = Val::signed(u64::from(v.v == 0)).at(v.span).from(tok.span.lo);
+                r.must_true = v.must_false;
+                r.must_false = v.must_true;
+                Ok(r)
             }
             _ => Err(self.error(DiagId::pp_invalid_token_in_if, tok.span)),
         }
@@ -423,9 +437,16 @@ impl<'c> Ev<'c> {
     /// An integer literal ([cpp.cond]/12, [lex.icon]).
     fn number(&mut self, live: bool) -> R<Val> {
         let tok = self.tok;
+        let must_true = if tok.span.lo.is_macro() {
+            self.cx.has_include_guard(&tok).filter(|&b| b < 64).map_or(0, |b| 1u64 << b)
+        } else {
+            0
+        };
         if !tok.flags.contains(TokFlags::NEEDS_CLEANING)
-            && let Some(v) = self.cx.source_manager().span_text(tok.span).and_then(plain_decimal)
+            && let Some(mut v) =
+                self.cx.source_manager().span_text(tok.span).and_then(plain_decimal)
         {
+            v.must_true = must_true;
             self.bump();
             return Ok(v.at(tok.span));
         }
@@ -455,7 +476,7 @@ impl<'c> Ev<'c> {
             overflow |= o1 || o2;
             v = a;
         }
-        let val = if overflow {
+        let mut val = if overflow {
             if live {
                 self.cx.emit(Diag::new(DiagId::sema_int_literal_too_large, tok.span));
             }
@@ -468,6 +489,7 @@ impl<'c> Ev<'c> {
         } else {
             Val::new(v, lit.suffix.unsigned)
         };
+        val.must_true = must_true;
         self.bump();
         Ok(val.at(tok.span))
     }
@@ -701,14 +723,22 @@ impl<'c> Ev<'c> {
             Punct::Amp => Val::new(l & r, res_unsigned),
             Punct::Caret => Val::new(l ^ r, res_unsigned),
             Punct::Pipe => Val::new(l | r, res_unsigned),
-            Punct::AmpAmp => Val::signed(u64::from(l != 0 && r != 0)),
-            Punct::PipePipe => Val::signed(u64::from(l != 0 || r != 0)),
+            Punct::AmpAmp => Val {
+                must_true: lhs.must_true | rhs.must_true,
+                must_false: lhs.must_false & rhs.must_false,
+                ..Val::signed(u64::from(l != 0 && r != 0))
+            },
+            Punct::PipePipe => Val {
+                must_true: lhs.must_true & rhs.must_true,
+                must_false: lhs.must_false | rhs.must_false,
+                ..Val::signed(u64::from(l != 0 || r != 0))
+            },
             Punct::Comma => {
                 // Always diagnosed in C++ (clang: `!C99 || ValueLive`).
                 self.cx.emit(
                     Diag::new(DiagId::pp_comma_expr, op_span).range(lhs.span).range(rhs.span),
                 );
-                rhs
+                Val { must_true: 0, must_false: 0, ..rhs }
             }
             Punct::Question => {
                 if self.punct() != Some(Punct::Colon) {

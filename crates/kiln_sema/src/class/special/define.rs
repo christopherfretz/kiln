@@ -438,6 +438,7 @@ impl Sema<'_, '_> {
             self.invalidate(f);
         }
         self.pop_synth(saved);
+        self.check_escalated_used_before_defined(f);
     }
 
     /// The body `{ stmts }` of the implicit definition of `f` (a special

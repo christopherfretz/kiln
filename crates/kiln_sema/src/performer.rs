@@ -775,7 +775,7 @@ impl Sema<'_, '_> {
         role: TokenLessRole,
         index: u32,
     ) -> Option<TokenLessId> {
-        self.existing_token_less_id_matching(loc, role, Some(index))
+        self.existing_token_less_id_matching(loc, role, Some(index), None)
     }
 
     /// Finds an already-recorded live token-less row matching `(loc, role)` in
@@ -785,7 +785,8 @@ impl Sema<'_, '_> {
         loc: Loc,
         role: TokenLessRole,
     ) -> Option<Performer> {
-        self.existing_token_less_id_matching(loc, role, None).map(|id| Performer::hook(id, loc))
+        self.existing_token_less_id_matching(loc, role, None, None)
+            .map(|id| Performer::hook(id, loc))
     }
 
     /// Indexed twin of [`Self::existing_token_less_performer`].
@@ -795,7 +796,22 @@ impl Sema<'_, '_> {
         role: TokenLessRole,
         index: u32,
     ) -> Option<Performer> {
-        self.existing_token_less_id_matching(loc, role, Some(index))
+        self.existing_token_less_id_matching(loc, role, Some(index), None)
+            .map(|id| Performer::hook(id, loc))
+    }
+
+    /// Entity-matched twin of [`Self::existing_token_less_performer`] so sites
+    /// sharing a `loc` with different selected constructors (for example a pack
+    /// expansion `Base<Ts>(args)...` or an aggregate initializer) never reuse a
+    /// row for another constructor.
+    pub(crate) fn existing_token_less_performer_with_entity(
+        &self,
+        loc: Loc,
+        role: TokenLessRole,
+        entity: DeclId,
+    ) -> Option<Performer> {
+        let canon = self.ast.first(entity);
+        self.existing_token_less_id_matching(loc, role, None, Some(canon))
             .map(|id| Performer::hook(id, loc))
     }
 
@@ -804,6 +820,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         role: TokenLessRole,
         index: Option<u32>,
+        want_entity: Option<DeclId>,
     ) -> Option<TokenLessId> {
         if !self.ast.written_refs.subst_keys_on() || !loc.is_valid() {
             return None;
@@ -812,7 +829,11 @@ impl Sema<'_, '_> {
         let raw_len = self.ast.written_refs.token_less_len_raw();
         for i in (0..raw_len).rev() {
             let Some((id, row)) = self.ast.written_refs.token_less_id_at(i) else { continue };
-            if row.role != role || row.loc != loc || index.is_some_and(|want| row.index != want) {
+            if row.role != role
+                || row.loc != loc
+                || index.is_some_and(|want| row.index != want)
+                || want_entity.is_some_and(|want| row.entity != Some(want))
+            {
                 continue;
             }
             let home_ok = match home {

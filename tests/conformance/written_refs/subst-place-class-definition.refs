@@ -83,11 +83,11 @@ keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> place
 keys  key=base-clause:mini::is_constructible@19:8<lib::P, pack<lib::P>...> root[0]=is_constructible_impl<lib::P, lib::P>
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 fail=sema_typename_nested_not_found at=34:42
-keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=spec-entry:mem-init@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=tokenless:selected-ctor@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 place=tokenless:type-query@17:38 in=mini::is_constructible_impl@17:7
-keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 discarded-only=candidate:lib::P::P(lib::R &&)@38:12 for=spec-entry:mem-init@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12@28:30
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 discarded-only=candidate:lib::P::P(lib::R &&)@38:12 for=subst:alias:mini::is_constructible_impl@17:7<lib::P, pack<lib::P>...>@17:60
+keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 discarded-only=candidate:lib::P::P(lib::R &&)@38:12 for=tokenless:selected-ctor@28:28 in=mini::holder<lib::P>::holder<lib::P, void>@28:12@28:30
 keys  key=deduce:lib::R::R(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><lib::P>#default1/e0 discarded-only=candidate:lib::P::P(lib::R &&)@38:12 for=tokenless:type-query@17:38 in=mini::is_constructible_impl@17:7@17:60
 keys  key=default:mini::base@23:61<lib::P>#1 rows=0 unaccounted=0 cert=1
 keys  key=default:mini::base@23:61<lib::P>#1 delegation=alias:mini::is_constructible_impl@17:7<lib::P, pack<>...>
@@ -101,3 +101,4 @@ keys  key=partial:mini::enable_if@21:27<true, void> place=subst:alias:mini::enab
 keys  key=partial:mini::enable_if@21:27<true, void> root[0]=true
 keys  key=partial:mini::enable_if@21:27<true, void> root[1]=void
 token-less  17:38  type-query -> (none) in=mini::is_constructible_impl@17:7 spec=mini::is_constructible_impl@17:7
+token-less  28:28  selected-ctor -> lib::P::P@36:8 in=mini::holder::holder<T>@28:12 spec=mini::holder<lib::P>::holder<lib::P, void>@28:12 how=member
