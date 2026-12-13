@@ -2,7 +2,7 @@
 
 use super::super::{CHAIN_BOUND, Written, is_friend_decl};
 use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
-use crate::decl::{DeclFlags, DeclKind, LinkageLang, NamespaceData};
+use crate::decl::{DeclFlags, DeclKind, DefinitionBits, FriendTarget, LinkageLang, NamespaceData};
 use crate::decl_extents::NamespaceDef;
 use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
@@ -1256,11 +1256,12 @@ impl OpeningSplit {
 
     pub(super) fn site_scope(
         &self,
-        ast: &Ast,
-        sm: &SourceManager,
+        lookup: &NamespaceLookupAt<'_, '_>,
         d: DeclId,
         at: Loc,
     ) -> Result<NsRef, NsViewError> {
+        let ast = lookup.view.ast;
+        let sm = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(d))?.sm;
         if let Some(opening) = ast.namespace_def(d) {
             // A qualifier can also supply its semantic namespace's first
             // declaration. In that case its source interval need not contain the site.
@@ -1279,7 +1280,96 @@ impl OpeningSplit {
         }
         let semantic = ast.enclosing_namespace_by_ctx(d);
         let lexical = self.decl_scope(ast, sm, d)?;
-        Ok(if self.original(lexical) == semantic { lexical } else { NsRef::Real(semantic) })
+        if self.original(lexical) == semantic {
+            return Ok(lexical);
+        }
+        if !self.affected_primaries.contains(&semantic) {
+            return Ok(NsRef::Real(semantic));
+        }
+        self.ool_projected_scope(lookup, d, semantic)
+    }
+
+    /// Resolves the edited namespace scope for an out-of-line declaration (or
+    /// nested member/local/lambda inside one) whose semantic namespace
+    /// `semantic` is affected by this split (`[basic.lookup.unqual]`,
+    /// `[namespace.memdef]/2`; WP-5205).
+    ///
+    /// Walks `d` up its semantic ownership chain to the direct member of
+    /// `semantic` and projects that entity via [`NamespaceLookupAt::projected_owner`],
+    /// failing closed when the entity is split or cannot be projected to a
+    /// unique namespace.
+    fn ool_projected_scope(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        d: DeclId,
+        semantic: DeclId,
+    ) -> Result<NsRef, NsViewError> {
+        let ast = lookup.view.ast;
+        if ast.decls.get(d).kind() == DeclKind::Namespace {
+            let primary = ast.primary_context(d);
+            let has_real =
+                self.ns_starts.get(&NsRef::Real(primary)).is_some_and(|starts| !starts.is_empty());
+            let moved = self
+                .by_original
+                .get(&primary)
+                .copied()
+                .filter(|ns| self.ns_starts.get(ns).is_some_and(|starts| !starts.is_empty()));
+            return match (has_real, moved) {
+                (true, None) => Ok(NsRef::Real(primary)),
+                (false, Some(new_ns)) => Ok(new_ns),
+                _ => Err(NsViewError::Unanswerable(d)),
+            };
+        }
+        let mut cur = d;
+        let mut direct_member = None;
+        for _ in 0..CHAIN_BOUND {
+            if ast.decls.get(cur).kind() == DeclKind::Friend {
+                if let FriendTarget::Decl(target) = ast.decls.friend_target(cur) {
+                    cur = target;
+                    continue;
+                }
+                return Err(NsViewError::Unanswerable(d));
+            }
+            let is_lambda = ast.closure_lambda(cur).is_some()
+                || ast
+                    .decls
+                    .record(ast.first(cur))
+                    .is_some_and(|rec| rec.defn.contains(DefinitionBits::LAMBDA));
+            if is_lambda
+                && let Some(owner) = ast.closure_owner(cur)
+                && owner != cur
+            {
+                cur = owner;
+                continue;
+            }
+            let Some(mut parent) = ast.decls.get(cur).ctx() else {
+                break;
+            };
+            while matches!(ast.decls.get(parent).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+                let Some(next) = ast.decls.get(parent).ctx() else { break };
+                if next == parent {
+                    break;
+                }
+                parent = next;
+            }
+            if ast.decls.get(parent).kind() == DeclKind::Namespace
+                && ast.primary_context(parent) == semantic
+            {
+                direct_member = Some(cur);
+                break;
+            }
+            if ast.decls.get(parent).kind() == DeclKind::TranslationUnit {
+                break;
+            }
+            cur = parent;
+        }
+        let Some(member) = direct_member else {
+            return Err(NsViewError::Unanswerable(d));
+        };
+        match lookup.projected_owner(member)? {
+            Some(owner) if self.original(owner) == semantic => Ok(owner),
+            _ => Err(NsViewError::Unanswerable(d)),
+        }
     }
 
     pub(super) fn is_inline(&self, ast: &Ast, ns: NsRef) -> bool {
