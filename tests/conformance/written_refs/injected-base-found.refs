@@ -90,6 +90,6 @@
 124:7-124:9  template  'TO' -> legacy::TO@11:35 in=r3@124:21 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::TO@11:35)
 125:8-125:9  type  'B' -> legacy::B@20:8 in=r4@125:11 udir=legacy@24:1 routes=ord(::,udir=legacy@24:1->legacy::B@20:8)
 127:21-127:22  nns  'C' -> C@31:7 in=main@127:5
-127:24-127:25  expr  'f' -> legacy::TO<C, short>::f@13:14 found=C::f@35:13 q=127:21 in=main@127:5
+127:24-127:25  expr  'f' -> legacy::TO<C, short>::f@13:14 found=C::f@35:13 q=127:21 in=main@127:5 routes=member(C@31:7->C::f@35:13)
 token-less  44:17  builtin-conversion -> (builtin) in=C::g@41:7 how=builtin
 token-less  44:20  builtin-conversion -> (builtin) in=C::g@41:7 how=builtin
