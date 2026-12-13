@@ -1461,12 +1461,10 @@ non-conditional directive in a skipped group is not recorded. When the file ends
 dead ones included, is flagged `UNTERMINATED` and its chain has no
 `#endif`.
 
-**Live token-pasted identifiers and prefix main files (WP-5217).** When
-recording is enabled (in both `Full` and `Structure` scope), each valid
-identifier token produced live by `##` token pasting is appended once
-(deduplicated) to `PpRecord::pasted_idents()`, preserved when narrowing `Full`
-to `Structure`, and validated on snapshot restore. `PpRecord::prefix_main_files()`
-preserves prior main files replaced by `Preprocessor::enter_next_main_file`.
+**Prefix main files (WP-5217).** When recording is enabled (in both `Full`
+and `Structure` scope), `PpRecord::prefix_main_files()` preserves prior main
+files replaced by `Preprocessor::enter_next_main_file`, preserved when
+narrowing `Full` to `Structure` and validated on snapshot restore.
 
 **Guards and `#pragma once`.** `is_guard()` marks the opener whose macro
 is kiln's controlling macro for the file (the multiple-include

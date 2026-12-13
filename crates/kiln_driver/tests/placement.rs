@@ -2803,3 +2803,1674 @@ namespace legacy {
         "void other();",
     );
 }
+
+/// WP-5217: bracket-nesting, comma-rescan, and empty `-D` macro hazards that
+/// must refuse after the hazardous line while certifying before it.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn closed_bracket_invariant_repros() {
+    let dir = scratch::scratch("wp5217-bracket-repros");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(
+        dir.join("frame.h"),
+        "\
+#ifdef ALT
+#define K(x) x
+#define D(x)
+#define SEL(a, b) a b
+#else
+#define K(x)
+#define D(x) x
+#define SEL(a, b) a
+#endif
+#define ID(x) x
+#define APPLY(m, x) m(x)
+#define CALL(m, args) m args
+#define OPENQ namespace q { K( } )
+#define OBJ (namespace q {, })
+#define TWO namespace q {, }
+#define NS(...) namespace q { __VA_ARGS__ }
+",
+    )
+    .unwrap();
+
+    let wrap_frame = |line: &str| {
+        format!(
+            "\
+#include \"frame.h\"
+namespace legacy {{
+void keep1();
+{line}
+void a();
+void other();
+D(}})
+}}
+"
+        )
+    };
+
+    let cmdline_empty_src = "\
+namespace legacy {
+void keep1();
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+
+    let cases: Vec<(&str, String, Vec<Vec<&str>>)> = vec![
+        (
+            "cmdline_empty_macro",
+            cmdline_empty_src.to_owned(),
+            vec![
+                vec!["-DBEGIN_V=", "-DEND_V="],
+                vec!["-DBEGIN_V=namespace shifted {", "-DEND_V=}"],
+            ],
+        ),
+        (
+            "nested_brace_drop_in_arg",
+            wrap_frame("ID(namespace q { namespace r { K(}) })"),
+            vec![vec!["-DALT"], vec!["-UALT"]],
+        ),
+        (
+            "interleaved_brace_and_paren_body",
+            wrap_frame("OPENQ"),
+            vec![vec!["-DALT"], vec!["-UALT"]],
+        ),
+        (
+            "nested_paren_comma_in_arg",
+            wrap_frame("CALL(SEL, (namespace q {, }))"),
+            vec![vec!["-DALT"], vec!["-UALT"]],
+        ),
+        (
+            "deferred_call_with_paren_obj",
+            wrap_frame("ID(SEL OBJ)"),
+            vec![vec!["-DALT"], vec!["-UALT"]],
+        ),
+        (
+            "rescan_comma_from_obj_macro",
+            wrap_frame("APPLY(SEL, TWO)"),
+            vec![vec!["-DALT"], vec!["-UALT"]],
+        ),
+        (
+            "rescan_comma_from_variadic_macro",
+            wrap_frame("APPLY(SEL, NS(,))"),
+            vec![vec!["-DALT"], vec!["-UALT"]],
+        ),
+    ];
+
+    let mut unexpected_certifies = Vec::new();
+    for (label, src, flag_sets) in &cases {
+        for flags in flag_sets {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, flags);
+            }
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(dir.as_ref(), compat, flags, src, scope, |u| {
+                        let p_before = u.at(after(src, "void keep1();")).unwrap_or_else(|e| {
+                            panic!("{label} {flags:?} {compat} {scope:?} before hazard: {e:?}")
+                        });
+                        assert_eq!(
+                            u.name(Some(p_before.opening)),
+                            Some("legacy"),
+                            "{label} {flags:?} {compat} {scope:?} before hazard opening"
+                        );
+                        let got = u.at(before(src, "void other();"));
+                        if got.is_ok() {
+                            unexpected_certifies
+                                .push(format!("{label} {flags:?} {compat} {scope:?}: {got:?}"));
+                        }
+                    });
+                }
+            }
+        }
+    }
+    assert!(
+        unexpected_certifies.is_empty(),
+        "expected refusal on all cases, but certified:\n{}",
+        unexpected_certifies.join("\n")
+    );
+}
+
+/// WP-5217: Rule P (platform paste), tested-without-def identifiers,
+/// `defined` in macro bodies, `__VA_OPT__`, digraphs, platform conditional
+/// includes reading a hot definition, `-include`/`-imacros` hot prefixes, and
+/// platform macros directly before a namespace head (H3).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_rule_p_vaopt_digraph_and_prefix_refusals() {
+    let dir = scratch::scratch("wp5217-rulep-vaopt-digraph");
+    let sys_dir = dir.join("sys");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(
+        sys_dir.join("syscat.h"),
+        "#ifndef SYSCAT_H\n#define SYSCAT_H\n#define SYSCAT(a, b) a ## b\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_pfx.h"),
+        "#ifndef PLAT_PFX_H\n#define PLAT_PFX_H\n#define PLAT_ATTR\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("alt_cfg.h"),
+        "#ifndef ALT_CFG_H\n#define ALT_CFG_H\n#define BEGIN_V namespace shifted {\n#define END_V }\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("def_cfg.h"),
+        "#ifndef DEF_CFG_H\n#define DEF_CFG_H\n#define BEGIN_V\n#define END_V\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("sys_cond_form1.h"),
+        "#ifndef SYS_COND_FORM1_H\n#define SYS_COND_FORM1_H\n#ifdef ALT\n#include <alt_cfg.h>\n#else\n#define BEGIN_V\n#define END_V\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("sys_cond_form3.h"),
+        "#ifndef SYS_COND_FORM3_H\n#define SYS_COND_FORM3_H\n#ifdef ALT\n#define SYS_CFG_HDR <alt_cfg.h>\n#else\n#define SYS_CFG_HDR <def_cfg.h>\n#endif\n#include SYS_CFG_HDR\n#endif\n",
+    )
+    .unwrap();
+    let inc_hot = dir.join("inc_hot.h");
+    std::fs::write(&inc_hot, "#define BEGIN_V namespace shifted {\n#define END_V }\n").unwrap();
+
+    let isystem_flag = format!("-isystem{}", sys_dir.display());
+    let include_flag = format!("-include{}", inc_hot.display());
+    let imacros_flag = format!("-imacros{}", inc_hot.display());
+
+    let check_refusal = |label: &str,
+                         src: &str,
+                         flag_sets: &[Vec<String>],
+                         certify_before: Option<(&str, Option<&str>)>,
+                         refuse_before: &str| {
+        for flags in flag_sets {
+            let frefs: Vec<&str> = flags.iter().map(String::as_str).collect();
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, &frefs);
+            }
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(dir.as_ref(), compat, &frefs, src, scope, |u| {
+                        if let Some((anchor, expected_ns)) = certify_before {
+                            let p = u.at(after(src, anchor)).unwrap_or_else(|e| {
+                                panic!("{label} {frefs:?} {compat} {scope:?} certify_before: {e:?}")
+                            });
+                            assert_eq!(
+                                u.name(Some(p.opening)),
+                                expected_ns,
+                                "{label} {frefs:?} {compat} {scope:?} certify_before opening"
+                            );
+                        }
+                        let got = u.at(before(src, refuse_before));
+                        assert!(
+                            got.is_err(),
+                            "{label} {frefs:?} {compat} {scope:?} expected refusal, got {got:?}"
+                        );
+                    });
+                }
+            }
+        }
+    };
+
+    // 1. Platform paste via wrapper macro `X(a, b) SYSCAT(a, b)` and via real `<sys/cdefs.h>`.
+    let syscat_wrap_src = "\
+#include <syscat.h>
+#ifdef ALT
+#define VER v2
+#else
+#define VER v1
+#endif
+#define BEGIN_v1
+#define BEGIN_v2 namespace shifted {
+#define END_v1
+#define END_v2 }
+#define X(a, b) SYSCAT(a, b)
+namespace legacy {
+void keep1();
+X(BEGIN_, VER)
+void a();
+void other();
+X(END_, VER)
+}
+";
+    check_refusal(
+        "platform_paste_wrapper",
+        syscat_wrap_src,
+        &[vec![isystem_flag.clone(), "-UALT".into()], vec![isystem_flag.clone(), "-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let syscat_apply_src = "\
+#include <syscat.h>
+#ifdef ALT
+#define VER v2
+#else
+#define VER v1
+#endif
+#define BEGIN_v1
+#define BEGIN_v2 namespace shifted {
+#define END_v1
+#define END_v2 }
+#define APPLY2(m, a, b) m(a, b)
+namespace legacy {
+void keep1();
+APPLY2(SYSCAT, BEGIN_, VER)
+void a();
+void other();
+APPLY2(SYSCAT, END_, VER)
+}
+";
+    check_refusal(
+        "platform_paste_higher_order",
+        syscat_apply_src,
+        &[vec![isystem_flag.clone(), "-UALT".into()], vec![isystem_flag.clone(), "-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let sys_cdefs_concat_src = "\
+#include <sys/cdefs.h>
+#ifdef ALT
+#define VER v2
+#else
+#define VER v1
+#endif
+#define BEGIN_v1
+#define BEGIN_v2 namespace shifted {
+#define END_v1
+#define END_v2 }
+#define X(a, b) __CONCAT(a, b)
+namespace legacy {
+void keep1();
+X(BEGIN_, VER)
+void a();
+void other();
+X(END_, VER)
+}
+";
+    check_refusal(
+        "sys_cdefs_concat",
+        sys_cdefs_concat_src,
+        &[vec!["-UALT".into()], vec!["-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 2. Identifier tested by `#ifdef TAG` with no read definition used in running text.
+    let tested_no_def_src = "\
+#ifdef TAG
+#endif
+namespace legacy {
+void keep1();
+int TAG;
+void a();
+void other();
+}
+";
+    check_refusal(
+        "tested_without_def_used_in_code",
+        tested_no_def_src,
+        &[vec![], vec!["-DTAG=x; } namespace shifted { int y".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 3. Macro body spelling `defined` refuses the whole unit (even before any use).
+    let defined_in_macro_src = "\
+#define HAS(x) defined(x)
+#define HAS_ALT defined(ALT)
+#if HAS_ALT
+#define BEGIN_V namespace shifted {
+#define END_V }
+#else
+#define BEGIN_V
+#define END_V
+#endif
+namespace legacy {
+void keep1();
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+    check_refusal(
+        "defined_in_macro_refuses_unit",
+        defined_in_macro_src,
+        &[vec!["-UALT".into()], vec!["-DALT".into()]],
+        None,
+        "void keep1();",
+    );
+
+    // 4. `__VA_OPT__` hazards: unbalanced brace and bare comma inside counted group.
+    let va_opt_brace_src = "\
+#ifdef ALT
+#define VO_OPEN(...) namespace shifted __VA_OPT__({)
+#define VO_CLOSE(...) __VA_OPT__(})
+#else
+#define VO_OPEN(...)
+#define VO_CLOSE(...)
+#endif
+namespace legacy {
+void keep1();
+VO_OPEN(1)
+void a();
+void other();
+VO_CLOSE(1)
+}
+";
+    check_refusal(
+        "va_opt_unbalanced_brace",
+        va_opt_brace_src,
+        &[vec!["-UALT".into()], vec!["-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let va_opt_comma_src = "\
+#ifdef ALT
+#define SEL(a, b) a b
+#define D(x)
+#else
+#define SEL(a, b) a
+#define D(x) x
+#endif
+#define VO_COMMA(...) SEL(namespace shifted { __VA_OPT__(,) })
+namespace legacy {
+void keep1();
+VO_COMMA(1)
+void a();
+void other();
+D(})
+}
+";
+    check_refusal(
+        "va_opt_bare_comma_in_group",
+        va_opt_comma_src,
+        &[vec!["-UALT".into()], vec!["-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 5. Digraphs: `<%` / `%>` brace body and `%:%:` token paste.
+    let digraph_brace_src = "\
+#ifdef ALT
+#define DIG_OPEN namespace shifted <%
+#define DIG_CLOSE %>
+#else
+#define DIG_OPEN
+#define DIG_CLOSE
+#endif
+namespace legacy {
+void keep1();
+DIG_OPEN
+void a();
+void other();
+DIG_CLOSE
+}
+";
+    check_refusal(
+        "digraph_brace_body",
+        digraph_brace_src,
+        &[vec!["-UALT".into()], vec!["-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let digraph_paste_src = "\
+#ifdef ALT
+#define VER v2
+#else
+#define VER v1
+#endif
+#define BEGIN_v1
+#define BEGIN_v2 namespace shifted {
+#define END_v1
+#define END_v2 }
+#define DGLUE(a, b) a %:%: b
+#define CALL_DGLUE(a, b) DGLUE(a, b)
+namespace legacy {
+void keep1();
+CALL_DGLUE(BEGIN_, VER)
+void a();
+void other();
+CALL_DGLUE(END_, VER)
+}
+";
+    check_refusal(
+        "digraph_hashhash_paste",
+        digraph_paste_src,
+        &[vec!["-UALT".into()], vec!["-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 6. Platform conditional-include forms 1 and 3 in the config that reads `alt_cfg.h`.
+    let sys_cond_form1_src = "\
+#include <sys_cond_form1.h>
+namespace legacy {
+void keep1();
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+    check_refusal(
+        "platform_cond_include_form1_alt",
+        sys_cond_form1_src,
+        &[vec![isystem_flag.clone(), "-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let sys_cond_form3_src = "\
+#include <sys_cond_form3.h>
+namespace legacy {
+void keep1();
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+    check_refusal(
+        "platform_cond_include_form3_alt",
+        sys_cond_form3_src,
+        &[vec![isystem_flag.clone(), "-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 7. `-include` and `-imacros` files defining hot `BEGIN_V` / `END_V`.
+    let prefix_hot_src = "\
+namespace legacy {
+void keep1();
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+    check_refusal(
+        "forced_include_hot_macro",
+        prefix_hot_src,
+        &[vec![include_flag], vec![imacros_flag]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 8. Platform macro directly before a namespace head (H3).
+    let plat_before_head_src = "\
+#include <plat_pfx.h>
+void keep1();
+PLAT_ATTR namespace legacy {
+void a();
+void other();
+}
+";
+    check_refusal(
+        "platform_macro_before_namespace_head",
+        plat_before_head_src,
+        &[vec![isystem_flag]],
+        Some(("void keep1();", None)),
+        "void other();",
+    );
+}
+
+/// WP-5217: adversarial counterexamples covering unbalanced parentheses in a
+/// fixed macro, platform paste with identifier operand, `__VA_OPT__` interior
+/// nesting, unstable macros ending the previous sibling, conditionally entered
+/// headers with a second `#include`, guard-skipped non-boundary headers in gap,
+/// unconfirmed controlling-macro headers, platform-defined names before `(`,
+/// bare `#if TAG`, GNU named variadics, tested/undef'd platform names, and
+/// parenthesis-delimited group extent.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_adversarial_amendment_refusals() {
+    let dir = scratch::scratch("wp5217-adv-refusals");
+    let sys_p = dir.join("sys_paste");
+    let sys_b = dir.join("sys_defined");
+    let inc_reenter = dir.join("inc_reenter");
+    let inc_nonbnd = dir.join("inc_nonbnd");
+    let inc_ctrl = dir.join("inc_ctrl");
+    for d in [&sys_p, &sys_b, &inc_reenter, &inc_nonbnd, &inc_ctrl] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(
+        dir.join("frame.h"),
+        "\
+#ifdef ALT
+#define K(x) x
+#define D(x)
+#define SEL(a, b) a b
+#else
+#define K(x)
+#define D(x) x
+#define SEL(a, b) a
+#endif
+#define ID(x) x
+#define APPLY(m, x) m(x)
+",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_p.join("sysver.h"),
+        "\
+#ifndef SYSVER_H
+#define SYSVER_H
+#define SYS_OPEN(n) LIBNS_OPEN_ ## n
+#define SYS_CLOSE(n) LIBNS_CLOSE_ ## n
+#define SYSCAT(a, b) a ## b
+#define SYS_OPEN_CALL(n) SYSCAT(LIBNS_OPEN_, n)
+#define SYS_CLOSE_CALL(n) SYSCAT(LIBNS_CLOSE_, n)
+#define REV(a, b) b ## a
+#define SYS_OPEN_REV(n) REV(n, LIBNS_OPEN_)
+#define SYS_CLOSE_REV(n) REV(n, LIBNS_CLOSE_)
+#endif
+",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_b.join("cfgplat.h"),
+        "#ifndef CFGPLAT_H\n#define CFGPLAT_H\n#define plat_note\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        inc_reenter.join("x.h"),
+        "#ifndef X_H\n#define X_H\nvoid a();\nvoid other();\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(inc_nonbnd.join("x.h"), "#ifndef X_H\n#define X_H\nextern \"C\"\n#endif\n")
+        .unwrap();
+    std::fs::write(
+        inc_ctrl.join("lib_ns.h"),
+        "#ifndef LIB_NS_BEGIN\n#define LIB_NS_BEGIN namespace lib {\n#define LIB_NS_END }\n#endif\n",
+    )
+    .unwrap();
+
+    let isys_p = format!("-isystem{}", sys_p.display());
+    let isys_b = format!("-isystem{}", sys_b.display());
+
+    let check_refusal = |label: &str,
+                         src: &str,
+                         flag_sets: &[Vec<String>],
+                         certify_before: Option<(&str, Option<&str>)>,
+                         refuse_before: &str| {
+        for flags in flag_sets {
+            let frefs: Vec<&str> = flags.iter().map(String::as_str).collect();
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, &frefs);
+            }
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(dir.as_ref(), compat, &frefs, src, scope, |u| {
+                        if let Some((anchor, expected_ns)) = certify_before {
+                            let p = u.at(after(src, anchor)).unwrap_or_else(|e| {
+                                panic!("{label} {frefs:?} {compat} {scope:?} certify_before: {e:?}")
+                            });
+                            assert_eq!(
+                                u.name(Some(p.opening)),
+                                expected_ns,
+                                "{label} {frefs:?} {compat} {scope:?} certify_before opening"
+                            );
+                        }
+                        let got = u.at(before(src, refuse_before));
+                        assert!(
+                            got.is_err(),
+                            "{label} {frefs:?} {compat} {scope:?} expected refusal, got {got:?}"
+                        );
+                    });
+                }
+            }
+        }
+    };
+
+    // 1. Unbalanced `(` in a fixed macro body makes the name unstable.
+    let unbal_paren_src = "\
+#include \"frame.h\"
+#define OPEN ID (
+namespace legacy {
+void keep1();
+OPEN SEL ) (namespace q {, })
+void a();
+void other();
+D(})
+}
+";
+    check_refusal(
+        "unbalanced_paren_fixed_macro",
+        unbal_paren_src,
+        &[vec!["-DALT".into()], vec!["-UALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 2. Platform paste with a non-parameter identifier operand (`PREFIX_ ## n`).
+    let plat_ident_paste_src = "\
+#include <sysver.h>
+#ifdef ALT
+#define LIBNS_OPEN_1 namespace shifted {
+#define LIBNS_CLOSE_1 }
+#else
+#define LIBNS_OPEN_1
+#define LIBNS_CLOSE_1
+#endif
+namespace legacy {
+void keep1();
+SYS_OPEN(1)
+void a();
+void other();
+SYS_CLOSE(1)
+}
+";
+    check_refusal(
+        "platform_paste_ident_operand",
+        plat_ident_paste_src,
+        &[vec![isys_p.clone()], vec![isys_p.clone(), "-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 2b. Platform body passing non-parameter identifier to LHS of `SYSCAT(PREFIX_, n)`.
+    let plat_call_lhs_src = "\
+#include <sysver.h>
+#ifdef ALT
+#define LIBNS_OPEN_1 namespace shifted {
+#define LIBNS_CLOSE_1 }
+#else
+#define LIBNS_OPEN_1
+#define LIBNS_CLOSE_1
+#endif
+namespace legacy {
+void keep1();
+SYS_OPEN_CALL(1)
+void a();
+void other();
+SYS_CLOSE_CALL(1)
+}
+";
+    check_refusal(
+        "platform_paste_syscat_lhs_ident",
+        plat_call_lhs_src,
+        &[vec![isys_p.clone()], vec![isys_p.clone(), "-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 2c. Platform body passing non-parameter identifier to reversed LHS `REV(n, PREFIX_)`.
+    let plat_rev_lhs_src = "\
+#include <sysver.h>
+#ifdef ALT
+#define LIBNS_OPEN_1 namespace shifted {
+#define LIBNS_CLOSE_1 }
+#else
+#define LIBNS_OPEN_1
+#define LIBNS_CLOSE_1
+#endif
+namespace legacy {
+void keep1();
+SYS_OPEN_REV(1)
+void a();
+void other();
+SYS_CLOSE_REV(1)
+}
+";
+    check_refusal(
+        "platform_paste_rev_lhs_ident",
+        plat_rev_lhs_src,
+        &[vec![isys_p.clone()], vec![isys_p, "-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 2d. `<sys/cdefs.h>` `__CONCAT` passed as higher-order macro argument `m`.
+    let cdefs_higher_order_src = "\
+#include <sys/cdefs.h>
+#ifdef ALT
+#define VER v2
+#else
+#define VER v1
+#endif
+#define BEGIN_v1
+#define BEGIN_v2 namespace shifted {
+#define END_v1
+#define END_v2 }
+#define APPLY2(m, a, b) m(a, b)
+namespace legacy {
+void keep1();
+APPLY2(__CONCAT, BEGIN_, VER)
+void a();
+void other();
+APPLY2(__CONCAT, END_, VER)
+}
+";
+    check_refusal(
+        "platform_paste_cdefs_concat_as_arg",
+        cdefs_higher_order_src,
+        &[vec!["-UALT".into()], vec!["-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 2e. Empty argument to LHS-of-`##` macro (`INT64_C()` pastes empty + `L` -> identifier `L`).
+    let empty_lhs_paste_src = "\
+#include <cstdint>
+namespace legacy {
+void keep1();
+int L = 0;
+int x = INT64_C();
+void other();
+}
+";
+    check_refusal(
+        "platform_paste_empty_lhs_arg",
+        empty_lhs_paste_src,
+        &[vec![]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 3. `__VA_OPT__` interior must be nested on its own (`{ __VA_OPT__( } )`).
+    let va_opt_interior_src = "\
+#include \"frame.h\"
+#define OPENV(...) namespace q { __VA_OPT__( } )
+namespace legacy {
+void keep1();
+OPENV(K(~))
+void a();
+void other();
+D(})
+}
+";
+    check_refusal(
+        "va_opt_unbalanced_interior",
+        va_opt_interior_src,
+        &[vec!["-DALT".into()], vec!["-UALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 4a. Unstable neutral macro ending the previous sibling before a namespace head (H3).
+    let prev_sib_head_src = "\
+#ifdef ALT
+#define END ; extern \"C\"
+#else
+#define END ;
+#endif
+void keep0();
+void keep1() END
+namespace legacy {
+void a();
+void other();
+}
+void user() { legacy::a(); legacy::other(); }
+";
+    check_refusal(
+        "unstable_macro_ends_prev_sibling_head",
+        prev_sib_head_src,
+        &[vec![], vec!["-DALT".into()]],
+        Some(("void keep0();", None)),
+        "void other();",
+    );
+
+    // 4b. Unstable neutral macro ending the previous sibling before `at` (H3).
+    let prev_sib_at_src = "\
+#ifdef ALT
+#define END ; extern \"C\"
+#else
+#define END ;
+#endif
+namespace legacy {
+void keep0();
+void keep1() END
+void other();
+void a();
+}
+void user() { legacy::a(); legacy::other(); }
+";
+    check_refusal(
+        "unstable_macro_ends_prev_sibling_at",
+        prev_sib_at_src,
+        &[vec![], vec!["-DALT".into()]],
+        Some(("void keep0();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 5. Guarded header entered inside an open non-guard arm with a second `#include`.
+    let cond_guarded_second_inc_src = "\
+void top_keep();
+#ifndef ALT
+#include \"inc_reenter/x.h\"
+#endif
+namespace outer {
+void keep1();
+#include \"inc_reenter/x.h\"
+}
+";
+    let reenter_x_src = "#ifndef X_H\n#define X_H\nvoid a();\nvoid other();\n#endif\n";
+    for flags in [vec![], vec!["-DALT".to_owned()]] {
+        let frefs: Vec<&str> = flags.iter().map(String::as_str).collect();
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), cond_guarded_second_inc_src, &frefs);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(
+                    dir.as_ref(),
+                    compat,
+                    &frefs,
+                    cond_guarded_second_inc_src,
+                    scope,
+                    |u| {
+                        let p_top = u
+                            .at(after(cond_guarded_second_inc_src, "void top_keep();"))
+                            .unwrap_or_else(|e| {
+                                panic!("second_inc top {frefs:?} {compat} {scope:?}: {e:?}")
+                            });
+                        assert_eq!(u.name(Some(p_top.opening)), None);
+                        // Query inside `inc_reenter/x.h` right before `void other();`.
+                        let x_file = u.file("inc_reenter/x.h");
+                        let got = u.check(x_file, before(reenter_x_src, "void other();"));
+                        assert!(
+                            got.is_err(),
+                            "second_inc {frefs:?} {compat} {scope:?}: expected refusal inside x.h, got {got:?}"
+                        );
+                    },
+                );
+            }
+        }
+    }
+
+    // 6. Guard-skipped `#include` in gap `G` whose entered instance does not end at a boundary.
+    let guard_skipped_non_boundary_src = "\
+void top_keep();
+#ifndef ALT
+#include \"inc_nonbnd/x.h\"
+int q();
+#endif
+int z();
+#include \"inc_nonbnd/x.h\"
+namespace legacy {
+void a();
+void other();
+}
+void user() { legacy::a(); }
+";
+    check_refusal(
+        "guard_skipped_non_boundary_include_in_gap",
+        guard_skipped_non_boundary_src,
+        &[vec![], vec!["-DALT".into()]],
+        Some(("void top_keep();", None)),
+        "void other();",
+    );
+
+    // 7. Controlling macro with non-empty body / used in running text is not a confirmed guard.
+    let unconfirmed_guard_src = "\
+void top_keep();
+#include \"inc_ctrl/lib_ns.h\"
+LIB_NS_BEGIN
+void a();
+void other();
+LIB_NS_END
+";
+    check_refusal(
+        "unconfirmed_non_empty_guard_header",
+        unconfirmed_guard_src,
+        &[
+            vec![],
+            vec![
+                "-DLIB_NS_BEGIN=namespace lib { inline namespace v2 {".into(),
+                "-DLIB_NS_END=} }".into(),
+            ],
+        ],
+        Some(("void top_keep();", None)),
+        "void other();",
+    );
+
+    // 8. Platform-defined identifier before `(` inside mention groups does NOT shield B2.
+    let plat_before_lparen_src = "\
+#include <cfgplat.h>
+#define ID(x) x
+#define FIRST(a, b) a
+#define SECOND(a, b) b
+namespace legacy {
+void keep1();
+#ifdef ALT
+ID(FIRST plat_note (namespace q {, }))
+#endif
+void a();
+void other();
+#ifdef ALT
+ID(SECOND plat_note ({, }))
+#endif
+}
+";
+    check_refusal(
+        "platform_def_before_lparen_not_shielded",
+        plat_before_lparen_src,
+        &[vec![isys_b.clone(), "-DALT".into()], vec![isys_b, "-UALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 9. Bare `#if TAG` with no read definition makes `TAG` open.
+    let if_tag_src = "\
+#if TAG
+#error tag set
+#endif
+namespace legacy {
+void keep1();
+void TAG(int);
+void a();
+void other();
+#if TAG
+#endif
+}
+";
+    check_refusal(
+        "bare_if_tag_without_def",
+        if_tag_src,
+        &[vec![], vec!["-DTAG(x)=TAG(x); } namespace shifted { void z()".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 10. GNU named variadic (`args...`) counts as variadic for `cc` / B3.
+    let named_variadic_src = "\
+#include \"frame.h\"
+#define NSN(args...) namespace q { args }
+namespace legacy {
+void keep1();
+APPLY(SEL, NSN(,))
+void a();
+void other();
+D(})
+}
+";
+    check_refusal(
+        "gnu_named_variadic_rescan",
+        named_variadic_src,
+        &[vec!["-DALT".into()], vec!["-UALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 11. Platform name tested in user text or `-U`'d on command line is open.
+    let tested_plat_src = "\
+#include <cstddef>
+#ifdef NULL
+#endif
+namespace legacy {
+void keep1();
+void* p = NULL;
+void other();
+}
+";
+    check_refusal(
+        "platform_name_tested_in_user_text",
+        tested_plat_src,
+        &[vec![]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let undef_plat_use_src = "\
+#include <cstdint>
+namespace legacy {
+void keep1();
+long long v = INT64_MAX;
+void other();
+}
+";
+    check_refusal(
+        "platform_name_cmdline_undef",
+        undef_plat_use_src,
+        &[vec!["-UINT64_MAX".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 12. Group extent by parentheses alone: unstable identifier after `( { ) }` is still seen.
+    let paren_extent_src = "\
+#define ID(x) x
+#define DROP(x)
+#ifdef ALT
+#define U 1
+#else
+#define U 2
+#endif
+namespace legacy {
+void keep1();
+DROP(( { ) } U)
+void a();
+void other();
+}
+";
+    check_refusal(
+        "group_extent_by_parens_alone",
+        paren_extent_src,
+        &[vec!["-UALT".into()], vec!["-DALT".into()]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+}
+
+/// WP-5217: positive certifications for balanced conditional macros, `do/while`,
+/// statement-level variadics, platform export ladders, stable scope pairs,
+/// standard platform macros (`NULL`, `assert`, `errno`, `EOF`, `stdout`,
+/// `INT64_MAX`, `INT32_C(5)`), and shielding groups (`LOG("x", f({1, 2}))`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_positives_and_platform_macros() {
+    let dir = scratch::scratch("wp5217-positives");
+    let sys_dir = dir.join("sys");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(
+        dir.join("guarded.h"),
+        "#ifndef GUARDED_POS_H\n#define GUARDED_POS_H\nvoid g_fn();\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("once_hdr.h"), "#pragma once\nvoid o_fn();\n").unwrap();
+    std::fs::write(
+        sys_dir.join("plat_export.h"),
+        "\
+#ifndef PLAT_EXPORT_H
+#define PLAT_EXPORT_H
+#ifdef _WIN32
+#define PLAT_API __declspec(dllexport)
+#elif defined(__GNUC__)
+#define PLAT_API __attribute__((visibility(\"default\")))
+#else
+#define PLAT_API
+#endif
+#endif
+",
+    )
+    .unwrap();
+    let isystem_flag = format!("-isystem{}", sys_dir.display());
+
+    let check_certifies = |label: &str,
+                           src: &str,
+                           flag_sets: &[Vec<String>],
+                           anchor: &str,
+                           expected_ns: Option<&str>| {
+        for flags in flag_sets {
+            let frefs: Vec<&str> = flags.iter().map(String::as_str).collect();
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, &frefs);
+            }
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(dir.as_ref(), compat, &frefs, src, scope, |u| {
+                        let p = u.at(before(src, anchor)).unwrap_or_else(|e| {
+                            panic!("{label} {frefs:?} {compat} {scope:?}: expected Ok, got {e:?}")
+                        });
+                        assert_eq!(
+                            u.name(Some(p.opening)),
+                            expected_ns,
+                            "{label} {frefs:?} {compat} {scope:?} opening"
+                        );
+                    });
+                }
+            }
+        }
+    };
+
+    // 1. Confirmed include guard and `#pragma once`.
+    let guards_src = "\
+#include \"guarded.h\"
+#include \"once_hdr.h\"
+#include \"guarded.h\"
+#include \"once_hdr.h\"
+namespace legacy {
+void a();
+void other();
+}
+";
+    check_certifies(
+        "guards_and_pragma_once",
+        guards_src,
+        &[vec![]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    // 2. `LOG` defined both ways under `#ifdef DEBUG` (both bodies satisfy Rule B).
+    let log_src = "\
+#ifdef DEBUG
+#define LOG(msg, v) ((void)(msg), (void)(v))
+#else
+#define LOG(msg, v) ((void)0)
+#endif
+namespace legacy {
+void use() { LOG(\"hi\", 42); }
+void other();
+}
+";
+    check_certifies(
+        "conditional_log_both_satisfy_b",
+        log_src,
+        &[vec![], vec!["-DDEBUG".into()]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    // 3. `do { ... } while (0)` conditional macro body.
+    let do_while_src = "\
+#ifdef DEBUG
+#define TRACE(x) do { int _t = (x); (void)_t; } while (0)
+#else
+#define TRACE(x) do { } while (0)
+#endif
+namespace legacy {
+void use(int n) { TRACE(n); }
+void other();
+}
+";
+    check_certifies(
+        "do_while_zero_body",
+        do_while_src,
+        &[vec![], vec!["-DDEBUG".into()]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    // 4. `do { if (on) { __VA_ARGS__; } } while (false)` used as a statement (cc, not in group).
+    let stmt_variadic_src = "\
+#ifdef DEBUG
+#define DBG_RUN(on, ...) do { if (on) { __VA_ARGS__; } } while (false)
+#else
+#define DBG_RUN(on, ...) do { } while (false)
+#endif
+namespace legacy {
+void ping();
+void use(bool b) { DBG_RUN(b, ping()); }
+void other();
+}
+";
+    check_certifies(
+        "statement_level_variadic_do_while",
+        stmt_variadic_src,
+        &[vec![], vec!["-DDEBUG".into()]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    // 5. Platform ladder for export/attribute macro.
+    let plat_ladder_src = "\
+#include <plat_export.h>
+namespace legacy {
+PLAT_API void exported();
+void other();
+}
+";
+    check_certifies(
+        "platform_export_attribute_ladder",
+        plat_ladder_src,
+        &[vec![isystem_flag]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    // 6. Stable unconditional scope macro pair.
+    let stable_pair_src = "\
+#define BEGIN_V namespace v1 {
+#define END_V }
+namespace legacy {
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+    check_certifies("stable_scope_pair", stable_pair_src, &[vec![]], "void other();", Some("v1"));
+
+    // 7. Standard platform macros: `NULL`, `assert`, `errno`, `EOF`, `stdout`,
+    //    `INT64_MAX`, `INT32_C(5)`, `INT64_C(5)`, `assert(p != NULL && n < INT64_MAX)`,
+    //    `#define MYASSERT(x) assert(x)`, and shielding `LOG("x", f({1, 2}))`.
+    let std_null_src =
+        "#include <cstddef>\nnamespace legacy {\nvoid* p = NULL;\nvoid other();\n}\n";
+    check_certifies("platform_null", std_null_src, &[vec![]], "void other();", Some("legacy"));
+
+    let std_assert_src = "#include <cassert>\nnamespace legacy {\nvoid f(int x) { assert(x > 0); }\nvoid other();\n}\n";
+    check_certifies(
+        "platform_assert",
+        std_assert_src,
+        &[vec![], vec!["-DNDEBUG".into()]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    let std_errno_src =
+        "#include <cerrno>\nnamespace legacy {\nint get_e() { return errno; }\nvoid other();\n}\n";
+    check_certifies("platform_errno", std_errno_src, &[vec![]], "void other();", Some("legacy"));
+
+    let std_eof_stdout_src = "#include <cstdio>\nnamespace legacy {\nint chk() { return stdout != nullptr ? EOF : 0; }\nvoid other();\n}\n";
+    check_certifies(
+        "platform_eof_and_stdout",
+        std_eof_stdout_src,
+        &[vec![]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    let std_stdint_src = "\
+#include <cstdint>
+namespace legacy {
+int64_t a = INT64_MAX;
+int32_t b = INT32_C(5);
+int64_t c = INT64_C(5);
+int64_t d = INT64_C(-1);
+uint64_t e = UINT64_C(5);
+void other();
+}
+";
+    check_certifies(
+        "platform_stdint_limits_and_c_macros",
+        std_stdint_src,
+        &[vec![]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    let std_assert_combo_src = "\
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#define MYASSERT(x) assert(x)
+namespace legacy {
+void chk(const void* p, int64_t n) {
+  assert(p != NULL && n < INT64_MAX);
+  MYASSERT(n >= 0);
+}
+void other();
+}
+";
+    check_certifies(
+        "platform_assert_combo_and_wrapper",
+        std_assert_combo_src,
+        &[vec![], vec!["-DNDEBUG".into()]],
+        "void other();",
+        Some("legacy"),
+    );
+
+    let shielding_call_src = "\
+#ifdef DEBUG
+#define LOG(msg, val) ((void)(msg), (void)(val))
+#else
+#define LOG(msg, val) ((void)0)
+#endif
+struct Pair { int a; int b; };
+int f(Pair p);
+namespace legacy {
+void use() { LOG(\"x\", f({1, 2})); }
+void other();
+}
+";
+    check_certifies(
+        "shielding_plain_call_braced_init",
+        shielding_call_src,
+        &[vec![], vec!["-DDEBUG".into()]],
+        "void other();",
+        Some("legacy"),
+    );
+}
+
+/// WP-5217: assumption pins (explicitly documenting the spec assumption each
+/// case pins), documented over-refusals, and Fact F pins.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_assumption_pins_over_refusals_and_fact_f() {
+    let dir = scratch::scratch("wp5217-pins-and-overrefusals");
+    let sys_dir = dir.join("sys");
+    let sys_a = dir.join("sysA");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::create_dir_all(&sys_a).unwrap();
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    // System headers for A2' assumption pins and system-header TEST over-refusal.
+    std::fs::write(
+        sys_dir.join("alt_cfg.h"),
+        "#ifndef ALT_CFG_H\n#define ALT_CFG_H\n#define BEGIN_V namespace shifted {\n#define END_V }\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("def_cfg.h"),
+        "#ifndef DEF_CFG_H\n#define DEF_CFG_H\n#define BEGIN_V\n#define END_V\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_form1.h"),
+        "#ifndef PLAT_FORM1_H\n#define PLAT_FORM1_H\n#ifdef ALT\n#include <alt_cfg.h>\n#else\n#define BEGIN_V\n#define END_V\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_form2.h"),
+        "#ifndef PLAT_FORM2_H\n#define PLAT_FORM2_H\n#if defined(ALT)\n#include <alt_cfg.h>\n#else\n#include <def_cfg.h>\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("plat_form3.h"),
+        "#ifndef PLAT_FORM3_H\n#define PLAT_FORM3_H\n#ifdef ALT\n#define CFG_HDR <alt_cfg.h>\n#else\n#define CFG_HDR <def_cfg.h>\n#endif\n#include CFG_HDR\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        sys_dir.join("sys_test.h"),
+        "#ifndef SYS_TEST_H\n#define SYS_TEST_H\n#define TEST(a, b) void a ## _ ## b()\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(sys_a.join("cfgplat.h"), "#ifndef CFGPLAT_H\n#define CFGPLAT_H\n#endif\n")
+        .unwrap();
+    std::fs::write(
+        dir.join("a_guarded.h"),
+        "#ifndef A_H\n#define A_H\n#define BEGIN_V namespace v1 {\n#define END_V }\n#endif\n",
+    )
+    .unwrap();
+    let empty_inc = dir.join("empty_inc.h");
+    std::fs::write(&empty_inc, "#define BEGIN_V\n#define END_V\n").unwrap();
+    std::fs::write(dir.join("factf_inc.h"), "#define G(x) 1\nint G\n").unwrap();
+
+    let isys = format!("-isystem{}", sys_dir.display());
+    let isys_a = format!("-isystem{}", sys_a.display());
+    let inc_empty = format!("-include{}", empty_inc.display());
+
+    let check_certifies =
+        |label: &str, src: &str, flags: &[String], anchor: &str, expected_ns: Option<&str>| {
+            let frefs: Vec<&str> = flags.iter().map(String::as_str).collect();
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, &frefs);
+            }
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(dir.as_ref(), compat, &frefs, src, scope, |u| {
+                        let p = u.at(before(src, anchor)).unwrap_or_else(|e| {
+                            panic!("{label} {frefs:?} {compat} {scope:?}: expected Ok, got {e:?}")
+                        });
+                        assert_eq!(
+                            u.name(Some(p.opening)),
+                            expected_ns,
+                            "{label} {frefs:?} {compat} {scope:?} opening"
+                        );
+                    });
+                }
+            }
+        };
+
+    let check_refuses = |label: &str, src: &str, flags: &[String], anchor: &str| {
+        let frefs: Vec<&str> = flags.iter().map(String::as_str).collect();
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &frefs);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &frefs, src, scope, |u| {
+                    let got = u.at(before(src, anchor));
+                    assert!(
+                        got.is_err(),
+                        "{label} {frefs:?} {compat} {scope:?}: expected refusal, got {got:?}"
+                    );
+                });
+            }
+        }
+    };
+
+    // --- Assumption pins ---
+
+    // Assumption pin (A2'): "A name defined only by platform text is trusted
+    // when no read definition breaks B, also when another configuration's
+    // platform text defines it differently."
+    for (label, hdr) in [
+        ("assumption_pin_a2_platform_form1", "plat_form1.h"),
+        ("assumption_pin_a2_platform_form2", "plat_form2.h"),
+        ("assumption_pin_a2_platform_form3", "plat_form3.h"),
+    ] {
+        let src = format!(
+            "#include <{hdr}>\nnamespace legacy {{\nvoid keep1();\nBEGIN_V\nvoid a();\nvoid other();\nEND_V\n}}\n"
+        );
+        check_certifies(
+            label,
+            &src,
+            &[isys.clone(), "-UALT".into()],
+            "void other();",
+            Some("legacy"),
+        );
+    }
+
+    // Assumption pin (A3'): "A `-D` of a name this run does not define and user
+    // text never tests is outside A3'."
+    let pin_a3_untested_src = "\
+#if BEGIN_V_SET
+#else
+#define BEGIN_V
+#define END_V
+#endif
+namespace legacy {
+void keep1();
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+    check_certifies(
+        "assumption_pin_a3_untested_name",
+        pin_a3_untested_src,
+        &[],
+        "void other();",
+        Some("legacy"),
+    );
+
+    // Assumption pin (A4): "`-D` of a guard macro is outside A4."
+    let pin_a4_guard_src = "\
+#include \"a_guarded.h\"
+namespace legacy {
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+    check_certifies(
+        "assumption_pin_a4_confirmed_guard_hot_macro",
+        pin_a4_guard_src,
+        &[],
+        "void other();",
+        Some("v1"),
+    );
+
+    // Assumption pin (A3'): "Another forced-include file is outside A3'."
+    let pin_a3_empty_inc_src = "\
+namespace legacy {
+void keep1();
+BEGIN_V
+void a();
+void other();
+END_V
+}
+";
+    check_certifies(
+        "assumption_pin_a3_empty_forced_include",
+        pin_a3_empty_inc_src,
+        &[inc_empty],
+        "void other();",
+        Some("legacy"),
+    );
+
+    // Assumption pin (A2'(iii)): "An identifier with no read definition directly
+    // before `(` inside a mention's groups is not a macro in C'."
+    let pin_a2_undef_before_lparen_src = "\
+#include <cfgplat.h>
+#define ID(x) x
+#define FIRST(a, b) a
+#define SECOND(a, b) b
+namespace legacy {
+void keep1();
+#ifdef ALT
+ID(FIRST plat_note (namespace q {, }))
+#endif
+void a();
+void other();
+#ifdef ALT
+ID(SECOND plat_note ({, }))
+#endif
+}
+";
+    check_certifies(
+        "assumption_pin_a2_iii_undef_before_lparen",
+        pin_a2_undef_before_lparen_src,
+        &[isys_a],
+        "void other();",
+        Some("legacy"),
+    );
+
+    // --- Documented over-refusals ---
+
+    let over_mylib_api = "\
+#ifndef MYLIB_API
+#define MYLIB_API
+#endif
+namespace legacy {
+MYLIB_API void f();
+void other();
+}
+";
+    check_refuses("over_refusal_ifndef_mylib_api", over_mylib_api, &[], "void other();");
+
+    let over_stable_cat = "\
+#define CAT(a, b) a ## b
+namespace legacy {
+int CAT(foo, bar);
+void other();
+}
+";
+    check_refuses("over_refusal_stable_user_cat", over_stable_cat, &[], "void other();");
+
+    let over_sys_test = "\
+#include <sys_test.h>
+namespace legacy {
+TEST(foo, bar);
+void other();
+}
+";
+    check_refuses("over_refusal_sys_test_paste", over_sys_test, &[isys], "void other();");
+
+    let over_assert_brace = "\
+#ifdef DEBUG
+#define CHECK(...) ((void)(__VA_ARGS__))
+#else
+#define CHECK(...) ((void)0)
+#endif
+struct T { int a; int b; bool operator==(const T&) const = default; };
+namespace legacy {
+void f(T x) { CHECK(x == T{1, 2}); }
+void other();
+}
+";
+    check_refuses("over_refusal_macro_braced_init", over_assert_brace, &[], "void other();");
+
+    let over_assert_paren_brace = "\
+#include <cassert>
+struct T { int a; int b; bool operator==(const T&) const = default; };
+namespace legacy {
+void f(T x) { assert((x == T{1, 2})); }
+void other();
+}
+";
+    check_refuses(
+        "over_refusal_assert_paren_braced_init",
+        over_assert_paren_brace,
+        &[],
+        "void other();",
+    );
+
+    let over_data_dir = "\
+namespace legacy {
+const char* p = DATA_DIR;
+void other();
+}
+";
+    check_refuses(
+        "over_refusal_cmdline_data_dir",
+        over_data_dir,
+        &["-DDATA_DIR=\"/tmp\"".into()],
+        "void other();",
+    );
+
+    let over_undef_min = "\
+#ifdef min
+#undef min
+#endif
+namespace legacy {
+int min(int a, int b);
+int x = min(1, 2);
+void other();
+}
+";
+    check_refuses("over_refusal_ifdef_undef_min_shim", over_undef_min, &[], "void other();");
+
+    // --- Fact F pins ---
+    // "A function-like macro is invoked only when `(` is the next raw token of
+    // the same file; a directive line or the end of the file ends the search."
+    let fact_f_dir_src = "\
+#define F(x) 1
+int F
+#ifdef ALT
+(2)
+#endif
+;
+void other();
+";
+    check_certifies(
+        "fact_f_directive_breaks_lparen_default",
+        fact_f_dir_src,
+        &[],
+        "void other();",
+        None,
+    );
+    check_certifies(
+        "fact_f_directive_breaks_lparen_alt",
+        fact_f_dir_src,
+        &["-DALT".into()],
+        "void other();",
+        None,
+    );
+
+    let fact_f_eof_src = "\
+#include \"factf_inc.h\"
+(2);
+void other();
+";
+    check_certifies("fact_f_file_end_breaks_lparen", fact_f_eof_src, &[], "void other();", None);
+}

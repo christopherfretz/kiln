@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use kiln_lex::{Interner, Symbol};
-use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::fx::FxHashMap;
 use kiln_source::{ExpansionKind, FileId, FileOrigin, Loc, SourceManager, Span};
 
 use kiln_snap::Snap;
@@ -1346,14 +1346,6 @@ pub struct PpRecord {
     pub(crate) predef_tail: Option<(FileId, u32)>,
     va_opt: Symbol,
     conds: Vec<Conditional>,
-    /// Distinct identifiers produced live by `##` token pasting in this
-    /// translation unit (spec/pp.md "Preprocessing record", WP-5217).
-    /// Recorded in both `Full` and `Structure` scopes and carried across PCH
-    /// snapshots.
-    pasted_idents: Vec<Symbol>,
-    /// Fast deduplication set for `pasted_idents`; rebuilt on snapshot restore.
-    #[snap(skip)]
-    pasted_ident_set: FxHashSet<Symbol>,
     /// Previous main files replaced by [`crate::Preprocessor::enter_next_main_file`]
     /// (e.g. a snapshot-restored prefix file; WP-5217).
     prefix_main_files: Vec<FileId>,
@@ -1561,8 +1553,6 @@ record_methods! {
             predef_tail: None,
             va_opt,
             conds: Vec::new(),
-            pasted_idents: Vec::new(),
-            pasted_ident_set: FxHashSet::default(),
             prefix_main_files: Vec::new(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
@@ -1662,20 +1652,6 @@ record_methods! {
         {
             x.next |= TOP_BIT;
         }
-    }
-
-    /// Records an identifier produced live by `##` token pasting (WP-5217).
-    pub(crate) fn push_pasted_ident(&mut self, name: Symbol) {
-        if self.pasted_ident_set.insert(name) {
-            self.pasted_idents.push(name);
-        }
-    }
-
-    /// Rebuilds non-snapshotted pasted-identifier deduplication set after
-    /// snapshot restore (WP-5217).
-    pub(crate) fn rebuild_pasted_ident_set(&mut self) {
-        self.pasted_ident_set.clear();
-        self.pasted_ident_set.extend(self.pasted_idents.iter().copied());
     }
 
     /// Records a prior main file before `enter_next_main_file` replaces
@@ -2293,14 +2269,6 @@ record_methods! {
             .map(|(i, _)| CondIx(i as u32))
     }
 
-    /// Distinct identifiers produced live by `##` token pasting in this
-    /// translation unit (spec/pp.md "Preprocessing record", WP-5217).
-    /// Recorded in both `Full` and `Structure` scopes and carried across PCH
-    /// snapshots.
-    pub fn pasted_idents(&self) -> &[Symbol] {
-        &self.pasted_idents
-    }
-
     /// Prior main files replaced by
     /// [`crate::Preprocessor::enter_next_main_file`] (e.g. a snapshot-restored
     /// prefix file; WP-5217).
@@ -2599,8 +2567,6 @@ record_methods! {
             + self.undefs.capacity() * size_of::<Undef>()
             + self.by_ptr.capacity() * (size_of::<(usize, DefIx)>() + 1)
             + self.conds.capacity() * size_of::<Conditional>()
-            + self.pasted_idents.capacity() * size_of::<Symbol>()
-            + self.pasted_ident_set.capacity() * (size_of::<Symbol>() + 1)
             + self.prefix_main_files.capacity() * size_of::<FileId>()
             + self.incs.capacity() * size_of::<Inclusion>()
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()

@@ -1069,7 +1069,6 @@ impl Preprocessor<'_, '_> {
     /// Pastes `lhs` with the tokens after the `##` at `s[*idx]`, repeatedly
     /// while another `##` follows (clang `pasteTokens`). On return `*idx`
     /// is the index of the first token not consumed.
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn paste(
         &mut self,
         s: &[PpTok],
@@ -1178,9 +1177,6 @@ impl Preprocessor<'_, '_> {
         }
         if let Some(name) = lhs.ident() {
             self.macro_history_name(l, name);
-            if !invalid && let Some(r) = self.record.as_deref_mut() {
-                r.push_pasted_ident(name);
-            }
         }
         lhs
     }

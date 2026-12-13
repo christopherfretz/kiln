@@ -119,7 +119,6 @@ record_methods! {
         for (i, image) in self.images.iter().enumerate() {
             self.image_by_file.extend(image.files.iter().map(|&file| (file, i)));
         }
-        self.rebuild_pasted_ident_set();
     }
 
     /// The named causes match `RESTORED` (WP-5043), and the carried fate
@@ -220,7 +219,6 @@ record_methods! {
     /// whether a file id is allocated and a symbol interned; `def` checks a
     /// definition the macro table does not hold. The named causes and the
     /// fate logs are [`Self::check_restored_and_fates`]'s.
-    #[allow(clippy::too_many_lines)]
     fn check(
         &self,
         file: &dyn Fn(FileId) -> bool,
@@ -323,10 +321,7 @@ record_methods! {
             .chain(self.prefix_main_files.iter())
             .chain(self.predef_tail.iter().map(|t| &t.0));
         let image_files = self.images.iter().flat_map(|m| m.files.iter());
-        if !files.chain(image_files).all(|&f| file(f))
-            || !sym(self.va_opt)
-            || !self.pasted_idents.iter().all(|&s| sym(s))
-        {
+        if !files.chain(image_files).all(|&f| file(f)) || !sym(self.va_opt) {
             return Err("a file id or symbol of the record is not allocated");
         }
         self.s3.check(nd, ne, nc, ni, nl, sym, file)

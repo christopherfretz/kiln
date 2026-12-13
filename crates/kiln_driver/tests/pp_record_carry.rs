@@ -1889,10 +1889,10 @@ fn wp5181_pch_snapshot_carries_probe_skipped_lookups() {
     }
 }
 
-/// WP-5217: PCH snapshot restore and header replay preserve `pasted_idents`,
-/// `prefix_main_files`, and query-time configuration-scope placement decisions
-/// identically across `-fclang-compat=19` and `-fclang-compat=22` in both
-/// `Full` and `Structure` record scopes.
+/// WP-5217: PCH snapshot restore and header replay preserve `prefix_main_files`
+/// and query-time configuration-scope placement decisions identically across
+/// `-fclang-compat=19` and `-fclang-compat=22` in both `Full` and `Structure`
+/// record scopes.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp5217_pch_snapshot_and_replay_carry_scope_neutrality() {
@@ -2306,37 +2306,25 @@ namespace consumer {
                 .collect();
         let res_p = kiln_driver::front_end::run_front_end("kiln++", &argv_p, opts_p, |fe| {
             let main = fe.main_file.unwrap();
-            let rec = fe.pp.record().unwrap();
-            let pasted: Vec<String> = rec
-                .pasted_idents()
-                .iter()
-                .map(|&s| fe.ast.symbols().as_str(s).to_owned())
-                .collect();
-            (
-                pasted,
-                fe.placement_admissible(main, before_p),
-                fe.placement_admissible(main, after_p),
-            )
+            (fe.placement_admissible(main, before_p), fe.placement_admissible(main, after_p))
         })
         .unwrap();
         assert_eq!(res_p.errors, 0, "{compat} paste");
         assert_eq!(res_p.driver_errors, 0, "{compat} paste");
-        let (pasted, before_res, after_res) = res_p.value.unwrap();
-        assert!(
-            pasted.iter().any(|s| s == "BEGIN_1"),
-            "{compat}: expected BEGIN_1 in pasted_idents, got {pasted:?}"
-        );
+        let (before_res, after_res) = res_p.value.unwrap();
         assert!(
             matches!(
                 before_res,
-                Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. })
+                Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. }
+                    | kiln_driver::PlacementReason::UnknownText)
             ),
             "{compat}: pre_paste.h itself uses CAT(BEGIN_, 1), so before_paste refuses: {before_res:?}"
         );
         assert!(
             matches!(
                 after_res,
-                Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. })
+                Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. }
+                    | kiln_driver::PlacementReason::UnknownText)
             ),
             "{compat}: after_paste must refuse: {after_res:?}"
         );
