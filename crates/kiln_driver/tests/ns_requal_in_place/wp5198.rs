@@ -732,16 +732,7 @@ fn check_negative_certified_and_other_refusals(
         Ok(SplitRedeclarations::Opposite(vec![]))
     );
 
-    let ov_call =
-        ref_in_file(fe, "main.cpp", main, "legacy::split_ov(1)", "legacy::", RefRole::Expr);
-    assert_eq!(
-        respell_admissible_projected(split_session, ov_call, 1, false),
-        Err(R::QualifierUnstable)
-    );
-    assert_eq!(
-        split_session.split_ref_redeclarations(ov_call),
-        Ok(SplitRedeclarations::Opposite(vec![]))
-    );
+    check_split_overload_refs(split_session, fe, main, acme);
 
     let udir_row = ref_in_file(
         fe,
@@ -756,6 +747,32 @@ fn check_negative_certified_and_other_refusals(
         Ok(SplitRedeclarations::Opposite(vec![]))
     );
     move_call
+}
+
+fn check_split_overload_refs(
+    split_session: &RequalSession<'_, '_>,
+    fe: &FrontEnd<'_, '_>,
+    main: &str,
+    acme: kiln_source::symbol::Symbol,
+) {
+    let ov_call =
+        ref_in_file(fe, "main.cpp", main, "legacy::split_ov(1)", "legacy::", RefRole::Expr);
+    assert_eq!(respell_admissible_projected(split_session, ov_call, 1, false), Ok(vec![acme]));
+    assert_eq!(
+        split_session.split_ref_redeclarations(ov_call),
+        Ok(SplitRedeclarations::Opposite(vec![]))
+    );
+
+    let ov_addr =
+        ref_in_file(fe, "main.cpp", main, "&legacy::split_ov;", "&legacy::", RefRole::Expr);
+    assert_eq!(
+        respell_admissible_projected(split_session, ov_addr, 1, false),
+        Err(R::QualifierUnstable)
+    );
+    assert_eq!(
+        split_session.split_ref_redeclarations(ov_addr),
+        Ok(SplitRedeclarations::Opposite(vec![]))
+    );
 }
 
 fn check_non_split_not_applicable(fe: &FrontEnd<'_, '_>, hdr_op: DeclId, move_call: WrittenRefId) {
@@ -850,6 +867,7 @@ namespace legacy {
 int legacy::ool_move(int x) { return x + 3; }
 GlueRet legacy::glue_fn() { return {1}; }
 int call_ov() { return legacy::split_ov(1); }
+int (*ov_ptr)(int) = &legacy::split_ov;
 template<class T> int dep_call(T t) { return f_dep(t); }
 using namespace legacy;
 ";

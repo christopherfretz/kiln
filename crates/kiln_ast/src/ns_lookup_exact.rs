@@ -1400,18 +1400,30 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         qualifier: &[Symbol],
         rooted: bool,
     ) -> Result<Option<NsRef>, NsViewError> {
+        self.lookup_namespace_path_at(at, enclosing, qualifier, rooted, LookupKind::Nested)
+    }
+
+    fn lookup_namespace_path_at(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        qualifier: &[Symbol],
+        rooted: bool,
+        terminal: LookupKind,
+    ) -> Result<Option<NsRef>, NsViewError> {
         let view = &self.view;
         view.take_fail();
         let (scope, lookup_at) = self.edit_scope(at, enclosing)?;
         let limit = LookupLimit::Site(lookup_at);
         let mut current = rooted.then_some(NsRef::Real(view.ast.tu));
-        for &part in qualifier {
+        for (i, &part) in qualifier.iter().enumerate() {
             let part = DeclName::ident(part);
+            let kind = if i + 1 == qualifier.len() { terminal } else { LookupKind::Nested };
             let found = if let Some(ns) = current {
-                self.qualified(ns, part, LookupKind::Nested, limit)
+                self.qualified(ns, part, kind, limit)
             } else {
-                self.prove_no_local_shadow(enclosing, at, part, LookupKind::Nested)?;
-                self.unqualified(scope, part, LookupKind::Nested, limit)
+                self.prove_no_local_shadow(enclosing, at, part, kind)?;
+                self.unqualified(scope, part, kind, limit)
             };
             let found = view.finish(found)?;
             current = self.qualifier_scope(found)?;
@@ -2215,7 +2227,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         if let Some(split) = &self.split {
             return Ok((
-                split.site_scope(view.ast, exact.sm, enclosing, at)?,
+                split.site_scope(self, enclosing, at)?,
                 ExactSite {
                     at,
                     written: at,
@@ -2928,7 +2940,7 @@ impl View<'_, '_> {
             self.refuse(NsViewError::Unanswerable(d));
             return false;
         }
-        (at_end && loc == at) || is_before_in_tu(exact.sm, loc, at)
+        (at_end && loc == exact.sm.expansion_loc(at)) || is_before_in_tu(exact.sm, loc, at)
     }
 
     pub(super) fn added_before(&self, d: DeclId, limit: Option<LookupLimit>) -> bool {
