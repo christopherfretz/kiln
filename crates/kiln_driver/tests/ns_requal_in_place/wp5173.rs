@@ -665,34 +665,17 @@ fn non_macro_directive_ordering_baseline() {
             );
         });
         let base = source.replacen(moved_opening, &moved_opening.replacen("legacy", "acme", 1), 1);
-        clang(
-            &test,
-            compat,
-            &format!(
-                "{}\nint main() {{ return read_keep() != 19; }}\n",
-                base.replacen(ud_line, &format!("using namespace ::acme;\n{ud_line}"), 1)
-            ),
-            Some("ambiguous"),
-        );
+        let before = format!("using namespace ::acme;\n{ud_line}");
         let respelled = "using namespace ::acme;\nusing namespace ::legacy::inner;";
-        clang(
-            &test,
-            compat,
-            &format!(
-                "{}\nint main() {{ return read_keep() != 19; }}\n",
-                base.replacen(ud_line, respelled, 1)
-            ),
-            None,
-        );
-        clang(
-            &test,
-            compat,
-            &format!(
-                "{}\nint main() {{ return read_keep() != 19; }}\n",
-                base.replacen(tail, &format!("using namespace ::acme;\n{tail}"), 1)
-            ),
-            None,
-        );
+        let after = format!("using namespace ::acme;\n{tail}");
+        for (program, diagnostic) in [
+            (base.replacen(ud_line, &before, 1), Some("ambiguous")),
+            (base.replacen(ud_line, respelled, 1), None),
+            (base.replacen(tail, &after, 1), None),
+        ] {
+            let program = format!("{program}\nint main() {{ return read_keep() != 19; }}\n");
+            clang(&test, compat, &program, diagnostic);
+        }
     }
 }
 

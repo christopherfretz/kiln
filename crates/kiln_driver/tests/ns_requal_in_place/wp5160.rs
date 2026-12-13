@@ -952,7 +952,7 @@ int main() { return 1_keep + 1_mv - 5; }
                 Ok(vec![]),
                 "{ctx}",
             );
-            assert_eq!(respell_admissible_projected(session, id, 0, false), Ok(vec![]), "{ctx}",);
+            assert_eq!(respell_admissible_projected(session, id, 0, false), Ok(vec![]), "{ctx}");
             assert_eq!(
                 respell_admissible_projected(session, id, 0, true),
                 Err(RequalReason::NoNameToken),
