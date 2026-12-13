@@ -475,3 +475,55 @@ static_assert(use(Direct{}) == 3);
         });
     }
 }
+
+#[test]
+fn class_using_declarations_require_member_route_evidence() {
+    let dir = scratch("class-using-routes");
+    let path = dir.join("uses.cpp");
+    let src = "
+struct B {
+  struct Ty { struct Inner {}; };
+  template<class> struct Tp {};
+  static constexpr int sf(int) { return 1; }
+};
+struct D : B {
+  using B::Ty;
+  using B::Tp;
+  using B::sf;
+  int g() { Ty x; Tp<char> y; return sf(1) + 0; }
+};
+D::Ty a;
+D::Tp<int> b;
+D::Ty::Inner c;
+decltype(D{})::Ty qualified_by_specifier;
+static_assert(D::sf(2) == 1);
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            for (phrase, name, role) in [
+                ("D::Ty a", "Ty", RefRole::Type),
+                ("D::Tp<int> b", "Tp", RefRole::Template),
+                ("D::Ty::Inner c", "Ty", RefRole::Nns),
+                ("Ty x", "Ty", RefRole::Type),
+                ("Tp<char> y", "Tp", RefRole::Template),
+                ("sf(1)", "sf", RefRole::Expr),
+            ] {
+                let id = at(fe, src, phrase, name, role);
+                assert_eq!(
+                    using_declaration_routes(fe.ast, fe.sm, id, None),
+                    UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin),
+                    "{phrase}",
+                );
+            }
+            let id = at(fe, src, "D::sf(2)", "sf", RefRole::Expr);
+            let (binding, adl) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
+            assert_eq!(chain(fe, &binding), ["D"]);
+            assert_eq!(adl, AdlUsingRoutes::NotUsed);
+
+            let id = at(fe, src, "decltype(D{})::Ty", "Ty", RefRole::Type);
+            let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
+            assert_eq!(chain(fe, &binding), ["D"]);
+        });
+    }
+}

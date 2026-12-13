@@ -17586,8 +17586,9 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   nested-name-specifier or as the target of a using-directive or
   namespace-alias definition (WP-4163);
 - a resolved, unqualified non-function written name found through a
-  using-directive or with a recorded using-shadow, including functional-cast
-  types, type-valued qualifier components, and unscoped enumerators
+  using-directive or with a recorded using-shadow, when the lookup is
+  resolved outside class scope. This includes functional-cast types,
+  type-valued qualifier components, and unscoped enumerators
   (WP-4536, WP-5214);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
@@ -17666,7 +17667,8 @@ namespace or namespace-alias lookup in scope has a route set. Every
 unqualified expression reference to a namespace-scope anonymous-union member
 (including nested anonymous structs/unions inside one) has a route set.
 A resolved unqualified non-function written name reached through a directive
-or with a recorded using-shadow gets its route set from the verified scope walk.
+or with a recorded using-shadow gets its route set from the verified scope walk
+when the lookup is resolved outside class scope.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -18356,6 +18358,15 @@ origins. A raw template candidate can match the specialization it produced.
 Two distinct concrete specializations do not match. Exact macro-spelled
 tokens use their written-reference IDs and the same evidence as file
 tokens. Inexact or unresolved entries answer `Unknown`.
+
+On a `WrittenRef` to a member brought in by a class-scope using-declaration,
+a class-qualified expression or explicit member access can establish the
+origin from complete member routes. Type-valued specifiers such as
+`decltype(e)::` can also supply member routes (§18.16.4, WP-4537). A type,
+template name, or nested-name-specifier with an ordinary class qualifier
+such as `D::` has missing origin evidence. An unqualified use resolved in
+the class, including a call, also has missing origin evidence. Both cases
+give `Unknown(MissingOrigin)` for that using-declaration (WP-5227).
 
 When ADL also finds the selected entity, `Selected` and `Several` give
 the ADL routes separately, in the same chain order. For example, a
