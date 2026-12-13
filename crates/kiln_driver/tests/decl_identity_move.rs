@@ -5,6 +5,7 @@
 
 mod scratch;
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -274,6 +275,64 @@ namespace Alias = legacy;
         let projected = parse(&path, text, compat, |fe| keys(fe, "legacy", true));
         let rewritten = text.replace("legacy", "acme");
         assert_eq!(projected, parse(&path, &rewritten, compat, |fe| keys(fe, "acme", false)));
+    }
+}
+
+#[test]
+fn namespace_selection_refuses_when_placement_exhausts_its_depth_limit() {
+    let dir = scratch("identity-split-depth");
+    let path = dir.join("test.cpp");
+    let names: Vec<_> = (0..46).map(|i| format!("n{i}")).collect();
+    let mut source = String::from("namespace legacy {\n");
+    for name in &names {
+        writeln!(source, "namespace {name} {{").unwrap();
+    }
+    source.push_str("struct C { struct D {}; };\n");
+    source.push_str(&"}\n".repeat(names.len() + 1));
+    let with_friend = source.replace("struct D {}", "struct D { friend void f(D) {} }");
+    let parameter = format!("::legacy::{}::C::D*", names.join("::"));
+    let with_overload = format!(
+        "{source}\nnamespace legacy {{ void f({parameter}); }}\n\
+         namespace acme {{ void f({parameter}); }}\n"
+    );
+
+    for compat in [19, 22] {
+        parse(&path, &source, compat, |fe| {
+            let ast = fe.ast;
+            let legacy = lookup(ast, ast.tu, "legacy");
+            let innermost = names.iter().fold(legacy, |scope, name| lookup(ast, scope, name));
+            let c = lookup(ast, innermost, "C");
+            let d = lookup(ast, c, "D");
+            let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &[legacy], &[]).unwrap();
+
+            let renamed_c = decl_identity_key(ast, fe.sm, c, Some(RENAME)).unwrap();
+            assert_eq!(plan.declaration_key(c).unwrap(), renamed_c);
+            assert_ne!(decl_identity_key(ast, fe.sm, d, Some(RENAME)).unwrap(), plain(fe, d));
+            assert_eq!(plan.declaration_key(d), Err(DeclIdentityMoveError::Unkeyable(d)));
+        });
+
+        parse(&path, &with_friend, compat, |fe| {
+            let ast = fe.ast;
+            let legacy = lookup(ast, ast.tu, "legacy");
+            let name = DeclName::ident(ast.symbols().get("f").unwrap());
+            let f = ast
+                .decls
+                .ids()
+                .find(|&d| ast.decls.function(d).is_some() && ast.decls.get(d).name() == name)
+                .unwrap();
+            let refusal = DeclIdentityMove::new(ast, fe.sm, RENAME, &[legacy], &[]).unwrap_err();
+            assert_eq!(refusal, DeclIdentityMoveError::Unkeyable(ast.entity_key(f)));
+        });
+
+        parse(&path, &with_overload, compat, |fe| {
+            let ast = fe.ast;
+            let legacy = lookup(ast, ast.tu, "legacy");
+            let innermost = names.iter().fold(legacy, |scope, name| lookup(ast, scope, name));
+            let d = lookup(ast, lookup(ast, innermost, "C"), "D");
+            let moved = lookup(ast, legacy, "f");
+            let refusal = DeclIdentityMove::new(ast, fe.sm, RENAME, &[moved], &[]).unwrap_err();
+            assert_eq!(refusal, DeclIdentityMoveError::Unkeyable(d));
+        });
     }
 }
 

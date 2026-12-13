@@ -43,6 +43,8 @@ pub struct NamespaceRename<'a> {
 pub(super) struct IdentityMode<'a> {
     rename: Option<NamespaceRename<'a>>,
     movement: Option<&'a DeclIdentityMove<'a>>,
+    /// The entity whose placement prevents a signature comparison.
+    unknown_placement: Option<DeclId>,
 }
 
 /// Encode the identity of a declaration for comparison across parses of
@@ -66,7 +68,7 @@ pub fn decl_identity_key(
     if rename.is_some_and(|r| !valid_rename(r)) {
         return None;
     }
-    encode(ast, sm, d, IdentityMode { rename, movement: None })
+    encode(ast, sm, d, IdentityMode { rename, movement: None, unknown_placement: None })
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -96,24 +98,48 @@ fn encode_overload_signature<'a>(
     sm: &'a SourceManager,
     d: DeclId,
     mode: IdentityMode<'a>,
-) -> Option<Box<[u8]>> {
+    unavailable: DeclIdentityMoveError,
+) -> Result<Box<[u8]>, DeclIdentityMoveError> {
     let mut cx = KeyCx::key(ast, sm, |_| None, Vec::new());
     cx.identity = Some(mode);
     let d = ast.pattern_friend_declared(d).unwrap_or(d);
     let template = ast.template_info(d);
     let pattern = template.and_then(|t| t.pattern).unwrap_or(d);
     cx.out.push(u8::from(template.is_some()));
-    if let Some(t) = template {
-        cx.identity_head(t.params, 1)?;
-    }
-    cx.identity_function_signature(pattern, template.is_some(), 1, true)?;
-    cx.room(0)?;
-    Some(cx.out.into_boxed_slice())
+    let complete = (|| {
+        if let Some(t) = template {
+            cx.identity_head(t.params, 1)?;
+        }
+        cx.identity_function_signature(pattern, template.is_some(), 1, true)?;
+        cx.room(0)
+    })();
+    complete.ok_or_else(|| {
+        cx.identity
+            .and_then(|mode| mode.unknown_placement)
+            .map_or(unavailable, DeclIdentityMoveError::Unkeyable)
+    })?;
+    Ok(cx.out.into_boxed_slice())
 }
 
 impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
-    pub(super) fn identity_placement(&self, d: DeclId) -> Option<bool> {
-        self.identity.as_ref()?.movement.map(|movement| movement.is_moved(d))
+    /// Keep inherited placement, or resolve a new entity's placement when
+    /// encoding a selective move. An absent selective rule carries no flag.
+    #[allow(clippy::option_option, reason = "unknown placement vs. no selective move")]
+    pub(super) fn identity_placement(
+        &mut self,
+        d: DeclId,
+        inherited: Option<bool>,
+    ) -> Option<Option<bool>> {
+        if inherited.is_some() {
+            return Some(inherited);
+        }
+        let Some(mode) = self.identity.as_mut() else { return Some(None) };
+        let Some(movement) = mode.movement else { return Some(None) };
+        let moved = movement.is_moved(d);
+        if moved.is_none() {
+            mode.unknown_placement = Some(d);
+        }
+        moved.map(Some)
     }
 
     pub(super) fn identity_decl(

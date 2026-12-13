@@ -109,10 +109,13 @@ impl<'a> DeclIdentityMove<'a> {
         }
         for &d in moved {
             let id = canonical_selection(ast, d);
-            if (ast.partial_spec_info(id).is_some() || ast.spec_info(id).is_some())
-                && placement_parent(ast, id).is_none_or(|owner| !plan.is_moved(owner))
-            {
-                return Err(DeclIdentityMoveError::SpecializationWithoutTemplate(id));
+            if ast.partial_spec_info(id).is_some() || ast.spec_info(id).is_some() {
+                let owner_moved = placement_parent(ast, id)
+                    .map_or(Some(false), |owner| plan.is_moved(owner))
+                    .ok_or(DeclIdentityMoveError::Unkeyable(id))?;
+                if !owner_moved {
+                    return Err(DeclIdentityMoveError::SpecializationWithoutTemplate(id));
+                }
             }
         }
         plan.validate_destinations()?;
@@ -176,7 +179,7 @@ impl<'a> DeclIdentityMove<'a> {
     }
 
     fn mode(&self) -> IdentityMode<'_> {
-        IdentityMode { rename: None, movement: Some(self) }
+        IdentityMode { rename: None, movement: Some(self), unknown_placement: None }
     }
 
     fn selection(&self, d: DeclId) -> Option<DeclId> {
@@ -196,19 +199,20 @@ impl<'a> DeclIdentityMove<'a> {
         })
     }
 
-    pub(super) fn is_moved(&self, mut d: DeclId) -> bool {
+    /// Returns `None` if the placement walk cannot reach a decision.
+    pub(super) fn is_moved(&self, mut d: DeclId) -> Option<bool> {
         for _ in 0..MAX_DEPTH {
             d = canonical_selection(self.ast, d);
             if self.retained.contains(&d) {
-                return false;
+                return Some(false);
             }
             if self.moved.contains(&d) {
-                return true;
+                return Some(true);
             }
-            let Some(owner) = placement_parent(self.ast, d) else { return false };
+            let Some(owner) = placement_parent(self.ast, d) else { return Some(false) };
             d = owner;
         }
-        false
+        None
     }
 
     fn validate_destinations(&self) -> Result<(), DeclIdentityMoveError> {
@@ -224,10 +228,14 @@ impl<'a> DeclIdentityMove<'a> {
                 || canonical_selection(ast, d) != d
                 || ast.spec_info(d).is_some()
                 || ast.partial_spec_info(d).is_some()
-                || !(self.moved.contains(&d)
-                    || defined_friend_owner(ast, d).is_some_and(|owner| self.is_moved(owner)))
             {
                 continue;
+            }
+            if !self.moved.contains(&d) {
+                let Some(owner) = defined_friend_owner(ast, d) else { continue };
+                if !self.is_moved(owner).ok_or(DeclIdentityMoveError::Unkeyable(d))? {
+                    continue;
+                }
             }
             self.check_destination(d)?;
         }
@@ -321,11 +329,17 @@ impl<'a> DeclIdentityMove<'a> {
             }
             let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
             let existing_shape =
-                encode_overload_signature(ast, self.sm, existing, self.mode()).ok_or(ambiguity)?;
+                encode_overload_signature(ast, self.sm, existing, self.mode(), ambiguity)?;
             if incoming_shape.is_none() {
-                incoming_shape = encode_overload_signature(ast, self.sm, incoming, self.mode());
+                incoming_shape = Some(encode_overload_signature(
+                    ast,
+                    self.sm,
+                    incoming,
+                    self.mode(),
+                    ambiguity,
+                )?);
             }
-            if &existing_shape == incoming_shape.as_ref().ok_or(ambiguity)? {
+            if incoming_shape.as_ref() == Some(&existing_shape) {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });
             }
         }

@@ -11814,8 +11814,10 @@ template arguments and constraints use their own selection. A moved
 function taking a retained class by value still names the retained class
 in its key ([temp.over.link]). A successfully prepared plan that selects
 the source namespace without exceptions gives the same `declaration_key`
-as `decl_identity_key` under the namespace-wide rule wherever that rule
-produces a key. `entity_key` follows the introductions described below.
+as `decl_identity_key` under the namespace-wide rule when both produce
+a key. Exhausting the placement walk's depth limit gives `Unkeyable`
+when encoding an entity or when preparation needs its placement.
+`entity_key` follows the introductions described below.
 
 `entity_key(d)` follows using-shadows, a using-declaration with one target,
 and namespace aliases to their targets. A typedef or type alias denoting

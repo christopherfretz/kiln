@@ -281,10 +281,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         // Use the shadow lookup actually saw, including its introducer
         // and any intermediate shadows.
         if self.identity.is_some() && ast.shadow_using(d).is_some() {
-            return self.identity_decl(d, depth + 1, moved.or_else(|| self.identity_placement(d)));
+            let moved = self.identity_placement(d, moved)?;
+            return self.identity_decl(d, depth + 1, moved);
         }
         let d = if self.identity.is_some() { ast.entity_key(d) } else { ast.first(d) };
-        let moved = moved.or_else(|| self.identity_placement(d));
+        let moved = self.identity_placement(d, moved)?;
         if d == ast.tu {
             self.out.push(ENT_TU);
             return Some(());
