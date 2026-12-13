@@ -18915,3 +18915,160 @@ void use_after(Tag t, M& m_ref) {
         );
     }
 }
+
+const WP5123_ALIAS_DECLS: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> using A2 =
+    IC<int, decltype([](auto u) -> decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u)) { return {}; }(T()))::value + 0>;
+template <class T> using A3 =
+    IC<int, decltype([](auto u) -> decltype([](auto v) -> decltype([](auto w) -> IC<int, PS<decltype(w)>::value> { return {}; }(v)) { return {}; }(u)) { return {}; }(T()))::value + 0>;
+template <class T> struct Outer {
+    static constexpr auto lam = [](auto u) -> decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u)) { return {}; };
+};
+inline constexpr auto prebuilt_outer = Outer<int>::lam;
+";
+const WP5123_ALIAS_CONSUMER: &str = r"static_assert(A2<int>::value == 1);
+static_assert(A3<short>::value == 1);
+static_assert(decltype(prebuilt_outer(1L))::value == 1);
+";
+
+const WP5123_IMG_DECLS: &str = r"template <class T> struct PS { using type = T; };
+template <class T> struct PS<T*> { using type = T; };
+struct S {};
+template <class T> struct Ret : PS<T> { using type = S; };
+template <class T> typename Ret<T>::type operator+(S, T) { return {}; }
+template <class... Ts> S fold_u(Ts... xs) { return (xs + ...); }
+template <class... Ts> S fold_b(Ts... xs) { return (S{} + ... + xs); }
+template <class T> auto make_nested2() {
+    return [](auto u) {
+        return [](auto v) {
+            return PS<decltype(v)>{};
+        }(u);
+    }(T());
+}
+template <class T> auto make_nested3() {
+    return [](auto u) {
+        return [](auto v) {
+            return [](auto w) {
+                return PS<decltype(w)>{};
+            }(v);
+        }(u);
+    }(T());
+}
+";
+const WP5123_IMG_CONSUMER: &str = r"S fu = fold_u(S{}, (int*)nullptr);
+S fb = fold_b((long*)nullptr, (short*)nullptr);
+auto n2 = make_nested2<char*>();
+auto n3 = make_nested3<double*>();
+";
+
+/// WP-5123 (spec/ast.md §18.14.12, spec/modules.md `IMAGE_VERSION` 208):
+/// `PatternNode::Oper` heads (`pattern_heads`, carried on `NodeRec::Oper` in
+/// BMI declaration images and in PCH snapshots) survive across PCH, C++20
+/// module declaration images, and module replay for:
+/// - 2-level and 3-level nested generic lambdas in alias templates and function
+///   templates (including a pre-instantiated outer template carrying a
+///   still-dependent rebuilt inner generic lambda call),
+/// - unary and binary fold expressions whose operator tokens differ from the
+///   fold's `(` location.
+///
+/// Checked at compat 19 and 22 under `KILN_VERIFY_WRITTEN_REFS=1`.
+#[test]
+fn wp5123_oper_pattern_heads_carry_through_pch_and_bmi() {
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch(&format!("wp5123-carry{}", &compat[15..]));
+        std::fs::write(
+            dir.join("alias_one.cpp"),
+            format!("{WP5123_ALIAS_DECLS}{WP5123_ALIAS_CONSUMER}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("alias.h"), WP5123_ALIAS_DECLS).unwrap();
+        std::fs::write(dir.join("alias_use.cpp"), WP5123_ALIAS_CONSUMER).unwrap();
+        std::fs::write(
+            dir.join("m_alias.cppm"),
+            format!("export module m_alias;\nexport {{\n{WP5123_ALIAS_DECLS}}}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("alias_import.cpp"),
+            format!("import m_alias;\n{WP5123_ALIAS_CONSUMER}"),
+        )
+        .unwrap();
+
+        std::fs::write(dir.join("img_one.cpp"), format!("{WP5123_IMG_DECLS}{WP5123_IMG_CONSUMER}"))
+            .unwrap();
+        std::fs::write(dir.join("img.h"), WP5123_IMG_DECLS).unwrap();
+        std::fs::write(dir.join("img_use.cpp"), WP5123_IMG_CONSUMER).unwrap();
+        std::fs::write(
+            dir.join("m_img.cppm"),
+            format!("export module m_img;\nexport {{\n{WP5123_IMG_DECLS}}}\n"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("img_import.cpp"), format!("import m_img;\n{WP5123_IMG_CONSUMER}"))
+            .unwrap();
+
+        let run = |args: &[&str]| {
+            let o = Command::new(kilnpp())
+                .args(args)
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let (code, stderr) =
+                (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+            assert_eq!(code, 0, "{compat} {args:?}:\n{stderr}");
+            assert!(!stderr.contains("internal check failed"), "{compat} {args:?}:\n{stderr}");
+            assert!(!stderr.contains("misheaded link"), "{compat} {args:?}:\n{stderr}");
+            (String::from_utf8_lossy(&o.stdout).into_owned(), stderr.into_owned())
+        };
+
+        let std = "-std=c++20";
+        let keys = "-fkiln-written-ref-keys";
+        let dump = [std, keys, compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let image = "-fkiln-bmi-image";
+
+        // Part 1: alias-template nested lambdas through textual, PCH, and BMI replay.
+        let (one, _) = run(&[&dump[..], &["alias_one.cpp"]].concat());
+        assert!(one.contains("alias:A2@") && one.contains("cert=1"), "{compat} one:\n{one}");
+        assert!(one.contains("alias:A3@") && one.contains("cert=1"), "{compat} one:\n{one}");
+
+        let _ = run(&[std, keys, compat, "-x", "c++-header", "alias.h", "-o", "alias.pch"]);
+        let (pch, _) = run(&[&dump[..], &["-include-pch", "alias.pch", "alias_use.cpp"]].concat());
+        assert!(pch.contains("alias:A2@") && pch.contains("cert=1"), "{compat} pch:\n{pch}");
+        assert!(pch.contains("alias:A3@") && pch.contains("cert=1"), "{compat} pch:\n{pch}");
+
+        let _ = run(&[std, keys, compat, "--precompile", "m_alias.cppm", "-o", "m_alias.pcm"]);
+        let (replay, _) =
+            run(&[&dump[..], &["-fmodule-file=m_alias=m_alias.pcm", "alias_import.cpp"]].concat());
+        assert!(replay.contains("alias:A2@") && replay.contains("cert=1"), "{compat}:\n{replay}");
+
+        // Part 2: declaration-image module carrying `NodeRec::Oper::head`.
+        let (img_one, _) = run(&[&dump[..], &["img_one.cpp"]].concat());
+        assert!(!img_one.contains("place=unplaced\n"), "{compat} img_one:\n{img_one}");
+
+        let _ = run(&[std, keys, compat, "-x", "c++-header", "img.h", "-o", "img.pch"]);
+        let (img_pch, _) = run(&[&dump[..], &["-include-pch", "img.pch", "img_use.cpp"]].concat());
+        assert!(!img_pch.contains("place=unplaced\n"), "{compat} img_pch:\n{img_pch}");
+
+        let (_, pre_err) =
+            run(&[std, keys, compat, image, "-v", "--precompile", "m_img.cppm", "-o", "m_img.pcm"]);
+        assert!(
+            pre_err.contains("with a declaration image of"),
+            "{compat} expected declaration image for m_img:\n{pre_err}"
+        );
+        let (via_image, img_err) =
+            run(&[&dump[..], &["-v", image, "-fmodule-file=m_img=m_img.pcm", "img_import.cpp"]]
+                .concat());
+        assert!(
+            img_err.contains("imported 'm_img' from its declaration image"),
+            "{compat} expected declaration image import:\n{img_err}"
+        );
+        assert!(!via_image.contains("place=unplaced\n"), "{compat} via_image:\n{via_image}");
+        assert!(
+            via_image.contains("partial:PS@") && via_image.contains("place=spec:operator@"),
+            "{compat} expected fold/lambda PartialMatch placed at Spec operator row:\n{via_image}"
+        );
+    }
+}

@@ -254,7 +254,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template of their namespace (`Sema::pattern_friend_class_firsts`), in an
 /// importing unit too.
 /// Version 207 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 207;
+/// Version 208 (WP-5123) carries the AST/token head location on
+/// `NodeRec::Oper` in `refs` (`pattern_head(PatternNode::Oper(e, slot))`),
+/// matching `DeclType`/`ExprType`/`ExprRow`/`Base`/`MemInit`.
+pub(crate) const IMAGE_VERSION: u32 = 208;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
