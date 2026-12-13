@@ -45336,7 +45336,8 @@ void b(node* n) {{ wrap_ctor(n); }}
         let tb = key_lines(&tmpl_b, clang_compat);
         assert!(
             ta.iter()
-                .any(|l| l.contains(" place=tokenless:selected-ctor@t.cpp:16:41 in=wrap_ctor<node *>")),
+                .any(|l| l
+                    .contains(" place=tokenless:selected-ctor@t.cpp:16:41 in=wrap_ctor<node *>")),
             "compat={clang_compat}: expected exact template-body SelectedCtor loc:\n{ta:#?}"
         );
         assert_eq!(ta, tb, "compat={clang_compat}: template-body SelectedCtor order-independence");

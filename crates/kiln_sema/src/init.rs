@@ -771,6 +771,7 @@ impl Sema<'_, '_> {
     ) -> Option<ExprId> {
         use crate::class::{CtorCall, Selected, SpecialKind};
         use crate::overload::{ArgInfo, IcsOptions, SetKind};
+        use crate::written_keys::AttemptBuf;
         use kiln_ast::expr::ConstructInfo;
         let target = self.ast.types.as_record(ty)?;
         // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
@@ -818,11 +819,7 @@ impl Sema<'_, '_> {
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
-        let attempts = if collecting {
-            self.pop_attempt_collector()
-        } else {
-            crate::written_keys::AttemptBuf::new()
-        };
+        let attempts = if collecting { self.pop_attempt_collector() } else { AttemptBuf::new() };
         let (Selected::Found(f) | Selected::Deleted(f)) = sel else {
             self.propagate_selection_attempts(attempts);
             // [over.match.list]/1.1, [over.match.best.general]/3: viable

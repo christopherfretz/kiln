@@ -18769,7 +18769,7 @@ void use_after(Tag t, M& m_ref) {
         assert!(!stderr.contains("panicked"), "kiln++ {args:?} panicked:\n{stderr}");
         Out {
             code: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stdout: without_discard_marks(&String::from_utf8_lossy(&o.stdout)),
             stderr,
         }
     };

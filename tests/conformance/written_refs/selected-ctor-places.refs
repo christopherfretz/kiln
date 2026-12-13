@@ -98,27 +98,38 @@
 123:9-123:18  expr  'direct_tc' -> direct_tc@115:12 in=use@104:6
 124:9-124:11  expr  'dm' -> dm@116:13 in=use@104:6
 125:9-125:10  expr  'p' -> p@117:9 in=use@104:6
-keys  key=base-clause:Multi@70:31<pack<M, N>...> rows=0 unaccounted=0
+keys  key=base-clause:Multi@70:31<pack<M, N>...> rows=0 unaccounted=0 cert=1
+keys  key=base-clause:Multi@70:31<pack<M, N>...> place=unplaced reason=class-definition
 keys  key=base-clause:Multi@70:31<pack<M, N>...> root[0]=M
 keys  key=base-clause:Multi@70:31<pack<M, N>...> root[1]=N
-keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=sema_nested_name_spec_non_tag at=40:48
 keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@84:3 in=mk_default<Def>@83:25
 keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@85:9 in=mk_default<Def>@83:25
 keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@86:14 in=mk_default<Def>@83:25
-keys  key=deduce:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1>@40:54 for=tokenless:selected-ctor@84:3 in=mk_default<Def>@83:25@?
+keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1>@40:54 for=tokenless:selected-ctor@85:9 in=mk_default<Def>@83:25@?
+keys  key=deduce:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:Def::Def() -> void template<type-parameter-0-0, type-parameter-0-1>@40:54 for=tokenless:selected-ctor@86:14 in=mk_default<Def>@83:25@?
+keys  key=deduce:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=sema_nested_name_spec_non_tag at=57:42
 keys  key=deduce:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@113:3
 keys  key=deduce:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@114:9
-keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M &>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@57:48 for=tokenless:selected-ctor@113:3@?
+keys  key=deduce:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:Imm::Imm(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@57:48 for=tokenless:selected-ctor@114:9@?
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M &>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M &>#default1/e0 fail=sema_nested_name_spec_non_tag at=28:42
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M &>#default1/e0 place=tokenless:selected-ctor@67:47 in=Holder<M>::Holder<M &>@67:31
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M &>#default1/e0 place=tokenless:selected-ctor@92:12 in=ct<M>@90:25
-keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M &>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=tokenless:selected-ctor@67:47 in=Holder<M>::Holder<M &>@67:31@67:49
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><M &>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=tokenless:selected-ctor@92:12 in=ct<M>@90:25@92:14
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 fail=sema_typename_nested_not_found at=28:42
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 place=written:type@102:35
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 discarded-only=candidate:M::M(M &&)@27:3 for=written:type@102:35@102:38
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 discarded-only=candidate:M::M(const M &)@26:3 for=written:type@102:35@102:38
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=written:type@102:35@102:38
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><NoMatch>#default1/e0 place=unplaced reason=unrecorded-selection
-keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=sema_nested_name_spec_non_tag at=28:42
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@62:11 in=Box<M>::Box@62:3
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@71:13 in=Multi<M, N>::Multi@71:3
@@ -126,7 +137,13 @@ keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@76:3 in=mk<M>@74:25
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@77:9 in=mk<M>@74:25
 keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@78:14 in=mk<M>@74:25
-keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=tokenless:selected-ctor@62:11 in=Box<M>::Box@62:3@?
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=tokenless:selected-ctor@71:13 in=Multi<M, N>::Multi@71:3@?
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=tokenless:selected-ctor@75:3 in=mk<M>@74:25@?
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=tokenless:selected-ctor@76:3 in=mk<M>@74:25@?
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=tokenless:selected-ctor@77:9 in=mk<M>@74:25@?
+keys  key=deduce:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:M::M(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@28:48 for=tokenless:selected-ctor@78:14 in=mk<M>@74:25@?
+keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 fail=sema_nested_name_spec_non_tag at=36:42
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@62:11 in=Box<N>::Box@62:3
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@71:13 in=Multi<M, N>::Multi@71:3
@@ -134,10 +151,20 @@ keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@76:3 in=mk<N>@74:25
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@77:9 in=mk<N>@74:25
 keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 place=tokenless:selected-ctor@78:14 in=mk<N>@74:25
-keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 rows=1 unaccounted=0 failed
+keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@36:48 for=tokenless:selected-ctor@62:11 in=Box<N>::Box@62:3@?
+keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@36:48 for=tokenless:selected-ctor@71:13 in=Multi<M, N>::Multi@71:3@?
+keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@36:48 for=tokenless:selected-ctor@75:3 in=mk<N>@74:25@?
+keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@36:48 for=tokenless:selected-ctor@76:3 in=mk<N>@74:25@?
+keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@36:48 for=tokenless:selected-ctor@77:9 in=mk<N>@74:25@?
+keys  key=deduce:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><int>#default1/e0 discarded-only=candidate:N::N(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@36:48 for=tokenless:selected-ctor@78:14 in=mk<N>@74:25@?
+keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 fail=sema_nested_name_spec_non_tag at=47:42
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 place=tokenless:selected-ctor@115:3
 keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 place=tokenless:selected-ctor@99:22
+keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@47:48 for=tokenless:selected-ctor@115:3@115:22
+keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@47:48 for=tokenless:selected-ctor@115:3@?
+keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@47:48 for=tokenless:selected-ctor@99:22@99:25
+keys  key=deduce:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1><Tag &>#default1/e0 discarded-only=candidate:TmplCtor::TmplCtor(type-parameter-0-0 &&) -> void template<type-parameter-0-0, type-parameter-0-1>@47:48 for=tokenless:selected-ctor@99:22@?
 token-less  62:11  selected-ctor -> M::M@25:3 in=Box::Box<T>@62:3 spec=Box<M>::Box@62:3 how=member
 token-less  62:11  selected-ctor -> N::N@33:3 in=Box::Box<T>@62:3 spec=Box<N>::Box@62:3 how=member
 token-less  67:47  selected-ctor -> M::M@26:3 in=Holder::Holder<T>@67:31 spec=Holder<M>::Holder<M &>@67:31 how=member

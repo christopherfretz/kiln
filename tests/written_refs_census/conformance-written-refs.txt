@@ -5,7 +5,7 @@ withheld-run=926
 inert-key-commits=23
 dependent-no-account-commits=0
 failed-run-no-remark=2
-place-incomplete:  unrecorded-selection 517  unswept:spec-replay 2
+place-incomplete:  unrecorded-selection 512  unswept:spec-replay 2
 written-rows-under-declared-performer=42
 extent-charges: a=348 b=181 c=254 d=379 e=64 f=14 g=3443 h=43 i=1300 j=78
 nested-place: construct=477 reason=65 cycle=0 dead=0

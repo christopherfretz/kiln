@@ -16472,7 +16472,7 @@ special-member, type-trait, and partial-specialization match attempts:
   a `specs()` row and `2` a token-less row, strictly sorted, keys strictly
   sorted image key indices). A maker left out of the image, or one that
   does not import, gives the row its `unkeyed` mark. `place_incomplete` adds
-  tag `9` (`ParentOmitted`). Since WP-5013 (PCH `FORMAT_VERSION = 324`,
+  tag `9` (`ParentOmitted`). Since WP-5013 (PCH `FORMAT_VERSION = 325`,
   `IMAGE_VERSION = 207`), `TokenLessRole::SelectedCtor` (tag `36`) is carried
   for on-demand selected-constructor rows.
 
