@@ -293,3 +293,72 @@ fn canonical_keeping_arg_exprs_preserves_expr_and_identity() {
     let restored = c.canonical_keeping_arg_exprs(c.canonical(ptr_alias));
     assert_eq!(restored, kept);
 }
+
+#[test]
+fn alias_converted_info_tracks_written_defaults_and_snap() {
+    use super::args::TemplateArg;
+    use super::context::AliasConvertedArgs;
+    use super::names::TemplateName;
+    use super::nns::Nns;
+    use crate::ids::{DeclId, ExprId};
+
+    let mut c = TypeContext::new(TargetTypes::default());
+    let tmpl = c.template_name_of(DeclId::new(10));
+    let ttp = QualType::unqual(c.template_type_parm(DeclId::new(11), 0, 0, false));
+    let expr = ExprId::new(1);
+    let profile = c.profile(&[1, 2], expr, TypeFlags::DEPENDENT_INSTANTIATION);
+
+    // 1. Substituted alias with 1 written + 1 defaulted arg.
+    let written = c.arg_list(&[TemplateArg::expr(expr, Some(profile))]);
+    let converted_raw =
+        c.arg_list(&[TemplateArg::profile(profile), TemplateArg::ty(QualType::INT)]);
+    let converted = c.canonical_args(converted_raw);
+    let spec = c.template_specialization(tmpl, written, Some(ttp), true);
+    c.note_alias_converted(spec.ty(), written, converted, 1);
+
+    let info = c.alias_converted_info(spec.ty()).expect("substituted alias");
+    assert_eq!(info, AliasConvertedArgs { args: converted, written: 1 });
+    assert_eq!(c.alias_converted(spec.ty(), written), converted);
+    let elems = c.args(info.args);
+    assert_eq!(elems.len(), 2);
+    assert!(!info.is_defaulted(0, elems[0]));
+    assert!(info.is_defaulted(1, elems[1]));
+
+    // 2. Trailing empty pack is never considered defaulted, even past `written`.
+    let empty_pack = TemplateArg::pack(c.arg_list(&[]));
+    assert!(!info.is_defaulted(1, empty_pack));
+    assert!(!AliasConvertedArgs { args: converted, written: 0 }.is_defaulted(0, empty_pack));
+
+    // 3. All-written canonical alias omits map entry but reconstructs full info.
+    let all_written =
+        c.arg_list(&[TemplateArg::ty(QualType::INT), TemplateArg::ty(QualType::LONG)]);
+    let spec_all = c.template_specialization(tmpl, all_written, Some(QualType::INT), true);
+    c.note_alias_converted(spec_all.ty(), all_written, all_written, 2);
+    assert_eq!(c.alias_converted_entry(spec_all.ty()), None);
+    let info_all = c.alias_converted_info(spec_all.ty()).expect("all-written alias");
+    assert_eq!(info_all, AliasConvertedArgs { args: all_written, written: 2 });
+    assert!(!info_all.is_defaulted(0, c.args(info_all.args)[0]));
+    assert!(!info_all.is_defaulted(1, c.args(info_all.args)[1]));
+
+    // 4. `copy_alias_converted` preserves entry across qualified wrapper.
+    let nns = c.nns(Nns::Global);
+    let qn = c.template_name(TemplateName::Qualified { nns, template_kw: true, underlying: tmpl });
+    let qspec = c.template_specialization(qn, written, Some(ttp), true);
+    c.copy_alias_converted(spec.ty(), qspec.ty());
+    assert_eq!(c.alias_converted_info(qspec.ty()), Some(info));
+
+    // 5. Non-alias and unsubstitutable (`underlying: None`) return `None`.
+    let cls = c.template_specialization(tmpl, written, None, false);
+    assert_eq!(c.alias_converted_info(cls.ty()), None);
+    let unsub = c.template_specialization(tmpl, written, None, true);
+    assert_eq!(c.alias_converted_info(unsub.ty()), None);
+    assert_eq!(c.alias_converted_info(QualType::INT.ty()), None);
+
+    // 6. Snapshot round-trip preserves `alias_converted` entries.
+    let bytes = kiln_snap::to_bytes(&c);
+    let restored: TypeContext = kiln_snap::from_bytes(&bytes).expect("valid snapshot");
+    assert_eq!(restored.alias_converted_info(spec.ty()), Some(info));
+    assert_eq!(restored.alias_converted_info(qspec.ty()), Some(info));
+    assert_eq!(restored.alias_converted_info(spec_all.ty()), Some(info_all));
+    assert_eq!(restored.alias_converted_info(unsub.ty()), None);
+}
