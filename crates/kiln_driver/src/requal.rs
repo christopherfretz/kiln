@@ -1294,7 +1294,8 @@ fn check_namespace_spelling_impl(
     let suffix = original.qualifier.get(usize::from(replaced)..).ok_or(R::UnsupportedForm)?;
     let lookup = session.edited_lookup()?;
     if row.role == RefRole::Type
-        && lookup.is_elaborated_at(row.range.lo).map_err(|_| R::NoEvidence)?
+        && (lookup.is_elaborated_at(row.range.lo).map_err(|_| R::NoEvidence)?
+            || is_elaborated_tag_use(session, row, &original))
     {
         kind = LookupKind::Tag;
     }
@@ -1342,7 +1343,22 @@ fn check_namespace_spelling_impl(
     if expected.candidates.is_empty() {
         return Err(R::QualifierUnstable);
     }
-    let ownership = if needs_ownership {
+    // An unqualified `friend struct S;` searches only the enclosing namespace
+    // (ignoring using-directives and outer namespaces, [basic.lookup.elab]/2),
+    // declaring a new tag there if none is directly owned.
+    let unqualified_friend_tag = row.role == RefRole::Elaborated
+        && !rooted
+        && qualifier.is_empty()
+        && session.ast.written_refs.declared(id).is_some_and(|d| {
+            session.ast.decls.get(d).kind() == DeclKind::Friend
+                && row.entity.is_some_and(|e| {
+                    matches!(
+                        session.ast.decls.get(session.ast.strip_shadow(e)).kind(),
+                        DeclKind::CXXRecord | DeclKind::Enum
+                    )
+                })
+        });
+    let ownership = if needs_ownership || unqualified_friend_tag {
         let entity = row.entity.ok_or(R::DeclaratorId)?;
         Some((entity, declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier)))
     } else {
@@ -2095,15 +2111,18 @@ fn check_edit_site_with_boundary(
         original.rooted && rooted,
         &leaders,
     )?;
-    // An opaque enum declaration records its name as an elaborated row.
-    // In that row the enclosing enum declaration owns the name token.
-    let opaque_enum = row.role == RefRole::Elaborated
+    // An opaque enum or standalone tag declaration (`enum E : int;`,
+    // `struct S;`) records its name as an elaborated row owned by the tag
+    // declaration itself; it cannot gain a nested-name-specifier
+    // ([dcl.enum]/3, [dcl.type.elab]/1).
+    let standalone_tag = row.role == RefRole::Elaborated
         && row.enclosing.is_some_and(|d| {
             let decl = session.ast.decls.get(d);
-            decl.kind() == DeclKind::Enum && decl.loc() == row.range.lo
+            matches!(decl.kind(), DeclKind::Enum | DeclKind::CXXRecord | DeclKind::ClassTemplate)
+                && decl.loc() == row.range.lo
         });
     if (rooted || !qualifier.is_empty())
-        && (opaque_enum
+        && (standalone_tag
             || is_deduction_guide_name(session, row, original.start)?
             || declared_head.is_some() && session.ast.decls.get(scopes.first).kind().is_function())
     {
@@ -2533,6 +2552,36 @@ fn gcc_rejects_template_qualification(
         DeclKind::VarTemplate => local,
         _ => false,
     }
+}
+
+/// True when a `RefRole::Type` row naming a tag is preceded by `struct`,
+/// `class`, `union`, or `enum` at the same macro position, so `[dcl.type.elab]`
+/// performs tag lookup (ignoring non-type names) even for qualified or
+/// block-scope elaborated-type-specifiers absent from `NsLayout::uses`.
+fn is_elaborated_tag_use(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+) -> bool {
+    if !original.start.is_file() {
+        return false;
+    }
+    let Some(entity) = row.entity else { return false };
+    if !matches!(
+        session.ast.decls.get(session.ast.strip_shadow(entity)).kind(),
+        DeclKind::CXXRecord | DeclKind::Enum
+    ) {
+        return false;
+    }
+    let Ok((_, Some(prev))) = written_token_neighbors(session, original.start) else {
+        return false;
+    };
+    let TokKind::Identifier(word) = prev.kind else { return false };
+    let Some(kw) = session.keywords().and_then(|kws| kws.get(word)) else { return false };
+    let Ok(source) = session.source_index() else { return false };
+    source.macro_position(prev.span.lo) == source.macro_position(original.start)
+        && session.ast.macro_state_at(word, prev.span.lo) == Some(MacroState::Undefined)
+        && matches!(kw, Kw::Struct | Kw::Class | Kw::Union | Kw::Enum)
 }
 
 fn tag_hazard(

@@ -4407,7 +4407,26 @@ A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
 spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
-uses tag lookup ([dcl.type.elab]).
+uses tag lookup ([dcl.type.elab]), including qualified and block-scope
+elaborated-type-specifiers (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`)
+preceded by a class-key or `enum` keyword at the same macro position (WP-5192).
+
+Under a split projection, `NamespaceLookupAt::tag_at` classifies an
+elaborated-type-specifier whose target tag has ordinary declarations in a
+projected (`NsRef::New`) namespace as free of tag-existence hazards when at
+least one non-friend declaration is an ordinary tag declaration or definition
+(`enum E { ... };`, `enum E : int;`, `struct S;`, `struct S {};`), rather than
+failing closed on `NsRef::New` (WP-5192). When every non-friend declaration of
+the found tag is a moved declaring elaborated-type-specifier (`void f(struct
+S *);`), `tag_at` refuses with `FindsMovedTag`; direct split lookup also refuses
+to rely on a declaring elaborated-type-specifier in a moved namespace or in the
+presence of added using-directives unless an ordinary declaration of the tag
+precedes the lookup site. Standalone forward tag declarations (`enum E : int;`,
+`struct S;`) refuse adding a nested-name-specifier with `DeclaratorId`
+(`[dcl.enum]/3`, `[dcl.type.elab]/1`), and an unqualified `friend struct S;`
+requires direct ownership in the enclosing namespace so a split with an added
+using-directive cannot silently introduce a distinct friend tag
+(`[basic.lookup.elab]/2`).
 
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for both retained and moved declarations (WP-5177).
