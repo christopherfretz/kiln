@@ -141,7 +141,7 @@ int main() { return n::f() - 5; }
 }
 
 #[test]
-fn other_closing_parentheses_keep_glue_refusal() {
+fn if_condition_closes_admit_and_decltype_refuses() {
     let src = "\
 namespace n { struct Result {}; Result make(); void hit() {} int number() { return 0; } }
 decltype(n::Result{}) n::make() { return {}; }

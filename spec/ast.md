@@ -3615,16 +3615,20 @@ unit's language standard (WP-5200):
 - **Adding a leading `::` after a punctuator** refuses with `QualifierGlues`
   after `>`, `>>`, `:]` (C++26 splice-specifier), `::`, `#`/`%:`, `##`/`%:%:`,
   `)` unless the parser recorded that file-spelled `)` as closing a non-gluing
-  construct (WP-5204) with no macro invocation owning `)` or intervening before
-  the name — specifically: an `if`/`if constexpr`, `switch`, `while`, `for`, or
-  range-based `for` header ([stmt.select], [stmt.iter]), a placement-`new`
-  argument list ([expr.new]), a C-style cast's type-id ([expr.cast]), a
-  `requires`-clause ([temp.pre]), an `alignas(...)`/`_Alignas(...)` specifier
-  ([dcl.align]), or the outer close of a GNU `__attribute__((...))` specifier
-  (all other closing parentheses — including `decltype(...)`, `decltype(auto)`,
-  GNU `typeof(...)`/`__typeof__(...)`, builtin type-transform traits,
-  macro-produced or macro-intervening `)`, replacement-list `)`, `sizeof(...)`,
-  and named or functional casts — keep `QualifierGlues`), and `]` (including
+  construct (WP-5204) — specifically: an `if`/`if constexpr`, `switch`,
+  `while`, `for`, or range-based `for` header ([stmt.select], [stmt.iter]), a
+  placement-`new` argument list ([expr.new]), a C-style cast's type-id
+  ([expr.cast]), a `requires`-clause ([temp.pre]), an
+  `alignas(...)`/`_Alignas(...)` specifier ([dcl.align]), or the outer close of
+  a GNU `__attribute__((...))` specifier. At a file-spelled edit site, admission
+  also requires that no macro invocation owns `)` or intervenes between `)` and
+  the name (`macro_position` unchanged); all other closing parentheses —
+  including `decltype(...)`, `decltype(auto)`, GNU
+  `typeof(...)`/`__typeof__(...)`, builtin type-transform traits,
+  macro-produced `)`, file-site macro-intervening `)`, replacement-list `)`,
+  `sizeof(...)`, and named or functional casts — keep `QualifierGlues`. At a
+  delivered macro landing, a file-spelled recorded `)` that is the delivered
+  predecessor is admitted (see the landing rule below). `]` (including
   digraph `:>`) unless the preceding file tokens prove a macro-free C++11
   attribute-specifier (`[[...]]`, primary brackets only, balanced, not preceded
   by `...`) or array `delete[]` (other `]`/`:>`, including C++26
@@ -3740,7 +3744,11 @@ token, or, first in a body, the token before the outermost invocation.
 After `::`, `.`, `->`, `~` (`compl`) or `template`, `QualifierGlues` is always
 given, so an argument declarator-id after a body `::` is refused there.
 When the root changes, the adding table applies, without the lexical
-cases. For example, an identifier before an inserted `::` glues.
+cases: for `)`, the file-site no-intervening-invocation condition does not
+apply because the macro invocation itself delivers the landing, so a
+file-spelled recorded non-gluing `)` that is the delivered predecessor is
+admitted while a replacement-list or non-recorded `)` refuses with
+`QualifierGlues`. For example, an identifier before an inserted `::` glues.
 `QualifierIsMacro` uses the landing's expansion location, where rescan
 ran.
 
