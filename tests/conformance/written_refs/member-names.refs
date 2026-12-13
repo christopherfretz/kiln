@@ -21,7 +21,7 @@
 20:26-20:30  nns  'Base' -> Base@7:8 in=s@20:7
 20:32-20:33  member  'b' -> Base::b@8:7 q=20:26 in=s@20:7
 20:36-20:37  expr  'p' -> p@19:25 in=s@20:7
-20:39-20:42  member  'get' -> Base::get@9:7 found=Num::get@12:15 in=s@20:7
+20:39-20:42  member  'get' -> Base::get@9:7 found=Num::get@12:15 in=s@20:7 routes=member(Num@11:8->Num::get@12:15)
 21:3-21:6  type  'Num' -> Num@11:8 in=m@21:7
 21:11-21:12  expr  'n' -> n@19:17 in=m@21:7
 21:13-21:22  member  'operator+' -> Num::operator+@14:7 in=m@21:7
@@ -36,6 +36,6 @@
 23:7-23:10  type  'Num' -> Num@11:8 tilde=23:6 dtor-of=member@23:7 in=members@19:5
 24:10-24:11  expr  's' -> s@20:7 in=members@19:5
 24:14-24:15  expr  'm' -> m@21:7 in=members@19:5
-24:16-24:19  member  'get' -> Base::get@9:7 found=Num::get@12:15 in=members@19:5
+24:16-24:19  member  'get' -> Base::get@9:7 found=Num::get@12:15 in=members@19:5 routes=member(Num@11:8->Num::get@12:15)
 token-less  15:46  builtin-conversion -> (builtin) in=Num::as@15:24 spec=Num::as<long>@15:24 how=builtin
 token-less  22:26  builtin-conversion -> (builtin) in=members@19:5 how=builtin

@@ -18,7 +18,7 @@
 38:75-38:76  type  'T' -> T@29:17 in=R::a@38:7
 38:72-38:74  template  'bw' -> (dependent) in=R::a@38:7 def=1+base+using
 38:72-38:74  template  'bw' def=R::bw@36:15
-38:72-38:74  template  'bw' -> B<int>::bw@26:43 found=R<int>::bw@36:15 spec=R<int>::a@38:7 naming=R<int>@29:27
+38:72-38:74  template  'bw' -> B<int>::bw@26:43 found=R<int>::bw@36:15 spec=R<int>::a@38:7 naming=R<int>@29:27 routes=member(R<int>@29:27->R<int>::bw@36:15)
 38:55-38:56  operator  '+' -> (dependent) in=R::a@38:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 38:55-38:56  operator  '+' -> (builtin) spec=R<int>::a@38:7 how=builtin routes=none
 38:89-38:90  type  'T' -> T@29:17 in=R::a@38:7

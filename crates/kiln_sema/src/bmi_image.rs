@@ -266,7 +266,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 210 (WP-5123) carries the AST/token head location on
 /// `NodeRec::Oper` in `refs` (`pattern_head(PatternNode::Oper(e, slot))`),
 /// matching `DeclType`/`ExprType`/`ExprRow`/`Base`/`MemInit`.
-pub(crate) const IMAGE_VERSION: u32 = 210;
+/// Version 211 (WP-5214) requires qualified route sets to retain all winning origins.
+pub(crate) const IMAGE_VERSION: u32 = 211;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
