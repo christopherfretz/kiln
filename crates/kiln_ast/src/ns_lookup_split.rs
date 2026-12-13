@@ -1,18 +1,19 @@
 //! Exact-site lookup data for the lexical halves of an in-place namespace split.
 
-use super::super::{Written, is_friend_decl};
+use super::super::{CHAIN_BOUND, Written, is_friend_decl};
 use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
-use crate::decl::{DeclFlags, DeclKind, LinkageLang, NamespaceData};
+use crate::decl::{DeclFlags, DeclKind, DefinitionBits, FriendTarget, LinkageLang, NamespaceData};
+use crate::decl_extents::NamespaceDef;
 use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
 use crate::lookup::{LookupFlags, LookupKind};
 use crate::names::DeclName;
-use crate::ns_lookup::{NsRef, NsViewError, semantic_namespace};
+use crate::ns_lookup::{NsCounterfactual, NsRef, NsViewError, semantic_namespace};
 use crate::templates::SpecKind;
 use crate::written_refs::WrittenRefId;
 use crate::{Ast, DeclId};
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, SourceManager};
+use kiln_source::{Loc, SourceManager, Span};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -23,6 +24,59 @@ pub enum SplitSide {
     Retained,
     /// Moves to the fresh destination namespace path.
     Moved,
+}
+
+impl SplitSide {
+    /// Returns the other side of the split.
+    #[must_use]
+    pub const fn opposite(self) -> Self {
+        match self {
+            Self::Retained => Self::Moved,
+            Self::Moved => Self::Retained,
+        }
+    }
+}
+
+/// One declaration participating in a split redeclaration across sides of an
+/// in-place namespace split (WP-5198).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SplitRedeclaration {
+    /// The declaration (ordinary redeclaration, template specialization,
+    /// partial specialization, explicit instantiation directive, unqualified
+    /// friend, or block-scope `extern`).
+    pub decl: DeclId,
+    /// File-backed source span `[lo, hi)` of `decl`, computed with the same
+    /// [`split_decl_file_spans`] rule used by `OpeningSplit::decl_scope` and
+    /// the straddle scan.
+    pub span: Span,
+    /// Which side of the split this declaration belongs to (`Retained` or `Moved`).
+    pub side: SplitSide,
+}
+
+/// Answer from querying split redeclarations on a [`NamespaceLookupAt`] view
+/// or split requalification session (WP-5198).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SplitRedeclarations {
+    /// The view or session is not an in-place namespace split.
+    NotApplicable,
+    /// The view or session is an in-place namespace split. Contains the
+    /// conflicting opposite-side declaration(s) (or both sides when the
+    /// queried site or declaration lies outside the split namespace tree),
+    /// ordered deterministically in translation-unit order. Empty when the
+    /// queried entity or reference is not split across sides.
+    Opposite(Vec<SplitRedeclaration>),
+}
+
+impl SplitRedeclarations {
+    /// Returns the reported declarations when queried on a split view or
+    /// session, or `None` when [`Self::NotApplicable`].
+    #[must_use]
+    pub fn as_slice(&self) -> Option<&[SplitRedeclaration]> {
+        match self {
+            Self::NotApplicable => None,
+            Self::Opposite(decls) => Some(decls),
+        }
+    }
 }
 
 /// Which side of a segment boundary an inserted using-directive belongs to.
@@ -153,8 +207,12 @@ struct Directive {
 }
 
 pub(super) struct OpeningSplit {
+    /// A site-bounded split lacks a complete opening set for inferring a respelling.
+    bounded: bool,
     /// Resolved segments for every lexical opening in the affected `old_root` tree.
     openings: HashMap<DeclId, OpeningPlan>,
+    /// Openings whose original namespace was reached through an unwritten inline parent.
+    omitted_inline_openings: Vec<DeclId>,
     /// All opening and reopen starts per projected namespace affected by the split.
     ns_starts: HashMap<NsRef, Vec<NsStart>>,
     /// Semantic namespace primaries affected by the split.
@@ -164,11 +222,11 @@ pub(super) struct OpeningSplit {
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
-    /// Written using-directives whose renamed nominee the caller found no
-    /// certifiable respelling for: they resolve by their text (WP-5136).
+    /// Written using-directives for which the caller found no certifiable
+    /// respelling of the projected nominee. They resolve by their text.
     dangling: HashSet<DeclId>,
-    /// Written using-directives that nominate their renamed nominee although
-    /// their text no longer finds it (WP-5136).
+    /// Written using-directives that require a respelling to find their
+    /// projected nominee (WP-5136, WP-5160).
     renamed: RefCell<HashSet<DeclId>>,
 }
 
@@ -196,9 +254,21 @@ impl OpeningSplit {
         segments: &[SplitSegment],
         new_root: Symbol,
     ) -> Result<Self, NsViewError> {
+        Self::with_segments_through(ast, sm, segments, new_root, None)
+    }
+
+    fn with_segments_through(
+        ast: &Ast,
+        sm: &SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        through: Option<Loc>,
+    ) -> Result<Self, NsViewError> {
         let (original_root, explicit_by_opening) = collect_explicit_segments(ast, sm, segments)?;
         let mut split = Self {
+            bounded: through.is_some(),
             openings: HashMap::new(),
+            omitted_inline_openings: Vec::new(),
             ns_starts: HashMap::new(),
             affected_primaries: HashSet::new(),
             destinations: Vec::new(),
@@ -215,6 +285,14 @@ impl OpeningSplit {
             let lexical = lexical_namespace(ast, def.parent);
             let original = ast.primary_context(def.decl);
             let is_root = skip_cxx_linkage(ast, def.parent) == ast.tu;
+            let later = through.is_some_and(|at| {
+                opening_strictly_after(ast, sm, def, at)
+                    && explicit_by_opening.get(&def.decl).is_none_or(|segs| {
+                        segs.iter()
+                            .flat_map(|&(lo, hi, _)| [lo, hi].into_iter().flatten())
+                            .all(|b| strictly_after(sm, b, at))
+                    })
+            });
             if is_root {
                 if original != original_root {
                     continue;
@@ -222,16 +300,19 @@ impl OpeningSplit {
             } else if lexical == ast.tu && original == original_root {
                 // An opening of the split root under `extern "C"` or `export`
                 // cannot be partitioned by whole-opening `extern "C++"` rules.
-                return Err(NsViewError::Unanswerable(def.decl));
+                if !later {
+                    return Err(NsViewError::Unanswerable(def.decl));
+                }
             } else if !affected.contains(&lexical) {
                 continue;
             }
             affected.insert(def.decl);
             split.affected_primaries.insert(original);
+            if later {
+                continue;
+            }
             if ast.primary_context(lexical) != semantic_namespace(ast, def.decl) {
-                // An omitted inline parent can disappear or stop being
-                // inline after the split, so this is not the same reopening.
-                return Err(NsViewError::Unanswerable(def.decl));
+                split.omitted_inline_openings.push(def.decl);
             }
             let raw_segs =
                 split.resolve_opening_raw_segments(ast, sm, def, lexical, &explicit_by_opening)?;
@@ -246,7 +327,7 @@ impl OpeningSplit {
         &self,
         ast: &Ast,
         sm: &SourceManager,
-        def: crate::decl_extents::NamespaceDef,
+        def: NamespaceDef,
         lexical: DeclId,
         explicit_by_opening: &HashMap<DeclId, Vec<RawSegment>>,
     ) -> Result<Vec<RawSegment>, NsViewError> {
@@ -279,7 +360,7 @@ impl OpeningSplit {
     fn record_opening_plan(
         &mut self,
         ast: &Ast,
-        def: crate::decl_extents::NamespaceDef,
+        def: NamespaceDef,
         original: DeclId,
         raw_segs: Vec<RawSegment>,
         new_root: Symbol,
@@ -385,10 +466,18 @@ impl OpeningSplit {
         for (i, def) in chain.into_iter().enumerate() {
             let original = ast.primary_context(def.decl);
             let is_root = i == 0;
-            if is_root && self.destinations.first().is_some_and(|d| d.original != original)
-                || !is_root && semantic_namespace(ast, def.decl) != self.original(parent)
-            {
+            if is_root && self.destinations.first().is_some_and(|d| d.original != original) {
                 return Err(NsViewError::Unanswerable(def.decl));
+            }
+            let semantic_parent = semantic_namespace(ast, def.decl);
+            if !is_root && semantic_parent != self.original(parent) {
+                // The name can reopen through an inline parent already present on
+                // this side. Validate that path at the opening's exact site below.
+                parent = self
+                    .by_original
+                    .get(&semantic_parent)
+                    .copied()
+                    .ok_or(NsViewError::Unanswerable(def.decl))?;
             }
             let ns = *self.by_original.entry(original).or_insert_with(|| {
                 let id = NsRef::New(self.destinations.len() as u32);
@@ -408,6 +497,74 @@ impl OpeningSplit {
         Ok(parent)
     }
 
+    fn check_omitted_inline_openings(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        sm: &SourceManager,
+    ) -> Result<(), NsViewError> {
+        let ast = lookup.view.ast;
+        for &opening in &self.omitted_inline_openings {
+            let refuse = NsViewError::Unanswerable(opening);
+            let def = ast.namespace_def(opening).ok_or(refuse)?;
+            let lexical = ast.primary_context(lexical_namespace(ast, def.parent));
+            let name = ast.decls.get(opening).name();
+            for segment in &self.openings[&opening].segments {
+                let at = segment.start.or_else(|| def.name.map(|name| name.lo)).ok_or(refuse)?;
+                if !at.is_file() || sm.entry_bounds(at).is_none() {
+                    return Err(refuse);
+                }
+                let lexical = match segment.side {
+                    SplitSide::Retained => NsRef::Real(lexical),
+                    SplitSide::Moved => self.moved_namespace(lexical).ok_or(refuse)?,
+                };
+                let limit = LookupLimit::Site(ExactSite {
+                    at,
+                    written: at,
+                    moved: None,
+                    member_owner: None,
+                    before_boundary: true,
+                });
+                for parent in self.inline_path_to_lexical(ast, segment.ns, lexical).ok_or(refuse)? {
+                    if self.opening_before(lookup, self.original(parent), parent, limit).is_none() {
+                        lookup.view.take_fail();
+                        return Err(refuse);
+                    }
+                }
+                // Namespace definitions search the enclosing namespace and its
+                // inline set without following using-directives or aliases.
+                let candidates = self.own(lookup, lexical, name, LookupKind::Ordinary, limit, true);
+                if lookup.view.take_fail().is_some()
+                    || candidates.raw.is_empty() && candidates.new.is_empty()
+                    || candidates.raw.into_iter().any(|d| {
+                        ast.decls.get(d).kind() != DeclKind::Namespace
+                            || ast.decls.get(d).has(DeclFlags::INVALID)
+                            || segment.ns != NsRef::Real(ast.primary_context(d))
+                    })
+                    || candidates.new.iter().any(|&ns| ns != segment.ns)
+                {
+                    return Err(refuse);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn inline_path_to_lexical(&self, ast: &Ast, ns: NsRef, lexical: NsRef) -> Option<Vec<NsRef>> {
+        let mut parent = self.parent(ast, ns)?;
+        let mut path = Vec::new();
+        for _ in 0..CHAIN_BOUND {
+            if parent == lexical {
+                return Some(path);
+            }
+            if !self.is_inline(ast, parent) {
+                break;
+            }
+            path.push(parent);
+            parent = self.parent(ast, parent)?;
+        }
+        None
+    }
+
     fn record_start(&mut self, ns: NsRef, start: NsStart) {
         let list = self.ns_starts.entry(ns).or_default();
         let dup = list.iter().any(|existing| match (*existing, start) {
@@ -424,6 +581,10 @@ impl OpeningSplit {
 
     pub(super) fn name(&self, index: u32) -> Option<Symbol> {
         self.destinations.get(index as usize)?.name
+    }
+
+    pub(super) fn moved_namespace(&self, original: DeclId) -> Option<NsRef> {
+        self.by_original.get(&original).copied()
     }
 
     pub(super) fn original(&self, ns: NsRef) -> DeclId {
@@ -479,42 +640,409 @@ impl OpeningSplit {
         Ok(plan.segment_at(sm, at).ns)
     }
 
-    pub(super) fn decl_scope(
-        &self,
-        ast: &Ast,
-        sm: &SourceManager,
-        d: DeclId,
-    ) -> Result<NsRef, NsViewError> {
-        let mut target = ast.shadow_using(d).unwrap_or(d);
-        if let Some((_, spec)) = ast.spec_info(target)
-            && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
-        {
-            target = spec.template;
-        }
+    fn lexical_member_and_opening(ast: &Ast, d: DeclId) -> (DeclId, DeclId, DeclId) {
+        let target = written_pattern(ast, ast.shadow_using(d).unwrap_or(d));
         let mut member = target;
         let mut parent = ast.decls.lexical_ctx(member).unwrap_or(ast.tu);
         while !matches!(
             ast.decls.get(parent).kind(),
             DeclKind::Namespace | DeclKind::TranslationUnit
         ) {
-            member = parent;
+            member = written_pattern(ast, parent);
             let Some(next) = ast.decls.lexical_ctx(member) else {
-                return Ok(NsRef::Real(ast.tu));
+                return (target, member, ast.tu);
             };
             parent = next;
         }
-        let opening = parent;
+        (target, member, parent)
+    }
+
+    fn place_segmented_spans(
+        plan: &OpeningPlan,
+        ast: &Ast,
+        sm: &SourceManager,
+        d: DeclId,
+        member: DeclId,
+    ) -> Result<Vec<(Span, NsRef)>, NsViewError> {
+        let spans = split_decl_file_spans(ast, sm, member);
+        if spans.is_empty() {
+            return Err(NsViewError::Unanswerable(d));
+        }
+        let mut out = Vec::with_capacity(spans.len());
+        for span in spans {
+            let (lo, hi) = span.ok_or(NsViewError::Unanswerable(d))?;
+            if loc_lt(sm, hi, lo) || plan.cuts().any(|b| loc_lt(sm, lo, b) && loc_lt(sm, b, hi)) {
+                return Err(NsViewError::Unanswerable(d));
+            }
+            out.push((Span::new(lo, hi), plan.segment_at(sm, lo).ns));
+        }
+        Ok(out)
+    }
+
+    fn collect_spans_with_ns(
+        ast: &Ast,
+        sm: &SourceManager,
+        d: DeclId,
+        member: DeclId,
+        ns: NsRef,
+    ) -> Result<Vec<(Span, NsRef)>, NsViewError> {
+        let mut spans = split_decl_file_spans(ast, sm, d);
+        if spans.is_empty() && member != d {
+            spans = split_decl_file_spans(ast, sm, member);
+        }
+        if spans.is_empty() {
+            return Err(NsViewError::Unanswerable(d));
+        }
+        let mut out = Vec::with_capacity(spans.len());
+        for span in spans {
+            let (lo, hi) = span.ok_or(NsViewError::Unanswerable(d))?;
+            out.push((Span::new(lo, hi), ns));
+        }
+        Ok(out)
+    }
+
+    fn decl_placed_spans(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        d: DeclId,
+    ) -> Result<Vec<(Span, NsRef)>, NsViewError> {
+        let (target, member, opening) = Self::lexical_member_and_opening(ast, d);
+        let Some(plan) = self.openings.get(&opening) else {
+            return Self::collect_spans_with_ns(
+                ast,
+                sm,
+                d,
+                member,
+                NsRef::Real(ast.primary_context(opening)),
+            );
+        };
+        if plan.segments.len() == 1 {
+            return Self::collect_spans_with_ns(ast, sm, d, member, plan.segments[0].ns);
+        }
+        let placed_member = Self::place_segmented_spans(plan, ast, sm, d, member)?;
+        if member == target {
+            return Ok(placed_member);
+        }
+        let first_ns = placed_member[0].1;
+        if placed_member.iter().all(|&(_, ns)| ns == first_ns) {
+            let own = split_decl_file_spans(ast, sm, d);
+            if !own.is_empty() && own.iter().all(Option::is_some) {
+                return Ok(own
+                    .into_iter()
+                    .flatten()
+                    .map(|(lo, hi)| (Span::new(lo, hi), first_ns))
+                    .collect());
+            }
+        }
+        Ok(placed_member)
+    }
+
+    pub(super) fn decl_scope(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        d: DeclId,
+    ) -> Result<NsRef, NsViewError> {
+        let (_, member, opening) = Self::lexical_member_and_opening(ast, d);
         let Some(plan) = self.openings.get(&opening) else {
             return Ok(NsRef::Real(ast.primary_context(opening)));
         };
         if plan.segments.len() == 1 {
             return Ok(plan.segments[0].ns);
         }
-        let (lo, hi) = decl_file_span(ast, sm, member).ok_or(NsViewError::Unanswerable(d))?;
-        if plan.cuts().any(|b| loc_lt(sm, lo, b) && loc_lt(sm, b, hi)) {
-            return Err(NsViewError::Unanswerable(d));
+        let placed = Self::place_segmented_spans(plan, ast, sm, d, member)?;
+        let mut owner: Option<NsRef> = None;
+        for (_, side) in placed {
+            if owner.replace(side).is_some_and(|prev| prev != side) {
+                return Err(NsViewError::SplitRedeclaration(d));
+            }
         }
-        Ok(plan.segment_at(sm, lo).ns)
+        owner.ok_or(NsViewError::Unanswerable(d))
+    }
+
+    pub(super) fn decl_side(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        d: DeclId,
+    ) -> Result<Option<SplitSide>, NsViewError> {
+        if let Some(plan) = self.openings.get(&d) {
+            let first = plan.segments[0].side;
+            return Ok(plan.segments.iter().all(|s| s.side == first).then_some(first));
+        }
+        let (_, member, opening) = Self::lexical_member_and_opening(ast, d);
+        let Some(plan) = self.openings.get(&opening) else {
+            return Ok(None);
+        };
+        if plan.segments.len() == 1 {
+            return Ok(Some(plan.segments[0].side));
+        }
+        let placed = Self::place_segmented_spans(plan, ast, sm, d, member)?;
+        let first_side = side_of_ns(placed[0].1);
+        Ok(placed.iter().all(|&(_, ns)| side_of_ns(ns) == first_side).then_some(first_side))
+    }
+
+    pub(super) fn site_side(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        at: Loc,
+        enclosing: DeclId,
+    ) -> Option<SplitSide> {
+        let at = if at.is_macro() { sm.expansion_loc(at) } else { at };
+        let mut opening = lexical_namespace(ast, enclosing);
+        if ast.decls.get(opening).kind() == DeclKind::Namespace
+            && at.is_file()
+            && !opening_contains_loc(ast, sm, opening, at)
+            && let Some(actual) =
+                ast.redecls_of(opening).find(|&op| opening_contains_loc(ast, sm, op, at))
+        {
+            opening = actual;
+        }
+        let plan = self.openings.get(&opening)?;
+        if plan.segments.len() == 1 {
+            return Some(plan.segments[0].side);
+        }
+        if at.is_file() && sm.entry_bounds(at).is_some() {
+            Some(plan.segment_at(sm, at).side)
+        } else {
+            self.decl_side(ast, sm, enclosing).ok().flatten()
+        }
+    }
+
+    fn collect_namespace_split_redeclarations(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        primary: DeclId,
+    ) -> Result<Vec<SplitRedeclaration>, NsViewError> {
+        if !self.affected_primaries.contains(&primary) {
+            return Ok(Vec::new());
+        }
+        let has_real =
+            self.ns_starts.get(&NsRef::Real(primary)).is_some_and(|starts| !starts.is_empty());
+        let has_moved = self
+            .by_original
+            .get(&primary)
+            .is_some_and(|ns| self.ns_starts.get(ns).is_some_and(|starts| !starts.is_empty()));
+        if !(has_real && has_moved) {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for op in ast.redecls_of(primary) {
+            let Some(plan) = self.openings.get(&op) else { continue };
+            let Some((lo, hi)) = split_decl_file_spans(ast, sm, op).into_iter().next().flatten()
+            else {
+                return Err(NsViewError::Unanswerable(op));
+            };
+            let span = Span::new(lo, hi);
+            if plan.segments.iter().any(|s| s.side == SplitSide::Retained) {
+                out.push(SplitRedeclaration { decl: op, span, side: SplitSide::Retained });
+            }
+            if plan.segments.iter().any(|s| s.side == SplitSide::Moved) {
+                out.push(SplitRedeclaration { decl: op, span, side: SplitSide::Moved });
+            }
+        }
+        Ok(out)
+    }
+
+    fn collect_entity_split_redeclarations(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        entity: DeclId,
+        primary_template: Option<DeclId>,
+    ) -> Result<Vec<SplitRedeclaration>, NsViewError> {
+        let root = primary_template.unwrap_or(entity);
+        let mut saw_ordinary = false;
+        let mut participants: Vec<(DeclId, DeclId, bool)> = Vec::new();
+        for r in ast.redecls_of(root) {
+            if ast.decls.get(r).has(DeclFlags::INVALID) {
+                continue;
+            }
+            if ast.is_block_scope_extern(r) {
+                participants.push((r, ast.enclosing_namespace_by_ctx(r), true));
+                continue;
+            }
+            let r_home = semantic_namespace(ast, r);
+            if !matches!(
+                ast.decls.get(r_home).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                return self.collect_member_split_redeclarations(ast, sm, root);
+            }
+            if is_friend_decl(ast, r) {
+                let extent = ast.decl_extent(r).or_else(|| {
+                    ast.template_info(r)
+                        .and_then(|info| info.pattern)
+                        .and_then(|p| ast.decl_extent(p))
+                });
+                if !extent.is_some_and(|e| e.qual.is_valid()) {
+                    participants.push((r, r_home, false));
+                }
+            } else {
+                saw_ordinary = true;
+                participants.push((r, r_home, false));
+            }
+        }
+        if !saw_ordinary {
+            return Ok(Vec::new());
+        }
+        Self::collect_template_spec_participants(
+            ast,
+            root,
+            primary_template,
+            entity,
+            &mut participants,
+        );
+        self.resolve_split_participants(ast, sm, &participants)
+    }
+
+    fn collect_template_spec_participants(
+        ast: &Ast,
+        root: DeclId,
+        primary_template: Option<DeclId>,
+        entity: DeclId,
+        participants: &mut Vec<(DeclId, DeclId, bool)>,
+    ) {
+        if matches!(
+            ast.decls.get(root).kind(),
+            DeclKind::FunctionTemplate
+                | DeclKind::ClassTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+        ) {
+            let primary = ast.first(root);
+            for &spec in ast.templates.specs_of(primary) {
+                let Some((_, info)) = ast.spec_info(spec) else { continue };
+                if !matches!(
+                    info.kind,
+                    SpecKind::ExplicitSpecialization
+                        | SpecKind::ExplicitInstantiationDeclaration
+                        | SpecKind::ExplicitInstantiationDefinition
+                ) {
+                    continue;
+                }
+                for r in ast.redecls_of(spec) {
+                    if ast.decls.get(r).has(DeclFlags::INVALID)
+                        || is_split_instantiation_backing(ast, r)
+                        || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
+                    {
+                        continue;
+                    }
+                    participants.push((r, semantic_namespace(ast, r), false));
+                }
+            }
+            for &idx in ast.templates.partials_of(primary) {
+                let Some(partial) = ast.templates.partial(idx) else { continue };
+                for r in ast.redecls_of(partial.partial) {
+                    if ast.decls.get(r).has(DeclFlags::INVALID)
+                        || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
+                    {
+                        continue;
+                    }
+                    participants.push((r, semantic_namespace(ast, r), false));
+                }
+            }
+        }
+        if primary_template.is_some() {
+            for r in ast.redecls_of(entity) {
+                if ast.decls.get(r).has(DeclFlags::INVALID)
+                    || is_split_instantiation_backing(ast, r)
+                    || (ast.decl_extent(r).is_none()
+                        && ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r)))
+                {
+                    continue;
+                }
+                let r_home = semantic_namespace(ast, r);
+                if matches!(
+                    ast.decls.get(r_home).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                    participants.push((r, r_home, false));
+                }
+            }
+        }
+    }
+
+    fn collect_member_split_redeclarations(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        root: DeclId,
+    ) -> Result<Vec<SplitRedeclaration>, NsViewError> {
+        let mut participants = Vec::new();
+        for r in ast.redecls_of(root) {
+            if ast.decls.get(r).has(DeclFlags::INVALID) {
+                continue;
+            }
+            let enclosing_ns = ast.enclosing_namespace_by_ctx(r);
+            if !matches!(
+                ast.decls.get(enclosing_ns).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                return Ok(Vec::new());
+            }
+            participants.push((r, enclosing_ns, false));
+        }
+        self.resolve_split_participants(ast, sm, &participants)
+    }
+
+    fn resolve_split_participants(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        participants: &[(DeclId, DeclId, bool)],
+    ) -> Result<Vec<SplitRedeclaration>, NsViewError> {
+        let mut has_retained = false;
+        let mut has_moved = false;
+        let mut active = Vec::new();
+        for &(r, r_home, is_block_extern) in participants {
+            match self.decl_scope(ast, sm, r) {
+                Ok(scope) => {
+                    let effective = if self.original(scope) == r_home {
+                        Some(scope)
+                    } else if is_block_extern {
+                        Some(NsRef::Real(r_home))
+                    } else {
+                        None
+                    };
+                    if let Some(eff) = effective {
+                        match side_of_ns(eff) {
+                            SplitSide::Retained => has_retained = true,
+                            SplitSide::Moved => has_moved = true,
+                        }
+                        active.push((r, r_home, is_block_extern));
+                    }
+                }
+                Err(NsViewError::SplitRedeclaration(_)) => {
+                    has_retained = true;
+                    has_moved = true;
+                    active.push((r, r_home, is_block_extern));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        if !(has_retained && has_moved) {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for (r, r_home, is_block_extern) in active {
+            for (span, scope) in self.decl_placed_spans(ast, sm, r)? {
+                let effective = if self.original(scope) == r_home {
+                    Some(scope)
+                } else if is_block_extern {
+                    Some(NsRef::Real(r_home))
+                } else {
+                    None
+                };
+                if let Some(eff) = effective {
+                    out.push(SplitRedeclaration { decl: r, span, side: side_of_ns(eff) });
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub(super) fn projected_namespace_owner(
@@ -655,7 +1183,11 @@ impl OpeningSplit {
         expected: NsRef,
     ) -> Result<(), NsViewError> {
         for r in ast.redecls_of(spec) {
-            if ast.decls.get(r).has(DeclFlags::INVALID) {
+            if ast.decls.get(r).has(DeclFlags::INVALID)
+                || is_split_instantiation_backing(ast, r)
+                || (ast.decl_extent(r).is_none()
+                    && ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r)))
+            {
                 continue;
             }
             let r_home = semantic_namespace(ast, r);
@@ -692,6 +1224,7 @@ impl OpeningSplit {
             }
             for r in ast.redecls_of(spec) {
                 if ast.decls.get(r).has(DeclFlags::INVALID)
+                    || is_split_instantiation_backing(ast, r)
                     || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
                 {
                     continue;
@@ -723,11 +1256,12 @@ impl OpeningSplit {
 
     pub(super) fn site_scope(
         &self,
-        ast: &Ast,
-        sm: &SourceManager,
+        lookup: &NamespaceLookupAt<'_, '_>,
         d: DeclId,
         at: Loc,
     ) -> Result<NsRef, NsViewError> {
+        let ast = lookup.view.ast;
+        let sm = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(d))?.sm;
         if let Some(opening) = ast.namespace_def(d) {
             // A qualifier can also supply its semantic namespace's first
             // declaration. In that case its source interval need not contain the site.
@@ -746,7 +1280,96 @@ impl OpeningSplit {
         }
         let semantic = ast.enclosing_namespace_by_ctx(d);
         let lexical = self.decl_scope(ast, sm, d)?;
-        Ok(if self.original(lexical) == semantic { lexical } else { NsRef::Real(semantic) })
+        if self.original(lexical) == semantic {
+            return Ok(lexical);
+        }
+        if !self.affected_primaries.contains(&semantic) {
+            return Ok(NsRef::Real(semantic));
+        }
+        self.ool_projected_scope(lookup, d, semantic)
+    }
+
+    /// Resolves the edited namespace scope for an out-of-line declaration (or
+    /// nested member/local/lambda inside one) whose semantic namespace
+    /// `semantic` is affected by this split (`[basic.lookup.unqual]`,
+    /// `[namespace.memdef]/2`; WP-5205).
+    ///
+    /// Walks `d` up its semantic ownership chain to the direct member of
+    /// `semantic` and projects that entity via [`NamespaceLookupAt::projected_owner`],
+    /// failing closed when the entity is split or cannot be projected to a
+    /// unique namespace.
+    fn ool_projected_scope(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        d: DeclId,
+        semantic: DeclId,
+    ) -> Result<NsRef, NsViewError> {
+        let ast = lookup.view.ast;
+        if ast.decls.get(d).kind() == DeclKind::Namespace {
+            let primary = ast.primary_context(d);
+            let has_real =
+                self.ns_starts.get(&NsRef::Real(primary)).is_some_and(|starts| !starts.is_empty());
+            let moved = self
+                .by_original
+                .get(&primary)
+                .copied()
+                .filter(|ns| self.ns_starts.get(ns).is_some_and(|starts| !starts.is_empty()));
+            return match (has_real, moved) {
+                (true, None) => Ok(NsRef::Real(primary)),
+                (false, Some(new_ns)) => Ok(new_ns),
+                _ => Err(NsViewError::Unanswerable(d)),
+            };
+        }
+        let mut cur = d;
+        let mut direct_member = None;
+        for _ in 0..CHAIN_BOUND {
+            if ast.decls.get(cur).kind() == DeclKind::Friend {
+                if let FriendTarget::Decl(target) = ast.decls.friend_target(cur) {
+                    cur = target;
+                    continue;
+                }
+                return Err(NsViewError::Unanswerable(d));
+            }
+            let is_lambda = ast.closure_lambda(cur).is_some()
+                || ast
+                    .decls
+                    .record(ast.first(cur))
+                    .is_some_and(|rec| rec.defn.contains(DefinitionBits::LAMBDA));
+            if is_lambda
+                && let Some(owner) = ast.closure_owner(cur)
+                && owner != cur
+            {
+                cur = owner;
+                continue;
+            }
+            let Some(mut parent) = ast.decls.get(cur).ctx() else {
+                break;
+            };
+            while matches!(ast.decls.get(parent).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+                let Some(next) = ast.decls.get(parent).ctx() else { break };
+                if next == parent {
+                    break;
+                }
+                parent = next;
+            }
+            if ast.decls.get(parent).kind() == DeclKind::Namespace
+                && ast.primary_context(parent) == semantic
+            {
+                direct_member = Some(cur);
+                break;
+            }
+            if ast.decls.get(parent).kind() == DeclKind::TranslationUnit {
+                break;
+            }
+            cur = parent;
+        }
+        let Some(member) = direct_member else {
+            return Err(NsViewError::Unanswerable(d));
+        };
+        match lookup.projected_owner(member)? {
+            Some(owner) if self.original(owner) == semantic => Ok(owner),
+            _ => Err(NsViewError::Unanswerable(d)),
+        }
     }
 
     pub(super) fn is_inline(&self, ast: &Ast, ns: NsRef) -> bool {
@@ -1021,14 +1644,15 @@ impl OpeningSplit {
             }
             if let Some(added) = self.directives.get(&holder) {
                 if let Some(site) = site_opt {
+                    let site_at = exact.sm.expansion_loc(site.at);
                     out.extend(
                         added
                             .iter()
                             .take_while(|d| {
-                                d.at == site.at || is_before_in_tu(exact.sm, d.at, site.at)
+                                d.at == site_at || is_before_in_tu(exact.sm, d.at, site_at)
                             })
                             .filter(|d| {
-                                !(d.at == site.at && site.before_boundary && d.starts_segment)
+                                !(d.at == site_at && site.before_boundary && d.starts_segment)
                             })
                             .map(|d| d.target),
                     );
@@ -1087,11 +1711,13 @@ impl OpeningSplit {
         {
             return Ok(target);
         }
-        // WP-5136 and WP-5160: after a text lookup fails, nominate either
-        // the renamed namespace or the retained part. The rooted path
-        // must find it here. The caller marks directives with no certified
-        // respelling as dangling.
-        if !alias
+        // WP-5136 and WP-5160: when the written path fails, use the
+        // renamed namespace or the retained part if its rooted path
+        // resolves. The caller marks directives with no certified
+        // respelling as dangling. A site-bounded split lacks the
+        // complete opening evidence needed to pick either part.
+        if !self.bounded
+            && !alias
             && at.is_file()
             && !self.dangling.contains(&decl)
             && let Some(nominee) =
@@ -1212,10 +1838,7 @@ fn collect_explicit_segments(
     Ok((original_root, by_opening))
 }
 
-fn outer_namespace_def(
-    ast: &Ast,
-    mut def: crate::decl_extents::NamespaceDef,
-) -> Option<crate::decl_extents::NamespaceDef> {
+fn outer_namespace_def(ast: &Ast, mut def: NamespaceDef) -> Option<NamespaceDef> {
     loop {
         let parent = skip_cxx_linkage(ast, def.parent);
         if parent == ast.tu {
@@ -1275,14 +1898,77 @@ fn verify_child_alignment(
     Ok(())
 }
 
+fn written_pattern(ast: &Ast, d: DeclId) -> DeclId {
+    if let Some((_, spec)) = ast.spec_info(d)
+        && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+    {
+        return spec.template;
+    }
+    if ast.decl_extent(d).is_none()
+        && let Some((_, member)) = ast.member_spec_info(ast.first(d))
+        && member.kind != SpecKind::ExplicitSpecialization
+    {
+        return member.instantiated_from;
+    }
+    d
+}
+
+/// Whether `d` is an instantiated declaration that writes no source text of
+/// its own in a split opening: either an instantiated member of a class
+/// template specialization (such as a static data member definition
+/// instantiated from its pattern) or the backing specialization behind a
+/// separate written explicit-instantiation directive (`expl_inst_directive`),
+/// which owns the written source extent.
+#[must_use]
+pub fn is_split_instantiation_backing(ast: &Ast, d: DeclId) -> bool {
+    if ast.decl_extent(d).is_some() {
+        return false;
+    }
+    if ast
+        .member_spec_info(ast.first(d))
+        .is_some_and(|(_, m)| m.kind != SpecKind::ExplicitSpecialization)
+    {
+        return true;
+    }
+    !ast.decls.get(d).misc().expl_inst_directive()
+        && ast.spec_info(d).is_some_and(|(_, spec)| {
+            matches!(
+                spec.kind,
+                SpecKind::ExplicitInstantiationDeclaration
+                    | SpecKind::ExplicitInstantiationDefinition
+            )
+        })
+        && ast.redecls_of(d).any(|r| ast.decls.get(r).misc().expl_inst_directive())
+}
+
+/// Each file span used to place declaration `d` against the boundaries of a
+/// cut namespace opening. Shared by the straddle scan and `OpeningSplit::decl_scope`.
+/// A recorded extent whose endpoints are not file locations yields `None`; an
+/// empty vector means `d` has no recorded extent at all.
+#[must_use]
+pub fn split_decl_file_spans(ast: &Ast, sm: &SourceManager, d: DeclId) -> Vec<Option<(Loc, Loc)>> {
+    let mut rows: Vec<_> =
+        ast.decl_extents.rows_of(d).map(|e| extent_file_span(sm, e.full)).collect();
+    if rows.is_empty()
+        && let Some(span) = decl_file_span(ast, sm, d)
+    {
+        rows.push(Some(span));
+    }
+    rows
+}
+
 fn decl_file_span(ast: &Ast, sm: &SourceManager, d: DeclId) -> Option<(Loc, Loc)> {
     let ext = ast
         .decl_extent(d)
         .or_else(|| ast.described_template(d).and_then(|t| ast.decl_extent(t)))
         .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(|p| ast.decl_extent(p)))
         .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))?;
-    let lo = if ext.full.lo.is_macro() { sm.expansion_span(ext.full.lo).lo } else { ext.full.lo };
-    let hi = if ext.full.hi.is_macro() { sm.expansion_span(ext.full.hi).hi } else { ext.full.hi };
+    extent_file_span(sm, ext.full)
+}
+
+fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
+    let lo = if span.lo.is_macro() { sm.expansion_span(span.lo).lo } else { span.lo };
+    let hi = if span.hi.is_macro() { sm.expansion_span(span.hi).hi } else { span.hi };
     (lo.is_file() && hi.is_file() && sm.entry_bounds(lo).is_some() && sm.entry_bounds(hi).is_some())
         .then_some((lo, hi))
 }
@@ -1304,6 +1990,21 @@ fn loc_le(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     a == b || loc_lt(sm, a, b)
 }
 
+fn strictly_after(sm: &SourceManager, later: Loc, site: Loc) -> bool {
+    [site, later]
+        .into_iter()
+        .all(|at| at.is_file() && sm.offset_of(at).is_some_and(|(file, _)| !sm.is_virtual(file)))
+        && loc_lt(sm, site, later)
+}
+
+fn opening_strictly_after(ast: &Ast, sm: &SourceManager, def: NamespaceDef, site: Loc) -> bool {
+    !def.not_spelled
+        && def.rbrace.is_some()
+        && ast.modules.owner(def.decl).unit == 0
+        && !ast.modules.is_merged_into_main(def.decl)
+        && strictly_after(sm, def.namespace_kw, site)
+}
+
 fn reopen_before_limit(sm: &SourceManager, ast: &Ast, at: Loc, limit: LookupLimit) -> bool {
     match limit {
         LookupLimit::Decl(d) => {
@@ -1312,7 +2013,8 @@ fn reopen_before_limit(sm: &SourceManager, ast: &Ast, at: Loc, limit: LookupLimi
         }
         LookupLimit::BeforeDeclIndex(_) => false,
         LookupLimit::Site(site) => {
-            loc_lt(sm, at, site.at) || (!site.before_boundary && at == site.at)
+            let site_at = sm.expansion_loc(site.at);
+            loc_lt(sm, at, site_at) || (!site.before_boundary && at == site_at)
         }
         LookupLimit::EndOfTu => true,
     }
@@ -1326,6 +2028,37 @@ fn boundary_rank(side: Option<BoundarySide>) -> u8 {
     }
 }
 
+fn side_of_ns(ns: NsRef) -> SplitSide {
+    match ns {
+        NsRef::Real(_) => SplitSide::Retained,
+        NsRef::New(_) => SplitSide::Moved,
+    }
+}
+
+fn side_rank(side: SplitSide) -> u8 {
+    match side {
+        SplitSide::Retained => 0,
+        SplitSide::Moved => 1,
+    }
+}
+
+fn opening_contains_loc(ast: &Ast, sm: &SourceManager, opening: DeclId, at: Loc) -> bool {
+    ast.namespace_def(opening).is_some_and(|def| {
+        def.rbrace
+            .is_some_and(|end| is_before_in_tu(sm, def.lbrace, at) && is_before_in_tu(sm, at, end))
+    })
+}
+
+fn sort_and_dedup_redeclarations(sm: &SourceManager, entries: &mut Vec<SplitRedeclaration>) {
+    entries.sort_by(|a, b| {
+        tu_cmp(sm, a.span.lo, b.span.lo)
+            .then_with(|| tu_cmp(sm, a.span.hi, b.span.hi))
+            .then_with(|| a.decl.cmp(&b.decl))
+            .then_with(|| side_rank(a.side).cmp(&side_rank(b.side)))
+    });
+    entries.dedup();
+}
+
 fn lexical_namespace(ast: &Ast, mut d: DeclId) -> DeclId {
     while !matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
         let Some(parent) = ast.decls.lexical_ctx(d) else { return ast.tu };
@@ -1335,9 +2068,228 @@ fn lexical_namespace(ast: &Ast, mut d: DeclId) -> DeclId {
 }
 
 impl NamespaceLookupAt<'_, '_> {
+    /// Resolves a namespace nomination at one site in an in-place segment split.
+    /// The caller certifies the opening, cut and insertion boundaries as for
+    /// [`Self::with_split_segments`]. If a later opening prevents constructing
+    /// the complete view, the query can use only the prefix that reaches the
+    /// site. The prefix cannot escape this query. A resulting `New` namespace
+    /// belongs to this answer's projection.
+    ///
+    /// # Errors
+    /// Returns a refusal if the projection or lookup at this site is uncertain.
+    /// Recovery requires a strictly later file-spelled opening, unchanged
+    /// in-place ordering, and no earlier or unplaced module or snapshot input.
+    pub fn lookup_split_namespace_at(
+        ast: &Ast,
+        sm: &SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        (at, enclosing): (Loc, DeclId),
+        (path, rooted): (&[Symbol], bool),
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let error =
+            match NamespaceLookupAt::with_split_segments(ast, sm, segments, new_root, directives) {
+                Ok(lookup) => {
+                    return lookup.lookup_namespace_path_at(
+                        at,
+                        enclosing,
+                        path,
+                        rooted,
+                        LookupKind::Namespace,
+                    );
+                }
+                Err(error @ NsViewError::Unanswerable(d))
+                    if ast
+                        .namespace_def(d)
+                        .is_some_and(|def| opening_strictly_after(ast, sm, def, at)) =>
+                {
+                    error
+                }
+                Err(error) => return Err(error),
+            };
+        if sm.has_snapshot_prefix()
+            || ast.decl_extents.module_decls().iter().any(|d| !strictly_after(sm, d.full.lo, at))
+            // The module table records loaded dependencies but does not
+            // associate each with its visibility point (including implicit
+            // header-unit imports).
+            || ast.modules.units.first().is_some_and(|unit| !unit.imports.is_empty())
+        {
+            return Err(error);
+        }
+        let mut lookup = NamespaceLookupAt::new(ast, sm, &NsCounterfactual::NONE)?;
+        lookup.split = Some(Box::new(OpeningSplit::with_segments_through(
+            ast,
+            sm,
+            segments,
+            new_root,
+            Some(at),
+        )?));
+        let directives: Vec<_> =
+            directives.iter().copied().filter(|d| !strictly_after(sm, d.at, at)).collect();
+        lookup.add_split_directives(sm, &directives)?;
+        lookup.lookup_namespace_path_at(at, enclosing, path, rooted, LookupKind::Namespace)
+    }
+
+    /// Returns the split redeclarations on the opposite side of `decl` when
+    /// this view is an in-place namespace split and `decl`'s entity has
+    /// participating declarations on both `Retained` and `Moved` sides
+    /// (WP-5198).
+    ///
+    /// When `decl` itself lies outside the split namespace tree (for example,
+    /// an out-of-line qualified definition at translation-unit scope) or spans
+    /// both sides, returns all participating declarations across both sides.
+    /// Returns [`SplitRedeclarations::NotApplicable`] on a non-split view, and
+    /// an empty [`SplitRedeclarations::Opposite`] when `decl`'s entity is not
+    /// split across sides.
+    ///
+    /// # Errors
+    /// Returns [`NsViewError::NoSuchDecl`] when `decl` is invalid or
+    /// [`NsViewError::Unanswerable`] when required source-span evidence is
+    /// unavailable in a split view.
+    pub fn split_redeclarations(&self, decl: DeclId) -> Result<SplitRedeclarations, NsViewError> {
+        let Some(split) = &self.split else {
+            return Ok(SplitRedeclarations::NotApplicable);
+        };
+        self.view.check_decl(decl)?;
+        let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(decl))?;
+        let side = split.decl_side(self.view.ast, exact.sm, decl)?;
+        self.split_redeclarations_from_side(decl, side)
+    }
+
+    /// Returns the split redeclarations of `decl`'s entity filtered relative to
+    /// `site_side` (`Some(side)` keeps only entries on `side.opposite()`;
+    /// `None` keeps entries on both sides) in deterministic translation-unit
+    /// order (WP-5198).
+    ///
+    /// Returns [`SplitRedeclarations::NotApplicable`] on a non-split view, and
+    /// an empty [`SplitRedeclarations::Opposite`] when `decl`'s entity is not
+    /// split across sides.
+    ///
+    /// # Errors
+    /// Returns [`NsViewError::NoSuchDecl`] when `decl` is invalid or
+    /// [`NsViewError::Unanswerable`] when required source-span evidence is
+    /// unavailable in a split view.
+    pub fn split_redeclarations_from_side(
+        &self,
+        decl: DeclId,
+        site_side: Option<SplitSide>,
+    ) -> Result<SplitRedeclarations, NsViewError> {
+        let Some(split) = &self.split else {
+            return Ok(SplitRedeclarations::NotApplicable);
+        };
+        self.view.check_decl(decl)?;
+        let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(decl))?;
+        let mut entries = self.split_redeclarations_inner(split, exact.sm, decl, 0)?;
+        if let Some(side) = site_side {
+            let want = side.opposite();
+            entries.retain(|e| e.side == want);
+        }
+        sort_and_dedup_redeclarations(exact.sm, &mut entries);
+        Ok(SplitRedeclarations::Opposite(entries))
+    }
+
+    /// Returns which side of this split view a lexical site `(at, enclosing)`
+    /// lies on (`Some(Moved)` or `Some(Retained)` inside the split namespace
+    /// tree, `None` outside it or on a non-split view).
+    #[must_use]
+    pub fn split_site_side(&self, at: Loc, enclosing: DeclId) -> Option<SplitSide> {
+        let split = self.split.as_ref()?;
+        let exact = self.view.exact.as_ref()?;
+        self.view.check_decl(enclosing).ok()?;
+        split.site_side(self.view.ast, exact.sm, at, enclosing)
+    }
+
+    /// Returns which side of this split view declaration `decl` lies on
+    /// (`Some(Moved)` or `Some(Retained)` when it lands on one side inside the
+    /// split namespace tree, `None` outside it, on both sides, or on a
+    /// non-split view).
+    ///
+    /// # Errors
+    /// Returns [`NsViewError::NoSuchDecl`] when `decl` is invalid or
+    /// [`NsViewError::Unanswerable`] when required span evidence is missing.
+    pub fn split_decl_side(&self, decl: DeclId) -> Result<Option<SplitSide>, NsViewError> {
+        let Some(split) = &self.split else {
+            return Ok(None);
+        };
+        self.view.check_decl(decl)?;
+        let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(decl))?;
+        split.decl_side(self.view.ast, exact.sm, decl)
+    }
+
+    fn split_redeclarations_inner(
+        &self,
+        split: &OpeningSplit,
+        sm: &SourceManager,
+        decl: DeclId,
+        depth: usize,
+    ) -> Result<Vec<SplitRedeclaration>, NsViewError> {
+        if depth >= CHAIN_BOUND {
+            return Err(NsViewError::Unanswerable(decl));
+        }
+        self.view.check_decl(decl)?;
+        let ast = self.view.ast;
+        match ast.decls.get(decl).kind() {
+            DeclKind::TranslationUnit
+            | DeclKind::LinkageSpec
+            | DeclKind::Export
+            | DeclKind::UsingDirective
+            | DeclKind::StaticAssert
+            | DeclKind::Empty
+            | DeclKind::FileScopeAsm
+            | DeclKind::AccessSpec
+            | DeclKind::Friend
+            | DeclKind::FriendTemplate
+            | DeclKind::Field
+            | DeclKind::ParmVar
+            | DeclKind::ImplicitParam
+            | DeclKind::TemplateTypeParm
+            | DeclKind::NonTypeTemplateParm
+            | DeclKind::TemplateTemplateParm
+            | DeclKind::TemplateParamObject
+            | DeclKind::LifetimeExtendedTemporary
+            | DeclKind::RequiresExprBody
+            | DeclKind::Label
+            | DeclKind::ContractResultName
+            | DeclKind::ConstevalBlock
+            | DeclKind::UnresolvedUsingValue
+            | DeclKind::UnresolvedUsingTypename
+            | DeclKind::UnresolvedUsingIfExists
+            | DeclKind::UsingPack => Ok(Vec::new()),
+            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow | DeclKind::UsingEnum => {
+                let target = ast.using_target(decl).ok_or(NsViewError::Unanswerable(decl))?;
+                self.split_redeclarations_inner(split, sm, target, depth + 1)
+            }
+            DeclKind::Using => {
+                let mut out = Vec::new();
+                for shadow in ast.using_shadows(decl) {
+                    out.extend(self.split_redeclarations_inner(split, sm, shadow, depth + 1)?);
+                }
+                Ok(out)
+            }
+            DeclKind::Namespace => {
+                split.collect_namespace_split_redeclarations(ast, sm, ast.primary_context(decl))
+            }
+            _ => {
+                let entity = if let Some((_, spec)) = ast.spec_info(decl)
+                    && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+                {
+                    spec.template
+                } else {
+                    ast.described_template(decl).unwrap_or(decl)
+                };
+                let primary_template = ast
+                    .spec_info(entity)
+                    .map(|(_, info)| info.template)
+                    .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template));
+                split.collect_entity_split_redeclarations(ast, sm, entity, primary_template)
+            }
+        }
+    }
+
     /// The namespace that written using-directive `directive` nominates in
-    /// this split projection: by its text, or the renamed namespace when the
-    /// split renames its nominee and its text no longer finds it (WP-5136).
+    /// this split projection: by its text, or by a respelling to the renamed
+    /// namespace or retained part (WP-5136, WP-5160).
     ///
     /// # Errors
     /// The view is not a split projection, `directive` is not a written
@@ -1469,6 +2421,7 @@ impl NamespaceLookupAt<'_, '_> {
         sm: &SourceManager,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<(), NsViewError> {
+        self.split.as_ref().expect("split lookup").check_omitted_inline_openings(self, sm)?;
         let mut ordered: Vec<_> = directives.iter().collect();
         ordered.sort_by(|a, b| {
             tu_cmp(sm, a.at, b.at)

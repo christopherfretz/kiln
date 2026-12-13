@@ -1268,6 +1268,31 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         if self.prev_lo == Loc::INVALID { self.loc() } else { self.prev_lo }
     }
 
+    /// Returns the location of the previously consumed token when written-ref
+    /// recording is active and that token is a file-spelled `)` (WP-5204).
+    pub(crate) fn prev_file_rparen(&self) -> Option<Loc> {
+        if !self.s.records_written_refs() {
+            return None;
+        }
+        let prev = self.pos().checked_sub(1)?;
+        let tok = self.tok_at(prev);
+        (tok.kind == TokKind::Punct(Punct::RParen) && tok.span.lo.is_file()).then_some(tok.span.lo)
+    }
+
+    /// Records `loc` as a file-spelled closing `)` of a parsed construct after
+    /// which an added leading `::` cannot glue (WP-5204).
+    pub(crate) fn record_non_gluing_rparen(&mut self, loc: Loc) {
+        self.s.ast.non_gluing_rparens.insert(loc);
+    }
+
+    /// Records the previously consumed token as a non-gluing `)` when
+    /// written-ref recording is active and it is a file-spelled `)` (WP-5204).
+    pub(crate) fn note_non_gluing_rparen(&mut self) {
+        if let Some(loc) = self.prev_file_rparen() {
+            self.record_non_gluing_rparen(loc);
+        }
+    }
+
     /// True at the end of input.
     pub(crate) fn at_eof(&self) -> bool {
         self.tok().kind == TokKind::Eof

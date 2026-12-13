@@ -928,7 +928,7 @@ int main() { return keep() + mv() - 5; }
 }
 
 #[test]
-fn literal_suffixes_remain_outside_the_spelling_query() {
+fn literal_suffixes_preserve_as_written_lookup_through_respelled_nominee() {
     let main = "namespace legacy { namespace sys { constexpr int operator\"\"_keep(unsigned long long) { return 3; } } }
 namespace legacy { namespace sys { constexpr int operator\"\"_mv(unsigned long long) { return 2; } } }
 using namespace legacy;
@@ -949,6 +949,12 @@ int main() { return 1_keep + 1_mv - 5; }
             count += 1;
             assert_eq!(
                 respell_admissible(session, id, 0, NsRef::Real(fe.ast.tu), false),
+                Ok(vec![]),
+                "{ctx}",
+            );
+            assert_eq!(respell_admissible_projected(session, id, 0, false), Ok(vec![]), "{ctx}",);
+            assert_eq!(
+                respell_admissible_projected(session, id, 0, true),
                 Err(RequalReason::NoNameToken),
                 "{ctx}",
             );
