@@ -574,35 +574,30 @@ void caller() { N::g(); }
             let using_id = row(fe, source.find("using N::g;").unwrap() + 9, RefRole::UsingDecl);
             let call_id = row(fe, source.find("{ N::g(); }").unwrap() + 5, RefRole::Expr);
 
-            let sessions = [
-                (
-                    "placed",
-                    RequalSession::with_placements(
-                        ast,
-                        fe.sm,
-                        fe.pp.record().unwrap(),
-                        &cf,
-                        &places,
+            let pp = fe.pp.record().unwrap();
+            for placed in [true, false] {
+                let (tag, session) = if placed {
+                    (
+                        "placed",
+                        RequalSession::with_placements(ast, fe.sm, pp, &cf, &places).unwrap(),
                     )
-                    .unwrap(),
-                ),
-                ("unplaced", RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf)),
-            ];
-            for (tag, session) in &sessions {
-                assert_all_forms_refuse(session, def_id, n_ns, &format!("def {tag} c{compat}"));
+                } else {
+                    ("unplaced", RequalSession::new(ast, fe.sm, pp, &cf))
+                };
+                assert_all_forms_refuse(&session, def_id, n_ns, &format!("def {tag} c{compat}"));
                 for form in FORMS {
                     assert!(
-                        respell_member_declarator_admissible(session, mem_id, 1, n_ns, form)
+                        respell_member_declarator_admissible(&session, mem_id, 1, n_ns, form)
                             .is_err(),
                         "member {tag} {form:?} c{compat} must refuse"
                     );
                 }
                 assert!(
-                    respell_admissible(session, using_id, 1, n_ns, false).is_err(),
+                    respell_admissible(&session, using_id, 1, n_ns, false).is_err(),
                     "using {tag} c{compat} must refuse"
                 );
                 assert!(
-                    respell_admissible(session, call_id, 1, n_ns, false).is_err(),
+                    respell_admissible(&session, call_id, 1, n_ns, false).is_err(),
                     "qualified call {tag} c{compat} must refuse"
                 );
             }
