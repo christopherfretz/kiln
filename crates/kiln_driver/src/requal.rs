@@ -1024,11 +1024,14 @@ fn check_namespace_spelling_impl(
     let name = original.name;
     let original_lookup = session.original_lookup()?;
     let expected = if adl_call {
-        adl_call::selection_keys(session, original_lookup, id)?
+        OriginalFound {
+            candidates: adl_call::selection_keys(session, original_lookup, id)?,
+            selected: None,
+        }
     } else {
-        original_found_set(session, id, row, &original, (scopes.first, kind))?
+        original_found_set_with_selection(session, id, row, &original, (scopes.first, kind))?
     };
-    if expected.is_empty() {
+    if expected.candidates.is_empty() {
         return Err(R::QualifierUnstable);
     }
     let ownership = if needs_ownership {
@@ -1049,7 +1052,7 @@ fn check_namespace_spelling_impl(
                 &original,
                 enclosing,
                 kind,
-                &expected,
+                &expected.candidates,
             )?;
         }
         if i != 0 && rooted {
@@ -1072,7 +1075,7 @@ fn check_namespace_spelling_impl(
                 lookup,
                 (id, original.start),
                 &after,
-                &expected,
+                &expected.candidates,
             )?;
             continue;
         }
@@ -1107,9 +1110,10 @@ fn check_in_expansion(
     landing::check_expansion_order(session, original.written, &components, original.name)
 }
 
-/// Checks that `after` matches `expected` (or differs for a namespace function
-/// declarator only by added functions/templates that cannot match, WP-4726),
-/// then checks declarative ownership when required.
+/// Checks that `after` matches `expected` (or satisfies `selected ⊆ after ⊆ expected`
+/// for an unqualified function expression, WP-5199, or differs for a namespace
+/// function declarator only by added functions/templates that cannot match,
+/// WP-4726), then checks declarative ownership when required.
 fn check_after_lookup_and_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
@@ -1122,7 +1126,7 @@ fn check_after_lookup_and_ownership(
     ),
     (start, enclosing, qualifier): (Loc, DeclId, &[Symbol]),
     after: &PositionedLookup,
-    expected: &[(DeclId, DeclId)],
+    expected: &OriginalFound,
     ownership: Option<(DeclId, DeclarativeSpelling)>,
 ) -> Result<(), RequalReason> {
     check_after_found_set(
@@ -1147,20 +1151,32 @@ fn check_after_lookup_and_ownership(
     Ok(())
 }
 
-/// Checks that `after` matches `expected`, or differs for a namespace function
-/// declarator only by added functions (or added function templates, for a
-/// non-template declarator) that cannot match the declarator (WP-4726).
+/// Checks that `after` matches `expected`, or satisfies
+/// `selected ⊆ after ⊆ expected` for an unqualified function or
+/// function-template expression (`[over.match.best]`, `[over.over]`, WP-5199),
+/// or differs for a namespace function declarator only by added functions (or
+/// added function templates, for a non-template declarator) that cannot match
+/// the declarator (WP-4726).
 fn check_after_found_set(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
     (kind, member, needs_ownership): (LookupKind, Option<DeclId>, bool),
     (id, row): (WrittenRefId, &WrittenRef),
     after: &PositionedLookup,
-    expected: &[(DeclId, DeclId)],
+    expected: &OriginalFound,
 ) -> Result<(), RequalReason> {
+    let candidates = expected.candidates.as_slice();
     let after_set = found_set(ast, lookup, kind, &after.found);
-    if after_set.as_deref() == Some(expected) {
+    if after_set.as_deref() == Some(candidates) {
         return Ok(());
+    }
+    if let (Some(after_set), Some(selected)) = (after_set.as_deref(), expected.selected.as_deref())
+    {
+        let keeps_selected = selected.iter().all(|key| after_set.contains(key));
+        let no_new_candidates = after_set.iter().all(|key| candidates.contains(key));
+        return (keeps_selected && no_new_candidates)
+            .then_some(())
+            .ok_or(RequalReason::QualifierUnstable);
     }
     if !needs_ownership
         || member.is_some()
@@ -1175,7 +1191,7 @@ fn check_after_found_set(
     let Some(declared) = ast.written_refs.declared(id) else {
         return Err(RequalReason::QualifierUnstable);
     };
-    if !expected.iter().all(|item| after_set.contains(item)) {
+    if !candidates.iter().all(|item| after_set.contains(item)) {
         return Err(RequalReason::QualifierUnstable);
     }
     let NsLookupResult::Found(entries) = &after.found else {
@@ -1183,7 +1199,7 @@ fn check_after_found_set(
     };
     let ok = entries.iter().all(|e| {
         found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
-            expected.contains(&key)
+            candidates.contains(&key)
                 || lookup.added_cannot_match_fn_declarator(
                     e.decl,
                     e.found,
@@ -1915,20 +1931,37 @@ fn tag_hazard(
     }))
 }
 
+struct OriginalFound {
+    candidates: Vec<(DeclId, DeclId)>,
+    selected: Option<Vec<(DeclId, DeclId)>>,
+}
+
 fn original_found_set(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     row: &WrittenRef,
     original: &WrittenName,
-    (enclosing, kind): (DeclId, LookupKind),
+    scope_and_kind: (DeclId, LookupKind),
 ) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+    original_found_set_with_selection(session, id, row, original, scope_and_kind)
+        .map(|found| found.candidates)
+}
+
+fn original_found_set_with_selection(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    original: &WrittenName,
+    (enclosing, kind): (DeclId, LookupKind),
+) -> Result<OriginalFound, RequalReason> {
     use RequalReason as R;
 
     let ast = session.ast;
     let refs = &ast.written_refs;
     let lookup = session.original_lookup()?;
     if closed_qualified_call(ast, id, row) {
-        return closed_call_found_set(session, id, original, (enclosing, kind));
+        let candidates = closed_call_found_set(session, id, original, (enclosing, kind))?;
+        return Ok(OriginalFound { candidates, selected: None });
     }
     let entity = row.entity.ok_or(match row.role {
         RefRole::Elaborated => R::FriendDeclares,
@@ -1970,13 +2003,12 @@ fn original_found_set(
                 return unqualified_function_found_set(
                     ast,
                     lookup,
-                    row,
                     original,
                     (enclosing, kind),
                     recorded,
                 );
             }
-            Ok(recorded)
+            Ok(OriginalFound { candidates: recorded, selected: None })
         }
         RouteState::Incomplete if original.name.kind() == DeclNameKind::Identifier => {
             Err(R::NoEvidence)
@@ -1999,7 +2031,7 @@ fn original_found_set(
             if !original_set.iter().any(|&(decl, _)| decl == entity || Some(decl) == template) {
                 return Err(R::NotNamespaceMember);
             }
-            Ok(original_set)
+            Ok(OriginalFound { candidates: original_set, selected: None })
         }
     }
 }
@@ -2008,34 +2040,31 @@ fn original_found_set(
 /// expression, `refs.routes(id)` records only the routes to the selected
 /// overload (§18.16.4), not the losing candidates in the same overload set.
 /// Reconstruct the complete pre-edit unqualified lookup set under the unedited
-/// view so the edited spelling is compared against the full pre-edit candidate
-/// set (still requiring every recorded route key of the selected overload to be
-/// present). When pre-edit lookup is unanswerable (for example, due to a
-/// block-scope `using`-directive), keep the recorded selected-overload keys so
-/// any additional post-edit candidate fails closed with `QualifierUnstable`.
+/// view (`[basic.lookup.unqual]`) so the edited lookup (`[namespace.qual]` or
+/// `[basic.lookup.unqual]`) can certify any subset that preserves every
+/// recorded selected key (`selected ⊆ after ⊆ before`, `[over.match.best]`,
+/// `[over.over]`). When pre-edit lookup is unanswerable (for example, due to a
+/// block-scope `using`-directive, `[namespace.udir]`), keep the recorded
+/// selected-overload keys so any additional post-edit candidate fails closed
+/// with `QualifierUnstable`.
 fn unqualified_function_found_set(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
-    row: &WrittenRef,
     original: &WrittenName,
     (enclosing, kind): (DeclId, LookupKind),
     recorded: Vec<(DeclId, DeclId)>,
-) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+) -> Result<OriginalFound, RequalReason> {
     use RequalReason as R;
-    let before = if enclosing == row.enclosing.unwrap_or(ast.tu) {
-        lookup.lookup_unqualified_past_bases(original.start, enclosing, original.name, kind)
-    } else {
-        lookup.lookup(original.start, enclosing, &[], false, original.name, kind)
-    };
-    let Ok(before) = before else {
-        return Ok(recorded);
+    let Ok(before) = lookup.lookup(original.start, enclosing, &[], false, original.name, kind)
+    else {
+        return Ok(OriginalFound { candidates: recorded, selected: None });
     };
     let before = before.ok_or(R::QualifierUnstable)?;
     let original_set = found_set(ast, lookup, kind, &before.found).ok_or(R::QualifierUnstable)?;
     if !recorded.iter().all(|key| original_set.contains(key)) {
         return Err(R::QualifierUnstable);
     }
-    Ok(original_set)
+    Ok(OriginalFound { candidates: original_set, selected: Some(recorded) })
 }
 
 /// WP-5132: the found set of a [`closed_qualified_call`] (spec/ast.md

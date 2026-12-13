@@ -1,14 +1,23 @@
 //! WP-5199: unqualified non-member function and function-template expressions
-//! compare their edited lookup found set against the full pre-edit unqualified
-//! lookup set (rather than only the selected overload's recorded routes),
-//! canonicalized by entity identity across redeclarations and PCH boundaries.
-//! Equal canonical sets certify; any gained or lost candidate refuses with
-//! `QualifierUnstable`.
+//! (`[basic.lookup.unqual]`, `[namespace.qual]`, `[over.match.best]`,
+//! `[over.over]`, `[basic.lookup.argdep]`, `[namespace.udir]`).
+//!
+//! For an unqualified non-member function or function-template expression on
+//! the non-ADL path whose complete recorded routes are all
+//! `RouteKind::Ordinary` in namespace or translation-unit scope, requalification
+//! reconstructs the full pre-edit unqualified lookup set `before` via
+//! `NamespaceLookupAt::lookup` and certifies a post-edit lookup set `after`
+//! whenever `selected ⊆ after ⊆ before` by canonical entity key (across
+//! redeclarations and PCH boundaries, preserving `UsingShadow` identity).
+//! Dropping non-selected losing candidates preserves overload resolution
+//! (`[over.match.best]`) and target-type selection (`[over.over]`), while
+//! gaining any candidate outside `before` or losing any key in `selected`
+//! refuses with `QualifierUnstable`.
 
 use std::process::Command;
 use std::sync::Arc;
 
-use kiln_ast::ns_lookup::{NamespaceLookupAt, NsCounterfactual, NsRef};
+use kiln_ast::ns_lookup::{NsCounterfactual, NsRef};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_driver::{
     Io, OpeningWrapSegment, RequalReason, RequalSession, SharedWriter, SplitSide,
@@ -155,12 +164,13 @@ fn split_opening_at<'a>(
     (session, opening.decl)
 }
 
-/// Moved overload set called unqualified from a retained class: both `mask`
-/// overloads move to `acme`, `Keep` stays in `legacy`. Both `acme::mask(v)`
-/// and `::acme::mask(v)` certify at compat 19 and 22, the internal call
-/// `mask(v)` on the moved side keeps its unqualified spelling, unchanged
-/// `mask(v)` on the retained side refuses, and both edited programs compile and
-/// execute cleanly under `clang++-19` and `clang++-22`.
+/// Moved overload set called unqualified from a retained class
+/// (`[basic.lookup.unqual]`, `[namespace.qual]`, `[over.match.best]`): both
+/// `mask` overloads move to `acme`, `Keep` stays in `legacy`. Both
+/// `acme::mask(v)` and `::acme::mask(v)` certify at compat 19 and 22, the
+/// internal call `mask(v)` on the moved side keeps its unqualified spelling,
+/// unchanged `mask(v)` on the retained side refuses, and both edited programs
+/// compile and execute cleanly under `clang++-19` and `clang++-22`.
 #[test]
 fn moved_overload_set_certifies_and_runs() {
     let main_unsplit = "#include \"repro.h\"\nint main() { return legacy::Keep{}.m() ? 0 : 1; }\n";
@@ -225,11 +235,13 @@ fn moved_overload_set_certifies_and_runs() {
     }
 }
 
-/// Derived retained class (`struct Keep : Base`): rooted `::acme::mask(v)`
-/// certifies because complete ordinary namespace routes prove `Base` does not
-/// shadow `mask`, and `lookup_unqualified_past_bases` refuses edited views.
+/// Derived retained class (`struct Keep : Base`): `NamespaceLookupAt::lookup`
+/// proves neither `Keep` nor `Base` shadows `mask` or `acme`
+/// (`[basic.lookup.unqual]`, `[class.member.lookup]`, `[namespace.qual]`), so
+/// both unrooted `acme::mask(v)` and rooted `::acme::mask(v)` certify and run
+/// under `clang++-19` and `clang++-22`.
 #[test]
-fn derived_retained_class_certifies_rooted_qualifier() {
+fn derived_retained_class_certifies_qualifiers() {
     let header = "\
 #pragma once
 struct Base { unsigned long v = 1; };
@@ -253,50 +265,36 @@ int main() {
         let scratch = Scratch::new();
         scratch.write("d.h", header);
         let path = scratch.write("main.cpp", main_unsplit);
-        let rooted = parse_at_compat(&path, main_unsplit, compat, |fe, _, _| {
+        let (unrooted, rooted) = parse_at_compat(&path, main_unsplit, compat, |fe, _, _| {
             let ast = fe.ast;
             let (session, _) = split_opening_at(fe, "d.h", header, "struct Keep", "acme");
             let call_loc = header_loc(fe, "d.h", header, "mask(v); }\n};");
             let call = row_at_loc(fe, call_loc, RefRole::Expr);
             let acme = session.projected_ref_owner(call).unwrap();
-            let path = requal_admissible(&session, call, acme, true).unwrap();
-
-            // `lookup_unqualified_past_bases` must refuse on edited views.
-            let legacy = ns(ast, &["legacy"]);
-            let target = [ast.symbols().intern("acme")];
-            let cf = NsCounterfactual { rename_ns: &[(legacy, &target)], ..NsCounterfactual::NONE };
-            let edited_view = NamespaceLookupAt::new(ast, fe.sm, &cf).unwrap();
-            let enclosing = ast.written_refs.get(call).enclosing.unwrap();
-            assert!(
-                edited_view
-                    .lookup_unqualified_past_bases(
-                        call_loc,
-                        enclosing,
-                        name(ast, "mask"),
-                        LookupKind::Ordinary,
-                    )
-                    .is_err()
-            );
-
-            spell(ast, &path, true)
+            let u = requal_admissible(&session, call, acme, false).unwrap();
+            let r = requal_admissible(&session, call, acme, true).unwrap();
+            (spell(ast, &u, false), spell(ast, &r, true))
         });
+        assert_eq!(unrooted, "acme::");
         assert_eq!(rooted, "::acme::");
 
-        let applied = Scratch::new();
-        let edited_hdr = header
-            .replace("namespace legacy {", "namespace acme {")
-            .replace("struct Keep : Base {", "}\nnamespace legacy {\nstruct Keep : Base {")
-            .replace("return mask(v); }\n};", &format!("return {rooted}mask(v); }}\n}};"));
-        applied.write("d.h", &edited_hdr);
-        let main_path = applied.write("main.cpp", main_edited);
-        parse_at_compat(&main_path, main_edited, compat, |_, _, _| {});
-        clang(&main_path, compat, true);
+        for prefix in [&unrooted, &rooted] {
+            let applied = Scratch::new();
+            let edited_hdr = header
+                .replace("namespace legacy {", "namespace acme {")
+                .replace("struct Keep : Base {", "}\nnamespace legacy {\nstruct Keep : Base {")
+                .replace("return mask(v); }\n};", &format!("return {prefix}mask(v); }}\n}};"));
+            applied.write("d.h", &edited_hdr);
+            let main_path = applied.write("main.cpp", main_edited);
+            parse_at_compat(&main_path, main_edited, compat, |_, _, _| {});
+            clang(&main_path, compat, true);
+        }
     }
 }
 
 /// Redeclarations across multiple declarations (forward declaration + inline
-/// definition in separate openings) normalize to the same canonical entity set
-/// and certify.
+/// definition in separate openings, `[basic.lookup.unqual]`, `[namespace.qual]`,
+/// `[over.match.best]`) normalize to the same canonical entity set and certify.
 #[test]
 fn redeclarations_across_openings_normalize_and_certify() {
     let src = "\
@@ -454,11 +452,13 @@ fn with_restored_pch(
     hdr_path
 }
 
-/// Set equality across a real PCH boundary: forward declarations of both `mask`
-/// overloads live in a precompiled header, definitions and `Keep::m()` live in
-/// the consumer TU, and qualifying `mask(v)` to `legacy::`, `::legacy::`,
-/// `acme::`, and `::acme::` (via `namespace acme { using namespace legacy; }`)
-/// certifies with the canonical PCH entity IDs at compat 19 and 22.
+/// Set comparison across a real PCH boundary (`[basic.lookup.unqual]`,
+/// `[namespace.qual]`, `[over.match.best]`): forward declarations of both
+/// `mask` overloads live in a precompiled header, definitions and `Keep::m()`
+/// live in the consumer TU, and qualifying `mask(v)` to `legacy::`,
+/// `::legacy::`, `acme::`, and `::acme::` (via `namespace acme { using
+/// namespace legacy; }`) certifies with the canonical PCH entity IDs at compat
+/// 19 and 22.
 #[test]
 fn redeclarations_across_pch_boundary_certify() {
     let pch_header = "\
@@ -559,7 +559,8 @@ int main() {
     }
 }
 
-/// Overloaded function templates (and mixed template + non-template): moving
+/// Overloaded function templates and mixed template + non-template calls
+/// (`[basic.lookup.unqual]`, `[namespace.qual]`, `[over.match.best]`): moving
 /// the full overload set certifies; gaining an extra template in the target
 /// namespace refuses with `QualifierUnstable`.
 #[test]
@@ -657,9 +658,10 @@ struct Keep {
     }
 }
 
-/// Overloads with default arguments: moving the exact overload set certifies;
-/// gaining a better-matching or ambiguous default-argument overload refuses
-/// with `QualifierUnstable`.
+/// Overloads with default arguments (`[basic.lookup.unqual]`,
+/// `[namespace.qual]`, `[over.match.best]`): moving the exact overload set
+/// certifies; gaining a better-matching or ambiguous default-argument overload
+/// refuses with `QualifierUnstable`.
 #[test]
 fn overloads_with_default_arguments_certify_and_gained_default_arg_refuses() {
     let header = "\
@@ -738,10 +740,11 @@ int main() { return legacy::Keep{}.m() == 6 ? 0 : 1; }
     }
 }
 
-/// `using`-declarations bringing overloads into scope: qualifying through a
-/// namespace that reaches the same `UsingShadow` set certifies; bypassing the
-/// shadow directly to `impl::` or adding an extra overload in the target
-/// namespace refuses with `QualifierUnstable`.
+/// `using`-declarations bringing overloads into scope (`[basic.lookup.unqual]`,
+/// `[namespace.qual]`, `[over.match.best]`): qualifying through a namespace
+/// that reaches the same `UsingShadow` set certifies; bypassing the shadow
+/// directly to `impl::` or adding an extra overload in the target namespace
+/// refuses with `QualifierUnstable`.
 #[test]
 fn using_declaration_overloads_certify_when_same_set_and_refuse_extra() {
     let src = "\
@@ -835,7 +838,8 @@ struct Keep {
     }
 }
 
-/// Taking the address of an overloaded function (`&mask`) also compares the
+/// Taking the address of an overloaded function (`&mask`,
+/// `[basic.lookup.unqual]`, `[namespace.qual]`, `[over.over]`) compares the
 /// full pre-edit and post-edit overload sets.
 #[test]
 fn address_of_overloaded_function_certifies_and_extra_refuses() {
@@ -916,9 +920,10 @@ struct Keep {
     }
 }
 
-/// Negative soundness: post-edit set gains a better-matching or ambiguous
-/// overload -> refuses with `QualifierUnstable` (and clang confirms the
-/// unguarded edit either silently changes runtime behavior or fails to compile).
+/// Negative soundness (`[namespace.qual]`, `[over.match.best]`): post-edit set
+/// gains a better-matching or ambiguous overload -> refuses with
+/// `QualifierUnstable` (and clang confirms the unguarded edit either silently
+/// changes runtime behavior or fails to compile).
 #[test]
 fn gained_better_or_ambiguous_overload_refuses() {
     let gained_better = "\
@@ -1006,11 +1011,16 @@ int main() { return legacy::Keep{}.m() == 1 ? 0 : 1; }
     }
 }
 
-/// Negative soundness: a split overload set (only one overload moves to `acme`
-/// while its sibling stays in `legacy`) loses a candidate and refuses with
-/// `QualifierUnstable`.
+/// Positive soundness (`[over.match.best]`, `[basic.lookup.unqual]`,
+/// `[namespace.qual]`): a split overload set where the selected overload
+/// `mask(unsigned long)` moves to `acme` while the losing sibling
+/// `mask(unsigned long, unsigned&)` and `Keep` stay in `legacy` satisfies
+/// `selected ⊆ after ⊆ before`. Both `acme::mask(v)` and `::acme::mask(v)`
+/// certify and execute cleanly under `clang++-19` and `clang++-22`, whereas
+/// targeting `legacy` (which lost the selected overload, `selected ⊄ after`)
+/// stays refused with `QualifierUnstable`.
 #[test]
-fn split_overload_set_refuses() {
+fn split_overload_set_certifies_and_runs() {
     let split_src = "\
 namespace legacy {
 inline bool mask(unsigned long v) { return v != 0; }
@@ -1020,11 +1030,16 @@ struct Keep {
   bool m() const { return mask(v); }
 };
 }
+int main() {
+  legacy::Keep k{};
+  unsigned i = 7;
+  return (k.m() && legacy::mask(1ul, i) && i == 0) ? 0 : 1;
+}
 ";
     for compat in [19, 22] {
         let scratch = Scratch::new();
         let path = scratch.write("split_ovl.cpp", split_src);
-        parse_at_compat(&path, split_src, compat, |fe, _, _| {
+        let (unrooted, rooted) = parse_at_compat(&path, split_src, compat, |fe, _, _| {
             let ast = fe.ast;
             let legacy = ns(ast, &["legacy"]);
             let opening = ast.namespace_defs().find(|n| ast.first(n.decl) == legacy).unwrap();
@@ -1061,22 +1076,43 @@ struct Keep {
             .unwrap();
             let call = row(fe, split_src.rfind("mask(v)").unwrap(), RefRole::Expr);
             let acme = session.projected_ref_owner(call).unwrap();
+            // Targeting `legacy` loses the selected overload (`selected ⊄ after`) -> refuse.
             assert_eq!(
-                requal_admissible(&session, call, acme, true),
+                requal_admissible(&session, call, NsRef::Real(legacy), true),
                 Err(RequalReason::QualifierUnstable),
-                "split overload set c{compat}"
+                "split overload losing winner c{compat}"
             );
-            assert_eq!(
-                respell_admissible_projected(&session, call, 0, false),
-                Err(RequalReason::QualifierUnstable),
-                "split overload set projected c{compat}"
-            );
+            // Targeting `acme` satisfies `selected ⊆ after ⊆ before` -> certify.
+            let u = requal_admissible(&session, call, acme, false).unwrap();
+            assert_eq!(respell_admissible(&session, call, 0, acme, false).as_ref(), Ok(&u));
+            assert_eq!(respell_admissible_projected(&session, call, 0, false).as_ref(), Ok(&u));
+            let r = requal_admissible(&session, call, acme, true).unwrap();
+            assert_eq!(respell_admissible(&session, call, 0, acme, true).as_ref(), Ok(&r));
+            assert_eq!(respell_admissible_projected(&session, call, 0, true).as_ref(), Ok(&r));
+            (spell(ast, &u, false), spell(ast, &r, true))
         });
+        assert_eq!(unrooted, "acme::");
+        assert_eq!(rooted, "::acme::");
+
+        for prefix in [&unrooted, &rooted] {
+            let edited = split_src
+                .replace("namespace legacy {", "namespace acme {")
+                .replace(
+                    "inline bool mask(unsigned long v, unsigned &i) { i = 0; return mask(v); }",
+                    &format!(
+                        "}}\nnamespace legacy {{\ninline bool mask(unsigned long v, unsigned &i) {{ i = 0; return {prefix}mask(v); }}"
+                    ),
+                )
+                .replace("return mask(v); }\n};", &format!("return {prefix}mask(v); }}\n}};"));
+            let edited_path = scratch.write("split_ovl_edited.cpp", &edited);
+            parse_at_compat(&edited_path, &edited, compat, |_, _, _| {});
+            clang(&edited_path, compat, true);
+        }
     }
 }
 
-/// Negative soundness: ADL candidates (namespace ADL and hidden friends)
-/// stay refused.
+/// Negative soundness (`[basic.lookup.argdep]`, `[over.match.best]`): ADL
+/// candidates (namespace ADL and hidden friends) stay refused.
 #[test]
 fn adl_candidates_stay_refused() {
     let adl_ns_src = "\
@@ -1159,9 +1195,10 @@ int main() { return legacy::Keep{}.m({}) == 1 ? 0 : 1; }
     }
 }
 
-/// Negative soundness: a block-scope `using namespace` makes pre-edit
-/// unqualified lookup unanswerable, so qualifying to a namespace with multiple
-/// overloads fails closed with `QualifierUnstable`.
+/// Negative soundness (`[namespace.udir]`, `[basic.lookup.unqual]`): a
+/// block-scope `using namespace` makes pre-edit unqualified lookup
+/// unanswerable, so qualifying to a namespace with multiple overloads fails
+/// closed with `QualifierUnstable`.
 #[test]
 fn block_using_directive_fails_closed() {
     let block_udir = "\
