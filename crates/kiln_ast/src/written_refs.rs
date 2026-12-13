@@ -1541,6 +1541,22 @@ pub struct QuietWindow {
     counted: bool,
 }
 
+/// Recording state used by selection coverage (§18.18).
+#[derive(Clone, Debug, Default)]
+struct SelectionCoverageState {
+    /// Depth of the quiet windows that switched a recording table off for
+    /// a comparison, probe or replay (§18.18): see
+    /// [`WrittenRefs::enter_quiet`].
+    quiet_depth: u32,
+    /// The instantiations and cache fills made inside a quiet window of a
+    /// recording table (§18.18 `SuspendedInstantiation`). Carried by
+    /// snapshots and module images and added.
+    suspended_instantiations: u32,
+    /// The unit had an error (§18.18 `UnitErrors`): set when it is
+    /// finished. Never carried: a prefix or image is made without errors.
+    unit_errors: bool,
+}
+
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
 #[derive(Clone, Debug, Default)]
 pub struct WrittenRefs {
@@ -1549,17 +1565,7 @@ pub struct WrittenRefs {
     /// alone, in no body and never instantiated (thread-safety attribute
     /// arguments, spec/ast.md §18.8).
     no_nodes: bool,
-    /// Depth of the quiet windows that switched a recording table off for
-    /// a comparison, probe or replay (§18.18): see
-    /// [`WrittenRefs::enter_quiet`].
-    quiet: u32,
-    /// The instantiations and cache fills made inside a quiet window of a
-    /// recording table (§18.18 `SuspendedInstantiation`). Carried by
-    /// snapshots and module images and added.
-    suspended_instantiations: u32,
-    /// The unit had an error (§18.18 `UnitErrors`): set when it is
-    /// finished. Never carried: a prefix or image is made without errors.
-    unit_errors: bool,
+    selection: SelectionCoverageState,
     /// The dump prefixes each line with the raw location of the name's
     /// start (`#<raw> `): the developer switch `KILN_WREF_RAW`, which the
     /// driver reads from the run's environment (spec/driver.md
@@ -5136,7 +5142,7 @@ impl WrittenRefs {
             counted: self.on && self.subst_keys_on(),
         };
         if w.counted {
-            self.quiet += 1;
+            self.selection.quiet_depth += 1;
         }
         self.on = false;
         self.no_nodes = true;
@@ -5146,7 +5152,7 @@ impl WrittenRefs {
     /// Closes the quiet window `w` opened.
     pub fn leave_quiet(&mut self, w: QuietWindow) {
         if w.counted {
-            self.quiet = self.quiet.saturating_sub(1);
+            self.selection.quiet_depth = self.selection.quiet_depth.saturating_sub(1);
         }
         self.on = w.on;
         self.no_nodes = !w.nodes;
@@ -5157,7 +5163,7 @@ impl WrittenRefs {
     /// instantiation started now records no rows or no misses.
     #[inline]
     pub fn in_quiet_window(&self) -> bool {
-        self.quiet != 0 || (self.on && self.no_nodes && self.subst_keys_on())
+        self.selection.quiet_depth != 0 || (self.on && self.no_nodes && self.subst_keys_on())
     }
 
     /// Counts an instantiation that defines a specialization, or a
@@ -5166,7 +5172,8 @@ impl WrittenRefs {
     #[inline]
     pub fn note_quiet_fill(&mut self) {
         if self.in_quiet_window() {
-            self.suspended_instantiations = self.suspended_instantiations.saturating_add(1);
+            self.selection.suspended_instantiations =
+                self.selection.suspended_instantiations.saturating_add(1);
         }
     }
 
@@ -5174,25 +5181,26 @@ impl WrittenRefs {
     /// unit's and its carried prefixes' and images' (§18.18).
     #[inline]
     pub fn suspended_instantiations(&self) -> u32 {
-        self.suspended_instantiations
+        self.selection.suspended_instantiations
     }
 
     /// Marks the finished unit as having had an error (§18.18).
     pub fn note_unit_errors(&mut self) {
-        self.unit_errors = true;
+        self.selection.unit_errors = true;
     }
 
     /// Whether the finished unit had an error (§18.18 `UnitErrors`).
     #[inline]
     pub fn unit_errors(&self) -> bool {
-        self.unit_errors
+        self.selection.unit_errors
     }
 
     /// Adds a carried count of quiet instantiations (a module image's;
     /// §18.18). Nothing when the table does not record.
     pub fn add_suspended_instantiations(&mut self, n: u32) {
-        if self.on || self.quiet != 0 {
-            self.suspended_instantiations = self.suspended_instantiations.saturating_add(n);
+        if self.on || self.selection.quiet_depth != 0 {
+            self.selection.suspended_instantiations =
+                self.selection.suspended_instantiations.saturating_add(n);
         }
     }
 

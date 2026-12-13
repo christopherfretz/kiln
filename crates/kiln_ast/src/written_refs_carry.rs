@@ -16,9 +16,9 @@
 //! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs`, `pattern_udir_paths` | state: the per-specialization table, its pattern nodes and their using-directive provenance |
 //! | `unrecorded` | state |
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
-//! | `suspended_instantiations` | state: the instantiations and cache fills made in quiet windows (§18.18, WP-5165), added to by the consumer |
-//! | `quiet` | transient: the open quiet windows, none at rest |
-//! | `unit_errors` | transient: set when the consumer's unit is finished (§18.18) |
+//! | `selection.suspended_instantiations` | state: the instantiations and cache fills made in quiet windows (§18.18, WP-5165), added to by the consumer |
+//! | `selection.quiet_depth` | transient: the open quiet windows, none at rest |
+//! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.18) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
@@ -55,8 +55,8 @@ use super::{
     REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
     REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
     RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
-    SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace, SmallIds, SpecMiss, SpecRef,
+    SpecRefId, SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
     SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey,
     TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
     WrittenRefs,
@@ -375,7 +375,7 @@ impl WrittenRefs {
             marks,
             spec_marks,
             inst_decls,
-            suspended_instantiations: self.suspended_instantiations,
+            suspended_instantiations: self.suspended_instantiations(),
         }
     }
 
@@ -1051,7 +1051,10 @@ impl WrittenRefs {
             spec_misses: s.spec_misses,
             spec_miss_seen,
             spec_miss_owners,
-            suspended_instantiations: s.suspended_instantiations,
+            selection: SelectionCoverageState {
+                suspended_instantiations: s.suspended_instantiations,
+                ..SelectionCoverageState::default()
+            },
             ..WrittenRefs::default()
         })
     }
