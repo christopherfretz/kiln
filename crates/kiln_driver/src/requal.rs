@@ -13,7 +13,9 @@ use kiln_ast::expr_extent::WrittenExtents;
 pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
-pub use kiln_ast::ns_lookup::{BoundarySide, ProjectedNamespace, SplitSide};
+pub use kiln_ast::ns_lookup::{
+    BoundarySide, ProjectedNamespace, SplitRedeclaration, SplitRedeclarations, SplitSide,
+};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
     NsViewError, PositionedLookup, RequalTag,
@@ -369,6 +371,185 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             RefRole::SpecTarget | RefRole::Redecl => R::DeclaratorId,
             _ => R::NotNamespaceMember,
         })
+    }
+
+    /// Returns the split redeclarations on the opposite side of `decl` when
+    /// this session is an in-place namespace split (`with_retained_openings` or
+    /// `with_split_segments`) and `decl`'s entity has participating
+    /// declarations on both `Retained` and `Moved` sides (WP-5198).
+    ///
+    /// When `decl` itself lies outside the split namespace tree (for example,
+    /// an out-of-line qualified definition at translation-unit scope) or spans
+    /// both sides, returns all participating declarations across both sides.
+    /// Returns [`SplitRedeclarations::NotApplicable`] on a non-split session,
+    /// and an empty [`SplitRedeclarations::Opposite`] when the entity is not
+    /// split across sides.
+    ///
+    /// # Errors
+    /// Returns [`RequalReason::NoEvidence`] when `decl` is invalid or required
+    /// source-span evidence is unavailable in a split session.
+    pub fn split_redeclarations(&self, decl: DeclId) -> Result<SplitRedeclarations, RequalReason> {
+        if !self.opening_split {
+            return Ok(SplitRedeclarations::NotApplicable);
+        }
+        self.edited_lookup()?.split_redeclarations(decl).map_err(lookup_refusal)
+    }
+
+    /// Returns the split redeclarations blocking written reference `row` when
+    /// this session is an in-place namespace split (`with_retained_openings` or
+    /// `with_split_segments`) and an entity referenced or declared by `row` has
+    /// participating declarations on both `Retained` and `Moved` sides (WP-5198).
+    ///
+    /// When `row` lies inside a `Moved` opening/segment, returns the
+    /// `Retained` declaration(s); when `row` lies inside a `Retained`
+    /// opening/segment of the split namespace tree, returns the `Moved`
+    /// declaration(s); when `row` lies outside the split namespace tree (for
+    /// example, at translation-unit scope or in an unaffected namespace),
+    /// returns all participating declarations across both sides. Results are
+    /// ordered deterministically in translation-unit order and use the same
+    /// `split_decl_file_spans` placement rule as `decl_scope` and the cut
+    /// straddle scan.
+    ///
+    /// Returns [`SplitRedeclarations::NotApplicable`] on a non-split session,
+    /// and an empty [`SplitRedeclarations::Opposite`] when `row` is not refused
+    /// by a split redeclaration (including certified rows whose declarations
+    /// all move or all stay, non-namespace references, split overload sets of
+    /// distinct functions, or refusals for other reasons such as
+    /// `QualifierGlues` or `DependentName`).
+    ///
+    /// # Errors
+    /// Returns [`RequalReason::NoNameToken`] when `row` is out of range for
+    /// this unit's written-reference table, or [`RequalReason::NoEvidence`]
+    /// when required split-session span evidence is unavailable.
+    pub fn split_ref_redeclarations(
+        &self,
+        row: WrittenRefId,
+    ) -> Result<SplitRedeclarations, RequalReason> {
+        if !self.opening_split {
+            return Ok(SplitRedeclarations::NotApplicable);
+        }
+        let refs = &self.ast.written_refs;
+        if row.index() >= refs.len() {
+            return Err(RequalReason::NoNameToken);
+        }
+        let lookup = self.edited_lookup()?;
+        let target_row = if refs.get(row).role == RefRole::Nns {
+            self.written_member_after_ns(row)
+        } else {
+            row
+        };
+        let entry = refs.get(target_row);
+        if matches!(entry.role, RefRole::UsingDirective | RefRole::NamespaceAlias) {
+            return Ok(SplitRedeclarations::Opposite(Vec::new()));
+        }
+        let site_side = self.row_split_side(lookup, target_row, entry)?;
+        let candidates = self.split_ref_candidates(target_row, entry);
+        if candidates.is_empty() {
+            return Ok(SplitRedeclarations::Opposite(Vec::new()));
+        }
+        let mut seen = HashSet::new();
+        let mut results = Vec::new();
+        for candidate in candidates {
+            if !seen.insert(candidate) {
+                continue;
+            }
+            if let SplitRedeclarations::Opposite(decls) = lookup
+                .split_redeclarations_from_side(candidate, site_side)
+                .map_err(lookup_refusal)?
+            {
+                results.extend(decls);
+            }
+        }
+        results.sort_by(|a, b| {
+            kiln_ast::decl_order::tu_cmp(self.sm, a.span.lo, b.span.lo)
+                .then_with(|| kiln_ast::decl_order::tu_cmp(self.sm, a.span.hi, b.span.hi))
+                .then_with(|| a.decl.cmp(&b.decl))
+                .then_with(|| {
+                    let rank = |s| match s {
+                        SplitSide::Retained => 0u8,
+                        SplitSide::Moved => 1u8,
+                    };
+                    rank(a.side).cmp(&rank(b.side))
+                })
+        });
+        results.dedup();
+        Ok(SplitRedeclarations::Opposite(results))
+    }
+
+    fn row_split_side(
+        &self,
+        lookup: &NamespaceLookupAt<'a, 'c>,
+        target_row: WrittenRefId,
+        entry: &WrittenRef,
+    ) -> Result<Option<SplitSide>, RequalReason> {
+        let refs = &self.ast.written_refs;
+        if matches!(entry.role, RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated)
+            && let Some(declared) = refs.declared(target_row)
+            && let Some(side) = lookup.split_decl_side(declared).map_err(lookup_refusal)?
+        {
+            return Ok(Some(side));
+        }
+        let at = self.sm.expansion_loc(entry.range.lo);
+        let enclosing =
+            lexical_opening(self, at).unwrap_or_else(|_| entry.enclosing.unwrap_or(self.ast.tu));
+        Ok(lookup.split_site_side(at, enclosing))
+    }
+
+    fn split_ref_candidates(&self, target_row: WrittenRefId, entry: &WrittenRef) -> Vec<DeclId> {
+        let refs = &self.ast.written_refs;
+        let mut candidates = Vec::new();
+        if closed_qualified_call(self.ast, target_row, entry) {
+            for element in refs.found_at_definition(target_row).map_or(&[][..], |set| set.decls) {
+                candidates.push(element.found);
+            }
+            return candidates;
+        }
+        if entry.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) != 0
+            || entry.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+            || matches!(entry.how, RefLookup::Injected | RefLookup::Member)
+            || refs.route_flags(target_row) & ROUTES_AMBIGUOUS != 0
+        {
+            return candidates;
+        }
+        if let Some(entity) = entry.entity {
+            candidates.push(entity);
+        }
+        if refs.route_state(target_row) == RouteState::Complete {
+            for route in refs.routes(target_row) {
+                candidates.push(route.found);
+            }
+        }
+        if entry.role == RefRole::UsingDecl
+            && let Some(using_decl) = refs.declared(target_row)
+            && matches!(
+                self.ast.decls.get(using_decl).kind(),
+                DeclKind::Using | DeclKind::UsingEnum
+            )
+        {
+            candidates.push(using_decl);
+        }
+        if entry.role == RefRole::Elaborated
+            && let Some(declared) = refs.declared(target_row)
+            && self.ast.decls.get(declared).kind() == DeclKind::Friend
+            && let FriendTarget::Decl(target) = self.ast.decls.friend_target(declared)
+        {
+            candidates.push(target);
+        }
+        if matches!(entry.role, RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated) {
+            if let Ok(Some(class_row)) = member_declarator_class(self, target_row, entry)
+                && let Some(class_entity) = refs.get(class_row).entity
+            {
+                candidates.push(class_entity);
+            }
+            if let Some(declared) = refs.declared(target_row) {
+                let mut ctx = self.ast.decls.get(declared).ctx();
+                while let Some(c) = ctx.filter(|&d| self.ast.decls.record(d).is_some()) {
+                    candidates.push(c);
+                    ctx = self.ast.decls.get(c).ctx();
+                }
+            }
+        }
+        candidates
     }
 
     /// Reads the verbatim language-linkage record (`[dcl.link]/1-7`) for

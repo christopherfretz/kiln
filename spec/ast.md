@@ -4477,6 +4477,74 @@ Ownership projection fails closed:
   `RequalReason` (`NoNameToken`, `DependentName`, `InjectedClassName`,
   `NoEvidence`, `FriendDeclares`, `DeclaratorId`).
 
+###### Split redeclaration detail queries (WP-5198)
+
+When an in-place namespace split session (`RequalSession::with_retained_openings`
+or `RequalSession::with_split_segments`) refuses a row or ownership query with
+`RequalReason::QualifierUnstable` because an entity's declarations land on both
+sides of the split (`NsViewError::SplitRedeclaration`), `RequalReason` stays
+unchanged and the session exposes exact detail queries naming the conflicting
+declaration(s) on the opposite side:
+
+- `RequalSession::split_redeclarations(&self, decl: DeclId) -> Result<SplitRedeclarations, RequalReason>`
+  (delegating to `NamespaceLookupAt::split_redeclarations`) queries an entity by
+  declaration ID.
+- `RequalSession::split_ref_redeclarations(&self, row: WrittenRefId) -> Result<SplitRedeclarations, RequalReason>`
+  queries a written-reference row (walking `RefRole::Nns` namespace prefix rows
+  via `written_member_after_ns`, inspecting recorded candidate routes and closed
+  qualified call sets, and inspecting owning/enclosing classes on out-of-line
+  member declarators).
+- `NamespaceLookupAt::split_redeclarations_from_side(&self, decl: DeclId, site_side: Option<SplitSide>)`,
+  `NamespaceLookupAt::split_site_side(&self, at: Loc, enclosing: DeclId)`, and
+  `NamespaceLookupAt::split_decl_side(&self, decl: DeclId)` provide the
+  underlying projection-level primitives.
+
+Each reported entry is a `SplitRedeclaration { decl: DeclId, span: Span, side: SplitSide }`
+carrying the declaration ID, its file-backed source span `[lo, hi)`, and which
+side of the split (`SplitSide::Retained` or `SplitSide::Moved`) it belongs to.
+The result enum `SplitRedeclarations` distinguishes non-split sessions from
+empty split answers:
+
+- **`SplitRedeclarations::NotApplicable`**: returned whenever the session or
+  view is not an in-place namespace split (`RequalSession::new`,
+  `RequalSession::with_placements`, `NamespaceLookupAt::new`).
+- **`SplitRedeclarations::Opposite(Vec<SplitRedeclaration>)`**: returned on a
+  split session or view, ordered deterministically in translation-unit order
+  and deduplicated.
+  - When the queried entity has participating declarations on both `Retained`
+    and `Moved` sides:
+    - If the queried declaration or row lies inside a `Moved` opening/segment,
+      only `SplitSide::Retained` declaration(s) are returned.
+    - If it lies inside a `Retained` opening/segment of the split namespace
+      tree, only `SplitSide::Moved` declaration(s) are returned.
+    - If it lies outside the split namespace tree (for example, at
+      translation-unit scope or in an unaffected namespace) or a single
+      declaration itself has extent rows on both sides, participating
+      declarations from both sides are returned, each tagged with its
+      `SplitSide`.
+  - When no split redeclaration applies — including an entity whose declarations
+    all move (certified), an entity whose declarations all stay (certified), an
+    out-of-line qualified definition at translation-unit scope alongside
+    single-side namespace declarations, non-namespace references (locals,
+    parameters, member accesses), dependent/unresolved/ambiguous references,
+    `UsingDirective`/`NamespaceAlias` rows, split overload sets of distinct
+    functions, or rows refused for another reason (such as `QualifierGlues`) —
+    returns an empty `SplitRedeclarations::Opposite(vec![])`.
+  - Out-of-range `WrittenRefId` returns `Err(RequalReason::NoNameToken)`;
+    invalid `DeclId` or missing file-span evidence in a split session fails
+    closed with `Err(RequalReason::NoEvidence)` (`NsViewError::NoSuchDecl` /
+    `NsViewError::Unanswerable`).
+
+Agreement invariant: entity normalization (template patterns, implicit/undeclared
+instantiations, specializations, partial specializations, explicit instantiation
+directives, using shadows), participant filtering (ordinary redeclarations,
+unqualified friends, block-scope `extern`s, nested class redeclarations,
+skipping `DeclFlags::INVALID` and `is_split_instantiation_backing`), and
+per-declaration side/span placement all share the exact same
+`split_decl_file_spans` and `OpeningSplit::decl_scope` rules used by the cut
+straddle scan and `projected_owner`, so the detail query never disagrees with
+the split decision.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
