@@ -3909,8 +3909,16 @@ does not determine the directive's lexical scope.
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. A block-scope declarator-id
 or the leading name or result template-id of a deduction guide cannot
-acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). An opaque enum
-declaration likewise requires a simple identifier ([dcl.enum]). The query uses
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). A standalone
+tag forward redeclaration (`struct P;`, `class C;`, `union U;`,
+`template<...> struct TT;`, or an opaque `enum` declaration) likewise
+uses its own written namespace opening, requires direct ownership of its
+target entity in that namespace (refusing split redeclarations and
+non-namespace block-scope or class-member declarations), and cannot
+acquire a qualifier (`DeclaratorId`, [dcl.type.elab]/1, [dcl.enum]). An
+unqualified `friend` class tag (`friend struct P;`) similarly requires
+direct ownership in its enclosing namespace so a split session cannot
+silently declare a distinct class ([class.friend]). The query uses
 the written `->` to identify the result template-id. Names in its template
 arguments still use the ordinary lookup checks. A qualified non-template
 redeclaration in the entity's own namespace gives `GccPortability`,

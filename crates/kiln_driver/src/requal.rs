@@ -1569,7 +1569,14 @@ fn check_namespace_spelling_impl(
     if expected.candidates.is_empty() {
         return Err(R::QualifierUnstable);
     }
-    let ownership = if needs_ownership {
+    let unqualified_friend_tag = !rooted
+        && qualifier.is_empty()
+        && row.role == RefRole::Elaborated
+        && refs.declared(id).is_some_and(|d| session.ast.decls.get(d).kind() == DeclKind::Friend)
+        && row.entity.is_some_and(|e| {
+            session.ast.decls.get(session.ast.strip_shadow(e)).kind() == DeclKind::CXXRecord
+        });
+    let ownership = if needs_ownership || unqualified_friend_tag {
         let entity = row.entity.ok_or(R::DeclaratorId)?;
         Some((entity, declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier)))
     } else {
@@ -2329,9 +2336,11 @@ fn check_edit_site_with_boundary(
         (!rooted).then(|| first(qualifier)),
     ];
     let refs = &session.ast.written_refs;
+    let standalone_tag = standalone_tag_decl(session.ast, id, row);
     let declared_head = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
         .then(|| refs.declared(id))
-        .flatten();
+        .flatten()
+        .or(standalone_tag);
     let scopes = scope_set(
         session,
         row,
@@ -2340,19 +2349,18 @@ fn check_edit_site_with_boundary(
         original.rooted && rooted,
         &leaders,
     )?;
-    // An opaque enum declaration records its name as an elaborated row.
-    // In that row the enclosing enum declaration owns the name token.
-    let opaque_enum = row.role == RefRole::Elaborated
-        && row.enclosing.is_some_and(|d| {
-            let decl = session.ast.decls.get(d);
-            decl.kind() == DeclKind::Enum && decl.loc() == row.range.lo
-        });
     if (rooted || !qualifier.is_empty())
-        && (opaque_enum
+        && (standalone_tag.is_some()
             || is_deduction_guide_name(session, row, original.start)?
             || declared_head.is_some() && session.ast.decls.get(scopes.first).kind().is_function())
     {
         return Err(R::DeclaratorId);
+    }
+    if let Some(tag_decl) = standalone_tag
+        && (in_place::namespace_parent(session.ast, tag_decl, false).is_none()
+            || in_place::namespace_parent(session.ast, tag_decl, true).is_none())
+    {
+        return Err(R::NotNamespaceMember);
     }
     let edit_at = session
         .edited_lookup()?
@@ -2585,6 +2593,32 @@ fn is_tag_definition_kind(kind: DeclKind) -> bool {
     )
 }
 
+/// Returns the declared tag `DeclId` when `row` is the `RefRole::Elaborated`
+/// name of a standalone tag forward redeclaration (`struct P;`, `class C;`,
+/// `union U;`, `template<...> struct TT;`, or an opaque `enum` declaration;
+/// `[dcl.type.elab]/1`, `[dcl.enum]`).
+///
+/// Excludes `friend` declarations (whose declared node is `DeclKind::Friend`
+/// or carries a `FriendKind`) and elaborated-type-specifier references
+/// (`struct P *p;`, which are not claimed by the tag declaration itself).
+fn standalone_tag_decl(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> Option<DeclId> {
+    if row.role != RefRole::Elaborated {
+        return None;
+    }
+    let declared = ast.written_refs.declared(id)?;
+    if row.enclosing != Some(declared) {
+        return None;
+    }
+    let decl = ast.decls.get(declared);
+    if !matches!(decl.kind(), DeclKind::CXXRecord | DeclKind::Enum)
+        || decl.loc() != row.range.lo
+        || decl.misc().friend() != FriendKind::None
+    {
+        return None;
+    }
+    Some(declared)
+}
+
 fn declarative_spelling(
     ast: &Ast,
     id: WrittenRefId,
@@ -2594,6 +2628,9 @@ fn declarative_spelling(
     qualifier: &[Symbol],
 ) -> DeclarativeSpelling {
     if row.role == RefRole::Elaborated {
+        if standalone_tag_decl(ast, id, row).is_some() {
+            return DeclarativeSpelling::Ordinary;
+        }
         return if is_friend_function_template(ast, id) {
             DeclarativeSpelling::FriendFunctionTemplate
         } else {
@@ -2902,7 +2939,11 @@ fn original_found_set_with_selection(
             let found_entity = match entity_key {
                 FoundKey::Namespace(ns) => original_set.contains(&FoundKey::Namespace(ns)),
                 FoundKey::Decl(entity, _) => {
-                    let template = ast.spec_info(entity).map(|(_, spec)| spec.template);
+                    let template = ast
+                        .spec_info(entity)
+                        .map(|(_, spec)| spec.template)
+                        .or_else(|| ast.described_template(entity))
+                        .map(|t| ast.first(t));
                     original_set.iter().any(|key| {
                         matches!(
                             *key,
@@ -3284,21 +3325,35 @@ fn lookup_kind(
     {
         return Err(R::NotNamespaceMember);
     }
-    let friend_kind = ast.written_refs.declared(id).and_then(|d| {
+    let standalone_tag = standalone_tag_decl(ast, id, row);
+    let friend_entity = ast.written_refs.declared(id).and_then(|d| {
         let entity = row.entity?;
-        (ast.decls.get(d).kind() == DeclKind::Friend).then(|| ast.decls.get(entity).kind())
+        (ast.decls.get(d).kind() == DeclKind::Friend).then_some(ast.strip_shadow(entity))
     });
-    let friend_function = friend_kind.is_some_and(is_function_name);
+    let friend_function = friend_entity.is_some_and(|e| is_function_name(ast.decls.get(e).kind()));
+    let is_class_template = |d: DeclId| {
+        let d = ast.strip_shadow(d);
+        ast.decls.get(d).kind() == DeclKind::ClassTemplate || ast.described_template(d).is_some()
+    };
+    let friend_class_template = friend_entity.is_some_and(is_class_template);
+    let standalone_class_template = standalone_tag.is_some_and(|d| {
+        ast.described_template(d).is_some() || row.entity.is_some_and(is_class_template)
+    });
     let needs_ownership = matches!(row.role, RefRole::Redecl | RefRole::SpecTarget)
+        || standalone_tag.is_some()
         || friend_function
-        || friend_kind == Some(DeclKind::ClassTemplate);
+        || friend_class_template;
     let kind = match row.role {
         RefRole::Expr | RefRole::Type | RefRole::Template | RefRole::Concept => {
             LookupKind::Ordinary
         }
         RefRole::Base => LookupKind::Type,
         RefRole::Nns => LookupKind::Nested,
-        RefRole::Elaborated if friend_function => LookupKind::Ordinary,
+        RefRole::Elaborated
+            if friend_function || friend_class_template || standalone_class_template =>
+        {
+            LookupKind::Ordinary
+        }
         RefRole::Elaborated => LookupKind::Tag,
         RefRole::UsingDecl if declarative => LookupKind::All,
         RefRole::UsingDirective | RefRole::NamespaceAlias if declarative => LookupKind::Namespace,
