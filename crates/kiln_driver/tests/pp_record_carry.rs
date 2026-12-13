@@ -1889,10 +1889,10 @@ fn wp5181_pch_snapshot_carries_probe_skipped_lookups() {
     }
 }
 
-/// WP-5217: PCH snapshot restore and header replay carry `ScopeNeutrality`
-/// and skipped-scope-macro hazards identically across `-fclang-compat=19` and
-/// `-fclang-compat=22` in both `Full` and `Structure` record scopes, and
-/// `FrontEnd::placement_admissible` enforces carried hazards in the consumer.
+/// WP-5217: PCH snapshot restore and header replay preserve `pasted_idents`,
+/// `prefix_main_files`, and query-time configuration-scope placement decisions
+/// identically across `-fclang-compat=19` and `-fclang-compat=22` in both
+/// `Full` and `Structure` record scopes.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp5217_pch_snapshot_and_replay_carry_scope_neutrality() {
@@ -1939,6 +1939,28 @@ namespace pre_ns {
 ",
             ),
             (
+                "pre_paste.h",
+                "\
+#ifndef PRE_PASTE_H
+#define PRE_PASTE_H
+#define CAT2(a, b) a##b
+#define CAT(a, b) CAT2(a, b)
+#ifdef ALT
+#define BEGIN_1 namespace from_pch {
+#define END_1 }
+#else
+#define BEGIN_1
+#define END_1
+#endif
+namespace pre_wrap {
+  CAT(BEGIN_, 1)
+  void pre_inner();
+  CAT(END_, 1)
+}
+#endif
+",
+            ),
+            (
                 "main_macro.cpp",
                 "\
 namespace consumer {
@@ -1946,6 +1968,17 @@ namespace consumer {
   PCH_BEGIN
   void after_macro();
   PCH_END
+}
+",
+            ),
+            (
+                "main_paste.cpp",
+                "\
+namespace consumer {
+  void before_paste();
+  CAT(BEGIN_, 1)
+  void after_paste();
+  CAT(END_, 1)
 }
 ",
             ),
@@ -2046,31 +2079,14 @@ namespace consumer {
 
             assert_eq!(snap.stdout, plain.stdout, "{compat} {prod_flag} snap vs plain");
             assert_eq!(replay.stdout, plain.stdout, "{compat} {prod_flag} replay vs plain");
-            // Prefix `#else` arm carries `scope changes(1,0)`, prefix `#ifdef ALT` carries
-            // `scope changes(0,1)`, and consumer `#ifdef ALT` using `PCH_OPEN_NS` carries
-            // `scope unknown`!
-            assert!(
-                snap.stdout.contains("scope changes(1,0)@pre.h:"),
-                "{compat} {prod_flag}:\n{}",
-                snap.stdout
-            );
-            assert!(
-                snap.stdout.contains("scope changes(0,1)@pre.h:"),
-                "{compat} {prod_flag}:\n{}",
-                snap.stdout
-            );
-            assert!(
-                snap.stdout.contains("cond main.cpp:") && snap.stdout.contains("scope unknown"),
-                "{compat} {prod_flag}:\n{}",
-                snap.stdout
-            );
         }
 
-        // Also verify PCH snapshot & replay carry live `scope-macro-use`
-        // hazards from `pre_macro.h` (neutral chain, only `#define`s) identically,
-        // and verify `FrontEnd::placement_admissible` enforces both:
-        //  - `-include pre.h` (non-neutral prefix chain): refuses even before `main.cpp`'s conds.
-        //  - `-include pre_macro.h` (macro-only prefix): certifies before `PCH_BEGIN`, refuses after.
+        // Verify PCH snapshot & replay carry `pre_macro.h` and `pre_paste.h`
+        // identically, and verify `FrontEnd::placement_admissible` enforces:
+        //  - `pre.h` (non-neutral prefix chain): refuses even before `main.cpp`'s conds.
+        //  - `pre_macro.h` (macro-only prefix): certifies before `PCH_BEGIN`, refuses after.
+        //  - `pre_paste.h` (live `##`-pasted identifier in PCH prefix): carries `pasted_idents`
+        //    across snapshot restore and refuses after `CAT(BEGIN_, 1)`.
         let pch_m = format!("pre-macro-{}.pch", if compat.ends_with("19") { "19" } else { "22" });
         let pm = ok(
             &d,
@@ -2078,6 +2094,7 @@ namespace consumer {
                 "-std=c++20",
                 compat,
                 "-fkiln-pp-record=structure",
+                "-fkiln-decl-extents",
                 "-fkiln-pch-snapshot=write",
                 "-v",
                 "-x",
@@ -2098,6 +2115,7 @@ namespace consumer {
                 "-fkiln-pch-snapshot=load",
                 "-v",
                 "-fkiln-pp-record=structure",
+                "-fkiln-decl-extents",
                 "-fkiln-dump-pp-record",
                 "-fsyntax-only",
                 "main_macro.cpp",
@@ -2117,6 +2135,7 @@ namespace consumer {
                 &pch_m,
                 "-fno-kiln-pch-snapshot",
                 "-fkiln-pp-record=structure",
+                "-fkiln-decl-extents",
                 "-fkiln-dump-pp-record",
                 "-fsyntax-only",
                 "main_macro.cpp",
@@ -2130,6 +2149,7 @@ namespace consumer {
                 "-include",
                 "pre_macro.h",
                 "-fkiln-pp-record=structure",
+                "-fkiln-decl-extents",
                 "-fkiln-dump-pp-record",
                 "-fsyntax-only",
                 "main_macro.cpp",
@@ -2137,12 +2157,82 @@ namespace consumer {
         );
         assert_eq!(snap_m.stdout, plain_m.stdout, "{compat} macro snap vs plain");
         assert_eq!(replay_m.stdout, plain_m.stdout, "{compat} macro replay vs plain");
-        assert!(
-            snap_m.stdout.contains("scope-macro-use main_macro.cpp:")
-                && snap_m.stdout.contains("chain pre_macro.h:"),
-            "{compat} macro dump:\n{}",
-            snap_m.stdout
+
+        let pch_p = format!("pre-paste-{}.pch", if compat.ends_with("19") { "19" } else { "22" });
+        let pp_out = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-pp-record=structure",
+                "-fkiln-decl-extents",
+                "-fkiln-pch-snapshot=write",
+                "-v",
+                "-x",
+                "c++-header",
+                "pre_paste.h",
+                "-o",
+                &pch_p,
+            ],
         );
+        assert!(
+            pp_out.stderr.contains("snapshot written"),
+            "{compat} paste pch: {}",
+            pp_out.stderr
+        );
+
+        let snap_p = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-include-pch",
+                &pch_p,
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-pp-record=structure",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main_paste.cpp",
+            ],
+        );
+        assert!(
+            snap_p.stderr.contains("snapshot matches; restoring it"),
+            "{compat} paste snap: {}",
+            snap_p.stderr
+        );
+        let replay_p = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-include-pch",
+                &pch_p,
+                "-fno-kiln-pch-snapshot",
+                "-fkiln-pp-record=structure",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main_paste.cpp",
+            ],
+        );
+        let plain_p = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-include",
+                "pre_paste.h",
+                "-fkiln-pp-record=structure",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main_paste.cpp",
+            ],
+        );
+        assert_eq!(snap_p.stdout, plain_p.stdout, "{compat} paste snap vs plain");
+        assert_eq!(replay_p.stdout, plain_p.stdout, "{compat} paste replay vs plain");
 
         let main_src = std::fs::read_to_string(d.join("main.cpp")).unwrap();
         let before_off = u32::try_from(main_src.find("void before_cond();").unwrap()).unwrap();
@@ -2198,7 +2288,57 @@ namespace consumer {
                 after_res,
                 Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. })
             ),
-            "{compat}: after_macro must refuse via carried PCH_BEGIN hazard: {after_res:?}"
+            "{compat}: after_macro must refuse via PCH_BEGIN hazard: {after_res:?}"
+        );
+
+        let paste_src = std::fs::read_to_string(d.join("main_paste.cpp")).unwrap();
+        let before_p = u32::try_from(paste_src.find("void before_paste();").unwrap()).unwrap();
+        let after_p = u32::try_from(paste_src.find("void after_paste();").unwrap()).unwrap();
+        let mut opts_p = kiln_driver::front_end::FrontEndOptions::default();
+        opts_p.working_directory = Some(d.to_path_buf());
+        opts_p.pp_record = true;
+        opts_p.pp_record_scope = kiln_pp::PpRecordScope::Structure;
+        opts_p.decl_extents = true;
+        let argv_p: Vec<String> =
+            ["-std=c++20", compat, "-include", "pre_paste.h", "-fsyntax-only", "main_paste.cpp"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        let res_p = kiln_driver::front_end::run_front_end("kiln++", &argv_p, opts_p, |fe| {
+            let main = fe.main_file.unwrap();
+            let rec = fe.pp.record().unwrap();
+            let pasted: Vec<String> = rec
+                .pasted_idents()
+                .iter()
+                .map(|&s| fe.ast.symbols().as_str(s).to_owned())
+                .collect();
+            (
+                pasted,
+                fe.placement_admissible(main, before_p),
+                fe.placement_admissible(main, after_p),
+            )
+        })
+        .unwrap();
+        assert_eq!(res_p.errors, 0, "{compat} paste");
+        assert_eq!(res_p.driver_errors, 0, "{compat} paste");
+        let (pasted, before_res, after_res) = res_p.value.unwrap();
+        assert!(
+            pasted.iter().any(|s| s == "BEGIN_1"),
+            "{compat}: expected BEGIN_1 in pasted_idents, got {pasted:?}"
+        );
+        assert!(
+            matches!(
+                before_res,
+                Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. })
+            ),
+            "{compat}: pre_paste.h itself uses CAT(BEGIN_, 1), so before_paste refuses: {before_res:?}"
+        );
+        assert!(
+            matches!(
+                after_res,
+                Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. })
+            ),
+            "{compat}: after_paste must refuse: {after_res:?}"
         );
     }
 }

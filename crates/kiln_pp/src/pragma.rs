@@ -1212,9 +1212,6 @@ impl<'a> Preprocessor<'a, '_> {
                 r.pop(start, name, def.as_ref(), cur.as_ref(), base_prov, enclosing_cond, interner);
             }
         }
-        let prev_for_scope =
-            if self.record.is_some() { self.macros.get_rc(name).cloned() } else { None };
-        let new_for_scope = def.clone();
         match def {
             Some(d) => {
                 self.macros.map.insert(name, d);
@@ -1222,13 +1219,6 @@ impl<'a> Preprocessor<'a, '_> {
             None => {
                 self.macros.map.remove(&name);
             }
-        }
-        if self.record.is_some() {
-            self.record_live_cond_scope_macro(
-                name,
-                prev_for_scope.as_deref(),
-                new_for_scope.as_deref(),
-            );
         }
     }
 

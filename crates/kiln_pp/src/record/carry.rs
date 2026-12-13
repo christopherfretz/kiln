@@ -18,8 +18,7 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, Provenance,
-    RecordFlags, RestoredWhy, ScopeNeutrality, SkippedIncOperandKind, SkippedIncResolution,
-    SkippedMacroKind, ptr,
+    RecordFlags, RestoredWhy, SkippedIncOperandKind, SkippedIncResolution, SkippedMacroKind, ptr,
 };
 use crate::Preprocessor;
 use crate::macros::MacroDef;
@@ -120,7 +119,7 @@ record_methods! {
         for (i, image) in self.images.iter().enumerate() {
             self.image_by_file.extend(image.files.iter().map(|&file| (file, i)));
         }
-        self.reset_scope_indexes();
+        self.rebuild_pasted_and_inc_indexes();
     }
 
     /// The named causes match `RESTORED` (WP-5043), and the carried fate
@@ -212,35 +211,6 @@ record_methods! {
                 return Err("a conditional's links out of range");
             }
         }
-        if self.cond_scope_non_neutral.windows(2).any(|w| w[0].0 >= w[1].0) {
-            return Err("the conditional scope-neutrality table is not strictly sorted");
-        }
-        for &(c, n) in &self.cond_scope_non_neutral {
-            if (c as usize) >= nc
-                || n == ScopeNeutrality::Neutral
-                || !self.conds[c as usize].is_skipped_arm()
-            {
-                return Err("a conditional scope-neutrality row is invalid or out of range");
-            }
-        }
-        for m in &self.cond_scope_macros {
-            if m.name.is_empty()
-                || m.chain.index() >= nc
-                || m.arm.index() >= nc
-                || !self.conds[m.chain.index()].kind().is_opener()
-            {
-                return Err("a conditional scope-macro row is invalid or out of range");
-            }
-        }
-        for h in &self.scope_macro_hazards {
-            if !h.use_loc.is_file()
-                || h.chain.index() >= nc
-                || h.arm.index() >= nc
-                || !self.conds[h.chain.index()].kind().is_opener()
-            {
-                return Err("a scope-macro hazard row is invalid or out of range");
-            }
-        }
         Ok(())
     }
 
@@ -250,6 +220,7 @@ record_methods! {
     /// whether a file id is allocated and a symbol interned; `def` checks a
     /// definition the macro table does not hold. The named causes and the
     /// fate logs are [`Self::check_restored_and_fates`]'s.
+    #[allow(clippy::too_many_lines)]
     fn check(
         &self,
         file: &dyn Fn(FileId) -> bool,
@@ -352,7 +323,10 @@ record_methods! {
             .chain(self.prefix_main_files.iter())
             .chain(self.predef_tail.iter().map(|t| &t.0));
         let image_files = self.images.iter().flat_map(|m| m.files.iter());
-        if !files.chain(image_files).all(|&f| file(f)) || !sym(self.va_opt) {
+        if !files.chain(image_files).all(|&f| file(f))
+            || !sym(self.va_opt)
+            || !self.pasted_idents.iter().all(|&s| sym(s))
+        {
             return Err("a file id or symbol of the record is not allocated");
         }
         self.s3.check(nd, ne, nc, ni, nl, sym, file)
@@ -428,7 +402,6 @@ impl Preprocessor<'_, '_> {
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         self.record = Some(Box::new(rec));
-        self.rehydrate_cond_scope_macros();
         Ok(RecordCarry::Restored)
     }
 }

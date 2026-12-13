@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use kiln_lex::{Interner, Symbol};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{ExpansionKind, FileId, FileOrigin, Loc, SourceManager, Span};
 
 use kiln_snap::Snap;
@@ -62,22 +62,12 @@ mod carried;
 mod carry;
 mod fates;
 mod lazy;
-mod scope_fast_scan;
-mod scope_neutrality;
 mod shadow;
 mod stage3;
 mod written;
 pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
 pub use fates::{DeliveredBefore, Fate, FateCheck};
-pub(crate) use scope_fast_scan::{
-    CondMacroEntries, PackedCondMacro, ScopeMacroTracker, fast_scan_skipped_arm,
-};
-pub(crate) use scope_neutrality::{
-    CondScopeMacro, CondScopeMacroKind, SkippedScopeLookup, macro_def_is_scope_hazardous,
-    quick_def_is_scope_hazardous, scan_skipped_arm, set_sym_bit,
-};
-pub use scope_neutrality::{ScopeMacroHazard, ScopeNeutrality};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub(crate) use stage3::SavedScopes;
@@ -681,18 +671,6 @@ impl Conditional {
     /// untrimmed (comments included; empty for a bare `#else`).
     pub fn condition(&self) -> Span {
         Span::new(self.cond, self.end)
-    }
-
-    /// True if this row controls a skipped conditional arm (`NotTaken`,
-    /// `NotEvaluated`, or a non-`#endif` `Dead` directive with an opener;
-    /// WP-5217).
-    pub fn is_skipped_arm(&self) -> bool {
-        self.kind() != CondKind::Endif
-            && self.opener().is_some()
-            && matches!(
-                self.outcome(),
-                CondOutcome::NotTaken | CondOutcome::NotEvaluated | CondOutcome::Dead
-            )
     }
 }
 
@@ -1368,27 +1346,17 @@ pub struct PpRecord {
     pub(crate) predef_tail: Option<(FileId, u32)>,
     va_opt: Symbol,
     conds: Vec<Conditional>,
-    /// Non-neutral scope-neutrality entries for skipped conditional arms,
-    /// strictly sorted by `CondIx` (WP-5217). Preserved in both `Full` and
-    /// `Structure` scope and carried across PCH snapshots.
-    cond_scope_non_neutral: Vec<(u32, ScopeNeutrality)>,
-    /// Macro names altered in a conditional arm (skipped or live) in a way
-    /// that can affect enclosing namespace / linkage-specification scope when
-    /// expanded live (WP-5217). Preserved in both `Full` and `Structure` scope
-    /// and carried across PCH snapshots.
-    cond_scope_macros: Vec<CondScopeMacro>,
-    /// Live macro expansions (and live mentions of skipped scope-macro
-    /// definitions) whose expansion can change enclosing namespace / linkage
-    /// scope across macro configurations (WP-5217). Preserved in both `Full`
-    /// and `Structure` scope and carried across PCH snapshots.
-    scope_macro_hazards: Vec<ScopeMacroHazard>,
+    /// Distinct identifiers produced live by `##` token pasting in this
+    /// translation unit (spec/pp.md "Preprocessing record", WP-5217).
+    /// Recorded in both `Full` and `Structure` scopes and carried across PCH
+    /// snapshots.
+    pasted_idents: Vec<Symbol>,
+    /// Fast deduplication set for `pasted_idents`; rebuilt on snapshot restore.
+    #[snap(skip)]
+    pasted_ident_set: FxHashSet<Symbol>,
     /// Previous main files replaced by [`crate::Preprocessor::enter_next_main_file`]
     /// (e.g. a snapshot-restored prefix file; WP-5217).
     prefix_main_files: Vec<FileId>,
-    /// `scope_macro_hazards` sorted by `(use_loc, chain, arm)` for O(log n)
-    /// span queries; rebuilt on demand and not snapshotted.
-    #[snap(skip)]
-    scope_hazard_index: lazy::LazyIndex<usize, Vec<ScopeMacroHazard>>,
     /// `(inc_loc, IncIx)` for every entered inclusion, sorted by `inc_loc` for
     /// O(log n + k) span queries; rebuilt on demand and not snapshotted.
     #[snap(skip)]
@@ -1597,11 +1565,9 @@ record_methods! {
             predef_tail: None,
             va_opt,
             conds: Vec::new(),
-            cond_scope_non_neutral: Vec::new(),
-            cond_scope_macros: Vec::new(),
-            scope_macro_hazards: Vec::new(),
+            pasted_idents: Vec::new(),
+            pasted_ident_set: FxHashSet::default(),
             prefix_main_files: Vec::new(),
-            scope_hazard_index: lazy::LazyIndex::default(),
             entered_inc_index: lazy::LazyIndex::default(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
@@ -1691,12 +1657,6 @@ record_methods! {
             && let Some(x) = self.conds.get_mut(o as usize)
         {
             x.opener |= TOP_BIT;
-            let opener = CondIx(o);
-            let before = self.scope_macro_hazards.len();
-            self.scope_macro_hazards.retain(|h| h.chain != opener);
-            if self.scope_macro_hazards.len() != before {
-                self.scope_hazard_index.reset();
-            }
         }
     }
 
@@ -1709,56 +1669,19 @@ record_methods! {
         }
     }
 
-    /// Records a skipped conditional arm's scope neutrality (WP-5217).
-    /// Neutral rows are omitted from the sparse table.
-    pub(crate) fn set_cond_scope_neutrality(&mut self, c: CondIx, neutrality: ScopeNeutrality) {
-        if neutrality == ScopeNeutrality::Neutral {
-            return;
-        }
-        if !self.conds.get(c.index()).is_some_and(Conditional::is_skipped_arm) {
-            return;
-        }
-        match self.cond_scope_non_neutral.last() {
-            Some(&(last, _)) if last < c.0 => self.cond_scope_non_neutral.push((c.0, neutrality)),
-            None => self.cond_scope_non_neutral.push((c.0, neutrality)),
-            Some(_) => match self.cond_scope_non_neutral.binary_search_by_key(&c.0, |&(i, _)| i) {
-                Ok(pos) => self.cond_scope_non_neutral[pos].1 = neutrality,
-                Err(pos) => self.cond_scope_non_neutral.insert(pos, (c.0, neutrality)),
-            },
+    /// Records an identifier produced live by `##` token pasting (WP-5217).
+    pub(crate) fn push_pasted_ident(&mut self, name: Symbol) {
+        if self.pasted_ident_set.insert(name) {
+            self.pasted_idents.push(name);
         }
     }
 
-    /// Replaces the serialized conditional scope-macro table before writing a
-    /// snapshot (WP-5217).
-    pub(crate) fn set_cond_scope_macros(&mut self, entries: Vec<CondScopeMacro>) {
-        self.cond_scope_macros = entries;
-    }
-
-    /// Serialized conditional scope-macro table carried across snapshots
-    /// (WP-5217).
-    pub(crate) fn cond_scope_macros(&self) -> &[CondScopeMacro] {
-        &self.cond_scope_macros
-    }
-
-    /// Resets cached scope-neutrality lazy indexes after snapshot restore
-    /// (WP-5217).
-    pub(crate) fn reset_scope_indexes(&mut self) {
-        self.scope_hazard_index.reset();
+    /// Rebuilds non-snapshotted pasted-identifier and inclusion indexes after
+    /// snapshot restore (WP-5217).
+    pub(crate) fn rebuild_pasted_and_inc_indexes(&mut self) {
+        self.pasted_ident_set.clear();
+        self.pasted_ident_set.extend(self.pasted_idents.iter().copied());
         self.entered_inc_index.reset();
-    }
-
-    /// Records a live macro expansion / mention whose expansion can change
-    /// enclosing namespace or linkage-specification scope across macro
-    /// configurations (WP-5217).
-    pub(crate) fn push_scope_macro_hazard(&mut self, hazard: ScopeMacroHazard) {
-        if !hazard.use_loc.is_file() {
-            return;
-        }
-        if self.scope_macro_hazards.last() == Some(&hazard) {
-            return;
-        }
-        self.scope_hazard_index.reset();
-        self.scope_macro_hazards.push(hazard);
     }
 
     /// Records a prior main file before `enter_next_main_file` replaces
@@ -2379,81 +2302,12 @@ record_methods! {
             .map(|(i, _)| CondIx(i as u32))
     }
 
-    /// Scope neutrality of a single skipped conditional arm (spec/pp.md
-    /// "Preprocessing record", WP-5217).
-    ///
-    /// Returns `Some(...)` for every skipped arm (`NotTaken`, `NotEvaluated`,
-    /// or a non-`#endif` `Dead` directive with an opener), and `None` for
-    /// live (`Taken`), `#endif`, or stray rows.
-    pub fn cond_scope_neutrality(&self, c: CondIx) -> Option<ScopeNeutrality> {
-        let x = self.conds.get(c.index())?;
-        if !x.is_skipped_arm() {
-            return None;
-        }
-        match self.cond_scope_non_neutral.binary_search_by_key(&c.0, |&(i, _)| i) {
-            Ok(pos) => Some(self.cond_scope_non_neutral[pos].1),
-            Err(_) => Some(ScopeNeutrality::Neutral),
-        }
-    }
-
-    /// Scope neutrality across every unread arm of the conditional chain
-    /// containing `c` (spec/pp.md "Preprocessing record", WP-5217).
-    ///
-    /// Returns [`ScopeNeutrality::Neutral`] when every unread arm of the chain
-    /// is proven neutral, or the first non-neutral arm's neutrality
-    /// ([`ScopeNeutrality::ChangesScope`] or [`ScopeNeutrality::Unknown`]).
-    /// Returns [`ScopeNeutrality::Unknown`] for a stray directive with no
-    /// opener or an unterminated chain.
-    pub fn chain_scope_neutrality(&self, c: CondIx) -> ScopeNeutrality {
-        let Some(opener) = self.conds.get(c.index()).and_then(Conditional::opener) else {
-            return ScopeNeutrality::Unknown;
-        };
-        self.first_non_neutral_arm(opener).map_or(ScopeNeutrality::Neutral, |(_, n)| n)
-    }
-
-    /// Like [`Self::chain_scope_neutrality`], also returning the [`CondIx`] of
-    /// the first non-neutral unread arm in the chain (`None` when every unread
-    /// arm is [`ScopeNeutrality::Neutral`] and the chain is terminated).
-    pub fn first_non_neutral_arm(&self, c: CondIx) -> Option<(CondIx, ScopeNeutrality)> {
-        let opener = self.conds.get(c.index())?.opener()?;
-        let mut cur = Some(opener);
-        while let Some(arm) = cur {
-            let row = &self.conds[arm.index()];
-            if row.is_skipped_arm() {
-                let n = self.cond_scope_neutrality(arm).unwrap_or(ScopeNeutrality::Unknown);
-                if n != ScopeNeutrality::Neutral {
-                    return Some((arm, n));
-                }
-            }
-            cur = row.next();
-        }
-        if self.conds[opener.index()].is_unterminated() {
-            return Some((opener, ScopeNeutrality::Unknown));
-        }
-        None
-    }
-
-    /// Live macro expansions (and live mentions of skipped scope-macro
-    /// definitions) whose expansion can change enclosing namespace or
-    /// linkage-specification scope across macro configurations (WP-5217).
-    pub fn scope_macro_hazards(&self) -> &[ScopeMacroHazard] {
-        &self.scope_macro_hazards
-    }
-
-    /// First [`ScopeMacroHazard`] whose `use_loc` lies in `[span.lo, span.hi)`
-    /// (`O(log n)` via cached sorted index; `O(1)` when no hazards were
-    /// recorded; WP-5217).
-    pub fn first_scope_macro_hazard_in(&self, span: Span) -> Option<ScopeMacroHazard> {
-        if self.scope_macro_hazards.is_empty() || span.lo >= span.hi {
-            return None;
-        }
-        let ix = self.scope_hazard_index.get(self.scope_macro_hazards.len(), || {
-            let mut v = self.scope_macro_hazards.clone();
-            v.sort_unstable();
-            v
-        });
-        let pos = ix.partition_point(|h| h.use_loc < span.lo);
-        ix.get(pos).copied().filter(|h| h.use_loc < span.hi)
+    /// Distinct identifiers produced live by `##` token pasting in this
+    /// translation unit (spec/pp.md "Preprocessing record", WP-5217).
+    /// Recorded in both `Full` and `Structure` scopes and carried across PCH
+    /// snapshots.
+    pub fn pasted_idents(&self) -> &[Symbol] {
+        &self.pasted_idents
     }
 
     /// Every entered inclusion (`IncOutcome::Entered { base }`) whose
@@ -2794,12 +2648,9 @@ record_methods! {
             + self.undefs.capacity() * size_of::<Undef>()
             + self.by_ptr.capacity() * (size_of::<(usize, DefIx)>() + 1)
             + self.conds.capacity() * size_of::<Conditional>()
-            + self.cond_scope_non_neutral.capacity() * size_of::<(u32, ScopeNeutrality)>()
-            + self.cond_scope_macros.capacity() * size_of::<CondScopeMacro>()
-            + self.cond_scope_macros.iter().map(|m| m.name.len()).sum::<usize>()
-            + self.scope_macro_hazards.capacity() * size_of::<ScopeMacroHazard>()
+            + self.pasted_idents.capacity() * size_of::<Symbol>()
+            + self.pasted_ident_set.capacity() * (size_of::<Symbol>() + 1)
             + self.prefix_main_files.capacity() * size_of::<FileId>()
-            + self.scope_hazard_index.built().map_or(0, |v| v.capacity() * size_of::<ScopeMacroHazard>())
             + self.entered_inc_index.built().map_or(0, |v| v.capacity() * size_of::<(Loc, u32)>())
             + self.incs.capacity() * size_of::<Inclusion>()
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
@@ -3329,7 +3180,6 @@ impl<'r, 's> Dumper<'r, 's> {
         self.write_incs(out);
         self.write_skipped_incs(out);
         self.write_conds(out);
-        self.write_scope_macro_hazards(out);
         self.write_lines(out);
         self.write_onces(out);
         self.write_images(out);
@@ -3496,45 +3346,11 @@ impl<'r, 's> Dumper<'r, 's> {
             if r.shadow.is_some() && r.influenced(c) {
                 out.push_str(" influenced");
             }
-            if let Some(n) = r.cond_scope_neutrality(c) {
-                match n {
-                    ScopeNeutrality::Neutral => {}
-                    ScopeNeutrality::ChangesScope { opens, closes, at } => {
-                        let _ = write!(
-                            out,
-                            " scope changes({opens},{closes})@{}..{}",
-                            self.file_loc(at.lo),
-                            self.file_loc(at.hi),
-                        );
-                    }
-                    ScopeNeutrality::Unknown => out.push_str(" scope unknown"),
-                }
-            }
             self.ctx(out, x.hash);
             out.push('\n');
             if r.scope.is_full() {
                 self.write_reads(out, c);
             }
-        }
-    }
-
-    fn write_scope_macro_hazards(&self, out: &mut String) {
-        let r = self.r;
-        for h in &r.scope_macro_hazards {
-            if self.rec_builtin(h.use_loc) {
-                continue;
-            }
-            let chain_hash = r.conds[h.chain.index()].hash;
-            let arm_hash = r.conds[h.arm.index()].hash;
-            let _ = write!(
-                out,
-                "scope-macro-use {} chain {} arm {}",
-                self.file_loc(h.use_loc),
-                self.file_loc(chain_hash),
-                self.file_loc(arm_hash),
-            );
-            self.ctx(out, h.use_loc);
-            out.push('\n');
         }
     }
 

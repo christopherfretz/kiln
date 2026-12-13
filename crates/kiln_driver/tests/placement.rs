@@ -1081,8 +1081,10 @@ namespace legacy {
 
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
-            // Without -DALT: before chain certifies `legacy`; inside `#ifndef ALT`
-            // and after first `#endif` refuse with `ConditionalArmChangesScope`.
+            // Without -DALT: before chain and inside its own live `#ifndef ALT`
+            // arm certify `legacy` (in every configuration where `keep2()` is
+            // live, `#else` is not live); after the first `#endif` refuses with
+            // `ConditionalArmChangesScope`.
             with_front_end(dir.as_ref(), compat, &["-UALT"], repro, scope, |u| {
                 let base = u.sm.loc(u.main, 0);
                 let openers = u.pp.cond_openers_in(kiln_source::Span::new(
@@ -1096,12 +1098,9 @@ namespace legacy {
                 assert_eq!(u.name(Some(p_before.opening)), Some("legacy"));
                 let p_at_hash = u.at(before(repro, "#ifndef ALT")).unwrap();
                 assert_eq!(u.name(Some(p_at_hash.opening)), Some("legacy"));
+                let p_inside_live = u.at(after(repro, "void keep2();")).unwrap();
+                assert_eq!(u.name(Some(p_inside_live.opening)), Some("legacy"));
 
-                assert_eq!(
-                    u.at(after(repro, "void keep2();")),
-                    Err(R::ConditionalArmChangesScope { chain: chain1, arm: else1 }),
-                    "{compat} {scope:?} inside live arm"
-                );
                 assert_eq!(
                     u.at(after(repro, "#endif\n")),
                     Err(R::ConditionalArmChangesScope { chain: chain1, arm: else1 }),
@@ -1952,6 +1951,652 @@ void target();
                 let p = u.at(before(neutral_decls_src, "void target();")).unwrap();
                 assert_eq!(u.name(Some(p.opening)), Some("legacy"));
             });
+        }
+    }
+}
+
+/// WP-5217: query-time configuration-scope analysis covering `push_macro` /
+/// `pop_macro` / `_Pragma`, late-defined scope macros, `$` in macro names,
+/// braceless `extern "C"` / `extern "C++"` / `export` / macro prefixes,
+/// unbalanced macro arguments, `##`-pasted scope macros, directives inside or
+/// splitting namespace/linkage heads, skipped and macro-form `#include`,
+/// `-D` scope macros, and positive certifying controls.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_query_time_hazards_and_positives() {
+    let dir = scratch::scratch("wp5217-config-scope");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(dir.join("opener_skip.inc"), "namespace shifted {\n").unwrap();
+    std::fs::write(dir.join("closer_skip.inc"), "}\n").unwrap();
+    std::fs::write(dir.join("hdr_a.h"), "void a();\n").unwrap();
+    std::fs::write(dir.join("hdr_b.h"), "namespace shifted {\n").unwrap();
+    std::fs::write(
+        dir.join("stable_guard.h"),
+        "#ifndef STABLE_GUARD_H\n#define STABLE_GUARD_H\nvoid guarded_fn();\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("stable_once.h"), "#pragma once\nvoid once_fn();\n").unwrap();
+
+    // Helper: cross-check with clang 19/22 and run kiln at compat 19/22 in both
+    // Structure and Full scopes, verifying a certifying position before the
+    // hazard (when provided) and refusal at the target position.
+    let assert_refuses = |label: &str,
+                          src: &str,
+                          flag_sets: &[&[&str]],
+                          before_ok: Option<(&str, Option<&str>)>,
+                          refuse_target: &str| {
+        for &flags in flag_sets {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, flags);
+            }
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(dir.as_ref(), compat, flags, src, scope, |u| {
+                        if let Some((anchor, expected_ns)) = before_ok {
+                            let p = u.at(after(src, anchor)).unwrap_or_else(|e| {
+                                panic!(
+                                    "{label} {flags:?} {compat} {scope:?}: position after \
+                                     `{anchor}` should certify, got {e:?}"
+                                )
+                            });
+                            assert_eq!(
+                                u.name(Some(p.opening)),
+                                expected_ns,
+                                "{label} {flags:?} {compat} {scope:?} before-hazard opening"
+                            );
+                        }
+                        let got = u.at(before(src, refuse_target));
+                        assert!(
+                            got.is_err(),
+                            "{label} {flags:?} {compat} {scope:?}: position before \
+                             `{refuse_target}` must refuse, got {got:?}"
+                        );
+                    });
+                }
+            }
+        }
+    };
+
+    // 1. `#pragma pop_macro`, `_Pragma("pop_macro(...)")`, and `_Pragma` inside
+    //    a live macro used only in the unread arm.
+    let pop_macro_src = "\
+#define BEGIN_V namespace v1 {
+#define END_V }
+#pragma push_macro(\"BEGIN_V\")
+#pragma push_macro(\"END_V\")
+#undef BEGIN_V
+#undef END_V
+#define BEGIN_V namespace v2 {
+#define END_V }
+#ifdef ALT
+#pragma pop_macro(\"BEGIN_V\")
+#pragma pop_macro(\"END_V\")
+#endif
+namespace legacy {
+  void keep1();
+  BEGIN_V
+  void other();
+  END_V
+}
+";
+    assert_refuses(
+        "pragma_pop_macro",
+        pop_macro_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let u_pragma_pop_src = "\
+#define BEGIN_V namespace v1 {
+#define END_V }
+#pragma push_macro(\"BEGIN_V\")
+#pragma push_macro(\"END_V\")
+#undef BEGIN_V
+#undef END_V
+#define BEGIN_V namespace v2 {
+#define END_V }
+#ifdef ALT
+_Pragma(\"pop_macro(\\\"BEGIN_V\\\")\")
+_Pragma(\"pop_macro(\\\"END_V\\\")\")
+#endif
+namespace legacy {
+  void keep1();
+  BEGIN_V
+  void other();
+  END_V
+}
+";
+    assert_refuses(
+        "u_pragma_pop_macro",
+        u_pragma_pop_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let macro_u_pragma_pop_src = "\
+#define DO_POP _Pragma(\"pop_macro(\\\"BEGIN_V\\\")\") _Pragma(\"pop_macro(\\\"END_V\\\")\")
+#define BEGIN_V namespace v1 {
+#define END_V }
+#pragma push_macro(\"BEGIN_V\")
+#pragma push_macro(\"END_V\")
+#undef BEGIN_V
+#undef END_V
+#define BEGIN_V namespace v2 {
+#define END_V }
+#ifdef ALT
+DO_POP
+#endif
+namespace legacy {
+  void keep1();
+  BEGIN_V
+  void other();
+  END_V
+}
+";
+    assert_refuses(
+        "macro_u_pragma_pop",
+        macro_u_pragma_pop_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 2. Later-defined scope macro (both indirect live chain and skipped arm
+    //    referencing a macro defined later in the file).
+    let late_indirect_src = "\
+#define OUTER_OPEN INNER_OPEN
+#define OUTER_CLOSE INNER_CLOSE
+#ifdef ALT
+#define INNER_OPEN namespace shifted {
+#define INNER_CLOSE }
+#else
+#define INNER_OPEN
+#define INNER_CLOSE
+#endif
+namespace legacy {
+  void keep1();
+  OUTER_OPEN
+  void other();
+  OUTER_CLOSE
+}
+";
+    assert_refuses(
+        "late_indirect_macro",
+        late_indirect_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let late_skipped_src = "\
+namespace legacy {
+  void keep1();
+#if 0
+  LATE_OPEN
+#endif
+  void other();
+}
+#define LATE_OPEN namespace late_ns {
+";
+    assert_refuses(
+        "late_skipped_macro",
+        late_skipped_src,
+        &[&[]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 3. `$` in macro identifiers (both live expansion and skipped arm).
+    let dollar_live_src = "\
+#ifdef ALT
+#define B$V namespace shifted {
+#define E$V }
+#else
+#define B$V
+#define E$V
+#endif
+namespace legacy {
+  void keep1();
+  B$V
+  void other();
+  E$V
+}
+";
+    assert_refuses(
+        "dollar_live_macro",
+        dollar_live_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let dollar_skip_src = "\
+#define B$V namespace shifted {
+#define E$V }
+namespace legacy {
+  void keep1();
+#ifdef ALT
+  B$V
+#endif
+  void other();
+#ifdef ALT
+  E$V
+#endif
+}
+";
+    assert_refuses(
+        "dollar_skip_macro",
+        dollar_skip_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 4. Braceless `extern "C"`, `extern "C++"`, `export` (module interface),
+    //    conditional prefix macro `PFX`, and paste-point variants.
+    let braceless_ext_c = "\
+namespace legacy {
+  void keep1();
+#ifdef ALT
+  extern \"C\"
+#endif
+  void other();
+}
+";
+    assert_refuses(
+        "braceless_extern_c",
+        braceless_ext_c,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let braceless_ext_cpp = "\
+namespace legacy {
+  void keep1();
+#ifdef ALT
+  extern \"C++\"
+#endif
+  void other();
+}
+";
+    assert_refuses(
+        "braceless_extern_cpp",
+        braceless_ext_cpp,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let braceless_export = "\
+export module m;
+void before_ns();
+#ifdef ALT
+export
+#endif
+namespace legacy {
+  void target();
+}
+";
+    assert_refuses(
+        "braceless_export_ns",
+        braceless_export,
+        &[&["-x", "c++-module", "-UALT"], &["-x", "c++-module", "-DALT"]],
+        None,
+        "void target();",
+    );
+
+    let pfx_ext_c = "\
+#ifdef ALT
+#define PFX extern \"C\"
+#else
+#define PFX
+#endif
+namespace legacy {
+  void keep1();
+  PFX
+  void other();
+}
+";
+    assert_refuses(
+        "pfx_extern_c_paste_point",
+        pfx_ext_c,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let pfx_export = "\
+export module m;
+#ifdef ALT
+#define PFX export
+#else
+#define PFX
+#endif
+PFX
+namespace legacy {
+  void target();
+}
+";
+    assert_refuses(
+        "pfx_export_ns",
+        pfx_export,
+        &[&["-x", "c++-module", "-UALT"], &["-x", "c++-module", "-DALT"]],
+        None,
+        "void target();",
+    );
+
+    // 5. Macro argument carrying unbalanced braces (`W(} namespace shifted {)`).
+    let unbal_arg_src = "\
+#ifdef ALT
+#define W(x) x
+#else
+#define W(x)
+#endif
+namespace legacy {
+  void keep1();
+  W(} namespace shifted {)
+  void other();
+}
+";
+    assert_refuses(
+        "unbalanced_macro_arg",
+        unbal_arg_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 6. Token-pasted scope macro (`CAT(BEGIN_, VER)` with conditional `VER`,
+    //    and `CAT(BEGIN_, 1)` with conditional `BEGIN_1` via live paste set).
+    let cat_ver_src = "\
+#define CAT2(a, b) a##b
+#define CAT(a, b) CAT2(a, b)
+#define BEGIN_1 namespace v1 {
+#define END_1 }
+#define BEGIN_2 namespace v2 {
+#define END_2 }
+#ifdef ALT
+#define VER 2
+#else
+#define VER 1
+#endif
+namespace legacy {
+  void keep1();
+  CAT(BEGIN_, VER)
+  void other();
+  CAT(END_, VER)
+}
+";
+    assert_refuses(
+        "pasted_scope_macro_cond_ver",
+        cat_ver_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let cat_pasted_cond_src = "\
+#define CAT2(a, b) a##b
+#define CAT(a, b) CAT2(a, b)
+#ifdef ALT
+#define BEGIN_1 namespace v2 {
+#define END_1 }
+#else
+#define BEGIN_1
+#define END_1
+#endif
+namespace legacy {
+  void keep1();
+  CAT(BEGIN_, 1)
+  void other();
+  CAT(END_, 1)
+}
+";
+    assert_refuses(
+        "pasted_scope_macro_live_set",
+        cat_pasted_cond_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 7. Conditional splitting a braceless linkage or export prefix.
+    let cond_after_ext_c = "\
+void keep1();
+extern \"C\"
+#ifdef ALT
+int x();
+#endif
+void other();
+";
+    assert_refuses(
+        "cond_after_extern_c",
+        cond_after_ext_c,
+        &[&["-UALT"], &["-DALT"]],
+        None,
+        "void other();",
+    );
+    // Position before `keep1()` certifies at TU scope under both `-UALT` and `-DALT`.
+    for flags in [&["-UALT"][..], &["-DALT"][..]] {
+        with_front_end(
+            dir.as_ref(),
+            "-fclang-compat=22",
+            flags,
+            cond_after_ext_c,
+            PpRecordScope::Structure,
+            |u| {
+                let p = u.at(before(cond_after_ext_c, "void keep1();")).unwrap();
+                assert_eq!(p.opening, u.ast.tu);
+            },
+        );
+    }
+
+    let cond_after_export = "\
+export module m;
+export
+#ifdef ALT
+int x();
+#endif
+namespace legacy {
+  void target();
+}
+";
+    assert_refuses(
+        "cond_after_export",
+        cond_after_export,
+        &[&["-x", "c++-module", "-UALT"], &["-x", "c++-module", "-DALT"]],
+        None,
+        "void target();",
+    );
+
+    // 8. Conditional choosing `struct` vs `namespace` before `legacy {`.
+    let struct_or_ns = "\
+void keep1();
+#ifdef ALT
+struct
+#else
+namespace
+#endif
+legacy {
+  void target();
+}
+#ifdef ALT
+;
+#endif
+";
+    assert_refuses("struct_or_namespace_head", struct_or_ns, &[&["-UALT"]], None, "void target();");
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), struct_or_ns, &["-DALT"]);
+    }
+
+    // 9. Skipped `#include` of an opener file.
+    let skip_inc_src = "\
+namespace legacy {
+  void keep1();
+#ifdef ALT
+#include \"opener_skip.inc\"
+#endif
+  void other();
+#ifdef ALT
+#include \"closer_skip.inc\"
+#endif
+}
+";
+    assert_refuses(
+        "skipped_include_opener",
+        skip_inc_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 10. Macro-form `#include CFG_HDR` where `CFG_HDR` is conditional.
+    let macro_inc_src = "\
+#ifdef ALT
+#define CFG_HDR \"hdr_b.h\"
+#else
+#define CFG_HDR \"hdr_a.h\"
+#endif
+namespace legacy {
+  void keep1();
+#include CFG_HDR
+  void other();
+#ifdef ALT
+}
+#endif
+}
+";
+    assert_refuses(
+        "macro_form_include",
+        macro_inc_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 11. Command-line `-DBEGIN_V=...` scope macro used in the window.
+    let cmdline_src = "\
+namespace legacy {
+  void keep1();
+  BEGIN_V
+  void other();
+  END_V
+}
+";
+    assert_refuses(
+        "cmdline_scope_macro",
+        cmdline_src,
+        &[&["-DBEGIN_V=namespace shifted {", "-DEND_V=}"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 12. Positive certifying controls:
+    //     - unrelated `push_macro`/`pop_macro` beside a stable scope macro,
+    //     - include-guarded header, `#pragma once` header,
+    //     - cold config macros,
+    //     - stable unconditional scope macro.
+    let positive_cases: &[(&str, &str, &[&str], &str)] = &[
+        (
+            "unrelated_push_pop_beside_stable_scope",
+            "\
+#define OTHER 1
+#pragma push_macro(\"OTHER\")
+#undef OTHER
+#define OTHER 2
+#pragma pop_macro(\"OTHER\")
+#define BEGIN_V namespace v1 {
+#define END_V }
+namespace legacy {
+  BEGIN_V
+  void target();
+  END_V
+}
+",
+            &[],
+            "v1",
+        ),
+        (
+            "include_guard_and_pragma_once",
+            "\
+#include \"stable_guard.h\"
+#include \"stable_once.h\"
+namespace legacy {
+  void target();
+}
+",
+            &[],
+            "legacy",
+        ),
+        (
+            "cold_config_macros_ualt",
+            "\
+#ifdef ALT
+#define X 1
+#else
+#define X 2
+#endif
+namespace legacy {
+  int v = X;
+  void target();
+}
+",
+            &["-UALT"],
+            "legacy",
+        ),
+        (
+            "cold_config_macros_dalt",
+            "\
+#ifdef ALT
+#define X 1
+#else
+#define X 2
+#endif
+namespace legacy {
+  int v = X;
+  void target();
+}
+",
+            &["-DALT"],
+            "legacy",
+        ),
+        (
+            "stable_unconditional_scope_macro",
+            "\
+#define BEGIN_V namespace v1 {
+#define END_V }
+namespace legacy {
+  BEGIN_V
+  void target();
+  END_V
+}
+",
+            &[],
+            "v1",
+        ),
+    ];
+
+    for &(label, src, flags, expected_ns) in positive_cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, flags, src, scope, |u| {
+                    let p = u.at(before(src, "void target();")).unwrap_or_else(|e| {
+                        panic!("{label} {compat} {scope:?} should certify, got {e:?}")
+                    });
+                    assert_eq!(u.name(Some(p.opening)), Some(expected_ns), "{label} {compat}");
+                });
+            }
         }
     }
 }

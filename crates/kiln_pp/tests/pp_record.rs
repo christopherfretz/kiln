@@ -7311,281 +7311,66 @@ fn wp5182_snapshot_carry_preserves_local_and_ambient_provenance() {
     }
 }
 
-/// WP-5217: token-level scope-neutrality facts per skipped arm and conditional
-/// chain, covering balanced/unbalanced namespaces and linkage specs, literals
-/// and raw strings, nested conditionals, macro hazards, `#include` hazards,
-/// `__has_include`, and `Interner` non-mutation.
+/// WP-5217: live `##` token-pasted identifiers (`pasted_idents`), conditional
+/// opener lookup (`cond_openers_in`), and entered inclusion lookup
+/// (`entered_inclusions_in`) work in both `Full` and `Structure` record scopes.
 #[test]
-#[allow(clippy::too_many_lines)]
-fn wp5217_scope_neutrality_scanner_and_chains() {
-    use kiln_pp::ScopeNeutrality;
+fn wp5217_pasted_idents_and_structure_indexes() {
     use kiln_source::Span;
 
-    let run = |src: &str, headers: &[(&str, &str)], scope: PpRecordScope, trigraphs: bool| {
+    let src = "\
+#define CAT2(a, b) a##b
+#define CAT(a, b) CAT2(a, b)
+#define VER 1
+#define BEGIN_1 int pasted_var = 0;
+CAT(BEGIN_, VER)
+CAT(BEGIN_, VER)
+#if 0
+CAT(NEVER_, PASTED)
+#endif
+#include \"inc.h\"
+int after_inc;
+";
+
+    for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
         let sm = SourceManager::new();
         let interner = Interner::new();
-        let main = sm.add_virtual("scope.cpp", src.to_owned()).unwrap();
+        let main = sm.add_virtual("paste.cpp", src.to_owned()).unwrap();
         let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
         let mut opts = PpOptions::new(Std::Cxx26);
         opts.pp_record = true;
         opts.pp_record_scope = scope;
-        opts.trigraphs = trigraphs;
         let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
-        let res = headers.iter().fold(MemoryResolver::new(), |r, (n, t)| r.with_header(n, t));
-        pp.set_include_resolver(Box::new(res));
+        pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("inc.h", "int h;\n")));
         pp.enter_main_file(main);
         while !pp.next().is_eof() {}
         let rec = pp.take_record().unwrap();
-        let sym_count = interner.len();
-        drop(pp);
-        drop(engine);
-        (sm, rec, main, sym_count)
-    };
 
-    // 1. Exact repro without -DALT: `#else` opens `namespace shifted {`, second `#ifdef` closes `}`.
-    let repro = "\
-namespace legacy {
-  void keep1();
-#ifndef ALT
-  void keep2();
-#else
-  void keep2_alt();
-  namespace shifted {
-#endif
-  void other();
-#ifdef ALT
-  }
-#endif
-}
-";
-    for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
-        let (sm, rec, main, _) = run(repro, &[], scope, false);
+        let pasted: Vec<&str> = rec.pasted_idents().iter().map(|&s| interner.as_str(s)).collect();
+        assert_eq!(pasted, vec!["BEGIN_1"], "{scope:?}: deduplicated live pasted ident");
+
         let base = sm.loc(main, 0);
-        let openers = rec.cond_openers_in(Span::new(base, base.with_offset(repro.len() as u32)));
-        assert_eq!(openers.len(), 2, "{scope:?}");
-
-        let c1 = openers[0];
-        let else1 = rec.cond(c1).next().unwrap();
-        assert_eq!(rec.cond_scope_neutrality(c1), None); // live Taken arm
-        let ScopeNeutrality::ChangesScope { opens, closes, at } =
-            rec.cond_scope_neutrality(else1).unwrap()
-        else {
-            panic!("expected ChangesScope on #else arm");
-        };
-        assert_eq!((opens, closes), (1, 0));
-        assert_eq!(sm.span_text(at), Some("namespace"));
-        assert_eq!(
-            rec.chain_scope_neutrality(c1),
-            ScopeNeutrality::ChangesScope { opens: 1, closes: 0, at }
-        );
-        assert_eq!(
-            rec.first_non_neutral_arm(c1),
-            Some((else1, ScopeNeutrality::ChangesScope { opens: 1, closes: 0, at }))
-        );
-
-        let c2 = openers[1];
-        let ScopeNeutrality::ChangesScope { opens, closes, at } =
-            rec.cond_scope_neutrality(c2).unwrap()
-        else {
-            panic!("expected ChangesScope on #ifdef ALT arm");
-        };
-        assert_eq!((opens, closes), (0, 1));
-        assert_eq!(sm.span_text(at), Some("}"));
+        let whole = Span::new(base, base.with_offset(src.len() as u32));
+        assert_eq!(rec.cond_openers_in(whole).len(), 1, "{scope:?}");
+        assert_eq!(rec.entered_inclusions_in(&sm, whole).len(), 1, "{scope:?}");
     }
-
-    // 2. Neutral cases: literals, char literals, raw strings (all prefixes),
-    //    comments (including spliced //), digit separators, balanced namespace,
-    //    balanced extern "C", neutral nested #if, uniform balanced nested #if/#else.
-    let neutral_src = r#"
-#if 0
-  const char* s1 = "namespace fake { extern \"C\" { }";
-  char c1 = '{';
-  char c2 = '}';
-  const char* r1 = R"( namespace fake { )";
-  const char* r2 = R"tag( } namespace fake { )tag";
-  const char* r3 = u8R"d( { )d";
-  const wchar_t* r4 = LR"d( } )d";
-  const char16_t* r5 = uR"d( extern "C" { )d";
-  const char32_t* r6 = UR"d( namespace fake { )d";
-  /* namespace fake { extern "C" { */
-  // }
-  // continued \
-  namespace still_a_comment {
-  int sep = 1'000'000;
-  namespace inner {
-    inline namespace sub { void f(); }
-  }
-  extern "C" { void c_fn(); }
-  #if FOO
-    void a();
-  #else
-    void b();
-  #endif
-  #if BAR
-    namespace p1 {
-  #else
-    namespace p2 {
-  #endif
-    void shared();
-  }
-#endif
-"#;
-    let (sm, rec, main, _) = run(neutral_src, &[], PpRecordScope::Structure, false);
-    let base = sm.loc(main, 0);
-    let openers = rec.cond_openers_in(Span::new(base, base.with_offset(neutral_src.len() as u32)));
-    assert_eq!(openers.len(), 1);
-    assert_eq!(rec.chain_scope_neutrality(openers[0]), ScopeNeutrality::Neutral);
-
-    // 3. Close-then-reopen (`} namespace other {`): net depth is 0, MUST be ChangesScope(1, 1)!
-    let reopen = "#if 0\n}\nnamespace other {\n#endif\n";
-    let (sm, rec, main, _) = run(reopen, &[], PpRecordScope::Structure, false);
-    let base = sm.loc(main, 0);
-    let op = rec.cond_openers_in(Span::new(base, base.with_offset(reopen.len() as u32)))[0];
-    let ScopeNeutrality::ChangesScope { opens, closes, at } = rec.chain_scope_neutrality(op) else {
-        panic!("expected ChangesScope for close-then-reopen");
-    };
-    assert_eq!((opens, closes), (1, 1));
-    assert_eq!(sm.span_text(at), Some("}"));
-
-    // 4. Nested #if deadly trap: `{` in one branch, `}` in the other (flat scan would say Neutral!).
-    let trap = "#if 0\n#if FOO\nnamespace x {\n#else\n}\n#endif\n#endif\n";
-    let (sm, rec, main, _) = run(trap, &[], PpRecordScope::Structure, false);
-    let base = sm.loc(main, 0);
-    let op = rec.cond_openers_in(Span::new(base, base.with_offset(trap.len() as u32)))[0];
-    assert!(
-        matches!(
-            rec.chain_scope_neutrality(op),
-            ScopeNeutrality::ChangesScope { opens: 1, closes: 0, .. }
-        ),
-        "deadly nested trap must not be Neutral: {:?}",
-        rec.chain_scope_neutrality(op)
-    );
-
-    // 5. #elif ladder with one non-neutral arm (both NotTaken and NotEvaluated).
-    let ladder = "\
-#if 0
-  void a();
-#elif 1
-  void b();
-#elif 0
-  extern \"C\" {
-#else
-  void c();
-#endif
-";
-    let (sm, rec, main, _) = run(ladder, &[], PpRecordScope::Structure, false);
-    let base = sm.loc(main, 0);
-    let op = rec.cond_openers_in(Span::new(base, base.with_offset(ladder.len() as u32)))[0];
-    let elif1 = rec.cond(op).next().unwrap();
-    let elif2 = rec.cond(elif1).next().unwrap();
-    let else_arm = rec.cond(elif2).next().unwrap();
-    assert_eq!(rec.cond_scope_neutrality(op), Some(ScopeNeutrality::Neutral));
-    assert_eq!(rec.cond_scope_neutrality(elif1), None);
-    assert!(matches!(
-        rec.cond_scope_neutrality(elif2),
-        Some(ScopeNeutrality::ChangesScope { opens: 1, closes: 0, .. })
-    ));
-    assert_eq!(rec.cond_scope_neutrality(else_arm), Some(ScopeNeutrality::Neutral));
-    assert_eq!(rec.first_non_neutral_arm(op).map(|(a, _)| a), Some(elif2));
-
-    // 6. Unknown hazards: active unbalanced macro, ## paste macro, skipped #define
-    //    unbalanced macro, unread #include, invalid raw-string delimiter, unterminated string.
-    let hazards = [
-        ("active_open_macro", "#define OPEN_NS namespace x {\n#if 0\nOPEN_NS\n#endif\n"),
-        ("active_close_macro", "#define CLOSE_NS }\n#if 0\nCLOSE_NS\n#endif\n"),
-        ("active_paste_macro", "#define CAT(a, b) a##b\n#if 0\nCAT(x, y)\n#endif\n"),
-        (
-            "skipped_define_macro",
-            "#if 0\n#define OPEN_S namespace s {\n#endif\n#if 0\nOPEN_S\n#endif\n",
-        ),
-        ("unread_include", "#if __has_include(\"missing.h\")\n#include \"missing.h\"\n#endif\n"),
-        ("bad_raw_delim", "#if 0\nconst char* s = R\"bad space( { )bad space\";\n#endif\n"),
-        ("unterminated_string", "#if 0\nconst char* s = \"unterminated\n#endif\n"),
-    ];
-    for (label, src) in hazards {
-        let (sm, rec, main, _) = run(src, &[], PpRecordScope::Structure, false);
-        let base = sm.loc(main, 0);
-        let openers = rec.cond_openers_in(Span::new(base, base.with_offset(src.len() as u32)));
-        let last = *openers.last().unwrap();
-        assert_eq!(rec.chain_scope_neutrality(last), ScopeNeutrality::Unknown, "{label}");
-    }
-
-    // 7. Harmless active macros (empty, constant, balanced struct) remain Neutral.
-    let safe_macros = "\
-#define EMPTY
-#define VAL 42
-#define MK_STRUCT(N) struct N { int x; };
-#define SELF SELF
-#if 0
-  EMPTY
-  int v = VAL;
-  MK_STRUCT(Foo)
-  int SELF;
-#endif
-";
-    let (sm, rec, main, _) = run(safe_macros, &[], PpRecordScope::Structure, false);
-    let base = sm.loc(main, 0);
-    let op = rec.cond_openers_in(Span::new(base, base.with_offset(safe_macros.len() as u32)))[0];
-    assert_eq!(rec.chain_scope_neutrality(op), ScopeNeutrality::Neutral);
-
-    // 8. Digraphs and trigraphs for braces are detected.
-    let digraph = "#if 0\nnamespace d <%\n#endif\n";
-    let (sm, rec, main, _) = run(digraph, &[], PpRecordScope::Structure, false);
-    let base = sm.loc(main, 0);
-    let op = rec.cond_openers_in(Span::new(base, base.with_offset(digraph.len() as u32)))[0];
-    assert!(matches!(
-        rec.chain_scope_neutrality(op),
-        ScopeNeutrality::ChangesScope { opens: 1, closes: 0, .. }
-    ));
-
-    let trigraph = "#if 0\nnamespace t ??<\n#endif\n";
-    let (sm, rec, main, _) = run(trigraph, &[], PpRecordScope::Structure, true);
-    let base = sm.loc(main, 0);
-    let op = rec.cond_openers_in(Span::new(base, base.with_offset(trigraph.len() as u32)))[0];
-    assert!(matches!(
-        rec.chain_scope_neutrality(op),
-        ScopeNeutrality::ChangesScope { opens: 1, closes: 0, .. }
-    ));
-
-    // 9. Recording scope neutrality MUST NOT intern skipped-group identifiers into main Interner.
-    let skip_idents = "#if 0\nnamespace never_interned_alpha_999 { void never_interned_beta_999(); }\n#endif\nint live_ok;\n";
-    let sm_off = SourceManager::new();
-    let interner_off = Interner::new();
-    let f_off = sm_off.add_virtual("m.cpp", skip_idents.to_owned()).unwrap();
-    let eng_off = DiagEngine::new(&sm_off, &DiagOptions::default(), MemorySink::new());
-    let mut pp_off =
-        Preprocessor::new(&sm_off, &eng_off, &interner_off, PpOptions::new(Std::Cxx26));
-    pp_off.enter_main_file(f_off);
-    while !pp_off.next().is_eof() {}
-    let (_, _, _, len_on) = run(skip_idents, &[], PpRecordScope::Full, false);
-    assert_eq!(len_on, interner_off.len(), "skipped-arm scan must not mutate main Interner");
 }
 
-/// WP-5217: `ScopeNeutrality` and skipped-scope-macro hazards survive snapshot
+/// WP-5217: `pasted_idents` and `prefix_main_files` survive snapshot
 /// round-trips in `Full -> Full`, `Full -> Structure`, and `Structure -> Structure`.
 #[test]
-fn wp5217_scope_neutrality_survives_snapshot_and_structure_narrowing() {
-    use kiln_pp::ScopeNeutrality;
+fn wp5217_pasted_idents_survive_snapshot_and_structure_narrowing() {
     use kiln_snap::{Reader, Writer};
-    use kiln_source::Span;
 
     let prefix = "\
-namespace pre {
-#ifndef ALT
-  void ok();
-#else
-  namespace shifted {
-#endif
-#if 0
-#define PCH_OPEN_NS namespace from_pch {
-#endif
-}
+#define CAT2(a, b) a##b
+#define CAT(a, b) CAT2(a, b)
+#define PRE_1 int pre_var;
+CAT(PRE_, 1)
 ";
     let tail = "\
-#if 0
-  PCH_OPEN_NS
-#endif
-int done;
+#define TAIL_2 int tail_var;
+CAT(TAIL_, 2)
 ";
 
     for (prod_scope, cons_scope) in [
@@ -7630,25 +7415,8 @@ int done;
         assert_eq!(engine2.error_count(), 0);
 
         let rec = pp2.record().unwrap();
-        let pre_base = sm2.loc(pre_f, 0);
-        let pre_ops =
-            rec.cond_openers_in(Span::new(pre_base, pre_base.with_offset(prefix.len() as u32)));
-        assert_eq!(pre_ops.len(), 2, "{prod_scope:?}->{cons_scope:?}");
-        assert!(matches!(
-            rec.chain_scope_neutrality(pre_ops[0]),
-            ScopeNeutrality::ChangesScope { opens: 1, closes: 0, .. }
-        ));
-        assert_eq!(rec.chain_scope_neutrality(pre_ops[1]), ScopeNeutrality::Neutral);
-
-        let tail_base = sm2.loc(tail_f, 0);
-        let tail_ops =
-            rec.cond_openers_in(Span::new(tail_base, tail_base.with_offset(tail.len() as u32)));
-        assert_eq!(tail_ops.len(), 1, "{prod_scope:?}->{cons_scope:?}");
-        assert_eq!(
-            rec.chain_scope_neutrality(tail_ops[0]),
-            ScopeNeutrality::Unknown,
-            "PCH skipped #define PCH_OPEN_NS must carry into consumer ({prod_scope:?}->{cons_scope:?})"
-        );
+        let pasted: Vec<&str> = rec.pasted_idents().iter().map(|&s| interner2.as_str(s)).collect();
+        assert_eq!(pasted, vec!["PRE_1", "TAIL_2"], "{prod_scope:?}->{cons_scope:?}");
         assert_eq!(rec.prefix_main_files(), &[pre_f]);
     }
 }

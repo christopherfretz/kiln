@@ -3061,33 +3061,89 @@ The position must satisfy each step in order.
    gives `UnknownText`. A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives
    `NoRecord`.
-7. Every conditional chain and live scope-macro hazard reaching the
-   position must preserve the enclosing namespace and linkage-specification
-   scope (WP-5217). Within the queried file instance (`base..at`), within
-   every user `#include` / `#include_next` / `#import` (and any header
-   included inside a namespace or linkage block) transitively entered before
-   `at`, along the includer chain up to the translation-unit root, and in
-   any PCH or `-include` forced-header prefix entered before that root:
-   - every live conditional chain's unread arms must all have
-     `ScopeNeutrality::Neutral` (`PpRecord::first_non_neutral_arm`),
-   - every closed conditional chain's `Taken` arm must enter and exit in
-     the same enclosing lexical namespace / linkage-specification / export
-     opening (`PlacementIndex::lexical_opening_at`), and
-   - no live `ScopeMacroHazard` (`PpRecord::first_scope_macro_hazard_in`,
-     covering empty or non-empty live expansions and unexpanded mentions of any
-     macro with a scope-changing live or skipped expansion whose `#define`,
-     `#undef`, or `#pragma pop_macro` ever ran under a live or skipped
-     non-guard conditional anywhere on the active include stack; macros defined
-     only unconditionally or strictly inside a confirmed include guard with no
-     enclosing non-guard conditional remain admissible) may occur before the
-     checked boundary.
-   Otherwise the query refuses with `ConditionalArmChangesScope { chain, arm }`.
-   System headers included at translation-unit scope are not walked for
-   internal unread arms (their conditional scope-macro definitions still
-   trigger if expanded in user code, and live cross-file openings are
-   already refused by `OpeningSpansFiles`). Positions before a non-neutral
-   chain, before a hazardous macro expansion, or after neutral chains and
-   neutral included headers remain admissible.
+7. **Configuration-invariant enclosing scope (WP-5217).** Certify only if,
+   in every configuration `C'` where `at` is live, the open braces at `at`
+   are the same tokens, each with the same namespace opening and linkage or
+   export wrapping. This check is decided lazily at query time in
+   `kiln_driver` using `kiln_lex::Lexer` with the unit's `LexOptions` and a
+   private `Interner` (never mutating `ast.symbols()`), and cached beside
+   `PlacementIndex`, under four explicit assumptions:
+   - **A1:** `C'` is well-formed.
+   - **A2:** A system header entered at translation-unit scope is balanced
+     and leaves user macros alone.
+   - **A3:** A name with no definition in this unit's text is not a macro in
+     `C'`; this run's `-D`, predefined (`<built-in>`), forced `-include`,
+     and PCH prefix definitions count as configuration-dependent.
+   - **A4:** Confirmed include guards (`Conditional::is_guard()`) and
+     `#pragma once` are not configuration variables.
+
+   From all read files (main file, entered non-TU-system inclusions,
+   `<built-in>`, forced `-include`, and `PpRecord::prefix_main_files()`,
+   live and skipped text alike), the query builds a whole-unit name table
+   collecting every `#define n` (`D(n)`). A definition is *hot* if its
+   replacement list has unbalanced braces (net `!= 0` or negative prefix
+   depth) or contains `##`. A name `n` is *unstable* if `D(n)` has two
+   differing definitions, any definition under a non-guard conditional or in
+   an inclusion under a non-guard conditional anywhere on the includer
+   chain, any `#undef n` (live or skipped), any definition in `<built-in>` /
+   `-D` / `-include` / PCH prefix, or any `push_macro`/`pop_macro` naming
+   `n` (in `#pragma` or a string literal such as `_Pragma(...)`; any
+   unparseable `push_macro`/`pop_macro` form or bare identifier outside
+   `#pragma` marks every name unstable). `hot*`, `unstable*`, and `has_paste*`
+   are closed to a fixpoint over all non-parameter identifiers in `D(n)`'s
+   replacement bodies, and combined with the live `##` paste set `P`
+   (`PpRecord::pasted_idents()`). Each instance's re-lexed conditional
+   directives are cross-checked 1-to-1 against `PpRecord::conds()`; any
+   mismatch refuses the instance (`UnknownText`).
+
+   A *mention* `m` is a running-text identifier `n` with non-empty `D(n)`,
+   plus its balanced `(...)` argument list when any definition of `n` is
+   function-like (an unclosed argument list or one holding a directive is
+   both `Hot` and `Unstable`): `Hot(m)` holds if `hot*(n)` or an argument
+   has unbalanced braces or a `hot*` identifier; `Unstable(m)` holds if
+   `unstable*(n)`, an argument has an `unstable*` identifier, or
+   `has_paste*(n)` while some `p` in `P` is both `hot*` and `unstable*`.
+   Four rules are enforced across the queried instance (`base..at`),
+   transitively entered non-TU-system inclusions, the includer chain up to
+   the translation-unit root, and PCH / `-include` prefixes:
+   - **R1 (Arms):** Every arm (live or skipped) of every non-guard
+     conditional chain must be inert: brace-balanced with non-negative
+     prefix depth, no `Hot` mention (except a stable non-paste object-like
+     macro with fixed balanced braces inside a live `Taken` arm whose parsed
+     enclosing opening is unchanged), no lexer error, and only inert
+     directives (conditionals, `#define`, `#undef`, `#error`, `#warning`,
+     `#line`/linemarkers, null `#`, known scope-free `#pragma`s, or a live
+     balanced hazard-free `#include` with a stable operand). A skipped
+     `#include`/`#include_next`/`#import`/`#embed`, unknown directive, or
+     unterminated chain is non-inert, placing a hazard at `#endif` (or the
+     opener if unterminated) for every later `at` in that instance (`at`
+     inside the chain's own live arm remains admissible).
+   - **R2 (Shared text):** A live mention `m` before `at` not inside a chain
+     closed before `at` is a hazard if `Hot(m)` and `Unstable(m)`.
+   - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
+     must be hazard-free; any macro-form `#include` operand must contain
+     only stable identifiers; imported header units and BMI images fail
+     closed (`UnknownText`).
+   - **R4 (Heads and paste point):** For every enclosing namespace opening
+     `O` of `at`, for `at` itself, and for each `#include` site on the
+     includer path, over the gap `G` from the previous lexical sibling's end
+     (else parent's `{`, else file start) to `O`'s `{` (or `at`, or `#`):
+     (**H1**) no directive lies between `O`'s first token and its `{`;
+     (**H2**) every conditional chain with a directive in `G` has all its
+     conditional directives before `G`'s end at a declaration boundary
+     (previous running-text token `;`, `{`, `}`, boundary-ending stable
+     macro, or none); (**H3**) every mention in `G` not inside a chain
+     closed within `G` is stable; and (**H4**) every entered user `#include`
+     in `G` (and any PCH / `-include` prefix) ends at a declaration boundary
+     or is empty.
+
+   Violations witnessed by a conditional refuse with
+   `ConditionalArmChangesScope { chain, arm }`; unwitnessed hazards (such as
+   `-D` macros, imported images, or row mismatches) refuse with
+   `UnknownText`. Positions before a hazard, inside a chain's own live arm
+   before its `#endif`, or after neutral chains, cold config macros, stable
+   unconditional scope macros, and guarded/`#pragma once` headers remain
+   admissible.
 
 `opening` is the actual opening's declaration or the translation unit.
 `prev` and `next` are the neighbouring lexical members, including members

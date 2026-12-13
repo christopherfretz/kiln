@@ -476,9 +476,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
 /// (`stat`-only) even in producer-searched directories and on the same
 /// search list.
-/// Version 331 (WP-5217) adds skipped-conditional-arm `ScopeNeutrality` and
-/// skipped-macro live-use hazard tables to `PpRecord` in both `Full` and
-/// `Structure` scopes (validated on restore).
+/// Version 331 (WP-5217) adds live `##`-pasted identifiers (`pasted_idents`)
+/// and prior prefix main files (`prefix_main_files`) to `PpRecord` in both
+/// `Full` and `Structure` scopes (validated on restore).
 pub(crate) const FORMAT_VERSION: u32 = 331;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
