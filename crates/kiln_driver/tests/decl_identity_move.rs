@@ -11,6 +11,7 @@ use std::process::Command;
 
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefLookup, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -406,6 +407,36 @@ legacy::C<int> instance;
                 DeclIdentityMove::new(ast, fe.sm, RENAME, &[spec], &[]).err(),
                 Some(DeclIdentityMoveError::SpecializationWithoutTemplate(ast.first(spec))),
             );
+        });
+    }
+}
+
+#[test]
+fn selecting_a_specialization_refuses_when_its_template_placement_is_too_deep() {
+    let dir = scratch("identity-split-specialization-depth");
+    let path = dir.join("test.cpp");
+    let names: Vec<_> = (0..46).map(|i| format!("n{i}")).collect();
+    let mut source = String::from("namespace legacy {\n");
+    for name in &names {
+        writeln!(source, "namespace {name} {{").unwrap();
+    }
+    source.push_str("template<class T> struct D {};\ntemplate<> struct D<int> {};\n");
+    source.push_str(&"}\n".repeat(names.len() + 1));
+    writeln!(source, "::legacy::{}::D<int> inst;", names.join("::")).unwrap();
+
+    for compat in [19, 22] {
+        parse(&path, &source, compat, |fe| {
+            let ast = fe.ast;
+            let inst = lookup(ast, ast.tu, "inst");
+            let spec = ast.types.as_record(ast.decls.get(inst).ty().unwrap()).unwrap();
+            let (_, info) = ast.spec_info(spec).unwrap();
+            assert_eq!(info.kind, SpecKind::ExplicitSpecialization);
+            // The primary's placement walk takes 49 steps, beyond MAX_DEPTH.
+            assert_eq!(
+                DeclIdentityMove::new(ast, fe.sm, RENAME, &[spec], &[]).err(),
+                Some(DeclIdentityMoveError::Unkeyable(ast.first(spec))),
+            );
+            DeclIdentityMove::new(ast, fe.sm, RENAME, &[info.template, spec], &[]).unwrap();
         });
     }
 }
