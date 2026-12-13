@@ -63,6 +63,14 @@ struct OrdinaryUdirPath {
     dirs: Vec<DeclId>,
 }
 
+/// Whether the caller relies on the lookup to replay a semantic read, or
+/// only needs to add origin evidence for a lookup that already ran.
+#[derive(Clone, Copy)]
+enum MemberRouteRead {
+    Replay,
+    Evidence,
+}
+
 /// Where a name is recorded: the range the parser read it at
 /// (`written`), the range its entry gets (`range`, mapped into one
 /// location space) and whether that is exact (spec/ast.md §18.2.1). A
@@ -4985,9 +4993,14 @@ impl Sema<'_, '_> {
             let spelling = self.diags.sm().span_text(row.range)?;
             Some(DeclName::ident(self.ast.symbols().get(spelling)?))
         });
-        if let Some(routes) =
-            self.specifier_member_routes(class, row.role, row.entity, row.found, name)
-        {
+        if let Some(routes) = self.specifier_member_routes(
+            class,
+            row.role,
+            row.entity,
+            row.found,
+            name,
+            MemberRouteRead::Replay,
+        ) {
             self.ast.written_refs.set_routes(id, routes);
         }
     }
@@ -5020,8 +5033,14 @@ impl Sema<'_, '_> {
             self.ast.types.as_record(ty)
         };
         if let Some(class) = class
-            && let Some(routes) =
-                self.specifier_member_routes(class, row.role, row.entity, row.found, None)
+            && let Some(routes) = self.specifier_member_routes(
+                class,
+                row.role,
+                row.entity,
+                row.found,
+                None,
+                MemberRouteRead::Evidence,
+            )
         {
             self.ast.written_refs.set_routes(id, routes);
         }
@@ -5037,23 +5056,40 @@ impl Sema<'_, '_> {
         entity: Option<DeclId>,
         found: Option<DeclId>,
     ) -> Option<RouteSetId> {
-        match row.qualifier.link() {
-            QualLink::Specifier => {}
-            QualLink::Entry(q) if self.ast.written_refs.get(q).is_pack_index_qualifier() => {}
+        let read = match row.qualifier.link() {
+            QualLink::Specifier => MemberRouteRead::Replay,
+            QualLink::Entry(q) if self.ast.written_refs.get(q).is_pack_index_qualifier() => {
+                MemberRouteRead::Replay
+            }
             _ if (row.qualifier.link() != QualLink::None || row.flags & REF_MEMBER != 0)
-                && found.is_some_and(|raw| self.ast.shadow_using(raw).is_some()) => {}
+                && found.is_some_and(|raw| self.ast.shadow_using(raw).is_some()) =>
+            {
+                MemberRouteRead::Evidence
+            }
             _ => return None,
-        }
-        self.specifier_member_routes(class, row.role, Some(entity?), found, None)
+        };
+        self.specifier_member_routes(class, row.role, Some(entity?), found, None, read)
     }
 
-    pub(crate) fn specifier_member_routes(
+    /// Replay the lookup that supplied a binding from an enclosing class.
+    pub(crate) fn replayed_member_routes(
+        &mut self,
+        class: DeclId,
+        role: RefRole,
+        entity: Option<DeclId>,
+        raw: Option<DeclId>,
+    ) -> Option<RouteSetId> {
+        self.specifier_member_routes(class, role, entity, raw, None, MemberRouteRead::Replay)
+    }
+
+    fn specifier_member_routes(
         &mut self,
         class: DeclId,
         role: RefRole,
         entity: Option<DeclId>,
         raw: Option<DeclId>,
         spelling: Option<DeclName>,
+        read: MemberRouteRead,
     ) -> Option<RouteSetId> {
         let class = self.ast.first(class);
         if !kiln_ast::assoc::is_class_kind(self.kind_of(class)) {
@@ -5069,6 +5105,15 @@ impl Sema<'_, '_> {
         }
         let kind =
             Self::written_lookup_kind(role, target.map(|d| self.kind_of(self.ast.strip_shadow(d))));
+        if matches!(read, MemberRouteRead::Replay) {
+            // These lookups account for the base and member reads of the
+            // holder, including the member bit carried by a using-shadow.
+            self.lmarks.suspend(true);
+            self.suspend_attempt_lookup_count(true);
+            self.lookup_in_class_dn(class, name, kind);
+            self.suspend_attempt_lookup_count(false);
+            self.lmarks.suspend(false);
+        }
         let found = self.ast.lookup_in_class_core(
             class,
             name,

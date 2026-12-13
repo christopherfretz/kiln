@@ -19,7 +19,7 @@
 27:3-27:4  template  'C' -> C@26:34 in=Holder::c@27:10
 31:1-31:4  nns  'lib' -> lib@10:11 in=app::numbers@31:15 routes=ord(::->lib@10:11)
 31:6-31:9  template  'Vec' -> lib::Vec@11:27 q=31:1 in=app::numbers@31:15 routes=qual(lib@10:11->lib::Vec@11:27)
-32:1-32:5  template  'Pair' -> lib::Pair@16:36 found=Pair@24:12 in=app::two@32:17
+32:1-32:5  template  'Pair' -> lib::Pair@16:36 found=Pair@24:12 in=app::two@32:17 routes=ord(::->Pair@24:12)
 33:1-33:4  nns  'lib' -> lib@10:11 in=app::ptr@33:26 routes=ord(::->lib@10:11)
 33:10-33:13  nns  'lib' -> lib@10:11 in=app::ptr@33:26 routes=ord(::->lib@10:11)
 33:15-33:18  template  'Vec' -> lib::Vec@11:27 q=33:10 in=app::ptr@33:26 routes=qual(lib@10:11->lib::Vec@11:27)
@@ -30,7 +30,7 @@
 35:1-35:7  template  'Holder' -> Holder@26:55 in=app::defaulted@35:10
 38:3-38:6  nns  'lib' -> lib@10:11 in=app::p@38:13 routes=ord(::->lib@10:11)
 38:8-38:12  template  'Pair' -> lib::Pair@16:36 q=38:3 in=app::p@38:13 routes=qual(lib@10:11->lib::Pair@16:36)
-39:3-39:7  template  'Pair' -> lib::Pair@16:36 found=Pair@24:12 in=app::q@39:8
+39:3-39:7  template  'Pair' -> lib::Pair@16:36 found=Pair@24:12 in=app::q@39:8 routes=ord(::->Pair@24:12)
 40:12-40:15  nns  'lib' -> lib@10:11 in=app::r@40:55 routes=ord(::->lib@10:11)
 40:17-40:20  nns  'Vec' -> lib::Vec@11:27 q=40:12 in=app::r@40:55 routes=qual(lib@10:11->lib::Vec@11:27)
 40:36-40:42  nns  'Rebind' -> lib::Vec<int>::Rebind@14:29 q=40:17 in=app::r@40:55
