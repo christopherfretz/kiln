@@ -3080,6 +3080,44 @@ directive, macro, guard, inclusion and inactive conditional cases. The
 exact-path certification counterpart to the inactive-paste test awaits
 WP-3994.
 
+##### Namespace using-declaration insertion (WP-5215)
+
+`using_decl_admissible(fe, file, offset, path, entity)` and the corresponding
+`FrontEnd` method check `using ::path::name;`, with `name` taken from `entity`.
+An empty `path` writes a global name. The query uses the namespace paste
+check above and its live source instance. Each token of the inserted
+spelling that could be a macro must be known undefined there. Exact
+qualified lookup with `[namespace.udecl]/1` must find just the requested
+entity. The direct declarations in the destination, including later
+reopenings, must coexist with the introduction under
+`[namespace.udecl]/10–11`. Unproved same-name conflicts, including
+interactions with inline namespaces or existing using-declarations, refuse.
+
+The query concerns a single finished observer translation unit. It requires
+a clean textual parse with preprocessing record, declaration extents,
+written references and the token table (§2.6 of `spec/parse.md`). For a
+header insertion the caller checks every affected observer TU independently,
+using its include order and live file instance. Imports and restored
+prefixes can omit patterns from the token table and give `IncompleteObserver`.
+The proof holds the other preprocessed tokens and source-coordinate answers
+fixed. The caller checks those effects separately for the actual byte edit.
+
+An introduction changes candidate sets only for the introduced identifier
+in this proof. The delivered token table includes its occurrences across
+headers and macro expansions. A matching occurrence at or after the paste
+can involve qualified lookup, overload resolution, ADL, type arguments or
+redeclaration matching, and gives `UnprovedLookup` at that token unless
+the query can establish it precedes the introduction. In a TU with template
+or dependent declarations, an earlier occurrence can resolve at a later
+point of instantiation. The proof then accepts only the target's own
+unqualified introducing token before the paste. Matching ordered-pragma
+operands also refuse. The proof excludes reflection, insertion into `std`,
+operator and literal names, and identifiers with implicit lookup or other
+special handling in the supported dialect, including `begin`, `end` and
+`get`. The certificate returns the paste placement, the found declaration
+and the earlier matching tokens checked, all using observer-local IDs and
+locations.
+
 ##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
 
 `kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original
