@@ -1000,8 +1000,8 @@ impl Substituter<'_, '_, '_> {
                 // stands for clang's non-dependent `PackIndexingExpr`,
                 // which a dependent signature still mangles as nothing
                 // (`Y<1, 2>::g`'s `decltype(u + I...[1])` is `DTplfp_E`).
-                let _ = self.sema.ast.templates.pack_index_origin.insert(v[i], e);
-                let _ = self.sema.ast.templates.pack_index_written.insert(v[i], index);
+                let _ = self.sema.ast.set_pack_index_origin(v[i], e);
+                let _ = self.sema.ast.set_pack_index_written(v[i], index);
                 Ok(v[i])
             }
         }

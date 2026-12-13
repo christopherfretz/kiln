@@ -17,19 +17,55 @@ use kiln_ast::{DeclId, ExprId};
 
 use crate::Oven;
 
+/// Transient Class J rollback state for composite-key [`Oven`] tables
+/// (`thunks`, `thunks_at`, `frame.stubs`; never serialized; WP-5207).
+#[derive(Debug, Default)]
+pub(crate) struct OvenScratchRollback {
+    pub(crate) depth: u32,
+    pub(crate) floor: Option<u32>,
+    pub(crate) thunks_journal: Vec<(ExprId, Option<DeclId>, bool)>,
+    pub(crate) thunks_at_journal: Vec<(ExprId, ExprId, bool)>,
+    pub(crate) frame_stubs_journal: Vec<(ExprId, crate::frame::FrameHow)>,
+}
+
+impl OvenScratchRollback {
+    pub(crate) fn clear(&mut self) {
+        self.depth = 0;
+        self.floor = None;
+        self.thunks_journal.clear();
+        self.thunks_at_journal.clear();
+        self.frame_stubs_journal.clear();
+    }
+}
+
+/// Evicts journaled keys matching `evict_if` from `journal[start..]` in
+/// `O(journal.len() - start)` time, compacting surviving entries in place.
+fn evict_journal<K: Copy>(journal: &mut Vec<K>, start: usize, mut evict_if: impl FnMut(K) -> bool) {
+    let start = start.min(journal.len());
+    let mut write = start;
+    for read in start..journal.len() {
+        let key = journal[read];
+        if !evict_if(key) {
+            journal[write] = key;
+            write += 1;
+        }
+    }
+    journal.truncate(write);
+}
+
 /// Snapshot of [`Oven`] expression-keyed cache extents for scratch expression
 /// rollback ([`Oven::forget_expr_range`]; WP-5207).
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct OvenExprMark {
     tables: Option<Tables>,
-    thunks_len: usize,
-    thunks_at_len: usize,
+    thunks_journal_len: usize,
+    thunks_at_journal_len: usize,
+    frame_stubs_journal_len: usize,
     lit_exprs_len: usize,
     volatile_exprs_len: usize,
     srcloc_root: Option<ExprId>,
     label_diffs_len: usize,
     subst_binds_len: usize,
-    frame_stubs_len: usize,
     virt_labels_len: usize,
     sites_len: usize,
     origins_len: usize,
@@ -139,19 +175,24 @@ impl Oven {
         self.thunks.remove(&t.key);
     }
 
-    /// Snapshots expression-keyed cache extents before evaluating a scratch
-    /// constraint expression ([`Self::forget_expr_range`]; WP-5207).
-    pub fn expr_mark(&mut self) -> OvenExprMark {
+    /// Opens a scratch-expression window and snapshots cache extents for
+    /// [`Self::forget_expr_range`] (WP-5207). Every call must be paired with
+    /// [`Self::exit_scratch`].
+    pub fn enter_scratch(&mut self, expr_limit: u32) -> OvenExprMark {
+        if self.scratch_rollback.depth == 0 {
+            self.scratch_rollback.floor = Some(expr_limit);
+        }
+        self.scratch_rollback.depth += 1;
         OvenExprMark {
             tables: self.trial_mark(),
-            thunks_len: self.thunks.len(),
-            thunks_at_len: self.thunks_at.len(),
+            thunks_journal_len: self.scratch_rollback.thunks_journal.len(),
+            thunks_at_journal_len: self.scratch_rollback.thunks_at_journal.len(),
+            frame_stubs_journal_len: self.scratch_rollback.frame_stubs_journal.len(),
             lit_exprs_len: self.lit_exprs.len(),
             volatile_exprs_len: self.volatile_exprs.len(),
             srcloc_root: self.srcloc_root,
             label_diffs_len: self.label_diffs.len(),
             subst_binds_len: self.subst_binds.len(),
-            frame_stubs_len: self.frame.stubs_len(),
             virt_labels_len: self.virt.labels_len(),
             sites_len: self.sites.len(),
             origins_len: self.origins.len(),
@@ -160,9 +201,20 @@ impl Oven {
         }
     }
 
+    /// Closes a scratch-expression window opened by [`Self::enter_scratch`],
+    /// clearing the Class J journals when the outermost window closes
+    /// (WP-5207).
+    pub fn exit_scratch(&mut self) {
+        debug_assert!(self.scratch_rollback.depth > 0);
+        self.scratch_rollback.depth = self.scratch_rollback.depth.saturating_sub(1);
+        if self.scratch_rollback.depth == 0 {
+            self.scratch_rollback.clear();
+        }
+    }
+
     /// True if rolling back expressions above `expr_limit` cannot dangle any
     /// persistent Oven state recorded since `mark` (WP-5207).
-    pub fn can_rollback_exprs(&self, mark: Option<OvenExprMark>, expr_limit: u32) -> bool {
+    pub fn can_rollback_exprs(&self, mark: Option<&OvenExprMark>, expr_limit: u32) -> bool {
         let Some(m) = mark else { return false };
         if self.srcloc_root != m.srcloc_root
             || self.srcloc_root.is_some_and(|e| e.index() > expr_limit)
@@ -185,66 +237,80 @@ impl Oven {
 
     /// Evicts any cached thunks, literal objects, frame stubs, volatile
     /// markers, or dead site/origin annotations keyed by rolled-back
-    /// expression ids in `first_raw..=last_raw` (and reclaims the scratch
-    /// thunk's bytecode when it was the sole unit compiled; WP-5207).
-    pub fn forget_expr_range(&mut self, mark: Option<OvenExprMark>, first_raw: u32, last_raw: u32) {
+    /// expression ids in `first_raw..=last_raw` using O(window) Class J
+    /// journals and per-id removals (and reclaims the scratch thunk's bytecode
+    /// when it was the sole unit compiled; WP-5207).
+    #[allow(clippy::needless_pass_by_value, reason = "consumes one-shot non-Copy rollback mark")]
+    pub fn forget_expr_range(&mut self, mark: OvenExprMark, first_raw: u32, last_raw: u32) {
         let in_range = |e: ExprId| e.index() >= first_raw && e.index() <= last_raw;
         if self.last_thunk.is_some_and(|t| in_range(t.key.0)) {
-            if let Some(m) = mark {
-                self.reclaim_failed(m.tables);
-            }
+            self.reclaim_failed(mark.tables);
             if self.last_thunk.is_some_and(|t| in_range(t.key.0)) {
                 self.last_thunk = None;
             }
         }
-        if mark.map_or(!self.volatile_exprs.is_empty(), |m| {
-            self.volatile_exprs.len() != m.volatile_exprs_len
-        }) {
+        if self.volatile_exprs.len() != mark.volatile_exprs_len {
             for raw in first_raw..=last_raw {
                 self.volatile_exprs.remove(&ExprId::new(raw));
             }
         }
-        if mark.map_or(!self.lit_exprs.is_empty(), |m| self.lit_exprs.len() != m.lit_exprs_len) {
+        if self.lit_exprs.len() != mark.lit_exprs_len {
             for raw in first_raw..=last_raw {
                 self.lit_exprs.remove(&ExprId::new(raw));
             }
         }
-        if mark.map_or(!self.thunks.is_empty(), |m| self.thunks.len() != m.thunks_len) {
-            for raw in first_raw..=last_raw {
-                let e = ExprId::new(raw);
-                self.thunks.remove(&(e, None, false));
-                self.thunks.remove(&(e, None, true));
+        // Class J eviction: walk only the journal tails since `mark`, keeping
+        // any entry whose ids are outside `first_raw..=last_raw` (e.g. still
+        // live in an enclosing scratch window).
+        evict_journal(&mut self.scratch_rollback.thunks_journal, mark.thunks_journal_len, |key| {
+            let dead = in_range(key.0);
+            if dead {
+                self.thunks.remove(&key);
             }
-            if mark.map_or(!self.thunks.is_empty(), |m| self.thunks.len() != m.thunks_len) {
-                self.thunks.retain(|&(e, _, _), _| !in_range(e));
+            dead
+        });
+        evict_journal(
+            &mut self.scratch_rollback.thunks_at_journal,
+            mark.thunks_at_journal_len,
+            |key| {
+                let dead = in_range(key.0) || in_range(key.1);
+                if dead {
+                    self.thunks_at.remove(&key);
+                }
+                dead
+            },
+        );
+        evict_journal(
+            &mut self.scratch_rollback.frame_stubs_journal,
+            mark.frame_stubs_journal_len,
+            |key| {
+                let dead = in_range(key.0);
+                if dead {
+                    self.frame.remove_stub(&key);
+                }
+                dead
+            },
+        );
+        let s_start = mark.sites_len.min(self.sites.len());
+        for s in &mut self.sites[s_start..] {
+            if s.e.is_some_and(in_range) {
+                s.e = None;
             }
         }
-        if mark.map_or(!self.thunks_at.is_empty(), |m| self.thunks_at.len() != m.thunks_at_len) {
-            self.thunks_at.retain(|&(e, at, _), _| !in_range(e) && !in_range(at));
-        }
-        if let Some(m) = mark {
-            self.frame.forget_expr_range(m.frame_stubs_len, first_raw, last_raw);
-            let s_start = m.sites_len.min(self.sites.len());
-            for s in &mut self.sites[s_start..] {
-                if s.e.is_some_and(in_range) {
-                    s.e = None;
+        let o_start = mark.origins_len.min(self.origins.len());
+        for o in &mut self.origins[o_start..] {
+            match *o {
+                crate::mem::Origin::Temp(e)
+                | crate::mem::Origin::Heap(e, _)
+                | crate::mem::Origin::Label(e)
+                    if in_range(e) =>
+                {
+                    *o = crate::mem::Origin::None;
                 }
-            }
-            let o_start = m.origins_len.min(self.origins.len());
-            for o in &mut self.origins[o_start..] {
-                match *o {
-                    crate::mem::Origin::Temp(e)
-                    | crate::mem::Origin::Heap(e, _)
-                    | crate::mem::Origin::Label(e)
-                        if in_range(e) =>
-                    {
-                        *o = crate::mem::Origin::None;
-                    }
-                    crate::mem::Origin::Str(s, Some(e)) if in_range(e) => {
-                        *o = crate::mem::Origin::Str(s, None);
-                    }
-                    _ => {}
+                crate::mem::Origin::Str(s, Some(e)) if in_range(e) => {
+                    *o = crate::mem::Origin::Str(s, None);
                 }
+                _ => {}
             }
         }
     }
@@ -337,6 +403,7 @@ impl Oven {
             hooks: _,
             step_stop: _,
             sess: _,
+            scratch_rollback,
         } = self;
         for &e in volatile_exprs {
             assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::volatile_exprs");
@@ -402,5 +469,23 @@ impl Oven {
         }
         frame.assert_no_dangling_expr_ids(limit);
         virt.assert_no_dangling_expr_ids(limit);
+        for &(e, _, _) in &scratch_rollback.thunks_journal {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in Oven::scratch_rollback.thunks_journal"
+            );
+        }
+        for &(e, at, _) in &scratch_rollback.thunks_at_journal {
+            assert!(
+                e.index() <= limit && at.index() <= limit,
+                "dangling ExprId ({e:?}, {at:?}) > {limit} in Oven::scratch_rollback.thunks_at_journal"
+            );
+        }
+        for &(e, _) in &scratch_rollback.frame_stubs_journal {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in Oven::scratch_rollback.frame_stubs_journal"
+            );
+        }
     }
 }

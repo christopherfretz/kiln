@@ -5224,23 +5224,42 @@ struct ExprNode {        // 20 bytes
      liveness-filtered friend parameter remapping, and nested template template
      parameter `member_constraints` tracking, while atomic constraint
      satisfaction and any remaining substitution-based constraint comparisons
-     roll back scratch expression rows via `Ast::rollback_exprs` (evicting
-     corresponding `Oven` thunk/literal/stub caches via
-     `Oven::forget_expr_range` and `Sema` / `InstState` / `ConceptState`
-     expression-keyed side tables, including `ConceptState::expr_sat`,
-     `used_params`, `atom_cache`, `new_auto_locs`, `deferred_requires`,
-     `OverloadScratch`, `TemplState::fold_ellipsis`, and
-     `InstState::type_attr_locs`) whenever no persistent AST, `Oven`, `Sema`,
-     or opt-in `written_refs` owner retains an expression id above the rollback
-     mark. In debug builds, an exhaustive field-destructuring audit
-     (`Sema::assert_no_dangling_expr_ids`, covering `Sema`, `Ast`, `Oven`,
-     `InstState`, `ConceptState`, `OverloadScratch`, `SpecialState`,
-     `ImmState`, `SrcLocCache`, `TemplState`, and `NttpResolveScratch`) asserts
-     that zero `ExprId` entries above the rollback limit survive when opted in
-     via `KILN_AUDIT_EXPR_ROLLBACK=1` (or `kiln_sema::ScopedExprRollbackAudit`
-     in tests), keeping default debug-build rollback O(rolled-back exprs). When
-     `written_refs` substitution keys are active, `Ast::reachable_exprs` also
-     walks `WrittenRefs::subst_root` slots.
+     run inside `Sema::with_scratch_exprs`, which rolls back scratch expression
+     rows under the **scratch-expression rollback contract**:
+     - Every field across `Ast`, `Oven`, `Sema`, `InstState`, `ConceptState`,
+       `OverloadScratch`, `session::Replay`, and sub-states that can hold an
+       `ExprId` belongs to exactly one class:
+       - **K** (keyed by one `ExprId`, value holds no newer id): per-id removal
+         over `first..=last`.
+       - **G** (guard): rollback is refused if it changed since the non-`Copy`
+         mark, checked in `O(1)` or `O(growth)` (including `Ast` arenas/tables,
+         `InstState::deferred_nsdmis`, and `session::Replay::max_atom_expr`).
+       - **X** (value may hold an `ExprId` not older than its key): every insert
+         routes through a single helper that increments an inversion counter
+         whenever a value id is `>=` the key id (covering `OverloadScratch::members`,
+         `OverloadScratch::template_id_refs`, `ConceptState::deferred_requires`,
+         and the `Ast` cold maps whose values hold `ExprId`s), and a moved
+         counter refuses rollback.
+       - **J** (composite key): while any scratch window is open, inserts with an
+         id above the outermost window's limit are appended to a transient
+         journal (`ConceptState::atom_cache`, `ConceptState::used_params`,
+         `Oven::thunks`, `Oven::thunks_at`, `FrameState::stubs`), and eviction
+         walks only the journal tail in `O(inserted in window)`.
+       - **T** (transient): reset in `O(1)` or `O(depth)` (`Sema::walk_stack`,
+         `Sema::begin_memo`, `Sema::cand_scratch`, `OverloadScratch::pool`).
+     - **Cost**: no whole-table iteration in mark, guard, or eviction
+       (`Sema::rollback_stats().scanned == 0`, enforced by a source lint test
+       banning `.retain(` and whole-table `.any(` in rollback functions).
+     - **Soundness**: after every successful rollback, no field retains an
+       `ExprId` above the mark limit, verified by the exhaustive
+       field-destructuring debug audit (`Sema::assert_no_dangling_expr_ids`)
+       when opted in via `KILN_AUDIT_EXPR_ROLLBACK=1` (or
+       `kiln_sema::ScopedExprRollbackAudit` in tests).
+     - **Refusal**: always safe; behaviour equals not rolling back, including
+       restoring bracketed `pending_odr` and `potential_caps` entries on
+       refusal.
+     When `written_refs` substitution keys are active, `Ast::reachable_exprs`
+     also walks `WrittenRefs::subst_root` slots.
   3. **Evaluation-only conversions and checks** (non-type template argument
      conversions whose evaluated `ConstValue` is kept in `TemplateArg::Value`,
      P2741 `static_assert` message `.size()`/`.data()` check expressions,

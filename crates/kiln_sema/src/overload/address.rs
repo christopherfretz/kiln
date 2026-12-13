@@ -995,7 +995,7 @@ impl Sema<'_, '_> {
         } else {
             self.note_function_name_use(d, r, loc, nns.is_none());
         }
-        let _ = self.ovl.template_id_refs.insert(r, e);
+        self.insert_template_id_ref(r, e);
         self.record_id_numbers(r, &keys);
         r
     }
@@ -1418,7 +1418,7 @@ impl Sema<'_, '_> {
                     && !self.is_err_expr(r)
                     && self.ast.spec_info(d).is_some()
                 {
-                    let _ = self.ovl.template_id_refs.insert(r, ule);
+                    self.insert_template_id_ref(r, ule);
                 }
                 return Some(self.rebuild_over(e, ule, r));
             }
@@ -1645,7 +1645,7 @@ impl Sema<'_, '_> {
             let mem = self.build_member_expr(base, d, ty, arrow, loc, extra);
             self.keep_template_id_end(early, mem);
             let _ = self.ovl.template_id_refs.remove(&r);
-            let _ = self.ovl.template_id_refs.insert(mem, ule);
+            self.insert_template_id_ref(mem, ule);
             mem
         } else {
             r
@@ -1749,7 +1749,7 @@ impl Sema<'_, '_> {
                     self.propagate_selection_attempts(attempts);
                 }
                 if !complain {
-                    self.ovl.members.insert(x, m);
+                    self.insert_ovl_member(x, m);
                     return None;
                 }
                 let b = self.begin_loc(x);
@@ -2096,7 +2096,7 @@ impl Sema<'_, '_> {
         let at = self.begin_loc(e);
         self.note_function_name_use(d, r, at, nns.is_none());
         if !self.is_err_expr(r) && self.ast.spec_info(d).is_some() {
-            let _ = self.ovl.template_id_refs.insert(r, ule);
+            self.insert_template_id_ref(r, ule);
         }
         Some(self.rebuild_over(e, ule, r))
     }

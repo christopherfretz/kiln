@@ -693,7 +693,7 @@ impl Default for TemplateTables {
 
 /// Snapshot of [`TemplateTables`] extents for scratch expression rollback
 /// (WP-5207).
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct TemplateExprMark {
     param_lists: usize,
     infos: usize,
@@ -710,6 +710,7 @@ pub(crate) struct TemplateExprMark {
     explicit_inst_qualifiers: usize,
     explicit_inst_types: usize,
     param_object_values: usize,
+    expr_map_lens: [usize; 15],
 }
 
 impl TemplateTables {
@@ -732,6 +733,23 @@ impl TemplateTables {
             explicit_inst_qualifiers: self.explicit_inst_qualifiers.len(),
             explicit_inst_types: self.explicit_inst_types.len(),
             param_object_values: self.param_object_values.len(),
+            expr_map_lens: [
+                self.expr_targs.len(),
+                self.expr_nns.len(),
+                self.expr_begin.len(),
+                self.size_of_pack_origin.len(),
+                self.size_of_pack_partial.len(),
+                self.pack_index_origin.len(),
+                self.pack_index_written.len(),
+                self.member_op_loc.len(),
+                self.pseudo_dtor_name.len(),
+                self.pseudo_dtor_first.len(),
+                self.template_kw.len(),
+                self.unresolved_found.len(),
+                self.dependent_using_owner.len(),
+                self.dependent_member_found.len(),
+                self.oper_lookups.len(),
+            ],
         }
     }
 
@@ -759,31 +777,40 @@ impl TemplateTables {
         self.requirements.truncate(mark.requirements);
     }
 
-    /// Removes all expression-keyed side-map entries for rolled-back
-    /// expression `e` (WP-5207).
-    pub(crate) fn remove_expr(&mut self, e: ExprId) {
+    /// Removes expression-keyed side-map entries in `first..=last` for every
+    /// write-once map whose length grew since `mark` (WP-5207).
+    pub(crate) fn remove_expr_range(&mut self, mark: &TemplateExprMark, first: u32, last: u32) {
+        let prev = &mark.expr_map_lens;
         macro_rules! rm {
-            ($($m:ident),+ $(,)?) => {
-                $(if !self.$m.is_empty() { let _ = self.$m.remove(e); })+
+            ($($idx:literal => $m:ident),+ $(,)?) => {
+                $(if self.$m.len() != prev[$idx] {
+                    for raw in first..=last {
+                        let _ = self.$m.remove(ExprId::new(raw));
+                    }
+                })+
             };
         }
         rm!(
-            expr_targs,
-            expr_nns,
-            expr_begin,
-            size_of_pack_origin,
-            size_of_pack_partial,
-            pack_index_origin,
-            pack_index_written,
-            member_op_loc,
-            pseudo_dtor_name,
-            pseudo_dtor_first,
-            template_kw,
-            unresolved_found,
-            dependent_using_owner,
-            dependent_member_found,
+            0 => expr_targs,
+            1 => expr_nns,
+            2 => expr_begin,
+            3 => size_of_pack_origin,
+            4 => size_of_pack_partial,
+            5 => pack_index_origin,
+            6 => pack_index_written,
+            7 => member_op_loc,
+            8 => pseudo_dtor_name,
+            9 => pseudo_dtor_first,
+            10 => template_kw,
+            11 => unresolved_found,
+            12 => dependent_using_owner,
+            13 => dependent_member_found,
         );
-        self.oper_lookups.remove_expr(e);
+        if self.oper_lookups.len() != prev[14] {
+            for raw in first..=last {
+                self.oper_lookups.remove_expr(ExprId::new(raw));
+            }
+        }
     }
 
     /// Asserts no expression-keyed or expression-holding table in

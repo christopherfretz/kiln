@@ -1058,6 +1058,9 @@ pub struct Oven {
     pub(crate) step_stop: u64,
     /// The open evaluation session, if any (spec/eval-session.md).
     pub(crate) sess: Option<Box<session::SessionState>>,
+    /// Transient Class J scratch-expression rollback state (never serialized;
+    /// WP-5207).
+    pub(crate) scratch_rollback: reclaim::OvenScratchRollback,
 }
 
 /// The inclusive cost of the nested evaluations run so far by the running
@@ -1156,6 +1159,7 @@ impl Oven {
             hooks: hooks::Hooks::default(),
             step_stop: budget.steps,
             sess: None,
+            scratch_rollback: reclaim::OvenScratchRollback::default(),
         }
     }
 

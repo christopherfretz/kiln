@@ -1157,10 +1157,11 @@ pub struct InstState {
 
 /// Snapshot of [`InstState`] expression-holding extents for guarded scratch
 /// expression rollback (WP-5207).
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct InstExprMark {
     deferred_default_uses: usize,
     deferred_nsdmis: usize,
+    type_attr_locs: usize,
     concepts: concepts::ConceptExprMark,
 }
 
@@ -1169,40 +1170,27 @@ impl InstState {
         InstExprMark {
             deferred_default_uses: self.deferred_default_uses.len(),
             deferred_nsdmis: self.deferred_nsdmis.len(),
+            type_attr_locs: self.type_attr_locs.len(),
             concepts: self.concepts.expr_mark(),
         }
     }
 
-    pub(crate) fn can_rollback_exprs(
-        &self,
-        mark: &InstExprMark,
-        limit: u32,
-        eval_replay_active: bool,
-    ) -> bool {
-        if self.deferred_default_uses.len() != mark.deferred_default_uses {
-            return false;
-        }
-        if self.deferred_nsdmis.len() != mark.deferred_nsdmis
-            && self.deferred_nsdmis.values().any(|&(_, e)| e.is_some_and(|e| e.index() > limit))
+    pub(crate) fn can_rollback_exprs(&self, mark: &InstExprMark, limit: u32) -> bool {
+        if self.deferred_default_uses.len() != mark.deferred_default_uses
+            || self.deferred_nsdmis.len() != mark.deferred_nsdmis
         {
             return false;
         }
-        self.concepts.can_rollback_exprs(&mark.concepts, limit, eval_replay_active)
+        self.concepts.can_rollback_exprs(&mark.concepts, limit)
     }
 
-    pub(crate) fn forget_expr_range(
-        &mut self,
-        mark: &InstExprMark,
-        first: u32,
-        last: u32,
-        limit: u32,
-    ) {
-        if !self.type_attr_locs.is_empty() {
+    pub(crate) fn forget_expr_range(&mut self, mark: &InstExprMark, first: u32, last: u32) {
+        if self.type_attr_locs.len() != mark.type_attr_locs {
             for raw in first..=last {
                 self.type_attr_locs.remove(&ExprId::new(raw));
             }
         }
-        self.concepts.forget_expr_range(&mark.concepts, first, last, limit);
+        self.concepts.forget_expr_range(&mark.concepts, first, last);
     }
 
     /// Asserts no field of [`InstState`] retains a rolled-back [`ExprId`]

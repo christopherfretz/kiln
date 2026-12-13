@@ -3909,7 +3909,7 @@ impl Sema<'_, '_> {
             }
             self.keep_template_id_end(e, x);
             if let Some(&ule) = self.ovl.template_id_refs.get(&e) {
-                let _ = self.ovl.template_id_refs.insert(x, ule);
+                self.insert_template_id_ref(x, ule);
                 if let Some(entry) = self.written_walk_prov.spec_repoints.remove(&e) {
                     self.written_walk_prov.spec_repoints.insert(x, entry);
                 }
@@ -4089,7 +4089,7 @@ impl Sema<'_, '_> {
         let end = self.expr_end_loc(e);
         let call = self.act_on_call(e, &[], end, end);
         if let Some((m, set)) = kept {
-            let _ = self.ovl.members.insert(m, set);
+            self.insert_ovl_member(m, set);
         }
         call
     }

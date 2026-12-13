@@ -181,7 +181,12 @@ pub(crate) struct BmiState {
 
 impl BmiState {
     pub(crate) fn has_expr_after(&self, limit: u32) -> bool {
-        self.tables.iter().any(|t| t.ix.has_expr_after(limit))
+        for t in &self.tables {
+            if t.ix.has_expr_after(limit) {
+                return true;
+            }
+        }
+        false
     }
 
     #[cfg(debug_assertions)]

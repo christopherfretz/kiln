@@ -1742,7 +1742,7 @@ impl Substituter<'_, '_, '_> {
             if let Some(b) = self.sema.ast.templates.expr_begin.get(ule).copied() {
                 let _ = self.sema.ast.templates.expr_begin.insert(sub_ule, b);
             }
-            let _ = self.sema.ovl.template_id_refs.insert(r, sub_ule);
+            self.sema.insert_template_id_ref(r, sub_ule);
         }
         Ok(r)
     }

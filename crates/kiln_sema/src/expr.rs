@@ -4432,7 +4432,7 @@ impl Sema<'_, '_> {
                 if let Some(&b) = self.ast.templates.expr_begin.get(x) {
                     let _ = self.ast.templates.expr_begin.insert(ule, b);
                 }
-                let _ = self.ovl.template_id_refs.insert(r, ule);
+                self.insert_template_id_ref(r, ule);
             }
             let r = self.rebuild_parens(e, r);
             return Some(self.address_of(r, loc));

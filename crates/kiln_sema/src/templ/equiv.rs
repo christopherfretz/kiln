@@ -36,9 +36,9 @@ impl Sema<'_, '_> {
         if a == b {
             return true;
         }
-        let mut s = self.equiv_scratch.take();
+        let mut s = self.equiv_scratch.equiv.take();
         let r = self.ast.exprs_equivalent_in(a, b, &mut s);
-        self.equiv_scratch.replace(s);
+        self.equiv_scratch.equiv.replace(s);
         r
     }
 
@@ -78,9 +78,9 @@ impl Sema<'_, '_> {
         }
         let m = &self.friend_cmp_constraints;
         let a = if m.is_empty() { a } else { m.get(&a).copied().unwrap_or(a) };
-        let mut s = self.equiv_scratch.take();
+        let mut s = self.equiv_scratch.equiv.take();
         let r = self.ast.exprs_equivalent_shifted_remapped_in(a, b, shift, remap, &mut s);
-        self.equiv_scratch.replace(s);
+        self.equiv_scratch.equiv.replace(s);
         r
     }
 
@@ -121,9 +121,9 @@ impl Sema<'_, '_> {
         if !shift.is_active() {
             return self.ast.types.same_type(a, b);
         }
-        let mut s = self.equiv_scratch.take();
+        let mut s = self.equiv_scratch.equiv.take();
         let r = self.ast.types_equivalent_shifted_in(a, b, shift, &mut s);
-        self.equiv_scratch.replace(s);
+        self.equiv_scratch.equiv.replace(s);
         r
     }
 
@@ -297,20 +297,19 @@ impl Sema<'_, '_> {
         if !self.inst.concepts.member_constraints.contains_key(&prev) {
             return self.check_template_heads_match(new, old);
         }
-        let rb = self.expr_rollback_mark();
-        let mut cmp = self.member_cmp_constraints(prev);
-        if cmp.is_empty() {
-            self.try_rollback_exprs(&rb);
-            return self.check_template_heads_match(new, old);
-        }
-        for (&k, &v) in &self.friend_cmp_constraints {
-            cmp.entry(k).or_insert(v);
-        }
-        let saved = std::mem::replace(&mut self.friend_cmp_constraints, cmp);
-        let ok = self.check_template_heads_match(new, old);
-        self.friend_cmp_constraints = saved;
-        self.try_rollback_exprs(&rb);
-        ok
+        self.with_scratch_exprs(|s| {
+            let mut cmp = s.member_cmp_constraints(prev);
+            if cmp.is_empty() {
+                return s.check_template_heads_match(new, old);
+            }
+            for (&k, &v) in &s.friend_cmp_constraints {
+                cmp.entry(k).or_insert(v);
+            }
+            let saved = std::mem::replace(&mut s.friend_cmp_constraints, cmp);
+            let ok = s.check_template_heads_match(new, old);
+            s.friend_cmp_constraints = saved;
+            ok
+        })
     }
 
     /// [`Self::check_template_heads_match`]; `nested`: the lists of a

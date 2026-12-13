@@ -561,12 +561,11 @@ pub(crate) struct OverloadScratch {
 
 /// Snapshot of [`OverloadScratch`] extents for guarded scratch expression
 /// rollback (WP-5207).
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct OvlExprMark {
     lists: usize,
     nondep_ics: usize,
     single_specs: usize,
-    template_id_refs: usize,
 }
 
 impl OverloadScratch {
@@ -575,40 +574,41 @@ impl OverloadScratch {
             lists: self.lists.len(),
             nondep_ics: self.nondep_ics.len(),
             single_specs: self.single_specs.len(),
-            template_id_refs: self.template_id_refs.len(),
         }
     }
 
-    pub(crate) fn can_rollback_exprs(&self, mark: &OvlExprMark, limit: u32) -> bool {
-        if self.lists.len() != mark.lists
-            || self.nondep_ics.len() != mark.nondep_ics
-            || self.single_specs.len() != mark.single_specs
-        {
-            return false;
-        }
-        if self.template_id_refs.len() != mark.template_id_refs
-            && self.template_id_refs.iter().any(|(&k, &v)| k.index() <= limit && v.index() > limit)
-        {
-            return false;
-        }
-        true
+    pub(crate) fn can_rollback_exprs(&self, mark: &OvlExprMark) -> bool {
+        self.lists.len() == mark.lists
+            && self.nondep_ics.len() == mark.nondep_ics
+            && self.single_specs.len() == mark.single_specs
     }
 
-    pub(crate) fn forget_expr_range(&mut self, first: u32, last: u32, limit: u32) {
+    pub(crate) fn forget_expr_range(
+        &mut self,
+        first: u32,
+        last: u32,
+        members_changed: bool,
+        template_id_refs_changed: bool,
+    ) {
         let in_range = |e: kiln_ast::ExprId| e.index() >= first && e.index() <= last;
-        for raw in first..=last {
-            let e = kiln_ast::ExprId::new(raw);
-            if !self.ule_found.is_empty() {
-                self.ule_found.remove(&e);
+        if !self.ule_found.is_empty() {
+            for raw in first..=last {
+                self.ule_found.remove(&kiln_ast::ExprId::new(raw));
             }
-            if !self.members.is_empty() {
-                self.members.remove(&e);
+        }
+        if members_changed && !self.members.is_empty() {
+            for raw in first..=last {
+                self.members.remove(&kiln_ast::ExprId::new(raw));
             }
-            if !self.template_id_refs.is_empty() {
-                self.template_id_refs.remove(&e);
+        }
+        if template_id_refs_changed && !self.template_id_refs.is_empty() {
+            for raw in first..=last {
+                self.template_id_refs.remove(&kiln_ast::ExprId::new(raw));
             }
-            if !self.template_id_numbers.is_empty() {
-                self.template_id_numbers.remove(&e);
+        }
+        if !self.template_id_numbers.is_empty() {
+            for raw in first..=last {
+                self.template_id_numbers.remove(&kiln_ast::ExprId::new(raw));
             }
         }
         if self.adl_single.is_some_and(in_range) {
@@ -623,16 +623,20 @@ impl OverloadScratch {
         if self.ambiguous_member_template.is_some_and(in_range) {
             self.ambiguous_member_template = None;
         }
-        if !self.members.is_empty() {
-            self.members.retain(|_, m| m.base.index() <= limit);
-        }
         for s in &mut self.pool {
             s.args.clear();
             s.object = None;
         }
         if let Some(f) = self.failed.as_ref() {
-            let dangling = f.args.iter().any(|a| a.expr.is_some_and(in_range))
-                || f.object.as_ref().and_then(|o| o.expr).is_some_and(in_range);
+            let mut dangling = f.object.as_ref().and_then(|o| o.expr).is_some_and(in_range);
+            if !dangling {
+                for a in &f.args {
+                    if a.expr.is_some_and(in_range) {
+                        dangling = true;
+                        break;
+                    }
+                }
+            }
             if dangling {
                 self.failed = None;
             }

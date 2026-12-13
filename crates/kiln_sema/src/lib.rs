@@ -335,12 +335,65 @@ impl Drop for ScopedExprRollbackAudit {
     }
 }
 
+/// Counters for scratch-expression rollback windows ([`Sema::rollback_stats`];
+/// WP-5207).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RollbackStats {
+    /// Total scratch-expression windows entered (`with_scratch_exprs`).
+    pub windows: u64,
+    /// Windows that rolled back at least one scratch expression.
+    pub rolled_back: u64,
+    /// Windows that allocated scratch expressions whose rollback was refused
+    /// by a guard.
+    pub refused: u64,
+    /// Whole-table scan items visited by rollback mark, guard, or eviction
+    /// logic (contract invariant: always `0`).
+    pub scanned: u64,
+}
+
+/// Transient rollback tracking state on [`Sema`] (never serialized; WP-5207).
+#[derive(Debug, Default)]
+pub(crate) struct ExprRollbackState {
+    /// Nesting depth of open `with_scratch_exprs` windows.
+    pub(crate) depth: u32,
+    /// Outermost open window's `expr_limit` (`None` when `depth == 0`).
+    pub(crate) floor: Option<u32>,
+    /// Class X inversion counter for `OverloadScratch::members`.
+    pub(crate) members_inv: u64,
+    /// Monotone insert counter for `OverloadScratch::members` (skips eviction
+    /// loop when unchanged).
+    pub(crate) members_gen: u64,
+    /// Class X inversion counter for `OverloadScratch::template_id_refs`.
+    pub(crate) template_id_refs_inv: u64,
+    /// Monotone insert counter for `OverloadScratch::template_id_refs` (skips
+    /// eviction loop when unchanged).
+    pub(crate) template_id_refs_gen: u64,
+    /// Class X inversion counter for `ConceptState::deferred_requires`.
+    pub(crate) deferred_requires_inv: u64,
+    /// Class J journal for `ConceptState::atom_cache` keys with `e > floor`.
+    pub(crate) atom_cache_journal: Vec<templ::concepts::AtomKey>,
+    /// Class J journal for `ConceptState::used_params` keys with `e > floor`.
+    pub(crate) used_params_journal: Vec<(ExprId, u16)>,
+    /// Rollback window counters.
+    pub(crate) stats: RollbackStats,
+}
+
+/// Reused constraint-equivalence buffer and transient scratch-expression
+/// rollback tracking state on [`Sema`] (`FieldClass::Scratch`; never
+/// serialized; WP-5207).
+#[derive(Debug, Default)]
+pub(crate) struct EquivRollbackScratch {
+    pub(crate) equiv: std::cell::RefCell<kiln_ast::types::EquivScratch>,
+    pub(crate) rollback: ExprRollbackState,
+}
+
 /// Snapshot of AST, Oven, and Sema expression-owning state for guarded
-/// rollback of scratch expressions ([`Sema::try_rollback_exprs`]; WP-5207).
-#[derive(Clone, Copy, Debug)]
+/// rollback of scratch expressions ([`Sema::with_scratch_exprs`]; WP-5207).
+#[derive(Debug)]
 pub(crate) struct SemaExprRollbackMark {
     ast: kiln_ast::ast::ExprRollbackMark,
     oven: Option<kiln_oven::OvenExprMark>,
+    oven_entered: bool,
     imm: consteval::ImmExprMark,
     srcloc: builtins::SrcLocExprMark,
     special: class::SpecialExprMark,
@@ -348,6 +401,16 @@ pub(crate) struct SemaExprRollbackMark {
     nttp_resolve: templ::NttpExprMark,
     inst: templ::InstExprMark,
     func: Option<stmt::FnExprMark>,
+    members_inv: u64,
+    members_gen: u64,
+    template_id_refs_inv: u64,
+    template_id_refs_gen: u64,
+    deferred_requires_inv: u64,
+    fold_ellipsis: usize,
+    expr_errors: usize,
+    splice_objects: usize,
+    atom_cache_journal_len: usize,
+    used_params_journal_len: usize,
     fn_saved: usize,
     mem_inits: (usize, usize),
     image_texprs_built: usize,
@@ -355,8 +418,6 @@ pub(crate) struct SemaExprRollbackMark {
     consteval_only_pattern: usize,
     default_leaves: usize,
     volatile_assigns: usize,
-    pending_odr: usize,
-    potential_caps: usize,
     odr_pattern_vars: usize,
     misaligned: usize,
     braced_args: usize,
@@ -1417,7 +1478,7 @@ pub struct Sema<'a, 'sm> {
     /// items carry the context location.
     pub(crate) conv_walk_stack: Vec<(ExprId, Loc, bool)>,
     /// The reused buffers of [`Sema::exprs_equivalent`] (WP-645).
-    pub(crate) equiv_scratch: std::cell::RefCell<kiln_ast::types::EquivScratch>,
+    pub(crate) equiv_scratch: EquivRollbackScratch,
     /// The reused argument and option buffers of call-candidate
     /// deductions, one entry per nesting level (WP-657).
     pub(crate) cand_scratch: Vec<(Vec<overload::ArgInfo>, Vec<overload::IcsOptions>)>,
@@ -2101,7 +2162,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             imported_bodies_walked: kiln_source::fx::FxHashSet::default(),
             inst_outer_anchor: None,
             conv_walk_stack: Vec::new(),
-            equiv_scratch: std::cell::RefCell::default(),
+            equiv_scratch: EquivRollbackScratch::default(),
             cand_scratch: Vec::new(),
             deduce_scratch: Vec::new(),
             delegating: Vec::new(),
@@ -2845,13 +2906,120 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.emit(self.diag(id, loc));
     }
 
-    /// Snapshots AST, Oven, and Sema expression-owning state for guarded
-    /// rollback of scratch expressions built during constraint satisfaction or
-    /// equivalence checks ([`Self::try_rollback_exprs`]; WP-5207).
-    pub(crate) fn expr_rollback_mark(&mut self) -> SemaExprRollbackMark {
+    /// Scratch-expression rollback counters for this translation unit
+    /// (WP-5207).
+    pub fn rollback_stats(&self) -> RollbackStats {
+        self.equiv_scratch.rollback.stats
+    }
+
+    /// Inserts an overloaded member record into `ovl.members` (Class X:
+    /// bumps the inversion counter if `m.base` is not strictly older than
+    /// `key`; WP-5207).
+    pub(crate) fn insert_ovl_member(&mut self, key: ExprId, m: overload::OvlMember) {
+        self.equiv_scratch.rollback.members_gen =
+            self.equiv_scratch.rollback.members_gen.wrapping_add(1);
+        if m.base.index() >= key.index() {
+            self.equiv_scratch.rollback.members_inv =
+                self.equiv_scratch.rollback.members_inv.wrapping_add(1);
+        }
+        let _ = self.ovl.members.insert(key, m);
+    }
+
+    /// Inserts a template-id reference into `ovl.template_id_refs` (Class X:
+    /// bumps the inversion counter if `ule` is not strictly older than `key`;
+    /// WP-5207).
+    pub(crate) fn insert_template_id_ref(&mut self, key: ExprId, ule: ExprId) {
+        self.equiv_scratch.rollback.template_id_refs_gen =
+            self.equiv_scratch.rollback.template_id_refs_gen.wrapping_add(1);
+        if ule.index() >= key.index() {
+            self.equiv_scratch.rollback.template_id_refs_inv =
+                self.equiv_scratch.rollback.template_id_refs_inv.wrapping_add(1);
+        }
+        let _ = self.ovl.template_id_refs.insert(key, ule);
+    }
+
+    /// Inserts a deferred requires record into
+    /// `inst.concepts.deferred_requires` (Class X: bumps the inversion counter
+    /// if `d.pattern` is not strictly older than `key`; WP-5207).
+    pub(crate) fn insert_deferred_requires(
+        &mut self,
+        key: ExprId,
+        d: templ::concepts::DeferredRequires,
+    ) {
+        if d.pattern.index() >= key.index() {
+            self.equiv_scratch.rollback.deferred_requires_inv =
+                self.equiv_scratch.rollback.deferred_requires_inv.wrapping_add(1);
+        }
+        self.inst.concepts.deferred_requires.insert(key, d);
+    }
+
+    /// Inserts an atom satisfaction cache entry into
+    /// `inst.concepts.atom_cache` (Class J: journals keys above the outermost
+    /// open scratch floor; WP-5207).
+    pub(crate) fn insert_atom_cache(
+        &mut self,
+        k: templ::concepts::AtomKey,
+        val: (bool, Vec<templ::concepts::SatRecord>),
+    ) {
+        if self.equiv_scratch.rollback.floor.is_some_and(|f| k.0.index() > f) {
+            self.equiv_scratch.rollback.atom_cache_journal.push(k.clone());
+        }
+        self.inst.concepts.atom_cache.insert(k, val);
+    }
+
+    /// Inserts a used-parameter mask into `inst.concepts.used_params`
+    /// (Class J: journals keys above the outermost open scratch floor;
+    /// WP-5207).
+    pub(crate) fn insert_used_params(&mut self, e: ExprId, level: u16, val: Option<u64>) {
+        if self.equiv_scratch.rollback.floor.is_some_and(|f| e.index() > f) {
+            self.equiv_scratch.rollback.used_params_journal.push((e, level));
+        }
+        self.inst.concepts.used_params.insert((e, level), val);
+    }
+
+    /// Runs `f` inside a guarded scratch-expression window (WP-5207).
+    ///
+    /// Brackets `pending_odr` and `potential_caps` around `f`, tracks the
+    /// outermost window floor for Class J journals, and rolls back expressions
+    /// allocated during `f` when all guards pass. On refusal (or when no
+    /// expressions were allocated), all bracketed `pending_odr` /
+    /// `potential_caps` entries are restored so behaviour equals not rolling
+    /// back.
+    pub(crate) fn with_scratch_exprs<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved_odr = std::mem::take(&mut self.pending_odr);
+        let saved_caps = std::mem::take(&mut self.potential_caps);
+        let mark = self.enter_scratch_exprs();
+        let limit = mark.ast.expr_limit();
+        let out = f(self);
+        let scratch_odr = std::mem::replace(&mut self.pending_odr, saved_odr);
+        let scratch_caps = std::mem::replace(&mut self.potential_caps, saved_caps);
+        let rolled_back = self.exit_scratch_exprs(mark);
+        if rolled_back {
+            self.pending_odr.extend(scratch_odr.into_iter().filter(|e| e.index() <= limit));
+            self.potential_caps.extend(scratch_caps.into_iter().filter(|e| e.index() <= limit));
+        } else {
+            self.pending_odr.extend(scratch_odr);
+            self.potential_caps.extend(scratch_caps);
+        }
+        out
+    }
+
+    /// Opens a scratch-expression window and snapshots AST, Oven, and Sema
+    /// expression-owning state ([`Self::with_scratch_exprs`]; WP-5207).
+    fn enter_scratch_exprs(&mut self) -> SemaExprRollbackMark {
+        let ast = self.ast.expr_rollback_mark();
+        let limit = ast.expr_limit();
+        if self.equiv_scratch.rollback.depth == 0 {
+            self.equiv_scratch.rollback.floor = Some(limit);
+        }
+        self.equiv_scratch.rollback.depth += 1;
+        self.equiv_scratch.rollback.stats.windows += 1;
+        let oven = self.oven.as_deref_mut().map(|o| o.enter_scratch(limit));
+        let oven_entered = oven.is_some();
         SemaExprRollbackMark {
-            ast: self.ast.expr_rollback_mark(),
-            oven: self.oven.as_deref_mut().map(Oven::expr_mark),
+            ast,
+            oven,
+            oven_entered,
             imm: self.imm.expr_mark(),
             srcloc: self.srcloc.expr_mark(),
             special: self.special.expr_mark(),
@@ -2859,6 +3027,16 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             nttp_resolve: self.nttp_resolve.expr_mark(),
             inst: self.inst.expr_mark(),
             func: self.func.as_ref().map(stmt::FnState::expr_mark),
+            members_inv: self.equiv_scratch.rollback.members_inv,
+            members_gen: self.equiv_scratch.rollback.members_gen,
+            template_id_refs_inv: self.equiv_scratch.rollback.template_id_refs_inv,
+            template_id_refs_gen: self.equiv_scratch.rollback.template_id_refs_gen,
+            deferred_requires_inv: self.equiv_scratch.rollback.deferred_requires_inv,
+            fold_ellipsis: self.templ.fold_ellipsis.len(),
+            expr_errors: self.expr_errors.len(),
+            splice_objects: self.splice_objects.len(),
+            atom_cache_journal_len: self.equiv_scratch.rollback.atom_cache_journal.len(),
+            used_params_journal_len: self.equiv_scratch.rollback.used_params_journal.len(),
             fn_saved: self.fn_saved.len(),
             mem_inits: self.mem_inits.expr_counts(),
             image_texprs_built: self.image_texprs.built_len(),
@@ -2866,8 +3044,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             consteval_only_pattern: self.consteval_only_pattern.len(),
             default_leaves: self.default_leaves.len(),
             volatile_assigns: self.volatile_assigns.len(),
-            pending_odr: self.pending_odr.len(),
-            potential_caps: self.potential_caps.len(),
             odr_pattern_vars: self.odr_pattern_vars.len(),
             misaligned: self.misaligned.len(),
             braced_args: self.braced_args.len(),
@@ -2893,16 +3069,22 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// True if rolling back expressions above `limit` cannot dangle any
     /// persistent Sema or Oven state recorded since `mark` (WP-5207).
     fn can_rollback_exprs(&self, mark: &SemaExprRollbackMark, limit: u32) -> bool {
-        let Some(oven) = self.oven.as_deref() else {
-            return false;
+        let oven_ok = match (self.oven.as_deref(), mark.oven.as_ref()) {
+            (Some(oven), Some(m)) => oven.can_rollback_exprs(Some(m), limit),
+            (None, None) => true,
+            _ => false,
         };
         let func_ok = match (&self.func, &mark.func) {
             (Some(f), Some(m)) => f.unchanged_since(m),
             (None, None) => true,
             _ => false,
         };
-        oven.can_rollback_exprs(mark.oven, limit)
+        oven_ok
             && func_ok
+            && self.equiv_scratch.rollback.members_inv == mark.members_inv
+            && self.equiv_scratch.rollback.template_id_refs_inv == mark.template_id_refs_inv
+            && self.equiv_scratch.rollback.deferred_requires_inv == mark.deferred_requires_inv
+            && self.eval_replay.as_deref().is_none_or(|r| !r.has_expr_after(limit))
             && self.fn_saved.len() == mark.fn_saved
             && self.mem_inits.expr_counts() == mark.mem_inits
             && self.image_texprs.built_len() == mark.image_texprs_built
@@ -2910,15 +3092,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             && self.imm.unchanged_since(&mark.imm)
             && self.srcloc.unchanged_since(&mark.srcloc)
             && self.special.unchanged_since(&mark.special, limit)
-            && self.ovl.can_rollback_exprs(&mark.ovl, limit)
+            && self.ovl.can_rollback_exprs(&mark.ovl)
             && self.nttp_resolve.unchanged_since(&mark.nttp_resolve)
-            && self.inst.can_rollback_exprs(&mark.inst, limit, self.eval_replay.is_some())
+            && self.inst.can_rollback_exprs(&mark.inst, limit)
             && self.exc_disabled_pattern.len() == mark.exc_disabled_pattern
             && self.consteval_only_pattern.len() == mark.consteval_only_pattern
             && self.default_leaves.len() == mark.default_leaves
             && self.volatile_assigns.len() == mark.volatile_assigns
-            && self.pending_odr.len() == mark.pending_odr
-            && self.potential_caps.len() == mark.potential_caps
             && self.odr_pattern_vars.len() == mark.odr_pattern_vars
             && self.misaligned.len() == mark.misaligned
             && self.braced_args.len() == mark.braced_args
@@ -2946,60 +3126,146 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                 .as_ref()
                 .and_then(|w| w.recovered)
                 .is_none_or(|e| e.index() <= limit)
-            && self.walk_stack.borrow().iter().all(|e| e.index() <= limit)
     }
 
-    /// Rolls back scratch expressions allocated since `mark` when no
-    /// persistent AST, Oven, or Sema table retains an expression id above
-    /// `mark` (WP-5207). Returns `true` if at least one expression was rolled
-    /// back.
-    pub(crate) fn try_rollback_exprs(&mut self, mark: &SemaExprRollbackMark) -> bool {
+    /// Evicts Class J concept journals and Class K `Sema` maps over
+    /// `first..=last` after an AST rollback (WP-5207).
+    fn evict_sema_expr_range(
+        &mut self,
+        atom_start: usize,
+        used_start: usize,
+        expr_errors_prev: usize,
+        splice_objects_prev: usize,
+        first: u32,
+        last: u32,
+    ) {
+        let in_range = |e: ExprId| e.index() >= first && e.index() <= last;
+        {
+            let j = &mut self.equiv_scratch.rollback.atom_cache_journal;
+            let start = atom_start.min(j.len());
+            let mut write = start;
+            for read in start..j.len() {
+                if in_range(j[read].0) {
+                    self.inst.concepts.atom_cache.remove(&j[read]);
+                } else {
+                    if write != read {
+                        j.swap(write, read);
+                    }
+                    write += 1;
+                }
+            }
+            j.truncate(write);
+        }
+        {
+            let j = &mut self.equiv_scratch.rollback.used_params_journal;
+            let start = used_start.min(j.len());
+            let mut write = start;
+            for read in start..j.len() {
+                let key = j[read];
+                if in_range(key.0) {
+                    self.inst.concepts.used_params.remove(&key);
+                } else {
+                    j[write] = key;
+                    write += 1;
+                }
+            }
+            j.truncate(write);
+        }
+        if !self.odr_implicit_refs.is_empty() {
+            for raw in first..=last {
+                self.odr_implicit_refs.remove(&ExprId::new(raw));
+            }
+        }
+        if !self.ref_odr_at_build.is_empty() {
+            for raw in first..=last {
+                self.ref_odr_at_build.remove(&ExprId::new(raw));
+            }
+        }
+        if !self.member_refs.is_empty() {
+            for raw in first..=last {
+                self.member_refs.remove(&ExprId::new(raw));
+            }
+        }
+        if !self.elided_ctors.is_empty() {
+            for raw in first..=last {
+                self.elided_ctors.remove(&ExprId::new(raw));
+            }
+        }
+        if self.expr_errors.len() != expr_errors_prev {
+            for raw in first..=last {
+                self.expr_errors.remove(&ExprId::new(raw));
+            }
+        }
+        if !self.constant_outer_cleanups.is_empty() {
+            for raw in first..=last {
+                self.constant_outer_cleanups.remove(&ExprId::new(raw));
+            }
+        }
+        if self.splice_objects.len() != splice_objects_prev {
+            for raw in first..=last {
+                self.splice_objects.remove(&ExprId::new(raw));
+            }
+        }
+    }
+
+    /// Closes a scratch-expression window, rolling back allocated expressions
+    /// when all guards pass, and clearing outermost Class J journals (WP-5207).
+    fn exit_scratch_exprs(&mut self, mark: SemaExprRollbackMark) -> bool {
         let limit = mark.ast.expr_limit();
-        if !self.can_rollback_exprs(mark, limit) {
-            return false;
+        let allocated = self.ast.exprs.len() > limit as usize;
+        let oven_entered = mark.oven_entered;
+        let atom_start = mark.atom_cache_journal_len;
+        let used_start = mark.used_params_journal_len;
+        let mut rolled_back = false;
+        if allocated {
+            if self.can_rollback_exprs(&mark, limit)
+                && let Some((first, last)) = self.ast.rollback_exprs(mark.ast)
+            {
+                rolled_back = true;
+                self.equiv_scratch.rollback.stats.rolled_back += 1;
+                if let (Some(oven), Some(om)) = (self.oven.as_deref_mut(), mark.oven) {
+                    oven.forget_expr_range(om, first, last);
+                }
+                self.begin_memo.set(expr::BeginMemo::default());
+                self.walk_stack.borrow_mut().clear();
+                for (args, _) in &mut self.cand_scratch {
+                    args.clear();
+                }
+                let members_changed = self.equiv_scratch.rollback.members_gen != mark.members_gen;
+                let tids_changed =
+                    self.equiv_scratch.rollback.template_id_refs_gen != mark.template_id_refs_gen;
+                self.ovl.forget_expr_range(first, last, members_changed, tids_changed);
+                if self.templ.fold_ellipsis.len() != mark.fold_ellipsis {
+                    self.templ.forget_expr_range(first, last);
+                }
+                self.inst.forget_expr_range(&mark.inst, first, last);
+                self.evict_sema_expr_range(
+                    atom_start,
+                    used_start,
+                    mark.expr_errors,
+                    mark.splice_objects,
+                    first,
+                    last,
+                );
+            } else {
+                self.equiv_scratch.rollback.stats.refused += 1;
+            }
         }
-        let Some((first, last)) = self.ast.rollback_exprs(mark.ast) else {
-            return false;
-        };
-        if let Some(oven) = self.oven.as_deref_mut() {
-            oven.forget_expr_range(mark.oven, first, last);
+        if oven_entered && let Some(oven) = self.oven.as_deref_mut() {
+            oven.exit_scratch();
         }
-        self.begin_memo.set(expr::BeginMemo::default());
-        for (args, _) in &mut self.cand_scratch {
-            args.clear();
-        }
-        self.ovl.forget_expr_range(first, last, limit);
-        self.templ.forget_expr_range(first, last);
-        self.inst.forget_expr_range(&mark.inst, first, last, limit);
-        for raw in first..=last {
-            let e = ExprId::new(raw);
-            if !self.odr_implicit_refs.is_empty() {
-                self.odr_implicit_refs.remove(&e);
-            }
-            if !self.ref_odr_at_build.is_empty() {
-                self.ref_odr_at_build.remove(&e);
-            }
-            if !self.member_refs.is_empty() {
-                self.member_refs.remove(&e);
-            }
-            if !self.elided_ctors.is_empty() {
-                self.elided_ctors.remove(&e);
-            }
-            if !self.expr_errors.is_empty() {
-                self.expr_errors.remove(&e);
-            }
-            if !self.constant_outer_cleanups.is_empty() {
-                self.constant_outer_cleanups.remove(&e);
-            }
-            if !self.splice_objects.is_empty() {
-                self.splice_objects.remove(&e);
-            }
+        debug_assert!(self.equiv_scratch.rollback.depth > 0);
+        self.equiv_scratch.rollback.depth = self.equiv_scratch.rollback.depth.saturating_sub(1);
+        if self.equiv_scratch.rollback.depth == 0 {
+            self.equiv_scratch.rollback.floor = None;
+            self.equiv_scratch.rollback.atom_cache_journal.clear();
+            self.equiv_scratch.rollback.used_params_journal.clear();
         }
         #[cfg(debug_assertions)]
-        if expr_rollback_audit_enabled() {
+        if rolled_back && expr_rollback_audit_enabled() {
             self.assert_no_dangling_expr_ids(limit);
         }
-        true
+        rolled_back
     }
 
     /// Asserts that NO `ExprId`-keyed or `ExprId`-holding table on [`Sema`],
@@ -3258,7 +3524,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             imported_bodies_walked: _,
             inst_outer_anchor: _,
             conv_walk_stack,
-            equiv_scratch: _,
+            equiv_scratch,
             cand_scratch,
             deduce_scratch: _,
             delegating: _,
@@ -3464,6 +3730,14 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                 );
             }
         }
+        chk_iter!(
+            "rollback.atom_cache_journal",
+            equiv_scratch.rollback.atom_cache_journal.iter().map(|(e, _)| *e)
+        );
+        chk_iter!(
+            "rollback.used_params_journal",
+            equiv_scratch.rollback.used_params_journal.iter().map(|&(e, _)| e)
+        );
     }
 
     /// `q` as clang prints a type argument: `'T'`, or `'T' (aka 'int')`
@@ -3616,4 +3890,194 @@ fn is_sfinae_failure(id: DiagId) -> bool {
 /// (an error, default-error warning, or SFINAE-failure-class diagnostic).
 fn is_failure_diag(id: DiagId) -> bool {
     id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
+}
+
+#[cfg(test)]
+mod rollback_contract_tests {
+    use std::path::{Path, PathBuf};
+
+    fn workspace_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root")
+            .to_path_buf()
+    }
+
+    /// Strips `//` line comments and string literals from `src` (replacing
+    /// their contents with spaces while keeping newlines) so brace matching
+    /// and token checks inspect only code.
+    fn strip_comments_and_strings(src: &str) -> String {
+        let bytes = src.as_bytes();
+        let mut out = String::with_capacity(src.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    out.push(' ');
+                    i += 1;
+                }
+            } else if bytes[i] == b'"' {
+                out.push('"');
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        out.push(' ');
+                        out.push(' ');
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        out.push('"');
+                        i += 1;
+                        break;
+                    } else {
+                        out.push(if bytes[i] == b'\n' { '\n' } else { ' ' });
+                        i += 1;
+                    }
+                }
+            } else {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// Extracts the body of `fn <name>` (including signature and `{ ... }`)
+    /// from stripped source `code`.
+    fn extract_fn_body<'a>(code: &'a str, fn_name: &str) -> Option<&'a str> {
+        let needle = format!("fn {fn_name}");
+        let mut offset = 0;
+        while let Some(pos) = code[offset..].find(&needle) {
+            let start = offset + pos;
+            let after = start + needle.len();
+            let next_ok = code.as_bytes().get(after).is_some_and(|&b| b == b'(' || b == b'<');
+            if next_ok {
+                let brace_rel = code[after..].find('{')?;
+                let mut depth = 0usize;
+                for (i, ch) in code[after + brace_rel..].char_indices() {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some(&code[start..=after + brace_rel + i]);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                return None;
+            }
+            offset = after;
+        }
+        None
+    }
+
+    fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let p = entry.expect("dir entry").path();
+            if p.is_dir() {
+                collect_rs_files(&p, out);
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    /// Source lint enforcing the scratch-expression rollback cost contract
+    /// (spec/ast.md §5.1, WP-5207):
+    /// 1. Rollback mark, guard, and eviction functions across `kiln_sema`,
+    ///    `kiln_oven`, and `kiln_ast` must contain zero `.retain(` calls and
+    ///    zero whole-table `.iter().any(` / `.keys().any(` / `.values().any(`
+    ///    / `.iter().all(` scans.
+    /// 2. Class X and Class J `Sema` maps must only be inserted through their
+    ///    single tracking helper in `crates/kiln_sema/src/lib.rs`.
+    #[test]
+    fn rollback_contract_forbids_whole_table_scans_and_bypassed_inserts() {
+        let root = workspace_root();
+        let targets: &[(&str, &[&str])] = &[
+            (
+                "crates/kiln_sema/src/lib.rs",
+                &[
+                    "with_scratch_exprs",
+                    "enter_scratch_exprs",
+                    "can_rollback_exprs",
+                    "evict_sema_expr_range",
+                    "exit_scratch_exprs",
+                ],
+            ),
+            (
+                "crates/kiln_sema/src/overload/mod.rs",
+                &["expr_mark", "can_rollback_exprs", "forget_expr_range"],
+            ),
+            (
+                "crates/kiln_sema/src/templ/concepts/mod.rs",
+                &["expr_mark", "can_rollback_exprs", "forget_expr_range"],
+            ),
+            (
+                "crates/kiln_sema/src/templ/mod.rs",
+                &["expr_mark", "can_rollback_exprs", "forget_expr_range"],
+            ),
+            ("crates/kiln_sema/src/bmi_ast.rs", &["has_expr_after"]),
+            ("crates/kiln_sema/src/session.rs", &["has_expr_after"]),
+            (
+                "crates/kiln_oven/src/reclaim.rs",
+                &["enter_scratch", "exit_scratch", "can_rollback_exprs", "forget_expr_range"],
+            ),
+            ("crates/kiln_oven/src/frame.rs", &["remove_stub"]),
+            (
+                "crates/kiln_ast/src/ast.rs",
+                &["expr_rollback_mark", "can_rollback_exprs", "rollback_exprs"],
+            ),
+            ("crates/kiln_ast/src/expr.rs", &["mark", "rollback_to", "remove_expr_range"]),
+            (
+                "crates/kiln_ast/src/templates.rs",
+                &["expr_mark", "non_expr_unchanged", "rollback_requires", "remove_expr_range"],
+            ),
+        ];
+        let forbidden =
+            [".retain(", ".iter().any(", ".keys().any(", ".values().any(", ".iter().all("];
+        for &(rel, fns) in targets {
+            let src = std::fs::read_to_string(root.join(rel))
+                .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
+            let code = strip_comments_and_strings(&src);
+            for &fn_name in fns {
+                let body = extract_fn_body(&code, fn_name)
+                    .unwrap_or_else(|| panic!("missing fn `{fn_name}` in {rel}"));
+                for pat in forbidden {
+                    assert!(
+                        !body.contains(pat),
+                        "rollback contract violation: `{rel}` fn `{fn_name}` contains forbidden whole-table scan `{pat}`"
+                    );
+                }
+            }
+        }
+
+        // Verify Class X and Class J Sema map inserts only occur inside their
+        // single helper in `crates/kiln_sema/src/lib.rs`.
+        let mut files = Vec::new();
+        collect_rs_files(&root.join("crates/kiln_sema/src"), &mut files);
+        let tracked = [
+            ".ovl.members.insert(",
+            ".ovl.template_id_refs.insert(",
+            ".inst.concepts.deferred_requires.insert(",
+            ".inst.concepts.atom_cache.insert(",
+            ".inst.concepts.used_params.insert(",
+        ];
+        let helper_file = root.join("crates/kiln_sema/src/lib.rs");
+        for file in files {
+            if file == helper_file {
+                continue;
+            }
+            let src = std::fs::read_to_string(&file).expect("read sema source");
+            let code = strip_comments_and_strings(&src);
+            for pat in tracked {
+                assert!(
+                    !code.contains(pat),
+                    "rollback contract violation: `{}` bypasses single insert helper with `{pat}`",
+                    file.display()
+                );
+            }
+        }
+    }
 }

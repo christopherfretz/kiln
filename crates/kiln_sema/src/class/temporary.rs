@@ -543,7 +543,7 @@ impl Sema<'_, '_> {
             for u in std::mem::take(&mut uses) {
                 let Some(d) = self.default_use_expr(u) else { continue };
                 let Some(r) = self.fresh_temporaries(d, 0) else { continue };
-                if self.ast.exprs.set_default_arg_rewritten(u, r).is_ok() {
+                if self.ast.set_default_arg_rewritten(u, r).is_ok() {
                     defaults.push(r);
                 }
             }
@@ -608,7 +608,7 @@ impl Sema<'_, '_> {
         let r = self.fresh_temporaries(d, 0)?;
         let init = self.ast.default_init_expr(u)?;
         let r = self.ast.exprs.clone_with_children(init, &mut self.ast.lists, &[r])?;
-        self.ast.exprs.set_default_arg_rewritten(u, r).ok()?;
+        self.ast.set_default_arg_rewritten(u, r).ok()?;
         Some(r)
     }
 
@@ -674,7 +674,7 @@ impl Sema<'_, '_> {
                 let inner = self.default_use_expr(e)?;
                 let r = self.fresh_temporaries(inner, depth + 1)?;
                 let u = self.ast.exprs.clone_with_children(e, &mut self.ast.lists, &[])?;
-                let _ = self.ast.exprs.set_default_arg_rewritten(u, r);
+                let _ = self.ast.set_default_arg_rewritten(u, r);
                 return Some(u);
             }
             // `a ?: b`: the condition and the true arm read the common
