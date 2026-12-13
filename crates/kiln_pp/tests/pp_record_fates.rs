@@ -362,14 +362,113 @@ fn builtin_names_parens_and_operands() {
     });
 }
 
-/// WP-5024 (a change to `fates()`): a `_Pragma` operand substituted from a
-/// parameter (`#define PR(x) _Pragma(x)`) is consumed by the pragma, so
-/// its written token is `Directive { the _Pragma }`. Until WP-5024 it was
-/// `Unrecorded`: the builtin's operand was looked for only in the body
-/// entry, not in the argument entry its copy lives in. `PS(x) _Pragma(#x)`
-/// differs and is unchanged: the written token is `Stringized`, and the
-/// made literal's `fates_of_made` is still `Unrecorded` (a known KM-1 gap:
-/// a made operand is not found as the builtin's).
+/// WP-4972 ([cpp.pragma.op]): `_Pragma` operands and parentheses carried
+/// across macro arguments, nested wrappers, stringization (`#x`,
+/// `#__VA_OPT__`), macro-expanded operands, multi-use parameters, and
+/// dropped arguments yield exact `Directive { exp }` / `Invoked { exp }` /
+/// `Dropped` fates with zero `Unrecorded` entries and zero F1 mismatches.
+#[test]
+fn pragma_wrapper_nested_and_stringized_fates() {
+    let src = "\
+#define DO(s) _Pragma(s)
+#define W(a) a
+#define STR(x) #x
+#define PRAG(x) _Pragma(#x)
+#define VPRAG(...) _Pragma(#__VA_OPT__(__VA_ARGS__))
+#define DO2(s) _Pragma(s) const char *p = s;
+#define S_PUSH \"GCC diagnostic push\"
+#define S_POP \"GCC diagnostic pop\"
+#define DROP(x)
+DO(\"GCC diagnostic push\")
+W(DO(\"GCC diagnostic pop\"))
+PRAG(GCC diagnostic push)
+W(DO(STR(GCC diagnostic pop)))
+VPRAG(GCC diagnostic push)
+DO(S_POP)
+DO2(\"GCC diagnostic push\")
+DROP(_Pragma(\"GCC diagnostic pop\"))
+int ok;
+";
+    with(src, |sm, rec, seen| {
+        let c = rec.check_fates(sm, seen);
+        assert!(c.mismatches.is_empty(), "{c:?}");
+        assert_eq!(c.unrecorded, 0, "{c:?}");
+
+        let one = |needle: &str, n: usize| fates(sm, rec, at(sm, src, needle, n));
+        let single_directive = |v: &[(Option<ExpIx>, Fate)]| match v {
+            [(_, Fate::Directive { exp: Some(e) })] => *e,
+            _ => panic!("expected one Directive {{ exp: Some(_) }}, got {v:?}"),
+        };
+        let single_stringized = |v: &[(Option<ExpIx>, Fate)]| match v {
+            [(_, Fate::Stringized { made })] => *made,
+            _ => panic!("expected one Stringized, got {v:?}"),
+        };
+
+        // `DO("GCC diagnostic push")`: argument string is `Directive { exp }`.
+        let e_do1 = single_directive(&one("\"GCC diagnostic push\")\nW(", 0));
+        // `W(DO("GCC diagnostic pop"))`: argument string is `Directive { exp }`.
+        let e_wdo = single_directive(&one("\"GCC diagnostic pop\"))\nPRAG", 0));
+        assert_ne!(e_do1, e_wdo);
+
+        // `DO`'s body `_Pragma`, `(`, and `)` are `Invoked` for EVERY expansion
+        // of `DO` (direct `DO`, nested `W(DO(...))`, `W(DO(STR(...)))`, `DO(S_POP)`).
+        let do_pragma = one("_Pragma(s)\n#define W", 0);
+        let do_open = one("(s)\n#define W", 0);
+        let do_close = one(")\n#define W", 0);
+        assert_eq!(do_pragma.len(), 4, "{do_pragma:?}");
+        assert_eq!(do_open, do_pragma, "DO '(' must match '_Pragma' across all expansions");
+        assert_eq!(do_close, do_pragma, "DO ')' must match '_Pragma' across all expansions");
+        assert_eq!(kinds(&do_pragma), ["invoked"; 4]);
+        assert!(matches!(do_pragma[0].1, Fate::Invoked { exp } if exp == e_do1));
+        assert!(matches!(do_pragma[1].1, Fate::Invoked { exp } if exp == e_wdo));
+
+        // `PRAG(GCC diagnostic push)`: written tokens stringized, made token is
+        // `Directive { exp }`, body `(`, `)` `Invoked { exp }`.
+        let made_prag = single_stringized(&one("GCC diagnostic push)\nW(DO", 0));
+        assert_eq!(single_stringized(&one("diagnostic push)\nW(DO", 0)), made_prag);
+        assert_eq!(single_stringized(&one("push)\nW(DO", 0)), made_prag);
+        let after_prag: Vec<Fate> = rec.fates_of_made(sm, made_prag).collect();
+        let [Fate::Directive { exp: Some(e_prag) }] = after_prag[..] else {
+            panic!("expected Directive for PRAG made token: {after_prag:?}");
+        };
+        assert_eq!(one("_Pragma(#x)", 0)[0].1, Fate::Invoked { exp: e_prag });
+        assert_eq!(one("(#x)", 0)[0].1, Fate::Invoked { exp: e_prag });
+        assert_eq!(one(")\n#define VPRAG", 0)[0].1, Fate::Invoked { exp: e_prag });
+
+        // `W(DO(STR(GCC diagnostic pop)))`: written tokens stringized, made
+        // token followed through `DO` and `W` to `Directive { exp }`.
+        let made_str = single_stringized(&one("GCC diagnostic pop)))\nVPRAG", 0));
+        let after_str: Vec<Fate> = rec.fates_of_made(sm, made_str).collect();
+        let [Fate::Directive { exp: Some(e_str) }] = after_str[..] else {
+            panic!("expected Directive for W(DO(STR(...))) made token: {after_str:?}");
+        };
+        assert!(matches!(do_pragma[2].1, Fate::Invoked { exp } if exp == e_str));
+
+        // `VPRAG(GCC diagnostic push)` (`#__VA_OPT__`): made token is `Directive`.
+        let made_va = single_stringized(&one("GCC diagnostic push)\nDO(S_POP)", 0));
+        let after_va: Vec<Fate> = rec.fates_of_made(sm, made_va).collect();
+        assert!(matches!(after_va[..], [Fate::Directive { exp: Some(_) }]), "{after_va:?}");
+
+        // `DO(S_POP)`: macro-expanded operand string is `Directive { exp }`.
+        let e_spop = single_directive(&one("\"GCC diagnostic pop\"\n#define DROP", 0));
+        assert!(matches!(do_pragma[3].1, Fate::Invoked { exp } if exp == e_spop));
+
+        // `DO2("GCC diagnostic push")`: parameter used in `_Pragma(s)` AND
+        // delivered in `const char *p = s;`.
+        let do2_arg = one("\"GCC diagnostic push\")\nDROP", 0);
+        assert_eq!(kinds(&do2_arg), ["directive", "delivered"], "{do2_arg:?}");
+
+        // `DROP(_Pragma("GCC diagnostic pop"))`: never executed, all dropped.
+        assert_eq!(kinds(&one("_Pragma(\"GCC diagnostic pop\")", 0)), ["dropped"]);
+        assert_eq!(kinds(&one("\"GCC diagnostic pop\"))\nint ok", 0)), ["dropped"]);
+    });
+}
+
+/// WP-5024 + WP-4972: a `_Pragma` operand substituted from a parameter
+/// (`#define PR(x) _Pragma(x)`) is consumed by the pragma (`Directive { exp }`),
+/// and for `PS(x) _Pragma(#x)` the written token is `Stringized` while the
+/// made literal's `fates_of_made` is `Directive { exp }` (WP-4972 logs
+/// `_Pragma` operands in `FateLog::pragma_ops`, closing the made-operand gap).
 #[test]
 fn pragma_operand_from_a_parameter() {
     let src = "#define PR(x) _Pragma(x)\n#define PS(x) _Pragma(#x)\n\
@@ -386,13 +485,13 @@ fn pragma_operand_from_a_parameter() {
         let v = one("\"once\"", 0);
         assert_eq!(v, [(None, Fate::Directive { exp: Some(pr) })]);
         // `PS`: `#x` makes the literal, which the pragma consumes; the made
-        // token's own fate is the known gap (not a written token's fate).
+        // token's own fate is `Directive { exp: Some(ps) }` (WP-4972).
         let ps = invoked(&one("_Pragma", 1));
         assert_ne!(pr, ps);
         let v = one("GCC", 0);
         let [(None, Fate::Stringized { made })] = v[..] else { panic!("{v:?}") };
         let m: Vec<Fate> = rec.fates_of_made(sm, made).collect();
-        assert_eq!(m, [Fate::Unrecorded], "the gap is closed: expect Directive {{ {ps:?} }}");
+        assert_eq!(m, [Fate::Directive { exp: Some(ps) }]);
         // Nothing is unrecorded, and the closed world holds.
         for needle in ["\"once\"", "GCC", "diagnostic", "push", "_Pragma"] {
             for n in 0..src.matches(needle).count() {
