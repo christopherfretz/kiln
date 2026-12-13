@@ -287,6 +287,7 @@ struct TypoSpec {
 /// encounters a prior candidate with non-identical constraints (WP-4386).
 #[derive(Debug)]
 pub(crate) struct PendingFriendCmp {
+    pub(crate) old_depth: u16,
     pub(crate) old_params: Vec<DeclId>,
     pub(crate) new_params: Vec<DeclId>,
     pub(crate) req: Option<ExprId>,

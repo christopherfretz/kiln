@@ -486,12 +486,10 @@ impl Substituter<'_, '_, '_> {
             self.sema.ast.decls.lexical_ctx(pattern).or_else(|| self.sema.ast.decls.lexical_ctx(t));
         let trailing = self.sema.ast.templates.trailing_requires.get(pattern).copied();
         let apart = self.sema.constraints_name_enclosing(info.params, trailing, enclosing);
-        let has_constraints = ol.requires.is_some()
-            || trailing.is_some()
-            || old
-                .iter()
-                .any(|&p| self.sema.ast.template_parm(p).and_then(|i| i.constraint).is_some());
+        let has_constraints =
+            trailing.is_some() || self.sema.param_list_has_constraints(info.params, 0);
         let pending = (!apart && has_constraints).then(|| crate::PendingFriendCmp {
+            old_depth: ol.depth,
             old_params: old.clone(),
             new_params: params.clone(),
             req: ol.requires,
