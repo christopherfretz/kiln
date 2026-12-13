@@ -468,7 +468,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// selected-constructor rows at direct-init/mem-init/default-init places.
 /// Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
 /// diagnostic id, which changes only the schema hash.
-pub(crate) const FORMAT_VERSION: u32 = 328;
+/// Version 329 (WP-5216) adds `ColdExprData::copy_origin` (`ColdMap<ExprId,
+/// ExprId>`) to `ExprArena` carrying copy-origin provenance for expressions
+/// rebuilt from a pattern friend.
+pub(crate) const FORMAT_VERSION: u32 = 329;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -2030,10 +2030,20 @@ pub(super) struct BodyState {
     /// carry `PatternNode::Expr` through `NodeRec::Decl` without moving
     /// NTTP defaults out of `img.texprs` (WP-5035).
     pub(super) nttp_sect_defaults: FxHashMap<ExprId, u32>,
+    /// Per `img.texprs` section: sorted `(source_expr, local_idx)` pairs for
+    /// carrying `ColdExprData::copy_origin` across `img.texprs` (WP-5216).
+    pub(super) texpr_exprs: Vec<Vec<(ExprId, u32)>>,
     emap: FxHashMap<ExprId, u32>,
     smap: FxHashMap<StmtId, u32>,
     cmap: FxHashMap<ConstValueId, u32>,
     strmap: FxHashMap<StringLitId, u32>,
+}
+
+impl BodyState {
+    /// Carried `img.bodies.exprs` map (`source_expr -> local_idx`).
+    pub(super) fn body_expr_map(&self) -> &FxHashMap<ExprId, u32> {
+        &self.emap
+    }
 }
 
 /// A field value on the writer's side, before translation.
@@ -2751,8 +2761,9 @@ impl Writer<'_, '_, '_> {
     /// The section of expression `e`, held by a type or a template
     /// argument (WP-1300): written with its own records, constants and
     /// strings, so the image's bodies (perhaps mid-walk) stay as they
-    /// were. Its root is its last expression.
-    pub(super) fn texpr_section(&mut self, e: ExprId) -> W<Bodies> {
+    /// were. Its root is its last expression. Also returns the section's
+    /// `(source_expr, local_idx)` map sorted by `local_idx` (WP-5216).
+    pub(super) fn texpr_section(&mut self, e: ExprId) -> W<(Bodies, Vec<(ExprId, u32)>)> {
         if self.bs.texpr >= 8 {
             return Err("an expression in a type nested too deeply");
         }
@@ -2771,13 +2782,16 @@ impl Writer<'_, '_, '_> {
         let r = self.walk(Node::E(e));
         let bs = &mut self.bs;
         bs.texpr -= 1;
-        (bs.emap, bs.smap, bs.cmap, bs.strmap) = saved;
+        let section_emap = std::mem::replace(&mut bs.emap, saved.0);
+        (bs.smap, bs.cmap, bs.strmap) = (saved.1, saved.2, saved.3);
         let b = std::mem::replace(&mut self.img.bodies, bodies);
         let i = r?;
         if !b.stmts.is_empty() || i as usize + 1 != b.exprs.len() {
             return Err("a statement in an expression in a type");
         }
-        Ok(b)
+        let mut pairs: Vec<(ExprId, u32)> = section_emap.into_iter().collect();
+        pairs.sort_unstable_by_key(|&(_, idx)| idx);
+        Ok((b, pairs))
     }
 
     pub(super) fn expr_word(&self, e: ExprId) -> W<u32> {
@@ -3929,8 +3943,9 @@ impl Sema<'_, '_> {
 
     /// Builds expression section `b` of a type or a template argument
     /// (WP-1300, [`super::exprs`]): no statements or requires-expressions;
-    /// a parameter is one built so far (WP-1343); returns its root, the
-    /// last expression.
+    /// a parameter is one built so far (WP-1343); returns `(root, ebase)`
+    /// where `root` is the last expression and `ebase` is the first allocated
+    /// raw `ExprId` for the section.
     pub(super) fn image_texpr_section(
         &mut self,
         img: &Image,
@@ -3938,7 +3953,7 @@ impl Sema<'_, '_> {
         ids: &[DeclId],
         b: &Bodies,
         main: &super::Locs,
-    ) -> Option<ExprId> {
+    ) -> Option<(ExprId, u32)> {
         let (consts, strs) = self.image_consts_strs(img, b, tys, ids);
         let built = Built {
             ebase: self.ast.exprs.len() as u32 + 1,
@@ -3951,7 +3966,7 @@ impl Sema<'_, '_> {
             self.image_expr_rec(img, tys, ids, &[], &built, &strs, main, e, i, &mut vals);
         }
         let n = u32::try_from(b.exprs.len().checked_sub(1)?).ok()?;
-        Some(built.expr(n))
+        Some((built.expr(n), built.ebase))
     }
 
     /// One token's slot value.

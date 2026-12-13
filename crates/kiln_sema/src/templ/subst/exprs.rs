@@ -127,8 +127,14 @@ impl Substituter<'_, '_, '_> {
             ExprKind::ParenExpr => {
                 let o = self.constraint_expr(self.sema.ast.exprs.operand(e))?;
                 let end = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let r = self.sema.act_on_paren(o, n.loc(), end);
                 self.inherit_written_extent(e, r);
+                if let Some(before) = before
+                    && r != e
+                {
+                    self.record_expr_copy_origin(r, e, before);
+                }
                 Ok(r)
             }
             ExprKind::BinaryOperator
@@ -138,14 +144,221 @@ impl Substituter<'_, '_, '_> {
                 let [l, r] = self.sema.ast.exprs.operands(e);
                 let l = self.constraint_expr(l)?;
                 let r = self.constraint_expr(r)?;
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let x = self.sema.act_on_constraint_binary(op, l, r, n.loc());
                 self.inherit_written_extent(e, x);
                 if self.sema.is_err_expr(x) {
                     return Err(SubstFail);
                 }
+                if let Some(before) = before
+                    && x != e
+                {
+                    self.record_expr_copy_origin(x, e, before);
+                }
                 Ok(x)
             }
             _ => self.expr(e),
+        }
+    }
+
+    /// Stamps `root` (rebuilt from pattern expression `orig` after arena
+    /// length `before`) and any newly synthesized child wrappers in
+    /// `root`'s subtree (`id > before` with no `copy_origin` yet) with their
+    /// root original in the pattern friend (WP-5216).
+    ///
+    /// Single-operand implicit wrappers (such as `ImplicitCastExpr` or
+    /// `ConstantExpr` synthesized when an operand becomes non-dependent)
+    /// inherit the inner operand's `copy_origin` when one exists, falling back
+    /// to `orig` otherwise so `copy_origin` always points to the pattern
+    /// friend's own written expression.
+    pub(crate) fn record_expr_copy_origin(&mut self, root: ExprId, orig: ExprId, before: usize) {
+        self.sema.ast.exprs.record_copy_origin(root, orig);
+        let mut stack = Vec::new();
+        self.sema.ast.exprs.children_into(root, &self.sema.ast.lists, &mut stack);
+        if self.sema.ast.exprs.get(root).kind() == ExprKind::InitListExpr
+            && let Some(syn) = self.sema.ast.exprs.syntactic_list(root)
+        {
+            stack.push(syn);
+        }
+        while let Some(k) = stack.pop() {
+            if k.index() as usize <= before {
+                continue;
+            }
+            if self.sema.ast.exprs.copy_origin(k).is_some() {
+                continue;
+            }
+            let target = self.wrapper_inner_origin(k).unwrap_or(orig);
+            self.sema.ast.exprs.record_copy_origin(k, target);
+            self.sema.ast.exprs.children_into(k, &self.sema.ast.lists, &mut stack);
+            if self.sema.ast.exprs.get(k).kind() == ExprKind::InitListExpr
+                && let Some(syn) = self.sema.ast.exprs.syntactic_list(k)
+            {
+                stack.push(syn);
+            }
+        }
+    }
+
+    /// Stamps a newly resolved callee expression built inside `act_on_call` /
+    /// `rebuild_explicit_object_call` (`id > before` with no `copy_origin`
+    /// yet) with its counterpart in `pat_callee`, so the enclosing `CallExpr`
+    /// does not overwrite the callee's origin (WP-5216).
+    fn stamp_rebuilt_call_callee(
+        &mut self,
+        root: ExprId,
+        transient_callee: Option<ExprId>,
+        pat_callee: ExprId,
+        before: usize,
+    ) {
+        let rk = self.sema.ast.exprs.get(root).kind();
+        if !matches!(
+            rk,
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
+        ) {
+            return;
+        }
+        let mut cur_r = self.sema.ast.exprs.callee(root);
+        let mut cur_p = pat_callee;
+        loop {
+            let ck = self.sema.ast.exprs.get(cur_r).kind();
+            if ck == ExprKind::ImplicitCastExpr {
+                cur_r = self.sema.ast.exprs.operand(cur_r);
+                continue;
+            }
+            let pk = self.sema.ast.exprs.get(cur_p).kind();
+            if pk == ExprKind::ImplicitCastExpr {
+                cur_p = self.sema.ast.exprs.operand(cur_p);
+                continue;
+            }
+            if ck == ExprKind::ParenExpr && pk == ExprKind::ParenExpr {
+                if cur_r.index() as usize > before
+                    && self.sema.ast.exprs.copy_origin(cur_r).is_none()
+                {
+                    self.sema.ast.exprs.record_copy_origin(cur_r, cur_p);
+                }
+                cur_r = self.sema.ast.exprs.operand(cur_r);
+                cur_p = self.sema.ast.exprs.operand(cur_p);
+                continue;
+            }
+            if ck == ExprKind::ParenExpr {
+                cur_r = self.sema.ast.exprs.operand(cur_r);
+                continue;
+            }
+            if pk == ExprKind::ParenExpr {
+                cur_p = self.sema.ast.exprs.operand(cur_p);
+                continue;
+            }
+            break;
+        }
+        if cur_r.index() as usize > before && self.sema.ast.exprs.copy_origin(cur_r).is_none() {
+            self.sema.ast.exprs.record_copy_origin(cur_r, cur_p);
+        }
+        // If overload resolution replaced a transient ADL `UnresolvedLookupExpr`
+        // carrier with a resolved `DeclRefExpr` / `MemberExpr`, drop the
+        // discarded carrier's `copy_origin` entry so `ColdExprData::copy_origin`
+        // stays restricted to attached expressions.
+        if let Some(t) = transient_callee {
+            let mut u = t;
+            while self.sema.ast.exprs.get(u).kind() == ExprKind::ParenExpr {
+                u = self.sema.ast.exprs.operand(u);
+            }
+            if u != cur_r && self.sema.ast.exprs.get(u).kind() == ExprKind::UnresolvedLookupExpr {
+                self.sema.ast.exprs.cold.copy_origin.remove(u);
+                if t != u {
+                    self.sema.ast.exprs.cold.copy_origin.remove(t);
+                }
+            }
+        }
+    }
+
+    /// Stamps newly built `InitListExpr` nodes in `root`'s subtree
+    /// (`id > before` with no `copy_origin` yet) with their counterpart
+    /// pattern `InitListExpr` in `pat_list` (matching nested lists by
+    /// `(lbrace, rbrace)` and falling back to `pat_list` for the outermost
+    /// list; WP-5216).
+    pub(super) fn stamp_rebuilt_init_list(
+        &mut self,
+        root: ExprId,
+        pat_list: ExprId,
+        before: usize,
+    ) {
+        let mut pat_lists: Vec<(Loc, Loc, ExprId)> = Vec::new();
+        {
+            let ex = &self.sema.ast.exprs;
+            let lists = &self.sema.ast.lists;
+            let mut pstack = vec![pat_list];
+            while let Some(p) = pstack.pop() {
+                if ex.get(p).kind() == ExprKind::InitListExpr {
+                    let loc = ex.get(p).loc();
+                    let end = ex.end_loc(p).unwrap_or(loc);
+                    pat_lists.push((loc, end, p));
+                    if let Some(syn) = ex.syntactic_list(p) {
+                        pstack.push(syn);
+                    }
+                }
+                ex.children_into(p, lists, &mut pstack);
+            }
+        }
+        let mut stack = vec![root];
+        while let Some(k) = stack.pop() {
+            if k.index() as usize <= before {
+                continue;
+            }
+            if self.sema.ast.exprs.get(k).kind() == ExprKind::InitListExpr {
+                let loc = self.sema.ast.exprs.get(k).loc();
+                let end = self.sema.ast.exprs.end_loc(k).unwrap_or(loc);
+                let matched = pat_lists
+                    .iter()
+                    .find(|&&(pl, pe, _)| pl == loc && pe == end)
+                    .or_else(|| pat_lists.iter().find(|&&(pl, _, _)| pl == loc))
+                    .map_or(pat_list, |&(_, _, p)| p);
+                if self.sema.ast.exprs.copy_origin(k).is_none() {
+                    self.sema.ast.exprs.record_copy_origin(k, matched);
+                }
+                if let Some(syn) = self.sema.ast.exprs.syntactic_list(k) {
+                    stack.push(syn);
+                }
+            }
+            self.sema.ast.exprs.children_into(k, &self.sema.ast.lists, &mut stack);
+        }
+    }
+
+    /// Stamps a newly built `CXXParenListInitExpr` in `root`'s subtree
+    /// (`id > before` with no `copy_origin` yet) with `pat_paren` (WP-5216).
+    fn stamp_rebuilt_paren_list(&mut self, root: ExprId, pat_paren: ExprId, before: usize) {
+        let mut stack = vec![root];
+        while let Some(k) = stack.pop() {
+            if k.index() as usize <= before {
+                continue;
+            }
+            if self.sema.ast.exprs.get(k).kind() == ExprKind::CXXParenListInitExpr
+                && self.sema.ast.exprs.copy_origin(k).is_none()
+            {
+                self.sema.ast.exprs.record_copy_origin(k, pat_paren);
+                continue;
+            }
+            self.sema.ast.exprs.children_into(k, &self.sema.ast.lists, &mut stack);
+        }
+    }
+
+    /// If `e` is a chain of single-operand implicit wrappers around an
+    /// expression that already carries a `copy_origin`, returns that inner
+    /// origin.
+    fn wrapper_inner_origin(&self, mut e: ExprId) -> Option<ExprId> {
+        let ex = &self.sema.ast.exprs;
+        loop {
+            match ex.get(e).kind() {
+                ExprKind::ImplicitCastExpr
+                | ExprKind::ConstantExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ExprWithCleanups => {
+                    e = ex.operand(e);
+                    if let Some(o) = ex.copy_origin(e) {
+                        return Some(o);
+                    }
+                }
+                _ => return None,
+            }
         }
     }
 
@@ -234,16 +447,22 @@ impl Substituter<'_, '_, '_> {
             }
             // A temporary the pattern's declaration extended is copied
             // for the instantiated one (WP-3271).
-            let e = match self.extending_init {
+            let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+            let e2 = match self.extending_init {
                 0 => e,
                 _ => self.sema.unshare_temporaries(e).unwrap_or(e),
             };
-            self.sema.mark_shared_expr_referenced(e);
-            self.sema.note_shared_consteval_only(e);
-            self.sema.note_shared_throws(e);
-            self.sema.reissue_designator_warnings(e);
-            self.sema.note_shared_temporaries(e);
-            return Ok(e);
+            if let Some(before) = before
+                && e2 != e
+            {
+                self.record_expr_copy_origin(e2, e, before);
+            }
+            self.sema.mark_shared_expr_referenced(e2);
+            self.sema.note_shared_consteval_only(e2);
+            self.sema.note_shared_throws(e2);
+            self.sema.reissue_designator_warnings(e2);
+            self.sema.note_shared_temporaries(e2);
+            return Ok(e2);
         }
         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
         self.sema.subst_expr_depth += 1;
@@ -271,6 +490,7 @@ impl Substituter<'_, '_, '_> {
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
+        let copy_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -289,6 +509,11 @@ impl Substituter<'_, '_, '_> {
         };
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
+            if let Some(before) = copy_before
+                && r != e
+            {
+                self.record_expr_copy_origin(r, e, before);
+            }
             self.inherit_written_extent(e, r);
             if r != e
                 && self.sema.ast.written_refs.subst_keys_on()
@@ -640,21 +865,40 @@ impl Substituter<'_, '_, '_> {
             }
             if let Some(p) = self.braced_pattern(x) {
                 let ellipsis = self.sema.ast.exprs.get(x).loc();
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 match self.expand_expr_pattern(p, Some(ellipsis), false, |s| s.init_list(p))? {
                     crate::templ::pack::Expansion::Elements(ls) => {
-                        out.extend(ls.into_iter().map(|il| self.sema.act_on_braced_arg(il)));
+                        for il in ls {
+                            let arg = self.sema.act_on_braced_arg(il);
+                            if let Some(before) = before {
+                                self.stamp_rebuilt_init_list(arg, p, before);
+                            }
+                            out.push(arg);
+                        }
                     }
                     crate::templ::pack::Expansion::Unexpanded(il) => {
                         let e = self.sema.act_on_braced_arg(il);
-                        out.push(self.sema.act_pack_expansion(e, ellipsis));
+                        if let Some(before) = before {
+                            self.stamp_rebuilt_init_list(e, p, before);
+                        }
+                        let pe = self.sema.act_pack_expansion(e, ellipsis);
+                        if self.record_copy_origins && pe != x {
+                            self.sema.ast.exprs.record_copy_origin(pe, x);
+                        }
+                        out.push(pe);
                     }
                 }
                 continue;
             }
             match self.braced_source(x) {
                 Some(b) => {
+                    let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                     let il = self.braced_list(b)?;
-                    out.push(self.sema.act_on_braced_arg(il));
+                    let arg = self.sema.act_on_braced_arg(il);
+                    if let Some(before) = before {
+                        self.stamp_rebuilt_init_list(arg, b, before);
+                    }
+                    out.push(arg);
                 }
                 None => out.extend(self.expand_exprs(&[x])?),
             }
@@ -932,11 +1176,15 @@ impl Substituter<'_, '_, '_> {
                     let at = ex(self).get(named).loc();
                     let lparen = self.sema.begin_loc(callee);
                     let trapped = self.sema.sfinae_errors();
+                    let call_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                     let r = self.recovering_call(e, |s| {
                         s.sema.with_selection_place(callee_place, |sema| {
                             sema.rebuild_explicit_object_call(m, at, &args, lparen, end)
                         })
                     });
+                    if let Some(before) = call_before {
+                        self.stamp_rebuilt_call_callee(r, Some(callee), pat_callee, before);
+                    }
                     if watched {
                         self.sema.ast.written_refs.unwatch_spec_last(callee_peeled);
                     }
@@ -949,11 +1197,15 @@ impl Substituter<'_, '_, '_> {
                 // callee begins.
                 let lparen = self.sema.begin_loc(callee);
                 let trapped = self.sema.sfinae_errors();
+                let call_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let r = self.recovering_call(e, |s| {
                     s.sema.with_selection_place(callee_place, |sema| {
                         sema.act_on_call(callee, &args, lparen, end)
                     })
                 });
+                if let Some(before) = call_before {
+                    self.stamp_rebuilt_call_callee(r, Some(callee), pat_callee, before);
+                }
                 if watched {
                     self.sema.ast.written_refs.unwatch_spec_last(callee_peeled);
                 }
@@ -983,7 +1235,17 @@ impl Substituter<'_, '_, '_> {
                     None => Err(SubstFail),
                 }
             }
-            ExprKind::CXXOperatorCallExpr => self.subst_operator_call_expr(e, loc, end),
+            ExprKind::CXXOperatorCallExpr => {
+                let pat_op_callee = ex(self).callee(e);
+                let op_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                let r = self.subst_operator_call_expr(e, loc, end)?;
+                if let Some(before) = op_before
+                    && self.sema.ast.exprs.get(r).kind() == ExprKind::CXXOperatorCallExpr
+                {
+                    self.stamp_rebuilt_call_callee(r, None, pat_op_callee, before);
+                }
+                Ok(r)
+            }
             // [over.match.oper]/3.4, /8: a comparison rewritten to `==`
             // or `<=>` (P2468's `==`/`!=` rules included) is formed again
             // from the operator and the two operands as written, so the
@@ -1123,7 +1385,12 @@ impl Substituter<'_, '_, '_> {
                         p = ex(self).operand(p);
                     }
                     if ex(self).get(p).kind() == ExprKind::CXXParenListInitExpr {
-                        return self.paren_list_init(p, ty, loc, end, cast_place);
+                        let pl_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                        let r = self.paren_list_init(p, ty, loc, end, cast_place)?;
+                        if let Some(before) = pl_before {
+                            self.stamp_rebuilt_paren_list(r, p, before);
+                        }
+                        return Ok(r);
                     }
                 }
                 // `T{...}` of an aggregate with a non-trivial destructor
@@ -1133,10 +1400,15 @@ impl Substituter<'_, '_, '_> {
                     p = ex(self).operand(p);
                 }
                 if self.sema.ast.exprs.get(p).kind() == ExprKind::InitListExpr {
+                    let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                     let l = self.init_list(p)?;
-                    return Ok(self
+                    let r = self
                         .sema
-                        .with_selection_place(cast_place, |s| s.act_on_list_cast(ty, &l, loc)));
+                        .with_selection_place(cast_place, |s| s.act_on_list_cast(ty, &l, loc));
+                    if let Some(before) = il_before {
+                        self.stamp_rebuilt_init_list(r, p, before);
+                    }
+                    return Ok(r);
                 }
                 let o = self.expr(o)?;
                 Ok(self
@@ -1156,6 +1428,8 @@ impl Substituter<'_, '_, '_> {
                 // The type as written (`T[]` for a list-completed bound,
                 // spec/ast.md §5.11): its sugar reaches the instance.
                 let ty = self.written_expr_ty(ex(self).compound_literal_written_type(e), e, loc)?;
+                let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                let pat_il = (ex(self).get(p).kind() == ExprKind::InitListExpr).then_some(p);
                 let l = match ex(self).get(p).kind() {
                     ExprKind::InitListExpr => self.init_list(p)?,
                     ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
@@ -1173,9 +1447,13 @@ impl Substituter<'_, '_, '_> {
                 let lit_place = Some(self.sema.expr_type_performer(e).unwrap_or(
                     crate::performer::Performer::unswept(crate::performer::SiteKind::TypeHead),
                 ));
-                Ok(self
+                let r = self
                     .sema
-                    .with_selection_place(lit_place, |s| s.act_on_compound_literal(ty, &l, loc)))
+                    .with_selection_place(lit_place, |s| s.act_on_compound_literal(ty, &l, loc));
+                if let (Some(before), Some(pat_il)) = (il_before, pat_il) {
+                    self.stamp_rebuilt_init_list(r, pat_il, before);
+                }
+                Ok(r)
             }
             ExprKind::BuiltinBitCastExpr => {
                 // WP-074: `__builtin_bit_cast(T, e)` (a dependent one keeps
@@ -1459,8 +1737,13 @@ impl Substituter<'_, '_, '_> {
                 let o = ex(self).coawait_operand(e, &self.sema.ast.lists);
                 let o = match self.braced_source(o) {
                     Some(b) => {
+                        let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                         let l = self.braced_list(b)?;
-                        self.sema.act_on_braced_arg(l)
+                        let arg = self.sema.act_on_braced_arg(l);
+                        if let Some(before) = il_before {
+                            self.stamp_rebuilt_init_list(arg, b, before);
+                        }
+                        arg
                     }
                     None => self.expr(o)?,
                 };
@@ -1552,8 +1835,13 @@ impl Substituter<'_, '_, '_> {
             // A braced-init-list template argument (P2308R1): substituted
             // and kept as written until it initializes the parameter.
             ExprKind::InitListExpr if n.ty() == QualType::VOID => {
+                let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let l = self.init_list(e)?;
-                Ok(self.sema.act_on_braced_template_arg(&l))
+                let r = self.sema.act_on_braced_template_arg(&l);
+                if let Some(before) = il_before {
+                    self.stamp_rebuilt_init_list(r, e, before);
+                }
+                Ok(r)
             }
             // A semantic braced-init-list reached outside an initializer
             // the substitution rebuilds itself: an element of a
@@ -1564,8 +1852,13 @@ impl Substituter<'_, '_, '_> {
             // in the definition, and the enclosing `RecoveryExpr` is never
             // analyzed again.
             ExprKind::InitListExpr => {
+                let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let l = self.init_list(e)?;
-                Ok(self.sema.dependent_init_list(&l))
+                let r = self.sema.dependent_init_list(&l);
+                if let Some(before) = il_before {
+                    self.stamp_rebuilt_init_list(r, e, before);
+                }
+                Ok(r)
             }
             // The default member initializer of a field an initialization
             // used (clang `TransformCXXDefaultInitExpr`), reached as an
@@ -1765,9 +2058,13 @@ impl Substituter<'_, '_, '_> {
             && let Some(src) = self.braced_source(r)
         {
             let l = self.expr(l)?;
+            let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
             let il = self.braced_list(src)?;
             let trapped = self.sema.sfinae_errors();
             let x = self.sema.act_on_assign_list(b, l, &il, loc);
+            if let Some(before) = il_before {
+                self.stamp_rebuilt_init_list(x, src, before);
+            }
             if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(x) {
                 self.sema.note_written_oper_attempt_failure(e);
             }
@@ -2562,11 +2859,15 @@ impl Substituter<'_, '_, '_> {
             if let [x] = items[..]
                 && self.sema.ast.exprs.get(x).kind() == ExprKind::InitListExpr
             {
+                let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let il = self.init_list(x)?;
                 let trapped = self.sema.sfinae_errors();
                 let r = self
                     .sema
                     .with_selection_place(construct_place, |s| s.act_on_list_cast(ty, &il, loc));
+                if let Some(before) = il_before {
+                    self.stamp_rebuilt_init_list(r, x, before);
+                }
                 if self.sema.sfinae_errors() > trapped {
                     self.written_expr_scope(e, loc, |s| {
                         let at = s.written(crate::templ::written::WrittenKey::Type(written), loc);
@@ -2687,10 +2988,16 @@ impl Substituter<'_, '_, '_> {
             constraint_arg_locs: Vec::new(),
             parenthesized: false,
         };
+        let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+        let pat_il =
+            x.init.filter(|&i| self.sema.ast.exprs.get(i).kind() == ExprKind::InitListExpr);
         let init = self.new_initializer(e, x.init, loc)?;
         let global = n.has(ExprFlags::GLOBAL);
         let trapped = self.sema.sfinae_errors();
         let r = self.sema.act_on_cxx_new(global, loc, placement, tid, init, end, new_place);
+        if let (Some(before), Some(pat_il)) = (il_before, pat_il) {
+            self.stamp_rebuilt_init_list(r, pat_il, before);
+        }
         if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(r) {
             self.sema.note_written_oper_attempt_failure(e);
         }
@@ -4648,6 +4955,7 @@ impl Substituter<'_, '_, '_> {
         } else {
             crate::written_specs::CarryLookupMark::default()
         };
+        let copy_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
         let r = if is_ule
             && (self.written_locs || self.leading_occurrences.is_some())
             && self.writes_template_args(c)
@@ -4660,6 +4968,11 @@ impl Substituter<'_, '_, '_> {
             self.callee_node(c)
         };
         if let Ok(r) = r {
+            if let Some(before) = copy_before
+                && r != c
+            {
+                self.record_expr_copy_origin(r, c, before);
+            }
             self.inherit_written_extent(c, r);
         }
         if let Some(errors) = written {
@@ -5382,11 +5695,15 @@ impl Substituter<'_, '_, '_> {
     ) -> SubstResult<ExprId> {
         let l = self.expr(l)?;
         if op.is_assignment() && self.sema.ast.exprs.get(r).kind() == ExprKind::InitListExpr {
+            let il_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
             let il = self.init_list(r)?;
             let place = self.sema.expr_row_performer(e);
             let trapped = self.sema.sfinae_errors();
             let x =
                 self.sema.with_selection_place(place, |s| s.act_on_assign_list(op, l, &il, loc));
+            if let Some(before) = il_before {
+                self.stamp_rebuilt_init_list(x, r, before);
+            }
             if self.sema.sfinae_errors() > trapped && !self.sema.is_err_expr(x) {
                 self.sema.note_written_oper_attempt_failure(e);
             }

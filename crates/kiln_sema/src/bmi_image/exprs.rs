@@ -33,6 +33,7 @@
 //! parameter or a local declaration: the importer builds types before
 //! them (such a type keeps falling back).
 
+use kiln_ast::ids::RawId;
 use kiln_ast::types::{
     BuiltinType, ExcSpec, ExprOperand, FuncProto, NoexceptValue, TemplateArg, TypeKind,
     TypeOfOperand, TypeView, VectorKind,
@@ -437,9 +438,10 @@ pub(super) fn texpr_locs(img: &Image, out: &mut Vec<u32>) {
 impl Writer<'_, '_, '_> {
     /// The section of expression `e` (an index into `Image::texprs`).
     pub(super) fn texpr(&mut self, e: ExprId) -> W<u32> {
-        let b = self.texpr_section(e)?;
+        let (b, pairs) = self.texpr_section(e)?;
         let i = u32::try_from(self.img.texprs.len()).map_err(|_| "too many expressions")?;
         self.img.texprs.push(b);
+        self.bs.texpr_exprs.push(pairs);
         Ok(i)
     }
 
@@ -598,7 +600,8 @@ enum Sec {
     Unbuilt,
     /// Being built, or failed.
     Pending,
-    Built(ExprId),
+    /// `(root, ebase)` where `ebase` is the first allocated raw `ExprId`.
+    Built(ExprId, u32),
 }
 
 /// The importer's sections while one image is built.
@@ -641,8 +644,11 @@ impl TexprState {
             pending_defaults: _,
         } = self;
         for s in built {
-            if let Sec::Built(e) = *s {
-                assert!(e.index() <= limit, "dangling ExprId {e:?} in TexprState::built");
+            if let Sec::Built(e, ebase) = *s {
+                assert!(
+                    e.index() <= limit && ebase <= limit,
+                    "dangling ExprId ({e:?}, ebase={ebase}) > {limit} in TexprState::built"
+                );
             }
         }
     }
@@ -701,8 +707,8 @@ impl Sema<'_, '_> {
             {
                 let root = self.image_texpr_section(img, tys, ids, b, &locs);
                 self.image_texprs.locs = Some(locs);
-                if let Some(r) = root {
-                    self.image_texprs.built[k] = Sec::Built(r);
+                if let Some((r, ebase)) = root {
+                    self.image_texprs.built[k] = Sec::Built(r, ebase);
                 }
             }
         }
@@ -712,7 +718,16 @@ impl Sema<'_, '_> {
     /// The root of section `i`, once built.
     pub(super) fn image_texpr(&self, i: u32) -> Option<ExprId> {
         match self.image_texprs.built.get(i as usize) {
-            Some(&Sec::Built(e)) => Some(e),
+            Some(&Sec::Built(e, _)) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Expression `idx` inside already-built section `sec` of `img.texprs`
+    /// (WP-5216).
+    pub(super) fn image_texpr_expr(&self, sec: u32, idx: u32) -> Option<ExprId> {
+        match self.image_texprs.built.get(sec as usize) {
+            Some(&Sec::Built(_, ebase)) => ExprId::from_raw(ebase + idx),
             _ => None,
         }
     }

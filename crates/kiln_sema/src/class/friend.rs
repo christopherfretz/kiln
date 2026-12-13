@@ -2429,8 +2429,9 @@ impl Sema<'_, '_> {
                         } else if self.pending_friend_cmp_needs_subst(&decl_map, &[])
                             && self.constraints_shape_compatible(Some(own), None, Some(head), None)
                         {
-                            self.ensure_friend_cmp_constraints();
-                            self.heads_equivalent(own, head)
+                            self.with_pending_friend_cmp_constraints(|s| {
+                                s.heads_equivalent(own, head)
+                            })
                         } else {
                             false
                         }

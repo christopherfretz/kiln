@@ -325,13 +325,22 @@ impl Substituter<'_, '_, '_> {
             }
             StmtKind::NullStmt => Ok(self.sema.act_on_null_stmt(loc)),
             StmtKind::ExprStmt => {
-                let e = self.sema.ast.stmts.expr_stmt_expr(s);
-                let last = self.stmt_expr_result == Some(e);
-                let e = self.expr(e)?;
-                if last {
-                    return Ok(self.sema.act_on_stmt_expr_result(e));
+                let pat_e = self.sema.ast.stmts.expr_stmt_expr(s);
+                let last = self.stmt_expr_result == Some(pat_e);
+                let e = self.expr(pat_e)?;
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                let stmt = if last {
+                    self.sema.act_on_stmt_expr_result(e)
+                } else {
+                    self.sema.act_on_expr_stmt(e)
+                };
+                if let Some(before) = before {
+                    let re = self.sema.ast.stmts.expr_stmt_expr(stmt);
+                    if re != pat_e && re.index() as usize > before {
+                        self.record_expr_copy_origin(re, pat_e, before);
+                    }
                 }
-                Ok(self.sema.act_on_expr_stmt(e))
+                Ok(stmt)
             }
             StmtKind::DeclStmt => {
                 let ds: Vec<DeclId> = self
@@ -415,11 +424,31 @@ impl Substituter<'_, '_, '_> {
                 // construction, WP-067b; a `std::initializer_list` over its
                 // backing array).
                 if let Some(b) = v.and_then(|v| self.braced_source(v)) {
+                    let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                     let l = self.braced_list(b)?;
-                    return Ok(self.sema.act_on_return_list(&l, loc));
+                    let stmt = self.sema.act_on_return_list(&l, loc);
+                    if let Some(before) = before
+                        && let Some(rv) = self.sema.ast.stmts.return_value(stmt)
+                    {
+                        self.stamp_rebuilt_init_list(rv, b, before);
+                        if rv != b && rv.index() as usize > before {
+                            self.record_expr_copy_origin(rv, b, before);
+                        }
+                    }
+                    return Ok(stmt);
                 }
-                let v = self.opt_expr(v.map(|v| self.without_cleanups(v)))?;
-                Ok(self.sema.act_on_return(v, loc))
+                let pat_v = v.map(|v| self.without_cleanups(v));
+                let v = self.opt_expr(pat_v)?;
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                let stmt = self.sema.act_on_return(v, loc);
+                if let (Some(before), Some(pat_v)) = (before, pat_v)
+                    && let Some(rv) = self.sema.ast.stmts.return_value(stmt)
+                    && rv != pat_v
+                    && rv.index() as usize > before
+                {
+                    self.record_expr_copy_origin(rv, pat_v, before);
+                }
+                Ok(stmt)
             }
             StmtKind::IfStmt => self.if_stmt(s),
             StmtKind::WhileStmt => {
@@ -757,6 +786,17 @@ impl Substituter<'_, '_, '_> {
         Ok((n.name().as_ident().ok_or(SubstFail)?, n.loc()))
     }
 
+    /// Stamp newly built statement-level expression wrappers (conditions,
+    /// return/expr-stmt conversions) with their pattern expression's origin.
+    fn stamp_stmt_expr(&mut self, built: ExprId, pat: Option<ExprId>, before: Option<usize>) {
+        if let (Some(before), Some(orig)) = (before, pat)
+            && built != orig
+            && built.index() as usize > before
+        {
+            self.record_expr_copy_origin(built, orig, before);
+        }
+    }
+
     /// `if` ([stmt.if]); for `if constexpr` only the taken branch is
     /// instantiated, the other becomes an empty compound statement as in
     /// clang (§5.5, [stmt.if]/2).
@@ -805,7 +845,9 @@ impl Substituter<'_, '_, '_> {
             };
             let c = c.ok_or(SubstFail)?;
             if kind == IfKind::Constexpr {
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let c = self.sema.act_on_constexpr_condition(c, loc);
+                self.stamp_stmt_expr(c, d.cond, before);
                 if self.sema.ast.exprs.get(c).kind() != ExprKind::ConstantExpr {
                     // Still value-dependent (an outer level is not yet
                     // substituted): both branches are kept, as written.
@@ -858,7 +900,9 @@ impl Substituter<'_, '_, '_> {
                 }
                 return Ok(built);
             }
+            let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
             let c = self.sema.act_on_condition_at(c, loc);
+            self.stamp_stmt_expr(c, d.cond, before);
             // clang's `TransformIfStmt` stops at a `then` branch that is
             // `StmtError`: the `else` branch of a statement whose `then`
             // branch failed is not instantiated (WP-826).

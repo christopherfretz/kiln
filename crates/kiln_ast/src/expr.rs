@@ -1671,6 +1671,12 @@ pub struct ColdExprData {
     /// preprocessor). Single-token literals are absent (their one location is
     /// the node's own `loc`).
     pub string_token_locs: ColdMap<ExprId, ListId>,
+    /// For an expression copied during friend instantiation (such as a
+    /// dependent operand in a friend's template head, return type, parameter
+    /// type, exception specification, qualifier, or head constraint), the
+    /// root original [`ExprId`] in the pattern friend (spec/ast.md §5.1,
+    /// §23.4.2; WP-5216). Never contains self-edges or transitive chains.
+    pub copy_origin: ColdMap<ExprId, ExprId>,
 }
 
 impl ColdExprData {
@@ -1703,6 +1709,7 @@ impl ColdExprData {
             fp_round,
             fp_env,
             string_token_locs,
+            copy_origin,
         } = self;
         macro_rules! rm {
             ($($m:ident),+ $(,)?) => {
@@ -1734,6 +1741,7 @@ impl ColdExprData {
             fp_round,
             fp_env,
             string_token_locs,
+            copy_origin,
         );
     }
 
@@ -1767,6 +1775,7 @@ impl ColdExprData {
             fp_round,
             fp_env,
             string_token_locs,
+            copy_origin,
         } = self;
         macro_rules! chk_keys {
             ($($m:ident),+ $(,)?) => {
@@ -1804,7 +1813,11 @@ impl ColdExprData {
             fp_round,
             fp_env,
             string_token_locs,
+            copy_origin,
         );
+        for (_, &v) in copy_origin.iter() {
+            assert!(v.index() <= limit, "dangling ExprId {v:?} > {limit} in copy_origin");
+        }
         for (_, &v) in syntactic_list.iter() {
             assert!(v.index() <= limit, "dangling ExprId {v:?} > {limit} in syntactic_list");
         }
@@ -2113,6 +2126,7 @@ impl Default for ColdExprData {
             fp_round: ColdMap::new("fp_round"),
             fp_env: ColdMap::new("fp_env"),
             string_token_locs: ColdMap::new("string_token_locs"),
+            copy_origin: ColdMap::new("copy_origin"),
         }
     }
 }
@@ -3303,6 +3317,30 @@ impl ExprArena {
         if let Some(&x) = cold.string_token_locs.get(e) {
             let _ = cold.string_token_locs.insert(id, x);
         }
+        if let Some(&x) = cold.copy_origin.get(e) {
+            let _ = cold.copy_origin.insert(id, x);
+        }
+    }
+
+    /// The root original expression in a pattern friend that `e` was copied
+    /// from during friend instantiation ([`ColdExprData::copy_origin`];
+    /// spec/ast.md §5.1, §23.4.2; WP-5216).
+    #[inline]
+    pub fn copy_origin(&self, e: ExprId) -> Option<ExprId> {
+        if self.cold.copy_origin.is_empty() {
+            return None;
+        }
+        self.cold.copy_origin.get(e).copied()
+    }
+
+    /// Records that `copy` is a copy of `origin` created during friend
+    /// instantiation, collapsing any transitive chain to `origin`'s root
+    /// original and ignoring self-edges (`copy == root`).
+    pub fn record_copy_origin(&mut self, copy: ExprId, origin: ExprId) {
+        let root = self.copy_origin(origin).unwrap_or(origin);
+        if copy != root {
+            let _ = self.cold.copy_origin.insert(copy, root);
+        }
     }
 
     /// The directed rounding mode of operation `e`
@@ -4323,6 +4361,7 @@ impl HeapSize for ExprArena {
         r.push(self.cold.fp_round.mem_row().prefixed("cold"));
         r.push(self.cold.fp_env.mem_row().prefixed("cold"));
         r.push(self.cold.string_token_locs.mem_row().prefixed("cold"));
+        r.push(self.cold.copy_origin.mem_row().prefixed("cold"));
         r
     }
 }
@@ -4553,7 +4592,7 @@ impl ExprArena {
             init_lists,
             news,
             lambdas: _,
-            cold: _,
+            cold,
             round_scope: _,
             fp_env_scope: _,
         } = self;
@@ -4578,6 +4617,16 @@ impl ExprArena {
             };
             if i as usize >= len {
                 return Err("expression side index out of range");
+            }
+        }
+        let max_expr = nodes.len() - 1;
+        for (copy, &orig) in cold.copy_origin.iter() {
+            if copy == orig
+                || copy.index() as usize > max_expr
+                || orig.index() as usize > max_expr
+                || cold.copy_origin.contains(orig)
+            {
+                return Err("bad expression copy origin");
             }
         }
         Ok(())
@@ -4674,4 +4723,54 @@ pub fn search_steps() -> Option<u64> {
 #[must_use]
 pub fn search_steps() -> Option<u64> {
     None
+}
+
+#[cfg(test)]
+mod copy_origin_tests {
+    use super::*;
+
+    #[test]
+    fn copy_origin_collapses_transitive_chains_and_check_restored_validates() {
+        let mut arena = ExprArena::new();
+        let mk = |arena: &mut ExprArena| {
+            arena.push(ExprNode::new(
+                ExprKind::CXXBoolLiteralExpr,
+                ValueCategory::PRValue,
+                ObjectKind::Ordinary,
+                ExprFlags::NONE,
+                ExprDeps::NONE,
+                1,
+                QualType::BOOL,
+                Loc::INVALID,
+                0,
+                0,
+            ))
+        };
+        let a = mk(&mut arena);
+        let b = mk(&mut arena);
+        let c = mk(&mut arena);
+
+        // Self-edge ignored.
+        arena.record_copy_origin(a, a);
+        assert_eq!(arena.copy_origin(a), None);
+
+        // b -> a, c -> b collapses c directly to a.
+        arena.record_copy_origin(b, a);
+        arena.record_copy_origin(c, b);
+        assert_eq!(arena.copy_origin(b), Some(a));
+        assert_eq!(arena.copy_origin(c), Some(a));
+        assert!(arena.check_restored().is_ok());
+
+        // Injecting a raw transitive edge fails check_restored.
+        arena.cold.copy_origin.remove(c);
+        let _ = arena.cold.copy_origin.insert(c, b);
+        assert!(arena.check_restored().is_err());
+
+        // Restoring c -> a and injecting a raw self-edge fails check_restored.
+        arena.cold.copy_origin.remove(c);
+        let _ = arena.cold.copy_origin.insert(c, a);
+        assert!(arena.check_restored().is_ok());
+        let _ = arena.cold.copy_origin.insert(a, a);
+        assert!(arena.check_restored().is_err());
+    }
 }

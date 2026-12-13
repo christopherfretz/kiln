@@ -139,8 +139,16 @@ impl Substituter<'_, '_, '_> {
                 if matches!(value, kiln_ast::types::NoexceptValue::Dependent(_))
                     || self.needs_rebuild(expr) =>
             {
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let e = self.constant_operand(expr)?;
-                self.sema.act_on_noexcept_spec(e, loc, loc)
+                let spec = self.sema.act_on_noexcept_spec(e, loc, loc);
+                if let Some(before) = before
+                    && let ExcSpec::NoexceptExpr { expr: c, .. } = spec
+                    && c != expr
+                {
+                    self.record_expr_copy_origin(c, expr, before);
+                }
+                spec
             }
             // [temp.inst]/14 (C++14 [except.spec]): the type-id-list of a
             // dynamic exception specification is substituted.

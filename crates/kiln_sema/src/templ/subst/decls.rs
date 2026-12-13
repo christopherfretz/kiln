@@ -1238,9 +1238,17 @@ impl Substituter<'_, '_, '_> {
             // invalid one drops the member ([temp.inst]/3, clang
             // `InstantiateExplicitSpecifier`), the declaration then sees
             // the converted constant.
+            let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
             match self.constant_operand(e).map(|e| (e, self.sema.resolve_explicit(e))) {
-                Ok((e, Ok(None))) => ds.explicit_expr = Some(e),
-                Ok((_, Ok(Some((c, _))))) => ds.explicit_expr = Some(c),
+                Ok((r, Ok(None))) => ds.explicit_expr = Some(r),
+                Ok((_, Ok(Some((c, _))))) => {
+                    if let Some(before) = before
+                        && c != e
+                    {
+                        self.record_expr_copy_origin(c, e, before);
+                    }
+                    ds.explicit_expr = Some(c);
+                }
                 Ok((_, Err(()))) | Err(_) => {
                     self.forget_pattern_params(d);
                     return Err(SubstFail);
@@ -2979,6 +2987,13 @@ impl Substituter<'_, '_, '_> {
 
     /// A friend declaration of the pattern ([temp.friend]).
     pub(crate) fn friend_decl(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
+        let saved_copy = std::mem::replace(&mut self.record_copy_origins, true);
+        let r = self.friend_decl_inner(d);
+        self.record_copy_origins = saved_copy;
+        r
+    }
+
+    fn friend_decl_inner(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
         let loc = self.sema.ast.decls.get(d).loc();
         let binding = self.sema.ast.friend_binding(d);
         let rule = binding.rule;

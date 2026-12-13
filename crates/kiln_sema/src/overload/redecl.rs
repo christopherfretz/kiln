@@ -504,9 +504,10 @@ impl Sema<'_, '_> {
         if self.pending_friend_cmp_needs_subst(&decl_map, &parm_types)
             && self.constraints_shape_compatible(old_head, old_req, new.head, new.requires)
         {
-            self.ensure_friend_cmp_constraints();
-            return old_head.zip(new.head).is_none_or(|(a, b)| self.heads_equivalent(a, b))
-                && self.opt_exprs_equivalent(old_req, new.requires);
+            return self.with_pending_friend_cmp_constraints(|s| {
+                old_head.zip(new.head).is_none_or(|(a, b)| s.heads_equivalent(a, b))
+                    && s.opt_exprs_equivalent(old_req, new.requires)
+            });
         }
         false
     }
@@ -761,6 +762,33 @@ impl Sema<'_, '_> {
         m
     }
 
+    /// Runs `f` with `self.friend_cmp_constraints` populated from
+    /// `self.pending_friend_cmp` if needed, rolling back any scratch
+    /// expressions built for the comparison when no persistent table retains
+    /// them (WP-5216).
+    pub(crate) fn with_pending_friend_cmp_constraints<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !self.friend_cmp_constraints.is_empty() || self.pending_friend_cmp.is_none() {
+            return f(self);
+        }
+        let saved_pending = self.pending_friend_cmp.clone();
+        let refs_on = self.ast.written_refs.is_on();
+        self.ast.written_refs.set_on(false);
+        let mark = self.expr_rollback_mark();
+        self.ensure_friend_cmp_constraints();
+        let out = f(self);
+        let saved_cmp = std::mem::take(&mut self.friend_cmp_constraints);
+        if self.try_rollback_exprs(&mark) {
+            self.pending_friend_cmp = saved_pending;
+        } else {
+            self.friend_cmp_constraints = saved_cmp;
+        }
+        self.ast.written_refs.set_on(refs_on);
+        out
+    }
+
     /// Lazily populates `self.friend_cmp_constraints` from
     /// `self.pending_friend_cmp` the first time redeclaration matching of an
     /// instantiated friend function template (whose constraints do not depend
@@ -805,6 +833,7 @@ impl Sema<'_, '_> {
             s.ast.templates.dependent_depth = prev_dep_depth + 1;
             {
                 let mut sub = crate::templ::subst::Substituter::new(s, &pending.args);
+                sub.record_copy_origins = true;
                 sub.map_contexts(&pending.pairs);
                 for (&old_p, &new_p) in pending.old_params.iter().zip(&pending.new_params) {
                     sub.locals.insert(old_p, crate::templ::subst::DeclOrPack::Decl(new_p));
