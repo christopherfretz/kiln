@@ -472,11 +472,14 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `ArgListId` to `AliasConvertedArgs { args, written }` and records full
 /// canonical converted argument tuples for dependent alias template
 /// specialization sites as well as non-dependent ones (validated on restore).
-/// Version 330 (WP-5217) adds `PpRecord::cond_scope_non_neutral` and
-/// `PpRecord::skipped_scope_macros` to carry skipped-conditional-arm
-/// `ScopeNeutrality` facts across PCH snapshots in both `Full` and `Structure`
-/// scopes (validated on restore).
-pub(crate) const FORMAT_VERSION: u32 = 330;
+/// Version 330 (WP-5196) adds `Lookup::skipped_probe` in the head's
+/// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
+/// (`stat`-only) even in producer-searched directories and on the same
+/// search list.
+/// Version 331 (WP-5217) adds skipped-conditional-arm `ScopeNeutrality` and
+/// skipped-macro live-use hazard tables to `PpRecord` in both `Full` and
+/// `Structure` scopes (validated on restore).
+pub(crate) const FORMAT_VERSION: u32 = 331;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -1266,11 +1269,14 @@ pub(crate) fn find(
     // prefix when every lookup the prefix performed finds what it found.
     // WP-2620: with the same list, the lookups of absolute names are
     // still repeated (their misses are not the search list's).
+    // WP-5196: skipped-group probes are also re-checked (`stat`-only) even
+    // on the same list and in producer-searched directories, because unopened
+    // skipped targets are not in `rec.files` and misses may now resolve.
     let known: std::collections::HashSet<&str> =
         rec.files.iter().map(|f| f.spelled.as_str()).collect();
     let mut fs = kiln_pp::RealFs::in_dir(args.work_dir.clone());
     let repeated = if same_list {
-        lookups.check_absolute(&mut fs, &|p| known.contains(p))
+        lookups.check_same_list(&list, &args.embed_dirs, &mut fs, &|p| known.contains(p))
     } else {
         lookups.check(
             &list,
@@ -1292,8 +1298,10 @@ pub(crate) fn find(
             ms(checked.saturating_sub(hashed)),
             ms(validated.saturating_sub(checked)),
             rec.files.len(),
-            if same_list {
+            if same_list && !lookups.has_skipped_probes() {
                 "not repeated (the same search list)".to_owned()
+            } else if same_list {
+                format!("skipped probes repeated {:.2} ms", ms(looked.saturating_sub(validated)))
             } else {
                 format!("repeated {:.2} ms", ms(looked.saturating_sub(validated)))
             },
