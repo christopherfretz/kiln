@@ -28,7 +28,7 @@ use kiln_ast::written_refs::{
 use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_lex::{Encoding, LexOptions, Lexer, Punct, Std, TokFlags, TokKind, Token};
 use kiln_parse::keywords::{CXX11_KEYWORDS, CXX20_KEYWORDS, Keywords, Kw, alternative_token};
-use kiln_pp::{PpRecord, RecordFlags};
+use kiln_pp::{Place, PpRecord, RecordFlags};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
@@ -43,6 +43,7 @@ mod in_place;
 mod landing;
 mod member;
 mod namespace_declarator;
+mod operator;
 mod position;
 mod scopes;
 mod signature;
@@ -392,11 +393,12 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             }
         }
         if entry.role == RefRole::UsingDecl
-            && let Some(using_decl) = refs.declared(row)
-            && matches!(
-                self.ast.decls.get(using_decl).kind(),
-                DeclKind::Using | DeclKind::UsingEnum
-            )
+            && let Some(using_decl) = refs.declared(row).or(entry.enclosing)
+            && match self.ast.decls.get(using_decl).kind() {
+                DeclKind::UsingEnum => true,
+                DeclKind::Using => self.ast.using_shadows(using_decl).next().is_some(),
+                _ => false,
+            }
         {
             let decl_owner = self.projected_owner(using_decl)?;
             if owner.is_some_and(|prev| prev != decl_owner) {
@@ -558,7 +560,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             }
         }
         if entry.role == RefRole::UsingDecl
-            && let Some(using_decl) = refs.declared(target_row)
+            && let Some(using_decl) = refs.declared(target_row).or(entry.enclosing)
             && matches!(
                 self.ast.decls.get(using_decl).kind(),
                 DeclKind::Using | DeclKind::UsingEnum
@@ -903,7 +905,12 @@ pub fn respell_admissible(
 /// without requiring the caller to construct or pass an `NsRef`.
 ///
 /// Equivalent to resolving [`RequalSession::projected_ref_owner`] and calling
-/// [`respell_admissible`] with the resulting target namespace.
+/// [`respell_admissible`] with the resulting target namespace. For
+/// `RefRole::Operator` and `RefRole::UdSuffix` rows (which cannot accept a
+/// qualifier in place), `replaced == 0 && !rooted` checks the spelling as
+/// written (`Ok(vec![])` when post-edit lookup preserves the selected function,
+/// else a closed refusal reason), while `replaced != 0 || rooted` refuses with
+/// [`RequalReason::NoNameToken`].
 ///
 /// # Errors
 /// Returns the first reason why the projected target cannot be determined or
@@ -914,6 +921,16 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    let refs = &session.ast.written_refs;
+    if row.index() >= refs.len() {
+        return Err(RequalReason::NoNameToken);
+    }
+    if matches!(refs.get(row).role, RefRole::Operator | RefRole::UdSuffix) {
+        if replaced != 0 || rooted {
+            return Err(RequalReason::NoNameToken);
+        }
+        return respell_admissible(session, row, 0, NsRef::Real(session.ast.tu), false);
+    }
     let whole = if session.opening_split {
         split::whole_nomination_target(session, row, replaced)?
     } else {
@@ -950,6 +967,13 @@ fn check_spelling(
     rooted: bool,
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    let refs = &session.ast.written_refs;
+    if id.index() >= refs.len() {
+        return Err(RequalReason::NoNameToken);
+    }
+    if matches!(refs.get(id).role, RefRole::Operator | RefRole::UdSuffix) {
+        return operator::check_operator_or_ud_suffix(session, id, replaced, target, rooted);
+    }
     if let Some(member_step) = session.namespace_nns_member_step(id)
         && (session.opening_split
             || (declarative
@@ -3109,7 +3133,9 @@ fn written_name(
 
 /// The tokens of a written name whose rows are received from a macro
 /// expansion (inside a certified query, KM-3): the leading `::`, each
-/// component and its `::`, and the terminal name, one identifier each.
+/// component and its `::`, and the terminal name (an identifier, or a
+/// namespace `using`-declarator's operator-function-id or
+/// literal-operator-id).
 fn macro_written_name(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -3127,21 +3153,104 @@ fn macro_written_name(
     if let Some(at) = colon {
         raw.push(colon_colon(at));
     }
-    let spans = qualifier_spans.iter().rev().copied().chain([refs.get(id).range]);
-    for (i, span) in spans.enumerate() {
+    for (i, &span) in qualifier_spans.iter().rev().enumerate() {
         if i > 0 {
             raw.push(colon_colon(span.lo));
         }
-        let token = landing::lex_at(session, span.lo).ok_or(R::NoEvidence)?;
-        let len = token.span.hi.to_raw() - token.span.lo.to_raw();
-        if !matches!(token.kind, TokKind::Identifier(_))
-            || session.sm.same_entry_distance(span.lo, span.hi) != Some(len)
-        {
-            return Err(R::UnsupportedForm);
-        }
-        raw.push(Token { span, ..token });
+        raw.push(macro_ident_token(session, span)?.ok_or(R::UnsupportedForm)?);
+    }
+    let row = refs.get(id);
+    if !qualifier_spans.is_empty() {
+        raw.push(colon_colon(row.range.lo));
+    }
+    if let Some(token) = macro_ident_token(session, row.range)? {
+        raw.push(token);
+    } else if is_namespace_using_decl(session.ast, row) {
+        raw.extend(macro_operator_tokens(session, row.range)?);
+    } else {
+        return Err(R::UnsupportedForm);
     }
     Ok(raw)
+}
+
+fn macro_ident_token(
+    session: &RequalSession<'_, '_>,
+    span: Span,
+) -> Result<Option<Token>, RequalReason> {
+    let token = landing::lex_at(session, span.lo).ok_or(RequalReason::NoEvidence)?;
+    let len = token.span.hi.to_raw() - token.span.lo.to_raw();
+    if matches!(token.kind, TokKind::Identifier(_))
+        && session.sm.same_entry_distance(span.lo, span.hi) == Some(len)
+    {
+        Ok(Some(Token { span, ..token }))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Lexes a macro-received multi-token operator-function-id or
+/// literal-operator-id terminal from its exact written run (KM-3), refusing
+/// comments, line splices, macro invocations, or token pastes inside the
+/// terminal.
+fn macro_operator_tokens(
+    session: &RequalSession<'_, '_>,
+    span: Span,
+) -> Result<Vec<Token>, RequalReason> {
+    use RequalReason as R;
+    let site = session.pp.written_range(session.sm, span).map_err(landing::written_refusal)?;
+    if site.place == Place::File {
+        return Err(R::InsideMacroInvocation);
+    }
+    let dist = session.sm.same_entry_distance(span.lo, span.hi).ok_or(R::UnsupportedForm)?;
+    let spelling_lo = session.sm.spelling_loc(span.lo);
+    let (file, lo) = session.sm.offset_of(spelling_lo).ok_or(R::NoEvidence)?;
+    let hi = lo.checked_add(dist).ok_or(R::NoEvidence)?;
+    if (file, lo, hi) != (site.file, site.lo, site.hi) {
+        return Err(R::UnsupportedForm);
+    }
+    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
+    let bytes = session.sm.text(file).get(lo as usize..hi as usize).ok_or(R::NoEvidence)?;
+    if bytes
+        .match_indices(['\r', '\n'])
+        .any(|(o, _)| precedes_line_splice(bytes, o, opts.trigraphs))
+    {
+        return Err(R::TriviaInExtent);
+    }
+    let base = Loc::from_raw(spelling_lo.to_raw() - lo);
+    let mut lexer =
+        Lexer::new_in_range(session.sm, session.ast.symbols(), file, lo..hi, base, opts);
+    lexer.set_record_comments(true);
+    lexer.set_keep_comments(false);
+    let mut tokens = Vec::new();
+    loop {
+        let token = lexer.next();
+        if token.kind == TokKind::Eof {
+            break;
+        }
+        let tok_lo = span.lo.with_offset(token.span.lo.to_raw() - spelling_lo.to_raw());
+        let tok_hi = span.lo.with_offset(token.span.hi.to_raw() - spelling_lo.to_raw());
+        tokens.push(Token { span: Span::new(tok_lo, tok_hi), ..token });
+    }
+    if !lexer.take_comments().is_empty() {
+        return Err(R::TriviaInExtent);
+    }
+    Ok(tokens)
+}
+
+fn is_namespace_using_decl(ast: &Ast, row: &WrittenRef) -> bool {
+    if row.role != RefRole::UsingDecl {
+        return false;
+    }
+    match row.qualifier.link() {
+        QualLink::Global => true,
+        QualLink::Entry(q) => ast.written_refs.get(q).entity.is_some_and(|e| {
+            matches!(
+                ast.decls.get(ast.strip_shadow(e)).kind(),
+                DeclKind::Namespace | DeclKind::NamespaceAlias
+            )
+        }),
+        QualLink::None | QualLink::Specifier => false,
+    }
 }
 
 fn after_colon_colon(raw: &[Token]) -> Result<&[Token], RequalReason> {
@@ -3164,10 +3273,13 @@ fn written_terminal_name(
         return Ok((DeclName::ident(lead), lead));
     }
     let closed_call = closed_qualified_call(ast, id, row);
+    let ns_using_decl = is_namespace_using_decl(ast, row);
     if lead.as_str(ast.symbols()) != "operator"
         || first.span.lo != row.range.lo
         || rest.last().is_none_or(|last| last.span.hi != row.range.hi)
-        || !(matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) || closed_call)
+        || !(matches!(row.role, RefRole::Redecl | RefRole::SpecTarget)
+            || closed_call
+            || ns_using_decl)
     {
         return Err(R::UnsupportedForm);
     }
@@ -3183,6 +3295,38 @@ fn written_terminal_name(
         }
         return match ast.names.view(name) {
             DeclNameView::Operator(_) | DeclNameView::LiteralOperator(_) => Ok((name, lead)),
+            _ => Err(R::NoNameToken),
+        };
+    }
+    if ns_using_decl {
+        // WP-5230: a namespace-qualified using-declarator naming an
+        // operator-function-id or literal-operator-id retains its terminal
+        // tokens verbatim and compares the complete overload set under the
+        // recorded typed name ([namespace.udecl]/1, [over.oper],
+        // [over.literal]).
+        let using_name = row
+            .enclosing
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Using)
+            .map(|d| ast.decls.get(d).name());
+        let entity_name = row.entity.map(|d| ast.decls.get(ast.strip_shadow(d)).name());
+        if let (Some(u), Some(e)) = (using_name, entity_name)
+            && u != e
+        {
+            return Err(R::NoEvidence);
+        }
+        let name = using_name.or(entity_name).ok_or(R::NoEvidence)?;
+        let refs = &ast.written_refs;
+        if refs.route_state(id) == RouteState::Complete
+            && refs
+                .routes(id)
+                .iter()
+                .any(|r| ast.decls.get(ast.strip_shadow(r.found)).name() != name)
+        {
+            return Err(R::NoEvidence);
+        }
+        return match ast.names.view(name) {
+            DeclNameView::Operator(_) | DeclNameView::LiteralOperator(_) => Ok((name, lead)),
+            DeclNameView::Conversion(_) => Err(R::UnsupportedForm),
             _ => Err(R::NoNameToken),
         };
     }
