@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use kiln_ast::Ast;
 use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget, TemplLinkKind};
-use kiln_ast::expr::{ExprKind, TypeidOperand};
+use kiln_ast::expr::{CastKind, ExprKind, TypeidOperand};
 use kiln_ast::ids::{
     ArgListId, AttrId, ConstValueId, DeclId, ExprId, ListId, NnsId, QualType, RawId,
     TemplateParamListId,
@@ -31,7 +31,10 @@ use kiln_ast::types::{
     ExcSpec, NoexceptValue, PrintOptions, TypeNames, write_arg_list_scoped_of, write_nns,
     write_type,
 };
-use kiln_ast::written_refs::{QualLink, RefRole, RouteState, WrittenRefId};
+use kiln_ast::written_refs::{
+    QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, RefRole,
+    RouteState, WrittenRefId,
+};
 use kiln_driver::exact_path::{
     AmbientField, CounterConflictKind, DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError,
     ExactPathUnit, FileEdit, FloorViolation, InvalidMoveReason, KeptLineShift,
@@ -2781,6 +2784,79 @@ fn recorded_candidates(ast: &Ast, id: WrittenRefId) -> Option<BTreeSet<DeclId>> 
         .then(|| refs.routes(id).iter().map(|r| ast.first(ast.strip_shadow(r.found))).collect())
 }
 
+/// Independent direct-call callee check for the WP-5199 / WP-5202
+/// `[over.match.best]` subset rule (`spec/ast.md` §4.3.1): returns the
+/// canonical selected candidate set ONLY when `id` is a non-dependent,
+/// resolved `RefRole::Expr` whose `DeclRefExpr` is directly the callee of a
+/// non-UDL `CallExpr` (peeling only `ParenExpr` and
+/// `ImplicitCastExpr(FunctionToPointerDecay)`) and has at least one recorded
+/// selected route.
+fn direct_call_selected_candidates(ast: &Ast, id: WrittenRefId) -> Option<BTreeSet<DeclId>> {
+    let refs = &ast.written_refs;
+    let row = refs.get(id);
+    if row.role != RefRole::Expr
+        || row.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) != 0
+        || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+        || refs.route_state(id) != RouteState::Complete
+    {
+        return None;
+    }
+    let loc = row.range.lo;
+    if !loc.is_valid() {
+        return None;
+    }
+    let exprs = &ast.exprs;
+    let mut is_callee = vec![false; exprs.len() + 1];
+    for idx in 1..=exprs.len() {
+        let Ok(raw) = u32::try_from(idx) else { break };
+        let call = ExprId::new(raw);
+        if exprs.get(call).kind() != ExprKind::CallExpr || ast.is_udl_call(call) {
+            continue;
+        }
+        let mut cur = exprs.callee(call);
+        for _ in 0..64 {
+            match exprs.get(cur).kind() {
+                ExprKind::ParenExpr => cur = exprs.operand(cur),
+                ExprKind::ImplicitCastExpr
+                    if exprs.cast_kind(cur) == CastKind::FunctionToPointerDecay =>
+                {
+                    cur = exprs.operand(cur);
+                }
+                ExprKind::DeclRefExpr => {
+                    if let Some(slot) = is_callee.get_mut(cur.index() as usize) {
+                        *slot = true;
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
+    let mut saw_decl_ref = false;
+    for (idx, &callee) in is_callee.iter().enumerate().skip(1) {
+        let Ok(raw) = u32::try_from(idx) else { break };
+        let e = ExprId::new(raw);
+        let node = exprs.get(e);
+        if node.kind() != ExprKind::DeclRefExpr || node.loc() != loc {
+            continue;
+        }
+        if !callee {
+            return None;
+        }
+        saw_decl_ref = true;
+    }
+    if !saw_decl_ref {
+        return None;
+    }
+    let selected: BTreeSet<_> = refs
+        .routes(id)
+        .iter()
+        .filter(|r| refs.route_selected(id, r))
+        .map(|r| ast.first(ast.strip_shadow(r.found)))
+        .collect();
+    (!selected.is_empty()).then_some(selected)
+}
+
 fn compare_requalified_view(
     p_ast: &Ast,
     edited: &ExactPathUnit<'_, '_>,
@@ -2830,11 +2906,23 @@ fn compare_requalified_view(
                 .into_iter()
                 .map(|d| p_ast.first(pre_image(d).expect("candidate has a pre-image")))
                 .collect();
-            assert_eq!(
-                actual, expected,
-                "qualifying a name at {} changed the recorded candidate set",
-                q.at
-            );
+            if let Some(selected) = direct_call_selected_candidates(p_ast, q.original) {
+                // WP-5199 / WP-5202 (`[over.match.best]`, `spec/ast.md` §4.3.1):
+                // a non-dependent direct call callee with unchanged arguments
+                // certifies when `selected ⊆ actual ⊆ expected`.
+                assert!(
+                    selected.is_subset(&actual) && actual.is_subset(&expected),
+                    "qualifying a direct call at {} broke selected ⊆ actual ⊆ expected \
+                     (selected={selected:?}, actual={actual:?}, expected={expected:?})",
+                    q.at
+                );
+            } else {
+                assert_eq!(
+                    actual, expected,
+                    "qualifying a name at {} changed the recorded candidate set",
+                    q.at
+                );
+            }
         }
     }
     let namespaces: BTreeSet<_> = p_ast
@@ -2898,7 +2986,10 @@ fn compare_requalified_view(
 fn requalification_units() -> [(GenUnit, bool); 2] {
     [
         // Replacing Provider with Provider::Winner keeps the selected
-        // overload but loses Provider's own pick(int) candidate.
+        // overload while dropping Provider's own pick(int) candidate:
+        // WP-5202 certifies the non-dependent direct call `Provider::pick(1L)`
+        // (`selected ⊆ actual ⊆ expected`), whereas the non-callee
+        // `&Provider::pick` must stay refused (`actual == expected`).
         (
             GenUnit {
                 name: "overload_loser",
@@ -2906,7 +2997,12 @@ fn requalification_units() -> [(GenUnit, bool); 2] {
 inline namespace Winner { int pick(long); int marker(); }
 int pick(int);
 }
-namespace Src { int moved() { return Provider::pick(1L) + Provider::marker(); } }
+namespace Src {
+int moved() {
+  int (*fp)(long) = &Provider::pick;
+  return fp(1L) + Provider::pick(1L) + Provider::marker();
+}
+}
 namespace Dst { int first; }
 namespace Dst { int last; }
 ",
@@ -2966,16 +3062,38 @@ fn check_requalified_generator(triple: &str) {
             ["-fsyntax-only", "-std=c++20", &target, main.to_str().unwrap()].map(str::to_owned);
         let report = run_front_end("kiln++", &args, opts.clone(), |fe| {
             let cfg = ExactPathConfig::from_front_end(fe);
+            let mut non_callee_pick = None;
+            let mut callee_pick = None;
             if replace {
                 let file = fe.main_file.unwrap();
-                let offset = u32_of(unit.code.find("pick(1L)").unwrap());
-                let (pick, _) = fe
+                let call_offset = u32_of(unit.code.find("pick(1L)").unwrap());
+                let (pick_call, _) = fe
                     .ast
                     .written_refs
                     .iter()
-                    .find(|(_, r)| fe.sm.offset_of(r.range.lo) == Some((file, offset)))
+                    .find(|(_, r)| fe.sm.offset_of(r.range.lo) == Some((file, call_offset)))
                     .expect("the overloaded call has a written row");
-                assert_eq!(recorded_candidates(fe.ast, pick).as_ref().map(BTreeSet::len), Some(2));
+                assert_eq!(
+                    recorded_candidates(fe.ast, pick_call).as_ref().map(BTreeSet::len),
+                    Some(2)
+                );
+                assert!(direct_call_selected_candidates(fe.ast, pick_call).is_some());
+                callee_pick = Some(pick_call);
+
+                let addr_offset =
+                    u32_of(unit.code.find("&Provider::pick;").unwrap() + "&Provider::".len());
+                let (pick_addr, _) = fe
+                    .ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| fe.sm.offset_of(r.range.lo) == Some((file, addr_offset)))
+                    .expect("the non-callee overloaded ref has a written row");
+                assert_eq!(
+                    recorded_candidates(fe.ast, pick_addr).as_ref().map(BTreeSet::len),
+                    Some(2)
+                );
+                assert!(direct_call_selected_candidates(fe.ast, pick_addr).is_none());
+                non_callee_pick = Some(pick_addr);
             }
             for &source in unit.src_namespaces {
                 for &destination in unit.dst_namespaces {
@@ -2994,6 +3112,18 @@ fn check_requalified_generator(triple: &str) {
                             let mut qualified = plain.clone();
                             let qualifiers =
                                 qualify_generated_paste(fe, &cf, &mut qualified, replace);
+                            if let Some(pick_addr) = non_callee_pick {
+                                assert!(
+                                    !qualifiers.iter().any(|q| q.original == pick_addr),
+                                    "non-callee &Provider::pick must not certify loser-dropping spelling"
+                                );
+                            }
+                            if let Some(pick_call) = callee_pick {
+                                assert!(
+                                    qualifiers.iter().any(|q| q.original == pick_call),
+                                    "direct call Provider::pick(1L) should certify under WP-5202"
+                                );
+                            }
                             if qualifiers.is_empty() {
                                 continue;
                             }
