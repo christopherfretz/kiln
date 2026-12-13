@@ -1,0 +1,199 @@
+diff --git a/crates/kiln_ast/src/written_refs.rs b/crates/kiln_ast/src/written_refs.rs
+index c0fdf8366..1d61fe3c1 100644
+--- a/crates/kiln_ast/src/written_refs.rs
++++ b/crates/kiln_ast/src/written_refs.rs
+@@ -1562,6 +1562,8 @@ struct SelectionCoverageState {
+     /// Entry index runs `[lo, hi)` imported from module declaration images
+     /// (§18.18 `ModuleImagePattern`). Carried by PCH snapshots.
+     image_entries: Vec<(u32, u32)>,
++    /// PROTOTYPE: written template argument lists `(head token, lo, hi)`.
++    arg_lists: Vec<(Loc, u32, u32)>,
+ }
+ 
+ /// The table (spec/ast.md §18). Transient in snapshots (§17).
+@@ -5226,6 +5228,18 @@ impl WrittenRefs {
+         self.selection.image_entries.push((lo, hi));
+     }
+ 
++    /// PROTOTYPE: records a written template argument list.
++    pub fn note_arg_list(&mut self, head: Loc, lo: u32, hi: u32) {
++        if self.on && lo < hi {
++            self.selection.arg_lists.push((head, lo, hi));
++        }
++    }
++
++    /// PROTOTYPE: the written template argument lists.
++    pub fn arg_lists(&self) -> &[(Loc, u32, u32)] {
++        &self.selection.arg_lists
++    }
++
+     /// Entry index runs `[lo, hi)` imported from module declaration images.
+     pub fn image_entry_ranges(&self) -> &[(u32, u32)] {
+         &self.selection.image_entries
+@@ -6766,6 +6780,7 @@ impl WrittenRefs {
+                 start <= m.entries && start.saturating_add(len) <= m.entries
+             });
+         }
++        self.selection.arg_lists.retain(|&(_, _, hi)| hi <= m.entries);
+         if !self.selection.image_entries.is_empty() {
+             self.selection.image_entries.retain_mut(|(lo, hi)| {
+                 if *lo >= m.entries {
+diff --git a/crates/kiln_ast/src/written_refs_selcov_alias.rs b/crates/kiln_ast/src/written_refs_selcov_alias.rs
+index a72c5e3d2..31aefb3d6 100644
+--- a/crates/kiln_ast/src/written_refs_selcov_alias.rs
++++ b/crates/kiln_ast/src/written_refs_selcov_alias.rs
+@@ -2073,8 +2073,95 @@ pub(super) fn collect_discarded_alias_entries(
+     let mut out = vec![false; refs.len()];
+     let entries = refs.slice(0..refs.len());
+     let mut cache = AliasUsageCache::default();
++    if std::env::var_os("KILN_SELCOV_SPANS").is_some() {
++        // PROTOTYPE of the span rule: a list is clear only when the entry
++        // at its head token names a template of a clear kind or is a
++        // dependent name; every dependent entry of any other list is marked.
++        let stats = std::env::var_os("KILN_SELCOV_PROBE").is_some();
++        let mut by_lo: FxHashMap<kiln_source::Loc, Vec<usize>> = FxHashMap::default();
++        for (j, e) in entries.iter().enumerate() {
++            by_lo.entry(e.range.lo).or_default().push(j);
++        }
++        let mut counts: FxHashMap<String, (usize, usize)> = FxHashMap::default();
++        for &(head, lo, hi) in refs.arg_lists() {
++            let (lo, hi) = (lo as usize, (hi as usize).min(entries.len()));
++            let ndep = entries[lo..hi].iter().filter(|e| e.flags & REF_DEPENDENT != 0).count();
++            if ndep == 0 {
++                continue;
++            }
++            let heads = by_lo.get(&head).map(Vec::as_slice).unwrap_or(&[]);
++            let mut class = String::from("no-head-entry");
++            let mut clear = !heads.is_empty();
++            for &h in heads {
++                let e = &entries[h];
++                let k = match e.entity {
++                    Some(d) => {
++                        let kind = ast.decls.get(ast.first(d)).kind();
++                        let ok = matches!(
++                            kind,
++                            DeclKind::ClassTemplate
++                                | DeclKind::VarTemplate
++                                | DeclKind::FunctionTemplate
++                                | DeclKind::Concept
++                                | DeclKind::TemplateTemplateParm
++                                | DeclKind::Var
++                                | DeclKind::Function
++                                | DeclKind::CXXMethod
++                                | DeclKind::CXXConstructor
++                                | DeclKind::CXXRecord
++                                | DeclKind::ClassTemplateSpecialization
++                                | DeclKind::ClassTemplatePartialSpecialization
++                        );
++                        if !ok {
++                            clear = false;
++                        }
++                        format!("{kind:?}")
++                    }
++                    None => {
++                        if e.flags & REF_DEPENDENT == 0 {
++                            clear = false;
++                            "unresolved-nondependent".to_string()
++                        } else {
++                            "dependent".to_string()
++                        }
++                    }
++                };
++                class = k;
++            }
++            if stats {
++                let c = counts.entry(format!("{class} clear={clear}")).or_default();
++                c.0 += 1;
++                c.1 += ndep;
++            }
++            if !clear {
++                for (i, e) in entries.iter().enumerate().take(hi).skip(lo) {
++                    if e.flags & REF_DEPENDENT != 0 {
++                        out[i] = true;
++                    }
++                }
++            }
++        }
++        if stats {
++            let mut v: Vec<_> = counts.into_iter().collect();
++            v.sort();
++            for (k, (n, d)) in v {
++                eprintln!("span-probe head={k} lists={n} dep-entries={d}");
++            }
++            eprintln!(
++                "span-probe total-lists={} marked={}",
++                refs.arg_lists().len(),
++                out.iter().filter(|&&b| b).count()
++            );
++        }
++        return out;
++    }
+ 
+     let mut alias_entries: Vec<(usize, DeclId, AliasParamUsage)> = Vec::new();
++    let probe = std::env::var_os("KILN_SELCOV_PROBE").is_some();
++    if probe {
++        let ndep = entries.iter().filter(|e| e.flags & REF_DEPENDENT != 0).count();
++        eprintln!("probe-total-dependent {ndep}");
++    }
+     for (j, entry) in entries.iter().enumerate() {
+         let Some(d) = entry.entity else { continue };
+         let alias_first = ast.first(d);
+@@ -2082,6 +2169,36 @@ pub(super) fn collect_discarded_alias_entries(
+             continue;
+         }
+         let usage = cache.usage(ast, alias_first);
++        if probe {
++            // Count dependent entries inside the scanned list of this alias use.
++            let mut n = 0usize;
++            let mut ids = Vec::new();
++            if let Some((alias_file, alias_lo)) = sm.offset_of(sm.expansion_loc(entry.range.lo)) {
++                let close = scan_template_arg_ranges(sm, entry.range).map(|(_, c)| c);
++                let mut i = j;
++                while i > 0 {
++                    i -= 1;
++                    let cur = &entries[i];
++                    let Some((f, off)) = sm.offset_of(sm.expansion_loc(cur.range.lo)) else { break };
++                    if f != alias_file || off < alias_lo { break; }
++                    if cur.flags & REF_DEPENDENT == 0 { continue; }
++                    if close.is_none_or(|c| off < c) { n += 1; ids.push(i); }
++                }
++            }
++            let name = match (
++                sm.offset_of(sm.spelling_loc(entry.range.lo)),
++                sm.offset_of(sm.spelling_loc(entry.range.hi)),
++            ) {
++                (Some((f, lo)), Some((f2, hi))) if f == f2 && lo <= hi => {
++                    sm.text(f).get(lo as usize..hi as usize).unwrap_or("?").to_string()
++                }
++                _ => "?".to_string(),
++            };
++            eprintln!(
++                "probe-alias {name} dep={n} any={} all={} ids={:?}",
++                usage.discards_any(), usage.discards_all(), ids
++            );
++        }
+         if usage.discards_any() {
+             alias_entries.push((j, alias_first, usage));
+         }
+diff --git a/crates/kiln_parse/src/templ.rs b/crates/kiln_parse/src/templ.rs
+index 93efd7c76..9aadccc9c 100644
+--- a/crates/kiln_parse/src/templ.rs
++++ b/crates/kiln_parse/src/templ.rs
+@@ -1648,6 +1648,8 @@ impl Parser<'_, '_> {
+         let record_clauses = self.s.ast.clause_extents.is_on();
+         let tmpl_name_loc = if record_clauses { self.prev_lo() } else { Loc::INVALID };
+         let end = self.skip_template_args(self.pos());
++        let proto_head = self.prev_lo();
++        let proto_lo = self.s.written_ref_len();
+         let l = self.bump().span.lo;
+         let mut args = Vec::new();
+         let mut locs = Vec::new();
+@@ -1705,6 +1707,8 @@ impl Parser<'_, '_> {
+                 self.s.ast.clause_extents.record_template_args(tmpl_name_loc, l, r, clause_items);
+             }
+             self.s.set_template_arg_locs(locs, r);
++            let proto_hi = self.s.written_ref_len();
++            self.s.ast.written_refs.note_arg_list(proto_head, proto_lo, proto_hi);
+             return Some((args, l, r));
+         }
+         if ok {
