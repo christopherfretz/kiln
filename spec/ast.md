@@ -4072,20 +4072,35 @@ spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
 uses tag lookup ([dcl.type.elab]).
 
 The ordinary insertion and replacement queries and the declarator form queries
-use this projected lookup for a retained declaration. When `respell_admissible`
-is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
-split session (`with_retained_openings` / `with_split_segments`), it also
-verifies the first non-namespace member component (or terminal) in that
-qualified name (`[basic.lookup.qual]`, `[namespace.memdef]/2`) so a retained
-namespace prefix cannot certify a spelling whose qualified member moved to the
-renamed side (WP-4653). Unrooted and rooted
+use this projected lookup for both retained and moved declarations (WP-5177).
+When `respell_admissible` is called on a namespace `RefRole::Nns` prefix row of
+a qualified name under a split session (`with_retained_openings` /
+`with_split_segments`), it also verifies the first non-namespace member
+component (or terminal) in that qualified name (`[basic.lookup.qual]`,
+`[namespace.memdef]/2`) so a retained namespace prefix cannot certify a spelling
+whose qualified member moved to the renamed side (WP-4653). Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
-namespace must still enclose the declarator's owner, and an earlier owning
-declaration must remain in the retained namespace ([namespace.memdef]/2,
-[dcl.meaning]). A root-qualified spelling can avoid ambiguity induced by a
-using-directive and still require a parenthesized declarator-id or trailing
-return to separate it from a leading type. Trailing return certification also
-compares the return-type lookup after re-entering the projected owner. Macro,
+namespace must enclose the declarator's projected owner (`Real` or `New`), and
+an earlier owning declaration must precede the site in that owner (or its inline
+set when allowed by the declarative form; `[namespace.memdef]/2`,
+`[dcl.meaning]`, `[temp.expl.spec]`, `[temp.explicit]`). Out-of-class member
+definitions (member functions, static data members, nested class definitions),
+explicit and partial template specializations, explicit instantiations, and
+out-of-line function, variable, and tag definitions certify for entities whose
+declarations move to the new namespace (`NsRef::New`) in both the general
+queries (`respell_admissible`, `respell_admissible_projected`) and the dedicated
+declarator queries (`respell_member_declarator_admissible`,
+`respell_namespace_declarator_admissible`), including partial-prefix
+replacements with a retained suffix targeting `NsRef::New`
+(`NamespaceLookupAt::lookup_namespace_at`). Non-moving entities refuse any
+attempt to certify a moved owner, and any entity whose declarations, unqualified
+friends, block-scope `extern`s, specializations, partial specializations, or
+explicit instantiations are split across `Real` and `New` refuses with
+`QualifierUnstable` (`NsViewError::SplitRedeclaration`). A root-qualified
+spelling can avoid ambiguity induced by a using-directive and still require a
+parenthesized declarator-id or trailing return to separate it from a leading
+type. Trailing return certification also compares the return-type lookup after
+re-entering the projected owner (including `NsRef::New`). Macro,
 source-boundary and declarator-shape refusals still apply. An affected lookup
 or ownership that cannot be proved from exact evidence refuses certification.
 The caller checks other names in the declaration and body, the remaining edits
@@ -4148,9 +4163,16 @@ side to match `P`'s active side at `C`'s exit.
 
 The no-straddle rule applies to leaf/text-owning declarations and unsegmented
 nested namespace openings (segmented nested openings may straddle their parent's
-tiling). Any non-namespace declaration or unsegmented nested opening whose
-`decl_extent.full` straddles a boundary, lacks an extent, or cannot be ordered
-against the opening's boundaries is refused. Every boundary is also refused if
+tiling). Instantiated declarations that write no source text of their own —
+instantiated members of class template specializations without written extents
+and backing specializations behind a separate written explicit-instantiation
+directive (`is_split_instantiation_backing`, WP-5177) — are skipped by the
+straddle scan and template-specialization ownership checks. Both the straddle
+scan and `OpeningSplit::decl_scope` share `split_decl_file_spans` so every
+recorded extent row of a declaration is ordered and checked consistently against
+the opening's cut boundaries. Any other non-namespace declaration or unsegmented
+nested opening whose `decl_extent.full` straddles a boundary, lacks an extent,
+or cannot be ordered against the opening's boundaries is refused. Every boundary is also refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
 linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
 `export { ... }` block (including namespaces lexically nested under one, naming
@@ -4322,6 +4344,9 @@ Ownership projection fails closed:
   `extern` declarations with no ordinary namespace declaration, and entities
   removed from all namespaces without re-addition) refuse with
   `NotNamespaceMember` (`Ok(None)` in `NamespaceLookupAt::projected_owner`).
+  Expression uses (`RefRole::Expr`) of local variables, structured bindings, and
+  parameters refuse with `NotNamespaceMember` in `requal_admissible` and
+  `respell_admissible` as well, matching `projected_ref_owner` (WP-5177).
 - Entities whose declarations project to more than one namespace — including
   redeclarations split across moved and retained openings or wrap segments,
   unqualified friend or block-scope `extern` declarations on the opposite side

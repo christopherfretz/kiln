@@ -26,7 +26,10 @@ use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 #[path = "ns_lookup_split.rs"]
 mod split;
 use split::OpeningSplit;
-pub use split::{BoundarySide, SplitSegment, SplitSide, SplitUsingDirective};
+pub use split::{
+    BoundarySide, SplitSegment, SplitSide, SplitUsingDirective, is_split_instantiation_backing,
+    split_decl_file_spans,
+};
 
 /// A namespace's identity and structure in a checked lookup projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1077,6 +1080,69 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
     }
 
+    /// Resolves a namespace path `qualifier` (rooted at `::` when `rooted`)
+    /// at `(at, enclosing)` in this view, returning `Ok(Some(ns))` when it
+    /// unambiguously denotes one namespace (`Real` or `New`) and `Ok(None)`
+    /// otherwise.
+    ///
+    /// # Errors
+    /// The source position, lookup context or namespace binding is unknown.
+    pub fn lookup_namespace_at(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        qualifier: &[Symbol],
+        rooted: bool,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        let view = &self.view;
+        view.take_fail();
+        let (scope, lookup_at) = self.edit_scope(at, enclosing)?;
+        let limit = LookupLimit::Site(lookup_at);
+        let mut current = rooted.then_some(NsRef::Real(view.ast.tu));
+        for &part in qualifier {
+            let part = DeclName::ident(part);
+            let found = if let Some(ns) = current {
+                self.qualified(ns, part, LookupKind::Nested, limit)
+            } else {
+                self.prove_no_local_shadow(enclosing, at, part, LookupKind::Nested)?;
+                self.unqualified(scope, part, LookupKind::Nested, limit)
+            };
+            let found = view.finish(found)?;
+            current = self.qualifier_scope(found)?;
+            if current.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(current)
+    }
+
+    /// Projects the written qualifier namespace of an out-of-line tag
+    /// definition (`struct legacy::S {};`, `enum class legacy::E : int {};`)
+    /// onto the moved side when the tag's own declarations move in a split
+    /// session. Preserves direct-vs-inline attachment (e.g. `legacy::Tag` for
+    /// `legacy::v1::Tag` maps to `acme`, not `acme::v1`) and refuses split
+    /// redeclarations.
+    ///
+    /// # Errors
+    /// The tag's projected ownership is split or uncertain.
+    pub fn split_tag_definition_owner(
+        &self,
+        written: NsRef,
+        entity: DeclId,
+    ) -> Result<NsRef, NsViewError> {
+        let Some(split) = &self.split else { return Ok(written) };
+        let NsRef::Real(orig_written) = written else { return Ok(written) };
+        let entity = self.view.ast.first(self.view.ast.strip_shadow(entity));
+        let Some(owner) = self.projected_owner(entity)? else { return Ok(written) };
+        if matches!(owner, NsRef::New(_))
+            && let Some(moved_written) = split.moved_namespace(orig_written)
+            && self.encloses(moved_written, owner)
+        {
+            return Ok(moved_written);
+        }
+        Ok(written)
+    }
+
     /// Replays the first class qualifier of a written out-of-line member
     /// declarator while that class is being moved. The lookup checks
     /// partial redeclaration moves and destination conflicts while allowing
@@ -1307,6 +1373,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .map(|ownership| ownership == DeclarativeOwnership::Owned)
     }
 
+    fn check_declarative_semantic_enclosure(
+        &self,
+        scope: NsRef,
+        entity: DeclId,
+        template: Option<DeclId>,
+        enclosed: bool,
+    ) -> Result<bool, NsViewError> {
+        let ast = self.view.ast;
+        if self.split.is_some() {
+            let split_owner = if ast.all_redecls_c_language_linkage(entity)
+                && !ast.c_language_linkage_entity_has_default_arg(entity)
+            {
+                None
+            } else {
+                self.projected_owner(entity)?
+            };
+            return Ok(enclosed || split_owner.is_some_and(|sem| self.encloses(scope, sem)));
+        }
+        Ok(enclosed
+            || self
+                .view
+                .place_of(template.unwrap_or(entity))
+                .is_some_and(|sem| self.view.encloses_in_view(scope, sem)))
+    }
+
     /// Classifies ownership of a declarative spelling, including the
     /// direct ownership required by some qualified template declarations.
     ///
@@ -1327,13 +1418,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         view.take_fail();
         view.check_decl(entity)?;
         let (scope, at) = self.edit_scope(at, enclosing)?;
-        let owner = match namespace {
-            Some(ns) => self.namespace(ns)?,
-            None => scope,
-        };
-        if self.split.is_some() && matches!(owner, NsRef::New(_)) {
-            return Ok(Unowned);
-        }
+        let owner = namespace.map(|ns| self.namespace(ns)).transpose()?.unwrap_or(scope);
         let enclosed = matches!(
             spelling,
             DeclarativeSpelling::Friend | DeclarativeSpelling::FriendFunctionTemplate
@@ -1355,11 +1440,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template))
             .or_else(|| ast.described_template(entity))
             .map(|d| ast.first(d));
-        if !enclosed
-            && !view
-                .place_of(template.unwrap_or(entity))
-                .is_some_and(|semantic| view.encloses_in_view(scope, semantic))
-        {
+        if !self.check_declarative_semantic_enclosure(scope, entity, template, enclosed)? {
             return Ok(Unowned);
         }
         let inline = spelling.accepts_inline_member(namespace.is_some());
