@@ -1887,11 +1887,12 @@ Invariants (checked by `check_fates` and the tests below):
   entered, uses in replacement-list order). Recording changes no token,
   diagnostic or `Loc`; the logs and the index count in `bytes()`.
 
-A `_Pragma` operand substituted from a parameter (`#define PR(x)
-_Pragma(x)`) is found through its argument entry, so its written token is
-`Directive { the _Pragma }` (WP-5024; it was `Unrecorded`). The literal
-that `#x` makes for `_Pragma(#x)` is not yet found that way:
-`fates_of_made` gives `Unrecorded` for it.
+Both a `_Pragma` operand substituted from a parameter (`#define PR(x)
+_Pragma(x)`) and the string literal that `#x` makes for `_Pragma(#x)`
+are recorded in `FateLog::pragma_ops` (and its parentheses in
+`FateLog::puncts`), so the parameter's written token and the made
+literal's `fates_of_made` both yield `Directive { the _Pragma }`
+(WP-5024, WP-4972).
 
 No fates: a location that is no written token's start, text in a
 skipped group, a definition's operators and parameters, a macro
@@ -1908,30 +1909,35 @@ walk deeper than 512 steps.
 Recorded for it, in `Full` scope only, while preprocessing: the runs of
 delivered tokens (`Preprocessor::next_item`; a run is one buffer range
 or expansion entry with only white space between its tokens), the `(`
-and each argument-ending `,` of every function-like invocation, whether
-each expansion that tested `__VA_OPT__` took it, and each directive's
-`#` and end of line. The rest comes from the tables above and the
-source manager's argument entries, in an index built on the first query
-and rebuilt when the record has grown (it keeps, per delivered run, the
-previous run's last token in delivery order: `run_prev`, one location
-per run). Carried by a PCH snapshot with
-the record (WP-5043, `FORMAT_VERSION` 306; the index is not carried, the
-first query builds it): a record carried with the snapshot answers
-through the prefix exactly as the compile with the header as `-include`
-(the restore keeps every `Loc`, `FileId`, `Symbol` and row index, so the
-logs need no remapping), and is complete. The restore checks the logs
-against the restored source manager: every `ExpIx` in range; every
-carried location (each `(` and `,`, both ends of each directive line and
-of each run, the end of the last delivered token) allocated in it; a
-directive line's `#` a file location at or before its end, both in one
-buffer range (the range the directive was lexed in, a virtual prefix's,
-an overlay's or an included file's alike; `#line` changes presumed
-positions, not locations; the recording logs no other line); and a
-run's ends in one buffer range or expansion entry, in order. A damaged
-log refuses the snapshot, which replays the header. A prefix restored
-without a record is `RESTORED` (cause `not-carried`, "Coverage"), so
-every list ends with `Unrecorded`. The logs add about 21% to a recording
-PCH's record (spec/pch.md version 306).
+and each argument-ending `,` of every function-like invocation (and the
+`(` and `)` of every `_Pragma`), the string-literal operand of every
+`_Pragma` (WP-4972, so wrapped, nested-wrapped, and
+stringized-then-pragma `_Pragma` forms yield exact `Invoked` /
+`Directive { exp }` fates across separate argument/scratch expansion
+entries), whether each expansion that tested `__VA_OPT__` took it, and
+each directive's `#` and end of line. The rest comes from the tables
+above and the source manager's argument entries, in an index built on
+the first query and rebuilt when the record has grown (it keeps, per
+delivered run, the previous run's last token in delivery order:
+`run_prev`, one location per run). Carried by a PCH snapshot with the
+record (WP-5043, `FORMAT_VERSION` 306; `pragma_ops` added in WP-4972,
+`FORMAT_VERSION` 318; the index is not carried, the first query builds
+it): a record carried with the snapshot answers through the prefix
+exactly as the compile with the header as `-include` (the restore keeps
+every `Loc`, `FileId`, `Symbol` and row index, so the logs need no
+remapping), and is complete. The restore checks the logs against the
+restored source manager: every `ExpIx` in range; every carried location
+(each `(`, `,`, `_Pragma` paren and operand, both ends of each directive
+line and of each run, the end of the last delivered token) allocated in
+it; a directive line's `#` a file location at or before its end, both in
+one buffer range (the range the directive was lexed in, a virtual
+prefix's, an overlay's or an included file's alike; `#line` changes
+presumed positions, not locations; the recording logs no other line);
+and a run's ends in one buffer range or expansion entry, in order. A
+damaged log refuses the snapshot, which replays the header. A prefix
+restored without a record is `RESTORED` (cause `not-carried`,
+"Coverage"), so every list ends with `Unrecorded`. The logs add about
+21% to a recording PCH's record (spec/pch.md version 306/318).
 Cost on the all-headers unit (every libc++ header, `-std=c++26
 -stdlib=libc++ -fsyntax-only -fkiln-pp-record`, release): `bytes()`
 19,786,161 to 24,504,785 (+4.7 MB, +23.8%), peak RSS about 118.6 to

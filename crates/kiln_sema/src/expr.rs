@@ -9084,14 +9084,19 @@ impl Sema<'_, '_> {
         self.note_vla_type_use(ty);
         // A named cast ends at its `)` (clang `CXXNamedCastExpr::
         // getEndLoc`; coverage regions measure it, WP-1003).
+        // For a C-style cast the `)` marks the end of the type-id,
+        // before the operand. Substitution can supply the opening
+        // location as a fallback when the source has no closing token.
         if matches!(
             self.ast.exprs.get(r).kind(),
-            ExprKind::CXXStaticCastExpr
+            ExprKind::CStyleCastExpr
+                | ExprKind::CXXStaticCastExpr
                 | ExprKind::CXXConstCastExpr
                 | ExprKind::CXXReinterpretCastExpr
         ) && self.ast.exprs.get(r).loc() == loc
             && rparen != Loc::INVALID
-            && self.ast.exprs.end_loc(r).is_none()
+            && (style != CastStyle::CStyle || rparen != loc)
+            && !self.ast.exprs.cold.end_loc.contains(r)
         {
             let _ = self.ast.exprs.cold.end_loc.insert(r, rparen);
         }
