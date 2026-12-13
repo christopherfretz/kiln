@@ -2,10 +2,12 @@
 
 use super::super::{CHAIN_BOUND, Written, is_friend_decl};
 use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
+use crate::attr::{AttrKind, AttrNode};
 use crate::decl::{DeclFlags, DeclKind, DefinitionBits, FriendTarget, LinkageLang, NamespaceData};
 use crate::decl_extents::NamespaceDef;
 use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
+use crate::ids::AttrId;
 use crate::lookup::{LookupFlags, LookupKind};
 use crate::names::DeclName;
 use crate::ns_lookup::{NsCounterfactual, NsRef, NsViewError, semantic_namespace};
@@ -659,11 +661,13 @@ impl OpeningSplit {
         ast: &Ast,
         sm: &SourceManager,
     ) -> Result<(), NsViewError> {
+        let split_has_cut = self.openings.values().any(|plan| plan.segments.len() > 1);
         let affected_primaries: Vec<_> = self.affected_primaries.iter().copied().collect();
         for primary in affected_primaries {
             if !ast.decls.namespace(primary).is_some_and(NamespaceData::is_inline) {
                 continue;
             }
+            let canonical_tag = inline_canonical_abi_tag(ast, primary)?;
             let projected = [Some(NsRef::Real(primary)), self.by_original.get(&primary).copied()];
             for ns in projected.into_iter().flatten() {
                 let Some(starts) = self.ns_starts.get(&ns) else { continue };
@@ -675,15 +679,46 @@ impl OpeningSplit {
                     tu_cmp(sm, a.loc(ast), b.loc(ast))
                         .then_with(|| a.opening_decl().cmp(&b.opening_decl()))
                 });
-                let first_inline = ast
-                    .namespace_def(ordered[0].opening_decl())
-                    .is_some_and(|d| d.inline_kw.is_some());
+                // A synthesized reopen of an originally-inline namespace emits
+                // `inline` ([namespace.def.general]/3, /5; WP-5178), so a side
+                // whose first start is a reopen is inline. For any split that
+                // has a cut (whether cutting the inline namespace itself or an
+                // enclosing opening), refuse if either projected side of an
+                // affected inline namespace would start with a non-inline
+                // opening (which would silently drop inline-ness on that side).
+                // For whole-opening splits with no cuts, keep refusing any
+                // later `inline` opening after a non-inline first opening.
+                let first_inline = match ordered[0] {
+                    NsStart::Reopen { .. } => true,
+                    NsStart::Opening(op) => {
+                        ast.namespace_def(op).is_some_and(|d| d.inline_kw.is_some())
+                    }
+                    // A guard stub is written without `inline` (WP-5231 refuses a guard
+                    // chain with an inline component), so a side it starts is non-inline:
+                    // fail closed like a non-inline opening.
+                    NsStart::Stub { .. } => false,
+                };
+                if !first_inline && split_has_cut {
+                    return Err(NsViewError::Unanswerable(ordered[0].opening_decl()));
+                }
+                // Clang takes an inline namespace's `abi_tag` only from its
+                // first opening in the TU and silently ignores tags on later
+                // reopens. Refuse any split (cut or whole-opening) whose
+                // earliest start on either projected side is an untagged
+                // opening; a synthesized reopen counts only when it is itself
+                // that side's earliest start.
+                if let Some(tag) = canonical_tag
+                    && let NsStart::Opening(op0) = ordered[0]
+                    && !opening_has_abi_tag(ast, op0, tag)
+                {
+                    return Err(NsViewError::Unanswerable(op0));
+                }
                 self.inline.insert(ns, first_inline);
                 for start in ordered {
                     let op = start.opening_decl();
                     let written_inline =
                         ast.namespace_def(op).is_some_and(|d| d.inline_kw.is_some());
-                    if matches!(start, NsStart::Reopen { .. }) || (!first_inline && written_inline)
+                    if !first_inline && (matches!(start, NsStart::Reopen { .. }) || written_inline)
                     {
                         return Err(NsViewError::Unanswerable(op));
                     }
@@ -838,6 +873,10 @@ impl OpeningSplit {
             NsRef::Real(d) => d,
             NsRef::New(i) => self.destinations[i as usize].original,
         }
+    }
+
+    pub(super) fn original_for_new(&self, index: u32) -> Option<DeclId> {
+        self.destinations.get(index as usize).map(|dest| dest.original)
     }
 
     pub(super) fn parent(&self, ast: &Ast, ns: NsRef) -> Option<NsRef> {
@@ -1291,14 +1330,13 @@ impl OpeningSplit {
         Ok(out)
     }
 
-    pub(super) fn projected_namespace_owner(
+    pub(super) fn projected_namespace_target(
         &self,
-        ast: &Ast,
         decl: DeclId,
         primary: DeclId,
-    ) -> Result<Option<NsRef>, NsViewError> {
+    ) -> Result<NsRef, NsViewError> {
         if !self.affected_primaries.contains(&primary) {
-            return Ok(Some(NsRef::Real(semantic_namespace(ast, primary))));
+            return Ok(NsRef::Real(primary));
         }
         let has_real =
             self.ns_starts.get(&NsRef::Real(primary)).is_some_and(|starts| !starts.is_empty());
@@ -1309,7 +1347,21 @@ impl OpeningSplit {
             .filter(|ns| self.ns_starts.get(ns).is_some_and(|starts| !starts.is_empty()));
         match (has_real, moved) {
             (true, Some(_)) => Err(NsViewError::SplitRedeclaration(decl)),
-            (false, Some(new_ns)) => {
+            (false, Some(new_ns)) => Ok(new_ns),
+            (true, None) => Ok(NsRef::Real(primary)),
+            (false, None) => Err(NsViewError::Unanswerable(decl)),
+        }
+    }
+
+    pub(super) fn projected_namespace_owner(
+        &self,
+        ast: &Ast,
+        decl: DeclId,
+        primary: DeclId,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        match self.projected_namespace_target(decl, primary)? {
+            NsRef::Real(_) => Ok(Some(NsRef::Real(semantic_namespace(ast, primary)))),
+            new_ns @ NsRef::New(_) => {
                 let parent = self.parent(ast, new_ns);
                 if parent == Some(NsRef::Real(ast.tu)) {
                     Err(NsViewError::SplitRedeclaration(decl))
@@ -1317,8 +1369,6 @@ impl OpeningSplit {
                     Ok(parent)
                 }
             }
-            (true, None) => Ok(Some(NsRef::Real(semantic_namespace(ast, primary)))),
-            (false, None) => Err(NsViewError::Unanswerable(decl)),
         }
     }
 
@@ -1662,6 +1712,10 @@ impl OpeningSplit {
             self.direct(lookup, holder, name, kind, limit, &mut entries);
         }
         if ns == NsRef::Real(ast.tu)
+            && matches!(
+                kind,
+                LookupKind::Namespace | LookupKind::Nested | LookupKind::All | LookupKind::Ordinary
+            )
             && let Some(new) = self.destinations.first()
             && new.name.is_some_and(|symbol| DeclName::ident(symbol) == name)
             && self.opening_before(lookup, new.original, NsRef::New(0), limit).is_some()
@@ -2208,8 +2262,36 @@ fn decl_file_span(ast: &Ast, sm: &SourceManager, d: DeclId) -> Option<(Loc, Loc)
         .decl_extent(d)
         .or_else(|| ast.described_template(d).and_then(|t| ast.decl_extent(t)))
         .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(|p| ast.decl_extent(p)))
-        .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))?;
+        .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))
+        .or_else(|| indirect_field_extent(ast, d))?;
     extent_file_span(sm, ext.full)
+}
+
+/// The declaration extent covering an `IndirectField` (`[class.union.anon]/1`):
+/// the anonymous-union object at the head of its chain, or the outermost
+/// enclosing anonymous record when only the record carries an extent.
+fn indirect_field_extent(ast: &Ast, d: DeclId) -> Option<&crate::decl_extents::DeclExtent> {
+    if ast.decls.get(d).kind() != DeclKind::IndirectField {
+        return None;
+    }
+    let mut chain = ast.lists.iter::<DeclId>(ast.indirect_field_chain(d));
+    let first = chain.next()?;
+    if let Some(ext) = ast.decl_extent(first) {
+        return Some(ext);
+    }
+    let leaf = chain.last().unwrap_or(first);
+    let mut cur = ast.decls.get(leaf).ctx()?;
+    let mut outer_anon = None;
+    for _ in 0..CHAIN_BOUND {
+        if ast.is_anonymous_record(cur) {
+            outer_anon = Some(cur);
+            let Some(next) = ast.decls.get(cur).ctx() else { break };
+            cur = next;
+        } else {
+            break;
+        }
+    }
+    outer_anon.and_then(|rec| ast.decl_extent(rec))
 }
 
 fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
@@ -2454,6 +2536,16 @@ impl NamespaceLookupAt<'_, '_> {
         Ok(SplitRedeclarations::Opposite(entries))
     }
 
+    /// Returns the moved destination [`NsRef::New`] assigned to original
+    /// semantic namespace `primary` in this split view, if any opening or
+    /// segment of `primary` moved (WP-5178).
+    #[must_use]
+    pub fn split_moved_namespace(&self, primary: DeclId) -> Option<NsRef> {
+        let split = self.split.as_ref()?;
+        self.view.check_decl(primary).ok()?;
+        split.moved_namespace(self.view.ast.primary_context(primary))
+    }
+
     /// Returns which side of this split view a lexical site `(at, enclosing)`
     /// lies on (`Some(Moved)` or `Some(Retained)` inside the split namespace
     /// tree, `None` outside it or on a non-split view).
@@ -2506,6 +2598,7 @@ impl NamespaceLookupAt<'_, '_> {
             | DeclKind::Friend
             | DeclKind::FriendTemplate
             | DeclKind::Field
+            | DeclKind::IndirectField
             | DeclKind::ParmVar
             | DeclKind::ImplicitParam
             | DeclKind::TemplateTypeParm
@@ -2789,6 +2882,43 @@ impl NamespaceLookupAt<'_, '_> {
     }
 }
 
+/// Returns the canonical non-implicit `abi_tag` symbol across all openings of
+/// inline namespace `primary`, or `Err(Unanswerable(op))` on conflicting or
+/// unrepresentable `abi_tag` attributes.
+fn inline_canonical_abi_tag(ast: &Ast, primary: DeclId) -> Result<Option<Symbol>, NsViewError> {
+    let mut found: Option<Symbol> = None;
+    for op in ast.redecls_of(primary) {
+        for id in ast.lists.iter::<AttrId>(ast.attrs.of_decl(op)) {
+            let node = *ast.attrs.get(id);
+            if node.kind != AttrKind::ABI_TAG {
+                continue;
+            }
+            if node.flags & AttrNode::IMPLICIT != 0 || node.b != 0 {
+                return Err(NsViewError::Unanswerable(op));
+            }
+            let sym = Symbol::from_index(node.a);
+            if let Some(prev) = found {
+                if prev != sym {
+                    return Err(NsViewError::Unanswerable(op));
+                }
+            } else {
+                found = Some(sym);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn opening_has_abi_tag(ast: &Ast, op: DeclId, tag: Symbol) -> bool {
+    ast.lists.iter::<AttrId>(ast.attrs.of_decl(op)).any(|id| {
+        let node = *ast.attrs.get(id);
+        node.kind == AttrKind::ABI_TAG
+            && node.flags & AttrNode::IMPLICIT == 0
+            && node.b == 0
+            && Symbol::from_index(node.a) == tag
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -2920,6 +3050,6 @@ mod tests {
         let mut bounded =
             NamespaceLookupAt::new(&ast, &sm, &NsCounterfactual::NONE).expect("exact lookup");
         bounded.split = Some(Box::new(split));
-        assert_eq!(bounded.split_nominee_emptiness(yaml2), Err(NsViewError::Unanswerable(yaml2)),);
+        assert_eq!(bounded.split_nominee_emptiness(yaml2), Err(NsViewError::Unanswerable(yaml2)));
     }
 }

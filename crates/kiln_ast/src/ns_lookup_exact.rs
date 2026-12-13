@@ -132,6 +132,9 @@ pub struct PositionedLookup {
     pub namespace: Option<NsRef>,
     /// The declarations found, retaining using-shadows and namespace aliases.
     pub found: NsLookupResult,
+    /// Projected namespaces (`NsRef::New`) found by the terminal lookup
+    /// alongside or in place of `found`.
+    pub new_namespaces: Vec<NsRef>,
 }
 
 /// The declaration order constraint on a lookup. A declaration limit is
@@ -560,6 +563,42 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.view.check_ns(target)
     }
 
+    /// Returns the original primary namespace `DeclId` projected onto `ns`
+    /// when this view is an in-place split projection and `ns` is one of its
+    /// destination `NsRef::New` namespaces, or `None` otherwise.
+    #[must_use]
+    pub fn split_original_namespace(&self, ns: NsRef) -> Option<DeclId> {
+        let split = self.split.as_ref()?;
+        let NsRef::New(i) = ns else { return None };
+        split.original_for_new(i)
+    }
+
+    /// Returns the unique projected namespace (`NsRef::Real` or `NsRef::New`)
+    /// corresponding to namespace or namespace-alias declaration `decl` in
+    /// this view.
+    ///
+    /// # Errors
+    /// Returns [`NsViewError::NoSuchDecl`] or [`NsViewError::NotANamespace`]
+    /// when `decl` is invalid or not a namespace/alias,
+    /// [`NsViewError::SplitRedeclaration`] when a split projection keeps `decl`
+    /// on both `Retained` and `Moved` sides, or [`NsViewError::Unanswerable`]
+    /// when the namespace or alias binding is uncertain.
+    pub fn projected_namespace_target(&self, decl: DeclId) -> Result<NsRef, NsViewError> {
+        self.view.check_decl(decl)?;
+        let ast = self.view.ast;
+        match ast.decls.get(decl).kind() {
+            DeclKind::Namespace => {
+                let primary = ast.primary_context(decl);
+                match &self.split {
+                    Some(split) => split.projected_namespace_target(decl, primary),
+                    None => self.view.check_ns(NsRef::Real(primary)),
+                }
+            }
+            DeclKind::NamespaceAlias => self.namespace(NsRef::Real(decl)),
+            _ => Err(NsViewError::NotANamespace(decl)),
+        }
+    }
+
     /// Returns the canonical namespace's immediate parent, name and flags in the view.
     /// Query successive parents to walk the projected namespace chain.
     ///
@@ -798,7 +837,6 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             | DeclKind::AccessSpec
             | DeclKind::Friend
             | DeclKind::FriendTemplate
-            | DeclKind::Field
             | DeclKind::ParmVar
             | DeclKind::ImplicitParam
             | DeclKind::TemplateTypeParm
@@ -810,6 +848,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             | DeclKind::Label
             | DeclKind::ContractResultName
             | DeclKind::ConstevalBlock => Ok(None),
+            DeclKind::Field => match namespace_anon_union_indirect(ast, decl) {
+                Some(ind) => self.projected_owner_inner(ind, depth + 1),
+                None => Ok(None),
+            },
             DeclKind::UnresolvedUsingValue
             | DeclKind::UnresolvedUsingTypename
             | DeclKind::UnresolvedUsingIfExists
@@ -1203,7 +1245,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if !found.new.is_empty() {
             return Err(NsViewError::Unanswerable(enclosing));
         }
-        Ok(PositionedLookup { namespace: None, found: found.found })
+        Ok(PositionedLookup { namespace: None, found: found.found, new_namespaces: Vec::new() })
     }
 
     /// Argument-dependent lookup of `name` in the projected associated
@@ -1787,16 +1829,18 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     return Ok(Some(PositionedLookup {
                         namespace: None,
                         found: NsLookupResult::Found(vec![NsLookupEntry { decl: inj, found: inj }]),
+                        new_namespaces: Vec::new(),
                     }));
                 }
             }
         };
         view.moved_block_externs(name);
         let found = view.finish(found)?;
-        Ok(found
-            .new
-            .is_empty()
-            .then_some(PositionedLookup { namespace: current, found: found.found }))
+        Ok(Some(PositionedLookup {
+            namespace: current,
+            found: found.found,
+            new_namespaces: found.new,
+        }))
     }
 
     /// Unqualified lookup in a re-entered member declarator at a kept
@@ -1821,6 +1865,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             false,
             (name, LookupKind::Ordinary),
         )?
+        .filter(|found| found.new_namespaces.is_empty())
         .map(|found| found.found)
         .ok_or(NsViewError::Unanswerable(member))
     }
@@ -2225,16 +2270,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
 
     fn is_transparent_namespace(&self, ns: NsRef) -> bool {
         let ast = self.view.ast;
+        if let Some(split) = &self.split {
+            let orig = split.original(ns);
+            return ast.is_anonymous_namespace(orig) || split.is_inline(ast, ns);
+        }
         match ns {
             NsRef::Real(d) => ast.is_anonymous_namespace(d) || ast.is_inline_namespace(d),
-            NsRef::New(i) => {
-                if let Some(split) = &self.split {
-                    let orig = split.original(ns);
-                    ast.is_anonymous_namespace(orig) || ast.is_inline_namespace(orig)
-                } else {
-                    self.view.cf.new_ns.get(i as usize).is_some_and(|n| n.inline)
-                }
-            }
+            NsRef::New(i) => self.view.cf.new_ns.get(i as usize).is_some_and(|n| n.inline),
         }
     }
 
@@ -3968,4 +4010,41 @@ fn is_injected_path_accessible(ast: &Ast, naming: DeclId, path: &BasePath) -> bo
     }
     let _ = naming;
     true
+}
+
+/// If `field` is a named non-static data member of a namespace-scope or
+/// translation-unit-scope anonymous union (including nested anonymous records
+/// inside one, `[class.union.anon]/1`), returns the injected `IndirectField`
+/// in its enclosing namespace or translation unit. Returns `None` for
+/// class-scope or block-scope fields (including class-scope and block-scope
+/// anonymous unions).
+fn namespace_anon_union_indirect(ast: &Ast, field: DeclId) -> Option<DeclId> {
+    if ast.decls.get(field).kind() != DeclKind::Field {
+        return None;
+    }
+    let name = ast.decls.get(field).name();
+    if name == DeclName::EMPTY {
+        return None;
+    }
+    let mut cur = ast.decls.get(field).ctx()?;
+    if !ast.is_anonymous_record(cur) {
+        return None;
+    }
+    for _ in 0..CHAIN_BOUND {
+        if ast.is_anonymous_record(cur) || ast.is_transparent(cur) {
+            cur = ast.decls.get(cur).ctx()?;
+            continue;
+        }
+        if matches!(ast.decls.get(cur).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            let ns = ast.primary_context(cur);
+            return ast.lookup_local(ns, name).iter_with_flags().find_map(|(d, flags)| {
+                (!flags.contains(LookupFlags::VIA_INLINE)
+                    && ast.decls.get(d).kind() == DeclKind::IndirectField
+                    && ast.indirect_field_leaf(d) == Some(field))
+                .then_some(d)
+            });
+        }
+        return None;
+    }
+    None
 }
