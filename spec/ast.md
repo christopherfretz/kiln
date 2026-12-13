@@ -18340,6 +18340,8 @@ performs lookup or instantiates a declaration.
 - `Unknown` means there is no usable binding, the origin is missing
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
+  A `using enum` introducer ([enum.udecl]) has no declaration identity
+  key, so a binding through it is `Unknown`.
 
 Every name role uses complete, unambiguous route evidence for the
 winner. Ordinary unqualified lookup and qualified lookup can both find

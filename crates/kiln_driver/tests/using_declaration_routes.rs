@@ -1,4 +1,4 @@
-//! Using-declarator provenance ([namespace.udecl], [basic.lookup], [basic.lookup.argdep]).
+//! Using-declarator provenance ([namespace.udecl], [basic.lookup], [basic.lookup.argdep], [enum.udecl]).
 
 #![forbid(unsafe_code)]
 
@@ -245,6 +245,15 @@ static_assert(any(mason::One));
 static_assert(legacy::any(mason::One));
 static_assert(test(arguments::On));
 template<class T> void deferred(T value) { T::unknown(value); }
+enum class Color { Red, Blue };
+namespace color_scope {
+  using enum Color;
+  static_assert(Red == Color::Red);
+}
+constexpr Color local_color() {
+  using enum Color;
+  return Blue;
+}
 ";
         std::fs::write(&path, src).unwrap();
         parse(&path, compat, |fe| {
@@ -273,6 +282,19 @@ template<class T> void deferred(T value) { T::unknown(value); }
                 using_declaration_routes(fe.ast, fe.sm, unknown, None),
                 UsingDeclarationRoutes::Unknown(UsingRouteUnknown::NoBinding),
             );
+            for (phrase, name) in [("Red == Color", "Red"), ("return Blue", "Blue")] {
+                let id = at(fe, src, phrase, name, RefRole::Expr);
+                let raw = fe.ast.written_refs.get(id).found.unwrap();
+                let introducer = fe.ast.shadow_using(raw).unwrap();
+                assert_eq!(
+                    fe.ast.decls.get(introducer).kind(),
+                    kiln_ast::decl::DeclKind::UsingEnum
+                );
+                assert!(matches!(
+                    using_declaration_routes(fe.ast, fe.sm, id, None),
+                    UsingDeclarationRoutes::Unknown(_)
+                ));
+            }
         });
     }
 }

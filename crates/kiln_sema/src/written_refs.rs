@@ -4816,7 +4816,11 @@ impl Sema<'_, '_> {
                     | RefRole::UsingDecl
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
-        let has_shadow = self.ast.shadow_using(target).is_some();
+        // A using-enum introducer has no declaration identity key.
+        let has_shadow = self
+            .ast
+            .shadow_using(target)
+            .is_some_and(|using| self.kind_of(using) == DeclKind::Using);
         let qual_ns = self.written_namespace_qualifier(id, r);
         if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() {
             return None;
