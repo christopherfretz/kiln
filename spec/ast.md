@@ -4678,6 +4678,10 @@ certificate identifies the requesting opening and the file location of the
 failed fate when available. For a retained header copy it also identifies
 that opening in `decl`.
 
+When a cut would reuse a root opener macro whose header token is part of a
+rename, a plain chain uses the ordinary explicit reopen spelling. A chain
+that needs to preserve the opener macro refuses with `InsideMacroInvocation`.
+
 `RequalSession::renamed_headers` lists one `RenamedHeader` per renamed root
 opening, with the file location of the identifier to replace. Openings
 sharing one site need one edit. `RequalSession::header_site` checks a

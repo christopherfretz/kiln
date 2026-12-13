@@ -1283,8 +1283,15 @@ fn validate_macro_chain_purity(
         arg_idents.extend(exp.arg_idents);
     }
 
-    if collected.group_spans[0].is_some() && next_side == SplitSide::Moved {
-        return Err(refuse(groups[0][0].decl, R::UnsupportedForm));
+    if collected.group_spans[0].is_some() {
+        let root = groups[0][0].decl;
+        if next_side == SplitSide::Moved {
+            return Err(refuse(root, R::UnsupportedForm));
+        }
+        if session.header_plan.as_ref().is_some_and(|plan| plan.renames(root)) {
+            // Replaying the edited opener could give this retained segment the moved name.
+            return Err(refuse(root, R::InsideMacroInvocation));
+        }
     }
 
     let group_macros = collected

@@ -59,6 +59,10 @@ impl HeaderPlan {
         }
     }
 
+    pub(in crate::requal) fn renames(&self, opening: DeclId) -> bool {
+        self.moved.contains(&opening)
+    }
+
     /// The name of a moving root was delivered here. Check the closed edit at
     /// its spelling and return the file location where the rename takes place.
     pub(in crate::requal) fn certify_name(
@@ -136,7 +140,7 @@ impl HeaderPlan {
             })?;
             let at = Some(sm.expansion_loc(delivered));
             let opening = self.opening_at(session, delivered);
-            if !opening.is_some_and(|op| self.moved.contains(&op)) {
+            if !opening.is_some_and(|op| self.renames(op)) {
                 return Err(HeaderRefusal { at, opening, reason: R::Landing(L::LandingDiffers) });
             }
             self.check_rescan(session, delivered).map_err(|reason| HeaderRefusal {

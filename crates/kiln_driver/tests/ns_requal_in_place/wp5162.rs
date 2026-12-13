@@ -304,6 +304,38 @@ fn a_cut_reads_no_header_text() {
     }
 }
 
+/// [namespace.def.general], [cpp.replace]: an empty header macro is
+/// harmless when a directly written root is renamed before a retained cut.
+#[test]
+fn a_retained_cut_can_follow_a_renamed_header_with_an_empty_macro() {
+    let src = "#define EMPTY_VIS
+namespace EMPTY_VIS legacy {
+    int moved = 7;
+    int stays = 5;
+}
+";
+    let cut = "int stays";
+    let plan: Plan<'_> = &[(0, &[(None, Some(cut), Moved), (Some(cut), None, Retained)])];
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let split = session(fe, src, plan).unwrap();
+            let offset = u32::try_from(src.find(cut).unwrap()).unwrap();
+            let at = fe.sm.loc(fe.main_file.unwrap(), offset);
+            let chain = split.split_reopen_chain(at).unwrap().render(fe.ast.symbols());
+            let edited = src.replace("EMPTY_VIS legacy", "EMPTY_VIS acme").replacen(
+                cut,
+                &format!("{chain}\n{cut}"),
+                1,
+            );
+            let tested = format!(
+                "{edited}\nint main() {{ return acme::moved + legacy::stays == 12 ? 0 : 1; }}"
+            );
+            clang(&sources, compat, &tested, None);
+        });
+    }
+}
+
 /// WP-5162: an ordinary macro-spelled header can be reopened from its
 /// declared namespace names. Inline or attributed macro headers also
 /// require the evidence used to preserve those properties (WP-5178).

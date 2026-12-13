@@ -257,7 +257,7 @@ pub(super) fn build_split_session<'a, 'c>(
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
 
-    let session = RequalSession {
+    let mut session = RequalSession {
         opening_split: true,
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
@@ -272,6 +272,7 @@ pub(super) fn build_split_session<'a, 'c>(
         collect_and_propagate_segments(ast, sm, pp, opts, segments)?;
 
     let headers = certify_header_renames(&session, old_root, new_root, &order, &by_opening)?;
+    session.header_plan = Some(Box::new(headers));
 
     // Validate every explicit cut boundary on every explicitly segmented opening,
     // retaining one certified close/reopen plan per distinct boundary.
@@ -330,7 +331,7 @@ pub(super) fn build_split_session<'a, 'c>(
     finalize_reopen_chains(ast, sm, &lookup, &mut reopen_chains);
     let mut session = RequalSession {
         opening_split: true,
-        header_plan: Some(Box::new(headers)),
+        header_plan: session.header_plan.take(),
         split_reopen_chains: reopen_chains,
         unplaced_members: unplaced_members.into_boxed_slice(),
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)

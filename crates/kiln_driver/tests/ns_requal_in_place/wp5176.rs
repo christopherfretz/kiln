@@ -150,18 +150,21 @@ fn the_first_segment_controls_a_macro_header_rename() {
         let mut edited = String::new();
         sources.check(compat, |fe| {
             let opening = legacy_openings(fe)[0];
-            let cut = Some(loc(fe, source, "int b"));
+            let cut = loc(fe, source, "int b");
             let segments = [
-                OpeningWrapSegment { end: cut, ..whole(opening, Moved) },
-                OpeningWrapSegment { start: cut, ..whole(opening, Retained) },
+                OpeningWrapSegment { end: Some(cut), ..whole(opening, Moved) },
+                OpeningWrapSegment { start: Some(cut), ..whole(opening, Retained) },
             ];
             let session = split(fe, &[opening], &segments).unwrap();
             assert_eq!(
                 session.renamed_headers(),
                 &[RenamedHeader { opening, site: loc(fe, source, "legacy") }]
             );
+            let chain = session.split_reopen_chain(cut).unwrap();
+            assert!(chain.groups[0].opener_macro.is_none());
+            let reopen = chain.render(fe.ast.symbols());
             edited = apply_main_renames(fe, source, &session)
-                .replace("int b", "} namespace legacy {\nint b");
+                .replace("int b", &format!("{reopen}\nint b"));
         });
         clang(
             &sources,
