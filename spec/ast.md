@@ -3080,6 +3080,51 @@ directive, macro, guard, inclusion and inactive conditional cases. The
 exact-path certification counterpart to the inactive-paste test awaits
 WP-3994.
 
+##### Namespace using-declaration insertion (WP-5215)
+
+`using_decl_admissible(fe, file, offset, path, entity)` and the corresponding
+`FrontEnd` method check `using ::path::name;`, with `name` taken from `entity`.
+An empty `path` writes a global name. The query uses the namespace paste
+check above and its live source instance. Each token of the inserted
+spelling that could be a macro must be known undefined there. An
+identifier poisoned by a pragma before the paste gives
+`PoisonedSpelling`. Exact
+qualified lookup with `[namespace.udecl]/1` must find just the requested
+entity. The direct declarations in the destination, including later
+reopenings, must coexist with the introduction under
+`[namespace.udecl]/10–11`. Unproved same-name conflicts, including
+interactions with inline namespaces or existing using-declarations, refuse.
+
+The query concerns a single finished observer translation unit. It requires
+a clean textual parse with preprocessing record, declaration extents,
+written references and the token table (§2.6 of `spec/parse.md`). For a
+header insertion the caller checks every affected observer TU independently,
+using its include order and live file instance. Imports and restored
+prefixes can omit patterns from the token table and give `IncompleteObserver`.
+The proof holds the other preprocessed tokens and source-coordinate answers
+fixed. The caller checks those effects separately for the actual byte edit.
+
+An introduction changes candidate sets only for the introduced identifier
+in this proof. The delivered token table includes its occurrences across
+headers and macro expansions. A matching occurrence at or after the paste
+can involve qualified lookup, overload resolution, ADL, type arguments or
+redeclaration matching, and gives `UnprovedLookup` at that token unless
+the query can establish it precedes the introduction. In a TU with template
+or dependent declarations, an earlier occurrence can resolve at a later
+point of instantiation. The proof then accepts only the target's own
+unqualified introducing token before the paste. A matching operand of a
+lookup-bearing pragma gives `UnprovedLookup` even when the operand precedes
+the paste, because the parser can replay the pragma later. The proof
+excludes reflection, insertion into `std`, operator and literal names,
+reserved names starting with an underscore, and identifiers with implicit
+lookup or other special handling. These include the names used by
+range-for, structured bindings, list initialization, RTTI, coroutines,
+source-location builtins, comparison categories, and allocation and
+deallocation. These names refuse outside `std` too because a using-directive
+can make the introduced declaration visible to the implicit lookup. The
+certificate returns the paste placement, the found declaration and the
+earlier matching tokens checked, all using observer-local IDs and locations.
+
 ##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
 
 `kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original
@@ -3957,50 +4002,72 @@ when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
 set.
 
-**Qualifying a call that used argument-dependent lookup (WP-5135).** An
-unqualified, non-dependent call `f(args)` whose overload resolution ran
-argument-dependent lookup (`how` `Adl` or `Both`, or a non-empty
-associated set, §18.7.4) selected `F` from a candidate set `C`: what
-ordinary lookup found plus what argument-dependent lookup found
-([basic.lookup.argdep]/4). `requal_admissible` (or `respell_admissible`
-with zero replaced components) certifies an inserted qualifier `N::`
-(rooted or not) when the qualified lookup set `Q` at the call contains
+**Qualifying a call that used argument-dependent lookup (WP-5135,
+WP-5201).** An unqualified, non-dependent call `f(args)` or
+`f<TArgs>(args)` whose overload resolution ran argument-dependent lookup
+(`how` `Adl` or `Both`, or a non-empty associated set, §18.7.4) selected
+`F` from a candidate set `C = U ∪ A`: what ordinary unqualified lookup
+found at the call site (`U`, `[basic.lookup.unqual]`) plus what
+argument-dependent lookup found (`A`, `[basic.lookup.argdep]/4`).
+`requal_admissible` (or `respell_admissible` /
+`respell_admissible_projected` with zero replaced components) certifies
+an inserted qualifier `N::` (rooted or not) when the qualified lookup
+set `Q` (`[basic.lookup.qual]`, `[namespace.qual]`) at the call contains
 `F` and only candidates of `C`. The qualified call suppresses
-argument-dependent lookup ([basic.lookup.argdep]/1), so its candidates
-are exactly `Q` with the same arguments, types and value categories.
-`F` is better than every other viable candidate of `C`
-([over.match.best]/2). That relation compares two candidates against
-the arguments; no third candidate enters it, and each template
-candidate's deduction depends only on itself and the arguments
-([temp.deduct.call], [temp.func.order]). So overload resolution over
-`Q` selects `F` again ([over.match]), even when `Q` drops viable
-candidates that lost. An entry of `Q` is proved to be in `C` when it is
-`F` (compared by entity with the selected function's recorded routes,
-§18.16.4, subject to the default-argument rule below), or when it is a function or
-function template that a namespace in the recorded associated set
-declares, or names in a using-declaration, before the call:
-argument-dependent lookup in an associated namespace is the qualified
-lookup in it without its using-directives, so it found that entry. The
-query refuses with:
+argument-dependent lookup (`[basic.lookup.argdep]/1`), so its candidates
+are exactly `Q` with the same arguments, types, value categories and
+explicit template arguments (`[temp.arg.explicit]`). `F` is better than
+every other viable candidate of `C` (`[over.match.best]/2`). That
+relation compares two candidates against the arguments; no third
+candidate enters it, and each template candidate's deduction depends
+only on itself, any explicit template arguments, and the call arguments
+(`[temp.deduct.call]`, `[temp.func.order]`, `[temp.arg.explicit]`). So
+overload resolution over `Q` selects `F` again (`[over.match]`), even
+when `Q` drops viable candidates that lost. An entry of `Q` is proved to
+be in `C` when it is `F` (compared by entity with the selected
+function's recorded routes, §18.16.4, subject to the default-argument
+rule below), or when it is a function or function template that either:
+
+- appears with the same canonical found key `(first declaration,
+  using-shadow or first declaration)` in `U`, reconstructed by replaying
+  ordinary unqualified lookup at the written call site under the
+  unedited view via `NamespaceLookupAt::lookup` (`[basic.lookup.unqual]`,
+  WP-5201) — this covers sibling overloads declared in a non-associated
+  namespace (including inline namespaces reached by `U`) such as
+  `read<T>(p, e)` when `read`'s namespace is not associated with the
+  arguments, while preserving `UsingShadow` identity guards against
+  default arguments added to the target after a `using`-declaration
+  (`[dcl.fct.default]/9`), or
+- a namespace in the recorded associated set declares, or names in a
+  using-declaration, before the call: argument-dependent lookup in an
+  associated namespace is the qualified lookup in it without its
+  using-directives (`[basic.lookup.argdep]/4`), so it found that entry.
+
+When pre-edit ordinary unqualified lookup is unanswerable (for example,
+due to a block-scope `using`-directive, `[namespace.udir]`), `U` is
+treated as empty so any extra candidate not proved via the associated
+set fails closed with `QualifierUnstable`. The query refuses with:
 
 - `HiddenEntity` when `F` is a hidden friend (an `AdlFriend` route):
-  qualified lookup cannot find it ([namespace.memdef]/3,
-  [basic.lookup.argdep]/4.2). A hidden friend that lost does not block
+  qualified lookup cannot find it (`[namespace.memdef]/3`,
+  `[basic.lookup.argdep]/4.2`). A hidden friend that lost does not block
   the edit;
 - `QualifierUnstable` when `Q` lacks `F` (it selects another function,
-  as when `N` is another associated namespace) or holds an entry not
-  proved to be in `C`: a function of a namespace outside the associated
-  set (a using-directive of `N` can reach one, possibly a more
-  specialized template that partial ordering would prefer), or a
+  as when `N` is another associated namespace, or drops an ADL winner)
+  or holds an entry not proved to be in `U ∪ A`: a function of a
+  namespace outside `U` and the associated set (a using-directive of `N`
+  can reach one, possibly a more specialized template that partial
+  ordering would prefer, or a sibling inline namespace not reached by
+  `U`), a `UsingShadow` bypassed to a non-associated namespace, or a
   non-function. Such an entry could beat `F`, so the query does not
   assume it loses;
 - `HiddenEntity`, as before, for a callee
   name received from a macro (a respelling would change every use of
   the macro, and the certificate covers one call site), an
   operator-function-id written as a call, a unit that uses modules, and
-  a site whose lookup runs in more than one scope (an in-place split).
-  An operator expression (`a + b`, [over.match.oper]) has no editable
-  name and keeps its refusal.
+  a site whose lookup runs in more than one scope. An operator
+  expression (`a + b`, `[over.match.oper]`) has no editable name and
+  keeps its refusal.
 
 **Keeping a call that used argument-dependent lookup (WP-5162).** Let
 `X` and `X'` be ordinary unqualified lookup at the call in the unit and
@@ -4074,7 +4141,7 @@ suppresses argument-dependent lookup for that call alone, and other
 calls keep their own lookups and certificates. The recorded routes and
 associated set are the evidence. The query does not rerun overload
 resolution: resolution is internal to sema, and the finished semantic
-state no longer owns the AST that requalification reads. Tests: `crates/kiln_driver/tests/ns_requal/wp5135.rs`, and the
+state no longer owns the AST that requalification reads. Tests: `crates/kiln_driver/tests/ns_requal/wp5135.rs`, `crates/kiln_driver/tests/ns_requal/wp5201.rs`, and the
 clang-oracle matrix `requal_diff_adl_call_qualification_matrix` in
 `crates/kiln_driver/tests/requal_diff.rs`.
 An edit gives `NoEvidence` when either spelling relies on unrooted lookup
@@ -11931,6 +11998,68 @@ held. The other goldens of the corpus gain `held` on their held calls
 only. PCH and module-image carriage is checked by `written_refs_carry`
 over the corpus (§18.10.1).
 
+#### 18.12.9 Comparing definition-time lookup across parses (WP-5210)
+
+`kiln_driver::definition_candidate_row(ast, range)` locates the expression
+name whose complete token range is `range`. An ambiguous range is an error.
+The range and its returned `WrittenRefId` belong to the parsed unit.
+
+`definition_candidates(ast, sm, id, rename)` uses the definition-time evidence
+from that parse with written references enabled.
+
+- A found set with `ADL`, `DEPENDENT_BASE` or `UNRESOLVED_USING` answers
+  `Open` with the applicable flags.
+- A recorded dependent callee with a complete, nonempty found set answers
+  `Closed`. Each element contains its `decl`, `found`, `how` and keys for
+  both declarations. Compare the elements as a set.
+- A qualified function name with a resolved entity and no found set answers
+  `Resolved` with its entity and the found declaration. This includes the
+  single non-template callee resolved at definition by §18.12.2. Resolution
+  drops the dependent-call marker (§18.12.8).
+- A row lacking this evidence answers `None`. If a resolved or closed answer
+  would need a declaration whose identity cannot be encoded, the query returns
+  `Unkeyable` for that declaration.
+
+This reads the same definition records as the projection query in WP-5132.
+The projected query must replay lookup at the written site and check whether
+it can perform the edit. For a completed parse, compare the recorded evidence
+directly. A different set, open lookup, or missing evidence prevents a
+closed-set equivalence check. Clients checking a respelling must also check
+any other obligations of that edit, including edits in mangled types (§18.12.8).
+
+**Declaration identity API.** `kiln_sema::decl_identity_key(ast, sm, d, rename)`
+returns opaque bytes for comparison between parses made with the same
+compiler, language and target configuration. The driver also exports it.
+It uses the BMI entity encoder (spec/modules.md §11.11), including the
+recursive encoding of specializations, member patterns, canonical types
+and template arguments. For this API the encoder anchors declarations with
+`Ast::entity_key` (§4.4) and uses semantic declaration identity in place of
+the replay position. BMI encoding and import retain their existing bytes.
+
+The semantic name includes the named owner scopes, the declaration kind,
+module attachment and language linkage. A C-linkage name has the same domain
+across namespaces ([dcl.link]). Other function keys include their parameter
+types, variadic and object-parameter form, and any trailing requires-clause.
+Function templates also include their template head and return type
+([temp.over.link]). An unconstrained namespace friend instantiated from a
+class template uses its instantiated signature, which also identifies its
+ordinary namespace redeclarations. For a constrained friend, the key uses
+the class specialization as its pattern owner. A using-shadow also
+identifies the introducer actually found, including its scope, nominated
+scope and target, intermediate shadows, and the alias or indirect namespace
+components of its qualifier.
+
+The optional `NamespaceRename` replaces an exact prefix of semantic namespace
+components, including in entities named by signatures and template arguments.
+Components include inline namespaces. Encode the original with the rule and
+encode the revised parse without it. The caller supplies the correspondence
+between namespaces in its edit. If an unchanged name occupies the
+destination prefix in the original, its key is unavailable under the rule.
+Unsupported identities, including block-scope entities, unnamed types,
+translation-unit-local entities without a cross-parse name, and unsupported
+dependent expressions, return `None`. The client can handle those cases with
+its own correspondence evidence.
+
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
 Stage 6: the written tokens whose overload resolution or literal
@@ -15608,12 +15737,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   and non-committing failed runs that skipped re-marking ordinary `Twin`
   rows (`failed-run-no-remark`) (WP-4666 / WP-4787). Verifier-only shadow
   re-substitutions (`KILN_VERIFY_WRITTEN_REFS=1`) of cached dependent
-  alias expansions and repeated dependent keys do not commit new keys or
-  increment parse-local census counters or `-fkiln-memory-report`
+  alias expansions and repeated dependent or failed keys do not commit new
+  keys or increment parse-local census counters or `-fkiln-memory-report`
   `written_refs.subst.*` counters (`withheld_defaults`, `not_completed`,
-  `attempt_limit`), so plain `census` and `census --verify` produce
-  byte-identical census output and mode-independent memory-report counts
-  (WP-4815, WP-4829).
+  `attempt_limit`), mark uncovered ordinary `Twin` rows on shadow repeats
+  to match production `Skip`-mode coverage, and still conserve their reused
+  committed key under Rule K when closing outside nested cached-alias
+  replays, so plain `census` and `census --verify` produce byte-identical
+  census output and mode-independent memory-report counts across all suites
+  (WP-4815, WP-4829, WP-5212). Tracked baselines under
+  `tests/written_refs_census/` are generated with
+  `cargo xtask written-refs census --update` (identical with or without
+  `--verify`).
   The dump prints each key's verdict (`cert=1` certified, `cert=0` not) after its account, and every
   delegation it records (`delegation=`), not only a failed key's; the census adds a `certified=` column,
   and the ratchet is on `certified` (WP-5068). The normal written-reference dump names unaccounted
