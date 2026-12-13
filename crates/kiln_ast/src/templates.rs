@@ -786,6 +786,115 @@ impl TemplateTables {
         self.oper_lookups.remove_expr(e);
     }
 
+    /// Asserts no expression-keyed or expression-holding table in
+    /// [`TemplateTables`] retains a rolled-back [`ExprId`] above `limit`
+    /// (WP-5207).
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_lines, reason = "exhaustive field destructuring audit")]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            param_lists: _,
+            infos: _,
+            parms: _,
+            requirements: _,
+            requires: _,
+            defaults: _,
+            inherited_defaults: _,
+            trailing_requires,
+            pattern_mem_inits: _,
+            expr_targs,
+            expr_nns,
+            oper_lookups,
+            expr_begin,
+            size_of_pack_origin,
+            size_of_pack_partial,
+            pack_index_origin,
+            pack_index_written,
+            member_op_loc,
+            pseudo_dtor_name,
+            pseudo_dtor_first,
+            template_kw,
+            unresolved_found,
+            dependent_using_owner,
+            dependent_member_found,
+            ttp_owner: _,
+            member_like_friend: _,
+            anon_window_tags: _,
+            pattern_next: _,
+            dependent_depth: _,
+            specs: _,
+            member_specs: _,
+            explicit_inst_qualifiers: _,
+            explicit_inst_types: _,
+            explicit_member_insts: _,
+            end_of_tu_defs: _,
+            ref_var_insts: _,
+            moved_class_insts: _,
+            written_args: _,
+            args_as_written: _,
+            spec_written_args: _,
+            late_explicit_insts: _,
+            late_explicit_set: _,
+            preferred_named: _,
+            specializations: _,
+            spec_order: _,
+            instantiated_from: _,
+            member_map: _,
+            partials: _,
+            shapes: _,
+            partials_of: _,
+            partial_map: _,
+            param_objects: _,
+            param_object_values: _,
+        } = self;
+        macro_rules! chk_keys {
+            ($($m:ident),+ $(,)?) => {
+                $(for (e, _) in $m.iter() {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} > {limit} in TemplateTables::{} after rollback",
+                        stringify!($m)
+                    );
+                })+
+            };
+        }
+        chk_keys!(
+            expr_targs,
+            expr_nns,
+            expr_begin,
+            size_of_pack_origin,
+            size_of_pack_partial,
+            pack_index_origin,
+            pack_index_written,
+            member_op_loc,
+            pseudo_dtor_name,
+            pseudo_dtor_first,
+            template_kw,
+            unresolved_found,
+            dependent_using_owner,
+            dependent_member_found,
+        );
+        for (_, &v) in trailing_requires.iter() {
+            assert!(
+                v.index() <= limit,
+                "dangling ExprId {v:?} > {limit} in TemplateTables::trailing_requires"
+            );
+        }
+        for (_, &v) in pack_index_origin.iter() {
+            assert!(
+                v.index() <= limit,
+                "dangling ExprId {v:?} > {limit} in TemplateTables::pack_index_origin value"
+            );
+        }
+        for (_, &v) in pack_index_written.iter() {
+            assert!(
+                v.index() <= limit,
+                "dangling ExprId {v:?} > {limit} in TemplateTables::pack_index_written value"
+            );
+        }
+        oper_lookups.assert_no_dangling_expr_ids(limit);
+    }
+
     /// The largest template parameter list index (the snapshot range
     /// check).
     pub(crate) fn max_param_list(&self) -> usize {

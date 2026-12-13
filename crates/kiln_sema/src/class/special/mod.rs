@@ -274,6 +274,16 @@ pub(crate) struct SpecialState {
     pub fp_at_decl: FxHashMap<DeclId, kiln_ast::fp::FpOverride>,
 }
 
+/// Snapshot of [`SpecialState`] expression-holding extents for guarded scratch
+/// expression rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SpecialExprMark {
+    pending_deleted: usize,
+    pending_tid_warnings: usize,
+    pending_tid_uses: usize,
+    noexcept_false: Option<ExprId>,
+}
+
 impl SpecialState {
     /// Whether a use named by the expression being analysed waits for
     /// its context (a deleted function, a template-id's warnings or odr-use).
@@ -281,6 +291,67 @@ impl SpecialState {
         !self.pending_deleted.is_empty()
             || !self.pending_tid_warnings.is_empty()
             || !self.pending_tid_uses.is_empty()
+    }
+
+    pub(crate) fn expr_mark(&self) -> SpecialExprMark {
+        SpecialExprMark {
+            pending_deleted: self.pending_deleted.len(),
+            pending_tid_warnings: self.pending_tid_warnings.len(),
+            pending_tid_uses: self.pending_tid_uses.len(),
+            noexcept_false: self.noexcept_false,
+        }
+    }
+
+    pub(crate) fn unchanged_since(&self, mark: &SpecialExprMark, limit: u32) -> bool {
+        self.pending_deleted.len() == mark.pending_deleted
+            && self.pending_tid_warnings.len() == mark.pending_tid_warnings
+            && self.pending_tid_uses.len() == mark.pending_tid_uses
+            && self.noexcept_false == mark.noexcept_false
+            && self.noexcept_false.is_none_or(|e| e.index() <= limit)
+    }
+
+    /// Asserts no field of [`SpecialState`] retains a rolled-back [`ExprId`]
+    /// above `limit` (WP-5207). Exhaustive over every field.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            defaulted: _,
+            pending_deleted,
+            pending_tid_warnings,
+            pending_tid_uses,
+            dropped_tid_warnings: _,
+            deleted_implicit: _,
+            finishing: _,
+            nsdmi: _,
+            noexcept_false,
+            cmp: _,
+            vbase_dtor_constexpr: _,
+            fp_at_decl: _,
+        } = self;
+        for p in pending_deleted {
+            assert!(
+                p.expr.index() <= limit,
+                "dangling ExprId {:?} in SpecialState::pending_deleted",
+                p.expr
+            );
+        }
+        for (e, _, _) in pending_tid_warnings {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in SpecialState::pending_tid_warnings"
+            );
+        }
+        for u in pending_tid_uses {
+            assert!(
+                u.ule.index() <= limit && u.at.index() <= limit,
+                "dangling ExprId ({:?}, {:?}) in SpecialState::pending_tid_uses",
+                u.ule,
+                u.at
+            );
+        }
+        if let Some(e) = *noexcept_false {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in SpecialState::noexcept_false");
+        }
     }
 }
 

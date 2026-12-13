@@ -1744,6 +1744,131 @@ impl ColdExprData {
             copy_origin,
         );
     }
+
+    /// Asserts no cold expression map retains a rolled-back [`ExprId`] above
+    /// `limit` (WP-5207). Exhaustive over every field.
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_lines, reason = "exhaustive field destructuring audit")]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        } = self;
+        macro_rules! chk_keys {
+            ($($m:ident),+ $(,)?) => {
+                $(for (e, _) in $m.iter() {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} > {limit} in ColdExprData::{} after rollback",
+                        stringify!($m)
+                    );
+                })+
+            };
+        }
+        chk_keys!(
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        );
+        for (_, &v) in syntactic_list.iter() {
+            assert!(v.index() <= limit, "dangling ExprId {v:?} > {limit} in syntactic_list");
+        }
+        for (_, &v) in default_arg_rewritten.iter() {
+            assert!(v.index() <= limit, "dangling ExprId {v:?} > {limit} in default_arg_rewritten");
+        }
+        for (_, v) in array_trait.iter() {
+            assert!(
+                v.dim.is_none_or(|e| e.index() <= limit),
+                "dangling ExprId {:?} > {limit} in array_trait.dim",
+                v.dim
+            );
+        }
+        for (_, v) in use_imm.iter() {
+            for u in v {
+                assert!(
+                    u.invocation.index() <= limit,
+                    "dangling ExprId {:?} > {limit} in use_imm",
+                    u.invocation
+                );
+            }
+        }
+        for (_, ds) in designators.iter() {
+            for d in ds {
+                match *d {
+                    Designator::Field { .. } => {}
+                    Designator::Index { index, .. } => {
+                        assert!(index.index() <= limit, "dangling ExprId {index:?} in designators");
+                    }
+                    Designator::Range { first, last, .. } => {
+                        assert!(
+                            first.index() <= limit && last.index() <= limit,
+                            "dangling ExprId {first:?}..{last:?} in designators"
+                        );
+                    }
+                }
+            }
+        }
+        for (_, (_, cs)) in offsetof_pattern.iter() {
+            for c in cs {
+                if let OffsetofComponent::Index { index, .. } = *c {
+                    assert!(
+                        index.index() <= limit,
+                        "dangling ExprId {index:?} in offsetof_pattern"
+                    );
+                }
+            }
+        }
+        for (_, steps) in offsetof_layout.iter() {
+            for s in steps {
+                if let OffsetofStep::Index { index, .. } = *s {
+                    assert!(index.index() <= limit, "dangling ExprId {index:?} in offsetof_layout");
+                }
+            }
+        }
+    }
 }
 
 /// Iterator over the source-order string-literal token locations of a
@@ -2129,6 +2254,30 @@ impl ExprArena {
             self.cold.remove_expr(ExprId::new(raw));
         }
         Some((first, last))
+    }
+
+    /// Asserts no expression table or cold map holds a rolled-back [`ExprId`]
+    /// above `limit` (WP-5207).
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            nodes,
+            cond_arms: _,
+            declref_extras: _,
+            compound_assigns: _,
+            init_lists: _,
+            news: _,
+            lambdas: _,
+            cold,
+            round_scope: _,
+            fp_env_scope: _,
+        } = self;
+        assert!(
+            nodes.len() - 1 <= limit as usize,
+            "ExprArena len {} > limit {limit} after rollback",
+            nodes.len() - 1
+        );
+        cold.assert_no_dangling_expr_ids(limit);
     }
 
     /// The number of expressions.

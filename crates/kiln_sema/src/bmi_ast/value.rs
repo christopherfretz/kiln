@@ -85,6 +85,27 @@ pub(super) struct Index {
     by_expr: FxHashMap<u64, Option<ExprId>>,
 }
 
+impl Index {
+    pub(super) fn has_expr_after(&self, limit: u32) -> bool {
+        self.expr_cursor > limit + 1
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        assert!(
+            self.expr_cursor <= limit + 1,
+            "BmiState Index::expr_cursor {} > limit + 1 ({}) after rollback",
+            self.expr_cursor,
+            limit + 1
+        );
+        for &opt in self.by_expr.values() {
+            if let Some(e) = opt {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} in BmiState Index::by_expr");
+            }
+        }
+    }
+}
+
 /// The kinds of [`Index::by_expr`].
 const EXPR_STRING: u8 = 0;
 const EXPR_LABEL: u8 = 1;

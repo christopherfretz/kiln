@@ -1262,3 +1262,92 @@ fn constraint_expr_rollback_preserves_oven_eval_and_overload_selection() {
         }
     }
 }
+
+/// WP-5207: after constraint satisfaction rolls back scratch
+/// `ConceptSpecializationExpr` / `RequiresExpr` rows, no `ExprId`-keyed `Sema`
+/// table (including `inst.concepts.expr_sat`) may retain a rolled-back id, and
+/// a subsequent dependent `RequiresExpr` reusing that id must not inherit a
+/// stale satisfaction record.
+#[test]
+fn constraint_expr_rollback_evicts_expr_sat_and_leaves_no_dangling_ids() {
+    use kiln_parse::parse_preprocessed_retained;
+    use kiln_pp::{ClangFeatures, ModuleOptions, PpOptions, Preprocessor};
+
+    let m5 = "export module m;
+export template <class X> concept C = sizeof(X) > 1;
+export template <class T> struct S { using type = char; };
+template <class T> requires (sizeof(T) > 0 && C<T>) struct S<T> { using type = int; };
+export using T1 = S<int>::type;
+export template <class T> requires C<T> int g(T);
+export template <class T> constexpr bool h = requires (T t) { t + t; };
+";
+    let non_mod = "template <class X> concept C = sizeof(X) > 1;
+template <class T> struct S { using type = char; };
+template <class T> requires (sizeof(T) > 0 && C<T>) struct S<T> { using type = int; };
+using T1 = S<int>::type;
+template <class T> requires C<T> int g(T);
+template <class T> constexpr bool h = requires (T t) { t + t; };
+static_assert(h<int> && !h<void*>);
+";
+
+    for (label, fname, src, modules) in
+        [("m5_module", "m5.cppm", m5, true), ("requires_and_concept_sat", "t.cpp", non_mod, false)]
+    {
+        for std in [Std::Cxx20, Std::Cxx26] {
+            for compat in [19, 22] {
+                let sm = SourceManager::new();
+                let file = sm.add_virtual(fname, src.to_owned()).expect("location space");
+                let interner = Arc::new(Interner::new());
+                let sink = MemorySink::new();
+                let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+                let dopts = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+                let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+                let mut ppo = PpOptions::new(std);
+                if modules {
+                    ppo.modules = Some(ModuleOptions::default());
+                }
+                let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
+                let features = ClangFeatures::new("x86_64-unknown-linux-gnu", std, &[])
+                    .expect("x86-64 features");
+                pp.set_feature_queries(Box::new(features));
+                pp.enter_main_file(file);
+                let (sema, _pp) = parse_preprocessed_retained(
+                    pp,
+                    Arc::clone(&interner),
+                    &engine,
+                    Target::for_arch(Arch::X86_64),
+                    &opts,
+                    ConstexprLimits::default(),
+                    None,
+                );
+                let errors: Vec<_> = sink
+                    .take()
+                    .into_iter()
+                    .filter(|d| matches!(d.level, Level::Error | Level::Fatal))
+                    .map(|d| d.message)
+                    .collect();
+                assert!(errors.is_empty(), "{label} {std:?} compat {compat}: errors: {errors:?}");
+
+                let limit = sema.ast.exprs.len() as u32;
+                for e in sema.inst.concepts.expr_sat_keys() {
+                    assert!(
+                        e.index() <= limit,
+                        "{label} {std:?} compat {compat}: dangling expr_sat key {e:?} > {limit}"
+                    );
+                    let n = sema.ast.exprs.get(e);
+                    assert!(
+                        matches!(
+                            n.kind(),
+                            ExprKind::ConceptSpecializationExpr | ExprKind::RequiresExpr
+                        ) && n.deps().is_none(),
+                        "{label} {std:?} compat {compat}: stale expr_sat key {e:?} points to {:?} (deps={:?})",
+                        n.kind(),
+                        n.deps()
+                    );
+                }
+                #[cfg(debug_assertions)]
+                sema.assert_no_dangling_expr_ids(limit);
+            }
+        }
+    }
+}

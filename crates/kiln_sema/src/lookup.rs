@@ -268,6 +268,70 @@ pub(crate) struct WrittenWalkScratch {
     >,
 }
 
+impl WrittenWalkScratch {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            exprs,
+            declarators: _,
+            namespace_names: _,
+            name_candidates,
+            last_udl,
+            last_dep_oper,
+            opers,
+            last_failed_oper: _,
+            dtor_lookup,
+            dtor_template_lookup: _,
+            udir_decls: _,
+            unconfirmed_tid_routes,
+            early_tid_entries,
+            spec_repoints,
+        } = self;
+        for &e in exprs.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in WrittenWalkScratch::exprs");
+        }
+        for &e in name_candidates.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in WrittenWalkScratch::name_candidates"
+            );
+        }
+        if let Some((e, _, _, _)) = last_udl {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in WrittenWalkScratch::last_udl");
+        }
+        if let Some((e, _)) = last_dep_oper {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in WrittenWalkScratch::last_dep_oper"
+            );
+        }
+        for &e in opers.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in WrittenWalkScratch::opers");
+        }
+        for &e in dtor_lookup.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in WrittenWalkScratch::dtor_lookup");
+        }
+        for &e in unconfirmed_tid_routes.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in WrittenWalkScratch::unconfirmed_tid_routes"
+            );
+        }
+        for &e in early_tid_entries.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in WrittenWalkScratch::early_tid_entries"
+            );
+        }
+        for &e in spec_repoints.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in WrittenWalkScratch::spec_repoints"
+            );
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WalkPurpose {
     Lookup,

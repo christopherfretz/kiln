@@ -175,7 +175,8 @@ pub(crate) use ctor_select::InitStyle;
 pub(crate) use ctorinit::MemInitState;
 pub(crate) use member_expr::MemberRef;
 pub(crate) use special::{
-    CtorCall, DeletedAs, DiagSites, InitEntity, SpecialState, SynthContext, SynthKind,
+    CtorCall, DeletedAs, DiagSites, InitEntity, SpecialExprMark, SpecialState, SynthContext,
+    SynthKind,
 };
 // WP-074: the builtin type traits select special members.
 pub(crate) use access::AccessScope;

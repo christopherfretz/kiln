@@ -112,6 +112,27 @@ impl FrameState {
     pub(crate) fn stub_funcs(&self) -> impl Iterator<Item = u32> + '_ {
         self.stubs.values().flatten().map(|&(_, f)| f)
     }
+
+    pub(crate) fn stubs_len(&self) -> usize {
+        self.stubs.len()
+    }
+
+    pub(crate) fn forget_expr_range(&mut self, prev_len: usize, first_raw: u32, last_raw: u32) {
+        if self.stubs.len() != prev_len {
+            self.stubs.retain(|&(e, _), _| e.index() < first_raw || e.index() > last_raw);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { binds: _, how: _, target: _, bytes: _, stubs } = self;
+        for &(e, _) in stubs.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in FrameState::stubs after rollback"
+            );
+        }
+    }
 }
 
 impl Oven {

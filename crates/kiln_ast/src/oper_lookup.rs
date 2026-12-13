@@ -110,6 +110,18 @@ impl OperLookups {
         }
     }
 
+    /// Asserts no entry holds a rolled-back [`ExprId`] above `limit` (WP-5207).
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { by_expr, by_stmt: _, sets: _, cands: _, index: _, indexed: _ } = self;
+        for (e, _) in by_expr.iter() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in OperLookups::by_expr after rollback"
+            );
+        }
+    }
+
     /// The interned set equal to `cands` (in order), added if new.
     pub fn intern(&mut self, cands: &[OperCandidate]) -> OperSetId {
         self.catch_up();

@@ -23,6 +23,25 @@ pub(crate) struct BodyCfg {
     graph: Cfg,
 }
 
+impl BodyCfg {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { at: _, req, built: _, graph } = self;
+        for &e in &req.probes {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in BodyCfg::req.probes");
+        }
+        for &(e, _) in &graph.probes {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in BodyCfg::graph.probes");
+        }
+        for &e in &graph.do_conds {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in BodyCfg::graph.do_conds");
+        }
+        for &e in &graph.commas {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in BodyCfg::graph.commas");
+        }
+    }
+}
+
 impl Sema<'_, '_> {
     /// Plans the graph of function `f`'s body `body`, dropping the
     /// previous body's (its vectors kept); nothing is built until a

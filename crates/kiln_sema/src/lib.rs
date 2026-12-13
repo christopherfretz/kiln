@@ -304,13 +304,27 @@ pub(crate) struct SemaExprRollbackMark {
     ast: kiln_ast::ast::ExprRollbackMark,
     oven: Option<kiln_oven::OvenExprMark>,
     imm: consteval::ImmExprMark,
+    srcloc: builtins::SrcLocExprMark,
+    special: class::SpecialExprMark,
+    ovl: overload::OvlExprMark,
+    nttp_resolve: templ::NttpExprMark,
+    inst: templ::InstExprMark,
+    func: Option<stmt::FnExprMark>,
+    fn_saved: usize,
+    mem_inits: (usize, usize),
+    image_texprs_built: usize,
     exc_disabled_pattern: usize,
     consteval_only_pattern: usize,
     default_leaves: usize,
     volatile_assigns: usize,
     pending_odr: usize,
     potential_caps: usize,
+    odr_pattern_vars: usize,
+    misaligned: usize,
     braced_args: usize,
+    friend_cmp_constraints: usize,
+    conv_walk_stack: usize,
+    inherited_defaults: usize,
     designator_rewarn: usize,
     null_deref_rewarn: usize,
     null_compare_rewarn: usize,
@@ -2801,13 +2815,27 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             ast: self.ast.expr_rollback_mark(),
             oven: self.oven.as_deref_mut().map(Oven::expr_mark),
             imm: self.imm.expr_mark(),
+            srcloc: self.srcloc.expr_mark(),
+            special: self.special.expr_mark(),
+            ovl: self.ovl.expr_mark(),
+            nttp_resolve: self.nttp_resolve.expr_mark(),
+            inst: self.inst.expr_mark(),
+            func: self.func.as_ref().map(stmt::FnState::expr_mark),
+            fn_saved: self.fn_saved.len(),
+            mem_inits: self.mem_inits.expr_counts(),
+            image_texprs_built: self.image_texprs.built_len(),
             exc_disabled_pattern: self.exc_disabled_pattern.len(),
             consteval_only_pattern: self.consteval_only_pattern.len(),
             default_leaves: self.default_leaves.len(),
             volatile_assigns: self.volatile_assigns.len(),
             pending_odr: self.pending_odr.len(),
             potential_caps: self.potential_caps.len(),
+            odr_pattern_vars: self.odr_pattern_vars.len(),
+            misaligned: self.misaligned.len(),
             braced_args: self.braced_args.len(),
+            friend_cmp_constraints: self.friend_cmp_constraints.len(),
+            conv_walk_stack: self.conv_walk_stack.len(),
+            inherited_defaults: self.inherited_defaults.len(),
             designator_rewarn: self.designator_rewarn.len(),
             null_deref_rewarn: self.null_deref_rewarn.len(),
             null_compare_rewarn: self.null_compare_rewarn.len(),
@@ -2824,36 +2852,72 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
     }
 
+    /// True if rolling back expressions above `limit` cannot dangle any
+    /// persistent Sema or Oven state recorded since `mark` (WP-5207).
+    fn can_rollback_exprs(&self, mark: &SemaExprRollbackMark, limit: u32) -> bool {
+        let Some(oven) = self.oven.as_deref() else {
+            return false;
+        };
+        let func_ok = match (&self.func, &mark.func) {
+            (Some(f), Some(m)) => f.unchanged_since(m),
+            (None, None) => true,
+            _ => false,
+        };
+        oven.can_rollback_exprs(mark.oven, limit)
+            && func_ok
+            && self.fn_saved.len() == mark.fn_saved
+            && self.mem_inits.expr_counts() == mark.mem_inits
+            && self.image_texprs.built_len() == mark.image_texprs_built
+            && !self.bmi.has_expr_after(limit)
+            && self.imm.unchanged_since(&mark.imm)
+            && self.srcloc.unchanged_since(&mark.srcloc)
+            && self.special.unchanged_since(&mark.special, limit)
+            && self.ovl.can_rollback_exprs(&mark.ovl, limit)
+            && self.nttp_resolve.unchanged_since(&mark.nttp_resolve)
+            && self.inst.can_rollback_exprs(&mark.inst, limit, self.eval_replay.is_some())
+            && self.exc_disabled_pattern.len() == mark.exc_disabled_pattern
+            && self.consteval_only_pattern.len() == mark.consteval_only_pattern
+            && self.default_leaves.len() == mark.default_leaves
+            && self.volatile_assigns.len() == mark.volatile_assigns
+            && self.pending_odr.len() == mark.pending_odr
+            && self.potential_caps.len() == mark.potential_caps
+            && self.odr_pattern_vars.len() == mark.odr_pattern_vars
+            && self.misaligned.len() == mark.misaligned
+            && self.braced_args.len() == mark.braced_args
+            && self.friend_cmp_constraints.len() == mark.friend_cmp_constraints
+            && self.conv_walk_stack.len() == mark.conv_walk_stack
+            && self.inherited_defaults.len() == mark.inherited_defaults
+            && self.designator_rewarn.len() == mark.designator_rewarn
+            && self.null_deref_rewarn.len() == mark.null_deref_rewarn
+            && self.null_compare_rewarn.len() == mark.null_compare_rewarn
+            && self.vararg_recheck.len() == mark.vararg_recheck
+            && self.diagnose_if_recheck.len() == mark.diagnose_if_recheck
+            && self.null_deref_seen.len() == mark.null_deref_seen
+            && self.std_non_addr_warned.len() == mark.std_non_addr_warned
+            && self.written_lists.len() == mark.written_lists
+            && self.deferred_call_refs.len() == mark.deferred_call_refs
+            && self.typo_exprs.len() == mark.typo_exprs
+            && self.delayed_typos.len() == mark.delayed_typos
+            && self.spec_failures.len() == mark.spec_failures
+            && self.copied_exc_marks.len() == mark.copied_exc_marks
+            && self.deferring_template_id_use.is_none()
+            && self.extend_collector.is_none()
+            && self.vararg_copying.is_none()
+            && self
+                .arith_warning
+                .as_ref()
+                .and_then(|w| w.recovered)
+                .is_none_or(|e| e.index() <= limit)
+            && self.walk_stack.borrow().iter().all(|e| e.index() <= limit)
+    }
+
     /// Rolls back scratch expressions allocated since `mark` when no
     /// persistent AST, Oven, or Sema table retains an expression id above
     /// `mark` (WP-5207). Returns `true` if at least one expression was rolled
     /// back.
     pub(crate) fn try_rollback_exprs(&mut self, mark: &SemaExprRollbackMark) -> bool {
-        if !self.imm.unchanged_since(&mark.imm)
-            || self.exc_disabled_pattern.len() != mark.exc_disabled_pattern
-            || self.consteval_only_pattern.len() != mark.consteval_only_pattern
-            || self.default_leaves.len() != mark.default_leaves
-            || self.volatile_assigns.len() != mark.volatile_assigns
-            || self.pending_odr.len() != mark.pending_odr
-            || self.potential_caps.len() != mark.potential_caps
-            || self.braced_args.len() != mark.braced_args
-            || self.designator_rewarn.len() != mark.designator_rewarn
-            || self.null_deref_rewarn.len() != mark.null_deref_rewarn
-            || self.null_compare_rewarn.len() != mark.null_compare_rewarn
-            || self.vararg_recheck.len() != mark.vararg_recheck
-            || self.diagnose_if_recheck.len() != mark.diagnose_if_recheck
-            || self.null_deref_seen.len() != mark.null_deref_seen
-            || self.std_non_addr_warned.len() != mark.std_non_addr_warned
-            || self.written_lists.len() != mark.written_lists
-            || self.deferred_call_refs.len() != mark.deferred_call_refs
-            || self.typo_exprs.len() != mark.typo_exprs
-            || self.delayed_typos.len() != mark.delayed_typos
-            || self.spec_failures.len() != mark.spec_failures
-            || self.copied_exc_marks.len() != mark.copied_exc_marks
-            || self.deferring_template_id_use.is_some()
-            || self.extend_collector.is_some()
-            || self.vararg_copying.is_some()
-        {
+        let limit = mark.ast.expr_limit();
+        if !self.can_rollback_exprs(mark, limit) {
             return false;
         }
         let Some((first, last)) = self.ast.rollback_exprs(mark.ast) else {
@@ -2863,6 +2927,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             oven.forget_expr_range(mark.oven, first, last);
         }
         self.begin_memo.set(expr::BeginMemo::default());
+        for (args, _) in &mut self.cand_scratch {
+            args.clear();
+        }
+        self.ovl.forget_expr_range(first, last, limit);
+        self.templ.forget_expr_range(first, last);
+        self.inst.forget_expr_range(&mark.inst, first, last, limit);
         for raw in first..=last {
             let e = ExprId::new(raw);
             if !self.odr_implicit_refs.is_empty() {
@@ -2887,7 +2957,473 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                 self.splice_objects.remove(&e);
             }
         }
+        #[cfg(debug_assertions)]
+        self.assert_no_dangling_expr_ids(limit);
         true
+    }
+
+    /// Asserts that NO `ExprId`-keyed or `ExprId`-holding table on [`Sema`],
+    /// [`Ast`], [`Oven`], [`templ::InstState`], or
+    /// [`templ::concepts::ConceptState`] retains an [`ExprId`] above `limit`
+    /// (WP-5207). Exhaustive over every field of `Sema` so adding a new
+    /// `ExprId` table forces an update here.
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_lines, reason = "exhaustive 339-field destructuring audit")]
+    pub fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            ast,
+            diags: _,
+            target: _,
+            abi: _,
+            layout_cache: _,
+            sections: _,
+            ambient: _,
+            no_sanitize_not_global: _,
+            attr_spellings: _,
+            traits: _,
+            exceptions: _,
+            exc_disabled_seen: _,
+            exc_disabled_pattern,
+            rtti: _,
+            access_control: _,
+            reflection: _,
+            consteval_only_pattern,
+            consteval_only_inits: _,
+            immediate_vars: _,
+            early_odr_uses: _,
+            odr_pattern_vars,
+            odr_dmi: _,
+            default_leaves,
+            subst_expr_depth: _,
+            call_recovery: _,
+            subst_template_id: _,
+            coro_aligned_allocation: _,
+            lax_vector_conversions: _,
+            range_lifetime_extension: _,
+            expansion_element_init: _,
+            expansion_vars: _,
+            gnu: _,
+            lex_opts: _,
+            gnu89_inline: _,
+            c: _,
+            clang_compat: _,
+            cf_protection_branch: _,
+            sve: _,
+            sve_vector_bits: _,
+            aarch64_cpu_valid: _,
+            target_features: _,
+            x86_features: _,
+            target_attr_features: _,
+            nns_start: _,
+            nns_shadowed_typedef: _,
+            gnu_lib_builtins: _,
+            no_builtin: _,
+            no_builtin_fns: _,
+            freestanding: _,
+            contracts: _,
+            sized_deallocation: _,
+            aligned_allocation: _,
+            contract_checks: _,
+            short_enums: _,
+            char8: _,
+            lib_builtin_name: _,
+            clang_constexpr_builtin: _,
+            nc_strict_only: _,
+            no_builtin_pending: _,
+            fp: _,
+            fp_eval_on_command_line: _,
+            complex_promoted: _,
+            complex_div_unmet: _,
+            recent_toks: _,
+            written_walk_prov,
+            cfg_dump: _,
+            cfg_stats: _,
+            full_deduction: _,
+            full_redecl_scan: _,
+            tu_prefix: _,
+            redecl_index: _,
+            explicit_memo: _,
+            permissive: _,
+            cfg_out: _,
+            cfg_max_elems: _,
+            cfg_body,
+            uninit_scratch,
+            inferred_noreturn: _,
+            gsl_inferred_pointers: _,
+            in_typedef_instantiation: _,
+            scopes: _,
+            ctx: _,
+            func,
+            unevaluated: _,
+            mangled_types: _,
+            unmangled_region: _,
+            held_region: _,
+            address_operand: _,
+            deref_after_amp: _,
+            volatile_assigns,
+            decltype_calls: _,
+            agg_error_mark: _,
+            agg_excess: _,
+            agg_list_end: _,
+            immediate: _,
+            constant_full_expr: _,
+            capture_reads_variable: _,
+            discarding_init: _,
+            std: _,
+            pending_odr,
+            odr_implicit_at: _,
+            odr_holder_fn: _,
+            odr_implicit_refs,
+            ref_odr_at_build,
+            potential_caps,
+            misaligned,
+            imm,
+            defining: _,
+            suspended_defining: _,
+            pattern_member_access: _,
+            invalid_defining: _,
+            enums: _,
+            local_externs: _,
+            c_param_tags: _,
+            dropped_qualified_locals: _,
+            vis_namespaces: _,
+            missing_typename_fns: _,
+            extern_c: _,
+            oven,
+            host_calls: _,
+            global_ops: _,
+            braced_args,
+            prototype_params: _,
+            declarator_records: _,
+            unowned_params: _,
+            requires_param_scopes: _,
+            concept_uses: _,
+            decomp_written: _,
+            written_tl_patterns: _,
+            written_tl_claimant: _,
+            binding_packs: _,
+            shadow_ctor: _,
+            binding_pack_elems: _,
+            refs_minus_assign: _,
+            attr_macros: _,
+            declared_returns: _,
+            handler_type_locs: _,
+            type_spec_locs: _,
+            inline_fn_begin_locs: _,
+            ref_locs: _,
+            inner_chunk_locs: _,
+            pending_chunk_loc: _,
+            constexpr_begin_locs: _,
+            friend_fn_decls: _,
+            pending_qualified_friend: _,
+            pending_unsupported_friend: _,
+            pending_friend_class_head: _,
+            pending_friend_class_qual: _,
+            virt_spec_locs: _,
+            instantiating_friend_template: _,
+            delayed_bodies: _,
+            friend_cmp_constraints,
+            pending_friend_cmp,
+            friend_template_apart: _,
+            constinit_locs: _,
+            ref_usable: _,
+            auto_referent: _,
+            empty_loop_bodies: _,
+            group_placeholders: _,
+            deferring_call_ref: _,
+            deferring_template_id_use,
+            classified_call_ref: _,
+            declarator_int_recovery: _,
+            declarator_declares_fn: _,
+            declarator_field: _,
+            declarator_distant_exc: _,
+            after_def_prev: _,
+            after_def_held: _,
+            unknown_attr_held: _,
+            unknown_attrs_reported: _,
+            pending_param_abis: _,
+            this_watch: _,
+            pending_alias_vla: _,
+            reverse_using_shadows: _,
+            va_list_type: _,
+            int128_typedefs: _,
+            ext_vector_typedefs: _,
+            splice_fast: _,
+            typeid_operands: _,
+            meta_subst: _,
+            spare_oven,
+            eval_replay,
+            key_scopes,
+            alias_guide_scope: _,
+            spec_key_kind: _,
+            written_memos,
+            lmarks: _,
+            nttp_resolve,
+            ovl,
+            trailing_notes: _,
+            omitted_inits: _,
+            failures: _,
+            emitted_failures: _,
+            extensions_silenced: _,
+            designator_rewarn,
+            null_deref_rewarn,
+            null_compare_rewarn,
+            vararg_recheck,
+            diagnose_if_recheck,
+            any_diagnose_if: _,
+            null_deref_seen,
+            std_non_addr_warned,
+            designator_pending: _,
+            designated_depth: _,
+            written_lists,
+            deferred_call_refs,
+            classes: _,
+            suspended_classes: _,
+            implicit_declared: _,
+            special,
+            delayed_access: _,
+            delayed_access_depth: _,
+            delayed_deprecations: _,
+            delayed_diag_seq: _,
+            depr_points: _,
+            depr_init: _,
+            member_depr_init: _,
+            exempt_next_delay: _,
+            explicit_conv: _,
+            cast_ignores_base_access: _,
+            dependent_access: _,
+            speculative_friend: _,
+            std_meta_ns: _,
+            access_failed: _,
+            replaying_access: _,
+            requires_access_replay: _,
+            init_entity: _,
+            arith_warning,
+            init_var: _,
+            access_ctx: _,
+            access_checks: _,
+            cleanup: _,
+            cleanup_saved: _,
+            cleanup_marks: _,
+            constant_outer_cleanups,
+            synth: _,
+            vtable_uses: _,
+            vtables_used: _,
+            vtable_finals: _,
+            module_vtables: _,
+            synth_noted: _,
+            walk_stack,
+            classify_memo: _,
+            begin_memo,
+            imported_bodies_walked: _,
+            inst_outer_anchor: _,
+            conv_walk_stack,
+            equiv_scratch: _,
+            cand_scratch,
+            deduce_scratch: _,
+            delegating: _,
+            c_tentatives: _,
+            undefined_used: _,
+            undefined_used_seen: _,
+            ctor_entity: _,
+            ctor_diag_ty: _,
+            direct_list_entity: _,
+            list_param_note: _,
+            list_ctor_active: _,
+            ref_temp_note: _,
+            mem_inits,
+            extend_collector,
+            diag_capture: _,
+            subst_ledger: _,
+            delayed_typos,
+            typo_delay: _,
+            typo_count: _,
+            typo_exprs,
+            dropped_typos: _,
+            open_specs: _,
+            spec_failures,
+            spec_exempt: _,
+            range_for_outer_depth: _,
+            inst_outer_scopes: _,
+            vararg_copying,
+            cond_typo_at: _,
+            pending_cond_typo: _,
+            expr_errors,
+            delete_cxx26: _,
+            unparsed_exc: _,
+            delayed_exc_equiv: _,
+            unparsed_default_args: _,
+            uninstantiated_exc: _,
+            copied_exc_marks,
+            dyn_exc_rparen: _,
+            implicit_exc_dtors: _,
+            uninstantiated_annots: _,
+            base_annotation_packs: _,
+            annot_of_attr: _,
+            annot_copyable: _,
+            fn_saved,
+            member_refs,
+            splice_objects,
+            oper_override: _,
+            elided_ctors,
+            temp_copy_second_step: _,
+            friend_tag: _,
+            pending_friend_tag_binding: _,
+            extraneous_tag_head: _,
+            nested_tag: _,
+            declarator_type_invalid: _,
+            declspec_restrict_error: _,
+            friend_class_template: _,
+            friend_late_exc: _,
+            member_friends: _,
+            inherited_defaults,
+            inherited_aligned: _,
+            inh_ctors: _,
+            inh_ctor_base: _,
+            anon_namespaces: _,
+            nsdmi_this: _,
+            subst_closures: _,
+            contract_ctx: _,
+            has_contracts: _,
+            post_param_diagnosed: _,
+            post_param_pattern_locs: _,
+            friend_pattern_prev: _,
+            pattern_friend_class_firsts: _,
+            initializing: _,
+            inst_enable_if: _,
+            templ,
+            image_texprs,
+            inst,
+            abstract_noted: _,
+            long_double_reported: _,
+            srcloc,
+            meta_names: _,
+            meta_members: _,
+            meta_packed_elems: _,
+            lambdas,
+            lambda_base: _,
+            lambda_packs: _,
+            lambda_mangle: _,
+            size_t_sugar: _,
+            signed_size_t_sugar: _,
+            ptrdiff_t_sugar: _,
+            modules: _,
+            bmi,
+            declspec_nulls: _,
+        } = self;
+        ast.assert_no_dangling_expr_ids(limit);
+        if let Some(o) = oven.as_deref() {
+            o.assert_no_dangling_expr_ids(limit);
+        }
+        if let Some(o) = spare_oven.as_deref() {
+            o.assert_no_dangling_expr_ids(limit);
+        }
+        imm.assert_no_dangling_expr_ids(limit);
+        inst.assert_no_dangling_expr_ids(limit);
+        ovl.assert_no_dangling_expr_ids(limit);
+        special.assert_no_dangling_expr_ids(limit);
+        srcloc.assert_no_dangling_expr_ids(limit);
+        templ.assert_no_dangling_expr_ids(limit);
+        nttp_resolve.assert_no_dangling_expr_ids(limit);
+        bmi.assert_no_dangling_expr_ids(limit);
+        image_texprs.assert_no_dangling_expr_ids(limit);
+        mem_inits.assert_no_dangling_expr_ids(limit);
+        cfg_body.assert_no_dangling_expr_ids(limit);
+        uninit_scratch.assert_no_dangling_expr_ids(limit);
+        written_walk_prov.assert_no_dangling_expr_ids(limit);
+        key_scopes.assert_no_dangling_expr_ids(limit);
+        written_memos.assert_no_dangling_expr_ids(limit);
+        begin_memo.get().assert_no_dangling_expr_ids(limit);
+        if let Some(r) = eval_replay.as_deref() {
+            r.assert_no_dangling_expr_ids(limit);
+        }
+        if let Some(f) = func {
+            f.assert_no_dangling_expr_ids(limit);
+        }
+        for sf in fn_saved {
+            if let Some(f) = &sf.func {
+                f.assert_no_dangling_expr_ids(limit);
+            }
+        }
+        for l in lambdas {
+            l.assert_no_dangling_expr_ids(limit);
+        }
+        macro_rules! chk_iter {
+            ($name:literal, $it:expr) => {
+                for e in $it {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} > {limit} in Sema::{} after rollback",
+                        $name
+                    );
+                }
+            };
+        }
+        chk_iter!("exc_disabled_pattern", exc_disabled_pattern.iter().copied());
+        chk_iter!("consteval_only_pattern", consteval_only_pattern.iter().copied());
+        chk_iter!("default_leaves", default_leaves.values().flatten().copied());
+        chk_iter!("volatile_assigns", volatile_assigns.iter().copied());
+        chk_iter!("pending_odr", pending_odr.iter().copied());
+        chk_iter!("odr_implicit_refs", odr_implicit_refs.iter().copied());
+        chk_iter!("ref_odr_at_build", ref_odr_at_build.iter().copied());
+        chk_iter!("potential_caps", potential_caps.iter().copied());
+        chk_iter!("odr_pattern_vars", odr_pattern_vars.iter().map(|v| v.e));
+        chk_iter!("misaligned", misaligned.iter().map(|m| m.member));
+        for (e, list) in braced_args {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::braced_args");
+            list.assert_no_dangling_expr_ids(limit);
+        }
+        for (&k, &v) in friend_cmp_constraints {
+            assert!(
+                k.index() <= limit && v.index() <= limit,
+                "dangling ExprId ({k:?}, {v:?}) in Sema::friend_cmp_constraints"
+            );
+        }
+        if let Some(e) = pending_friend_cmp.as_ref().and_then(|p| p.req) {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::pending_friend_cmp");
+        }
+        chk_iter!("deferring_template_id_use", deferring_template_id_use.iter().copied());
+        chk_iter!("designator_rewarn", designator_rewarn.keys().copied());
+        chk_iter!("null_deref_rewarn", null_deref_rewarn.keys().copied());
+        chk_iter!("null_compare_rewarn", null_compare_rewarn.keys().copied());
+        chk_iter!("vararg_recheck", vararg_recheck.keys().copied());
+        for (&e, (_, args, _)) in diagnose_if_recheck {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::diagnose_if_recheck");
+            chk_iter!("diagnose_if_recheck args", args.iter().copied());
+        }
+        chk_iter!("null_deref_seen", null_deref_seen.iter().map(|&(e, _)| e));
+        chk_iter!("std_non_addr_warned", std_non_addr_warned.iter().copied());
+        chk_iter!("written_lists", written_lists.values().copied());
+        chk_iter!("deferred_call_refs", deferred_call_refs.iter().map(|&(e, _)| e));
+        chk_iter!("constant_outer_cleanups", constant_outer_cleanups.keys().copied());
+        chk_iter!("walk_stack", walk_stack.borrow().iter().copied());
+        chk_iter!("conv_walk_stack", conv_walk_stack.iter().map(|&(e, _, _)| e));
+        for (args, _) in cand_scratch {
+            chk_iter!("cand_scratch", args.iter().filter_map(|a| a.expr));
+        }
+        if let Some(v) = extend_collector {
+            chk_iter!("extend_collector", v.iter().copied());
+        }
+        chk_iter!("delayed_typos", delayed_typos.iter().map(|h| h.expr));
+        chk_iter!("typo_exprs", typo_exprs.iter().copied());
+        chk_iter!("spec_failures", spec_failures.iter().map(|&(e, _)| e));
+        chk_iter!("vararg_copying", vararg_copying.iter().copied());
+        chk_iter!("expr_errors", expr_errors.iter().copied());
+        chk_iter!("copied_exc_marks", copied_exc_marks.values().copied());
+        chk_iter!("member_refs", member_refs.keys().copied());
+        chk_iter!("splice_objects", splice_objects.iter().copied());
+        chk_iter!("elided_ctors", elided_ctors.keys().copied());
+        if let Some(e) = arith_warning.as_ref().and_then(|w| w.recovered) {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::arith_warning");
+        }
+        for arg in inherited_defaults.values() {
+            if let kiln_ast::types::ArgView::Expr { expr, .. } = arg.view() {
+                assert!(
+                    expr.index() <= limit,
+                    "dangling ExprId {expr:?} in Sema::inherited_defaults"
+                );
+            }
+        }
     }
 
     /// `q` as clang prints a type argument: `'T'`, or `'T' (aka 'int')`

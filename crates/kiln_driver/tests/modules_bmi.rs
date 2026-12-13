@@ -2310,6 +2310,66 @@ fn kind2_image_census() {
     assert_eq!((o.code, o.stderr.as_str()), (0, "image census: not a module unit\n"));
 }
 
+/// WP-5207: rolling back scratch constraint-satisfaction expressions while
+/// matching a constrained partial specialization must evict `expr_sat` so a
+/// subsequent dependent `requires`-expression variable template (`h`) reusing
+/// the `ExprId` is not misclassified and dropped from the BMI declaration
+/// image.
+#[test]
+fn constrained_partial_spec_and_requires_var_bmi_image_census() {
+    let d = scratch("wp5207-m5-image-census");
+    std::fs::write(
+        d.join("m5.cppm"),
+        "export module m;\n\
+         export template <class X> concept C = sizeof(X) > 1;\n\
+         export template <class T> struct S { using type = char; };\n\
+         template <class T> requires (sizeof(T) > 0 && C<T>) struct S<T> { using type = int; };\n\
+         export using T1 = S<int>::type;\n\
+         export template <class T> requires C<T> int g(T);\n\
+         export template <class T> constexpr bool h = requires (T t) { t + t; };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;\n\
+         static_assert(sizeof(T1) == sizeof(int));\n\
+         static_assert(h<int> && !h<void*>);\n\
+         int use() { return g(1); }\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let o = kiln(
+            &d,
+            &[
+                "-v",
+                compat,
+                "-fkiln-bmi-image",
+                "-fkiln-bmi-image-census",
+                "--precompile",
+                "m5.cppm",
+                "-o",
+                "m5.pcm",
+            ],
+        );
+        assert_eq!(o.code, 0, "{compat}: {}", o.stderr);
+        assert!(
+            o.stderr.contains("image census for 'm': 11 top-level declarations, 11 carried, 0 not"),
+            "{compat}: expected 11/11 carried declarations in census:\n{}",
+            o.stderr
+        );
+        assert!(
+            o.stderr.contains("with a declaration image of 23 declarations"),
+            "{compat}: expected declaration image of 23 declarations:\n{}",
+            o.stderr
+        );
+        assert!(!o.stderr.contains("no declaration image"), "{compat}: {}", o.stderr);
+        blank_source(&d, "m5.pcm", "m5blank.pcm");
+        let notes =
+            image_notes(&d, &[compat, "-fsyntax-only", "-fmodule-file=m=m5blank.pcm", "u.cpp"]);
+        assert_eq!(notes, ["note: imported 'm' from its declaration image"], "{compat}");
+    }
+}
+
 const IMGC: &str =
     include_str!("../../../tests/conformance/module.interface/Inputs/img-constraints.cppm");
 const IMGC_RUN: &str =

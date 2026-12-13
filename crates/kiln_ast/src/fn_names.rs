@@ -343,6 +343,32 @@ impl FnNames {
         self.unrecorded_prefix
     }
 
+    /// Number of predefined-expression entries recorded (for guarded scratch
+    /// expression rollback; WP-5207).
+    pub(crate) fn predefined_len(&self) -> usize {
+        self.predefined.len()
+    }
+
+    /// Asserts no entry holds a rolled-back [`ExprId`] above `limit` (WP-5207).
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            on: _,
+            verify: _,
+            unrecorded_prefix: _,
+            index: _,
+            records: _,
+            entries: _,
+            predefined,
+        } = self;
+        for &e in predefined.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in FnNames::predefined after rollback"
+            );
+        }
+    }
+
     /// Whether `(lit, f)` has a record.
     pub fn has(&self, lit: StringLitId, f: DeclId) -> bool {
         self.index.contains_key(&(lit, f))

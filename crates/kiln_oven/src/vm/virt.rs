@@ -143,6 +143,21 @@ pub(crate) struct Virt {
 }
 
 impl Virt {
+    pub(crate) fn labels_len(&self) -> usize {
+        self.labels.len()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { map: _, infos: _, dispatch: _, rel_dispatch: _, type_infos: _, labels } = self;
+        for &e in labels.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in Virt::labels after rollback"
+            );
+        }
+    }
+
     /// The invariants of decoded class caches (`crate::snap`): every
     /// class names a subobject graph, every resolved call a compiled
     /// function and a subobject of its graph.

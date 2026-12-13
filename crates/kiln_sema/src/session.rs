@@ -463,6 +463,27 @@ pub(crate) struct Replay {
     key_words: usize,
 }
 
+impl Replay {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            records,
+            done,
+            charged,
+            windows: _,
+            loose: _,
+            count: _,
+            meta_ops: _,
+            key_words: _,
+        } = self;
+        for k in records.keys().chain(done.iter()).chain(charged.iter()) {
+            if let Key::Atom(e, _) = *k {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} in session::Replay");
+            }
+        }
+    }
+}
+
 /// A run's state on the bridge.
 pub(crate) struct RunCtx<'r> {
     pub(crate) host: &'r mut (dyn HostCalls + 'r),
