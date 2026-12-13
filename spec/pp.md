@@ -277,22 +277,32 @@ that the list does not search (`dropped`, WP-3275, below):
 
 When both `PpOptions::pp_record_resolve_skipped` and lookup recording
 (`HeaderSearch::record_lookups` / `FrontEndOptions::record_lookups`) are
-enabled (WP-3865, WP-5181), `HeaderSearch::probe_skipped` also records each
-probed skipped-group `HeaderName` directive (`#include`, `#include_next`,
+enabled (WP-3865, WP-5181, WP-5196), `HeaderSearch::probe_skipped` also records
+each probed skipped-group `HeaderName` directive (`#include`, `#include_next`,
 `#import`, `#embed`) in `LookupLog` under the same `Lookup` key and `Found`
-result representation (using identify-only `stat` queries without opening the
-target file or adding it to content inputs). Because `LookupLog` captures both
-hits and misses (and the search-directory chain via `LookupLog::tried`), a
-`LookupLog` digest changes if and only if a probe's resolution changes (a
-target appearing, disappearing, or being shadowed by an earlier directory),
-while remaining unchanged when unrelated files are added or removed. During PCH
-snapshot search-path replay (`spec/pch.md`), the consumer re-checks skipped
-probe entries under the same rules as live lookups: absolute names are always
-re-checked (`LookupLog::check_absolute`); under a different search list or
-working directory, directories the producer did not search are checked
-(`LookupLog::check`); and misses in directories the producer already searched
-are trusted (`Trust::ProducerMisses`). When `pp_record_resolve_skipped` is off,
-skipped groups perform no probes and add no entries to `LookupLog`.
+result representation, with `Lookup::skipped_probe = true` (using identify-only
+`stat` queries without opening the target file or adding it to content inputs;
+if both a live lookup and a skipped-group probe observe the same `(key, found)`,
+`LookupLog` keeps one entry with `skipped_probe = true`). Because `LookupLog`
+captures both hits and misses (and the search-directory chain via
+`LookupLog::tried`), a `LookupLog` digest changes if and only if a probe's
+resolution changes (a target appearing, disappearing, or being shadowed by an
+earlier directory), while remaining unchanged when unrelated files are added or
+removed. During PCH snapshot search-path replay (`spec/pch.md`), live lookups
+(`skipped_probe == false`) keep their existing trust rule: absolute names are
+always re-checked (`LookupLog::check_absolute`); under a different search list
+or working directory (`LookupLog::check`), directories the producer did not
+search are checked while misses in directories the producer already searched are
+trusted only in the producer's working directory or for absolute directories
+(`Trust::ProducerMisses { same_cwd }`, i.e. `same_cwd || dir.starts_with('/')`).
+Skipped-group probes (`skipped_probe == true`) never trust producer misses and
+are re-checked (`stat`-only, without opening files) on both the same search list
+(`LookupLog::check_same_list`) and a different search list (`LookupLog::check`),
+so a skipped target appearing, disappearing (unopened skipped targets are not in
+the PCH record's opened-file list), or being shadowed in a producer-searched
+directory refuses the snapshot and replays accurately while leaving live-lookup
+trust unchanged. When `pp_record_resolve_skipped` is off, skipped groups perform
+no probes and add no entries to `LookupLog`.
 
 `LookupLog::tried(lookup)` names the directories a lookup searched
 without finding its name, in order, up to its result (everything it
@@ -358,8 +368,12 @@ later system one, which is kept instead) and, for a duplicate, `kept`
 statement about the producer's list, for tooling clients; replay does
 not repeat it (the consumer builds its own list), and `validate`
 checks that every `position` and `kept` is within `list`. `LookupLog::check_absolute(fs,
-known)` repeats only these, for a consumer that takes the others as
-recorded (the PCH consumer with the producer's search list). A run
+known)` repeats only absolute-name lookups, while
+`LookupLog::check_same_list(list, embed_dirs, fs, known)` is the same-list PCH
+consumer path (WP-5196): it repeats absolute-name lookups and every
+`skipped_probe` entry (`stat` / directory listing only, without trusting
+producer misses), reducing directly to `check_absolute` when
+`!has_skipped_probes()`. A run
 under an overlay records them as it records any lookup: the name as
 the overlay's view answers it (a created file found, a removed one
 missing).
@@ -370,8 +384,11 @@ consumer's `--embed-dir` list; a consumer with the producer's command
 line passes `embed_dir_names()`) and file system and returns the first
 whose result differs, named for `-v`. With
 `Trust::ProducerMisses { same_cwd }` a directory `tried` names is taken
-to miss again without a query, for `#embed` as for `#include`; a
-relative one (`.` included) only when `same_cwd`. With
+to miss again without a query, for live `#embed` as for live `#include`; a
+relative one (`.` included) only when `same_cwd`. Skipped-probe entries
+(`Lookup::skipped_probe == true`, WP-5196) never trust producer misses: every
+directory `tried` names and the recorded result (when not in `known`) is
+re-asked via `stat` / directory listing. With
 `Trust::Nothing` every such directory is asked again (the listings
 keep it cheap). A log is a statement about one view of the file system
 (the disk plus the run's overlay, spec/source.md "Overlay"), and a run
@@ -1666,12 +1683,16 @@ never perturbs preprocessor or driver state:
    (`HeaderSearch::record_lookups` / `FrontEndOptions::record_lookups`) is
    also enabled, `HeaderSearch::probe_skipped` records each probe in
    `LookupLog` (spelling, angled/quoted, `#include_next` continuation
-   directory, includer directory, search state, and `Found` outcome,
-   without opening the file, WP-5181) so `LookupLog` digests reflect
-   skipped-target appearance, removal, and shadowing (and PCH snapshot
-   consumers re-check absolute names always and directories the producer did
-   not search when the search list or working directory changes, while
-   trusting probe misses in producer-searched directories like live lookups).
+   directory, includer directory, search state, `Found` outcome, and
+   `skipped_probe = true`, without opening the file, WP-5181, WP-5196) so
+   `LookupLog` digests reflect skipped-target appearance, removal, and
+   shadowing, and PCH snapshot consumers always re-check skipped-probe entries
+   (`stat`-only, without trusting producer misses, on both the same search list
+   via `LookupLog::check_same_list` and a different search list via
+   `LookupLog::check`), while live lookups keep their existing rule (absolute
+   names always re-checked; misses in producer-searched directories trusted
+   under `Trust::ProducerMisses { same_cwd }` only in the producer's working
+   directory or for absolute directories).
    Probing populates the shared filesystem path
    (`Missing`/`Identified`), directory-existence (`is_dir`), and
    miss-triggered directory-listing (`list_dir`) caches, which cannot
