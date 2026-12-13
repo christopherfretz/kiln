@@ -1,5 +1,6 @@
 # WP-5165: discarded alias template arguments in selection coverage
-\nPrototype (clause A with the row gate still on): `wp-5165-discarded-alias.prototype.diff`, applies to the WP-5165 PR head 3655abaca. Repro units: `wp-5165-discarded-alias-repro/`.
+
+Prototype (clause A with the row gate still on): `wp-5165-discarded-alias.prototype.diff`, applies to the WP-5165 PR head 3655abaca. Repro units: `wp-5165-discarded-alias-repro/`.
 
 ## 1. Problem
 
