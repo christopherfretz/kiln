@@ -3491,17 +3491,28 @@ impl Sema<'_, '_> {
         // transferring the inner argument's uses to the outer one.
         let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
+        let kind = if self.kind_of(p) == DeclKind::Field {
+            kiln_ast::odr_uses::OdrUseKind::DefaultMemberInit
+        } else {
+            kiln_ast::odr_uses::OdrUseKind::DefaultArg
+        };
         for (f, at) in uses {
-            self.mark_used_as(f, Some(at), kiln_ast::odr_uses::OdrUseKind::DefaultArg);
+            self.mark_used_as(f, Some(at), kind);
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }
         self.inst.default_arg_uses = saved;
     }
 
-    /// References recorded while parsing the default argument of `p`.
+    /// References recorded while parsing the default argument of parameter `p`
+    /// or the default member initializer of field `p`.
     pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
-        let arg = self.ast.decls.param(p)?.default_arg?;
+        let arg = self
+            .ast
+            .decls
+            .param(p)
+            .and_then(|x| x.default_arg)
+            .or_else(|| self.ast.decls.field(p).and_then(|x| x.init))?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
     }
 }

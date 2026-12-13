@@ -104,6 +104,7 @@ impl Sema<'_, '_> {
             None => self.invalidate(d),
         }
         self.pop_synth(saved);
+        self.check_escalated_used_before_defined(d);
         self.resolve_exception_spec(d, use_loc);
     }
 
@@ -133,11 +134,22 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        let loc = if dl.is_valid() {
-            dl.with_offset(DEFAULT_KW_END)
-        } else {
-            self.ast.decls.get(d).loc()
-        };
+        // clang `DefineDefaultedComparison` locates the synthesized body at
+        // `FD->getEndLoc()`: the last character of `default` for an in-class
+        // defaulted comparison, and the declarator end before `= default`
+        // for an out-of-line one (recorded by `record_fn_end`).
+        let ends = &self.ast.decls.cold.declarator_end;
+        let loc = ends
+            .get(d)
+            .or_else(|| self.ast.instantiated_from(d).and_then(|p| ends.get(p)))
+            .copied()
+            .unwrap_or_else(|| {
+                if dl.is_valid() {
+                    dl.with_offset(DEFAULT_KW_END)
+                } else {
+                    self.ast.decls.get(d).loc()
+                }
+            });
         Some((d, k, loc))
     }
 
