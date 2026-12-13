@@ -23,7 +23,13 @@ pub mod constexpr_opts;
 pub mod coverage_flags;
 pub mod crash;
 pub mod debug_flags;
+mod definition_candidates;
 pub mod deps;
+pub use definition_candidates::{
+    DefinitionCandidate, DefinitionCandidates, DefinitionCandidatesError, OpenDefinitionLookup,
+    definition_candidate_row, definition_candidates,
+};
+pub use kiln_sema::{NamespaceRename, decl_identity_key};
 pub mod entry;
 pub mod env;
 pub mod exact_path;

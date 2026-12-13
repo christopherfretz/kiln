@@ -11733,6 +11733,68 @@ held. The other goldens of the corpus gain `held` on their held calls
 only. PCH and module-image carriage is checked by `written_refs_carry`
 over the corpus (§18.10.1).
 
+#### 18.12.9 Comparing definition-time lookup across parses (WP-5210)
+
+`kiln_driver::definition_candidate_row(ast, range)` locates the expression
+name whose complete token range is `range`. An ambiguous range is an error.
+The range and its returned `WrittenRefId` belong to the parsed unit.
+
+`definition_candidates(ast, sm, id, rename)` uses the definition-time evidence
+from that parse with written references enabled.
+
+- A found set with `ADL`, `DEPENDENT_BASE` or `UNRESOLVED_USING` answers
+  `Open` with the applicable flags.
+- A recorded dependent callee with a complete, nonempty found set answers
+  `Closed`. Each element contains its `decl`, `found`, `how` and keys for
+  both declarations. Compare the elements as a set.
+- A qualified function name with a resolved entity and no found set answers
+  `Resolved` with its entity and the found declaration. This includes the
+  single non-template callee resolved at definition by §18.12.2. Resolution
+  drops the dependent-call marker (§18.12.8).
+- A row lacking this evidence answers `None`. If a resolved or closed answer
+  would need a declaration whose identity cannot be encoded, the query returns
+  `Unkeyable` for that declaration.
+
+This reads the same definition records as the projection query in WP-5132.
+The projected query must replay lookup at the written site and check whether
+it can perform the edit. For a completed parse, compare the recorded evidence
+directly. A different set, open lookup, or missing evidence prevents a
+closed-set equivalence check. Clients checking a respelling must also check
+any other obligations of that edit, including edits in mangled types (§18.12.8).
+
+**Declaration identity API.** `kiln_sema::decl_identity_key(ast, sm, d, rename)`
+returns opaque bytes for comparison between parses made with the same
+compiler, language and target configuration. The driver also exports it.
+It uses the BMI entity encoder (spec/modules.md §11.11), including the
+recursive encoding of specializations, member patterns, canonical types
+and template arguments. For this API the encoder anchors declarations with
+`Ast::entity_key` (§4.4) and uses semantic declaration identity in place of
+the replay position. BMI encoding and import retain their existing bytes.
+
+The semantic name includes the named owner scopes, the declaration kind,
+module attachment and language linkage. A C-linkage name has the same domain
+across namespaces ([dcl.link]). Other function keys include their parameter
+types, variadic and object-parameter form, and any trailing requires-clause.
+Function templates also include their template head and return type
+([temp.over.link]). An unconstrained namespace friend instantiated from a
+class template uses its instantiated signature, which also identifies its
+ordinary namespace redeclarations. For a constrained friend, the key uses
+the class specialization as its pattern owner. A using-shadow also
+identifies the introducer actually found, including its scope, nominated
+scope and target, intermediate shadows, and the alias or indirect namespace
+components of its qualifier.
+
+The optional `NamespaceRename` replaces an exact prefix of semantic namespace
+components, including in entities named by signatures and template arguments.
+Components include inline namespaces. Encode the original with the rule and
+encode the revised parse without it. The caller supplies the correspondence
+between namespaces in its edit. If an unchanged name occupies the
+destination prefix in the original, its key is unavailable under the rule.
+Unsupported identities, including block-scope entities, unnamed types,
+translation-unit-local entities without a cross-parse name, and unsupported
+dependent expressions, return `None`. The client can handle those cases with
+its own correspondence evidence.
+
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
 Stage 6: the written tokens whose overload resolution or literal
