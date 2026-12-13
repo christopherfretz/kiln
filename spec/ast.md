@@ -4529,7 +4529,10 @@ directive (`is_split_instantiation_backing`, WP-5177) — are skipped by the
 straddle scan and template-specialization ownership checks. Both the straddle
 scan and `OpeningSplit::decl_scope` share `split_decl_file_spans` so every
 recorded extent row of a declaration is ordered and checked consistently against
-the opening's cut boundaries. Any other non-namespace declaration or unsegmented
+the opening's cut boundaries; implicit `IndirectField` declarations injected
+for anonymous-union members (`[class.union.anon]/1`, WP-5228) resolve their
+span from the anonymous-union object at the head of their access chain (or the
+outermost enclosing anonymous record when only the record carries an extent). Any other non-namespace declaration or unsegmented
 nested opening whose `decl_extent.full` straddles a boundary, lacks an extent,
 or cannot be ordered against the opening's boundaries is refused. Every boundary is also refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
@@ -4938,6 +4941,16 @@ Ownership projection fails closed:
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
+- Named `Field` members of a namespace-scope or translation-unit-scope
+  anonymous union (including nested anonymous records, unnamed namespaces, and
+  inline namespaces; `[class.union.anon]/1`, WP-5228) delegate to their
+  injected namespace-scope `IndirectField`, returning the projected enclosing
+  namespace (while class-scope and block-scope fields, including class-scope
+  and block-scope anonymous unions, continue to return `NotNamespaceMember`).
+  Found-set comparison in requalification normalizes `IndirectField` entries to
+  their leaf `Field` so projected lookup results agree with recorded
+  written-reference routes while keeping distinct anonymous-union members and
+  regular declarations distinct.
 - Template patterns and implicit/undeclared template specializations normalize
   to their primary template; ordinary out-of-line qualified
   definitions/redeclarations whose lexical namespace differs from their semantic
