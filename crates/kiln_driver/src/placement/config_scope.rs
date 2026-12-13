@@ -15,7 +15,7 @@ use kiln_lex::{
 use kiln_pp::{CondIx, CondKind, CondOutcome, IncKind, IncOutcome, PpRecord};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
-use kiln_source::{FileId, Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use super::{PlacementReason, condition_stack};
 
@@ -108,6 +108,9 @@ struct NameEntry {
     has_def: bool,
     any_func_like: bool,
     all_func_like: bool,
+    /// True if any definition in `D(n)` is function-like or can transitively
+    /// expand to a function-like macro (e.g. `#define FN ID` or `F(1)(...)`).
+    may_expand_to_func_like: bool,
     first_canon: Option<CanonDef>,
     hot: bool,
     unstable: bool,
@@ -174,6 +177,7 @@ impl NameTable {
         if e.has_def {
             e.any_func_like |= canon.func_like;
             e.all_func_like &= canon.func_like;
+            e.may_expand_to_func_like |= canon.func_like;
             if e.first_canon.as_ref().is_some_and(|first| *first != canon) {
                 e.unstable = true;
                 if e.unstable_witness.is_none() {
@@ -184,6 +188,7 @@ impl NameTable {
             e.has_def = true;
             e.any_func_like = canon.func_like;
             e.all_func_like = canon.func_like;
+            e.may_expand_to_func_like = canon.func_like;
             e.first_canon = Some(canon);
         }
         e.hot |= raw_hot;
@@ -227,12 +232,14 @@ impl NameTable {
                 let refs = self.entries[&sym].body_refs.clone();
                 let mut add_hot = false;
                 let mut add_paste = false;
+                let mut add_func = false;
                 let mut add_unstable = false;
                 let mut add_witness = None;
                 for r in refs {
                     if let Some(re) = self.entries.get(&r) {
                         add_hot |= re.hot;
                         add_paste |= re.has_paste;
+                        add_func |= re.may_expand_to_func_like;
                         if re.unstable {
                             add_unstable = true;
                             if add_witness.is_none() {
@@ -248,6 +255,10 @@ impl NameTable {
                 }
                 if add_paste && !e.has_paste {
                     e.has_paste = true;
+                    changed = true;
+                }
+                if add_func && !e.may_expand_to_func_like {
+                    e.may_expand_to_func_like = true;
                     changed = true;
                 }
                 if add_unstable && !e.unstable {
@@ -502,6 +513,15 @@ impl InstanceScan {
     }
 }
 
+/// One file instance queued for Pass-1 lexing.
+struct ScanTarget {
+    file: FileId,
+    base: Loc,
+    in_prefix: bool,
+    enclosing_non_guard: Option<CondWitness>,
+    enclosing_tested: Vec<Symbol>,
+}
+
 /// Lazily built, cached configuration-scope index for a finished unit.
 pub(crate) struct ConfigScopeIndex {
     /// True when the unit imported a BMI / module image whose macro text is
@@ -564,23 +584,44 @@ impl ConfigScopeIndex {
             }
         }
 
-        // Collect all user file instances to lex in Pass 1b.
-        let mut to_scan: Vec<(FileId, Loc, bool, Option<CondWitness>)> = Vec::new();
+        // Collect all user and TU-scope system-header instances to lex in Pass 1b.
+        let mut to_scan: Vec<ScanTarget> = Vec::new();
+        let mut sys_to_scan: Vec<ScanTarget> = Vec::new();
         let mut seen_bases: FxHashSet<Loc> = FxHashSet::default();
         let mut tu_system_instances: FxHashSet<Loc> = FxHashSet::default();
 
         if let Some(main) = pp.main_file() {
             let base = sm.loc(main, 0);
             if seen_bases.insert(base) {
-                to_scan.push((main, base, false, None));
+                to_scan.push(ScanTarget {
+                    file: main,
+                    base,
+                    in_prefix: false,
+                    enclosing_non_guard: None,
+                    enclosing_tested: Vec::new(),
+                });
             }
         }
         for &pf in pp.prefix_main_files() {
             let base = sm.loc(pf, 0);
             if sm.is_in_system_header(base) {
-                tu_system_instances.insert(base);
+                if tu_system_instances.insert(base) {
+                    sys_to_scan.push(ScanTarget {
+                        file: pf,
+                        base,
+                        in_prefix: true,
+                        enclosing_non_guard: None,
+                        enclosing_tested: Vec::new(),
+                    });
+                }
             } else if seen_bases.insert(base) {
-                to_scan.push((pf, base, true, None));
+                to_scan.push(ScanTarget {
+                    file: pf,
+                    base,
+                    in_prefix: true,
+                    enclosing_non_guard: None,
+                    enclosing_tested: Vec::new(),
+                });
             }
         }
         for inc in pp.incs() {
@@ -590,32 +631,68 @@ impl ConfigScopeIndex {
             let (Some(file), IncOutcome::Entered { base }) = (inc.file, inc.outcome) else {
                 continue;
             };
+            let in_prefix =
+                is_in_prefix_chain(sm, index, &prefix_set, &cmdline_bases, inc.kind, base);
+            let (enclosing_non_guard, enclosing_tested) =
+                enclosing_non_guard_on_include_stack(sm, pp, index, &interner, opts, base);
             if is_tu_system_header(sm, index, inc.kind, inc.hash, base) {
-                tu_system_instances.insert(base);
+                if tu_system_instances.insert(base) {
+                    sys_to_scan.push(ScanTarget {
+                        file,
+                        base,
+                        in_prefix,
+                        enclosing_non_guard,
+                        enclosing_tested,
+                    });
+                }
                 continue;
             }
             if !seen_bases.insert(base) {
                 continue;
             }
-            let in_prefix =
-                is_in_prefix_chain(sm, index, &prefix_set, &cmdline_bases, inc.kind, base);
-            let enclosing_non_guard = enclosing_non_guard_on_include_stack(sm, pp, index, base);
-            to_scan.push((file, base, in_prefix, enclosing_non_guard));
+            to_scan.push(ScanTarget {
+                file,
+                base,
+                in_prefix,
+                enclosing_non_guard,
+                enclosing_tested,
+            });
         }
 
-        // Pass 1b: lex every user instance, cross-check `pp.conds()`, populate NameTable.
+        // Pass 1b (system): read TU-scope system-header `#define`/`#undef`/
+        // `push_macro`/`pop_macro` directives into `NameTable` (without R1
+        // arm checks; A2 still trusts their internal balance).
+        for t in sys_to_scan {
+            let expected = conds_by_base.get(&t.base).map_or(&[][..], Vec::as_slice);
+            lex_system_header_into_table(
+                sm,
+                pp,
+                &interner,
+                t.file,
+                t.base,
+                opts,
+                t.in_prefix,
+                t.enclosing_non_guard,
+                &t.enclosing_tested,
+                expected,
+                &mut table,
+            );
+        }
+
+        // Pass 1b (user): lex every user instance, cross-check `pp.conds()`, populate NameTable.
         let mut raw_instances: Vec<RawInstance> = Vec::with_capacity(to_scan.len());
-        for (file, base, in_prefix, enclosing_non_guard) in to_scan {
-            let expected = conds_by_base.get(&base).map_or(&[][..], Vec::as_slice);
+        for t in to_scan {
+            let expected = conds_by_base.get(&t.base).map_or(&[][..], Vec::as_slice);
             let raw = lex_user_instance(
                 sm,
                 pp,
                 &interner,
-                file,
-                base,
+                t.file,
+                t.base,
                 opts,
-                in_prefix,
-                enclosing_non_guard,
+                t.in_prefix,
+                t.enclosing_non_guard,
+                &t.enclosing_tested,
                 expected,
                 &mut table,
             );
@@ -649,6 +726,17 @@ impl ConfigScopeIndex {
             );
             instances.insert(base, scan);
         }
+
+        // Fail closed on any live macro expansion in a user instance whose name
+        // has no read definition in `NameTable` (unclosed definition set).
+        add_unclosed_live_expansion_hazards(
+            sm,
+            &interner,
+            opts,
+            &table,
+            &tu_system_instances,
+            &mut instances,
+        );
 
         Self { has_bmi_image, instances, tu_system_instances }
     }
@@ -977,14 +1065,20 @@ fn is_in_prefix_chain(
     false
 }
 
-/// Walks the entire includer chain above `base` and returns the innermost
-/// enclosing non-guard conditional `(chain, arm)` if any.
+/// Walks the entire includer chain above `base` and returns:
+/// - the innermost enclosing non-guard conditional `(chain, arm)` if any, and
+/// - every macro name whose definedness was tested by any enclosing non-guard
+///   conditional on the include stack (for overridable-default detection).
 fn enclosing_non_guard_on_include_stack(
     sm: &SourceManager,
     pp: &PpRecord,
     index: &PlacementIndex,
+    interner: &Interner,
+    opts: LexOptions,
     mut base: Loc,
-) -> Option<CondWitness> {
+) -> (Option<CondWitness>, Vec<Symbol>) {
+    let mut witness = None;
+    let mut tested = Vec::new();
     while let Some(inc) = index.sources.entries.get(&base) {
         let hash = sm.expansion_loc(inc.lo);
         let Some((parent_base, _)) = sm.entry_bounds(hash).filter(|&(p, _)| p < base) else {
@@ -994,12 +1088,193 @@ fn enclosing_non_guard_on_include_stack(
             if let Some(opener) = pp.cond(c).opener()
                 && !pp.cond(opener).is_guard()
             {
-                return Some((opener, c));
+                if witness.is_none() {
+                    witness = Some((opener, c));
+                }
+                // Walk chain from `opener` through `c` to collect tested names.
+                let mut cur = Some(opener);
+                while let Some(arm) = cur {
+                    let crow = pp.cond(arm);
+                    collect_tested_names_from_span(
+                        sm,
+                        interner,
+                        opts,
+                        crow.kind(),
+                        crow.condition(),
+                        &mut tested,
+                    );
+                    if arm == c {
+                        break;
+                    }
+                    cur = crow.next();
+                }
             }
         }
         base = parent_base;
     }
+    (witness, tested)
+}
+
+fn collect_tested_names_from_span(
+    sm: &SourceManager,
+    interner: &Interner,
+    opts: LexOptions,
+    ck: CondKind,
+    cond_span: Span,
+    out: &mut Vec<Symbol>,
+) {
+    if !cond_span.is_valid() || cond_span.lo >= cond_span.hi {
+        return;
+    }
+    let (Some((file, lo)), Some((_, hi))) =
+        (sm.offset_of(cond_span.lo), sm.offset_of(cond_span.hi))
+    else {
+        return;
+    };
+    let Some((base, _)) = sm.entry_bounds(cond_span.lo) else { return };
+    let mut lexer = Lexer::new_in_range(sm, interner, file, lo..hi, base, opts);
+    lexer.set_in_directive(true);
+    for sym in scan_cond_tested_names(&mut lexer, interner, ck) {
+        if !out.contains(&sym) {
+            out.push(sym);
+        }
+    }
+}
+
+/// Active Pass-1 conditional frame tracking guard status and tested macro names.
+struct Pass1CondFrame {
+    chain: CondIx,
+    cur_arm: CondIx,
+    is_guard: bool,
+    tested_names: Vec<Symbol>,
+}
+
+fn current_non_guard_witness(
+    stack: &[Pass1CondFrame],
+    outer: Option<CondWitness>,
+) -> Option<CondWitness> {
+    stack.iter().rev().find(|f| !f.is_guard).map(|f| (f.chain, f.cur_arm)).or(outer)
+}
+
+fn overridable_default_witness(
+    stack: &[Pass1CondFrame],
+    outer: Option<CondWitness>,
+    outer_tested: &[Symbol],
+    name: Symbol,
+) -> Option<CondWitness> {
+    if let Some(f) = stack.iter().rev().find(|f| !f.is_guard && f.tested_names.contains(&name)) {
+        return Some((f.chain, f.cur_arm));
+    }
+    if outer_tested.contains(&name) {
+        return outer;
+    }
     None
+}
+
+/// Pass 1b (system): stream a TU-scope system header into `NameTable`
+/// (collecting `#define`, `#undef`, `#pragma push_macro`/`pop_macro`, and
+/// `_Pragma` strings with conditional tagging, without allocating `ScanEvent`s
+/// or running R1 arm checks).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn lex_system_header_into_table(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    interner: &Interner,
+    file: FileId,
+    base: Loc,
+    opts: LexOptions,
+    in_prefix: bool,
+    enclosing_non_guard: Option<CondWitness>,
+    enclosing_tested: &[Symbol],
+    expected_conds: &[CondIx],
+    table: &mut NameTable,
+) {
+    let Some(len) = sm.file_len(file) else { return };
+    let mut lexer = Lexer::new_in_range(sm, interner, file, 0..len, base, opts);
+    lexer.set_start_of_line(true);
+    lexer.set_keep_comments(false);
+    lexer.set_record_comments(false);
+
+    let mut cond_cursor = 0usize;
+    let mut cond_stack: Vec<Pass1CondFrame> = Vec::new();
+
+    loop {
+        let tok = lexer.next();
+        if tok.kind == TokKind::Eof {
+            break;
+        }
+        if tok.kind == TokKind::Punct(Punct::Hash) && tok.flags.contains(TokFlags::START_OF_LINE) {
+            let hash = tok.span.lo;
+            lexer.set_in_directive(true);
+            let dir_tok = lexer.next();
+            if let TokKind::Identifier(id) = dir_tok.kind {
+                let kw = interner.as_str(id);
+                if let Some(ck) = parse_cond_kind(kw) {
+                    let tested = scan_cond_tested_names(&mut lexer, interner, ck);
+                    if let Some(&cix) = expected_conds.get(cond_cursor)
+                        && pp.cond(cix).hash == hash
+                        && pp.cond(cix).kind() == ck
+                    {
+                        cond_cursor += 1;
+                        update_pass1_cond_stack(pp, cix, ck, tested, &mut cond_stack);
+                    }
+                } else {
+                    match kw {
+                        "define" => {
+                            let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
+                            let _ = parse_define_into_table(
+                                sm,
+                                interner,
+                                &mut lexer,
+                                opts,
+                                table,
+                                in_prefix || ng.is_some(),
+                                ng,
+                                &cond_stack,
+                                enclosing_non_guard,
+                                enclosing_tested,
+                            );
+                        }
+                        "undef" => {
+                            let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
+                            let target = lexer.next();
+                            if let TokKind::Identifier(sym) = target.kind {
+                                table.mark_unstable(sym, ng);
+                            }
+                            consume_to_eod(&mut lexer, target.kind);
+                        }
+                        "pragma" => {
+                            let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
+                            let _ =
+                                scan_pragma_directive(sm, interner, &mut lexer, opts, table, ng);
+                        }
+                        "error" | "warning" => {
+                            consume_to_eod(&mut lexer, dir_tok.kind);
+                            let _ = lexer.take_diagnostics();
+                        }
+                        _ => consume_to_eod(&mut lexer, dir_tok.kind),
+                    }
+                }
+            } else {
+                consume_to_eod(&mut lexer, dir_tok.kind);
+            }
+            lexer.set_in_directive(false);
+            continue;
+        }
+        match tok.kind {
+            TokKind::Identifier(sym) => {
+                if matches!(interner.as_str(sym), "push_macro" | "pop_macro") {
+                    let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
+                    table.mark_all_unstable(ng);
+                }
+            }
+            TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
+                let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
+                inspect_string_for_pragma_macro(sm, interner, tok, opts, table, ng, None);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Pass 1a: lex a `<built-in>` virtual buffer, marking every `#define` and
@@ -1029,7 +1304,18 @@ fn lex_builtin_buffer(
             if let TokKind::Identifier(id) = name_tok.kind {
                 match interner.as_str(id) {
                     "define" => {
-                        parse_define_into_table(sm, interner, &mut lexer, opts, table, true, None);
+                        parse_define_into_table(
+                            sm,
+                            interner,
+                            &mut lexer,
+                            opts,
+                            table,
+                            true,
+                            None,
+                            &[],
+                            None,
+                            &[],
+                        );
                     }
                     "undef" => {
                         let target = lexer.next();
@@ -1063,6 +1349,7 @@ fn lex_user_instance(
     opts: LexOptions,
     in_prefix: bool,
     enclosing_non_guard: Option<CondWitness>,
+    enclosing_tested: &[Symbol],
     expected_conds: &[CondIx],
     table: &mut NameTable,
 ) -> RawInstance {
@@ -1078,17 +1365,7 @@ fn lex_user_instance(
     let mut cond_cursor = 0usize;
     let mut row_mismatch = false;
     // Active conditional stack for tagging `#define`/`#undef`/`#pragma` instability.
-    let mut cond_stack: Vec<(CondIx, CondIx, bool)> = Vec::new();
-
-    let current_non_guard =
-        |stack: &[(CondIx, CondIx, bool)], outer: Option<CondWitness>| -> Option<CondWitness> {
-            stack
-                .iter()
-                .rev()
-                .find(|&&(_, _, is_guard)| !is_guard)
-                .map(|&(ch, arm, _)| (ch, arm))
-                .or(outer)
-        };
+    let mut cond_stack: Vec<Pass1CondFrame> = Vec::new();
 
     loop {
         let tok = lexer.next();
@@ -1111,13 +1388,13 @@ fn lex_user_instance(
                 TokKind::Identifier(id) => {
                     let kw = interner.as_str(id);
                     if let Some(ck) = parse_cond_kind(kw) {
-                        consume_to_eod(&mut lexer, dir_tok.kind);
+                        let tested = scan_cond_tested_names(&mut lexer, interner, ck);
                         if let Some(&cix) = expected_conds.get(cond_cursor)
                             && pp.cond(cix).hash == hash
                             && pp.cond(cix).kind() == ck
                         {
                             cond_cursor += 1;
-                            update_pass1_cond_stack(pp, cix, ck, &mut cond_stack);
+                            update_pass1_cond_stack(pp, cix, ck, tested, &mut cond_stack);
                             events.push(ScanEvent::Cond { hash, cond_ix: cix });
                         } else {
                             row_mismatch = true;
@@ -1125,7 +1402,8 @@ fn lex_user_instance(
                     } else {
                         match kw {
                             "define" => {
-                                let ng = current_non_guard(&cond_stack, enclosing_non_guard);
+                                let ng =
+                                    current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let ok = parse_define_into_table(
                                     sm,
                                     interner,
@@ -1134,6 +1412,9 @@ fn lex_user_instance(
                                     table,
                                     in_prefix || ng.is_some(),
                                     ng,
+                                    &cond_stack,
+                                    enclosing_non_guard,
+                                    enclosing_tested,
                                 );
                                 if ok {
                                     events.push(ScanEvent::InertDir { hash });
@@ -1142,7 +1423,8 @@ fn lex_user_instance(
                                 }
                             }
                             "undef" => {
-                                let ng = current_non_guard(&cond_stack, enclosing_non_guard);
+                                let ng =
+                                    current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let target = lexer.next();
                                 if let TokKind::Identifier(sym) = target.kind {
                                     table.mark_unstable(sym, ng);
@@ -1167,7 +1449,8 @@ fn lex_user_instance(
                                 });
                             }
                             "pragma" => {
-                                let ng = current_non_guard(&cond_stack, enclosing_non_guard);
+                                let ng =
+                                    current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let inert = scan_pragma_directive(
                                     sm, interner, &mut lexer, opts, table, ng,
                                 );
@@ -1209,7 +1492,7 @@ fn lex_user_instance(
         match tok.kind {
             TokKind::Identifier(sym) => {
                 if matches!(interner.as_str(sym), "push_macro" | "pop_macro") {
-                    let ng = current_non_guard(&cond_stack, enclosing_non_guard);
+                    let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
                     table.mark_all_unstable(ng);
                 }
                 events.push(ScanEvent::Ident { span: tok.span, sym });
@@ -1218,7 +1501,7 @@ fn lex_user_instance(
                 events.push(ScanEvent::Punct { punct });
             }
             TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
-                let ng = current_non_guard(&cond_stack, enclosing_non_guard);
+                let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
                 inspect_string_for_pragma_macro(sm, interner, tok, opts, table, ng, None);
                 let pragma_inert = decode_simple_string_literal(sm, tok, opts)
                     .is_some_and(|d| is_inert_u_pragma_decoded(&d));
@@ -1250,15 +1533,15 @@ fn attach_pragma_macro_witnesses(pp: &PpRecord, raws: &[RawInstance], table: &mu
         return;
     }
     for raw in raws {
-        let mut stack: Vec<(CondIx, CondIx, bool)> = Vec::new();
+        let mut stack: Vec<Pass1CondFrame> = Vec::new();
         for ev in &raw.events {
             match *ev {
                 ScanEvent::Cond { cond_ix, .. } => {
                     let ck = pp.cond(cond_ix).kind();
-                    update_pass1_cond_stack(pp, cond_ix, ck, &mut stack);
+                    update_pass1_cond_stack(pp, cond_ix, ck, Vec::new(), &mut stack);
                 }
                 ScanEvent::Ident { sym, .. } => {
-                    if let Some(&(ch, arm, _)) = stack.iter().rev().find(|&&(_, _, g)| !g)
+                    if let Some(f) = stack.iter().rev().find(|f| !f.is_guard)
                         && let Some(targets) = table
                             .entries
                             .get(&sym)
@@ -1266,7 +1549,7 @@ fn attach_pragma_macro_witnesses(pp: &PpRecord, raws: &[RawInstance], table: &mu
                             .map(|e| e.pragma_targets.clone())
                     {
                         for t in targets {
-                            table.mark_unstable(t, Some((ch, arm)));
+                            table.mark_unstable(t, Some((f.chain, f.cur_arm)));
                         }
                     }
                 }
@@ -1276,20 +1559,81 @@ fn attach_pragma_macro_witnesses(pp: &PpRecord, raws: &[RawInstance], table: &mu
     }
 }
 
+/// Scans a conditional directive's condition tokens to EOD and returns every
+/// macro name whose definedness is tested (`#ifndef N`, `#elifndef N`,
+/// `#ifdef N`, `#elifdef N`, or `defined(N)` / `defined N` inside `#if`/`#elif`).
+fn scan_cond_tested_names(lexer: &mut Lexer<'_>, interner: &Interner, ck: CondKind) -> Vec<Symbol> {
+    let mut out = Vec::new();
+    match ck {
+        CondKind::Ifdef | CondKind::Ifndef | CondKind::Elifdef | CondKind::Elifndef => {
+            let t = lexer.next();
+            if let TokKind::Identifier(sym) = t.kind {
+                out.push(sym);
+            }
+            consume_to_eod(lexer, t.kind);
+        }
+        CondKind::If | CondKind::Elif => loop {
+            let t = lexer.next();
+            match t.kind {
+                TokKind::Eod | TokKind::Eof => break,
+                TokKind::Identifier(id) if interner.as_str(id) == "defined" => {
+                    let next = lexer.next();
+                    match next.kind {
+                        TokKind::Identifier(sym) => {
+                            if !out.contains(&sym) {
+                                out.push(sym);
+                            }
+                        }
+                        TokKind::Punct(Punct::LParen) => {
+                            let inner = lexer.next();
+                            if let TokKind::Identifier(sym) = inner.kind
+                                && !out.contains(&sym)
+                            {
+                                out.push(sym);
+                            }
+                            if matches!(inner.kind, TokKind::Eod | TokKind::Eof) {
+                                break;
+                            }
+                        }
+                        TokKind::Eod | TokKind::Eof => break,
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        },
+        CondKind::Else | CondKind::Endif => {
+            consume_to_eod(lexer, TokKind::Other('#'));
+        }
+    }
+    out
+}
+
 fn update_pass1_cond_stack(
     pp: &PpRecord,
     cix: CondIx,
     ck: CondKind,
-    stack: &mut Vec<(CondIx, CondIx, bool)>,
+    tested: Vec<Symbol>,
+    stack: &mut Vec<Pass1CondFrame>,
 ) {
     match ck {
         CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
             let is_guard = pp.cond(cix).is_guard();
-            stack.push((cix, cix, is_guard));
+            stack.push(Pass1CondFrame { chain: cix, cur_arm: cix, is_guard, tested_names: tested });
         }
-        CondKind::Elif | CondKind::Elifdef | CondKind::Elifndef | CondKind::Else => {
+        CondKind::Elif | CondKind::Elifdef | CondKind::Elifndef => {
             if let Some(top) = stack.last_mut() {
-                top.1 = cix;
+                top.cur_arm = cix;
+                for sym in tested {
+                    if !top.tested_names.contains(&sym) {
+                        top.tested_names.push(sym);
+                    }
+                }
+            }
+        }
+        CondKind::Else => {
+            if let Some(top) = stack.last_mut() {
+                top.cur_arm = cix;
             }
         }
         CondKind::Endif => {
@@ -1359,7 +1703,7 @@ fn scan_include_operand(lexer: &mut Lexer<'_>) -> (bool, Vec<Symbol>) {
 
 /// Parses a `#define` line (after `define`) into `NameTable`.
 /// Returns `true` if well-formed enough to be treated as an inert `#define`.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn parse_define_into_table(
     sm: &SourceManager,
     interner: &Interner,
@@ -1368,12 +1712,18 @@ fn parse_define_into_table(
     table: &mut NameTable,
     unstable_def: bool,
     witness: Option<CondWitness>,
+    cond_stack: &[Pass1CondFrame],
+    outer_witness: Option<CondWitness>,
+    outer_tested: &[Symbol],
 ) -> bool {
     let name_tok = lexer.next();
     let TokKind::Identifier(name) = name_tok.kind else {
         consume_to_eod(lexer, name_tok.kind);
         return false;
     };
+    let ov_witness = overridable_default_witness(cond_stack, outer_witness, outer_tested, name);
+    let unstable_def = unstable_def || ov_witness.is_some();
+    let witness = ov_witness.or(witness);
 
     let mut cur = lexer.next();
     let mut func_like = false;
@@ -1465,7 +1815,7 @@ fn parse_define_into_table(
         cur = lexer.next();
     }
 
-    let raw_hot = brace_depth != 0 || brace_min < 0 || has_paste;
+    let raw_hot = brace_depth != 0 || brace_min < 0 || has_paste || ov_witness.is_some();
     let canon = CanonDef { func_like, variadic, params, tokens };
     table.record_define(
         name,
@@ -2153,21 +2503,31 @@ fn analyze_instance(
                 }
 
                 let mut next_i = i + 1;
-                if entry.any_func_like && next_is_lparen {
-                    let arg_scan = scan_macro_args(events, i + 1, table);
-                    next_i = arg_scan.end_i;
-                    if arg_scan.unbalanced_braces
-                        || arg_scan.has_hot_ident
-                        || arg_scan.has_dir_or_cond
-                        || arg_scan.unclosed
-                    {
-                        is_hot = true;
-                    }
-                    if arg_scan.has_unstable_ident || arg_scan.has_dir_or_cond || arg_scan.unclosed
-                    {
-                        is_unstable = true;
-                        if witness.is_none() {
-                            witness = arg_scan.unstable_witness;
+                if entry.may_expand_to_func_like {
+                    while matches!(
+                        events.get(next_i),
+                        Some(ScanEvent::Punct { punct: Punct::LParen })
+                    ) {
+                        let arg_scan = scan_macro_args(events, next_i, table);
+                        next_i = arg_scan.end_i;
+                        if arg_scan.unbalanced_braces
+                            || arg_scan.has_hot_ident
+                            || arg_scan.has_dir_or_cond
+                            || arg_scan.unclosed
+                        {
+                            is_hot = true;
+                        }
+                        if arg_scan.has_unstable_ident
+                            || arg_scan.has_dir_or_cond
+                            || arg_scan.unclosed
+                        {
+                            is_unstable = true;
+                            if witness.is_none() {
+                                witness = arg_scan.unstable_witness;
+                            }
+                        }
+                        if arg_scan.unclosed || arg_scan.has_dir_or_cond {
+                            break;
                         }
                     }
                 }
@@ -2386,6 +2746,128 @@ fn scan_macro_args(events: &[ScanEvent], lparen_i: usize, table: &NameTable) -> 
     }
 }
 
+/// Fails closed on any live macro expansion (non-empty or empty) in a user
+/// instance whose macro name has no read definition in `NameTable` (i.e. its
+/// definition set is not closed in the read text), except fixed compiler
+/// dynamic builtins that always expand to integers or string literals.
+fn add_unclosed_live_expansion_hazards(
+    sm: &SourceManager,
+    interner: &Interner,
+    opts: LexOptions,
+    table: &NameTable,
+    tu_system_instances: &FxHashSet<Loc>,
+    instances: &mut FxHashMap<Loc, InstanceScan>,
+) {
+    let mut dirty_bases: FxHashSet<Loc> = FxHashSet::default();
+
+    for entry in sm.expansion_entries(0) {
+        let ExpansionKind::Macro { name } = entry.info.kind else {
+            continue;
+        };
+        let exp_lo = sm.expansion_loc(entry.info.base);
+        let Some((inst_base, _)) = sm.entry_bounds(exp_lo) else { continue };
+        if tu_system_instances.contains(&inst_base) {
+            continue;
+        }
+        let Some(inst) = instances.get_mut(&inst_base) else { continue };
+        let sp_lo = sm.spelling_loc(name.lo);
+        let sp_hi = sm.spelling_loc(name.hi);
+        let name_known = sm
+            .same_entry_distance(sp_lo, sp_hi)
+            .and_then(|_| sm.span_text(Span::new(sp_lo, sp_hi)))
+            .is_some_and(|raw| {
+                let cleaned_owned;
+                let s = if raw.contains('\\') || (opts.trigraphs && raw.contains("??")) {
+                    cleaned_owned = kiln_lex::clean(raw, TokKind::Other('a'), opts.trigraphs);
+                    cleaned_owned.as_str()
+                } else {
+                    raw
+                };
+                if is_fixed_builtin_macro(s) {
+                    return true;
+                }
+                let sym = interner.intern(s);
+                table.entries.get(&sym).is_some_and(|e| e.has_def)
+            });
+        if !name_known {
+            inst.hazards.push(Hazard { at: exp_lo, witness: None });
+            dirty_bases.insert(inst_base);
+        }
+    }
+
+    for raw in sm.empty_macro_invocations() {
+        let exp_lo = sm.expansion_loc(raw.lo);
+        let Some((inst_base, _)) = sm.entry_bounds(exp_lo) else { continue };
+        if tu_system_instances.contains(&inst_base) {
+            continue;
+        }
+        let Some(inst) = instances.get_mut(&inst_base) else { continue };
+        let name_known = sm.offset_of(exp_lo).and_then(|(f, off)| {
+            let len = sm.file_len(f)?;
+            let mut lx = Lexer::new_in_range(sm, interner, f, off..len, inst_base, opts);
+            match lx.next().kind {
+                TokKind::Identifier(sym) => {
+                    let s = interner.as_str(sym);
+                    Some(
+                        is_fixed_builtin_macro(s)
+                            || table.entries.get(&sym).is_some_and(|e| e.has_def),
+                    )
+                }
+                _ => Some(false),
+            }
+        });
+        if name_known != Some(true) {
+            inst.hazards.push(Hazard { at: exp_lo, witness: None });
+            dirty_bases.insert(inst_base);
+        }
+    }
+
+    for base in dirty_bases {
+        if let Some(inst) = instances.get_mut(&base) {
+            inst.hazards.sort_unstable_by_key(|h| h.at);
+        }
+    }
+}
+
+/// Fixed compiler dynamic builtin macros (`kiln_pp::builtin`) that always
+/// expand to integer or string literals rather than braces or scope heads.
+fn is_fixed_builtin_macro(name: &str) -> bool {
+    matches!(
+        name,
+        "_Pragma"
+            | "__LINE__"
+            | "__FILE__"
+            | "__DATE__"
+            | "__TIME__"
+            | "__COUNTER__"
+            | "__FLT_EVAL_METHOD__"
+            | "__has_cpp_attribute"
+            | "__has_c_attribute"
+            | "__BASE_FILE__"
+            | "__INCLUDE_LEVEL__"
+            | "__TIMESTAMP__"
+            | "__FILE_NAME__"
+            | "__has_feature"
+            | "__has_extension"
+            | "__has_builtin"
+            | "__has_constexpr_builtin"
+            | "__has_attribute"
+            | "__has_declspec_attribute"
+            | "__has_embed"
+            | "__has_include"
+            | "__has_include_next"
+            | "__has_warning"
+            | "__is_identifier"
+            | "__is_target_arch"
+            | "__is_target_vendor"
+            | "__is_target_os"
+            | "__is_target_environment"
+            | "__is_target_variant_os"
+            | "__is_target_variant_environment"
+            | "__building_module"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2424,6 +2906,7 @@ mod tests {
             lex_opts,
             false,
             None,
+            &[],
             &all_conds,
             &mut t_ok,
         );
@@ -2440,6 +2923,7 @@ mod tests {
             lex_opts,
             false,
             None,
+            &[],
             &all_conds[..1],
             &mut t_short,
         );
@@ -2456,6 +2940,7 @@ mod tests {
             lex_opts,
             false,
             None,
+            &[],
             &[all_conds[1], all_conds[0]],
             &mut t_swap,
         );

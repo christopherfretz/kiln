@@ -7311,13 +7311,10 @@ fn wp5182_snapshot_carry_preserves_local_and_ambient_provenance() {
     }
 }
 
-/// WP-5217: live `##` token-pasted identifiers (`pasted_idents`), conditional
-/// opener lookup (`cond_openers_in`), and entered inclusion lookup
-/// (`entered_inclusions_in`) work in both `Full` and `Structure` record scopes.
+/// WP-5217: live `##` token-pasted identifiers (`pasted_idents`) are recorded
+/// deduplicated in both `Full` and `Structure` record scopes.
 #[test]
-fn wp5217_pasted_idents_and_structure_indexes() {
-    use kiln_source::Span;
-
+fn wp5217_pasted_idents_recorded_in_both_scopes() {
     let src = "\
 #define CAT2(a, b) a##b
 #define CAT(a, b) CAT2(a, b)
@@ -7328,8 +7325,7 @@ CAT(BEGIN_, VER)
 #if 0
 CAT(NEVER_, PASTED)
 #endif
-#include \"inc.h\"
-int after_inc;
+int after;
 ";
 
     for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
@@ -7341,18 +7337,12 @@ int after_inc;
         opts.pp_record = true;
         opts.pp_record_scope = scope;
         let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
-        pp.set_include_resolver(Box::new(MemoryResolver::new().with_header("inc.h", "int h;\n")));
         pp.enter_main_file(main);
         while !pp.next().is_eof() {}
         let rec = pp.take_record().unwrap();
 
         let pasted: Vec<&str> = rec.pasted_idents().iter().map(|&s| interner.as_str(s)).collect();
         assert_eq!(pasted, vec!["BEGIN_1"], "{scope:?}: deduplicated live pasted ident");
-
-        let base = sm.loc(main, 0);
-        let whole = Span::new(base, base.with_offset(src.len() as u32));
-        assert_eq!(rec.cond_openers_in(whole).len(), 1, "{scope:?}");
-        assert_eq!(rec.entered_inclusions_in(&sm, whole).len(), 1, "{scope:?}");
     }
 }
 

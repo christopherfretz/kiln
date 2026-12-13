@@ -1087,11 +1087,14 @@ namespace legacy {
             // `ConditionalArmChangesScope`.
             with_front_end(dir.as_ref(), compat, &["-UALT"], repro, scope, |u| {
                 let base = u.sm.loc(u.main, 0);
-                let openers = u.pp.cond_openers_in(kiln_source::Span::new(
-                    base,
-                    base.with_offset(repro.len() as u32),
-                ));
-                let chain1 = openers[0];
+                let end = base.with_offset(repro.len() as u32);
+                let chain1 =
+                    u.pp.conds()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, c)| c.kind().is_opener() && base <= c.hash && c.hash < end)
+                        .map(|(i, _)| kiln_pp::CondIx::from_index(i))
+                        .unwrap();
                 let else1 = u.pp.cond(chain1).next().unwrap();
 
                 let p_before = u.at(after(repro, "void keep1();")).unwrap();
@@ -1118,11 +1121,14 @@ namespace legacy {
             // `#endif` (before `other()`) refuses because `#else` changed scope across `#endif`.
             with_front_end(dir.as_ref(), compat, &["-DALT"], repro, scope, |u| {
                 let base = u.sm.loc(u.main, 0);
-                let openers = u.pp.cond_openers_in(kiln_source::Span::new(
-                    base,
-                    base.with_offset(repro.len() as u32),
-                ));
-                let chain1 = openers[0];
+                let end = base.with_offset(repro.len() as u32);
+                let chain1 =
+                    u.pp.conds()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, c)| c.kind().is_opener() && base <= c.hash && c.hash < end)
+                        .map(|(i, _)| kiln_pp::CondIx::from_index(i))
+                        .unwrap();
                 let else1 = u.pp.cond(chain1).next().unwrap();
 
                 assert_eq!(
@@ -2599,4 +2605,201 @@ namespace legacy {
             }
         }
     }
+
+    // 13. System-header conditional scope macros (`-isystem sys` and `-I sys`
+    //     control) and real libstdc++ `_GLIBCXX_BEGIN_NAMESPACE_CXX11`.
+    let sys_dir = dir.join("sys");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::write(
+        sys_dir.join("sysns.h"),
+        "\
+#ifndef SYSNS_H
+#define SYSNS_H
+#ifdef ALT
+#define BEGIN_V namespace shifted {
+#define END_V }
+#else
+#define BEGIN_V
+#define END_V
+#endif
+#endif
+",
+    )
+    .unwrap();
+    let sys_dir_str = sys_dir.to_string_lossy().into_owned();
+    let sys_user_src = "\
+#include <sysns.h>
+namespace legacy {
+  void keep1();
+  BEGIN_V
+  void a();
+  void other();
+  END_V
+}
+";
+    for inc_flag in ["-isystem", "-I"] {
+        assert_refuses(
+            if inc_flag == "-isystem" { "system_header_scope_macro" } else { "user_inc_control" },
+            sys_user_src,
+            &[&[inc_flag, &sys_dir_str, "-UALT"], &[inc_flag, &sys_dir_str, "-DALT"]],
+            Some(("void keep1();", Some("legacy"))),
+            "void other();",
+        );
+    }
+
+    let libstdcxx_cxx11_src = "\
+#include <string>
+namespace std {
+  void zz_keep1();
+  _GLIBCXX_BEGIN_NAMESPACE_CXX11
+  void zz_a();
+  void zz_other();
+  _GLIBCXX_END_NAMESPACE_CXX11
+}
+";
+    assert_refuses(
+        "libstdcxx_begin_namespace_cxx11",
+        libstdcxx_cxx11_src,
+        &[&[], &["-D_GLIBCXX_USE_CXX11_ABI=0"]],
+        Some(("void zz_keep1();", Some("std"))),
+        "void zz_other();",
+    );
+
+    // 14. Aliases to function-like macros (conditional object-like alias,
+    //     stable object-like alias to conditional function-like macro, and
+    //     curried chained function-like invocation `F(1)(...)`).
+    let cond_alias_fn_src = "\
+#define ID(x) x
+#define EMPTY(x)
+#ifdef ALT
+#define FN ID
+#else
+#define FN EMPTY
+#endif
+namespace legacy {
+  void keep1();
+  FN(} namespace shifted {)
+  void a();
+  void other();
+}
+";
+    assert_refuses(
+        "conditional_alias_to_func_like",
+        cond_alias_fn_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let stable_alias_fn_src = "\
+#ifdef ALT
+#define WRAP_IMPL(x) x
+#else
+#define WRAP_IMPL(x)
+#endif
+#define WRAP WRAP_IMPL
+namespace legacy {
+  void keep1();
+  WRAP(} namespace shifted {)
+  void a();
+  void other();
+}
+";
+    assert_refuses(
+        "stable_alias_to_cond_func_like",
+        stable_alias_fn_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let curried_fn_src = "\
+#define ID(x) x
+#define EMPTY(x)
+#ifdef ALT
+#define F(n) ID
+#else
+#define F(n) EMPTY
+#endif
+namespace legacy {
+  void keep1();
+  F(1)(} namespace shifted {)
+  void a();
+  void other();
+}
+";
+    assert_refuses(
+        "curried_func_like_macro",
+        curried_fn_src,
+        &[&["-UALT"], &["-DALT"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    // 15. Overridable default macros (`#ifndef N`, `#if !defined(N)`, and
+    //     `#elifndef N` defining `N`): externally overridable via `-DN=...`,
+    //     so their definition set is not closed in the read text.
+    let overridable_ifndef_src = "\
+#ifndef BEGIN_V
+#define BEGIN_V
+#define END_V
+#endif
+namespace legacy {
+  void keep1();
+  BEGIN_V
+  void a();
+  void other();
+  END_V
+}
+";
+    assert_refuses(
+        "overridable_ifndef_default",
+        overridable_ifndef_src,
+        &[&[], &["-DBEGIN_V=namespace shifted {", "-DEND_V=}"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let overridable_not_defined_src = "\
+#if !defined(BEGIN_V)
+#define BEGIN_V
+#define END_V
+#endif
+namespace legacy {
+  void keep1();
+  BEGIN_V
+  void a();
+  void other();
+  END_V
+}
+";
+    assert_refuses(
+        "overridable_not_defined_default",
+        overridable_not_defined_src,
+        &[&[], &["-DBEGIN_V=namespace shifted {", "-DEND_V=}"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
+
+    let overridable_elifndef_src = "\
+#if 0
+#elifndef BEGIN_V
+#define BEGIN_V
+#define END_V
+#endif
+namespace legacy {
+  void keep1();
+  BEGIN_V
+  void a();
+  void other();
+  END_V
+}
+";
+    assert_refuses(
+        "overridable_elifndef_default",
+        overridable_elifndef_src,
+        &[&[], &["-DBEGIN_V=namespace shifted {", "-DEND_V=}"]],
+        Some(("void keep1();", Some("legacy"))),
+        "void other();",
+    );
 }

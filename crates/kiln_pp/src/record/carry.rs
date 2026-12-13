@@ -119,7 +119,7 @@ record_methods! {
         for (i, image) in self.images.iter().enumerate() {
             self.image_by_file.extend(image.files.iter().map(|&file| (file, i)));
         }
-        self.rebuild_pasted_and_inc_indexes();
+        self.rebuild_pasted_ident_set();
     }
 
     /// The named causes match `RESTORED` (WP-5043), and the carried fate

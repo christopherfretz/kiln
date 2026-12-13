@@ -1357,10 +1357,6 @@ pub struct PpRecord {
     /// Previous main files replaced by [`crate::Preprocessor::enter_next_main_file`]
     /// (e.g. a snapshot-restored prefix file; WP-5217).
     prefix_main_files: Vec<FileId>,
-    /// `(inc_loc, IncIx)` for every entered inclusion, sorted by `inc_loc` for
-    /// O(log n + k) span queries; rebuilt on demand and not snapshotted.
-    #[snap(skip)]
-    entered_inc_index: lazy::LazyIndex<usize, Vec<(Loc, u32)>>,
     incs: Vec<Inclusion>,
     skipped_inclusions: Vec<SkippedInclusion>,
     skipped_macros: Vec<SkippedMacro>,
@@ -1568,7 +1564,6 @@ record_methods! {
             pasted_idents: Vec::new(),
             pasted_ident_set: FxHashSet::default(),
             prefix_main_files: Vec::new(),
-            entered_inc_index: lazy::LazyIndex::default(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
             skipped_macros: Vec::new(),
@@ -1676,12 +1671,11 @@ record_methods! {
         }
     }
 
-    /// Rebuilds non-snapshotted pasted-identifier and inclusion indexes after
+    /// Rebuilds non-snapshotted pasted-identifier deduplication set after
     /// snapshot restore (WP-5217).
-    pub(crate) fn rebuild_pasted_and_inc_indexes(&mut self) {
+    pub(crate) fn rebuild_pasted_ident_set(&mut self) {
         self.pasted_ident_set.clear();
         self.pasted_ident_set.extend(self.pasted_idents.iter().copied());
-        self.entered_inc_index.reset();
     }
 
     /// Records a prior main file before `enter_next_main_file` replaces
@@ -1717,7 +1711,6 @@ record_methods! {
         } else {
             Provenance::EMPTY
         };
-        self.entered_inc_index.reset();
         self.incs.push(Inclusion {
             hash,
             end: Loc::INVALID,
@@ -1773,7 +1766,6 @@ record_methods! {
         x.file = file;
         x.lookup = lookup;
         x.provenance |= extra_prov;
-        self.entered_inc_index.reset();
         if let IncOutcome::Entered { base } = outcome {
             self.set_inc_base(i, base);
         }
@@ -1813,7 +1805,6 @@ record_methods! {
     /// Inclusion `i`'s instance starts at `base` (an `Entered` row, or an
     /// `Imported` one whose module file's copy of the header is replayed).
     pub(crate) fn set_inc_base(&mut self, i: u32, base: Loc) {
-        self.entered_inc_index.reset();
         // Bases are handed out in increasing order, except a buffer's own
         // range (location space exhausted, a header unit).
         let at = self.inc_bases.partition_point(|&(b, _)| b <= base);
@@ -2310,46 +2301,6 @@ record_methods! {
         &self.pasted_idents
     }
 
-    /// Every entered inclusion (`IncOutcome::Entered { base }`) whose
-    /// directive's expansion location lies in `[span.lo, span.hi)`, returning
-    /// `(inc_loc, file, child_base)` in ascending `inc_loc` order (`O(log n + k)`
-    /// via cached sorted index; WP-5217).
-    pub fn entered_inclusions_in(
-        &self,
-        sm: &SourceManager,
-        span: Span,
-    ) -> Vec<(Loc, FileId, Loc)> {
-        if self.incs.is_empty() || span.lo >= span.hi {
-            return Vec::new();
-        }
-        let ix = self.entered_inc_index.get(self.incs.len(), || {
-            let mut v: Vec<(Loc, u32)> = self
-                .incs
-                .iter()
-                .enumerate()
-                .filter_map(|(i, inc)| {
-                    if !matches!(inc.outcome, IncOutcome::Entered { .. }) || inc.file.is_none() {
-                        return None;
-                    }
-                    let loc = sm.expansion_loc(inc.hash);
-                    loc.is_file().then_some((loc, i as u32))
-                })
-                .collect();
-            v.sort_unstable();
-            v
-        });
-        let lo = ix.partition_point(|&(loc, _)| loc < span.lo);
-        let hi = ix.partition_point(|&(loc, _)| loc < span.hi);
-        let mut out = Vec::new();
-        for &(loc, idx) in &ix[lo..hi] {
-            let inc = &self.incs[idx as usize];
-            if let (Some(file), IncOutcome::Entered { base }) = (inc.file, inc.outcome) {
-                out.push((loc, file, base));
-            }
-        }
-        out
-    }
-
     /// Prior main files replaced by
     /// [`crate::Preprocessor::enter_next_main_file`] (e.g. a snapshot-restored
     /// prefix file; WP-5217).
@@ -2651,7 +2602,6 @@ record_methods! {
             + self.pasted_idents.capacity() * size_of::<Symbol>()
             + self.pasted_ident_set.capacity() * (size_of::<Symbol>() + 1)
             + self.prefix_main_files.capacity() * size_of::<FileId>()
-            + self.entered_inc_index.built().map_or(0, |v| v.capacity() * size_of::<(Loc, u32)>())
             + self.incs.capacity() * size_of::<Inclusion>()
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
             + self.skipped_inclusions.capacity() * size_of::<SkippedInclusion>()

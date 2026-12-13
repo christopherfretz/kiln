@@ -3077,32 +3077,48 @@ The position must satisfy each step in order.
    - **A4:** Confirmed include guards (`Conditional::is_guard()`) and
      `#pragma once` are not configuration variables.
 
-   From all read files (main file, entered non-TU-system inclusions,
-   `<built-in>`, forced `-include`, and `PpRecord::prefix_main_files()`,
-   live and skipped text alike), the query builds a whole-unit name table
-   collecting every `#define n` (`D(n)`). A definition is *hot* if its
-   replacement list has unbalanced braces (net `!= 0` or negative prefix
-   depth) or contains `##`. A name `n` is *unstable* if `D(n)` has two
-   differing definitions, any definition under a non-guard conditional or in
-   an inclusion under a non-guard conditional anywhere on the includer
-   chain, any `#undef n` (live or skipped), any definition in `<built-in>` /
-   `-D` / `-include` / PCH prefix, or any `push_macro`/`pop_macro` naming
-   `n` (in `#pragma` or a string literal such as `_Pragma(...)`; any
-   unparseable `push_macro`/`pop_macro` form or bare identifier outside
-   `#pragma` marks every name unstable). `hot*`, `unstable*`, and `has_paste*`
-   are closed to a fixpoint over all non-parameter identifiers in `D(n)`'s
-   replacement bodies, and combined with the live `##` paste set `P`
-   (`PpRecord::pasted_idents()`). Each instance's re-lexed conditional
-   directives are cross-checked 1-to-1 against `PpRecord::conds()`; any
-   mismatch refuses the instance (`UnknownText`).
+   **General closure clause:** A name whose definition set is not closed in
+   the read text counts as *Hot* and *Unstable*. In particular: (a) a macro
+   `n` defined inside a non-guard conditional whose condition tests `n`'s own
+   definedness (`#ifndef n`, `#elifndef n`, `#ifdef n`, `#elifdef n`, or
+   `defined(n)` in `#if`/`#elif`) has an externally overridable default and
+   counts as *Hot* and *Unstable*; and (b) any live macro expansion (empty or
+   non-empty) in a user instance whose name has no read definition in the
+   name table (excluding fixed compiler dynamic builtins such as `__LINE__`
+   or `__has_include`) fails closed (`UnknownText`).
+
+   From all read files (main file, entered user inclusions, entered
+   TU-scope system headers for macro directives only, `<built-in>`, forced
+   `-include`, and `PpRecord::prefix_main_files()`, live and skipped text
+   alike), the query builds a whole-unit name table collecting every
+   `#define n` (`D(n)`). A definition is *hot* if its replacement list has
+   unbalanced braces (net `!= 0` or negative prefix depth), contains `##`,
+   or is an overridable default under a non-guard conditional testing `n`'s
+   definedness. A name `n` is *unstable* if `D(n)` has two differing
+   definitions, any definition under a non-guard conditional or in an
+   inclusion under a non-guard conditional anywhere on the includer chain,
+   any `#undef n` (live or skipped), any definition in `<built-in>` / `-D` /
+   `-include` / PCH prefix, or any `push_macro`/`pop_macro` naming `n` (in
+   `#pragma` or a string literal such as `_Pragma(...)`; any unparseable
+   `push_macro`/`pop_macro` form or bare identifier outside `#pragma` marks
+   every name unstable). `hot*`, `unstable*`, `has_paste*`, and
+   `may_expand_to_func_like*` (whether `n` is function-like or can
+   transitively expand to a function-like macro) are closed to a fixpoint
+   over all non-parameter identifiers in `D(n)`'s replacement bodies, and
+   combined with the live `##` paste set `P` (`PpRecord::pasted_idents()`).
+   Each user instance's re-lexed conditional directives are cross-checked
+   1-to-1 against `PpRecord::conds()`; any mismatch refuses the instance
+   (`UnknownText`).
 
    A *mention* `m` is a running-text identifier `n` with non-empty `D(n)`,
-   plus its balanced `(...)` argument list when any definition of `n` is
-   function-like (an unclosed argument list or one holding a directive is
-   both `Hot` and `Unstable`): `Hot(m)` holds if `hot*(n)` or an argument
-   has unbalanced braces or a `hot*` identifier; `Unstable(m)` holds if
-   `unstable*(n)`, an argument has an `unstable*` identifier, or
-   `has_paste*(n)` while some `p` in `P` is both `hot*` and `unstable*`.
+   plus any immediately following balanced `(...)` argument list(s) when
+   `may_expand_to_func_like*(n)` holds (covering object-like aliases to
+   function-like macros and curried invocations `F(1)(...)`; an unclosed
+   argument list or one holding a directive is both `Hot` and `Unstable`):
+   `Hot(m)` holds if `hot*(n)` or an argument has unbalanced braces or a
+   `hot*` identifier; `Unstable(m)` holds if `unstable*(n)`, an argument has
+   an `unstable*` identifier, or `has_paste*(n)` while some `p` in `P` is
+   both `hot*` and `unstable*`.
    Four rules are enforced across the queried instance (`base..at`),
    transitively entered non-TU-system inclusions, the includer chain up to
    the translation-unit root, and PCH / `-include` prefixes:
