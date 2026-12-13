@@ -759,9 +759,9 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) observed_builtin_uses: Vec<ObservedBuiltinMacroUse>,
     /// Reused buffer for token pasting.
     pub(crate) paste_buf: String,
-    /// Private interner used by the skipped-arm scope-neutrality scanner so
-    /// recording never mutates the main `interner` (WP-5217).
-    pub(crate) scope_scan_interner: Option<Interner>,
+    /// Compact symbol-indexed conditional scope-macro tracker and fallback
+    /// skipped-arm interner (`Some` when `pp_record` is enabled; WP-5217).
+    pub(crate) scope_tracker: Option<Box<crate::record::ScopeMacroTracker>>,
     /// A directive line is being read (the lexer yields `Eod`).
     pub(crate) in_directive: bool,
     /// The directive's `Eod`, once read: returned again for every
@@ -929,7 +929,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             observed_macro_uses: Vec::new(),
             observed_builtin_uses: Vec::new(),
             paste_buf: String::new(),
-            scope_scan_interner: None,
+            scope_tracker: None,
             in_directive: false,
             dir_eod: None,
             quiet_lex: false,
@@ -970,6 +970,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                 pp.syms.va_opt,
                 pp.opts.pp_record_scope,
             )));
+            pp.scope_tracker = Some(Box::default());
         }
         pp.modules = pp.opts.modules.clone().map(|o| Box::new(crate::modules::ModState::new(o)));
         if pp.modules.as_ref().is_some_and(|m| m.opts.image) {

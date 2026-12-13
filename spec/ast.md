@@ -3079,9 +3079,13 @@ The position must satisfy each step in order.
      the same enclosing lexical namespace / linkage-specification / export
      opening (`PlacementIndex::lexical_opening_at`), and
    - no live `ScopeMacroHazard` (`PpRecord::first_scope_macro_hazard_in`,
-     covering empty or non-empty expansions of macros defined, `#undef`d,
-     or redefined with scope-affecting bodies across conditional arms) may
-     occur before the checked boundary.
+     covering empty or non-empty live expansions and unexpanded mentions of any
+     macro with a scope-changing live or skipped expansion whose `#define`,
+     `#undef`, or `#pragma pop_macro` ever ran under a live or skipped
+     non-guard conditional anywhere on the active include stack; macros defined
+     only unconditionally or strictly inside a confirmed include guard with no
+     enclosing non-guard conditional remain admissible) may occur before the
+     checked boundary.
    Otherwise the query refuses with `ConditionalArmChangesScope { chain, arm }`.
    System headers included at translation-unit scope are not walked for
    internal unread arms (their conditional scope-macro definitions still

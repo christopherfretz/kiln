@@ -585,11 +585,10 @@ impl<'a> Preprocessor<'a, '_> {
         if self.rec_full() {
             self.rec_define(&def);
         }
+        let old = self.macros.map.insert(name, Arc::clone(&def));
         if self.record.is_some() {
-            let old_def = self.macros.get_rc(name).cloned();
-            self.record_live_cond_scope_macro(name, old_def.as_deref(), Some(&def));
+            self.record_live_cond_scope_macro(name, old.as_deref(), Some(&def));
         }
-        let old = self.macros.map.insert(name, def);
         self.shadow_define(name, old);
     }
 
@@ -717,9 +716,6 @@ impl<'a> Preprocessor<'a, '_> {
                 );
             }
         }
-        if self.record.is_some() {
-            self.record_live_cond_scope_macro(name, old.as_deref(), None);
-        }
         self.callbacks.macro_undefined(name, ntok.tok.span, old.as_deref());
         if self.opts.dump_defines {
             self.queue(Marker::Undef { span: ntok.tok.span, name });
@@ -729,10 +725,16 @@ impl<'a> Preprocessor<'a, '_> {
                 self.emit(Diag::new(DiagId::pp_builtin_macro_undefined, ntok.tok.span));
             }
             self.macros.map.remove(&name);
+            if self.record.is_some() {
+                self.record_live_cond_scope_macro(name, Some(&old), None);
+            }
             self.note_macro_change(name, None, ntok.tok.span.lo);
             self.record_macro_event(name, None, ntok.tok.span.lo);
             self.shadow_define(name, Some(old));
         } else {
+            if self.record.is_some() {
+                self.record_live_cond_scope_macro(name, None, None);
+            }
             self.shadow_define(name, None);
         }
     }
@@ -2223,6 +2225,7 @@ impl Preprocessor<'_, '_> {
     /// (ending at `next_hash`, with any nested `Dead` rows in
     /// `(arm_rec + 1)..end_rec`) and records its [`ScopeNeutrality`] into
     /// `self.record` (WP-5217).
+    #[allow(clippy::too_many_lines)]
     fn scan_skipped_arm(&mut self, arm_rec: u32, next_hash: Loc, end_rec: u32) {
         if arm_rec == u32::MAX || self.record.is_none() {
             return;
@@ -2263,6 +2266,15 @@ impl Preprocessor<'_, '_> {
             }
             return;
         }
+        if let Some(t) = self.scope_tracker.as_deref()
+            && t.uninterned_skipped_scope_defs != 0
+            && self.interner.len() > t.synced_interner_len as usize
+        {
+            self.sync_uninterned_scope_macros();
+        }
+        let Some(r) = self.record.as_deref() else {
+            return;
+        };
         let dead_hi = if end_rec == u32::MAX {
             r.conds().len()
         } else {
@@ -2271,99 +2283,137 @@ impl Preprocessor<'_, '_> {
         let dead_lo = (arm_ix.index() + 1).min(dead_hi);
         let dead_rows: Vec<(CondIx, &crate::record::Conditional)> =
             (dead_lo..dead_hi).map(|i| (CondIx::from_index(i), &r.conds()[i])).collect();
-        let scratch = self.scope_scan_interner.get_or_insert_with(Interner::new);
-        let scan = crate::record::scan_skipped_arm(
-            self.sm,
-            file,
-            base,
-            lo,
-            hi,
-            lex_opts,
-            chain_ix,
-            arm_ix,
-            &dead_rows,
-            &self.macros,
-            self.interner,
-            scratch,
-            r.skipped_scope_defs_map(),
-        );
+        let bytes = &self.sm.text(file).as_bytes()[lo as usize..hi as usize];
+        let fast = self.scope_tracker.as_deref().and_then(|t| {
+            crate::record::fast_scan_skipped_arm(
+                bytes,
+                base,
+                lo,
+                lex_opts,
+                chain_ix,
+                arm_ix,
+                &dead_rows,
+                &t.live_hazardous_names,
+                &t.skipped_scope_def_names,
+                t.haz_first_bytes,
+            )
+        });
+        let scan = if let Some(scan) = fast {
+            scan
+        } else {
+            let t = self.scope_tracker.get_or_insert_with(Box::default);
+            let scratch = t.fallback_interner.get_or_insert_with(Interner::new);
+            let skipped = crate::record::SkippedScopeLookup {
+                sym_bits: &t.skipped_scope_def_bits,
+                names: &t.skipped_scope_def_names,
+            };
+            crate::record::scan_skipped_arm(
+                self.sm,
+                file,
+                base,
+                lo,
+                hi,
+                lex_opts,
+                chain_ix,
+                arm_ix,
+                &dead_rows,
+                &self.macros,
+                self.interner,
+                scratch,
+                &mut t.fallback_main_sym,
+                skipped,
+                &mut t.live_macro_scope_cache,
+                &mut t.cached_dep_bits,
+            )
+        };
         drop(dead_rows);
         if let Some(r) = self.record.as_deref_mut() {
             for (ix, n) in scan.arms {
                 r.set_cond_scope_neutrality(ix, n);
             }
-            for entry in scan.new_macros {
-                r.push_cond_scope_macro(entry);
-            }
+        }
+        for entry in scan.new_macros {
+            self.insert_skipped_cond_macro(entry);
         }
     }
 
-    /// Records a live `#define` or `#undef` inside a conditional arm when the
-    /// old or new definition is scope-affecting (WP-5217). Runs in both `Full`
-    /// and `Structure` record scopes.
-    fn record_live_cond_scope_macro(
+    /// Records a live `#define`, `#undef`, or `#pragma pop_macro` executed
+    /// inside any conditional on the active include stack, and updates the
+    /// tiny live-hazardous macro set (WP-5217).
+    ///
+    /// Runs in both `Full` and `Structure` record scopes.
+    pub(crate) fn record_live_cond_scope_macro(
         &mut self,
         name: Symbol,
         old: Option<&MacroDef>,
         new: Option<&MacroDef>,
     ) {
-        let Some(enclosing_rec) = self
-            .cur_file_ref()
-            .and_then(|f| f.conds.last())
-            .map(|c| c.rec)
-            .filter(|&r| r != u32::MAX)
-        else {
+        if self.scope_tracker.is_none() {
             return;
-        };
-        let arm = CondIx::from_index(enclosing_rec as usize);
-        let Some(r) = self.record.as_deref() else {
-            return;
-        };
-        let Some(chain) = r.conds().get(arm.index()).and_then(crate::record::Conditional::opener)
-        else {
-            return;
-        };
-        let mut cache = kiln_source::fx::FxHashMap::default();
-        let mut visiting = Vec::new();
-        let skipped_defs = r.skipped_scope_defs_map();
-        let old_haz = old.is_some_and(|d| {
-            crate::record::macro_def_is_scope_hazardous(
-                d,
-                &self.macros,
-                self.interner,
-                skipped_defs,
-                &mut cache,
-                &mut visiting,
-            )
-        });
-        let new_haz = new.is_some_and(|d| {
-            crate::record::macro_def_is_scope_hazardous(
-                d,
-                &self.macros,
-                self.interner,
-                skipped_defs,
-                &mut cache,
-                &mut visiting,
-            )
-        });
-        if old_haz || new_haz {
-            let function_like = match (old_haz, new_haz) {
-                (true, true) => {
-                    old.is_some_and(|d| d.function_like) && new.is_some_and(|d| d.function_like)
+        }
+        let mut enclosing = [(CondIx::from_index(0), CondIx::from_index(0)); 16];
+        let mut enclosing_len = 0usize;
+        let mut overflow: Vec<(CondIx, CondIx)> = Vec::new();
+        if let Some(r) = self.record.as_deref() {
+            for frame in self.frames.iter().rev() {
+                let Frame::File(f) = frame else { continue };
+                if let Some(top) = f.conds.last()
+                    && top.rec != u32::MAX
+                {
+                    let arm = CondIx::from_index(top.rec as usize);
+                    if let Some(chain) =
+                        r.conds().get(arm.index()).and_then(crate::record::Conditional::opener)
+                    {
+                        if enclosing_len < enclosing.len() {
+                            enclosing[enclosing_len] = (chain, arm);
+                            enclosing_len += 1;
+                        } else {
+                            overflow.push((chain, arm));
+                        }
+                    }
+                    // Depth >= 2 inside a file can never be that file's include
+                    // guard, so no outer conditional needs to be recorded.
+                    if f.conds.len() >= 2 {
+                        break;
+                    }
                 }
-                (true, false) => old.is_some_and(|d| d.function_like),
-                (false, true) => new.is_some_and(|d| d.function_like),
-                (false, false) => false,
-            };
-            let name_str: Box<str> = self.interner.as_str(name).into();
-            if let Some(r) = self.record.as_deref_mut() {
-                r.push_cond_scope_macro(crate::record::CondScopeMacro {
-                    name: name_str,
+            }
+        }
+        let old_haz = self.update_live_hazardous_macro(name, new);
+        if enclosing_len == 0 {
+            return;
+        }
+        if old_haz {
+            let old_fn = old.is_some_and(|d| d.function_like);
+            for &(chain, arm) in enclosing[..enclosing_len].iter().chain(&overflow) {
+                self.insert_cond_macro_sym(
+                    name,
                     chain,
                     arm,
-                    kind: crate::record::CondScopeMacroKind::LiveScopeChange,
-                    function_like,
-                });
+                    crate::record::CondScopeMacroKind::SkippedScopeDef,
+                    old_fn,
+                );
+            }
+        }
+        if let Some(new_def) = new {
+            for &(chain, arm) in enclosing[..enclosing_len].iter().chain(&overflow) {
+                self.insert_cond_macro_sym(
+                    name,
+                    chain,
+                    arm,
+                    crate::record::CondScopeMacroKind::LiveScopeChange,
+                    new_def.function_like,
+                );
+            }
+        } else if !old_haz {
+            for &(chain, arm) in enclosing[..enclosing_len].iter().chain(&overflow) {
+                self.insert_cond_macro_sym(
+                    name,
+                    chain,
+                    arm,
+                    crate::record::CondScopeMacroKind::LiveScopeChange,
+                    false,
+                );
             }
         }
     }

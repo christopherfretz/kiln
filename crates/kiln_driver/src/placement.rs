@@ -368,7 +368,10 @@ fn check_file_span(
         // skipped here (their conditional scope-macro definitions still fire
         // if expanded in user code, and live scope leaks are already refused
         // by `OpeningSpansFiles`).
-        if sm.is_in_system_header(child_base) && index.lexical_opening_at(inc_loc).is_none() {
+        if floor.is_none()
+            && sm.is_in_system_header(child_base)
+            && index.lexical_opening_at(inc_loc).is_none()
+        {
             continue;
         }
         let Some(len) = sm.file_len(child_file) else { continue };
@@ -387,7 +390,6 @@ fn chain_end_loc(pp: &PpRecord, chain: CondIx) -> Option<Loc> {
     let row = pp.cond(last);
     (row.kind() == CondKind::Endif).then_some(row.end)
 }
-
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
     if gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED) || gaps.contains(RecordFlags::TRUNCATED) {
         return Err(PlacementReason::NoRecord);
