@@ -1197,3 +1197,195 @@ int main() {
         });
     }
 }
+
+struct NonSplitNnsRows {
+    v_legacy: WrittenRefId,
+    v_term: WrittenRefId,
+    w_legacy: WrittenRefId,
+    w_in: WrittenRefId,
+    w_term: WrittenRefId,
+    s_legacy: WrittenRefId,
+    s_in: WrittenRefId,
+    f_legacy: WrittenRefId,
+    f_term: WrittenRefId,
+}
+
+fn check_non_split_identity_nns(
+    session: &RequalSession<'_, '_>,
+    rows: &NonSplitNnsRows,
+    tu: NsRef,
+    legacy_ns: NsRef,
+    in_ns: NsRef,
+    legacy_sym: Symbol,
+    in_sym: Symbol,
+) {
+    for (label, leading) in [("v", rows.v_legacy), ("w", rows.w_legacy), ("s", rows.s_legacy)] {
+        assert_eq!(session.projected_ref_owner(leading), Ok(tu), "id {label} owner");
+        assert_eq!(
+            respell_admissible_projected(session, leading, 0, false),
+            Ok(Vec::new()),
+            "id {label} r0"
+        );
+        assert_eq!(requal_admissible(session, leading, tu, false), Ok(Vec::new()), "id {label}");
+    }
+    for (label, inner) in [("w", rows.w_in), ("s", rows.s_in)] {
+        assert_eq!(session.projected_ref_owner(inner), Ok(legacy_ns), "id {label} in owner");
+        assert_eq!(
+            respell_admissible_projected(session, inner, 1, false),
+            Ok(vec![legacy_sym]),
+            "id {label} in r1"
+        );
+    }
+    assert_eq!(session.projected_ref_owner(rows.v_term), Ok(legacy_ns));
+    assert_eq!(respell_admissible_projected(session, rows.v_term, 1, false), Ok(vec![legacy_sym]));
+    assert_eq!(session.projected_ref_owner(rows.w_term), Ok(in_ns));
+    assert_eq!(
+        respell_admissible_projected(session, rows.w_term, 2, false),
+        Ok(vec![legacy_sym, in_sym])
+    );
+    // Selected-route call prefix delegates identically to terminal `f`.
+    assert_eq!(
+        session.projected_ref_owner(rows.f_legacy),
+        session.projected_ref_owner(rows.f_term)
+    );
+    assert_eq!(session.projected_ref_owner(rows.f_legacy), Ok(legacy_ns));
+    assert_eq!(
+        respell_admissible_projected(session, rows.f_legacy, 1, false),
+        respell_admissible_projected(session, rows.f_term, 1, false)
+    );
+    assert_eq!(
+        respell_admissible_projected(session, rows.f_legacy, 1, false),
+        Ok(vec![legacy_sym])
+    );
+}
+
+fn check_non_split_rename_nns(
+    ren: &RequalSession<'_, '_>,
+    rows: &NonSplitNnsRows,
+    tu: NsRef,
+    legacy_ns: NsRef,
+    in_ns: NsRef,
+    mason_sym: Symbol,
+    in_sym: Symbol,
+) {
+    // Leading `legacy` prefix keeps its own `tu` owner; unchanged spelling
+    // refuses with `QualifierUnstable` because `legacy` was renamed to `mason`.
+    for (label, leading) in [("v", rows.v_legacy), ("w", rows.w_legacy), ("s", rows.s_legacy)] {
+        assert_eq!(ren.projected_ref_owner(leading), Ok(tu), "ren {label} owner");
+        assert_eq!(
+            respell_admissible_projected(ren, leading, 0, false),
+            Err(RequalReason::QualifierUnstable),
+            "ren {label} r0"
+        );
+    }
+    assert_eq!(ren.projected_ref_owner(rows.v_term), Ok(legacy_ns));
+    assert_eq!(respell_admissible_projected(ren, rows.v_term, 1, false), Ok(vec![mason_sym]));
+
+    for (label, inner) in [("w", rows.w_in), ("s", rows.s_in)] {
+        assert_eq!(ren.projected_ref_owner(inner), Ok(legacy_ns), "ren {label} in owner");
+        assert_eq!(
+            respell_admissible_projected(ren, inner, 1, false),
+            Ok(vec![mason_sym]),
+            "ren {label} in r1"
+        );
+    }
+    assert_eq!(ren.projected_ref_owner(rows.w_term), Ok(in_ns));
+    assert_eq!(
+        respell_admissible_projected(ren, rows.w_term, 2, false),
+        Ok(vec![mason_sym, in_sym])
+    );
+
+    assert_eq!(ren.projected_ref_owner(rows.f_legacy), ren.projected_ref_owner(rows.f_term));
+    assert_eq!(ren.projected_ref_owner(rows.f_legacy), Ok(legacy_ns));
+    for rooted in [false, true] {
+        assert_eq!(
+            respell_admissible_projected(ren, rows.f_legacy, 1, rooted),
+            respell_admissible_projected(ren, rows.f_term, 1, rooted)
+        );
+        assert_eq!(
+            respell_admissible_projected(ren, rows.f_legacy, 1, rooted),
+            Ok(vec![mason_sym])
+        );
+    }
+}
+
+/// Non-split twin (`[namespace.qual]`, `[over.match.best]`): in identity and
+/// whole-namespace rename sessions, `projected_ref_owner` uses the same gate as
+/// `check_spelling` for `RefRole::Nns` prefix delegation. Non-call member
+/// prefixes (`legacy::v`, `legacy::in::w`, `legacy::in::C::s`) keep their own
+/// namespace owner and respell answers (no spurious `QualifierUnstable`), while
+/// qualified selected-route call prefixes (`legacy::f(1)`) delegate consistently
+/// with their terminal row.
+#[test]
+fn non_split_identity_and_rename_prefix_nns_match_gate() {
+    let src = "\
+namespace legacy {
+  int v = 1;
+  namespace in {
+    int w = 2;
+    struct C { static inline int s = 3; };
+  }
+  inline int f(int) { return 0; }
+}
+int main() { return legacy::v + legacy::in::w + legacy::in::C::s + legacy::f(1); }
+";
+    for compat in [19, 22] {
+        let scratch = Scratch::new();
+        let path = scratch.write("non_split_nns.cpp", src);
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let tu = NsRef::Real(ast.tu);
+            let legacy_decl = ns(ast, &["legacy"]);
+            let in_decl = ns(ast, &["legacy", "in"]);
+            let legacy_ns = NsRef::Real(legacy_decl);
+            let in_ns = NsRef::Real(in_decl);
+            let legacy_sym = ast.symbols().intern("legacy");
+            let in_sym = ast.symbols().intern("in");
+            let mason_sym = ast.symbols().intern("mason");
+
+            let rows = NonSplitNnsRows {
+                v_legacy: row(fe, src.find("legacy::v").unwrap(), RefRole::Nns),
+                v_term: row(fe, src.find("legacy::v").unwrap() + "legacy::".len(), RefRole::Expr),
+                w_legacy: row(fe, src.find("legacy::in::w").unwrap(), RefRole::Nns),
+                w_in: row(fe, src.find("legacy::in::w").unwrap() + "legacy::".len(), RefRole::Nns),
+                w_term: row(
+                    fe,
+                    src.find("legacy::in::w").unwrap() + "legacy::in::".len(),
+                    RefRole::Expr,
+                ),
+                s_legacy: row(fe, src.find("legacy::in::C::s").unwrap(), RefRole::Nns),
+                s_in: row(
+                    fe,
+                    src.find("legacy::in::C::s").unwrap() + "legacy::".len(),
+                    RefRole::Nns,
+                ),
+                f_legacy: row(fe, src.find("legacy::f(1)").unwrap(), RefRole::Nns),
+                f_term: row(
+                    fe,
+                    src.find("legacy::f(1)").unwrap() + "legacy::".len(),
+                    RefRole::Expr,
+                ),
+            };
+
+            let id_session = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+            check_non_split_identity_nns(
+                &id_session,
+                &rows,
+                tu,
+                legacy_ns,
+                in_ns,
+                legacy_sym,
+                in_sym,
+            );
+
+            let mason_path = [mason_sym];
+            let rename_cf = NsCounterfactual {
+                rename_ns: &[(legacy_decl, &mason_path[..])],
+                ..NsCounterfactual::NONE
+            };
+            let ren = RequalSession::new(ast, fe.sm, pp, &rename_cf);
+            check_non_split_rename_nns(&ren, &rows, tu, legacy_ns, in_ns, mason_sym, in_sym);
+        });
+    }
+}

@@ -308,9 +308,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// non-dependent qualified direct call callee (`[over.match.best]`),
     /// qualified function/function-template declarator (`[dcl.meaning]/1`), or
     /// qualified friend function (`[class.friend]/11`), only the selected
-    /// route(s) determine ownership; namespace `RefRole::Nns` prefix rows
-    /// qualifying a non-directive, non-alias member delegate to their member
-    /// step (WP-5202).
+    /// route(s) determine ownership; in opening-split sessions or when
+    /// qualifying a selected-route reference, namespace `RefRole::Nns` prefix
+    /// rows qualifying a non-directive, non-alias member delegate to their
+    /// member step (WP-5202).
     ///
     /// # Errors
     /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
@@ -349,7 +350,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         if refs.route_flags(row) & ROUTES_AMBIGUOUS != 0 {
             return Err(R::NoEvidence);
         }
-        if let Some(member_step) = self.namespace_nns_member_step(row) {
+        if let Some(member_step) = self.namespace_nns_member_step(row)
+            && (self.opening_split
+                || is_qualified_selected_route_ref(self, member_step, refs.get(member_step)))
+        {
             return self.projected_ref_owner(member_step);
         }
         let mut owner = match entry.entity {

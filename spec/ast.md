@@ -4488,7 +4488,8 @@ candidate route — or, for a non-dependent qualified direct call callee
 `RefRole::Expr`, qualified function/function-template declarator (`Redecl`,
 `SpecTarget`), or qualified friend function (`Elaborated`) with complete
 unambiguous `RouteKind::Qualified` routes and at least one selected route, only
-the selected route(s) via `WrittenRefs::route_selected`; namespace
+the selected route(s) via `WrittenRefs::route_selected`; in opening-split
+sessions or when qualifying a selected-route reference, namespace
 `RefRole::Nns` prefix rows qualifying a non-directive, non-alias,
 non-destructor member delegate to their first non-namespace member step,
 WP-5202 — as well as the declared `Using`/`UsingEnum` on a `UsingDecl` row) and
