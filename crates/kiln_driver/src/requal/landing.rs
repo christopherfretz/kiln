@@ -320,7 +320,7 @@ pub(super) fn certify<'s>(
     Ok(Some(mode))
 }
 
-fn written_refusal(error: NoWritten) -> RequalReason {
+pub(super) fn written_refusal(error: NoWritten) -> RequalReason {
     match error {
         NoWritten::Mixed => RequalReason::InsideMacroInvocation,
         NoWritten::Made => RequalReason::Landing(LandingReason::Pasted),

@@ -1661,14 +1661,15 @@ impl OpeningSplit {
             }
             if let Some(added) = self.directives.get(&holder) {
                 if let Some(site) = site_opt {
+                    let site_at = exact.sm.expansion_loc(site.at);
                     out.extend(
                         added
                             .iter()
                             .take_while(|d| {
-                                d.at == site.at || is_before_in_tu(exact.sm, d.at, site.at)
+                                d.at == site_at || is_before_in_tu(exact.sm, d.at, site_at)
                             })
                             .filter(|d| {
-                                !(d.at == site.at && site.before_boundary && d.starts_segment)
+                                !(d.at == site_at && site.before_boundary && d.starts_segment)
                             })
                             .map(|d| d.target),
                     );
@@ -2018,7 +2019,8 @@ fn reopen_before_limit(sm: &SourceManager, ast: &Ast, at: Loc, limit: LookupLimi
         }
         LookupLimit::BeforeDeclIndex(_) => false,
         LookupLimit::Site(site) => {
-            loc_lt(sm, at, site.at) || (!site.before_boundary && at == site.at)
+            let site_at = sm.expansion_loc(site.at);
+            loc_lt(sm, at, site_at) || (!site.before_boundary && at == site_at)
         }
         LookupLimit::EndOfTu => true,
     }
