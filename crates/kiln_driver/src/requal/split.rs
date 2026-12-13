@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use kiln_ast::decl::{DeclFlags, DeclKind, NamespaceData};
+use kiln_ast::decl_order::tu_cmp;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
@@ -15,7 +16,7 @@ use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
 use kiln_parse::keywords::{Keywords, alternative_token};
-use kiln_pp::PpRecord;
+use kiln_pp::{PpRecord, PpRecordScope};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
@@ -24,6 +25,8 @@ use crate::placement::{PlacementReason, placement_admissible};
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
 use super::member::check_macro;
+pub use super::split_reopen::{SplitReopenChain, SplitReopenComponent, SplitReopenGroup};
+use super::split_reopen::{opening_body_bounds, validate_reopen_chain};
 use super::{
     AddedUsingDirective, RequalReason, RequalSession, check_namespace_token, check_root_boundary,
     check_source_site, lex_written_name, lookup_refusal, written_macro, written_name,
@@ -61,7 +64,7 @@ pub struct SplitSegmentRefusal {
 }
 
 impl SplitSegmentRefusal {
-    fn new(
+    pub(super) fn new(
         segment: Option<usize>,
         opening: Option<DeclId>,
         boundary: Option<Loc>,
@@ -106,7 +109,7 @@ pub(super) fn build_split_session<'a, 'c>(
     validate_new_root(ast, opts, new_root)?;
 
     let (old_root_primary, old_root, order, by_opening) =
-        collect_and_propagate_segments(ast, sm, opts, segments)?;
+        collect_and_propagate_segments(ast, sm, pp, opts, segments)?;
 
     // Validate every root opening whose initial segment moves (`namespace old_root` -> `new_root`).
     for &op in &order {
@@ -119,19 +122,26 @@ pub(super) fn build_split_session<'a, 'c>(
         }
     }
 
-    // Validate every explicit cut boundary on every explicitly segmented opening.
+    // Validate every explicit cut boundary on every explicitly segmented opening,
+    // retaining one certified close/reopen plan per distinct boundary.
+    let mut reopen_chains = Vec::new();
+    let mut seen_boundaries = HashSet::new();
     for &op in &order {
         let segs = &by_opening[&op];
         for pair in segs.windows(2) {
             let b = pair[1].start.expect("validated cut boundary");
             let offending = pair[0].input_idx.or(pair[1].input_idx);
-            validate_cut_boundary(
+            let chain = validate_cut_boundary(
                 &session,
+                opts,
                 op,
                 (b, pair[1].side),
                 (old_root, new_root),
                 offending,
             )?;
+            if seen_boundaries.insert(b) {
+                reopen_chains.push(chain);
+            }
         }
     }
 
@@ -148,17 +158,21 @@ pub(super) fn build_split_session<'a, 'c>(
         .iter()
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
-    let lookup = NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives);
-    if let Err(err) = lookup {
-        return Err(map_view_error(ast, sm, err, &effective, &directive_meta));
-    }
-    session.edited.set(lookup).expect("new requalification session");
+    let lookup = NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives)
+        .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
+
+    finalize_reopen_chains(ast, sm, &lookup, &mut reopen_chains);
+    let mut session = RequalSession {
+        opening_split: true,
+        split_reopen_chains: reopen_chains,
+        ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
+    };
+    session.edited.set(Ok(lookup)).expect("new requalification session");
 
     // WP-5136: a lookup through a written directive whose nominee the split
     // renames certifies only if some respelling of that directive certifies
     // on its row. Directives without one dangle; marking them can take
     // another directive's respelling away, so repeat until none is left.
-    let mut session = session;
     let mut dangling = HashSet::new();
     loop {
         let found = uncertifiable_renamed_directives(&session);
@@ -170,12 +184,38 @@ pub(super) fn build_split_session<'a, 'c>(
             NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives)
                 .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
                 .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
+        let chains = std::mem::take(&mut session.split_reopen_chains);
         session = RequalSession {
             opening_split: true,
+            split_reopen_chains: chains,
             ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
         };
         session.edited.set(Ok(lookup)).expect("new requalification session");
     }
+}
+
+fn finalize_reopen_chains(
+    ast: &Ast,
+    sm: &SourceManager,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    chains: &mut [SplitReopenChain],
+) {
+    for chain in chains.iter_mut() {
+        for group in &mut chain.groups {
+            for comp in &mut group.components {
+                let primary = ast.primary_context(comp.opening);
+                comp.namespace = match chain.side {
+                    SplitSide::Retained => NsRef::Real(primary),
+                    SplitSide::Moved => {
+                        lookup.split_moved_namespace(primary).unwrap_or(NsRef::Real(primary))
+                    }
+                };
+            }
+        }
+    }
+    chains.sort_by(|a, b| {
+        tu_cmp(sm, a.boundary, b.boundary).then_with(|| a.boundary.cmp(&b.boundary))
+    });
 }
 
 /// WP-5136: the written using-directive of row `id` and the namespace the
@@ -343,6 +383,7 @@ fn validate_edited_openings(
 fn collect_and_propagate_segments(
     ast: &Ast,
     sm: &SourceManager,
+    pp: &PpRecord,
     opts: kiln_lex::LexOptions,
     segments: &[OpeningWrapSegment],
 ) -> Result<(DeclId, Symbol, Vec<DeclId>, OpeningMap), SplitSegmentRefusal> {
@@ -404,7 +445,7 @@ fn collect_and_propagate_segments(
     let (old_root_primary, old_root) = old_root_info.expect("non-empty segments");
     for &op in &order {
         let def = ast.namespace_def(op).expect("validated opening");
-        validate_opening_tiling(ast, sm, opts, def, &by_opening[&op])?;
+        validate_opening_tiling(ast, sm, pp, opts, def, &by_opening[&op])?;
     }
     propagate_nested_groups(ast, &mut order, &mut by_opening)?;
     Ok((old_root_primary, old_root, order, by_opening))
@@ -633,6 +674,7 @@ fn validate_new_root(
 fn validate_opening_tiling(
     ast: &Ast,
     sm: &SourceManager,
+    pp: &PpRecord,
     opts: kiln_lex::LexOptions,
     def: kiln_ast::decl_extents::NamespaceDef,
     segs: &[IndexedSegment],
@@ -650,22 +692,20 @@ fn validate_opening_tiling(
     if segs.len() == 1 {
         return Ok(());
     }
-    if def.lbrace.is_macro() {
+    let full_pp = pp.scope() == PpRecordScope::Full;
+    if def.lbrace.is_macro() && !full_pp {
         return Err(err(segs[0].input_idx, Some(def.lbrace), R::InsideMacroInvocation));
     }
     let rbrace = def.rbrace.expect("validated rbrace");
-    if rbrace.is_macro() {
+    if rbrace.is_macro() && !full_pp {
         return Err(err(
             segs.last().and_then(|s| s.input_idx),
             Some(rbrace),
             R::InsideMacroInvocation,
         ));
     }
-    let body_lo = kiln_lex::token_end(sm, ast.symbols(), def.lbrace, opts)
-        .ok_or_else(|| err(segs[0].input_idx, None, R::NoEvidence))?;
-    if sm.same_entry_distance(body_lo, rbrace).is_none() {
-        return Err(err(segs[0].input_idx, None, R::UnsupportedForm));
-    }
+    let (body_lo, body_hi) = opening_body_bounds(ast, sm, opts, def)
+        .ok_or_else(|| err(segs[0].input_idx, None, R::UnsupportedForm))?;
     let mut prev_cut = None;
     for pair in segs.windows(2) {
         let (a, b_seg) = (pair[0], pair[1]);
@@ -678,7 +718,7 @@ fn validate_opening_tiling(
             return Err(err(a.input_idx, Some(b1), R::InsideMacroInvocation));
         }
         if sm.same_entry_distance(body_lo, b1).is_none()
-            || sm.same_entry_distance(b1, rbrace).is_none()
+            || sm.same_entry_distance(b1, body_hi).is_none()
             || prev_cut.is_some_and(|p| p >= b1)
         {
             return Err(err(a.input_idx, Some(b1), R::UnsupportedForm));
@@ -739,11 +779,12 @@ fn validate_renamed_root_header(
 
 fn validate_cut_boundary(
     session: &RequalSession<'_, '_>,
+    opts: kiln_lex::LexOptions,
     op: DeclId,
     (b, next_side): (Loc, SplitSide),
     (old_root, new_root): (Symbol, Symbol),
     seg_idx: Option<usize>,
-) -> Result<(), SplitSegmentRefusal> {
+) -> Result<SplitReopenChain, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
@@ -797,78 +838,12 @@ fn validate_cut_boundary(
     }
     validate_reopen_chain(
         session,
+        opts,
         (op, placement.opening),
         (b, next_side),
         (old_root, new_root),
         seg_idx,
     )
-}
-
-fn validate_reopen_chain(
-    session: &RequalSession<'_, '_>,
-    (op, inner): (DeclId, DeclId),
-    (b, next_side): (Loc, SplitSide),
-    (old_root, new_root): (Symbol, Symbol),
-    seg_idx: Option<usize>,
-) -> Result<(), SplitSegmentRefusal> {
-    use RequalReason as R;
-    let ast = session.ast;
-    let refuse = |decl, reason| SplitSegmentRefusal::new(seg_idx, Some(op), Some(b), decl, reason);
-    let mut chain = Vec::new();
-    let mut cur = inner;
-    while cur != ast.tu {
-        let Some(def) = ast.namespace_def(cur) else {
-            return Err(refuse(Some(cur), R::UnsupportedForm));
-        };
-        if def.namespace_kw.is_macro()
-            || def.inline_kw.is_some_and(Loc::is_macro)
-            || def.name.is_some_and(|s| s.lo.is_macro() || s.hi.is_macro())
-            || def.lbrace.is_macro()
-            || def.rbrace.is_some_and(Loc::is_macro)
-        {
-            return Err(SplitSegmentRefusal::new(
-                seg_idx,
-                Some(def.decl),
-                Some(b),
-                Some(def.decl),
-                R::InsideMacroInvocation,
-            ));
-        }
-        if def.not_spelled
-            || def.has_attrs
-            || def.inline_kw.is_some()
-            || ast
-                .decls
-                .namespace(ast.primary_context(def.decl))
-                .is_some_and(NamespaceData::is_inline)
-        {
-            return Err(SplitSegmentRefusal::new(
-                seg_idx,
-                Some(def.decl),
-                Some(b),
-                Some(def.decl),
-                R::UnsupportedForm,
-            ));
-        }
-        chain.push(def);
-        cur = def.parent;
-    }
-    chain.reverse();
-
-    let mut words = vec![ast.symbols().intern("namespace")];
-    words.push(match next_side {
-        SplitSide::Moved => new_root,
-        SplitSide::Retained => old_root,
-    });
-    for def in chain.iter().skip(1) {
-        if let Some(ident) = ast.decls.get(def.decl).name().as_ident() {
-            words.push(ident);
-        }
-    }
-    for word in words {
-        check_macro(session, word, b).map_err(|reason| refuse(None, reason))?;
-    }
-    Ok(())
 }
 
 fn validate_child_alignment(
@@ -889,7 +864,7 @@ fn validate_child_alignment(
             R::NoEvidence,
         ));
     };
-    let Some(body_lo) = kiln_lex::token_end(sm, ast.symbols(), child.lbrace, opts) else {
+    let Some((body_lo, body_hi)) = opening_body_bounds(ast, sm, opts, child) else {
         return Err(SplitSegmentRefusal::new(
             child_segs[0].input_idx,
             Some(child.decl),
@@ -898,7 +873,6 @@ fn validate_child_alignment(
             R::NoEvidence,
         ));
     };
-    let body_hi = child.rbrace.expect("validated rbrace");
 
     // No parent cut may split the child's header or closing brace.
     for pair in parent_segs.windows(2) {

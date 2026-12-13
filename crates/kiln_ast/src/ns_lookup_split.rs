@@ -2,10 +2,12 @@
 
 use super::super::{CHAIN_BOUND, Written, is_friend_decl};
 use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
+use crate::attr::{AttrKind, AttrNode};
 use crate::decl::{DeclFlags, DeclKind, DefinitionBits, FriendTarget, LinkageLang, NamespaceData};
 use crate::decl_extents::NamespaceDef;
 use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
+use crate::ids::AttrId;
 use crate::lookup::{LookupFlags, LookupKind};
 use crate::names::DeclName;
 use crate::ns_lookup::{NsCounterfactual, NsRef, NsViewError, semantic_namespace};
@@ -414,11 +416,13 @@ impl OpeningSplit {
         ast: &Ast,
         sm: &SourceManager,
     ) -> Result<(), NsViewError> {
+        let split_has_cut = self.openings.values().any(|plan| plan.segments.len() > 1);
         let affected_primaries: Vec<_> = self.affected_primaries.iter().copied().collect();
         for primary in affected_primaries {
             if !ast.decls.namespace(primary).is_some_and(NamespaceData::is_inline) {
                 continue;
             }
+            let canonical_tag = inline_canonical_abi_tag(ast, primary)?;
             let projected = [Some(NsRef::Real(primary)), self.by_original.get(&primary).copied()];
             for ns in projected.into_iter().flatten() {
                 let Some(starts) = self.ns_starts.get(&ns) else { continue };
@@ -430,15 +434,42 @@ impl OpeningSplit {
                     tu_cmp(sm, a.loc(ast), b.loc(ast))
                         .then_with(|| a.opening_decl().cmp(&b.opening_decl()))
                 });
-                let first_inline = ast
-                    .namespace_def(ordered[0].opening_decl())
-                    .is_some_and(|d| d.inline_kw.is_some());
+                // A synthesized reopen of an originally-inline namespace emits
+                // `inline` ([namespace.def.general]/3, /5; WP-5178), so a side
+                // whose first start is a reopen is inline. For any split that
+                // has a cut (whether cutting the inline namespace itself or an
+                // enclosing opening), refuse if either projected side of an
+                // affected inline namespace would start with a non-inline
+                // opening (which would silently drop inline-ness on that side).
+                // For whole-opening splits with no cuts, keep refusing any
+                // later `inline` opening after a non-inline first opening.
+                let first_inline = match ordered[0] {
+                    NsStart::Reopen { .. } => true,
+                    NsStart::Opening(op) => {
+                        ast.namespace_def(op).is_some_and(|d| d.inline_kw.is_some())
+                    }
+                };
+                if !first_inline && split_has_cut {
+                    return Err(NsViewError::Unanswerable(ordered[0].opening_decl()));
+                }
+                // Clang takes an inline namespace's `abi_tag` only from its
+                // first opening in the TU and silently ignores tags on later
+                // reopens. Refuse any split (cut or whole-opening) whose
+                // earliest start on either projected side is an untagged
+                // opening; a synthesized reopen counts only when it is itself
+                // that side's earliest start.
+                if let Some(tag) = canonical_tag
+                    && let NsStart::Opening(op0) = ordered[0]
+                    && !opening_has_abi_tag(ast, op0, tag)
+                {
+                    return Err(NsViewError::Unanswerable(op0));
+                }
                 self.inline.insert(ns, first_inline);
                 for start in ordered {
                     let op = start.opening_decl();
                     let written_inline =
                         ast.namespace_def(op).is_some_and(|d| d.inline_kw.is_some());
-                    if matches!(start, NsStart::Reopen { .. }) || (!first_inline && written_inline)
+                    if !first_inline && (matches!(start, NsStart::Reopen { .. }) || written_inline)
                     {
                         return Err(NsViewError::Unanswerable(op));
                     }
@@ -2197,6 +2228,16 @@ impl NamespaceLookupAt<'_, '_> {
         Ok(SplitRedeclarations::Opposite(entries))
     }
 
+    /// Returns the moved destination [`NsRef::New`] assigned to original
+    /// semantic namespace `primary` in this split view, if any opening or
+    /// segment of `primary` moved (WP-5178).
+    #[must_use]
+    pub fn split_moved_namespace(&self, primary: DeclId) -> Option<NsRef> {
+        let split = self.split.as_ref()?;
+        self.view.check_decl(primary).ok()?;
+        split.moved_namespace(self.view.ast.primary_context(primary))
+    }
+
     /// Returns which side of this split view a lexical site `(at, enclosing)`
     /// lies on (`Some(Moved)` or `Some(Retained)` inside the split namespace
     /// tree, `None` outside it or on a non-split view).
@@ -2502,4 +2543,41 @@ impl NamespaceLookupAt<'_, '_> {
         }
         Ok((!path.is_empty()).then_some(cur).flatten())
     }
+}
+
+/// Returns the canonical non-implicit `abi_tag` symbol across all openings of
+/// inline namespace `primary`, or `Err(Unanswerable(op))` on conflicting or
+/// unrepresentable `abi_tag` attributes.
+fn inline_canonical_abi_tag(ast: &Ast, primary: DeclId) -> Result<Option<Symbol>, NsViewError> {
+    let mut found: Option<Symbol> = None;
+    for op in ast.redecls_of(primary) {
+        for id in ast.lists.iter::<AttrId>(ast.attrs.of_decl(op)) {
+            let node = *ast.attrs.get(id);
+            if node.kind != AttrKind::ABI_TAG {
+                continue;
+            }
+            if node.flags & AttrNode::IMPLICIT != 0 || node.b != 0 {
+                return Err(NsViewError::Unanswerable(op));
+            }
+            let sym = Symbol::from_index(node.a);
+            if let Some(prev) = found {
+                if prev != sym {
+                    return Err(NsViewError::Unanswerable(op));
+                }
+            } else {
+                found = Some(sym);
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn opening_has_abi_tag(ast: &Ast, op: DeclId, tag: Symbol) -> bool {
+    ast.lists.iter::<AttrId>(ast.attrs.of_decl(op)).any(|id| {
+        let node = *ast.attrs.get(id);
+        node.kind == AttrKind::ABI_TAG
+            && node.flags & AttrNode::IMPLICIT == 0
+            && node.b == 0
+            && Symbol::from_index(node.a) == tag
+    })
 }
