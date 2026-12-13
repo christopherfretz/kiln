@@ -5261,9 +5261,11 @@ struct ExprNode {        // 20 bytes
 
   **Friend instantiation copy origins (WP-5216).** When instantiating a
   class template's pattern friend declaration (`Substituter::friend_decl`,
-  deferred `noexcept(expr)` in `substitute_exception_spec`, or a fallback
-  `ensure_friend_cmp_constraints` comparison whose scratch expressions could
-  not be rolled back), every dependent operand rebuilt from the pattern friend
+  instantiated non-template hidden friend bodies in
+  `instantiate_member_body`, deferred `noexcept(expr)` in
+  `substitute_exception_spec`, or a fallback `ensure_friend_cmp_constraints`
+  comparison whose scratch expressions could not be rolled back), every
+  dependent operand rebuilt from the pattern friend
   is recorded in `ColdExprData::copy_origin` (`ColdMap<ExprId, ExprId>`)
   pointing directly to its root original expression in the pattern friend
   (collapsing transitive chains across nested class templates and ignoring
@@ -5279,8 +5281,10 @@ struct ExprNode {        // 20 bytes
     where `ReachableExpr { expr, is_copy, copy_origin }` annotates every
     reached expression (`decl_reachable_exprs` walks only the declaration's
     own owned sub-declarations and heads without crossing into another
-    declaration's canonical profile, typedef underlying, default argument, or
-    `copy_origin`);
+    declaration's canonical profile, typedef/using underlying type, inherited
+    parameter default argument, computed expression result type,
+    instantiation-site template argument replacement, deduced type, evaluated
+    constant value, or `copy_origin`);
   - `WrittenRefs::pattern_node_copy_origin(&self, ast, node)`,
     `WrittenRefs::pattern_node_is_copy(&self, ast, node)`, and
     `WrittenRefs::pattern_node_entries(&self, ast)` yielding
@@ -20042,11 +20046,25 @@ declaration without consulting location spans:
      dependent constraint and head operands are **kept and marked as copies**
      with `copy_origin(e) == Some(orig)` pointing to the pattern friend's
      written head.
-  4. *Non-template friends, friend function template specializations,
-     special-member friends, `[temp.friend]/5` member friends, friend types,
-     and deferred `noexcept(expr)`*: dependent operands rebuilt during friend
-     instantiation are **kept and marked as copies** pointing to the pattern
-     friend's root original.
+  4. *Non-template friends (including in-class hidden friend definitions
+     whose bodies are instantiated), friend function template
+     specializations, special-member friends, `[temp.friend]/5` member
+     friends, friend types, and deferred `noexcept(expr)`*: dependent
+     operands rebuilt during friend instantiation are **kept and marked as
+     copies** pointing to the pattern friend's root original.
+  5. *Node-level counterpart precision*: rebuilt subexpressions that have
+     their own written counterpart in the pattern (resolved call callees in
+     `CallExpr`/`CXXMemberCallExpr`/`CXXOperatorCallExpr`, rebuilt
+     `InitListExpr` operands inside `CXXUnresolvedConstructExpr`,
+     functional/list casts, compound literals, braced call arguments,
+     list-assignments, `co_yield`, and `new`, and rebuilt
+     `CXXParenListInitExpr` operands) point directly to their counterpart
+     pattern expression rather than the enclosing parent. Genuinely
+     synthesized implicit wrappers with no written counterpart
+     (`ImplicitCastExpr`, `ConstantExpr`, `MaterializeTemporaryExpr`,
+     `CXXBindTemporaryExpr`, `ExprWithCleanups`) inherit the wrapped
+     operand's `copy_origin` when present, falling back to the enclosing
+     substituted expression's `copy_origin`.
 
 Sema matches friends from the row (spec/sema-class.md §2.4): a
 specialization's name, arguments, found templates and location; a

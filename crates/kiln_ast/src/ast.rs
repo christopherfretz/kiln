@@ -3361,6 +3361,12 @@ impl Ast {
     ///
     /// Always points directly to the root original (never to a different
     /// declaration's operand and never transitively to an intermediate copy).
+    /// Subexpressions rebuilt with their own written counterpart in the
+    /// pattern (such as resolved call callees and rebuilt `InitListExpr`
+    /// operands) point to that counterpart; genuinely synthesized implicit
+    /// wrappers (`ImplicitCastExpr`, `ConstantExpr`, `MaterializeTemporaryExpr`)
+    /// inherit the wrapped operand's `copy_origin` (or the enclosing
+    /// substituted expression's `copy_origin` when none exists).
     #[inline]
     pub fn copy_origin(&self, expr: ExprId) -> Option<ExprId> {
         self.exprs.copy_origin(expr)

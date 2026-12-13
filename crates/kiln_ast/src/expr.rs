@@ -1775,6 +1775,7 @@ impl ColdExprData {
             fp_round,
             fp_env,
             string_token_locs,
+            copy_origin,
         } = self;
         macro_rules! chk_keys {
             ($($m:ident),+ $(,)?) => {
@@ -1812,7 +1813,11 @@ impl ColdExprData {
             fp_round,
             fp_env,
             string_token_locs,
+            copy_origin,
         );
+        for (_, &v) in copy_origin.iter() {
+            assert!(v.index() <= limit, "dangling ExprId {v:?} > {limit} in copy_origin");
+        }
         for (_, &v) in syntactic_list.iter() {
             assert!(v.index() <= limit, "dangling ExprId {v:?} > {limit} in syntactic_list");
         }

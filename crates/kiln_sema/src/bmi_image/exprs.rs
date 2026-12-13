@@ -644,8 +644,11 @@ impl TexprState {
             pending_defaults: _,
         } = self;
         for s in built {
-            if let Sec::Built(e) = *s {
-                assert!(e.index() <= limit, "dangling ExprId {e:?} in TexprState::built");
+            if let Sec::Built(e, ebase) = *s {
+                assert!(
+                    e.index() <= limit && ebase <= limit,
+                    "dangling ExprId ({e:?}, ebase={ebase}) > {limit} in TexprState::built"
+                );
             }
         }
     }

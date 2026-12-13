@@ -353,6 +353,27 @@ impl<'a> Reach<'a> {
         }
     }
 
+    /// True when parameter `param_decl`'s `default_arg` `e` was inherited from
+    /// an earlier redeclaration of its owning function rather than written on
+    /// this declaration (WP-5216).
+    fn is_inherited_param_default(&self, param_decl: DeclId, index: u16, e: ExprId) -> bool {
+        let ast = self.ast;
+        let Some(fn_decl) = ast.decls.get(param_decl).ctx() else {
+            return false;
+        };
+        let has_same = |r: DeclId| {
+            ast.decls
+                .function(r)
+                .and_then(|f| ast.lists.at::<DeclId>(f.params, usize::from(index)))
+                .and_then(|rp| ast.decls.param(rp))
+                .is_some_and(|pd| pd.default_arg == Some(e))
+        };
+        if ast.is_pattern_friend_link(fn_decl) {
+            return ast.redecls_of(fn_decl).any(|r| r != fn_decl && has_same(r));
+        }
+        std::iter::successors(ast.prev(fn_decl), |&x| ast.prev(x)).any(has_same)
+    }
+
     #[allow(clippy::too_many_lines, reason = "visits every declaration slot and side map")]
     fn seed_decl(&mut self, d: DeclId, recurse_owned: bool) {
         if recurse_owned {
@@ -422,12 +443,16 @@ impl<'a> Reach<'a> {
             if let Some(e) = v.init {
                 self.mark_expr(e);
             }
-            if let VarEvalState::Value(c) = v.eval.state() {
+            if self.follow_cross_decl
+                && let VarEvalState::Value(c) = v.eval.state()
+            {
                 self.mark_const(c);
             }
         }
         if let Some(p) = ast.decls.param(d) {
-            if let Some(e) = p.default_arg {
+            if let Some(e) = p.default_arg
+                && (self.follow_cross_decl || !self.is_inherited_param_default(d, p.index, e))
+            {
                 self.mark_expr(e);
             }
             if let Some(t) = p.original_ty {
@@ -446,7 +471,9 @@ impl<'a> Reach<'a> {
             if let Some(init) = e.init {
                 self.mark_expr(init);
             }
-            if let Some(c) = e.value {
+            if self.follow_cross_decl
+                && let Some(c) = e.value
+            {
                 self.mark_const(c);
             }
         }
@@ -455,7 +482,8 @@ impl<'a> Reach<'a> {
         {
             self.mark_qual(t);
         }
-        if let Some(lt) = ast.decls.lifetime_extended(d)
+        if self.follow_cross_decl
+            && let Some(lt) = ast.decls.lifetime_extended(d)
             && let Some(c) = lt.value
         {
             self.mark_const(c);
@@ -581,7 +609,9 @@ impl<'a> Reach<'a> {
                 }
             }
         }
-        if let Some(c) = ast.templates.param_object_value(d) {
+        if self.follow_cross_decl
+            && let Some(c) = ast.templates.param_object_value(d)
+        {
             self.mark_const(c);
         }
         for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
@@ -617,12 +647,44 @@ impl<'a> Reach<'a> {
     fn visit_expr(&mut self, e: ExprId) {
         let ast = self.ast;
         let n = *ast.exprs.get(e);
-        self.mark_qual(n.ty());
+        // When walking a single declaration (`!follow_cross_decl`), do not
+        // walk an expression's computed semantic type (`n.ty()`), which may
+        // carry another declaration's `decltype(...)` return type or exception
+        // specification (e.g. a `DeclRefExpr` / `CallExpr` naming another
+        // function). Only walk `n.ty()` for expression kinds whose written
+        // target type lives in `n.ty()` without a cold written-type override
+        // (WP-5216).
+        let has_written_ty_in_node = match n.kind() {
+            ExprKind::CStyleCastExpr
+            | ExprKind::CXXFunctionalCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXConstCastExpr
+            | ExprKind::CXXReinterpretCastExpr
+            | ExprKind::CXXDynamicCastExpr
+            | ExprKind::BuiltinBitCastExpr => !ast.exprs.cold.cast_written.contains(e),
+            ExprKind::CompoundLiteralExpr => !ast.exprs.cold.compound_literal_written.contains(e),
+            ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXScalarValueInitExpr
+            | ExprKind::CXXUnresolvedConstructExpr
+            | ExprKind::ConvertVectorExpr => true,
+            _ => false,
+        };
+        if self.follow_cross_decl || has_written_ty_in_node {
+            self.mark_qual(n.ty());
+        }
 
         self.kids.clear();
         ast.exprs.children_into(e, &ast.lists, &mut self.kids);
         for i in 0..self.kids.len() {
             let k = self.kids[i];
+            if !self.follow_cross_decl
+                && n.kind() == ExprKind::SubstNonTypeTemplateParmExpr
+                && ast.copy_origin(k).is_none()
+            {
+                // An instantiation-site `ArgView::Expr` replacement belongs to
+                // the instantiation site, not this declaration.
+                continue;
+            }
             self.mark_expr(k);
         }
 
@@ -682,31 +744,31 @@ impl<'a> Reach<'a> {
                 }
             }
             ExprKind::CXXDefaultArgExpr => {
-                if self.follow_cross_decl
-                    && let Some(x) = ast.default_arg_expr(e)
-                {
-                    self.mark_expr(x);
-                }
-                if let Some(x) = ast.exprs.default_arg_rewritten(e) {
-                    self.mark_expr(x);
-                }
-                for u in ast.exprs.use_immediates(e) {
-                    self.mark_expr(u.invocation);
-                    self.mark_const(u.value);
+                if self.follow_cross_decl {
+                    if let Some(x) = ast.default_arg_expr(e) {
+                        self.mark_expr(x);
+                    }
+                    if let Some(x) = ast.exprs.default_arg_rewritten(e) {
+                        self.mark_expr(x);
+                    }
+                    for u in ast.exprs.use_immediates(e) {
+                        self.mark_expr(u.invocation);
+                        self.mark_const(u.value);
+                    }
                 }
             }
             ExprKind::CXXDefaultInitExpr => {
-                if self.follow_cross_decl
-                    && let Some(x) = ast.default_init_expr(e)
-                {
-                    self.mark_expr(x);
-                }
-                if let Some(x) = ast.exprs.default_arg_rewritten(e) {
-                    self.mark_expr(x);
-                }
-                for u in ast.exprs.use_immediates(e) {
-                    self.mark_expr(u.invocation);
-                    self.mark_const(u.value);
+                if self.follow_cross_decl {
+                    if let Some(x) = ast.default_init_expr(e) {
+                        self.mark_expr(x);
+                    }
+                    if let Some(x) = ast.exprs.default_arg_rewritten(e) {
+                        self.mark_expr(x);
+                    }
+                    for u in ast.exprs.use_immediates(e) {
+                        self.mark_expr(u.invocation);
+                        self.mark_const(u.value);
+                    }
                 }
             }
             ExprKind::InitListExpr => {
@@ -804,12 +866,16 @@ impl<'a> Reach<'a> {
                 }
             }
             ExprKind::ConstantExpr => {
-                if let Some(v) = ast.exprs.constant_value(e) {
+                if self.follow_cross_decl
+                    && let Some(v) = ast.exprs.constant_value(e)
+                {
                     self.mark_const(v);
                 }
             }
             ExprKind::SourceLocExpr => {
-                if let Some(sl) = ast.exprs.cold.source_loc.get(e) {
+                if self.follow_cross_decl
+                    && let Some(sl) = ast.exprs.cold.source_loc.get(e)
+                {
                     self.mark_const(sl.file);
                     self.mark_const(sl.file_name);
                     self.mark_const(sl.function);
@@ -855,7 +921,9 @@ impl<'a> Reach<'a> {
         if let Some(&args) = ast.exprs.cold.splice_args.get(e) {
             self.mark_args(args);
         }
-        if let Some(&c) = ast.exprs.cold.default_imm.get(e) {
+        if self.follow_cross_decl
+            && let Some(&c) = ast.exprs.cold.default_imm.get(e)
+        {
             self.mark_const(c);
         }
         if let Some(&args) = ast.templates.expr_targs.get(e) {
@@ -867,7 +935,9 @@ impl<'a> Reach<'a> {
         if let Some(&args) = ast.templates.size_of_pack_partial.get(e) {
             self.mark_args(args);
         }
-        if let Some(&orig) = ast.templates.pack_index_origin.get(e) {
+        if self.follow_cross_decl
+            && let Some(&orig) = ast.templates.pack_index_origin.get(e)
+        {
             self.mark_expr(orig);
         }
         if let Some(&w) = ast.templates.pack_index_written.get(e) {
@@ -1034,8 +1104,14 @@ impl<'a> Reach<'a> {
                 }
             }
             StmtKind::CXXCatchStmt => self.mark_stmt(stmts.catch_block(s)),
-            StmtKind::DeclStmt
-            | StmtKind::NullStmt
+            StmtKind::DeclStmt => {
+                if !self.follow_cross_decl {
+                    for d in lists.iter::<DeclId>(stmts.decl_stmt_decls(s)) {
+                        self.seed_decl(d, true);
+                    }
+                }
+            }
+            StmtKind::NullStmt
             | StmtKind::BreakStmt
             | StmtKind::ContinueStmt
             | StmtKind::GotoStmt => {}
@@ -1078,10 +1154,11 @@ impl<'a> Reach<'a> {
             | TypeView::Complex(x)
             | TypeView::Atomic(x)
             | TypeView::ExtQual { base: x, .. }
-            | TypeView::PackExpansion { pattern: x, .. }
-            | TypeView::InjectedClassName { injected: x, .. }
-            | TypeView::SubstTemplateTypeParm { replacement: x, .. } => self.mark_qual(x),
-            TypeView::Typedef { underlying: x, .. } | TypeView::Using { underlying: x, .. } => {
+            | TypeView::PackExpansion { pattern: x, .. } => self.mark_qual(x),
+            TypeView::InjectedClassName { injected: x, .. }
+            | TypeView::SubstTemplateTypeParm { replacement: x, .. }
+            | TypeView::Typedef { underlying: x, .. }
+            | TypeView::Using { underlying: x, .. } => {
                 if self.follow_cross_decl {
                     self.mark_qual(x);
                 }
@@ -1139,7 +1216,11 @@ impl<'a> Reach<'a> {
                     self.mark_qual(u);
                 }
             }
-            TypeView::SubstTemplateTypeParmPack { pack, .. } => self.mark_args(pack),
+            TypeView::SubstTemplateTypeParmPack { pack, .. } => {
+                if self.follow_cross_decl {
+                    self.mark_args(pack);
+                }
+            }
             TypeView::PackIndexing { pattern, index, selected } => {
                 self.mark_qual(pattern);
                 mark_operand(self, index);
@@ -1182,12 +1263,16 @@ impl<'a> Reach<'a> {
             }
             TypeView::UnaryTransform { base, result, .. } => {
                 self.mark_qual(base);
-                if let Some(u) = result {
+                if self.follow_cross_decl
+                    && let Some(u) = result
+                {
                     self.mark_qual(u);
                 }
             }
             TypeView::Auto { deduced, args, .. } => {
-                if let Some(d) = deduced {
+                if self.follow_cross_decl
+                    && let Some(d) = deduced
+                {
                     self.mark_qual(d);
                 }
                 if let Some(a) = args {
@@ -1195,21 +1280,29 @@ impl<'a> Reach<'a> {
                 }
             }
             TypeView::DeducedTemplateSpecialization { deduced, .. } => {
-                if let Some(d) = deduced {
+                if self.follow_cross_decl
+                    && let Some(d) = deduced
+                {
                     self.mark_qual(d);
                 }
             }
             TypeView::Attributed { modified, equivalent, .. } => {
                 self.mark_qual(modified);
-                self.mark_qual(equivalent);
+                if self.follow_cross_decl {
+                    self.mark_qual(equivalent);
+                }
             }
             TypeView::Decayed { original, adjusted } => {
                 self.mark_qual(original);
-                self.mark_qual(adjusted);
+                if self.follow_cross_decl {
+                    self.mark_qual(adjusted);
+                }
             }
             TypeView::Splice { operand, designated } => {
                 mark_operand(self, operand);
-                if let Some(u) = designated {
+                if self.follow_cross_decl
+                    && let Some(u) = designated
+                {
                     self.mark_qual(u);
                 }
             }
@@ -1296,12 +1389,15 @@ impl Ast {
     }
 
     /// Every [`ExprId`] reachable directly from declaration `decl` (including,
-    /// for a `Friend`, its target declaration or type, own template-heads,
-    /// pattern, parameters, types, constraints, and attributes; without
-    /// crossing into another declaration's canonical profile, typedef
-    /// underlying type, default argument, or `copy_origin`), in ascending id
-    /// order, annotated with [`ReachableExpr::is_copy`] and
-    /// [`ReachableExpr::copy_origin`] (spec/ast.md §5.1, §23.4.2; WP-5216).
+    /// for a `Friend`, its owned target declaration or type, own
+    /// template-heads, pattern, parameters, types, constraints, and
+    /// attributes; without crossing into another declaration's canonical
+    /// profile, typedef/using underlying type, inherited parameter default
+    /// argument, computed expression result type, instantiation-site template
+    /// argument replacement, deduced type, evaluated constant value, or
+    /// `copy_origin`), in ascending id order, annotated with
+    /// [`ReachableExpr::is_copy`] and [`ReachableExpr::copy_origin`]
+    /// (spec/ast.md §5.1, §23.4.2; WP-5216).
     pub fn decl_reachable_exprs(&self, decl: DeclId) -> Vec<ReachableExpr> {
         let mut r = Reach::new(self, false);
         r.seed_decl(decl, true);

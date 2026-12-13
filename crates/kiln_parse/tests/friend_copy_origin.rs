@@ -733,3 +733,253 @@ fn nested_class_template_friend_collapses_copy_origin_to_outermost_pattern() {
         }
     }
 }
+
+const CROSS_DECL_LEAK_REPRO: &str = r"
+template <class T> struct Ctx;
+template <class O, class C> O vfmt(O, const C*, const int* = nullptr);
+template <class T> struct Ctx {
+  template <class O, class C> friend O vfmt(O, const C*, const int*);
+};
+Ctx<int> c;
+
+template <class T> T&& dv(int);
+template <class T> auto declv() noexcept -> decltype(dv<T>(0));
+template <class T> struct R {
+  friend void im(R) noexcept(noexcept(declv<T&>())) {}
+};
+R<int> r;
+int main() { im(r); }
+";
+
+const REDUCED_REVERSE_ITERATOR_ITER_MOVE: &str = r"
+template <class T> T&& dv_impl(int);
+template <class T> auto declval_fn() noexcept -> decltype(dv_impl<T>(0));
+template <class T> struct IsNothrowCopy { static constexpr bool value = true; };
+template <class It> struct IterMoveOp {
+  template <class T>
+  static auto call(T&& x) noexcept(noexcept(*x)) -> decltype(*x);
+};
+
+template <class O, class C> O format_out(O, const C*, const int* = nullptr);
+
+template <class It> struct RevIter {
+  It current;
+  template <class O, class C>
+  friend O format_out(O, const C*, const int*);
+
+  friend constexpr auto iter_move(const RevIter& x)
+    noexcept(IsNothrowCopy<It>::value && noexcept(IterMoveOp<It>::call(declval_fn<It&>())))
+    -> decltype(IterMoveOp<It>::call(declval_fn<It&>()))
+  {
+    auto tmp = x.current;
+    return IterMoveOp<It>::call(tmp);
+  }
+};
+
+RevIter<int*> ri{nullptr};
+bool nx = noexcept(iter_move(ri));
+";
+
+#[test]
+fn decl_reachable_exprs_does_not_leak_inherited_defaults_or_callee_types() {
+    for compat in [19, 22] {
+        for written_refs in [false, true] {
+            for (tag, src) in [
+                ("leak_repro", CROSS_DECL_LEAK_REPRO),
+                ("reduced_iter_move", REDUCED_REVERSE_ITERATOR_ITER_MOVE),
+            ] {
+                let label = format!("{tag}/compat={compat}/refs={written_refs}");
+                let (ast, sm) = parse_ast(src, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 2, "{label}: 2 pattern friends");
+                assert_eq!(inst_friends.len(), 2, "{label}: 2 instantiated friends");
+
+                // The inherited `= nullptr` parameter default belongs to the
+                // out-of-line declaration (`vfmt` / `format_out`), never to
+                // the pattern or instantiated friend.
+                for &fd in pat_friends.iter().chain(&inst_friends) {
+                    for r in ast.decl_reachable_exprs(fd) {
+                        assert_ne!(
+                            ast.exprs.get(r.expr).kind(),
+                            ExprKind::CXXNullPtrLiteralExpr,
+                            "{label}: inherited nullptr default leaked into friend d{}",
+                            fd.raw()
+                        );
+                    }
+                }
+
+                // In `im` / `iter_move`, the resolved callee `DeclRefExpr` for
+                // `declv` / `declval_fn` must point to the pattern callee
+                // `UnresolvedLookupExpr` at the exact same source location
+                // (never the enclosing `CallExpr`).
+                let mut saw_callee_copy = false;
+                for &fd in &inst_friends {
+                    for r in ast.decl_reachable_exprs(fd) {
+                        if r.is_copy && ast.exprs.get(r.expr).kind() == ExprKind::DeclRefExpr {
+                            let orig = r.copy_origin.expect("copy_origin");
+                            if ast.exprs.get(orig).kind() == ExprKind::UnresolvedLookupExpr {
+                                let c_lc = sm.line_col(ast.exprs.get(r.expr).loc());
+                                let o_lc = sm.line_col(ast.exprs.get(orig).loc());
+                                assert_eq!(
+                                    c_lc,
+                                    o_lc,
+                                    "{label}: callee copy e{} and origin e{} must share loc",
+                                    r.expr.raw(),
+                                    orig.raw()
+                                );
+                                saw_callee_copy = true;
+                            }
+                        }
+                    }
+                }
+                assert!(
+                    saw_callee_copy,
+                    "{label}: expected resolved callee copy pointing to pattern UnresolvedLookupExpr"
+                );
+            }
+        }
+    }
+}
+
+const NODE_CORRESPONDENCE_REPRO: &str = "\
+template <int M> struct Y { static constexpr int v = M; };
+template <class T, int N = sizeof(T)> struct Z {
+  template <class U> friend auto zg(Z, U) -> decltype(Y<N>::v + U{}) { return 0; }
+};
+Z<int> zi;
+
+template <class T> T&& dv2(int);
+template <class T> auto declv2() noexcept -> decltype(dv2<T>(0));
+template <class T> int take_pair(T, int);
+
+template <class T> struct CallHost {
+  template <class U>
+  friend auto call_fn(CallHost, U) -> decltype(take_pair(declv2<T&>(), U{}));
+};
+CallHost<int> ch;
+";
+
+#[test]
+fn copy_origin_matches_exact_child_counterpart_for_init_lists_and_callees() {
+    for compat in [19, 22] {
+        for written_refs in [false, true] {
+            let label = format!("node_corresp/compat={compat}/refs={written_refs}");
+            let (ast, sm) = parse_ast(NODE_CORRESPONDENCE_REPRO, compat, written_refs);
+            let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+            assert_eq!(pat_friends.len(), 2, "{label}");
+            assert_eq!(inst_friends.len(), 2, "{label}");
+
+            let mut saw_init_list = 0usize;
+            let mut saw_unresolved_construct = 0usize;
+            let mut saw_resolved_callee = 0usize;
+            let mut saw_unresolved_callee = 0usize;
+
+            for &fd in &inst_friends {
+                for r in ast.decl_reachable_exprs(fd) {
+                    let Some(orig) = r.copy_origin else { continue };
+                    let ck = ast.exprs.get(r.expr).kind();
+                    let ok = ast.exprs.get(orig).kind();
+                    let c_lc = sm.line_col(ast.exprs.get(r.expr).loc());
+                    let o_lc = sm.line_col(ast.exprs.get(orig).loc());
+                    match ck {
+                        ExprKind::InitListExpr => {
+                            assert_eq!(
+                                ok,
+                                ExprKind::InitListExpr,
+                                "{label}: InitListExpr copy e{} @{c_lc:?} must point to pattern InitListExpr, not {ok:?} @{o_lc:?}",
+                                r.expr.raw()
+                            );
+                            assert_eq!(
+                                c_lc, o_lc,
+                                "{label}: InitListExpr copy and origin must match location"
+                            );
+                            saw_init_list += 1;
+                        }
+                        ExprKind::CXXUnresolvedConstructExpr => {
+                            assert_eq!(
+                                ok,
+                                ExprKind::CXXUnresolvedConstructExpr,
+                                "{label}: CXXUnresolvedConstructExpr copy must point to pattern CXXUnresolvedConstructExpr"
+                            );
+                            assert_eq!(c_lc, o_lc, "{label}: construct copy loc mismatch");
+                            saw_unresolved_construct += 1;
+                        }
+                        ExprKind::DeclRefExpr if ok == ExprKind::UnresolvedLookupExpr => {
+                            assert_eq!(
+                                c_lc,
+                                o_lc,
+                                "{label}: resolved callee DeclRefExpr copy e{} @{c_lc:?} must match pattern UnresolvedLookupExpr @{o_lc:?}",
+                                r.expr.raw()
+                            );
+                            saw_resolved_callee += 1;
+                        }
+                        ExprKind::UnresolvedLookupExpr => {
+                            assert_eq!(
+                                ok,
+                                ExprKind::UnresolvedLookupExpr,
+                                "{label}: dependent callee UnresolvedLookupExpr copy must point to pattern UnresolvedLookupExpr, not {ok:?}"
+                            );
+                            assert_eq!(c_lc, o_lc, "{label}: unresolved callee loc mismatch");
+                            saw_unresolved_callee += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            assert_eq!(saw_init_list, 2, "{label}: both U{{}} InitListExprs must match");
+            assert_eq!(
+                saw_unresolved_construct, 2,
+                "{label}: both U{{}} CXXUnresolvedConstructExprs must match"
+            );
+            assert!(
+                saw_resolved_callee >= 1,
+                "{label}: expected resolved declv2<int&> callee copy"
+            );
+            assert!(
+                saw_unresolved_callee >= 1,
+                "{label}: expected dependent take_pair callee copy"
+            );
+        }
+    }
+}
+
+const HIDDEN_FRIEND_BODY_REPRO: &str = "\
+template <class T> struct HiddenEq {
+  T val;
+  constexpr T get() const { return val; }
+  friend constexpr bool operator==(const HiddenEq& a, const HiddenEq& b) {
+    if constexpr (sizeof(T) == sizeof(int)) {
+      return a.get() == b.get();
+    } else {
+      return a.val == b.val;
+    }
+  }
+};
+bool check_hidden_eq(HiddenEq<int> a, HiddenEq<int> b, HiddenEq<long> c, HiddenEq<long> d) {
+  return (a == b) && (c == d);
+}
+";
+
+#[test]
+fn instantiated_hidden_friend_body_marks_all_copies() {
+    for compat in [19, 22] {
+        for written_refs in [false, true] {
+            let label = format!("hidden_friend_body/compat={compat}/refs={written_refs}");
+            let (ast, sm) = parse_ast(HIDDEN_FRIEND_BODY_REPRO, compat, written_refs);
+            let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+            assert_eq!(pat_friends.len(), 1, "{label}");
+            assert_eq!(inst_friends.len(), 2, "{label}");
+
+            for &fd in &inst_friends {
+                let reach = ast.decl_reachable_exprs(fd);
+                let copy_count = reach.iter().filter(|r| r.is_copy).count();
+                assert!(
+                    copy_count >= 5,
+                    "{label}: instantiated hidden friend body d{} should record body copies, got {copy_count}",
+                    fd.raw()
+                );
+            }
+        }
+    }
+}

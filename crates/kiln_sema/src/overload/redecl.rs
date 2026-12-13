@@ -779,9 +779,11 @@ impl Sema<'_, '_> {
         let mark = self.expr_rollback_mark();
         self.ensure_friend_cmp_constraints();
         let out = f(self);
+        let saved_cmp = std::mem::take(&mut self.friend_cmp_constraints);
         if self.try_rollback_exprs(&mark) {
-            self.friend_cmp_constraints.clear();
             self.pending_friend_cmp = saved_pending;
+        } else {
+            self.friend_cmp_constraints = saved_cmp;
         }
         self.ast.written_refs.set_on(refs_on);
         out
