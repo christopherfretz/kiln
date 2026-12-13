@@ -5,9 +5,9 @@
 22:20-22:24  using-decl  'Page' -> store::disk::Page@11:8 q=22:14 in=app::Page@22:20 routes=qual(store::disk@10:11->store::disk::Page@11:8)
 23:16-23:21  nns  'store' -> store@9:11 in=app::Cache@23:8 routes=ord(::->store@9:11)
 23:23-23:27  nns  'disk' -> store::disk@10:11 q=23:16 in=app::Cache@23:8 routes=qual(store@9:11->store::disk@10:11)
-23:34-23:38  type  'Page' -> store::disk::Page@11:8 found=app::Page@22:20 in=app::Cache@23:8
+23:34-23:38  type  'Page' -> store::disk::Page@11:8 found=app::Page@22:20 in=app::Cache@23:8 routes=ord(app@21:11->app::Page@22:20)
 23:29-23:33  base  'Slot' -> store::disk::Slot@15:27 q=23:23 in=app::Cache@23:8 routes=qual(store::disk@10:11->store::disk::Slot@15:27)
-24:14-24:18  type  'Page' -> store::disk::Page@11:8 found=app::Page@22:20 in=p@24:20
+24:14-24:18  type  'Page' -> store::disk::Page@11:8 found=app::Page@22:20 in=p@24:20 routes=ord(app@21:11->app::Page@22:20)
 25:5-25:9  expr  'sync' -> store::disk::sync@14:6 in=app::Cache::flush@24:8 how=adl adl-ns=store::disk@10:11 adl-cls=store::disk::Page@11:8 adl-bring=store::disk@10:11<-store::disk::Page@11:8 routes=adl-ns(store::disk@10:11->store::disk::sync@14:6)
 25:10-25:11  expr  'p' -> p@24:20 in=app::Cache::flush@24:8
 26:5-26:6  expr  'p' -> p@24:20 in=app::Cache::flush@24:8

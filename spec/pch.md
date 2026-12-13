@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 327)
+u32 FORMAT_VERSION                      little-endian (now 330)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -505,6 +505,20 @@ Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag `36`) in
 direct-initialization, mem-initializer, default/value-initialization, and
 same-class copy-initialization places (spec/ast.md §18.14.12, §18.15.2).
 
+Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
+diagnostic id, which changes only the schema hash.
+
+Version 329 (WP-5197) widens `TypeContext::alias_converted` values from
+`ArgListId` to `AliasConvertedArgs { args, written }` and records full
+canonical converted argument tuples for dependent alias template
+specialization sites as well as non-dependent ones (validated on restore).
+
+Version 330 (WP-5196) adds `Lookup::skipped_probe` in the head's `LookupLog`
+so PCH snapshot restore re-checks skipped-group inclusion probes (`stat`-only,
+without opening files or trusting producer misses) on both the same search
+list (`LookupLog::check_same_list`) and a different search list
+(`LookupLog::check`), while leaving live-lookup miss trust unchanged.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -593,6 +607,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing member-template default origin policy in C++ | warning `-Wpch-snapshot-unused` (`member template default origins differ`), replay even with `-fno-validate-pch` |
 | another or missing partial specialization argument range policy in C++ | warning `-Wpch-snapshot-unused` (`partial specialization argument ranges differ`), replay even with `-fno-validate-pch` |
 | another or missing block using-directive lookup policy in C++ | warning `-Wpch-snapshot-unused` (`block using-directive lookup differs`), replay even with `-fno-validate-pch` |
+| another or missing qualified route origins policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference qualified route origins differ`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -625,6 +640,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
 | written-reference attempt evidence | `5` since WP-5087 (`4` WP-4981, `1` added failed partial matches, `2` added failed aliases and defaults, `3` WP-4670) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 293, with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}`, `PlaceIncomplete::{UnsweptTypeHead, UnsweptSpecReplay, UnsweptHook, UnsweptAmbient, UnrecordedSelection}`, `pattern_heads`, and `Templates::nns_component_locs`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags, failing closed on unknown reason bytes) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots; since WP-4981 (policy `4`, same `FORMAT_VERSION` and schema, with `PlaceIncomplete::ClassDefinition`) for keys of every kind (`Alias`, `DefaultArg`, `Satisfaction`, `NttpType` as well as `Deduction` and `PartialMatch`); since WP-5087 (policy `5`, `FORMAT_VERSION` 311) `WrittenRefsSection::subst_spec_made_by` and `subst_token_less_made_by` carry the made-by links of template-keyed rows, a keyless run's template-keyed rows are marked `unkeyed`, and `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
+| written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
@@ -709,11 +725,17 @@ Equal keys are recorded once.
 
 **The comparison.** The consumer compares the `include search path`
 component by text first: equal (and the working directory equal) is the
-fast path, and only the lookups of absolute names are repeated
-(`LookupLog::check_absolute`, one `stat` per name the record's file
-list does not have): a `__has_include("/abs/x.h")` that failed and now
-finds the file, or one that found a file now gone, refuses the snapshot
-as below. Otherwise, after the file check,
+fast path, and only the lookups of absolute names and any skipped-group
+probes (`Lookup::skipped_probe`, WP-5196) are repeated
+(`LookupLog::check_same_list`, which reduces to
+`LookupLog::check_absolute` when the log has no skipped-group probes: one
+`stat` per absolute name the record's file list does not have, plus
+`stat`-only re-checks of skipped-group probes over the search list and
+`--embed-dir` list without opening files): a `__has_include("/abs/x.h")`
+that failed and now finds the file, one that found a file now gone, or a
+skipped-group probe whose target appeared, disappeared, or became shadowed
+in a producer-searched directory, refuses the snapshot as below.
+Otherwise, after the file check,
 it repeats each recorded lookup in order with its own search list (and
 its own `--embed-dir` list, working directory and file system) and
 compares the results: all equal restores; the first that differs refuses
@@ -723,7 +745,8 @@ lookup of <vector> now finds '/w/shadow/vector' (was
 nothing`, `now finds '/w/inc/h' as a system header (was a user header)`.
 An `#include_next` that continues after a directory the consumer's list
 does not have is a difference (`... continues after '/d', which is not
-in the search list`). Tests: `tests/pch_snapshot_search.rs`.
+in the search list`). Tests: `tests/pch_snapshot_search.rs`,
+`tests/pp_record_carry.rs`.
 
 **A damaged log** (WP-1396). The log is read after the block checksum has
 accepted the section. Its counts are bounded by the bytes left
@@ -759,18 +782,26 @@ the same lookups with the same results, reads the same files (checked
 by the file check) and reaches the same prefix.
 
 **Repeating a lookup** asks the file system whether a path is a regular
-file, without reading it, and asks only where the producer did not look:
-a directory the producer's lookup searched without finding the name (its
-list from where the lookup started to its result, and the includer's
-directory of a `"..."` lookup found elsewhere) is not asked again, nor is
-the file a lookup found when the record's file list has it (the file
-check has just seen it). This takes the file system to be the
-producer's except for the files the record lists, which is what the
-fast path takes too; it holds for a relative directory only in the
-producer's working directory, so from another one those are asked. A
-directory that misses four times is read once as a listing (spec/pp.md
-"Lookup caching"). The cost is in docs/status/pch-snapshot-gates.md
-("Search path").
+file, without reading it. For live lookups (`skipped_probe == false`), it
+asks only where the producer did not look: a directory the producer's
+lookup searched without finding the name (its list from where the lookup
+started to its result, and the includer's directory of a `"..."` lookup
+found elsewhere) is not asked again when trusted — namely in the
+producer's working directory or for absolute directories
+(`Trust::ProducerMisses { same_cwd }`, i.e. `same_cwd || dir.starts_with('/')`)
+— nor is the file a lookup found when the record's file list has it (the
+file check has just seen it). This takes the file system to be the
+producer's except for the files the record lists, which is what the fast
+path takes for live lookups too; for a relative directory it holds only in
+the producer's working directory, so from another one relative directories
+are asked. For skipped-group probes (`skipped_probe == true`, WP-5196),
+producer misses are never trusted: producer-searched directories (and
+unopened skipped hits, which are absent from the record's file list) are
+always re-checked by `stat` / directory listing without opening target
+files, on both the fast path (`check_same_list`) and the replay path
+(`check`). A directory that misses four times is read once as a listing
+(spec/pp.md "Lookup caching"). The cost is in
+docs/status/pch-snapshot-gates.md ("Search path").
 
 *Corner cases* (`tests/pch_snapshot_search.rs`):
 
@@ -942,8 +973,10 @@ probe, or picked from `-include-pch <dir>`) takes these steps in order
    `chained_and_module_consumers`.
 5. **Find the snapshot** (`pch_snapshot::find`): the section in the
    block; its header; the schema hash; the identity; the lookup log's
-   validity; the file check; the lookups when the search list or the
-   working directory differs. The first that fails refuses the snapshot.
+   validity; the file check; the lookups (absolute names and skipped-group
+   probes even when the search list and working directory match, via
+   `LookupLog::check_same_list`; all lookups when either differs, via
+   `LookupLog::check`). The first that fails refuses the snapshot.
 6. **Restore** the roots and go on with the main file, then the
    consumer's own `-include`s that the producer did not have. A restore
    that gives up during the job replays (`snapshot not used (<why>); the

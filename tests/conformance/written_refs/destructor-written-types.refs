@@ -76,9 +76,9 @@
 109:26-109:29  type  'Box' -> detail::Box@34:8 q=109:18 in=bp@109:31 routes=qual(detail@33:11->detail::Box@34:8)
 110:3-110:5  expr  'bp' -> bp@109:31 in=use_shadows@109:6
 110:8-110:19  member  'ShadowAlias' -> detail::Box::~Box@35:3 tilde=110:7 in=use_shadows@109:6
-110:8-110:19  type  'ShadowAlias' -> detail::ShadowAlias@43:7 found=ShadowAlias@60:15 tilde=110:7 dtor-of=member@110:8 in=use_shadows@109:6
+110:8-110:19  type  'ShadowAlias' -> detail::ShadowAlias@43:7 found=ShadowAlias@60:15 tilde=110:7 dtor-of=member@110:8 in=use_shadows@109:6 routes=ord(::->ShadowAlias@60:15)
 111:3-111:5  expr  'xp' -> xp@109:40 in=use_shadows@109:6
-111:8-111:16  type  'IntAlias' -> detail::IntAlias@44:7 found=IntAlias@59:15 tilde=111:7 in=use_shadows@109:6
+111:8-111:16  type  'IntAlias' -> detail::IntAlias@44:7 found=IntAlias@59:15 tilde=111:7 in=use_shadows@109:6 routes=ord(::->IntAlias@59:15)
 114:21-114:29  template  'Expected' -> Expected@23:8 in=e@114:36
 114:41-114:42  expr  'e' -> e@114:36 in=force_expected@114:6
 114:45-114:53  member  'Expected' -> Expected<int>::~Expected@30:3 tilde=114:44 in=force_expected@114:6

@@ -967,6 +967,11 @@ the first lex in a skipped group and at a split `>>`).
   `UnitBegin` and `UnitEnd`, spec/modules.md §3) is delivered, so its
   tokens are rows. The parser's own tokens are not rows: a `;` inserted
   for recovery (`inject_semi`), the replay sentinel.
+- **Pragma identifiers.** `pragma_identifiers()` gives the expanded
+  identifiers and their locations from parser pragma payloads that can
+  enter name lookup. This includes loop hints, `clang attribute`, `unused`,
+  `weak`, and `redefine_extname`. These operands are stored separately
+  from the delivered token rows and file index.
 - **The query.** `starts_token(file, offset) -> bool` and
   `token_at(file, offset) -> Option<row>` (the row whose spelling holds
   the byte; the first in delivery order when several were spelled
@@ -983,7 +988,8 @@ the first lex in a skipped group and at a split `>>`).
   lists them all, by offset.
 - **Cost.** 16 bytes per row (a split adds one row), plus 8 bytes per
   file token for the index, with no slack (the vectors are trimmed when
-  built); during the parse the row vector grows by doubling. Measured on `<algorithm>`,
+  built), and one symbol-location pair per lookup-bearing pragma identifier.
+  During the parse the row vector grows by doubling. Measured on `<algorithm>`,
   `<vector>`, `<string>`, `<map>`, `<memory>` and `<iostream>` of
   libstdc++ (one 6-header unit, `-std=c++26`): see the WP-2825 row of
   docs/status/perf-history.md.
