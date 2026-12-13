@@ -34,6 +34,7 @@ mod availability;
 mod bit_int;
 mod bitfield_constant;
 mod bmi_ast;
+pub use bmi_ast::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 mod bmi_image;
 mod builtins;
 mod c_decl;

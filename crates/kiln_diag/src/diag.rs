@@ -4,10 +4,11 @@
 use std::fmt::Display;
 
 use kiln_snap::Snap;
-use kiln_source::{Loc, Span};
+use kiln_source::{Loc, SourceManager, Span};
 
 use crate::engine::DiagEngine;
 use crate::ids::DiagId;
+use crate::physical::{Physical, physical_loc};
 use crate::template;
 
 /// The level a diagnostic is rendered with.
@@ -378,6 +379,8 @@ pub struct Diagnostic {
     pub message: String,
     /// The primary span; the caret is at `span.lo`. May be invalid.
     pub span: Span,
+    /// Typed physical location of `span.lo`, independent of `#line` directives.
+    pub physical: Physical,
     /// Secondary spans.
     pub labels: Vec<Label>,
     /// Fix-it hints.
@@ -397,12 +400,13 @@ impl Diagnostic {
         self.id.and_then(DiagId::display_group).map(crate::Group::name)
     }
 
-    pub(crate) fn from_note(n: &Diag) -> Diagnostic {
+    pub(crate) fn from_note(sm: &SourceManager, n: &Diag) -> Diagnostic {
         Diagnostic {
             id: n.id,
             level: if n.error_note { Level::Error } else { Level::Note },
             message: n.message(),
             span: n.span,
+            physical: physical_loc(sm, n.span.lo),
             labels: n.labels.clone(),
             fixits: n.fixits.clone(),
             option: None,

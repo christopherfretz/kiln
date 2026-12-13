@@ -1655,10 +1655,12 @@ impl Parser<'_, '_> {
         // StopAtSemi)`, once per `)`: "expected ')'" after the previous
         // token, without a "to match this '('" note (WP-878); both are
         // reported when both are missing, even at one location.
+        let mut closed = true;
         for i in 0..2 {
             if defer_after_close && i == 1 && self.at(Punct::RParen) {
                 self.bump_deferring_events();
             } else if self.eat(Punct::RParen).is_none() {
+                closed = false;
                 let d = self
                     .s
                     .diag(DiagId::parse_expected, self.expected_loc())
@@ -1669,6 +1671,9 @@ impl Parser<'_, '_> {
             }
         }
         self.gnu_attr_end = self.prev_lo();
+        if closed {
+            self.note_non_gluing_rparen();
+        }
         if record_clauses {
             self.s.ast.clause_extents.record_attr_specifier(
                 kiln_ast::clause_extents::AttrSpecifierSyntax::Gnu,
@@ -2183,6 +2188,7 @@ impl Parser<'_, '_> {
             return;
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
+        self.note_non_gluing_rparen();
         let last = self.prev_lo();
         let name = self.s.intern(if is_c11 { "_Alignas" } else { "alignas" });
         let kept = match &mut sink {
