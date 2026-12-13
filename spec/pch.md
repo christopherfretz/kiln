@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 328)
+u32 FORMAT_VERSION                      little-endian (now 330)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -505,7 +505,15 @@ Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag `36`) in
 direct-initialization, mem-initializer, default/value-initialization, and
 same-class copy-initialization places (spec/ast.md §18.14.12, §18.15.2).
 
-Version 328 (WP-5196) adds `Lookup::skipped_probe` in the head's `LookupLog`
+Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
+diagnostic id, which changes only the schema hash.
+
+Version 329 (WP-5197) widens `TypeContext::alias_converted` values from
+`ArgListId` to `AliasConvertedArgs { args, written }` and records full
+canonical converted argument tuples for dependent alias template
+specialization sites as well as non-dependent ones (validated on restore).
+
+Version 330 (WP-5196) adds `Lookup::skipped_probe` in the head's `LookupLog`
 so PCH snapshot restore re-checks skipped-group inclusion probes (`stat`-only,
 without opening files or trusting producer misses) on both the same search
 list (`LookupLog::check_same_list`) and a different search list

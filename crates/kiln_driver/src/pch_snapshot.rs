@@ -466,11 +466,17 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// directives (spec/pp.md "Preprocessing record").
 /// Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) for
 /// selected-constructor rows at direct-init/mem-init/default-init places.
-/// Version 328 (WP-5196) adds `Lookup::skipped_probe` in the head's
+/// Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
+/// diagnostic id, which changes only the schema hash.
+/// Version 329 (WP-5197) widens `TypeContext::alias_converted` values from
+/// `ArgListId` to `AliasConvertedArgs { args, written }` and records full
+/// canonical converted argument tuples for dependent alias template
+/// specialization sites as well as non-dependent ones (validated on restore).
+/// Version 330 (WP-5196) adds `Lookup::skipped_probe` in the head's
 /// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
 /// (`stat`-only) even in producer-searched directories and on the same
 /// search list.
-pub(crate) const FORMAT_VERSION: u32 = 328;
+pub(crate) const FORMAT_VERSION: u32 = 330;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

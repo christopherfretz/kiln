@@ -415,6 +415,11 @@ struct x_lambda;
 template <class T> using x_lambda_A = IC<int, [] { return PS<T, x_lambda>::value; }()>;
 static_assert(x_lambda_A<int>::value == want);
 
-// x_lambda_nested (a nested generic lambda in an alias) is left out: it
-// fails the written-reference verifier today ("misheaded link"), a known
-// gap, WP-5123.
+// x_lambda_nested: a nested generic lambda in an alias (WP-5123).
+struct x_lambda_nested;
+template <class T> using x_lambda_nested_A = IC<
+    int,
+    decltype([](auto u) -> decltype([](auto v) -> IC<int, PS<decltype(v), x_lambda_nested>::value> {
+      return {};
+    }(u)) { return {}; }(T()))::value + 0>;
+static_assert(x_lambda_nested_A<int>::value == want);

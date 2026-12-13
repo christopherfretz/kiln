@@ -1,6 +1,5 @@
 // The comments check the named entity: + USED, - no USED,
 // r REFERENCED only, n neither bit, d Clang 19's discarded-default difference,
-// m Kiln's early marking of a default member initializer's callee,
 // o Clang marks an unused out-of-class defaulted member used,
 // c Clang marks a defaulted comparison used even in a template pattern,
 // s Kiln marks a static data member initializer's callee used in a pattern.
@@ -390,7 +389,7 @@ template<> struct tuple_element<0, TupleSizeProbe> { using type = int; };
 }
 void unpack_size(TupleSizeProbe arg) { auto [unpacked] = arg; }
 
-int unused_member_initializer();       // m unused_member_initializer
+int unused_member_initializer();       // r unused_member_initializer
 struct UnusedMemberInitializer { int member = unused_member_initializer(); };
 int used_member_initializer();          // + used_member_initializer
 struct UsedMemberInitializer { int member = used_member_initializer(); };

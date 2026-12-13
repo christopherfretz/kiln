@@ -86,6 +86,12 @@ fn args_of(src: &str) -> Vec<&str> {
 const UNMANGLEABLE: [&str; 2] =
     ["init-capture-in-requires-clause", "init-capture-pack-requires-clause"];
 
+/// Syntax-only clang-parity tests (`docs/status/deviations.md`: `EscClass::Tolerate`
+/// non-`constexpr` out-of-line defaulted comparisons and untracked external non-inline
+/// `undefined_use_tracked` constructors) that leave runtime calls to `NoSymbol(Immediate)`
+/// functions and fail to link at `-O0`, matching clang and GCC.
+const UNLINKABLE_IMMEDIATE: [&str; 1] = ["immediate-escalating-used-before-defined-tolerated"];
+
 /// One translation unit to lower: its path, its text, and the module
 /// interface units it may import, in dependency order (`(name, text)`,
 /// given to the preprocessor as in-memory sources).
@@ -131,7 +137,9 @@ fn inputs() -> Vec<Input> {
         if filter.as_deref().is_some_and(|f| !p.to_string_lossy().contains(f)) {
             continue;
         }
-        if UNMANGLEABLE.iter().any(|u| p.to_string_lossy().contains(u)) {
+        if UNMANGLEABLE.iter().any(|u| p.to_string_lossy().contains(u))
+            || UNLINKABLE_IMMEDIATE.iter().any(|u| p.to_string_lossy().contains(u))
+        {
             continue;
         }
         let Ok(src) = std::fs::read_to_string(&p) else { continue };
