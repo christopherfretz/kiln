@@ -18281,7 +18281,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
 | `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
-| `KeyAccount{key}` | a committed key whose region declaration holds a part of the group, and to whose kind the part belongs, has `unaccounted() != Some(0)` |
+| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.

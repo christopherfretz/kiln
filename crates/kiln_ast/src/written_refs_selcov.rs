@@ -374,6 +374,12 @@ fn head_of(ast: &Ast, d: DeclId) -> Option<TemplateParamListId> {
     ast.described_template(d).and_then(|t| ast.template_info(t)).map(|i| i.params)
 }
 
+/// The parameter written at `index` in this declaration's own head.
+fn head_parameter(ast: &Ast, decl: DeclId, index: usize) -> Option<DeclId> {
+    let head = ast.templates.param_list(head_of(ast, decl)?);
+    ast.lists.iter::<DeclId>(head.params).nth(index)
+}
+
 /// The class or variable partial whose arguments the part writes.
 fn written_partial(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if ast.partial_spec_info(d).is_some() {
@@ -714,10 +720,7 @@ impl WrittenRefs {
     ) -> Option<PatternRoot> {
         let decl = part.decl;
         let index = usize::from(part.span.index);
-        let param = || {
-            let head = ast.templates.param_list(head_of(ast, decl)?);
-            ast.lists.iter::<DeclId>(head.params).nth(index)
-        };
+        let param = || head_parameter(ast, decl, index);
         let declared_type = |d| ast.decls.written_decl_type(d).or_else(|| ast.decls.get(d).ty());
         let prototype = || {
             let ty = declared_type(fn_of(ast, decl)?)?;
@@ -1042,6 +1045,23 @@ impl WrittenRefs {
             if let Some(&(_, key)) = open.find(|(k, _)| p.span.part.belongs_to(*k)) {
                 return incomplete(CoverageGap::KeyAccount { key });
             }
+            // Conversion and default substitution are keyed on the writing
+            // parameter even when the template's span classifies the site.
+            let kind = match p.span.part {
+                RegionPart::NttpType | RegionPart::Constraint => SubstKind::NttpType,
+                RegionPart::DefaultArg => SubstKind::DefaultArg,
+                _ => continue,
+            };
+            if let Some(param) = head_parameter(ast, p.decl, usize::from(p.span.index))
+                && self
+                    .subst_region_spans(param)
+                    .iter()
+                    .any(|s| s.part.belongs_to(kind) && (s.lo, s.hi) == (p.span.lo, p.span.hi))
+                && let Some(&(_, key)) =
+                    ix.open_keys.get(&param).into_iter().flatten().find(|(k, _)| *k == kind)
+            {
+                return incomplete(CoverageGap::KeyAccount { key });
+            }
         }
         SelectionCoverage::Complete
     }
@@ -1114,8 +1134,12 @@ impl WrittenRefs {
         if let Some(index) = ix.applicable_miss(&owners, std::iter::empty()) {
             return incomplete(CoverageGap::Miss { index });
         }
-        for r in &holders {
-            if let Some(&(_, key)) = ix.open_keys.get(r).and_then(|v| v.first()) {
+        let params = decls
+            .iter()
+            .filter_map(|&r| head_of(ast, r))
+            .flat_map(|head| ast.lists.iter::<DeclId>(ast.templates.param_list(head).params));
+        for r in holders.into_iter().chain(params) {
+            if let Some(&(_, key)) = ix.open_keys.get(&r).and_then(|v| v.first()) {
                 return incomplete(CoverageGap::KeyAccount { key });
             }
         }

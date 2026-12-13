@@ -68,6 +68,27 @@ const PARTS: &[(&str, &str, &str, &str)] = &[
         "NttpType[1]",
     ),
     (
+        "class_nttp_type",
+        "template<class T, typename T::associated N> struct C;\n\
+         template<class T, typename T::associated N> struct C {};\n",
+        "associated",
+        "NttpType[1]",
+    ),
+    (
+        "var_nttp_type",
+        "template<class T, typename T::associated N> extern int v;\n\
+         template<class T, typename T::associated N> int v = 1;\n",
+        "associated",
+        "NttpType[1]",
+    ),
+    (
+        "class_ttp_params",
+        "template<class T, template<typename T::associated> class TT> struct C;\n\
+         template<class T, template<typename T::associated> class TT> struct C {};\n",
+        "associated",
+        "TtpParams[1]",
+    ),
+    (
         "signature_return",
         "template<class T> auto f(T) -> typename T::returned;\n\
          template<class T> auto f(T) -> typename T::returned { return {}; }\n",
@@ -198,6 +219,32 @@ fn written_parts_pair_by_their_individual_roots() {
                     assert!(rows.parse::<usize>().unwrap() >= 2, "{compat} {case} {site}\n{dump}");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn nttp_twins_keep_open_accounts_of_the_writing_parameter() {
+    let dir = scratch("selection-coverage-nttp-account");
+    let source = "template<class T> struct Box : T {};\n\
+         template<unsigned N> struct Value {};\n\
+         template<class T, Value<sizeof(Box<typename T::member>)> V> struct C;\n\
+         template<class T, Value<sizeof(Box<typename T::member>)> V> struct C {};\n\
+         struct Result { struct member { int x; }; };\n\
+         C<Result, Value<sizeof(Result::member)>{}> c;\n";
+    std::fs::write(dir.join("nttp.cpp"), source).unwrap();
+    let sites = positions(source, "member>)");
+    assert_eq!(sites.len(), 2);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out =
+            kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "nttp.cpp"]);
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for site in &sites {
+            let lines = section(&dump, site);
+            let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
+            assert!(line.starts_with("incomplete(key-account#"), "{line}");
+            assert!(line.contains(" part=NttpType[1] twins="), "{line}");
         }
     }
 }

@@ -337,7 +337,7 @@ impl Parser<'_, '_> {
         }
         self.templated_decl = None;
         let is_alias = self.parse_templated_declaration(ctx, head, loc);
-        self.s.note_template_constraint_region(wmark, head, self.templated_decl);
+        self.s.note_primary_template_head_region(wmark, head, self.templated_decl);
         // The templated declaration claims the head's names (spec/ast.md
         // §18.3) and its requires-clause's closures (§5.9). An enclosing
         // head (`template<class T> template<class U>`) sees the same
