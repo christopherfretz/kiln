@@ -27,6 +27,7 @@ pub(crate) mod deduce_stats;
 mod default_args;
 mod equiv;
 pub(crate) mod explicit_memo;
+pub(crate) mod friend_copy;
 pub mod funcs;
 pub mod member;
 pub mod nttp;

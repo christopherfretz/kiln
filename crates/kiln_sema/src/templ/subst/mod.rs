@@ -304,12 +304,6 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// being substituted, walked leftward through `RefQualifier` so multi-level
     /// dependent qualifiers attach completion attempts to their exact NNS entry.
     pub(crate) nns_qual_entry: Option<kiln_ast::written_refs::WrittenRefId>,
-    /// When true (substituting a friend declaration's written head, return
-    /// type, parameter types, exception specification, qualifier, or
-    /// constraints), record [`kiln_ast::ExprArena::copy_origin`] on every
-    /// newly rebuilt expression pointing back to its root original in the
-    /// pattern friend (spec/ast.md §5.1, §18.9.4; WP-5216).
-    pub(crate) record_copy_origins: bool,
 }
 
 /// Bound qualifier state captured on a SFINAE failure inside `nns()` /
@@ -396,7 +390,6 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             failed_nns: None,
             subst_expr_nns: None,
             nns_qual_entry: None,
-            record_copy_origins: false,
         }
     }
 
@@ -1881,11 +1874,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                             .enumerate()
                             .map(|(k, e)| {
                                 let e = if rw.get(k) == Some(&true) {
-                                    let x = self.sema.act_pack_expansion(e, loc);
-                                    if self.record_copy_origins && x != expr {
-                                        self.sema.ast.record_copy_origin(x, expr);
-                                    }
-                                    x
+                                    self.sema.act_pack_expansion(e, loc)
                                 } else {
                                     e
                                 };
@@ -1895,9 +1884,6 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     }
                     Expansion::Unexpanded(e) => {
                         let x = self.sema.act_pack_expansion(e, loc);
-                        if self.record_copy_origins && x != expr {
-                            self.sema.ast.record_copy_origin(x, expr);
-                        }
                         vec![self.sema.ast.builder().template_arg_expr(x)]
                     }
                 }

@@ -93,5 +93,5 @@ pub use ns_lookup::{
     NsTokenAction, NsTokenRewrites, NsUsing, NsUsingSet, NsViewError, lookup_in_namespace,
     ns_closure, ns_rename_merges, rename_rewrites, resolve_ns_path,
 };
-pub use reach::ReachableExpr;
+pub use reach::{DeclReachWalker, ReachableExpr};
 pub use templates::SpecWrittenArgs;

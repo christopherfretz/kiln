@@ -343,7 +343,6 @@ impl Substituter<'_, '_, '_> {
                 s.locals = d.locals.iter().copied().collect();
                 s.pairs.clone_from(&pairs);
                 s.entity = self.entity;
-                s.record_copy_origins = self.record_copy_origins;
                 s.set_deferred_pack(d.pack);
                 s.requires_expr(d.pattern, loc)?
             };
@@ -389,7 +388,6 @@ impl Substituter<'_, '_, '_> {
         let lambda_bodies = self.lambda_bodies;
         let enclosing_fns = self.enclosing_fns.clone();
         let enclosing_locals_seeded = self.enclosing_locals_seeded;
-        let record_copy_origins = self.record_copy_origins;
         let mut s = Substituter::new(&mut *self.sema, &levels);
         s.locals = locals;
         s.pairs.clone_from(&pairs);
@@ -398,7 +396,6 @@ impl Substituter<'_, '_, '_> {
         s.lambda_bodies = lambda_bodies;
         s.enclosing_fns = enclosing_fns;
         s.enclosing_locals_seeded = enclosing_locals_seeded;
-        s.record_copy_origins = record_copy_origins;
         s.set_deferred_pack(d.pack);
         s.requires_expr(d.pattern, loc)
     }
@@ -529,9 +526,6 @@ impl Substituter<'_, '_, '_> {
                         && self.sat_nested_with_locals(body, e)
                     {
                         let t = self.sema.builder().bool_literal(QualType::BOOL, true, loc);
-                        if self.record_copy_origins {
-                            self.sema.ast.record_copy_origin(t, e);
-                        }
                         return Some(Requirement::Nested(t));
                     }
                     recs.push(SatRecord {
@@ -605,14 +599,7 @@ impl Substituter<'_, '_, '_> {
                 s.sema.diagnose_bound_member(x);
                 return None;
             }
-            let before = s.record_copy_origins.then(|| s.sema.ast.exprs.len());
-            let x_res = s.sema.resolve_single_overload_candidate(x);
-            if let Some(before) = before
-                && x_res != x
-            {
-                s.record_expr_copy_origin(x_res, e, before);
-            }
-            let x = x_res;
+            let x = s.sema.resolve_single_overload_candidate(x);
             let skip_unparen_std_tid = s.sema.ovl.template_id_refs.contains_key(&x)
                 && s.sema.is_non_addressable_std_fn_ref(x);
             if !skip_unparen_std_tid && s.sema.check_builtin_fn_use(x) {

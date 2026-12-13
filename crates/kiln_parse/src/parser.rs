@@ -938,6 +938,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         // PCH boundary; clear it for both snapshot and in-memory prefix
         // continuation.
         self.s.clear_pragma_visibility();
+        // Settle friend copy-origin provenance for header-instantiated friends
+        // before any PCH snapshot is taken, leaving `Sema::friend_copy` at rest
+        // (spec/ast.md §5.1, §23.4.2; WP-5216).
+        self.s.settle_friend_copies();
         self.take_unused_pragmas();
         self.flush_unused_pragmas();
     }

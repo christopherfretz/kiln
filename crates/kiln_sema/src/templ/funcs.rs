@@ -221,6 +221,12 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
+        let is_friend_spec =
+            self.ast.decls.get(pattern).misc().friend() != kiln_ast::decl::FriendKind::None;
+        let friend_wms = is_friend_spec.then(|| self.friend_copy_watermarks());
+        if is_friend_spec {
+            self.friend_copy.friend_decl_depths.push(self.inst.stack.frames.len());
+        }
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -234,6 +240,9 @@ impl Sema<'_, '_> {
             }
             r
         });
+        if is_friend_spec {
+            let _ = self.friend_copy.friend_decl_depths.pop();
+        }
         self.end_extent(sig_eval, Some(spec));
         if let Some(prev) = wkey {
             self.ast.written_refs.set_spec_key(prev);
@@ -260,6 +269,9 @@ impl Sema<'_, '_> {
         if self.ast.decls.cold.explicit_expr.get(pattern).is_some_and(|&e| self.expr_needs_subst(e))
         {
             let _ = self.templ.explicit_pending.insert(spec);
+        }
+        if let Some(wms) = friend_wms {
+            self.note_friend_copy_root(spec, tmpl, wms);
         }
         self.ast.decls.bump_decl_gen();
         Ok(spec)

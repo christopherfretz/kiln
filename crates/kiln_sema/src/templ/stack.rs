@@ -258,6 +258,11 @@ pub struct InstFrame {
     /// (`alignas`, `base-specifier`) whose substitution is rejected per
     /// CWG 1558 while clang prematurely folds and accepts them (WP-4191).
     pub(crate) cwg1558_clang_notes: Vec<(&'static str, Loc)>,
+    /// Friend root owning exact `(new, pattern)` expression pairs recorded
+    /// while this frame is on top of the stack (set when `push_inst_frame`
+    /// registers a friend frame, inherited by lexically nested lambda / local
+    /// class frames; WP-5216).
+    pub(crate) friend_copy_owner: Option<DeclId>,
 }
 
 impl InstFrame {
@@ -286,6 +291,7 @@ impl InstFrame {
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
+            friend_copy_owner: None,
         }
     }
 }
@@ -608,6 +614,9 @@ impl Sema<'_, '_> {
         let start_nodes = self.ast.node_count();
         self.ast.begin_instantiation();
         crate::designator::note_designator_expansion(kind);
+        let prev_stack_len = self.inst.stack.frames.len();
+        let friend_copy_owner =
+            self.register_friend_copy_frame(kind, entity, template, prev_stack_len);
         self.inst.stack.push(InstFrame {
             kind,
             entity,
@@ -623,6 +632,7 @@ impl Sema<'_, '_> {
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
+            friend_copy_owner,
             trace: match kind {
                 FrameKind::ClassInstantiation | FrameKind::MemberClass => {
                     kiln_source::trace::begin("InstantiateClass")
@@ -1064,6 +1074,7 @@ mod tests {
             subst_locals: Vec::new(),
             availability_checked: false,
             cwg1558_clang_notes: Vec::new(),
+            friend_copy_owner: None,
         }
     }
 

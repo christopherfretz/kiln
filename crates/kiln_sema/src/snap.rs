@@ -95,7 +95,7 @@
 //! | `written_memos` | state | written lookups paired with the alias and constraint caches; active captures are transient |
 //! | `lmarks` | scratch | the lookup-time marks' switch and notes (spec/ast.md §18.17): the consumer sets its own, notes start empty |
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
-//! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `pending_friend_cmp`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
+//! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `friend_copy`, `pending_friend_cmp`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs (or settled before snapshot) |
 //! | `mangled_types`, `unmangled_region`, `held_region` | transient | the constructs and region whose positions a mangled type may hold (spec/ast.md §18.12.8): zero and false at namespace scope |
 //! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `odr_holder_fn`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
 //! | `agg_error_mark`, `agg_excess`, `agg_list_end`, `designator_pending`, `designated_depth`, `written_lists`, `init_entity`, `init_var`, `ctor_entity`, `ctor_diag_ty`, `direct_list_entity`, `list_param_note`, `list_ctor_active`, `ref_temp_note`, `mem_inits`, `initializing` | transient | the initialization being checked |
@@ -280,7 +280,7 @@ macro_rules! sema_fields {
                 requires_param_scopes, concept_uses, nsdmi_this, odr_dmi, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
-                pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,
+                friend_copy, pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
                 decltype_calls, typeid_operands, pending_odr, odr_implicit_at, odr_holder_fn, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
                 deferred_call_refs, deferring_call_ref, deferring_template_id_use, classified_call_ref, extend_collector, agg_error_mark,
@@ -339,6 +339,12 @@ pub const SNAPSHOT_FIELDS: &[(&str, FieldClass)] = sema_fields!(field_table);
 /// Whether a transient field is at rest: as a fresh [`Sema`] has it.
 trait AtRest {
     fn at_rest(&self) -> bool;
+}
+
+impl AtRest for crate::templ::friend_copy::FriendCopyState {
+    fn at_rest(&self) -> bool {
+        self.is_empty()
+    }
 }
 
 impl AtRest for bool {

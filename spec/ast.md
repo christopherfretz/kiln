@@ -5259,34 +5259,60 @@ struct ExprNode {        // 20 bytes
   (`crates/kiln_ast/src/reach.rs`) provide the comprehensive root walk and
   per-declaration reach accounting for validation.
 
-  **Friend instantiation copy origins (WP-5216).** When instantiating a
-  class template's pattern friend declaration (`Substituter::friend_decl`,
-  instantiated non-template hidden friend bodies in
-  `instantiate_member_body`, deferred `noexcept(expr)` in
-  `substitute_exception_spec`, or a fallback `ensure_friend_cmp_constraints`
-  comparison whose scratch expressions could not be rolled back), every
-  dependent operand rebuilt from the pattern friend
-  is recorded in `ColdExprData::copy_origin` (`ColdMap<ExprId, ExprId>`)
-  pointing directly to its root original expression in the pattern friend
-  (collapsing transitive chains across nested class templates and ignoring
-  self-edges; never pointing to another declaration's operand; recorded via
-  `Ast::record_copy_origin`). Non-dependent
-  operands and friend function template head/trailing `requires`-clauses are
-  not materialized (shared by `ExprId`, `copy_origin == None`), fallback
-  `PendingFriendCmp` scratch comparisons roll back via `try_rollback_exprs`
-  when unretained, and discarded transient callee shells replaced during
-  overload resolution have their `copy_origin` cleared so unreachable
-  expressions never retain friend-copy entries. Clients inspect copy provenance
-  via:
+  **Friend instantiation copy origins (WP-5216).** Copy-origin provenance for
+  expressions built during friend instantiation is established by
+  construction in one end-of-TU pass (`Sema::settle_friend_copies`, also run
+  at `end_prefix` before PCH snapshots) rather than stamped at individual
+  AST-construction sites:
 
-  - `Ast::copy_origin(&self, expr: ExprId) -> Option<ExprId>`;
+  - During friend instantiation (`Substituter::friend_decl`, friend-flagged
+    instantiation frames in `Sema::push_inst_frame` — member functions,
+    deferred exception specifications, default function arguments, and
+    friend function template specializations — plus friend function template
+    specialization signature formation), Sema registers each instantiated
+    friend root together with its pattern and pre-build arena watermarks,
+    and captures exact `(new_expr, pattern_expr)` pairs at the exit of
+    `Substituter::expr` while inside a friend context.
+  - Once instantiations finish (`end_of_tu_instantiations`),
+    `Sema::settle_friend_copies` walks only expressions reachable from each
+    registered root above its watermark via a floor-pruned
+    `DeclReachWalker` and writes `ColdExprData::copy_origin`
+    (`ColdMap<ExprId, ExprId>`) strictly on those reached nodes (never on
+    unreachable or discarded expressions; entries are absent until
+    `settle_friend_copies` runs).
+  - Three states are represented in `ColdExprData::copy_origin` without
+    widening the map:
+    1. *Not a friend copy*: absent from `copy_origin`
+       (`Ast::is_friend_copy(e) == false`, `Ast::copy_origin(e) == None`);
+       includes pattern expressions shared by `ExprId` (non-dependent
+       operands and unmaterialized friend function template head/trailing
+       `requires`-clauses).
+    2. *Copy with pattern original*: entry `(e, orig)` with `orig != e`
+       (`Ast::is_friend_copy(e) == true`, `Ast::copy_origin(e) == Some(orig)`),
+       pointing directly to the root original expression in the pattern
+       friend (collapsing transitive chains across nested templates and
+       friend function template specializations; never pointing to another
+       declaration's operand).
+    3. *Synthesized copy without a pattern original*: self-edge sentinel
+       `(e, e)` (`Ast::is_friend_copy(e) == true`,
+       `Ast::copy_origin(e) == None`), used for expressions synthesized
+       during friend instantiation that have no enclosing written expression
+       in the pattern (such as default-constructor initializers on `T t;`,
+       condition-variable `DeclRefExpr`s in `while (T w = 0)`, or range-for
+       loop desugaring expressions).
+
+  Clients inspect copy provenance via:
+
+  - `Ast::is_friend_copy(&self, expr: ExprId) -> bool` and
+    `Ast::copy_origin(&self, expr: ExprId) -> Option<ExprId>`;
   - `Ast::reachable_expr_entries(&self) -> Vec<ReachableExpr>` and
     `Ast::decl_reachable_exprs(&self, decl: DeclId) -> Vec<ReachableExpr>`,
     where `ReachableExpr { expr, is_copy, copy_origin }` annotates every
-    reached expression (`decl_reachable_exprs` walks only the declaration's
-    own owned sub-declarations and heads without crossing into another
-    declaration's canonical profile, typedef/using underlying type, inherited
-    parameter default argument, computed expression result type,
+    reached expression (`is_copy == ast.is_friend_copy(expr)`;
+    `decl_reachable_exprs` walks only the declaration's own owned
+    sub-declarations and heads without crossing into another declaration's
+    canonical profile, typedef/using underlying type, inherited parameter
+    default argument, computed expression result type, non-friend
     instantiation-site template argument replacement, deduced type, evaluated
     constant value, or `copy_origin`);
   - `WrittenRefs::pattern_node_copy_origin(&self, ast, node)`,
@@ -20027,7 +20053,7 @@ declaration without consulting location spans:
   (multiple friends from one expansion) and heads interrupted by
   `#include` attribute every name strictly to its owning friend and
   head while preserving spelling locations.
-- **Copy-origin provenance (`Ast::copy_origin(expr)`, WP-5216).**
+- **Copy-origin provenance (`Ast::is_friend_copy`, `Ast::copy_origin`, WP-5216).**
   Classification of expressions across friend instantiation shapes:
   1. *Friend function template return types, parameter types, NTTP types,
      dependent qualifiers, `explicit(expr)`, and `noexcept(expr)`* (such as
@@ -20036,15 +20062,14 @@ declaration without consulting location spans:
      **kept and marked as copies** with `copy_origin(e) == Some(orig)`
      pointing to the root original in the pattern friend (never to an
      out-of-line namespace declaration's operand); non-dependent operands are
-     shared by `ExprId` (`copy_origin == None`).
+     shared by `ExprId` (`!is_friend_copy(e)`).
   2. *Friend function template head `requires`-clauses, parameter
      type-constraints, nested TTP head constraints, and trailing
      `requires`-clauses* (such as `requires (A | B)` and
      `requires requires(U a, U b) { a + b; }`): **not materialized** during
      friend instantiation or read-only redeclaration matching (shared by
      `ExprId` with the pattern friend); any fallback `PendingFriendCmp`
-     comparison rolls back its scratch expressions via `try_rollback_exprs`
-     (and marks retained expressions as copies if rollback declines).
+     comparison rolls back its scratch expressions via `try_rollback_exprs`.
   3. *Friend class template head `requires`-clauses, parameter
      type-constraints, NTTP types, and qualifiers* (`Substituter::friend_head`):
      dependent constraint and head operands are **kept and marked as copies**
@@ -20052,33 +20077,34 @@ declaration without consulting location spans:
      written head.
   4. *Non-template friends (including in-class hidden friend definitions
      whose bodies are instantiated), friend function template
-     specializations, special-member friends, `[temp.friend]/5` member
-     friends, friend types, and deferred `noexcept(expr)`*: dependent
-     operands rebuilt during friend instantiation are **kept and marked as
-     copies** pointing to the pattern friend's root original.
-  5. *Node-level counterpart precision*: rebuilt subexpressions that have
-     their own written counterpart in the pattern (resolved call callees in
-     `CallExpr`/`CXXMemberCallExpr`/`CXXOperatorCallExpr` when the callee
-     replaces a dependent lookup/member or names the same entity or an
-     instantiation of it, rebuilt `InitListExpr` operands inside
-     `CXXUnresolvedConstructExpr`, functional/list casts, compound literals,
-     braced call arguments, list-assignments, `co_yield`, `new`, and local
-     variable initializers, and rebuilt `CXXParenListInitExpr` operands along
-     with their synthesized conversion wrappers) point directly to their
-     counterpart pattern expression rather than the enclosing parent. A
-     synthesized `operator()` callee built when a `CallExpr` on a function
-     object (such as a customization-point object) rewrites to a
-     `CXXOperatorCallExpr` is never mapped onto the object's `DeclRefExpr`;
-     instead it falls back to the enclosing pattern `CallExpr`. Genuinely
-     synthesized implicit wrappers with no written counterpart
-     (`ImplicitCastExpr`, `ConstantExpr`, `MaterializeTemporaryExpr`,
-     `CXXBindTemporaryExpr`, `ExprWithCleanups`) inherit the wrapped
-     operand's `copy_origin` when present, falling back to the enclosing
-     substituted expression's `copy_origin`. Discarded transient callee shells
-     replaced by overload resolution (`UnresolvedLookupExpr`,
-     `UnresolvedMemberExpr`, member-overload `MemberExpr`, or explicit-object
-     `DeclRefExpr`) have their `copy_origin` cleared so no unreachable node
-     retains a friend-copy entry.
+     specializations (including friend function templates declared inside
+     non-template classes), special-member friends, `[temp.friend]/5` member
+     friends, friend types, friend default arguments, and deferred
+     `noexcept(expr)`*: expressions built during friend instantiation are
+     settled at end of TU (`Sema::settle_friend_copies`) with either
+     `copy_origin(e) == Some(orig)` pointing to the pattern friend's root
+     original or the synthesized-copy state (`is_friend_copy(e) == true`,
+     `copy_origin(e) == None`) when no enclosing pattern expression exists.
+  5. *By-construction resolution and invariants*: `Sema::settle_friend_copies`
+     runs once after `end_of_tu_instantiations` (and at `end_prefix` before
+     PCH snapshots) and resolves every expression reached from a registered
+     friend root above its pre-build watermark by a total five-step order:
+     (a) exact `(new_expr, pattern_expr)` pair captured at `Substituter::expr`
+     exit (filtered to the root's pattern); (b) written counterpart in the
+     pattern at the same valid source `Loc` (entity-compatible for
+     `DeclRefExpr`/`MemberExpr`, preferring same `ExprKind`, breaking macro
+     ties by parent child slot and walk-order multiplicity); (c) implicit
+     wrappers (`ImplicitCastExpr`, `ConstantExpr`,
+     `MaterializeTemporaryExpr`, `CXXBindTemporaryExpr`, `ExprWithCleanups`)
+     inheriting their operand's origin; (d) positional child of the enclosing
+     parent's origin when kinds and arity agree, else the parent's origin;
+     (e) otherwise the synthesized-copy state (`is_friend_copy == true`,
+     `copy_origin == None`). Three invariants hold over the settled AST:
+     zero unaccounted expressions reached from instantiated friends or friend
+     function template specializations, zero orphaned friend-copy entries on
+     unreachable expressions (only reached nodes are ever written), and zero
+     imprecise origins where an entity-compatible same-kind pattern node
+     exists at the same valid source location.
 
 Sema matches friends from the row (spec/sema-class.md §2.4): a
 specialization's name, arguments, found templates and location; a

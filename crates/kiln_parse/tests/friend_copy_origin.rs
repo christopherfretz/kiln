@@ -22,7 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::{Ast, DeclId, ExprId, RawId, ReachableExpr};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -70,26 +70,38 @@ fn decl_name(ast: &Ast, d: DeclId) -> String {
         .map_or_else(String::new, |s| ast.symbols().as_str(s).to_owned())
 }
 
-fn is_pattern_friend(ast: &Ast, fd: DeclId) -> bool {
-    ast.decls.get(fd).ctx().is_some_and(|c| ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX))
+fn is_implicit_wrapper(k: ExprKind) -> bool {
+    matches!(
+        k,
+        ExprKind::ImplicitCastExpr
+            | ExprKind::ConstantExpr
+            | ExprKind::MaterializeTemporaryExpr
+            | ExprKind::CXXBindTemporaryExpr
+            | ExprKind::ExprWithCleanups
+    )
 }
 
 /// Checks every global reach, per-friend reach, and written-ref invariant on
 /// `ast`:
-/// - zero unreachable expressions;
-/// - `ReachableExpr::{is_copy, copy_origin}` agrees with `Ast::copy_origin`;
-/// - no transitive `copy_origin` chains and no self-edges;
-/// - every expression reached from an instantiated friend is either shared
-///   directly from a pattern friend (`!is_copy`) or marked `is_copy` with
-///   `copy_origin == Some(orig)` inside a pattern friend (and never inside an
-///   out-of-line namespace declaration);
-/// - `WrittenRefs::pattern_node_entries` flags agree with `Ast::copy_origin`.
+/// - zero orphaned friend-copy entries over the entire AST;
+/// - `ReachableExpr::{is_copy, copy_origin}` agrees with `Ast::is_friend_copy`
+///   and `Ast::copy_origin`;
+/// - no transitive `copy_origin` chains and no self-edges exposed by
+///   `Ast::copy_origin`;
+/// - every expression reached from an instantiated friend (or friend function
+///   template specialization) is either shared directly from a written friend
+///   (`!is_copy`), a copy with `copy_origin == Some(orig)` inside a written
+///   friend (never inside an out-of-line namespace declaration, entity-compatible
+///   for `DeclRefExpr`, and precise with respect to same-kind pattern nodes at
+///   the same source location), or a synthesized copy without a pattern
+///   original (`is_copy && copy_origin.is_none()`);
+/// - `WrittenRefs::pattern_node_entries` flags agree with `Ast::is_friend_copy`
+///   and `Ast::copy_origin`.
 #[track_caller]
 fn verify_pattern_node_entries(ast: &Ast, ctx_label: &str) {
     for p in ast.written_refs.pattern_node_entries(ast) {
         let orig = ast.written_refs.pattern_node_copy_origin(ast, p.node);
         assert_eq!(p.copy_origin, orig, "{ctx_label}: pattern_node_copy_origin mismatch");
-        assert_eq!(p.is_copy, orig.is_some(), "{ctx_label}: pattern_node_is_copy mismatch");
         assert_eq!(
             p.is_copy,
             ast.written_refs.pattern_node_is_copy(ast, p.node),
@@ -101,12 +113,15 @@ fn verify_pattern_node_entries(ast: &Ast, ctx_label: &str) {
                 ast.copy_origin(e),
                 "{ctx_label}: pattern_node expr mismatch"
             );
+            assert_eq!(
+                p.is_copy,
+                ast.is_friend_copy(e),
+                "{ctx_label}: pattern_node is_friend_copy mismatch"
+            );
         }
         if let Some(o) = p.copy_origin {
-            assert!(
-                ast.copy_origin(o).is_none(),
-                "{ctx_label}: transitive pattern_node copy_origin"
-            );
+            assert!(p.is_copy, "{ctx_label}: pattern_node copy_origin requires is_copy");
+            assert!(!ast.is_friend_copy(o), "{ctx_label}: transitive pattern_node copy_origin");
         }
     }
 }
@@ -126,7 +141,7 @@ fn verify_friend_accounting(
                 .line_col(ast.exprs.get(e).loc())
                 .map_or_else(|| "-".to_owned(), |lc| format!("{}:{}", lc.line, lc.col));
             assert!(
-                ast.copy_origin(e).is_none(),
+                !ast.is_friend_copy(e),
                 "{ctx_label}: orphaned friend copy e{} ({:?} @{loc}) -> {:?}",
                 e.raw(),
                 ast.exprs.get(e).kind(),
@@ -147,11 +162,16 @@ fn verify_friend_accounting(
     for entry in &global {
         let orig = ast.copy_origin(entry.expr);
         assert_eq!(entry.copy_origin, orig, "{ctx_label}: global copy_origin mismatch");
-        assert_eq!(entry.is_copy, orig.is_some(), "{ctx_label}: global is_copy mismatch");
+        assert_eq!(
+            entry.is_copy,
+            ast.is_friend_copy(entry.expr),
+            "{ctx_label}: global is_copy mismatch"
+        );
         if let Some(o) = orig {
+            assert!(entry.is_copy, "{ctx_label}: copy_origin requires is_copy");
             assert_ne!(o, entry.expr, "{ctx_label}: self copy_origin on e{}", entry.expr.raw());
             assert!(
-                ast.copy_origin(o).is_none(),
+                !ast.is_friend_copy(o),
                 "{ctx_label}: transitive copy_origin e{} -> e{} -> {:?}",
                 entry.expr.raw(),
                 o.raw(),
@@ -167,11 +187,27 @@ fn verify_friend_accounting(
     for d in ast.decls.ids() {
         let n = ast.decls.get(d);
         if n.kind() == DeclKind::Friend {
-            if is_pattern_friend(ast, d) {
+            let Some(c) = n.ctx() else { continue };
+            if ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX) {
                 pat_friends.push(d);
-            } else {
+            } else if ast.spec_info(c).is_some() || ast.instantiated_from(c).is_some() {
                 inst_friends.push(d);
+            } else {
+                // Written friend inside a non-template class (pattern for its
+                // friend function template specializations).
+                pat_friends.push(d);
             }
+            continue;
+        }
+        if n.kind() == DeclKind::Function
+            && let Some((_, info)) = ast.spec_info(d)
+            && ast
+                .template_info(info.template)
+                .and_then(|ti| ti.pattern)
+                .map(|p| ast.definition(p).unwrap_or(p))
+                .is_some_and(|p| ast.decls.get(p).misc().friend() != FriendKind::None)
+        {
+            inst_friends.push(d);
             continue;
         }
         // Out-of-line namespace/TU declarations (not friend-owned).
@@ -179,7 +215,7 @@ fn verify_friend_accounting(
             matches!(ast.decls.get(c).kind(), DeclKind::TranslationUnit | DeclKind::Namespace)
         });
         if in_ns_or_tu
-            && n.misc().friend() == kiln_ast::decl::FriendKind::None
+            && n.misc().friend() == FriendKind::None
             && matches!(
                 n.kind(),
                 DeclKind::FunctionTemplate | DeclKind::ClassTemplate | DeclKind::Function
@@ -192,10 +228,14 @@ fn verify_friend_accounting(
     }
 
     let mut all_pat_friend_exprs = BTreeSet::new();
+    let mut pat_by_key: BTreeMap<(u32, u32), Vec<ExprId>> = BTreeMap::new();
     for &fd in &pat_friends {
         for r in ast.decl_reachable_exprs(fd) {
-            if !r.is_copy {
-                all_pat_friend_exprs.insert(r.expr);
+            if !r.is_copy && all_pat_friend_exprs.insert(r.expr) {
+                let n = ast.exprs.get(r.expr);
+                if n.loc().is_valid() {
+                    pat_by_key.entry((n.loc().to_raw(), n.kind() as u32)).or_default().push(r.expr);
+                }
             }
         }
     }
@@ -210,7 +250,7 @@ fn verify_friend_accounting(
             );
             assert_eq!(
                 r.is_copy,
-                r.copy_origin.is_some(),
+                ast.is_friend_copy(r.expr),
                 "{ctx_label}: decl_reachable_exprs is_copy mismatch on e{}",
                 r.expr.raw()
             );
@@ -221,6 +261,7 @@ fn verify_friend_accounting(
                 r.expr.raw()
             );
             if let Some(orig) = r.copy_origin {
+                assert!(r.is_copy, "{ctx_label}: copy_origin requires is_copy");
                 assert!(
                     all_pat_friend_exprs.contains(&orig),
                     "{ctx_label}: copy e{} ({:?}) points to e{} ({:?}) which is not in any pattern friend",
@@ -236,12 +277,13 @@ fn verify_friend_accounting(
                     orig.raw()
                 );
                 assert!(
-                    ast.copy_origin(orig).is_none(),
+                    !ast.is_friend_copy(orig),
                     "{ctx_label}: copy e{} points transitively to e{}",
                     r.expr.raw(),
                     orig.raw()
                 );
-                if ast.exprs.get(r.expr).kind() == ExprKind::DeclRefExpr
+                let n = ast.exprs.get(r.expr);
+                if n.kind() == ExprKind::DeclRefExpr
                     && ast.exprs.get(orig).kind() == ExprKind::DeclRefExpr
                 {
                     let d_copy = ast.exprs.decl(r.expr);
@@ -255,7 +297,34 @@ fn verify_friend_accounting(
                         d_orig.raw()
                     );
                 }
-            } else {
+                if !is_implicit_wrapper(n.kind())
+                    && n.loc().is_valid()
+                    && let Some(cands) = pat_by_key.get(&(n.loc().to_raw(), n.kind() as u32))
+                {
+                    let is_name = matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr);
+                    let ok: Vec<ExprId> = cands
+                        .iter()
+                        .copied()
+                        .filter(|&p| {
+                            !is_name
+                                || same_or_instantiated_from(
+                                    ast,
+                                    ast.exprs.decl(r.expr),
+                                    ast.exprs.decl(p),
+                                )
+                        })
+                        .collect();
+                    assert!(
+                        ok.is_empty() || ok.contains(&orig),
+                        "{ctx_label}: imprecise origin on e{} ({:?} @{:?}) -> e{} ({:?}); same-kind candidates at loc: {ok:?}",
+                        r.expr.raw(),
+                        n.kind(),
+                        sm.line_col(n.loc()),
+                        orig.raw(),
+                        ast.exprs.get(orig).kind()
+                    );
+                }
+            } else if !r.is_copy {
                 assert!(
                     all_pat_friend_exprs.contains(&r.expr),
                     "{ctx_label}: unaccounted non-copy expr e{} ({:?}) reached from instantiated friend d{}",
@@ -1001,11 +1070,7 @@ fn instantiated_hidden_friend_body_marks_all_copies() {
 fn same_or_instantiated_from(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
     let nr = ast.decls.get(d_r);
     let np = ast.decls.get(d_p);
-    if matches!(nr.kind(), DeclKind::ParmVar | DeclKind::Var)
-        && nr.kind() == np.kind()
-        && nr.name() == np.name()
-        && nr.loc() == np.loc()
-    {
+    if nr.kind() == np.kind() && nr.name() == np.name() && nr.loc() == np.loc() {
         return true;
     }
     let target = ast.first(d_p);
@@ -1266,12 +1331,382 @@ fn overloaded_member_call_in_hidden_friend_leaves_zero_orphan_copies() {
                 let orphan_copies: Vec<ExprId> = ast
                     .unreachable_exprs()
                     .into_iter()
-                    .filter(|&e| ast.copy_origin(e).is_some())
+                    .filter(|&e| ast.is_friend_copy(e))
                     .collect();
                 assert!(
                     orphan_copies.is_empty(),
-                    "{label}: expected 0 unreachable exprs with copy_origin, found {orphan_copies:?}"
+                    "{label}: expected 0 unreachable exprs marked as friend copies, found {orphan_copies:?}"
                 );
+            }
+        }
+    }
+}
+
+const MINIMAL_INIT_LIST_STUB: &str = "\
+namespace std {
+template <class E>
+class initializer_list {
+  const E* _begin;
+  decltype(sizeof(0)) _len;
+  constexpr initializer_list(const E* b, decltype(sizeof(0)) l) noexcept : _begin(b), _len(l) {}
+public:
+  using value_type = E;
+  using size_type = decltype(sizeof(0));
+  using const_iterator = const E*;
+  constexpr initializer_list() noexcept : _begin(nullptr), _len(0) {}
+  constexpr size_type size() const noexcept { return _len; }
+  constexpr const E* begin() const noexcept { return _begin; }
+  constexpr const E* end() const noexcept { return _begin + _len; }
+};
+}
+";
+
+const MINIMAL_STRONG_ORDERING_STUB: &str = "\
+namespace std {
+struct strong_ordering {
+  signed char value;
+  constexpr operator int() const noexcept { return value; }
+  static const strong_ordering less;
+  static const strong_ordering equal;
+  static const strong_ordering equivalent;
+  static const strong_ordering greater;
+};
+inline constexpr strong_ordering strong_ordering::less{-1};
+inline constexpr strong_ordering strong_ordering::equal{0};
+inline constexpr strong_ordering strong_ordering::equivalent{0};
+inline constexpr strong_ordering strong_ordering::greater{1};
+}
+";
+
+const CONDITION_VARS_AND_RANGE_FOR: &str = "\
+template <class T> struct H {
+  T v;
+  friend int fb(const H& h) {
+    int s = 0;
+    T arr[2] = {h.v, 1};
+    for (auto e : arr) s += e;
+    while (T w = 0) s += w;
+    switch (T sw = h.v) { default: s += sw; }
+    return s;
+  }
+};
+H<int> hi;
+int use() { return fb(hi); }
+";
+
+#[test]
+fn condition_vars_and_range_for_synthesized_copies() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("cond_range_for/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) =
+                    parse_ast_std(CONDITION_VARS_AND_RANGE_FOR, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 1, "{label}");
+                assert_eq!(inst_friends.len(), 1, "{label}");
+
+                let synth: Vec<ExprId> = ast
+                    .decl_reachable_exprs(inst_friends[0])
+                    .into_iter()
+                    .filter(|r| r.is_copy && r.copy_origin.is_none())
+                    .map(|r| r.expr)
+                    .collect();
+                assert!(
+                    !synth.is_empty(),
+                    "{label}: expected synthesized copies for condition-variable / range-for nodes"
+                );
+            }
+        }
+    }
+}
+
+const DISCARDED_OVERLOAD_AND_INIT_LIST_BODY: &str = "\
+template <class T> int g1(T) { return 1; }
+int gl(std::initializer_list<int>) { return 0; }
+template <class T> struct H {
+  T v;
+  friend int fo(const H& h) { int (*p)(T) = &g1<T>; auto& r = g1<T>; return gl({h.v, 2}) + p(h.v) + r(h.v); }
+};
+H<int> hi;
+int use() { return fo(hi); }
+";
+
+#[test]
+fn discarded_overload_and_init_list_leaves_zero_orphan_copies() {
+    let src = format!("{MINIMAL_INIT_LIST_STUB}{DISCARDED_OVERLOAD_AND_INIT_LIST_BODY}");
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("discard_init/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) = parse_ast_std(&src, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 1, "{label}");
+                assert_eq!(inst_friends.len(), 1, "{label}");
+            }
+        }
+    }
+}
+
+const SURROGATE_AND_LAMBDA_CALL: &str = "\
+int ff(int);
+struct S { using F = int(*)(int); operator F() const { return ff; } };
+template <class T> struct H {
+  T v;
+  friend int sur(H h, T s) { return s(1) + h.v(2); }
+  friend int lam(H h) { return [h](int y) { return y; }(1); }
+};
+H<S> hs;
+int u = sur(hs, S{}) + lam(hs);
+";
+
+#[test]
+fn surrogate_calls_and_lambda_in_friend_are_precise() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("surrogate_lam/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) =
+                    parse_ast_std(SURROGATE_AND_LAMBDA_CALL, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 2, "{label}");
+                assert_eq!(inst_friends.len(), 2, "{label}");
+            }
+        }
+    }
+}
+
+const MACRO_EXPANDED_FRIENDS: &str = "\
+#define SQ(x) ((x) * (x))
+#define TWICE(e) e + e
+#define ID(x) x
+#define FRIENDS(n1, n2) \\
+  friend int n1(const H& h) { return SQ(h.v) + TWICE(h.v); } \\
+  friend int n2(const H& h) { return SQ(h.v + 1) - TWICE(ID(h.v)); }
+#define CAT(a, b) a##b
+template <class T> struct H {
+  T v;
+  T CAT(v, 2);
+  FRIENDS(ma, mb)
+  friend auto mh(const H& h) -> decltype(SQ(h.v) + SQ(h.v2)) { return SQ(h.v) + SQ(h.CAT(v, 2)); }
+  friend int mc(const H& h) { return SQ(SQ(h.v)) + ID(ID(h.v)) + TWICE(TWICE(h.v2)); }
+};
+H<int> hi;
+int use() { return ma(hi) + mb(hi) + mh(hi) + mc(hi); }
+";
+
+#[test]
+fn macro_expanded_friends_disambiguate_origins() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("macro_friends/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) =
+                    parse_ast_std(MACRO_EXPANDED_FRIENDS, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 4, "{label}");
+                assert_eq!(inst_friends.len(), 4, "{label}");
+            }
+        }
+    }
+}
+
+const BROAD_CPP20_CONSTRUCTS_BODY: &str = "\
+struct Cmp { int x; bool operator==(const Cmp&) const = default; auto operator<=>(const Cmp&) const = default; };
+struct Fn { template <class A> int operator()(A a) const { return a; } };
+inline constexpr Fn cpo{};
+int garr[3];
+struct Pair { int a; long b; };
+template <class U> int dflt(U u, U k = U(7)) { return u + k; }
+template <class... Ts> int sum(Ts... ts) { return (0 + ... + ts); }
+template <class T> concept Addable = requires(T a) { a + a; };
+template <class T> struct H {
+  T v;
+  friend int m1(const H& h) {
+    auto l1 = [h, w = h.v + 1](auto y) { return y + w + h.v; };
+    auto l2 = [&](T z) { return z + h.v; };
+    int s = l1(1) + l2(2);
+    for (auto e : garr) s += e;
+    for (T e : {h.v, h.v}) s += e;
+    auto [a, b] = Pair{h.v, 2};
+    Cmp c1{h.v}, c2{2};
+    s += (c1 != c2) + (c1 < c2) + (c1 == c2);
+    s += cpo(h.v) + dflt(h.v) + sum(h.v, 1, 2L);
+    T* p = new T(h.v); s += *p; delete p;
+    T* q = new T[2]{h.v, 3}; delete[] q;
+    s += h.v ? a : b;
+    if constexpr (sizeof(T) > 2) s += sizeof(T); else s -= 1;
+    Pair d{.a = h.v, .b = 4};
+    s += static_cast<long>(h.v) + T(h.v) + T{h.v} + (T)h.v;
+    return s + d.a;
+  }
+  template <class... Us> friend int m2(const H& h, Us... us) requires Addable<T> { return sum(h.v, us...) + sizeof...(Us); }
+  friend constexpr bool operator==(const H& a, const H& b) noexcept(noexcept(a.v == b.v)) { return a.v == b.v; }
+  friend constexpr auto operator<=>(const H& a, const H& b) { return a.v <=> b.v; }
+  template <class U> struct In {
+    U w;
+    friend int m3(const In& i, const H& h) { return i.w + h.v + sum(i.w, h.v); }
+    template <class X> friend auto m4(In i, X x) -> decltype(i.w + x + T()) { return i.w + x; }
+  };
+};
+H<int> hi;
+H<int>::In<long> in;
+int use() { return m1(hi) + m2(hi, 1, 2) + (hi == hi) + (hi != hi) + (hi < hi) + m3(in, hi) + m4(in, 1); }
+";
+
+#[test]
+fn broad_cpp20_constructs_in_friends() {
+    let src = format!(
+        "{MINIMAL_INIT_LIST_STUB}{MINIMAL_STRONG_ORDERING_STUB}{BROAD_CPP20_CONSTRUCTS_BODY}"
+    );
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("broad_cpp20/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) = parse_ast_std(&src, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 6, "{label}");
+                // 6 instantiated friend decls + 2 friend function template
+                // specializations (`m2<int, int>` and `m4<int>`).
+                assert_eq!(inst_friends.len(), 8, "{label}");
+            }
+        }
+    }
+}
+
+const NESTED_OTHER_TEMPLATES: &str = "\
+template <class U> struct Other {
+  U m = U(sizeof(U) + 1);
+  using arr = U[sizeof(U) + 2];
+  friend bool operator==(const Other& a, const Other& b) { return a.m + 0 == b.m + 0; }
+  template <class V> friend auto mix(Other o, V v) -> decltype(o.m + v) { return o.m + v; }
+  static constexpr int K = sizeof(U) * 2;
+};
+template <class U> int deflt(U u, int k = sizeof(U) + 3, Other<U> o = Other<U>()) { return u + k + o.m; }
+template <class U> constexpr U twice(U u) { return u + u; }
+template <class U> struct Agg { U a = twice(U(2)); U b{sizeof(U)}; };
+template <class T> struct H {
+  T v;
+  friend int nf(const H& h) {
+    Other<T> o1, o2;
+    typename Other<T>::arr a = {};
+    Agg<T> g{};
+    int k[Other<T>::K + twice(1)];
+    return (o1 == o2) + deflt(h.v) + deflt<long>(1) + mix(o1, 2L) + a[0] + g.a + (int)sizeof(k);
+  }
+  friend auto nh(const H& h, Other<T> o = Other<T>()) -> decltype(mix(o, h.v)) { return mix(o, h.v); }
+};
+H<int> hi;
+int use() { return nf(hi) + nh(hi); }
+";
+
+#[test]
+fn nested_other_template_instantiations_do_not_leak() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("nested_other/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) =
+                    parse_ast_std(NESTED_OTHER_TEMPLATES, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 4, "{label}");
+                // 6 instantiated friend decls (`Other<int>`, `Other<long>`,
+                // `H<int>`) + `mix<long>` + `mix<int>` specializations.
+                assert_eq!(inst_friends.len(), 8, "{label}");
+            }
+        }
+    }
+}
+
+const SYNTHESIZED_WITHOUT_PATTERN_EXPR: &str = "\
+struct Str { Str(); Str(const Str&); ~Str(); int n; };
+Str sarr[3];
+template <class T> struct H {
+  T v;
+  friend void z1(H) { T t; }
+  friend void z2(H h) { T t; T u = t; T w(h.v); T x{}; }
+  friend int z3(H) { int s = 0; for (T e : sarr) s += e.n; return s; }
+  friend T z4(H h) { return h.v; }
+  friend void z5(H h, T d = T()) { }
+};
+H<Str> hs;
+void use() { z1(hs); z2(hs); z3(hs); z4(hs); z5(hs); }
+";
+
+#[test]
+fn synthesized_expressions_without_pattern_counterpart() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("synth_noexpr/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) =
+                    parse_ast_std(SYNTHESIZED_WITHOUT_PATTERN_EXPR, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 5, "{label}");
+                assert_eq!(inst_friends.len(), 5, "{label}");
+
+                let synth_count = inst_friends
+                    .iter()
+                    .flat_map(|&fd| ast.decl_reachable_exprs(fd))
+                    .filter(|r| r.is_copy && r.copy_origin.is_none())
+                    .count();
+                assert!(
+                    synth_count >= 2,
+                    "{label}: expected synthesized default-constructor/range-for copies, got {synth_count}"
+                );
+            }
+        }
+    }
+}
+
+const FRIEND_REDECL_SPEC_AND_NONTEMPLATE_CLASS: &str = "\
+template <class T> struct H;
+int nf(const H<int>&) noexcept(sizeof(int) > 2);
+template <class T> struct H {
+  T v;
+  friend int nf(const H&) noexcept(sizeof(T) > 2);
+  template <class U> friend int tf(const H& h, U u) { T t = u; U w{}; return t + h.v + w; }
+  friend int da(const H& h, T d = T(3)) noexcept(noexcept(T(h.v))) { return d + h.v; }
+};
+H<int> hi;
+int nf(const H<int>& h) noexcept(sizeof(int) > 2) { return h.v; }
+
+struct NonTmpl {
+  int v;
+  template <class U> friend int nt_tf(const NonTmpl& n, U u) { U w{}; return n.v + static_cast<int>(u + w); }
+};
+
+int use() {
+  NonTmpl n{1};
+  return nf(hi) + tf(hi, 2L) + da(hi) + nt_tf(n, 3L);
+}
+";
+
+#[test]
+fn friend_redecl_template_spec_and_nontemplate_class_friend_template() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("redecl_spec/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) = parse_ast_std(
+                    FRIEND_REDECL_SPEC_AND_NONTEMPLATE_CLASS,
+                    std_ver,
+                    compat,
+                    written_refs,
+                );
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                // 3 pattern friends in H + 1 written friend function template in NonTmpl.
+                assert_eq!(pat_friends.len(), 4, "{label}");
+                // 3 instantiated friend decls in H<int> + `tf<long>` + `nt_tf<long>`.
+                assert_eq!(inst_friends.len(), 5, "{label}");
             }
         }
     }

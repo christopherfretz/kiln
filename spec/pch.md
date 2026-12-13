@@ -509,10 +509,12 @@ Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
 diagnostic id, which changes only the schema hash.
 
 Version 329 (WP-5216) adds `ColdExprData::copy_origin` (`ColdMap<ExprId,
-ExprId>`) to `ExprArena` carrying root copy-origin provenance for expressions
-rebuilt from a pattern friend (spec/ast.md §5.1, §23.4.2). Restored snapshots
-validate that every `(copy, orig)` entry is in-bounds, non-self (`copy !=
-orig`), and non-transitive (`!copy_origin.contains(orig)`).
+ExprId>`) to `ExprArena` carrying settled root copy-origin provenance for
+expressions built during friend instantiation (spec/ast.md §5.1, §23.4.2;
+self-edge `(e, e)` encodes a synthesized copy without a pattern original,
+`Ast::is_friend_copy(e) == true` and `Ast::copy_origin(e) == None`). Restored
+snapshots validate that every `(copy, orig)` entry is in-bounds and
+non-transitive (`orig == copy || !copy_origin.contains(orig)`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

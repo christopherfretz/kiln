@@ -791,24 +791,26 @@ inline Host<int> g_hi;
                     }
                     for r in ast.decl_reachable_exprs(d) {
                         assert_eq!(r.copy_origin, ast.copy_origin(r.expr));
-                        assert_eq!(r.is_copy, r.copy_origin.is_some());
+                        assert_eq!(r.is_copy, ast.is_friend_copy(r.expr));
                         if let Some(orig) = r.copy_origin {
+                            assert!(r.is_copy);
                             assert!(pat_exprs.contains(&orig));
-                            assert!(ast.copy_origin(orig).is_none());
+                            assert!(!ast.is_friend_copy(orig));
                             match ast.exprs.get(r.expr).kind() {
                                 ExprKind::DependentScopeDeclRefExpr => dep_ref_copies += 1,
                                 ExprKind::BinaryOperator => binop_copies += 1,
                                 _ => {}
                             }
-                        } else {
+                        } else if !r.is_copy {
                             assert!(pat_exprs.contains(&r.expr));
                         }
                     }
                 }
                 for p in ast.written_refs.pattern_node_entries(ast) {
-                    assert_eq!(p.is_copy, p.copy_origin.is_some());
+                    assert_eq!(p.is_copy, ast.written_refs.pattern_node_is_copy(ast, p.node));
                     if let Some(e) = p.node.expr() {
                         assert_eq!(p.copy_origin, ast.copy_origin(e));
+                        assert_eq!(p.is_copy, ast.is_friend_copy(e));
                     }
                 }
                 *observed_c.lock().unwrap() =
@@ -830,6 +832,167 @@ inline Host<int> g_hi;
             observed.lock().unwrap().take(),
             Some((3, 6, 6, 2)),
             "compat={compat}: restored AST copy-origin counts"
+        );
+    }
+}
+
+/// WP-5216: a friend class instantiated in the PCH header whose hidden-friend
+/// body (with synthesized condition-variable expressions) and friend function
+/// template specialization are instantiated in the consumer TU settles cleanly
+/// on the restored AST with zero unaccounted nodes and zero orphaned entries.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn friend_copy_origin_consumer_body_survives_real_pch_restore() {
+    use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind};
+    use std::collections::BTreeSet;
+
+    struct BufWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Write for BufWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let header = r"
+template <class T> struct Box {
+  T v;
+  friend int run_box(const Box& b) {
+    int s = 0;
+    while (T w = 0) s += w;
+    T t{b.v};
+    return s + t;
+  }
+  template <class U>
+  friend int add_box(const Box& b, U u) {
+    T x = b.v;
+    return x + static_cast<int>(u);
+  }
+};
+inline Box<int> g_bi{1};
+";
+    let consumer = r"
+int use_boxes() {
+  Box<long> b2{2};
+  return run_box(g_bi) + add_box(g_bi, 3L) + run_box(b2);
+}
+";
+
+    for compat in [19, 22] {
+        let dir = std::env::temp_dir()
+            .join(format!("kiln-pch-friend-body-{}-{compat}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hdr = dir.join("h.h");
+        let pch = dir.join("h.h.pch");
+        let src = dir.join("m.cpp");
+        std::fs::write(&hdr, header).unwrap();
+        std::fs::write(&src, consumer).unwrap();
+        let compat_flag = format!("-fclang-compat={compat}");
+
+        let build_argv: Vec<String> = vec![
+            "-std=c++20".into(),
+            compat_flag.clone(),
+            "-x".into(),
+            "c++-header".into(),
+            "-fkiln-written-refs".into(),
+            "-fkiln-written-ref-keys".into(),
+            hdr.to_string_lossy().into_owned(),
+            "-o".into(),
+            pch.to_string_lossy().into_owned(),
+        ];
+        let build_io = crate::Io {
+            stdout: Box::new(std::io::sink()),
+            stderr: crate::SharedWriter::new(Vec::new()),
+            stdin: Box::new(std::io::empty()),
+        };
+        assert_eq!(crate::run_as("kiln++", &build_argv, build_io), 0, "compat={compat} pch build");
+
+        let use_argv: Vec<String> = vec![
+            "-std=c++20".into(),
+            compat_flag,
+            "-v".into(),
+            "-fkiln-pch-snapshot=load".into(),
+            "-fkiln-written-refs".into(),
+            "-fkiln-written-ref-keys".into(),
+            "-include-pch".into(),
+            pch.to_string_lossy().into_owned(),
+            "-fsyntax-only".into(),
+            src.to_string_lossy().into_owned(),
+        ];
+        let observed = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let observed_c = observed.clone();
+        OBSERVER.with(|o| {
+            *o.borrow_mut() = Some(Box::new(move |ast: &mut Ast, _: &SourceManager, _| {
+                for e in ast.unreachable_exprs() {
+                    assert!(!ast.is_friend_copy(e), "orphaned friend copy on restored PCH AST");
+                }
+                let mut pat_exprs = BTreeSet::new();
+                let mut inst_roots = Vec::new();
+                for d in ast.decls.ids() {
+                    let n = ast.decls.get(d);
+                    if n.kind() == DeclKind::Friend {
+                        let Some(c) = n.ctx() else { continue };
+                        if ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX) {
+                            for r in ast.decl_reachable_exprs(d) {
+                                assert!(!r.is_copy);
+                                pat_exprs.insert(r.expr);
+                            }
+                        } else if ast.spec_info(c).is_some() || ast.instantiated_from(c).is_some() {
+                            inst_roots.push(d);
+                        }
+                    } else if n.kind() == DeclKind::Function
+                        && let Some((_, info)) = ast.spec_info(d)
+                        && ast
+                            .template_info(info.template)
+                            .and_then(|ti| ti.pattern)
+                            .map(|p| ast.definition(p).unwrap_or(p))
+                            .is_some_and(|p| ast.decls.get(p).misc().friend() != FriendKind::None)
+                    {
+                        inst_roots.push(d);
+                    }
+                }
+                let mut copies = 0usize;
+                let mut synth = 0usize;
+                for &d in &inst_roots {
+                    for r in ast.decl_reachable_exprs(d) {
+                        assert_eq!(r.copy_origin, ast.copy_origin(r.expr));
+                        assert_eq!(r.is_copy, ast.is_friend_copy(r.expr));
+                        if let Some(orig) = r.copy_origin {
+                            assert!(r.is_copy);
+                            assert!(pat_exprs.contains(&orig));
+                            assert!(!ast.is_friend_copy(orig));
+                            copies += 1;
+                        } else if r.is_copy {
+                            synth += 1;
+                        } else {
+                            assert!(pat_exprs.contains(&r.expr), "unaccounted non-copy");
+                        }
+                    }
+                }
+                *observed_c.lock().unwrap() = Some((inst_roots.len(), copies, synth));
+            }));
+        });
+        let err_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let use_io = crate::Io {
+            stdout: Box::new(std::io::sink()),
+            stderr: crate::SharedWriter::new(BufWriter(err_buf.clone())),
+            stdin: Box::new(std::io::empty()),
+        };
+        let rc = crate::run_as("kiln++", &use_argv, use_io);
+        let stderr = String::from_utf8_lossy(&err_buf.lock().unwrap()).into_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(rc, 0, "compat={compat} pch load failed:\n{stderr}");
+        assert!(stderr.contains("snapshot matches; restoring it"), "compat={compat}:\n{stderr}");
+        let (roots, copies, synth) = observed.lock().unwrap().take().unwrap();
+        assert_eq!(roots, 5, "compat={compat}: 2x2 inst friends + add_box<long>");
+        assert!(copies > 0, "compat={compat}: expected pattern-backed copies");
+        assert!(
+            synth >= 2,
+            "compat={compat}: expected synthesized condition-var copies, got {synth}"
         );
     }
 }

@@ -3546,8 +3546,6 @@ impl Substituter<'_, '_, '_> {
             } else {
                 lbrace
             };
-        sub.record_copy_origins =
-            sub.sema.ast.decls.get(pdef).misc().friend() != kiln_ast::decl::FriendKind::None;
         sub.map_params(&pp, &fp);
         // An out-of-line definition's own written types.
         sub.redecl_written_types(f, pdef);

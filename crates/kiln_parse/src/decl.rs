@@ -209,12 +209,17 @@ impl Parser<'_, '_> {
             "Sema.nttp_resolve leaked after end-of-TU instantiations"
         );
         drop(pending);
+        // Settle friend copy-origin provenance once end-of-TU instantiations
+        // finish (spec/ast.md §5.1, §23.4.2; WP-5216).
+        self.s.settle_friend_copies();
         // Then clang's `ActOnEndOfTranslationUnit` checks (delegating
         // constructor cycles), after the pending instantiations as there.
         self.s.act_on_end_of_translation_unit();
         // Opt-in: every static variable's initialization and destruction
         // kinds, once nothing more is instantiated (spec/ast.md §25).
         self.s.record_static_init_facts();
+        // Idempotent settle in case end-of-TU checks instantiated anything.
+        self.s.settle_friend_copies();
         // The written-ref keys that wait on a late charge are settled
         // once nothing more is parsed or instantiated (spec/ast.md
         // §18.14.11, WP-5121).

@@ -2216,11 +2216,13 @@ pub struct PatternNodeEntry {
     pub node: PatternNode,
     /// The written-reference entry linked to `node`.
     pub entry: WrittenRefId,
-    /// True when `node` carries an expression copied during friend
-    /// instantiation (equivalently `self.copy_origin.is_some()`).
+    /// True when `node` carries an expression created during friend
+    /// instantiation (with or without a pattern original;
+    /// [`crate::Ast::is_friend_copy`]).
     pub is_copy: bool,
-    /// When `is_copy` is true, the root original expression in the pattern
-    /// friend; `None` otherwise.
+    /// When `is_copy` is true and a written pattern expression exists, the
+    /// root original expression in the pattern friend; `None` for a written
+    /// original or a synthesized friend copy without a pattern expression.
     pub copy_origin: Option<ExprId>,
 }
 
@@ -5149,11 +5151,12 @@ impl WrittenRefs {
         node.expr().and_then(|e| ast.copy_origin(e))
     }
 
-    /// True when `node` holds an expression copied during friend instantiation
-    /// (spec/ast.md §18.9.4, §23.4.2; WP-5216).
+    /// True when `node` holds an expression created during friend
+    /// instantiation ([`crate::Ast::is_friend_copy`]; spec/ast.md §18.9.4,
+    /// §23.4.2; WP-5216).
     #[inline]
     pub fn pattern_node_is_copy(&self, ast: &crate::Ast, node: PatternNode) -> bool {
-        self.pattern_node_copy_origin(ast, node).is_some()
+        node.expr().is_some_and(|e| ast.is_friend_copy(e))
     }
 
     /// Every pattern node and its entry annotated with
@@ -5164,8 +5167,9 @@ impl WrittenRefs {
         ast: &'a crate::Ast,
     ) -> impl Iterator<Item = PatternNodeEntry> + 'a {
         self.pattern_nodes().map(move |(node, entry)| {
+            let is_copy = node.expr().is_some_and(|e| ast.is_friend_copy(e));
             let copy_origin = node.expr().and_then(|e| ast.copy_origin(e));
-            PatternNodeEntry { node, entry, is_copy: copy_origin.is_some(), copy_origin }
+            PatternNodeEntry { node, entry, is_copy, copy_origin }
         })
     }
 

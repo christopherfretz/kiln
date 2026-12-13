@@ -1671,11 +1671,11 @@ pub struct ColdExprData {
     /// preprocessor). Single-token literals are absent (their one location is
     /// the node's own `loc`).
     pub string_token_locs: ColdMap<ExprId, ListId>,
-    /// For an expression copied during friend instantiation (such as a
-    /// dependent operand in a friend's template head, return type, parameter
-    /// type, exception specification, qualifier, or head constraint), the
-    /// root original [`ExprId`] in the pattern friend (spec/ast.md §5.1,
-    /// §23.4.2; WP-5216). Never contains self-edges or transitive chains.
+    /// For an expression created during friend instantiation, either the root
+    /// original [`ExprId`] in the pattern friend (`orig != key`) or a self-edge
+    /// (`orig == key`) for a synthesized friend-instantiation copy with no
+    /// written pattern expression (spec/ast.md §5.1, §23.4.2; WP-5216). Never
+    /// contains transitive chains; populated post-TU by friend-copy settling.
     pub copy_origin: ColdMap<ExprId, ExprId>,
 }
 
@@ -3317,29 +3317,73 @@ impl ExprArena {
         if let Some(&x) = cold.string_token_locs.get(e) {
             let _ = cold.string_token_locs.insert(id, x);
         }
-        if let Some(&x) = cold.copy_origin.get(e) {
-            let _ = cold.copy_origin.insert(id, x);
-        }
+    }
+
+    /// True if `e` was created during friend instantiation — either with a
+    /// root original in the pattern friend (`copy_origin(e) == Some(orig)`) or
+    /// as a synthesized copy with no pattern expression (`copy_origin(e) ==
+    /// None`; spec/ast.md §5.1, §23.4.2; WP-5216).
+    #[inline]
+    pub fn is_friend_copy(&self, e: ExprId) -> bool {
+        !self.cold.copy_origin.is_empty() && self.cold.copy_origin.contains(e)
     }
 
     /// The root original expression in a pattern friend that `e` was copied
-    /// from during friend instantiation ([`ColdExprData::copy_origin`];
-    /// spec/ast.md §5.1, §23.4.2; WP-5216).
+    /// from during friend instantiation, or `None` for a written original or a
+    /// synthesized friend copy with no pattern expression (distinguished by
+    /// [`Self::is_friend_copy`]; spec/ast.md §5.1, §23.4.2; WP-5216).
     #[inline]
     pub fn copy_origin(&self, e: ExprId) -> Option<ExprId> {
+        if self.cold.copy_origin.is_empty() {
+            return None;
+        }
+        self.cold.copy_origin.get(e).copied().filter(|&o| o != e)
+    }
+
+    /// The raw entry in [`ColdExprData::copy_origin`] for serialization, where
+    /// a self-edge (`Some(e)`) encodes a synthesized friend copy without a
+    /// pattern original (WP-5216).
+    #[inline]
+    pub fn raw_copy_origin(&self, e: ExprId) -> Option<ExprId> {
         if self.cold.copy_origin.is_empty() {
             return None;
         }
         self.cold.copy_origin.get(e).copied()
     }
 
-    /// Records that `copy` is a copy of `origin` created during friend
-    /// instantiation, collapsing any transitive chain to `origin`'s root
-    /// original and ignoring self-edges (`copy == root`).
-    pub fn record_copy_origin(&mut self, copy: ExprId, origin: ExprId) {
-        let root = self.copy_origin(origin).unwrap_or(origin);
-        if copy != root {
-            let _ = self.cold.copy_origin.insert(copy, root);
+    /// Records friend-copy provenance on `copy` during end-of-TU settling:
+    /// `Some(origin)` collapses any transitive chain to `origin`'s root
+    /// original (or marks `copy` synthesized if `origin` itself is a
+    /// synthesized copy), and `None` records a synthesized copy with no
+    /// pattern expression via a self-edge (spec/ast.md §5.1, §23.4.2; WP-5216).
+    pub fn record_copy_origin(&mut self, copy: ExprId, origin: Option<ExprId>) {
+        match origin {
+            Some(orig) => {
+                if self.cold.copy_origin.get(orig) == Some(&orig) {
+                    let _ = self.cold.copy_origin.insert(copy, copy);
+                } else {
+                    let root = self.copy_origin(orig).unwrap_or(orig);
+                    if copy != root {
+                        let _ = self.cold.copy_origin.insert(copy, root);
+                    }
+                }
+            }
+            None => {
+                let _ = self.cold.copy_origin.insert(copy, copy);
+            }
+        }
+    }
+
+    /// Restores a validated `(copy, raw_origin)` entry from a BMI module image
+    /// (allowing `raw_origin == copy` for a synthesized friend copy; WP-5216).
+    pub fn restore_copy_origin(&mut self, copy: ExprId, raw_origin: ExprId) {
+        if copy == raw_origin {
+            let _ = self.cold.copy_origin.insert(copy, copy);
+        } else {
+            let root = self.copy_origin(raw_origin).unwrap_or(raw_origin);
+            if copy != root {
+                let _ = self.cold.copy_origin.insert(copy, root);
+            }
         }
     }
 
@@ -4621,10 +4665,9 @@ impl ExprArena {
         }
         let max_expr = nodes.len() - 1;
         for (copy, &orig) in cold.copy_origin.iter() {
-            if copy == orig
-                || copy.index() as usize > max_expr
+            if copy.index() as usize > max_expr
                 || orig.index() as usize > max_expr
-                || cold.copy_origin.contains(orig)
+                || (orig != copy && cold.copy_origin.contains(orig))
             {
                 return Err("bad expression copy origin");
             }
@@ -4749,16 +4792,27 @@ mod copy_origin_tests {
         let a = mk(&mut arena);
         let b = mk(&mut arena);
         let c = mk(&mut arena);
+        let d = mk(&mut arena);
 
-        // Self-edge ignored.
-        arena.record_copy_origin(a, a);
+        // Same-id origin is ignored (never promotes an original to synthesized).
+        arena.record_copy_origin(a, Some(a));
+        assert!(!arena.is_friend_copy(a));
         assert_eq!(arena.copy_origin(a), None);
 
         // b -> a, c -> b collapses c directly to a.
-        arena.record_copy_origin(b, a);
-        arena.record_copy_origin(c, b);
+        arena.record_copy_origin(b, Some(a));
+        arena.record_copy_origin(c, Some(b));
+        assert!(arena.is_friend_copy(b));
+        assert!(arena.is_friend_copy(c));
         assert_eq!(arena.copy_origin(b), Some(a));
         assert_eq!(arena.copy_origin(c), Some(a));
+        assert!(arena.check_restored().is_ok());
+
+        // Synthesized copy without pattern original (self-edge sentinel).
+        arena.record_copy_origin(d, None);
+        assert!(arena.is_friend_copy(d));
+        assert_eq!(arena.copy_origin(d), None);
+        assert_eq!(arena.raw_copy_origin(d), Some(d));
         assert!(arena.check_restored().is_ok());
 
         // Injecting a raw transitive edge fails check_restored.
@@ -4766,11 +4820,14 @@ mod copy_origin_tests {
         let _ = arena.cold.copy_origin.insert(c, b);
         assert!(arena.check_restored().is_err());
 
-        // Restoring c -> a and injecting a raw self-edge fails check_restored.
+        // Pointing a copy at a synthesized self-edge also fails check_restored.
+        arena.cold.copy_origin.remove(c);
+        let _ = arena.cold.copy_origin.insert(c, d);
+        assert!(arena.check_restored().is_err());
+
+        // Restoring c -> a passes check_restored.
         arena.cold.copy_origin.remove(c);
         let _ = arena.cold.copy_origin.insert(c, a);
         assert!(arena.check_restored().is_ok());
-        let _ = arena.cold.copy_origin.insert(a, a);
-        assert!(arena.check_restored().is_err());
     }
 }

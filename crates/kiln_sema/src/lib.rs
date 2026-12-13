@@ -323,6 +323,7 @@ pub(crate) struct SemaExprRollbackMark {
     misaligned: usize,
     braced_args: usize,
     friend_cmp_constraints: usize,
+    friend_copy_pairs: usize,
     conv_walk_stack: usize,
     inherited_defaults: usize,
     designator_rewarn: usize,
@@ -991,6 +992,10 @@ pub struct Sema<'a, 'sm> {
     /// compares instead ([temp.over.link]/6; clang's
     /// `AreConstraintExpressionsEqual`, WP-446).
     pub(crate) friend_cmp_constraints: kiln_source::fx::FxHashMap<ExprId, ExprId>,
+    /// Transient friend copy-origin roots and exact `(new, pattern)` pairs
+    /// collected during friend instantiation and settled at end of TU
+    /// (spec/ast.md §5.1, §23.4.2; WP-5216).
+    pub(crate) friend_copy: templ::friend_copy::FriendCopyState,
     /// Deferred inputs for lazily populating `friend_cmp_constraints` only if
     /// redeclaration matching actually encounters a prior candidate with
     /// non-identical constraints ([temp.friend], [temp.constr.decl]; WP-4386).
@@ -1968,6 +1973,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             instantiating_friend_template: false,
             delayed_bodies: kiln_source::fx::FxHashSet::default(),
             friend_cmp_constraints: kiln_source::fx::FxHashMap::default(),
+            friend_copy: templ::friend_copy::FriendCopyState::default(),
             pending_friend_cmp: None,
             friend_template_apart: false,
             constinit_locs: kiln_source::fx::FxHashMap::default(),
@@ -2834,6 +2840,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             misaligned: self.misaligned.len(),
             braced_args: self.braced_args.len(),
             friend_cmp_constraints: self.friend_cmp_constraints.len(),
+            friend_copy_pairs: self.friend_copy.pairs.len(),
             conv_walk_stack: self.conv_walk_stack.len(),
             inherited_defaults: self.inherited_defaults.len(),
             designator_rewarn: self.designator_rewarn.len(),
@@ -2933,6 +2940,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.ovl.forget_expr_range(first, last, limit);
         self.templ.forget_expr_range(first, last);
         self.inst.forget_expr_range(&mark.inst, first, last, limit);
+        self.friend_copy.pairs.truncate(mark.friend_copy_pairs);
         for raw in first..=last {
             let e = ExprId::new(raw);
             if !self.odr_implicit_refs.is_empty() {
@@ -3310,6 +3318,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             modules: _,
             bmi,
             declspec_nulls: _,
+            friend_copy,
         } = self;
         ast.assert_no_dangling_expr_ids(limit);
         if let Some(o) = oven.as_deref() {
@@ -3377,6 +3386,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             assert!(
                 k.index() <= limit && v.index() <= limit,
                 "dangling ExprId ({k:?}, {v:?}) in Sema::friend_cmp_constraints"
+            );
+        }
+        for &(new_e, pat_e) in &friend_copy.pairs {
+            assert!(
+                new_e.index() <= limit && pat_e.index() <= limit,
+                "dangling ExprId ({new_e:?}, {pat_e:?}) in Sema::friend_copy.pairs"
             );
         }
         if let Some(e) = pending_friend_cmp.as_ref().and_then(|p| p.req) {

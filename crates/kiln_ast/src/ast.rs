@@ -3352,38 +3352,37 @@ impl Ast {
         self.exprs.string_token_locs(e, &self.lists)
     }
 
+    /// True if `expr` was created during friend instantiation — either with a
+    /// root original in the pattern friend ([`Self::copy_origin`] returns
+    /// `Some(orig)`) or as a synthesized copy with no pattern expression
+    /// ([`Self::copy_origin`] returns `None`; spec/ast.md §5.1, §23.4.2;
+    /// WP-5216). Populated post-TU once friend copies are settled.
+    #[inline]
+    pub fn is_friend_copy(&self, expr: ExprId) -> bool {
+        self.exprs.is_friend_copy(expr)
+    }
+
     /// If `expr` is a copy of a written pattern expression created during
-    /// friend instantiation (such as a dependent operand in an instantiated
-    /// friend's template head, return type, parameter type, exception
-    /// specification, qualifier, or head constraint), returns the root
-    /// original [`ExprId`] in the pattern friend (spec/ast.md §5.1, §23.4.2;
-    /// WP-5216).
+    /// friend instantiation, returns the root original [`ExprId`] in the
+    /// pattern friend; returns `None` for a written original or a synthesized
+    /// friend copy with no pattern expression (distinguished by
+    /// [`Self::is_friend_copy`]; spec/ast.md §5.1, §23.4.2; WP-5216).
     ///
-    /// Always points directly to the root original (never to a different
-    /// declaration's operand and never transitively to an intermediate copy).
-    /// Subexpressions rebuilt with their own written counterpart in the
-    /// pattern (such as resolved call callees and rebuilt `InitListExpr`
-    /// operands) point to that counterpart; genuinely synthesized implicit
-    /// wrappers (`ImplicitCastExpr`, `ConstantExpr`, `MaterializeTemporaryExpr`)
-    /// inherit the wrapped operand's `copy_origin` (or the enclosing
-    /// substituted expression's `copy_origin` when none exists).
+    /// Populated post-TU once friend copies are settled. Always points
+    /// directly to the root original (never to a different declaration's
+    /// operand and never transitively to an intermediate copy).
     #[inline]
     pub fn copy_origin(&self, expr: ExprId) -> Option<ExprId> {
         self.exprs.copy_origin(expr)
     }
 
-    /// Records `origin` (collapsed to its root original) as the friend-copy
-    /// origin of `copy` (spec/ast.md §5.1, §23.4.2; WP-5216).
+    /// Records friend-copy provenance on `copy` during end-of-TU settling:
+    /// `Some(origin)` collapses any transitive chain to `origin`'s root
+    /// original, and `None` marks `copy` as a synthesized friend copy without
+    /// a pattern original (spec/ast.md §5.1, §23.4.2; WP-5216).
     #[inline]
-    pub fn record_copy_origin(&mut self, copy: ExprId, origin: ExprId) {
+    pub fn record_copy_origin(&mut self, copy: ExprId, origin: Option<ExprId>) {
         self.exprs.record_copy_origin(copy, origin);
-    }
-
-    /// Clears any recorded friend-copy origin on `expr` (e.g. for a transient
-    /// callee shell replaced during overload resolution; WP-5216).
-    #[inline]
-    pub fn clear_copy_origin(&mut self, expr: ExprId) {
-        let _ = self.exprs.cold.copy_origin.remove(expr);
     }
 }
 

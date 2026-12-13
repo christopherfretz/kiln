@@ -573,7 +573,6 @@ impl Substituter<'_, '_, '_> {
         };
         let reads = self.sema.begin_written_var_init_reads(Some(v));
         let claimant = self.sema.enter_written_tl_claimant(v);
-        let init_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
         let i = self.initializer(init, style);
         self.sema.written_tl_claimant = claimant;
         let depth = self.sema.inst.stack.len();
@@ -589,27 +588,6 @@ impl Substituter<'_, '_, '_> {
                 None => s.act_on_uninit(v),
             });
             self.sema.written_tl_claimant = claimant;
-            if let Some(before) = init_before
-                && let Some(built) = self.sema.ast.decls.var(v).and_then(|x| x.init)
-            {
-                let pat = self.without_cleanups(init);
-                match self.sema.ast.exprs.get(pat).kind() {
-                    kiln_ast::expr::ExprKind::InitListExpr => {
-                        self.stamp_rebuilt_init_list(built, pat, before);
-                    }
-                    kiln_ast::expr::ExprKind::ParenListExpr
-                    | kiln_ast::expr::ExprKind::CXXParenListInitExpr => {
-                        self.stamp_rebuilt_paren_list(built, pat, before);
-                    }
-                    _ => {}
-                }
-                if built != init
-                    && built.index() as usize > before
-                    && self.sema.ast.exprs.copy_origin(built).is_none()
-                {
-                    self.record_expr_copy_origin(built, init, before);
-                }
-            }
             self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
                 let concrete = self.sema.ast.decls.var(v).and_then(|x| x.init);
@@ -1260,17 +1238,9 @@ impl Substituter<'_, '_, '_> {
             // invalid one drops the member ([temp.inst]/3, clang
             // `InstantiateExplicitSpecifier`), the declaration then sees
             // the converted constant.
-            let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
             match self.constant_operand(e).map(|e| (e, self.sema.resolve_explicit(e))) {
                 Ok((r, Ok(None))) => ds.explicit_expr = Some(r),
-                Ok((_, Ok(Some((c, _))))) => {
-                    if let Some(before) = before
-                        && c != e
-                    {
-                        self.record_expr_copy_origin(c, e, before);
-                    }
-                    ds.explicit_expr = Some(c);
-                }
+                Ok((_, Ok(Some((c, _))))) => ds.explicit_expr = Some(c),
                 Ok((_, Err(()))) | Err(_) => {
                     self.forget_pattern_params(d);
                     return Err(SubstFail);
@@ -3009,9 +2979,28 @@ impl Substituter<'_, '_, '_> {
 
     /// A friend declaration of the pattern ([temp.friend]).
     pub(crate) fn friend_decl(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
-        let saved_copy = std::mem::replace(&mut self.record_copy_origins, true);
+        let wms = self.sema.friend_copy_watermarks();
+        let decls_before = self.sema.decl_count();
+        let cur_class = self.sema.current_class().map(|c| c.record);
+        self.sema.friend_copy.friend_decl_depths.push(self.sema.inst.stack.frames.len());
         let r = self.friend_decl_inner(d);
-        self.record_copy_origins = saved_copy;
+        let _ = self.sema.friend_copy.friend_decl_depths.pop();
+        let mut roots: Vec<DeclId> = Vec::new();
+        if let Ok(Some(fd)) = r {
+            roots.push(fd);
+        }
+        for i in (decls_before + 1)..=self.sema.decl_count() {
+            let fd = DeclId::new(i);
+            if self.sema.kind_of(fd) == DeclKind::Friend
+                && self.sema.ast.decls.get(fd).ctx() == cur_class
+                && !roots.contains(&fd)
+            {
+                roots.push(fd);
+            }
+        }
+        for fd in roots {
+            self.sema.note_friend_copy_root(fd, d, wms);
+        }
         r
     }
 

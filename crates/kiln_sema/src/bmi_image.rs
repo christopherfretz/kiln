@@ -262,7 +262,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `deferred_default_uses`: `((copy_sec, copy_idx), (orig_sec, orig_idx))` rows
 /// in strictly ascending `(copy_sec, copy_idx)` order carrying
 /// `ColdExprData::copy_origin` across `bodies.exprs` (`sec == 0`) and
-/// `texprs[sec - 1].exprs` (`sec > 0`).
+/// `texprs[sec - 1].exprs` (`sec > 0`); a self-edge (`orig == copy`) encodes
+/// a synthesized friend copy without a pattern original.
 pub(crate) const IMAGE_VERSION: u32 = 209;
 
 /// "None" in an index or offset field.
@@ -3301,10 +3302,12 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
         return bad("copy origin rows not ascending");
     }
     for &(copy_loc, orig_loc) in &img.copy_origins {
-        if !copy_loc_ok(copy_loc) || !copy_loc_ok(orig_loc) || copy_loc == orig_loc {
+        if !copy_loc_ok(copy_loc) || !copy_loc_ok(orig_loc) {
             return bad("bad copy origin expression");
         }
-        if img.copy_origins.binary_search_by_key(&orig_loc, |&(c, _)| c).is_ok() {
+        if orig_loc != copy_loc
+            && img.copy_origins.binary_search_by_key(&orig_loc, |&(c, _)| c).is_ok()
+        {
             return bad("transitive copy origin");
         }
     }
@@ -5887,9 +5890,14 @@ impl Writer<'_, '_, '_> {
         }
         let mut out: Vec<CopyOriginRow> = Vec::new();
         for (&e, &idx) in self.bs.body_expr_map() {
-            if let Some(orig) = self.s.ast.exprs.copy_origin(e) {
-                let Some(&orig_loc) = orig_loc_of.get(&orig) else {
-                    return Err("a copied expression without its origin");
+            if let Some(raw_orig) = self.s.ast.exprs.raw_copy_origin(e) {
+                let orig_loc = if raw_orig == e {
+                    (0, idx)
+                } else {
+                    let Some(&loc) = orig_loc_of.get(&raw_orig) else {
+                        return Err("a copied expression without its origin");
+                    };
+                    loc
                 };
                 out.push(((0, idx), orig_loc));
             }
@@ -5897,9 +5905,14 @@ impl Writer<'_, '_, '_> {
         for (sec_i, pairs) in self.bs.texpr_exprs.iter().enumerate() {
             let sec = sec_i as u32 + 1;
             for &(e, idx) in pairs {
-                if let Some(orig) = self.s.ast.exprs.copy_origin(e) {
-                    let Some(&orig_loc) = orig_loc_of.get(&orig) else {
-                        return Err("a copied expression without its origin");
+                if let Some(raw_orig) = self.s.ast.exprs.raw_copy_origin(e) {
+                    let orig_loc = if raw_orig == e {
+                        (sec, idx)
+                    } else {
+                        let Some(&loc) = orig_loc_of.get(&raw_orig) else {
+                            return Err("a copied expression without its origin");
+                        };
+                        loc
                     };
                     out.push(((sec, idx), orig_loc));
                 }
@@ -7822,7 +7835,7 @@ impl Sema<'_, '_> {
             };
             if let (Some(copy_e), Some(orig_e)) = (resolve(self, copy_loc), resolve(self, orig_loc))
             {
-                self.ast.record_copy_origin(copy_e, orig_e);
+                self.ast.exprs.restore_copy_origin(copy_e, orig_e);
             }
         }
         // A section initializer instantiated while the records were read
@@ -9448,20 +9461,19 @@ mod tests {
     }
 
     /// WP-5216: `copy_origins` carries strictly ascending `(copy_sec, copy_idx)`
-    /// rows pointing to valid non-self, non-transitive origins across `bodies`
-    /// (`sec == 0`) and `texprs` (`sec > 0`).
+    /// rows pointing to valid non-transitive origins (or a self-edge for a
+    /// synthesized copy without a pattern original) across `bodies` (`sec == 0`)
+    /// and `texprs` (`sec > 0`).
     #[test]
     fn copy_origins_round_trip_and_validation() {
         let img = class_template_sample();
         let ne = img.bodies.exprs.len() as u32;
         assert!(ne >= 3, "class_template_sample needs at least 3 body expressions");
         let mut ok_img = img.clone();
-        ok_img.copy_origins = vec![((0, 1), (0, 0)), ((0, 2), (0, 0))];
+        ok_img.copy_origins = vec![((0, 0), (0, 0)), ((0, 1), (0, 2))];
         assert_eq!(decode(&encode(&ok_img)), Ok(ok_img));
         let nt = img.texprs.len() as u32;
         for rows in [
-            // Self-edge.
-            vec![((0, 0), (0, 0))],
             // Out-of-bounds copy in bodies.
             vec![((0, ne), (0, 0))],
             // Out-of-bounds origin in bodies.
@@ -9475,6 +9487,8 @@ mod tests {
             vec![((0, 1), (0, 0)), ((0, 1), (0, 0))],
             // Transitive chain (2 -> 1 -> 0).
             vec![((0, 1), (0, 0)), ((0, 2), (0, 1))],
+            // Copy pointing at a synthesized self-edge (1 -> 0 -> 0).
+            vec![((0, 0), (0, 0)), ((0, 1), (0, 0))],
         ] {
             let mut bad_img = img.clone();
             bad_img.copy_origins = rows.clone();

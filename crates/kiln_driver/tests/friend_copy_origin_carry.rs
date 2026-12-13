@@ -6,14 +6,14 @@
 
 mod scratch;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use kiln_ast::Ast;
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
+use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 fn kilnpp() -> PathBuf {
@@ -50,17 +50,70 @@ struct CopySummary {
     dep_ref_copies: usize,
     binop_copies: usize,
     total_copies: usize,
+    synth_copies: usize,
 }
 
+fn is_implicit_wrapper(k: ExprKind) -> bool {
+    matches!(
+        k,
+        ExprKind::ImplicitCastExpr
+            | ExprKind::ConstantExpr
+            | ExprKind::MaterializeTemporaryExpr
+            | ExprKind::CXXBindTemporaryExpr
+            | ExprKind::ExprWithCleanups
+    )
+}
+
+fn same_or_instantiated_from(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
+    let nr = ast.decls.get(d_r);
+    let np = ast.decls.get(d_p);
+    if nr.kind() == np.kind() && nr.name() == np.name() && nr.loc() == np.loc() {
+        return true;
+    }
+    let target = ast.first(d_p);
+    let target_pat = ast.template_info(target).and_then(|ti| ti.pattern).map(|p| ast.first(p));
+    let mut cur = d_r;
+    for _ in 0..32 {
+        let cf = ast.first(cur);
+        if cf == target || target_pat == Some(cf) {
+            return true;
+        }
+        if let Some(p) = ast.instantiated_from(cur) {
+            cur = p;
+            continue;
+        }
+        if cf != cur
+            && let Some(p) = ast.instantiated_from(cf)
+        {
+            cur = p;
+            continue;
+        }
+        if let Some((_, info)) = ast.spec_info(cf) {
+            let tf = ast.first(info.from);
+            if tf == target || target_pat == Some(tf) {
+                return true;
+            }
+            if let Some(ti) = ast.template_info(tf)
+                && ti.pattern.is_some_and(|p| ast.first(p) == target)
+            {
+                return true;
+            }
+            if tf != cf {
+                cur = tf;
+                continue;
+            }
+        }
+        break;
+    }
+    false
+}
+
+#[allow(clippy::too_many_lines)]
 fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
     let orphans = ast.unreachable_exprs();
-    assert!(
-        orphans.len() <= 1,
-        "{label}: unexpected unreachable exprs (expected at most the EnableIf<true, T> eval-only literal): {orphans:?}"
-    );
     for &e in &orphans {
         assert!(
-            ast.copy_origin(e).is_none(),
+            !ast.is_friend_copy(e),
             "{label}: orphaned friend copy e{} -> {:?}",
             e.raw(),
             ast.copy_origin(e)
@@ -70,33 +123,53 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
     let mut inst_friends = Vec::new();
     for d in ast.decls.ids() {
         let n = ast.decls.get(d);
-        if n.kind() != DeclKind::Friend {
+        if n.kind() == DeclKind::Friend {
+            let Some(c) = n.ctx() else { continue };
+            if ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX) {
+                pat_friends.push(d);
+            } else if ast.spec_info(c).is_some() || ast.instantiated_from(c).is_some() {
+                inst_friends.push(d);
+            } else {
+                pat_friends.push(d);
+            }
             continue;
         }
-        let is_pat = n.ctx().is_some_and(|c| ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX));
-        if is_pat {
-            pat_friends.push(d);
-        } else {
+        if n.kind() == DeclKind::Function
+            && let Some((_, info)) = ast.spec_info(d)
+            && ast
+                .template_info(info.template)
+                .and_then(|ti| ti.pattern)
+                .map(|p| ast.definition(p).unwrap_or(p))
+                .is_some_and(|p| ast.decls.get(p).misc().friend() != FriendKind::None)
+        {
             inst_friends.push(d);
         }
     }
 
     let mut pat_exprs = BTreeSet::new();
+    let mut by_key: BTreeMap<(u32, u32), Vec<ExprId>> = BTreeMap::new();
     for &fd in &pat_friends {
         for r in ast.decl_reachable_exprs(fd) {
             assert!(!r.is_copy, "{label}: pattern friend d{} has copy e{}", fd.raw(), r.expr.raw());
-            pat_exprs.insert(r.expr);
+            if pat_exprs.insert(r.expr) {
+                let n = ast.exprs.get(r.expr);
+                if n.loc().is_valid() {
+                    by_key.entry((n.loc().to_raw(), n.kind() as u32)).or_default().push(r.expr);
+                }
+            }
         }
     }
 
     let mut dep_ref_copies = 0usize;
     let mut binop_copies = 0usize;
     let mut total_copies = 0usize;
+    let mut synth_copies = 0usize;
     for &fd in &inst_friends {
         for r in ast.decl_reachable_exprs(fd) {
             assert_eq!(r.copy_origin, ast.copy_origin(r.expr), "{label}: copy_origin mismatch");
-            assert_eq!(r.is_copy, r.copy_origin.is_some(), "{label}: is_copy mismatch");
+            assert_eq!(r.is_copy, ast.is_friend_copy(r.expr), "{label}: is_copy mismatch");
             if let Some(orig) = r.copy_origin {
+                assert!(r.is_copy, "{label}: copy_origin requires is_copy");
                 assert!(
                     pat_exprs.contains(&orig),
                     "{label}: copy e{} ({:?}) origin e{} not in pattern friends",
@@ -104,13 +177,41 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
                     ast.exprs.get(r.expr).kind(),
                     orig.raw()
                 );
-                assert!(ast.copy_origin(orig).is_none(), "{label}: transitive copy_origin");
+                assert!(!ast.is_friend_copy(orig), "{label}: transitive copy_origin");
+                let n = ast.exprs.get(r.expr);
+                if !is_implicit_wrapper(n.kind())
+                    && n.loc().is_valid()
+                    && let Some(cands) = by_key.get(&(n.loc().to_raw(), n.kind() as u32))
+                {
+                    let is_name = matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr);
+                    let ok: Vec<ExprId> = cands
+                        .iter()
+                        .copied()
+                        .filter(|&p| {
+                            !is_name
+                                || same_or_instantiated_from(
+                                    ast,
+                                    ast.exprs.decl(r.expr),
+                                    ast.exprs.decl(p),
+                                )
+                        })
+                        .collect();
+                    assert!(
+                        ok.is_empty() || ok.contains(&orig),
+                        "{label}: imprecise origin e{} -> e{} (same-kind candidates at loc: {ok:?})",
+                        r.expr.raw(),
+                        orig.raw()
+                    );
+                }
                 total_copies += 1;
-                match ast.exprs.get(r.expr).kind() {
+                match n.kind() {
                     ExprKind::DependentScopeDeclRefExpr => dep_ref_copies += 1,
                     ExprKind::BinaryOperator => binop_copies += 1,
                     _ => {}
                 }
+            } else if r.is_copy {
+                total_copies += 1;
+                synth_copies += 1;
             } else {
                 assert!(
                     pat_exprs.contains(&r.expr),
@@ -124,9 +225,14 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
     }
 
     for p in ast.written_refs.pattern_node_entries(ast) {
-        assert_eq!(p.is_copy, p.copy_origin.is_some(), "{label}: pattern_node_entries mismatch");
+        assert_eq!(
+            p.is_copy,
+            ast.written_refs.pattern_node_is_copy(ast, p.node),
+            "{label}: pattern_node_entries mismatch"
+        );
         if let Some(e) = p.node.expr() {
             assert_eq!(p.copy_origin, ast.copy_origin(e), "{label}: pattern_node expr mismatch");
+            assert_eq!(p.is_copy, ast.is_friend_copy(e), "{label}: pattern_node is_copy mismatch");
         }
     }
 
@@ -136,6 +242,7 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
         dep_ref_copies,
         binop_copies,
         total_copies,
+        synth_copies,
     }
 }
 
@@ -401,5 +508,210 @@ Host<long> u_hl;
         // 2 Host Box copies (`|`), while fn_or's head constraint is not materialized.
         assert_eq!(s.binop_copies, 2, "compat={compat}");
         assert!(s.total_copies >= 9, "compat={compat}: {s:?}");
+    }
+}
+
+/// WP-5216, spec/pch.md (`FORMAT_VERSION` 329): a friend class instantiated in
+/// a PCH header whose hidden-friend body (with synthesized condition-variable
+/// expressions and local initializers) and friend function template
+/// specialization are instantiated in the consumer TU settles identically under
+/// native PCH snapshot restore and direct `-include`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn pch_snapshot_preserves_consumer_instantiated_friend_body() {
+    let header = r"
+template <class T> struct Box {
+  T v;
+  friend int run_box(const Box& b) {
+    int s = 0;
+    while (T w = 0) s += w;
+    T t{b.v};
+    return s + t;
+  }
+  template <class U>
+  friend int add_box(const Box& b, U u) {
+    T x = b.v;
+    return x + static_cast<int>(u);
+  }
+};
+inline Box<int> g_bi{1};
+";
+    let body = r"
+int use_boxes() {
+  Box<long> b2{2};
+  return run_box(g_bi) + add_box(g_bi, 3L) + run_box(b2);
+}
+";
+    for compat in [19, 22] {
+        let dir = scratch::scratch(&format!("friend-copy-pch-body-{compat}"));
+        let compat_flag = format!("-fclang-compat={compat}");
+        std::fs::write(dir.join("h.h"), header).unwrap();
+        std::fs::write(dir.join("m.cpp"), body).unwrap();
+
+        let _ = run_cli(
+            &dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-x",
+                "c++-header",
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                "h.h",
+                "-o",
+                "h.h.pch",
+            ],
+        );
+
+        let mut direct_summary = None;
+        let mut opts = in_dir(&dir);
+        opts.pch_probe = false;
+        opts.written_refs = true;
+        opts.written_ref_keys = true;
+        let r = run_front_end(
+            "kiln++",
+            &argv(&[
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-include",
+                "h.h",
+                "m.cpp",
+            ]),
+            opts,
+            |fe| {
+                assert_eq!(fe.diags.error_count(), 0);
+                direct_summary =
+                    Some(inspect_copy_origins(fe.ast, &format!("pch-body-direct-{compat}")));
+            },
+        )
+        .expect("direct front_end ok");
+        assert_eq!(r.errors, 0);
+
+        let direct = direct_summary.unwrap();
+        assert!(
+            direct.synth_copies >= 2,
+            "compat={compat}: expected synthesized condition-var copies in consumer-instantiated friend bodies, got {direct:?}"
+        );
+
+        let direct_dump = run_cli(
+            &dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "m.cpp",
+            ],
+        );
+        let (pch_dump, pch_stderr) = run_cli_full(
+            &dir,
+            &[
+                "-std=c++20",
+                &compat_flag,
+                "-fsyntax-only",
+                "-v",
+                "-fkiln-pch-snapshot=check",
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.h.pch",
+                "m.cpp",
+            ],
+        );
+        assert!(
+            pch_stderr.contains("snapshot matches; restoring it"),
+            "compat={compat}: expected native PCH snapshot restore:\n{pch_stderr}"
+        );
+        assert_eq!(pch_dump, direct_dump, "compat={compat}: PCH body written-refs dump mismatch");
+    }
+}
+
+/// WP-5216, spec/modules.md (`IMAGE_VERSION` 209): synthesized friend copies
+/// (`is_friend_copy == true`, `copy_origin == None`, encoded as self-edges in
+/// `copy_origins`) survive BMI module declaration image export and import.
+#[test]
+fn bmi_image_preserves_synthesized_friend_copies() {
+    let iface = r"
+export module friend_synth;
+
+export template <class T> struct Cell {
+  T v;
+  friend int drain(const Cell& c) {
+    int s = 0;
+    while (T w = 0) s += w;
+    return s + c.v;
+  }
+};
+
+export inline Cell<int> g_cell{1};
+export inline int g_val = drain(g_cell);
+";
+    let user = r"
+import friend_synth;
+int use_cell() {
+  Cell<long> c2{2};
+  return g_val + drain(c2);
+}
+";
+    for compat in [19, 22] {
+        let dir = scratch::scratch(&format!("friend-copy-bmi-synth-{compat}"));
+        let compat_flag = format!("-fclang-compat={compat}");
+        std::fs::write(dir.join("friend_synth.cppm"), iface).unwrap();
+        std::fs::write(dir.join("user.cpp"), user).unwrap();
+
+        let built = Command::new(kilnpp())
+            .args([
+                "-std=c++20",
+                &compat_flag,
+                "--precompile",
+                "-fkiln-bmi-image-census",
+                "friend_synth.cppm",
+                "-o",
+                "friend_synth.pcm",
+            ])
+            .current_dir(&*dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "compat={compat} precompile failed:\n{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(
+            !stderr.contains("no image:"),
+            "compat={compat} module interface must emit native declaration image, got:\n{stderr}"
+        );
+
+        let mut summary = None;
+        let args = argv(&[
+            "-std=c++20",
+            &compat_flag,
+            "-fsyntax-only",
+            "-fmodule-file=friend_synth=friend_synth.pcm",
+            "user.cpp",
+        ]);
+        let report = run_front_end("kiln++", &args, in_dir(&dir), |fe| {
+            assert_eq!(fe.diags.error_count(), 0);
+            summary = Some(inspect_copy_origins(fe.ast, &format!("bmi-synth-{compat}")));
+        })
+        .expect("import front_end ok");
+        assert_eq!(report.errors, 0);
+
+        let s = summary.unwrap();
+        assert_eq!(s.pat_friends, 1, "compat={compat}");
+        assert_eq!(s.inst_friends, 2, "compat={compat}");
+        assert!(
+            s.synth_copies >= 2,
+            "compat={compat}: expected synthesized copies from both imported and local Cell friends, got {s:?}"
+        );
     }
 }

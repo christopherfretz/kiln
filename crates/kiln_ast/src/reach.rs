@@ -22,26 +22,98 @@ use crate::types::{
 
 /// One reachable expression node classified for reach accounting
 /// (spec/ast.md §5.1, §23.4.2; WP-5216).
+///
+/// The three states are:
+/// - `is_copy == false, copy_origin == None`: written original (or shared node);
+/// - `is_copy == true, copy_origin == Some(orig)`: copy of root original `orig`
+///   in a pattern friend;
+/// - `is_copy == true, copy_origin == None`: synthesized friend-instantiation
+///   copy with no written pattern expression (e.g. default-initialization of a
+///   local variable, condition-variable conversion, or dependent range-for
+///   desugaring).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReachableExpr {
     /// The reachable expression id.
     pub expr: ExprId,
-    /// True when `expr` is a copy created during friend instantiation
-    /// (equivalently `self.copy_origin.is_some()`).
+    /// True when `expr` was created during friend instantiation
+    /// ([`Ast::is_friend_copy`]).
     pub is_copy: bool,
-    /// When `is_copy` is true, the root original expression in the pattern
-    /// friend; `None` for a written original.
+    /// When `is_copy` is true and a written pattern expression exists, the
+    /// root original expression in the pattern friend; `None` for a written
+    /// original or a synthesized friend copy without a pattern expression.
     pub copy_origin: Option<ExprId>,
+}
+
+/// Reusable decl-scoped reachability walker with optional id floors for
+/// expressions, statements, types, and constants, and `O(touched)` reset per
+/// root (spec/ast.md §5.1; WP-5216). Declarations are never pruned by id.
+pub struct DeclReachWalker<'a> {
+    reach: Reach<'a>,
+}
+
+impl std::fmt::Debug for DeclReachWalker<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeclReachWalker")
+            .field("expr_floor", &self.reach.expr_floor)
+            .field("stmt_floor", &self.reach.stmt_floor)
+            .field("type_floor", &self.reach.type_floor)
+            .field("const_floor", &self.reach.const_floor)
+            .finish()
+    }
+}
+
+impl<'a> DeclReachWalker<'a> {
+    /// Creates a reusable decl-scoped walker skipping expression, statement,
+    /// type, and constant ids at or below the given watermarks (`0` disables
+    /// pruning for that arena). Declarations are never pruned by id.
+    #[must_use]
+    pub fn new(
+        ast: &'a Ast,
+        expr_floor: usize,
+        stmt_floor: usize,
+        type_floor: usize,
+        const_floor: usize,
+    ) -> Self {
+        Self { reach: Reach::with_floors(ast, expr_floor, stmt_floor, type_floor, const_floor) }
+    }
+
+    /// Walks `decl` (decl-scoped, without cross-declaration edges) and returns
+    /// every reached [`ExprId`] above `expr_floor` in deterministic walk order,
+    /// resetting visited bitmaps in `O(touched)` time.
+    ///
+    /// When `subst_nttp_watermark` is `Some(wm)`, a `SubstNonTypeTemplateParmExpr`
+    /// replacement child is followed iff `k.index() as usize > wm`; when `None`,
+    /// it is followed iff `ast.is_friend_copy(k)`.
+    pub fn walk(&mut self, decl: DeclId, subst_nttp_watermark: Option<usize>) -> Vec<ExprId> {
+        self.reach.subst_nttp_watermark = subst_nttp_watermark;
+        self.reach.seed_decl(decl, true);
+        self.reach.drain();
+        let out = std::mem::take(&mut self.reach.reached_exprs);
+        self.reach.reset_touched();
+        out
+    }
 }
 
 struct Reach<'a> {
     ast: &'a Ast,
     follow_cross_decl: bool,
+    expr_floor: usize,
+    stmt_floor: usize,
+    type_floor: usize,
+    const_floor: usize,
+    subst_nttp_watermark: Option<usize>,
+    track_touched: bool,
     exprs: Vec<bool>,
     stmts: Vec<bool>,
     types: Vec<bool>,
     consts: Vec<bool>,
     decls: Vec<bool>,
+    touched_exprs: Vec<usize>,
+    touched_stmts: Vec<usize>,
+    touched_types: Vec<usize>,
+    touched_consts: Vec<usize>,
+    touched_decls: Vec<usize>,
+    reached_exprs: Vec<ExprId>,
     expr_stack: Vec<ExprId>,
     stmt_stack: Vec<StmtId>,
     type_stack: Vec<TypeId>,
@@ -54,11 +126,23 @@ impl<'a> Reach<'a> {
         Reach {
             ast,
             follow_cross_decl,
+            expr_floor: 0,
+            stmt_floor: 0,
+            type_floor: 0,
+            const_floor: 0,
+            subst_nttp_watermark: None,
+            track_touched: false,
             exprs: vec![false; ast.exprs.len() + 1],
             stmts: vec![false; ast.stmts.len() + 1],
             types: vec![false; ast.types.len() + 1],
             consts: vec![false; ast.consts.len() + 1],
             decls: if follow_cross_decl { Vec::new() } else { vec![false; ast.decls.len() + 1] },
+            touched_exprs: Vec::new(),
+            touched_stmts: Vec::new(),
+            touched_types: Vec::new(),
+            touched_consts: Vec::new(),
+            touched_decls: Vec::new(),
+            reached_exprs: Vec::new(),
             expr_stack: Vec::new(),
             stmt_stack: Vec::new(),
             type_stack: Vec::new(),
@@ -67,32 +151,117 @@ impl<'a> Reach<'a> {
         }
     }
 
+    fn with_floors(
+        ast: &'a Ast,
+        expr_floor: usize,
+        stmt_floor: usize,
+        type_floor: usize,
+        const_floor: usize,
+    ) -> Self {
+        Reach {
+            ast,
+            follow_cross_decl: false,
+            expr_floor,
+            stmt_floor,
+            type_floor,
+            const_floor,
+            subst_nttp_watermark: None,
+            track_touched: true,
+            exprs: vec![false; (ast.exprs.len() + 1).saturating_sub(expr_floor)],
+            stmts: vec![false; (ast.stmts.len() + 1).saturating_sub(stmt_floor)],
+            types: vec![false; (ast.types.len() + 1).saturating_sub(type_floor)],
+            consts: vec![false; (ast.consts.len() + 1).saturating_sub(const_floor)],
+            decls: vec![false; ast.decls.len() + 1],
+            touched_exprs: Vec::new(),
+            touched_stmts: Vec::new(),
+            touched_types: Vec::new(),
+            touched_consts: Vec::new(),
+            touched_decls: Vec::new(),
+            reached_exprs: Vec::new(),
+            expr_stack: Vec::new(),
+            stmt_stack: Vec::new(),
+            type_stack: Vec::new(),
+            const_stack: Vec::new(),
+            kids: Vec::new(),
+        }
+    }
+
+    fn reset_touched(&mut self) {
+        for idx in self.touched_exprs.drain(..) {
+            self.exprs[idx] = false;
+        }
+        for idx in self.touched_stmts.drain(..) {
+            self.stmts[idx] = false;
+        }
+        for idx in self.touched_types.drain(..) {
+            self.types[idx] = false;
+        }
+        for idx in self.touched_consts.drain(..) {
+            self.consts[idx] = false;
+        }
+        for idx in self.touched_decls.drain(..) {
+            self.decls[idx] = false;
+        }
+        self.expr_stack.clear();
+        self.stmt_stack.clear();
+        self.type_stack.clear();
+        self.const_stack.clear();
+        self.subst_nttp_watermark = None;
+    }
+
     fn mark_expr(&mut self, e: ExprId) {
         let idx = e.index() as usize;
-        if let Some(slot) = self.exprs.get_mut(idx)
+        if idx <= self.expr_floor {
+            return;
+        }
+        let slot_idx = idx - self.expr_floor;
+        if let Some(slot) = self.exprs.get_mut(slot_idx)
             && !*slot
         {
             *slot = true;
+            if self.track_touched {
+                self.touched_exprs.push(slot_idx);
+                self.reached_exprs.push(e);
+            }
             self.expr_stack.push(e);
         }
     }
 
     fn mark_stmt(&mut self, s: StmtId) {
         let idx = s.index() as usize;
-        if let Some(slot) = self.stmts.get_mut(idx)
+        if idx <= self.stmt_floor {
+            return;
+        }
+        let slot_idx = idx - self.stmt_floor;
+        if let Some(slot) = self.stmts.get_mut(slot_idx)
             && !*slot
         {
             *slot = true;
+            if self.track_touched {
+                self.touched_stmts.push(slot_idx);
+            }
             self.stmt_stack.push(s);
         }
     }
 
     fn mark_type(&mut self, t: TypeId) {
         let idx = t.index() as usize;
-        if let Some(slot) = self.types.get_mut(idx)
+        if idx <= self.type_floor {
+            if !self.ast.types.exc_protos.is_empty()
+                && let Some(&proto) = self.ast.types.exc_protos.get(&t)
+            {
+                self.mark_func_proto(&proto);
+            }
+            return;
+        }
+        let slot_idx = idx - self.type_floor;
+        if let Some(slot) = self.types.get_mut(slot_idx)
             && !*slot
         {
             *slot = true;
+            if self.track_touched {
+                self.touched_types.push(slot_idx);
+            }
             self.type_stack.push(t);
         }
     }
@@ -103,10 +272,17 @@ impl<'a> Reach<'a> {
 
     fn mark_const(&mut self, c: ConstValueId) {
         let idx = c.index() as usize;
-        if let Some(slot) = self.consts.get_mut(idx)
+        if idx <= self.const_floor {
+            return;
+        }
+        let slot_idx = idx - self.const_floor;
+        if let Some(slot) = self.consts.get_mut(slot_idx)
             && !*slot
         {
             *slot = true;
+            if self.track_touched {
+                self.touched_consts.push(slot_idx);
+            }
             self.const_stack.push(c);
         }
     }
@@ -383,6 +559,9 @@ impl<'a> Reach<'a> {
                 return;
             }
             *slot = true;
+            if self.track_touched {
+                self.touched_decls.push(idx);
+            }
         }
         let ast = self.ast;
         let n = ast.decls.get(d);
@@ -677,13 +856,16 @@ impl<'a> Reach<'a> {
         ast.exprs.children_into(e, &ast.lists, &mut self.kids);
         for i in 0..self.kids.len() {
             let k = self.kids[i];
-            if !self.follow_cross_decl
-                && n.kind() == ExprKind::SubstNonTypeTemplateParmExpr
-                && ast.copy_origin(k).is_none()
-            {
-                // An instantiation-site `ArgView::Expr` replacement belongs to
-                // the instantiation site, not this declaration.
-                continue;
+            if !self.follow_cross_decl && n.kind() == ExprKind::SubstNonTypeTemplateParmExpr {
+                let owned = match self.subst_nttp_watermark {
+                    Some(wm) => k.index() as usize > wm,
+                    None => ast.is_friend_copy(k),
+                };
+                if !owned {
+                    // An instantiation-site `ArgView::Expr` replacement belongs to
+                    // the instantiation site, not this declaration.
+                    continue;
+                }
             }
             self.mark_expr(k);
         }
@@ -1382,8 +1564,9 @@ impl Ast {
             .filter(|&i| seen[i])
             .map(|i| {
                 let expr = ExprId::new(i as u32);
+                let is_copy = self.is_friend_copy(expr);
                 let copy_origin = self.copy_origin(expr);
-                ReachableExpr { expr, is_copy: copy_origin.is_some(), copy_origin }
+                ReachableExpr { expr, is_copy, copy_origin }
             })
             .collect()
     }
@@ -1406,8 +1589,9 @@ impl Ast {
             .filter(|&i| r.exprs[i])
             .map(|i| {
                 let expr = ExprId::new(i as u32);
+                let is_copy = self.is_friend_copy(expr);
                 let copy_origin = self.copy_origin(expr);
-                ReachableExpr { expr, is_copy: copy_origin.is_some(), copy_origin }
+                ReachableExpr { expr, is_copy, copy_origin }
             })
             .collect()
     }

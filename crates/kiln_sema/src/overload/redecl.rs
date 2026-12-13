@@ -833,7 +833,6 @@ impl Sema<'_, '_> {
             s.ast.templates.dependent_depth = prev_dep_depth + 1;
             {
                 let mut sub = crate::templ::subst::Substituter::new(s, &pending.args);
-                sub.record_copy_origins = true;
                 sub.map_contexts(&pending.pairs);
                 for (&old_p, &new_p) in pending.old_params.iter().zip(&pending.new_params) {
                     sub.locals.insert(old_p, crate::templ::subst::DeclOrPack::Decl(new_p));
