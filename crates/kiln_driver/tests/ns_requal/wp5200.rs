@@ -584,6 +584,9 @@ namespace legacy {
   int val = 3;
   int idx = 1;
   struct S { int x; };
+  int *heap_arr = nullptr;
+  int *heap_arr2 = nullptr;
+  int *heap_arr3 = nullptr;
 }
 using namespace legacy;
 template<class T> struct Vec { T v; };
@@ -592,10 +595,20 @@ int f_spaced(int x) { return x % val; }
 int f_digraph_sub(const int *a) <% return a<:idx:>; %>
 Vec<S> v_angle{{5}};
 [[nodiscard]] S f_attr() { return S{1}; }
+[[nodiscard(\"msg[0]\")]] S f_attr_msg() { return S{2}; }
+[[gnu::warn_unused_result]] S f_attr_gnu() { return S{3}; }
+[[nodiscard]][[maybe_unused]] S f_attr_pair() { return S{4}; }
+void del_arrays() {
+  delete[] heap_arr;
+  delete [] heap_arr2;
+  delete<::> heap_arr3;
+}
 int main() {
   int arr[2] = {10, 20};
+  del_arrays();
   return f_tight(10) == 1 && f_spaced(10) == 1 && f_digraph_sub(arr) == 20
-      && v_angle.v.x == 5 && f_attr().x == 1 ? 0 : 1;
+      && v_angle.v.x == 5 && f_attr().x == 1 && f_attr_msg().x == 2
+      && f_attr_gnu().x == 3 && f_attr_pair().x == 4 ? 0 : 1;
 }
 ";
 
@@ -622,7 +635,7 @@ Vec<S> v;
 /// Digraphs and lexical punctuator boundaries:
 /// - `%` + `::` without space forms digraph `%:` (`#`) + `:` -> refused!
 /// - `<` + `::` without space in C++98 forms digraph `<:` (`[`) + `:` -> refused!
-/// - `]` and digraph `:>` -> refused as `QualifierGlues`!
+/// - `[[...]]` attribute-specifiers and `delete[]` / `delete []` / `delete<::>` -> admitted!
 /// - `<:` + `::`, `<%` + `::`, and separated `% ::` / C++20 `<::` -> admitted!
 #[test]
 fn digraphs_and_punctuator_boundaries() {
@@ -642,34 +655,28 @@ fn digraphs_and_punctuator_boundaries() {
                 "compat {compat}: tight `%::` must refuse as QualifierGlues"
             );
 
-            let spaced = row(fe, DIGRAPH_MOD_SRC.find("x % val").unwrap() + 4, RefRole::Expr);
-            assert_eq!(
-                spell(ast, &requal_admissible(&session, spaced, legacy, true).unwrap(), true),
-                "::legacy::"
-            );
-
-            let sub = row(fe, DIGRAPH_MOD_SRC.find("a<:idx:>").unwrap() + 3, RefRole::Expr);
-            assert_eq!(
-                spell(ast, &requal_admissible(&session, sub, legacy, true).unwrap(), true),
-                "::legacy::"
-            );
-
-            let angle = row(fe, DIGRAPH_MOD_SRC.find("Vec<S>").unwrap() + 4, RefRole::Type);
-            assert_eq!(
-                spell(ast, &requal_admissible(&session, angle, legacy, true).unwrap(), true),
-                "::legacy::"
-            );
-
-            let attr = row(
-                fe,
-                DIGRAPH_MOD_SRC.find("[[nodiscard]] S").unwrap() + "[[nodiscard]] ".len(),
-                RefRole::Type,
-            );
-            assert_eq!(
-                requal_admissible(&session, attr, legacy, true),
-                Err(RequalReason::QualifierGlues),
-                "compat {compat}: `]` must refuse as QualifierGlues"
-            );
+            for (needle, prefix, role) in [
+                ("x % val", "x % ", RefRole::Expr),
+                ("a<:idx:>", "a<:", RefRole::Expr),
+                ("Vec<S>", "Vec<", RefRole::Type),
+                ("[[nodiscard]] S f_attr", "[[nodiscard]] ", RefRole::Type),
+                ("[[nodiscard(\"msg[0]\")]] S", "[[nodiscard(\"msg[0]\")]] ", RefRole::Type),
+                ("[[gnu::warn_unused_result]] S", "[[gnu::warn_unused_result]] ", RefRole::Type),
+                (
+                    "[[nodiscard]][[maybe_unused]] S",
+                    "[[nodiscard]][[maybe_unused]] ",
+                    RefRole::Type,
+                ),
+                ("delete[] heap_arr;", "delete[] ", RefRole::Expr),
+                ("delete [] heap_arr2;", "delete [] ", RefRole::Expr),
+                ("delete<::> heap_arr3;", "delete<::> ", RefRole::Expr),
+            ] {
+                let off = DIGRAPH_MOD_SRC.find(needle).unwrap() + prefix.len();
+                let id = row(fe, off, role);
+                let got = requal_admissible(&session, id, legacy, true)
+                    .unwrap_or_else(|r| panic!("compat {compat} `{needle}`: {r:?}"));
+                assert_eq!(spell(ast, &got, true), "::legacy::", "compat {compat} `{needle}`");
+            }
         });
 
         let bad_mod = DIGRAPH_MOD_SRC.replace("x%val", "x%::legacy::val");
@@ -679,7 +686,14 @@ fn digraphs_and_punctuator_boundaries() {
         let good = DIGRAPH_MOD_SRC
             .replace("x % val", "x % ::legacy::val")
             .replace("a<:idx:>", "a<:::legacy::idx:>")
-            .replace("Vec<S>", "Vec<::legacy::S>");
+            .replace("Vec<S>", "Vec<::legacy::S>")
+            .replace("[[nodiscard]] S f_attr", "[[nodiscard]] ::legacy::S f_attr")
+            .replace("[[nodiscard(\"msg[0]\")]] S", "[[nodiscard(\"msg[0]\")]] ::legacy::S")
+            .replace("[[gnu::warn_unused_result]] S", "[[gnu::warn_unused_result]] ::legacy::S")
+            .replace("[[nodiscard]][[maybe_unused]] S", "[[nodiscard]][[maybe_unused]] ::legacy::S")
+            .replace("delete[] heap_arr;", "delete[] ::legacy::heap_arr;")
+            .replace("delete [] heap_arr2;", "delete [] ::legacy::heap_arr2;")
+            .replace("delete<::> heap_arr3;", "delete<::> ::legacy::heap_arr3;");
         let good_path = scratch.write(&format!("good-digraph-{compat}.cpp"), &good);
         clang_check(&good_path, "-std=c++20", compat, true, true);
     }
@@ -722,17 +736,64 @@ fn digraphs_and_punctuator_boundaries() {
     }
 }
 
-/// Macro-expanded preceding tokens (where raw spelling and expansion boundary
-/// differ) MUST refuse as `QualifierGlues`:
-/// - object-like macro spelling a non-keyword (`#define KW friend`)
-/// - function-like macro (`#define CALL(x) friend`)
-/// - C++ keyword redefined as a macro (`#define static friend`, `#define inline`)
-///
-/// Also verify macro landings via `placement_certificate` share the updated
-/// keyword table (`friend` admitted; `Ret` refused).
+const PACK_INDEX_CXX26_SRC: &str = "\
+constexpr int arr[1] = {0};
+namespace legacy {
+  template<class... Ts> Ts...[0] pf(Ts... ts);
+  template<class... Ts> Ts...<:0:> pf_dg(Ts... ts);
+  template<class... Ts> Ts...[arr[0]] pf_nested(Ts... ts);
+}
+template<class... Ts> Ts...[0] legacy::pf(Ts... ts) { return ts...[0]; }
+template<class... Ts> Ts...<:0:> legacy::pf_dg(Ts... ts) { return ts...[0]; }
+template<class... Ts> Ts...[arr[0]] legacy::pf_nested(Ts... ts) { return ts...[0]; }
+int main() { return legacy::pf(0) + legacy::pf_dg(0) + legacy::pf_nested(0); }
+";
+
+/// C++26 pack-index-specifiers (`Ts...[0]`, digraph `Ts...<:0:>`, and nested
+/// `Ts...[arr[0]]` ending in `]]`) MUST all refuse an added leading `::` as
+/// `QualifierGlues` because `Ts...[...]::` forms a nested-name-specifier.
 #[test]
-fn macro_expanded_preceding_tokens_refuse_as_glue() {
-    const SRC: &str = "\
+fn pack_index_rsquare_and_digraph_refuse_as_glue() {
+    let scratch = Scratch::new();
+    let path = scratch.write("pack-index.cpp", PACK_INDEX_CXX26_SRC);
+    for compat in [19, 22] {
+        parse_with_std(&path, PACK_INDEX_CXX26_SRC, "-std=c++26", compat, |fe| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for needle in [
+                "Ts...[0] legacy::pf",
+                "Ts...<:0:> legacy::pf_dg",
+                "Ts...[arr[0]] legacy::pf_nested",
+            ] {
+                let off = PACK_INDEX_CXX26_SRC.find(needle).unwrap()
+                    + needle.find("legacy::").unwrap()
+                    + "legacy::".len();
+                let id = row(fe, off, RefRole::Redecl);
+                assert_eq!(
+                    respell_admissible(&session, id, 0, tu, true),
+                    Err(RequalReason::QualifierGlues),
+                    "compat {compat} `{needle}` must refuse as QualifierGlues"
+                );
+            }
+        });
+        if compat == 22 {
+            clang_check(&path, "-std=c++2c", compat, true, true);
+        }
+        for (old, bad) in [
+            ("Ts...[0] legacy::pf", "Ts...[0] ::legacy::pf"),
+            ("Ts...<:0:> legacy::pf_dg", "Ts...<:0:> ::legacy::pf_dg"),
+            ("Ts...[arr[0]] legacy::pf_nested", "Ts...[arr[0]] ::legacy::pf_nested"),
+        ] {
+            let bad_src = PACK_INDEX_CXX26_SRC.replace(old, bad);
+            let bad_path = scratch.write(&format!("bad-pack-{compat}.cpp"), &bad_src);
+            clang_check(&bad_path, "-std=c++2c", compat, false, false);
+        }
+    }
+}
+
+const MACRO_BOUNDARY_SRC: &str = "\
 namespace legacy {
   struct Code { int c; };
   int fn();
@@ -741,9 +802,11 @@ using namespace legacy;
 struct Ret {};
 #define KW friend
 #define CALL(x) friend
+#define MSG \"old\"
 struct S1 {
   KW Code f1();
   CALL(1) Code f2();
+  [[nodiscard(MSG)]] Code f4();
 };
 #define static friend
 struct S2 {
@@ -762,10 +825,22 @@ struct S3 {
 };
 MK_GLUE(Host)
 ";
+
+/// Macro-expanded preceding tokens (where raw spelling and expansion boundary
+/// differ) MUST refuse as `QualifierGlues`:
+/// - object-like macro spelling a non-keyword (`#define KW friend`)
+/// - function-like macro (`#define CALL(x) friend`)
+/// - attribute-specifier containing a macro invocation (`[[nodiscard(MSG)]]`)
+/// - C++ keyword redefined as a macro (`#define static friend`, `#define inline`)
+///
+/// Also verify macro landings via `placement_certificate` share the updated
+/// keyword table (`friend` admitted; `Ret` refused).
+#[test]
+fn macro_expanded_preceding_tokens_refuse_as_glue() {
     let scratch = Scratch::new();
-    let path = scratch.write("macro-boundary.cpp", SRC);
+    let path = scratch.write("macro-boundary.cpp", MACRO_BOUNDARY_SRC);
     for compat in [19, 22] {
-        parse_at_compat(&path, SRC, compat, |fe, _, _| {
+        parse_at_compat(&path, MACRO_BOUNDARY_SRC, compat, |fe, _, _| {
             let ast = fe.ast;
             let legacy = NsRef::Real(ns(ast, &["legacy"]));
             let tu = NsRef::Real(ast.tu);
@@ -776,8 +851,9 @@ MK_GLUE(Host)
                 ("KW Code f1", "KW "),
                 ("CALL(1) Code f2", "CALL(1) "),
                 ("static Code f3", "static "),
+                ("[[nodiscard(MSG)]] Code f4", "[[nodiscard(MSG)]] "),
             ] {
-                let off = SRC.find(needle).unwrap() + prefix.len();
+                let off = MACRO_BOUNDARY_SRC.find(needle).unwrap() + prefix.len();
                 let id = row(fe, off, RefRole::Type);
                 assert_eq!(
                     requal_admissible(&session, id, legacy, true),
@@ -789,8 +865,8 @@ MK_GLUE(Host)
             // `Ret inline legacy::m_fn()` with `#define inline` (empty macro):
             // inserting `::` produces `Ret inline ::legacy::m_fn()`, which
             // expands to `Ret ::legacy::m_fn()` (silent miscompile!).
-            let empty_off =
-                SRC.find("Ret inline legacy::m_fn").unwrap() + "Ret inline legacy::".len();
+            let empty_off = MACRO_BOUNDARY_SRC.find("Ret inline legacy::m_fn").unwrap()
+                + "Ret inline legacy::".len();
             let empty_id = row(fe, empty_off, RefRole::Redecl);
             assert_eq!(
                 respell_admissible(&session, empty_id, 0, tu, true),
@@ -801,7 +877,7 @@ MK_GLUE(Host)
             // Macro landing after `friend` in `MK_FRIEND(Code)` admits rooted `::legacy::`.
             let friend_rows = spelled_rows(
                 fe,
-                SRC.find("MK_FRIEND(Code)").unwrap() + "MK_FRIEND(".len(),
+                MACRO_BOUNDARY_SRC.find("MK_FRIEND(Code)").unwrap() + "MK_FRIEND(".len(),
                 RefRole::Type,
             );
             assert_eq!(friend_rows.len(), 1);
@@ -811,7 +887,7 @@ MK_GLUE(Host)
             // Macro landing after identifier `Ret` in `MK_GLUE(Host)` refuses as `QualifierGlues`.
             let glue_rows = spelled_rows(
                 fe,
-                SRC.find("MK_GLUE(Host)").unwrap() + "MK_GLUE(".len(),
+                MACRO_BOUNDARY_SRC.find("MK_GLUE(Host)").unwrap() + "MK_GLUE(".len(),
                 RefRole::Nns,
             );
             assert_eq!(glue_rows.len(), 1);
@@ -819,7 +895,8 @@ MK_GLUE(Host)
             assert_eq!(glue_cert.admissible(), Err(RequalReason::QualifierGlues));
         });
 
-        let bad_empty = SRC.replace("Ret inline legacy::m_fn", "Ret inline ::legacy::m_fn");
+        let bad_empty =
+            MACRO_BOUNDARY_SRC.replace("Ret inline legacy::m_fn", "Ret inline ::legacy::m_fn");
         let bad_path = scratch.write(&format!("bad-empty-macro-{compat}.cpp"), &bad_empty);
         clang_check(&bad_path, "-std=c++20", compat, false, false);
     }

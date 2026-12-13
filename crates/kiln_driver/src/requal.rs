@@ -2476,7 +2476,120 @@ fn check_root_boundary(
     {
         return Ok(());
     }
+    if adding
+        && prev.kind == TokKind::Punct(Punct::RSquare)
+        && rsquare_boundary_admissible(session, start, edit_at)?
+    {
+        return Ok(());
+    }
     check_boundary_token(session, Some(prev), separated, adding, false, Some(edit_at))
+}
+
+/// Proves from the file's cached boundary token stream whether a preceding `]`
+/// (or digraph `:>`) closes a macro-free C++11 attribute-specifier (`[[...]]`)
+/// or array-delete expression (`delete[]`), the only constructs where an added
+/// leading `::` after `]`/`:>` cannot glue (unlike C++26
+/// `pack-index-specifier` `Ts...[0]::`, `Ts...<:0:>::`, or `Ts...[arr[0]]::`).
+fn rsquare_boundary_admissible(
+    session: &RequalSession<'_, '_>,
+    start: Loc,
+    edit_at: Loc,
+) -> Result<bool, RequalReason> {
+    use RequalReason as R;
+    let (_, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
+    let base = Loc::from_raw(start.to_raw() - offset);
+    let source = session.source_index()?;
+    let start_macro = source.macro_position(start);
+    let cache = session.boundary_tokens.borrow();
+    let Some(tokens) = cache.get(&base) else {
+        return Err(R::NoEvidence);
+    };
+    let pos = tokens.partition_point(|t| t.span.lo < start);
+    if pos == 0 || tokens.get(pos).is_none_or(|t| t.span.lo != start) {
+        return Err(R::NoEvidence);
+    }
+    let live_tok = |i: usize| -> Option<Token> {
+        let t = *tokens.get(i)?;
+        (t.kind != TokKind::Eod && is_live(session.sm, session.pp, base, t.span.lo)).then_some(t)
+    };
+    let Some(outer_r) = live_tok(pos - 1) else {
+        return Ok(false);
+    };
+    if outer_r.kind != TokKind::Punct(Punct::RSquare) {
+        return Ok(false);
+    }
+
+    // Case 1: `delete[]` (including `delete []` and `delete<::>`): `[` before
+    // `]`, preceded by the active keyword `delete` with no intervening macro
+    // invocation and `delete` not defined as a macro at either site.
+    if pos >= 3
+        && let Some(lsq) = live_tok(pos - 2)
+        && lsq.kind == TokKind::Punct(Punct::LSquare)
+        && let Some(del) = live_tok(pos - 3)
+        && !del.has(TokFlags::HAS_UCN)
+        && let TokKind::Identifier(word) = del.kind
+        && session.keywords().is_some_and(|kw| kw.get(word) == Some(Kw::Delete))
+        && source.macro_position(del.span.lo) == start_macro
+    {
+        for at in [del.span.lo, edit_at] {
+            match session.ast.macro_state_at(word, at) {
+                Some(MacroState::Undefined) => {}
+                Some(MacroState::Defined(_)) => return Ok(false),
+                None => return Err(R::NoEvidence),
+            }
+        }
+        return Ok(true);
+    }
+
+    // Case 2: C++11 attribute-specifier `[[ ... ]]` ([dcl.attr.grammar]).
+    Ok(attribute_rsquare_open(pos, &live_tok)
+        .is_some_and(|outer_l| source.macro_position(outer_l.span.lo) == start_macro))
+}
+
+/// If `tokens[pos - 1]` closes a balanced primary-bracket C++11
+/// attribute-specifier `[[ ... ]]` (not preceded by `...`, with all scanned
+/// tokens live and directive-free), returns its outer opening `[` token.
+fn attribute_rsquare_open(pos: usize, live_tok: &impl Fn(usize) -> Option<Token>) -> Option<Token> {
+    let outer_r = live_tok(pos - 1)?;
+    if outer_r.has(TokFlags::DIGRAPH) || pos < 4 {
+        return None;
+    }
+    let inner_r = live_tok(pos - 2)?;
+    if inner_r.kind != TokKind::Punct(Punct::RSquare) || inner_r.has(TokFlags::DIGRAPH) {
+        return None;
+    }
+    let mut depth: u32 = 2;
+    let mut i = pos - 2;
+    while i > 0 {
+        i -= 1;
+        let tok = live_tok(i)?;
+        match tok.kind {
+            TokKind::Punct(Punct::RSquare) => depth = depth.saturating_add(1),
+            TokKind::Punct(Punct::LSquare) => {
+                depth -= 1;
+                if depth == 1 {
+                    if tok.has(TokFlags::DIGRAPH) || i == 0 {
+                        return None;
+                    }
+                    let outer_l = live_tok(i - 1)?;
+                    if outer_l.kind != TokKind::Punct(Punct::LSquare)
+                        || outer_l.has(TokFlags::DIGRAPH)
+                    {
+                        return None;
+                    }
+                    if i >= 2
+                        && live_tok(i - 2)
+                            .is_some_and(|b| b.kind == TokKind::Punct(Punct::Ellipsis))
+                    {
+                        return None;
+                    }
+                    return Some(outer_l);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Checks whether adding or removing a leading `::` immediately after `prev`

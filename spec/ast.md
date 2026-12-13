@@ -3613,15 +3613,18 @@ unit's language standard (WP-5200):
   character/string/raw-string literal, `#` or `##` refuses with
   `QualifierGlues`.
 - **Adding a leading `::` after a punctuator** refuses with `QualifierGlues`
-  after `>`, `>>`, `]` (including digraph `:>` for C++26 pack indexing
-  `Ts...[0]::name`), `:]` (C++26 splice-specifier), `::`, `#`/`%:`, `##`/`%:%:`,
-  and `)` unless the parser recorded that file-spelled `)` as the close of a
+  after `>`, `>>`, `:]` (C++26 splice-specifier), `::`, `#`/`%:`, `##`/`%:%:`,
+  `)` unless the parser recorded that file-spelled `)` as the close of a
   C-style cast's type-id and the name begins its operand ([expr.cast]; other
   closing parentheses, including those in `decltype` specifiers and named and
-  functional casts, keep `QualifierGlues`). Without separating whitespace, `:`,
-  `[:`, `%` (when digraphs are enabled, since `%::` lexes as `%:` + `:`), and
-  `<` before C++11 (when digraphs are enabled, since `<::` lexes as `<:` + `:`)
-  also refuse with `QualifierGlues`.
+  functional casts, keep `QualifierGlues`), and `]` (including digraph `:>`)
+  unless the preceding file tokens prove a macro-free C++11 attribute-specifier
+  (`[[...]]`, primary brackets only, balanced, not preceded by `...`) or array
+  `delete[]` (other `]`/`:>`, including C++26 pack-index-specifiers
+  `Ts...[0]::` and `Ts...[arr[0]]::`, keep `QualifierGlues`). Without
+  separating whitespace, `:`, `[:`, `%` (when digraphs are enabled, since `%::`
+  lexes as `%:` + `:`), and `<` before C++11 (when digraphs are enabled, since
+  `<::` lexes as `<:` + `:`) also refuse with `QualifierGlues`.
 - **Adding a leading `::` after an identifier or keyword** admits only C++
   alternative operator tokens (`and`, `or`, `not`, `bitand`, `bitor`, `xor`,
   `compl`, `and_eq`, `or_eq`, `xor_eq`, `not_eq`; [lex.digraph]/2) and keywords
