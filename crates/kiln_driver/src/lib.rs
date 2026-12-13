@@ -27,9 +27,9 @@ mod definition_candidates;
 pub mod deps;
 pub use definition_candidates::{
     DefinitionCandidate, DefinitionCandidates, DefinitionCandidatesError, OpenDefinitionLookup,
-    definition_candidate_row, definition_candidates,
+    definition_candidate_row, definition_candidates, definition_candidates_after_move,
 };
-pub use kiln_sema::{NamespaceRename, decl_identity_key};
+pub use kiln_sema::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 pub mod entry;
 pub mod env;
 pub mod exact_path;
@@ -52,6 +52,8 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{Placement, PlacementReason, placement_admissible};
+mod using_decl;
+pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
 mod designator;
 pub mod pp_cmd;
 pub use designator::{
