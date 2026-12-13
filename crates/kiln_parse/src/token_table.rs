@@ -14,6 +14,7 @@
 
 use kiln_lex::{Punct, TokKind, Token};
 use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager};
 
 /// The length bits of [`TokenRow::bits`].
@@ -98,6 +99,7 @@ impl TokenRow {
 #[derive(Clone, Debug, Default)]
 pub struct TokenTable {
     rows: Vec<TokenRow>,
+    pragma_identifiers: Box<[(Symbol, Loc)]>,
     /// Tokens the preprocessor delivered ([`crate::ParsedTu::tokens`]).
     delivered: u64,
     /// Per file, the file tokens' `(offset, row)`, sorted.
@@ -110,6 +112,7 @@ impl TokenTable {
     /// macro-argument tokens marked, the file tokens indexed.
     pub(crate) fn build(
         mut rows: Vec<TokenRow>,
+        pragma_identifiers: Box<[(Symbol, Loc)]>,
         splits: &FxHashSet<Loc>,
         sm: &SourceManager,
     ) -> TokenTable {
@@ -140,12 +143,18 @@ impl TokenTable {
             v.sort_unstable();
             v.shrink_to_fit();
         }
-        TokenTable { rows, delivered, files }
+        TokenTable { rows, pragma_identifiers, delivered, files }
     }
 
     /// The rows, in the order the parser consumed them.
     pub fn rows(&self) -> &[TokenRow] {
         &self.rows
+    }
+
+    /// Expanded identifiers from lookup-bearing pragma payloads, with
+    /// their token locations. These operands do not count as rows.
+    pub fn pragma_identifiers(&self) -> &[(Symbol, Loc)] {
+        &self.pragma_identifiers
     }
 
     /// The number of rows: the delivered tokens plus one for each split
@@ -204,7 +213,7 @@ impl TokenTable {
         (offset - o < len).then_some(row as usize)
     }
 
-    /// Bytes held: the rows and the file index (`-fkiln-memory-report`'s
+    /// Bytes held: the rows, pragma identifiers and file index (`-fkiln-memory-report`'s
     /// accounting; spec/parse.md §2.6 "Cost").
     pub fn heap_bytes(&self) -> u64 {
         let rows = self.rows.capacity() * size_of::<TokenRow>();
@@ -215,7 +224,8 @@ impl TokenTable {
                 v.capacity() * size_of::<(u32, u32)>() + size_of::<(FileId, Vec<(u32, u32)>)>()
             })
             .sum();
-        u64::try_from(rows + index).unwrap_or(u64::MAX)
+        u64::try_from(rows + size_of_val(self.pragma_identifiers.as_ref()) + index)
+            .unwrap_or(u64::MAX)
     }
 }
 
