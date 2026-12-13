@@ -12123,6 +12123,55 @@ translation-unit-local entities without a cross-parse name, and unsupported
 dependent expressions, return `None`. The client can handle those cases with
 its own correspondence evidence.
 
+**Selective namespace correspondence (WP-5220).**
+`DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`
+prepares a partial move on the pre-edit parse. The paths have the same
+meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
+Selecting a namespace moves its entire subtree. Selecting a declaration
+selects its canonical entity, including all redeclarations, nested
+members, and specializations. A friend defined in a moved class follows
+the class's placement through its entity anchor (§4.4, [temp.friend]).
+A partial or other specialization listed as retained keeps its
+pre-edit placement, as do its members and the instances of a retained
+partial specialization ([temp.spec]). Selecting a specialization to move
+also requires its primary or originating partial specialization to move.
+
+The prefix substitution applies at the selected entity's namespace
+ownership edge. Entities independently encoded in types, signatures,
+template arguments and constraints use their own selection. A moved
+function taking a retained class by value still names the retained class
+in its key ([temp.over.link]). A successfully prepared plan that selects
+the source namespace without exceptions gives the same `declaration_key`
+as `decl_identity_key` under the namespace-wide rule when both produce
+a key. Exhausting the placement walk's depth limit gives `Unkeyable`
+when encoding an entity or when preparation needs its placement.
+`entity_key` follows the introductions described below.
+
+`entity_key(d)` follows using-shadows, a using-declaration with one target,
+and namespace aliases to their targets. A typedef or type alias denoting
+a named class or enumeration also keys that target. An alias template
+must denote one such declaration independently of its template parameters
+to have a target key. `declaration_key(d)` preserves a recorded
+introducer as a separate declaration identity. The introducer's
+own placement and the entities encoded within its route each follow
+their selection. `definition_candidates_after_move(plan, id)` uses
+the target key for `decl_key` and the introduction key for `found_key`.
+
+Plan construction checks the pre-edit destination paths and names,
+including candidates found through inline namespaces and using-directives.
+It also checks directly recorded declarations hidden from qualified lookup,
+including hidden friends and declarations invisible under module lookup.
+Overload correspondence uses the selectively encoded signature, including
+the actual parameter types, template head and return type where overload
+identity uses them, and associated constraints ([basic.scope.scope],
+[temp.over.link]). Exception specifications and calling convention do
+not distinguish namespace-level overloads. An existing different
+overload at the destination can keep its distinct identity. An occupied
+identity or ambiguous destination returns a typed error. Missing
+identity evidence is `Unkeyable`. This correspondence compares recorded
+identities across parses. The client still checks the edited program's
+lookup and its other edit obligations.
+
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
 Stage 6: the written tokens whose overload resolution or literal
