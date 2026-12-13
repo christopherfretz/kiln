@@ -2509,8 +2509,9 @@ impl View<'_, '_> {
             self.refuse(NsViewError::Unanswerable(self.real_above(ns)));
             return false;
         };
-        if paste != site.at {
-            return is_before_in_tu(exact.sm, paste, site.at);
+        let site_at = exact.sm.expansion_loc(site.at);
+        if paste != site_at {
+            return is_before_in_tu(exact.sm, paste, site_at);
         }
         if site.moved.is_none_or(|owner| {
             self.place_of(owner).is_some_and(|dest| self.encloses_in_view(ns, dest))
@@ -2572,7 +2573,7 @@ impl View<'_, '_> {
             self.refuse(NsViewError::Unanswerable(d));
             return false;
         }
-        (at_end && loc == at) || is_before_in_tu(exact.sm, loc, at)
+        (at_end && loc == exact.sm.expansion_loc(at)) || is_before_in_tu(exact.sm, loc, at)
     }
 
     pub(super) fn added_before(&self, d: DeclId, limit: Option<LookupLimit>) -> bool {
@@ -2584,8 +2585,9 @@ impl View<'_, '_> {
             && let Some(LookupLimit::Site(site)) = limit
             && let Some(paste) = exact.placement(d)
         {
-            if paste != site.at {
-                return is_before_in_tu(exact.sm, paste, site.at);
+            let site_at = exact.sm.expansion_loc(site.at);
+            if paste != site_at {
+                return is_before_in_tu(exact.sm, paste, site_at);
             }
             match site.moved {
                 // A paste at the first byte of a kept token puts the

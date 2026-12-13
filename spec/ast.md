@@ -4171,7 +4171,8 @@ order cannot be established gives `DirectiveSite`.
 Added directives participate in qualified and unqualified lookup with the same
 visibility, transitive closure, inline-namespace and nearest-common-namespace
 rules as written directives. They take effect at their supplied position,
-before an existing token at that position, in input order for coincident sites.
+before an existing token at that position (including any token expanded from a
+macro invoked at that position, WP-5173), in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
