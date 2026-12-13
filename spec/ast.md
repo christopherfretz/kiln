@@ -18105,6 +18105,51 @@ specializations.
   and qualifiers, unscoped enumerators, and a function reached by both
   ordinary lookup and ADL. It also pins multiple paths to one type alias.
 
+#### 18.16.6 Using-declaration evidence for a written use (WP-5214)
+
+`kiln_driver::using_declaration_routes(ast, sm, id, rename)` reads the
+lookup evidence of a `WrittenRefId` in a completed parse.
+`spec_using_declaration_routes` does the same for a `SpecRefId` that
+selects a binding, including an instantiated operator. Neither query
+performs lookup or instantiates a declaration.
+
+- `Selected` gives the denoted entity, its parse-independent key, the
+  raw declaration recorded by lookup, and how lookup found it. A
+  using-shadow supplies its introducing declaration via `shadow_using`
+  (§4.2). Repeated `shadow_named` links give the whole chain, with the
+  declaration whose shadow lookup found first. Each link has the
+  introducing declaration's ID and its own `decl_identity_key`
+  (§18.12.9). The same optional namespace rule applies to every key.
+- `Definition` reports each definition-time candidate's evidence and
+  the kinds of lookup still open at instantiation. This includes
+  ordinary definition-time candidates for dependent operators
+  (§18.13.6). A candidate with unavailable evidence has an explicit
+  error of its own.
+- `Unknown` means there is no usable binding, the origin is missing
+  or ambiguous, or a declaration cannot be keyed. An empty chain on a
+  known binding means that particular route used no using-declaration.
+
+A selected shadow takes precedence over alternative routes for the
+same entity. Some producers can omit the raw shadow, including type
+names such as elaborated type specifiers, type-valued qualifier
+components, mem-initializer names, operators, and ADL calls. For such a
+row with no recorded shadow the query requires complete, unambiguous
+route evidence that identifies a single origin for the winner. It
+answers `Unknown` without that evidence. Exact macro-spelled tokens use
+their written-reference IDs and the same evidence as file tokens.
+Inexact or unresolved entries answer `Unknown`.
+
+When ADL also finds the selected entity, `Selected` gives the ADL
+routes separately. For example, a recorded ordinary shadow and an
+independent direct ADL binding yield a nonempty selected chain and an
+empty chain on the ADL binding. Incomplete ADL route evidence is
+`Unknown` in that field. A known selected chain describes the recorded
+binding, so it does not assert that the source would fail lookup
+without that using-declaration.
+
+The queries use the lookup and shadow IDs already carried in native
+PCH and declaration images. There is no change to either format.
+
 ### 18.17 Lookup-time marks (WP-3918)
 
 A client that asks "would this name still find the same declaration if

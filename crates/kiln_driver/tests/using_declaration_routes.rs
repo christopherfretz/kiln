@@ -1,0 +1,289 @@
+//! Using-declarator provenance ([namespace.udecl], [basic.lookup], [basic.lookup.argdep]).
+
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::path::Path;
+
+use kiln_ast::written_refs::{RefLookup, RefRole, WrittenRefId};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::{
+    AdlUsingRoutes, NamespaceRename, UsingDeclarationBinding, UsingDeclarationRoutes,
+    UsingRouteUnknown, decl_identity_key, spec_using_declaration_routes, using_declaration_routes,
+};
+use scratch::scratch;
+
+const FORWARDERS: &str = "
+namespace mason {
+  struct N { struct Item {}; };
+  template<class T> struct Box { struct Item {}; };
+  enum Mode { One };
+  constexpr Mode operator~(Mode mode) { return mode; }
+  constexpr bool any(Mode mode) { return mode == One; }
+}
+namespace legacy {
+  using ::mason::N;
+  using ::mason::Box;
+  using ::mason::operator~;
+  using ::mason::any;
+  N here;
+}
+namespace bridge {
+  inline namespace version {
+    using ::legacy::N;
+    using ::legacy::Box;
+    using ::legacy::operator~;
+  }
+  Box<int> sample;
+}
+using namespace bridge;
+N through_directive;
+N::Item through_directive_nns;
+legacy::N qualified;
+struct legacy::N elaborated;
+struct Inherits : legacy::N { Inherits() : legacy::N{} {} };
+legacy::N::Item nested;
+legacy::Box<int>::Item nested_template;
+#define FORWARD_NAME legacy::N
+FORWARD_NAME macro_use;
+struct Base { constexpr int get() const { return 7; } };
+struct Derived : Base { using Base::get; };
+constexpr Derived object;
+static_assert(object.get() == 7);
+static_assert(any(mason::One));
+static_assert(legacy::any(mason::One));
+template<class T> constexpr auto flip(T mode) { return ~mode; }
+static_assert(flip(mason::One) == mason::One);
+static_assert(~mason::One == mason::One);
+";
+
+fn parse(path: &Path, compat: u8, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        format!("-fclang-compat={compat}"),
+        path.to_str().unwrap().to_owned(),
+    ];
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    let report = run_front_end("kiln++", &args, opts, check).unwrap();
+    assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
+}
+
+fn at(fe: &FrontEnd<'_, '_>, src: &str, phrase: &str, name: &str, role: RefRole) -> WrittenRefId {
+    let offset = src.find(phrase).unwrap() + phrase.find(name).unwrap();
+    let mut rows = fe.ast.written_refs.iter().filter(|(_, row)| {
+        row.role == role
+            && fe.sm.offset_of(fe.sm.spelling_loc(row.range.lo))
+                == Some((fe.main_file.unwrap(), u32::try_from(offset).unwrap()))
+    });
+    let id = rows.next().unwrap_or_else(|| panic!("{phrase:?} {name:?} {role:?}")).0;
+    assert!(rows.next().is_none(), "{phrase:?} {name:?} {role:?}");
+    id
+}
+
+fn chain<'a>(fe: &'a FrontEnd<'_, '_>, binding: &UsingDeclarationBinding) -> Vec<&'a str> {
+    binding
+        .chain
+        .iter()
+        .map(|step| {
+            let ast = fe.ast;
+            assert_eq!(*step.key, *decl_identity_key(ast, fe.sm, step.decl, None).unwrap());
+            let parent = ast.semantic_parent(step.decl).unwrap();
+            ast.symbols().as_str(ast.decls.get(parent).name().as_ident().unwrap())
+        })
+        .collect()
+}
+
+fn selected(result: UsingDeclarationRoutes) -> (UsingDeclarationBinding, AdlUsingRoutes) {
+    let UsingDeclarationRoutes::Selected { binding, adl } = result else { panic!("{result:?}") };
+    (binding, adl)
+}
+
+fn check_spelled_forwarders(fe: &FrontEnd<'_, '_>) {
+    let refs = &fe.ast.written_refs;
+    for (phrase, name, role, owners) in [
+        ("N here", "N", RefRole::Type, &["legacy"][..]),
+        ("Box<int> sample", "Box", RefRole::Template, &["version", "legacy"]),
+        ("N through_directive", "N", RefRole::Type, &["version", "legacy"]),
+        ("legacy::N qualified", "N", RefRole::Type, &["legacy"]),
+        ("legacy::N elaborated", "N", RefRole::Type, &["legacy"]),
+        ("legacy::N{}", "N", RefRole::MemInit, &["legacy"]),
+        ("legacy::N::Item nested", "N", RefRole::Nns, &["legacy"]),
+        ("N::Item through_directive_nns", "N", RefRole::Nns, &["version", "legacy"]),
+        ("legacy::Box<int>::Item nested_template", "Box", RefRole::Nns, &["legacy"]),
+        ("legacy::N\nFORWARD_NAME", "N", RefRole::Type, &["legacy"]),
+        ("object.get()", "get", RefRole::Member, &["Derived"]),
+        ("legacy::any(mason::One)", "any", RefRole::Expr, &["legacy"]),
+    ] {
+        let id = at(fe, FORWARDERS, phrase, name, role);
+        let (binding, adl) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
+        assert_eq!(chain(fe, &binding), owners, "{phrase}");
+        assert_eq!(adl, AdlUsingRoutes::NotUsed, "{phrase}");
+        assert_eq!(binding.entity, refs.get(id).entity.unwrap(), "{phrase}");
+    }
+}
+
+fn check_operator_routes(fe: &FrontEnd<'_, '_>) {
+    let id = at(fe, FORWARDERS, "return ~mode", "~", RefRole::Operator);
+    let answer = using_declaration_routes(fe.ast, fe.sm, id, None);
+    let UsingDeclarationRoutes::Definition { candidates, open } = answer else {
+        panic!("{answer:?}")
+    };
+    assert!(open.adl);
+    assert!(!open.dependent_base && !open.unresolved_using);
+    let [candidate] = candidates.as_slice() else { panic!("{candidates:?}") };
+    assert_eq!(chain(fe, candidate.as_ref().unwrap()), ["version", "legacy"]);
+
+    let direct = at(fe, FORWARDERS, "~mason::One", "~", RefRole::Operator);
+    let (binding, adl) = selected(using_declaration_routes(fe.ast, fe.sm, direct, None));
+    assert_eq!(binding.how, RefLookup::Both);
+    assert_eq!(chain(fe, &binding), ["version", "legacy"]);
+    let AdlUsingRoutes::Known(alternatives) = adl else { panic!("{adl:?}") };
+    assert_eq!(alternatives.len(), 1);
+    assert!(alternatives[0].chain.is_empty());
+    assert_eq!(alternatives[0].entity_key, binding.entity_key);
+
+    let rows: Vec<_> = fe.ast.written_refs.specs_of(id).collect();
+    assert_eq!(rows.len(), 1);
+    let (binding, _) = selected(spec_using_declaration_routes(fe.ast, fe.sm, rows[0].0, None));
+    assert_eq!(chain(fe, &binding), ["version", "legacy"]);
+}
+
+#[test]
+fn records_forwarders_for_each_written_binding() {
+    let dir = scratch("using-routes");
+    let path = dir.join("uses.cpp");
+    std::fs::write(&path, FORWARDERS).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            check_spelled_forwarders(fe);
+            check_operator_routes(fe);
+        });
+    }
+}
+
+#[test]
+fn compares_entity_and_introducer_keys_after_a_rename_and_include_reorder() {
+    let dir = scratch("using-route-compare");
+    let source = dir.join("source.h");
+    let head_a = dir.join("a.h");
+    let head_b = dir.join("b.h");
+    let use_file = dir.join("use.cpp");
+    std::fs::write(&head_a, "namespace kept { struct First {}; }\n").unwrap();
+    std::fs::write(&head_b, "namespace kept { struct Second {}; }\n").unwrap();
+    let src = "#include \"source.h\"\nnamespace kept { using moved::N; }\nkept::N use;\n";
+    for compat in [19, 22] {
+        let read = |text, rename| {
+            let mut keys = None;
+            std::fs::write(&use_file, text).unwrap();
+            parse(&use_file, compat, |fe| {
+                let id = at(fe, text, "kept::N use", "N", RefRole::Type);
+                let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, id, rename));
+                assert_eq!(binding.chain.len(), 1);
+                keys = Some((binding.entity_key, binding.chain[0].key.clone()));
+            });
+            keys.unwrap()
+        };
+        std::fs::write(&source, "namespace old { struct N {}; }").unwrap();
+        let before =
+            format!("#include \"a.h\"\n#include \"b.h\"\n{}", src.replace("moved::", "old::"));
+        let rename = NamespaceRename { from: &["old"], to: &["moved"] };
+        let before = read(&before, Some(rename));
+        std::fs::write(&source, "namespace moved { struct N {}; }").unwrap();
+        let after = format!("#include \"b.h\"\n#include \"a.h\"\n{src}");
+        assert_eq!(before, read(&after, None));
+    }
+}
+
+#[test]
+fn distinguishes_direct_adl_from_a_forwarder_and_unavailable_lookup() {
+    let dir = scratch("using-route-direct");
+    let path = dir.join("uses.cpp");
+    for compat in [19, 22] {
+        let src = "
+namespace mason {
+  struct N {};
+  enum Mode { One };
+  constexpr bool any(Mode mode) { return mode == One; }
+}
+namespace legacy { using mason::any; using mason::N; }
+namespace arguments { enum Flag { On }; }
+namespace helpers { constexpr bool test(arguments::Flag) { return true; } }
+namespace arguments { using helpers::test; }
+mason::N direct_type;
+static_assert(any(mason::One));
+static_assert(legacy::any(mason::One));
+static_assert(test(arguments::On));
+template<class T> void deferred(T value) { T::unknown(value); }
+";
+        std::fs::write(&path, src).unwrap();
+        parse(&path, compat, |fe| {
+            for (phrase, origins) in [
+                ("static_assert(any", &[][..]),
+                ("legacy::any", &["legacy"][..]),
+                ("static_assert(test", &["arguments"][..]),
+            ] {
+                let name = if phrase.ends_with("test") { "test" } else { "any" };
+                let id = at(fe, src, phrase, name, RefRole::Expr);
+                let (binding, adl) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
+                assert_eq!(chain(fe, &binding), origins);
+                if binding.how == RefLookup::Adl {
+                    let AdlUsingRoutes::Known(routes) = adl else { panic!("{adl:?}") };
+                    assert_eq!(routes.len(), 1);
+                    assert_eq!(chain(fe, &routes[0]), origins);
+                } else {
+                    assert_eq!(adl, AdlUsingRoutes::NotUsed);
+                }
+            }
+            let id = at(fe, src, "mason::N direct_type", "N", RefRole::Type);
+            let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
+            assert!(binding.chain.is_empty());
+            let unknown = at(fe, src, "T::unknown", "unknown", RefRole::Expr);
+            assert_eq!(
+                using_declaration_routes(fe.ast, fe.sm, unknown, None),
+                UsingDeclarationRoutes::Unknown(UsingRouteUnknown::NoBinding),
+            );
+        });
+    }
+}
+
+#[test]
+fn follows_the_winner_when_direct_and_forwarded_names_are_both_visible() {
+    let dir = scratch("using-route-direct-and-forwarder");
+    let path = dir.join("uses.cpp");
+    for compat in [19, 22] {
+        for first in ["mason", "legacy"] {
+            let second = if first == "mason" { "legacy" } else { "mason" };
+            let src = format!(
+                "namespace mason {{ struct N {{ struct Inner {{}}; }}; }}\n\
+                 namespace legacy {{ using mason::N; }}\n\
+                 using namespace {first}; using namespace {second};\n\
+                 N both; N::Inner nested; mason::N direct;\n",
+            );
+            std::fs::write(&path, &src).unwrap();
+            parse(&path, compat, |fe| {
+                let id = at(fe, &src, "N both", "N", RefRole::Type);
+                let route = using_declaration_routes(fe.ast, fe.sm, id, None);
+                if second == "legacy" {
+                    let (binding, _) = selected(route);
+                    assert_eq!(chain(fe, &binding), ["legacy"], "{src}");
+                } else {
+                    assert_eq!(
+                        route,
+                        UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin)
+                    );
+                }
+                let nested = at(fe, &src, "N::Inner nested", "N", RefRole::Nns);
+                assert_eq!(
+                    using_declaration_routes(fe.ast, fe.sm, nested, None),
+                    UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin),
+                );
+                let direct = at(fe, &src, "mason::N direct", "N", RefRole::Type);
+                let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, direct, None));
+                assert!(binding.chain.is_empty());
+            });
+        }
+    }
+}
