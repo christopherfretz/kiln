@@ -290,9 +290,6 @@ struct NameTable {
     /// Names appearing in any `#define` replacement body or in running text of
     /// any user instance (cannot be confirmed include guards).
     used_in_body_or_running: FxHashSet<Symbol>,
-    /// Names targeted by any `#undef` (live or skipped, user or `-U`) or any
-    /// `pop_macro` (`#pragma` or `_Pragma`) in read text (Rule E condition 3).
-    undefed_or_popped: FxHashSet<Symbol>,
 }
 
 impl NameTable {
@@ -304,7 +301,6 @@ impl NameTable {
             defined_in_macro: DefinedInMacro::Absent,
             has_non_empty_def: FxHashSet::default(),
             used_in_body_or_running: FxHashSet::default(),
-            undefed_or_popped: FxHashSet::default(),
         }
     }
 
@@ -327,12 +323,6 @@ impl NameTable {
         let e = self.entries.entry(sym).or_default();
         e.cmdline = true;
         e.unstable_evidence = true;
-        self.undefed_or_popped.insert(sym);
-    }
-
-    fn mark_undef_or_pop(&mut self, sym: Symbol, witness: Option<CondWitness>) {
-        self.undefed_or_popped.insert(sym);
-        self.mark_unstable(sym, witness);
     }
 
     fn mark_tested(&mut self, sym: Symbol, witness: CondWitness) {
@@ -890,16 +880,17 @@ struct RawInstance {
     row_mismatch: bool,
     /// Top-level (`cond_stack` empty) candidate include guard `(opener, macro)`.
     top_guard_candidate: Option<(CondIx, Symbol)>,
-    /// True iff a `#define` of `top_guard_candidate`'s macro appeared directly
-    /// inside that guard (not nested inside any inner conditional).
-    has_direct_guard_define: bool,
-    /// True iff `#pragma once` appeared outside every conditional in this file.
-    has_unconditional_pragma_once: bool,
+    /// Hash location of the first `#define` of `top_guard_candidate`'s macro
+    /// standing directly inside the guard's opening group (not nested inside
+    /// any inner conditional).
+    direct_guard_define_hash: Option<Loc>,
+    /// Hash location of the first `#pragma once` outside every conditional in
+    /// this file.
+    unconditional_pragma_once_hash: Option<Loc>,
     events: Vec<ScanEvent>,
 }
 
 /// Finalized query-time facts for one user file instance.
-#[allow(clippy::struct_excessive_bools)]
 struct InstanceScan {
     /// True if `pp.conds()` rows did not match re-lexed conditional directives.
     row_mismatch: bool,
@@ -927,13 +918,12 @@ struct InstanceScan {
     top_brace_min: i32,
     /// True if top-level live text had any `Hot` mention without a fixed brace delta.
     has_opaque_top_hot: bool,
-    /// Confirmed strict include guard `(opener, macro)`: top-level guard with a
-    /// direct `#define` (not inside any inner conditional), empty replacement
-    /// list, and zero uses in any body or running text (Rule E condition 2).
-    strict_guard: Option<(CondIx, Symbol)>,
-    /// True iff `#pragma once` appeared outside every conditional in this file
-    /// (Rule E condition 2).
-    has_unconditional_pragma_once: bool,
+    /// Opener of this instance's sound include guard (confirmed under A4,
+    /// Fixed controlling macro, direct `#define` in the guard group; Rule E1).
+    sound_guard_opener: Option<CondIx>,
+    /// Earliest shield point `σ` in this instance: `#define G` of a sound
+    /// guard, or `#pragma once` outside every conditional (Rule E2/E3).
+    shield_at: Option<Loc>,
 }
 
 impl InstanceScan {
@@ -990,23 +980,32 @@ struct Pass1Deferred {
     skipped_inc_sites: Vec<(Loc, Loc)>,
 }
 
-/// One `#include` / `#include_next` / `#import` directive site in the unit
-/// (live or skipped), used to build `S(f)` for Rule E (entry uniqueness).
+/// Classification of an inclusion site for Rule E (single entry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SiteKind {
+    /// Live `#include`, `#import`, forced include, or TU start whose target
+    /// file is fixed across every `C'`.
+    Known(FileId),
+    /// Skipped `#include`, `#include_next`, unstable/builtin macro-form
+    /// operand, or directive with no entered or guard-/once-skipped file.
+    Open,
+}
+
+/// One inclusion site in the unit (live, skipped, forced, TU-system entering
+/// non-system, or TU start), used by Rule E.
 #[derive(Clone, Copy, Debug)]
 struct IncSite {
-    /// Instance base containing this directive (`Loc::INVALID` for `-include` /
+    /// Instance base containing this site (`Loc::INVALID` for `-include` /
     /// `-imacros` from `<built-in>`).
     parent_base: Loc,
-    /// Expansion location of `#` in `parent_base` (or entered base for
-    /// `-include`/`-imacros`).
+    /// Expansion location of `#` in `parent_base` (or site key in
+    /// `prefix_order` for `-include`/`-imacros`, or `main_base` for TU start).
     hash: Loc,
     /// Entered instance base if this site entered a live instance (used to
-    /// exclude `s0` itself from `S(f)`).
+    /// exclude `e(f)` itself from `K(f)`).
     entered_base: Option<Loc>,
-    /// Resolved target file if known and fixed; `None` conservatively matches
-    /// every `FileId` (skipped `#include`, unstable macro-form `#include`, or
-    /// unresolved `#include`).
-    target_file: Option<FileId>,
+    /// Whether this site has a fixed known target `g` or is open.
+    kind: SiteKind,
 }
 
 /// Lazily built, cached configuration-scope index for a finished unit.
@@ -1027,21 +1026,14 @@ pub(crate) struct ConfigScopeIndex {
     /// Bases belonging to a prefix file (`-include`/`-imacros`/PCH prefix) or
     /// included from one.
     prefix_bases: FxHashSet<Loc>,
-    /// Ordered prefix root bases (PCH prefix main files then `-include` /
-    /// `-imacros` entered bases) for TU-order comparisons in Rule E.
+    /// Ordered prefix root keys (PCH prefix main files then `-include` /
+    /// `-imacros` sites) for TU-order comparisons in Rule E.
     prefix_order: Vec<Loc>,
-    /// All non-system `#include`/`#include_next`/`#import` directive sites
-    /// (live and skipped) for Rule E entry uniqueness.
+    /// All Rule E sites across the unit.
     inc_sites: Vec<IncSite>,
-    /// True iff any skipped `#include`/`#include_next`/`#import` occurred in
-    /// read user text (an unread skipped file could `#undef` a guard macro).
-    has_any_skipped_include: bool,
-    /// True iff an unparseable/bare `push_macro`/`pop_macro` marked all names
-    /// unstable (disqualifies macro-guarded headers under Rule E condition 3).
-    all_unstable: bool,
-    /// Macro names targeted by `#undef` or `pop_macro` anywhere in read text
-    /// (live or skipped; disqualifies that guard under Rule E condition 3).
-    undefed_or_popped: FxHashSet<Symbol>,
+    /// Entered instance bases whose entering site was classified `SiteKind::Known`
+    /// (for Rule E0).
+    known_entered_bases: FxHashSet<Loc>,
     /// Whether every entered instance of `FileId` ends at a declaration boundary.
     file_ends_at_boundary: FxHashMap<FileId, bool>,
 }
@@ -1059,9 +1051,7 @@ impl ConfigScopeIndex {
                 prefix_bases: FxHashSet::default(),
                 prefix_order: Vec::new(),
                 inc_sites: Vec::new(),
-                has_any_skipped_include: false,
-                all_unstable: false,
-                undefed_or_popped: FxHashSet::default(),
+                known_entered_bases: FxHashSet::default(),
                 file_ends_at_boundary: FxHashMap::default(),
             };
         };
@@ -1098,12 +1088,16 @@ impl ConfigScopeIndex {
             .collect();
         let mut cmdline_bases: FxHashSet<Loc> = FxHashSet::default();
         for inc in pp.incs() {
-            if inc.kind == IncKind::CommandLine
-                && let IncOutcome::Entered { base } = inc.outcome
-            {
-                cmdline_bases.insert(base);
-                if !prefix_order.contains(&base) {
-                    prefix_order.push(base);
+            if inc.kind == IncKind::CommandLine {
+                let key = match inc.outcome {
+                    IncOutcome::Entered { base } => {
+                        cmdline_bases.insert(base);
+                        base
+                    }
+                    _ => inc.hash,
+                };
+                if !prefix_order.contains(&key) {
+                    prefix_order.push(key);
                 }
             }
         }
@@ -1205,7 +1199,9 @@ impl ConfigScopeIndex {
             let (Some(file), IncOutcome::Entered { base }) = (inc.file, inc.outcome) else {
                 continue;
             };
-            if is_tu_system_header(sm, index, inc.kind, inc.hash, base, inc.resolved_system) {
+            if (under_tu_sys && inc.resolved_system)
+                || is_tu_system_header(sm, index, inc.kind, inc.hash, base, inc.resolved_system)
+            {
                 tu_system_instances.insert(base);
                 if seen_sys_files.insert(file) {
                     sys_files.push((file, base));
@@ -1240,9 +1236,20 @@ impl ConfigScopeIndex {
 
         // Pass 1b (user): lex every user instance, cross-check `pp.conds()`,
         // collect E (tested names in non-guard conditionals) and user defs.
+        // A recursive re-entry of a file whose outer instance has already
+        // executed its direct guard `#define` is skipped by the guard in this
+        // run (`NotTaken` wrapping the file), equivalent to `SkippedGuard`.
         let mut raw_instances: Vec<RawInstance> = Vec::with_capacity(to_scan.len());
+        let mut open_guards: FxHashMap<Loc, (FileId, CondIx, Symbol, Loc)> = FxHashMap::default();
+        let mut guard_skipped_reentries: Vec<(Loc, CondIx, Symbol)> = Vec::new();
         for t in to_scan {
             let expected = conds_by_base.get(&t.base).map_or(&[][..], Vec::as_slice);
+            if let Some((outer_opener, gsym)) =
+                find_guard_skipped_reentry(sm, pp, index, t.file, t.base, expected, &open_guards)
+            {
+                guard_skipped_reentries.push((t.base, outer_opener, gsym));
+                continue;
+            }
             let raw = lex_user_instance(
                 sm,
                 pp,
@@ -1257,6 +1264,11 @@ impl ConfigScopeIndex {
                 &mut table,
                 &mut deferred,
             );
+            if let (Some((opener, gsym)), Some(def_hash)) =
+                (raw.top_guard_candidate, raw.direct_guard_define_hash)
+            {
+                open_guards.insert(t.base, (t.file, opener, gsym, def_hash));
+            }
             raw_instances.push(raw);
         }
 
@@ -1301,17 +1313,27 @@ impl ConfigScopeIndex {
         // unstable*, BoundaryEffect, fixed_braces).
         table.finalize(&interner);
 
-        // Collect all live and skipped non-system include sites for Rule E.
+        // Collect all Rule E sites through one classifier (`site_kind`).
         let mut inc_sites: Vec<IncSite> = Vec::new();
-        let mut unstable_macro_inc_hashes: FxHashSet<Loc> = FxHashSet::default();
+        let mut known_entered_bases: FxHashSet<Loc> = FxHashSet::default();
+        let mut open_operand_hashes: FxHashSet<Loc> = FxHashSet::default();
         for raw in &raw_instances {
             for ev in &raw.events {
                 if let ScanEvent::Include { hash, is_header_name: false, operand_idents, .. } = ev
-                    && operand_idents.iter().any(|&s| table.is_unstable(s))
+                    && operand_is_open(&table, &interner, operand_idents)
                 {
-                    unstable_macro_inc_hashes.insert(*hash);
+                    open_operand_hashes.insert(*hash);
                 }
             }
+        }
+        if let Some(main) = pp.main_file() {
+            let main_base = sm.loc(main, 0);
+            inc_sites.push(IncSite {
+                parent_base: main_base,
+                hash: main_base,
+                entered_base: Some(main_base),
+                kind: SiteKind::Known(main),
+            });
         }
         for inc in pp.incs() {
             if inc.kind == IncKind::Embed {
@@ -1327,40 +1349,75 @@ impl ConfigScopeIndex {
                 {
                     continue;
                 }
+                let key = entered_base.unwrap_or(inc.hash);
+                let kind = site_kind(inc, key, &open_operand_hashes);
+                if let Some(eb) = entered_base
+                    && matches!(kind, SiteKind::Known(_))
+                {
+                    known_entered_bases.insert(eb);
+                }
                 inc_sites.push(IncSite {
                     parent_base: Loc::INVALID,
-                    hash: entered_base.unwrap_or(inc.hash),
+                    hash: key,
                     entered_base,
-                    target_file: inc.file,
+                    kind,
                 });
                 continue;
             }
             let hash = sm.expansion_loc(inc.hash);
             let parent_base = sm.entry_bounds(hash).map_or(Loc::INVALID, |(b, _)| b);
-            if tu_system_instances.contains(&parent_base) {
+            if tu_system_instances.contains(&parent_base)
+                && (inc.resolved_system
+                    || !matches!(
+                        inc.outcome,
+                        IncOutcome::Entered { .. }
+                            | IncOutcome::SkippedGuard { .. }
+                            | IncOutcome::SkippedOnce
+                    ))
+            {
                 continue;
             }
-            let target_file = if unstable_macro_inc_hashes.contains(&hash) {
-                None
-            } else {
-                match inc.outcome {
-                    IncOutcome::Entered { .. }
-                    | IncOutcome::SkippedGuard { .. }
-                    | IncOutcome::SkippedOnce => inc.file,
-                    _ => None,
-                }
-            };
-            inc_sites.push(IncSite { parent_base, hash, entered_base, target_file });
+            let kind = site_kind(inc, hash, &open_operand_hashes);
+            if let Some(eb) = entered_base
+                && matches!(kind, SiteKind::Known(_))
+            {
+                known_entered_bases.insert(eb);
+            }
+            inc_sites.push(IncSite { parent_base, hash, entered_base, kind });
         }
-        let has_any_skipped_include = !deferred.skipped_inc_sites.is_empty();
         for &(parent_base, hash) in &deferred.skipped_inc_sites {
-            inc_sites.push(IncSite { parent_base, hash, entered_base: None, target_file: None });
+            inc_sites.push(IncSite { parent_base, hash, entered_base: None, kind: SiteKind::Open });
         }
 
         // Pass 2: finalize user instances in DESCENDING `base` order so every
         // entered child inclusion is already finalized when its parent runs.
         raw_instances.sort_unstable_by_key(|b| std::cmp::Reverse(b.base));
         let mut instances: FxHashMap<Loc, InstanceScan> = FxHashMap::default();
+        for (inner_base, outer_opener, gsym) in guard_skipped_reentries {
+            let valid = confirmed_guards.contains(&outer_opener)
+                && !table.all_unstable
+                && table.entries.get(&gsym).is_some_and(|e| e.user_def && !e.unstable);
+            instances.insert(
+                inner_base,
+                InstanceScan {
+                    row_mismatch: !valid,
+                    hazards: Vec::new(),
+                    dirs: Vec::new(),
+                    cond_rows: Vec::new(),
+                    cond_boundary: FxHashMap::default(),
+                    closed_chains: Vec::new(),
+                    mentions: Vec::new(),
+                    entered_children: Vec::new(),
+                    skipped_guard_children: Vec::new(),
+                    ends_at_boundary: valid,
+                    top_brace_depth: 0,
+                    top_brace_min: 0,
+                    has_opaque_top_hot: false,
+                    sound_guard_opener: None,
+                    shield_at: None,
+                },
+            );
+        }
         let pragma_op_sym = interner.intern("_Pragma");
         let va_opt_sym = interner.intern("__VA_OPT__");
         for raw in &raw_instances {
@@ -1374,6 +1431,7 @@ impl ConfigScopeIndex {
                 pragma_op_sym,
                 va_opt_sym,
                 &inc_by_hash,
+                &open_operand_hashes,
                 &tu_system_instances,
                 &system_includes_user,
                 &instances,
@@ -1413,9 +1471,7 @@ impl ConfigScopeIndex {
             prefix_bases,
             prefix_order,
             inc_sites,
-            has_any_skipped_include,
-            all_unstable: table.all_unstable,
-            undefed_or_popped: table.undefed_or_popped,
+            known_entered_bases,
             file_ends_at_boundary,
         }
     }
@@ -1551,6 +1607,93 @@ pub(crate) fn check_config_scope_with_cause(
     Ok(())
 }
 
+/// Detects a recursive re-entry of `file` while an outer instance of `file` on
+/// its include stack has already executed its direct guard `#define`, so this
+/// inner entry is skipped in full by the same guard (`NotTaken` wrapping the
+/// file, equivalent to `IncOutcome::SkippedGuard`).
+fn find_guard_skipped_reentry(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    file: FileId,
+    inner_base: Loc,
+    expected_conds: &[CondIx],
+    open_guards: &FxHashMap<Loc, (FileId, CondIx, Symbol, Loc)>,
+) -> Option<(CondIx, Symbol)> {
+    let &first_c = expected_conds.first()?;
+    let c0 = pp.cond(first_c);
+    if c0.outcome() != CondOutcome::NotTaken {
+        return None;
+    }
+    let next_c = c0.next()?;
+    if pp.cond(next_c).kind() != CondKind::Endif {
+        return None;
+    }
+    let c0_off = sm.offset_of(c0.hash)?.1;
+    let mut cur = inner_base;
+    while let Some(inc) = index.sources.entries.get(&cur) {
+        let hash = sm.expansion_loc(inc.lo);
+        let Some((parent_base, _)) = sm.entry_bounds(hash).filter(|&(p, _)| p < cur) else {
+            break;
+        };
+        if let Some(&(of, outer_opener, gsym, def_hash)) = open_guards.get(&parent_base)
+            && of == file
+            && hash > def_hash
+            && pp.cond(outer_opener).kind() == c0.kind()
+            && sm.offset_of(pp.cond(outer_opener).hash).is_some_and(|(_, off)| off == c0_off)
+        {
+            return Some((outer_opener, gsym));
+        }
+        cur = parent_base;
+    }
+    None
+}
+
+/// Whether a macro-form `#include` operand is open: walks `operand_idents`
+/// through `body_refs` and returns true if any reached identifier is unstable
+/// (including open, platform, or `all_unstable`) or a dynamic built-in macro
+/// (such as `__FILE__`, `__LINE__`, `__COUNTER__`, `__INCLUDE_LEVEL__`).
+fn operand_is_open(table: &NameTable, interner: &Interner, operand_idents: &[Symbol]) -> bool {
+    if table.all_unstable || operand_idents.is_empty() {
+        return true;
+    }
+    let mut visited: FxHashSet<Symbol> = FxHashSet::default();
+    let mut stack: Vec<Symbol> = operand_idents.to_vec();
+    while let Some(sym) = stack.pop() {
+        if !visited.insert(sym) {
+            continue;
+        }
+        if table.is_unstable(sym) || is_fixed_builtin_macro(interner.as_str(sym)) {
+            return true;
+        }
+        if let Some(entry) = table.entries.get(&sym) {
+            stack.extend(entry.body_refs.iter().copied());
+        }
+    }
+    false
+}
+
+/// Single classifier for Rule E sites (used by E0 and `inc_sites`).
+fn site_kind(
+    inc: &kiln_pp::Inclusion,
+    hash: Loc,
+    open_operand_hashes: &FxHashSet<Loc>,
+) -> SiteKind {
+    match inc.kind {
+        IncKind::Include | IncKind::Import | IncKind::CommandLine => {}
+        IncKind::IncludeNext | IncKind::HeaderImport | IncKind::Embed => return SiteKind::Open,
+    }
+    if inc.kind != IncKind::CommandLine && open_operand_hashes.contains(&hash) {
+        return SiteKind::Open;
+    }
+    match inc.outcome {
+        IncOutcome::Entered { .. } | IncOutcome::SkippedGuard { .. } | IncOutcome::SkippedOnce => {
+            inc.file.map_or(SiteKind::Open, SiteKind::Known)
+        }
+        _ => SiteKind::Open,
+    }
+}
+
 /// Computes the root-to-leaf inclusion path `[(base_0, loc_0), ...]` for a
 /// directive site `(parent_base, loc)` so two sites can be compared in TU order.
 fn tu_path(
@@ -1582,93 +1725,79 @@ fn tu_path(
     path
 }
 
-/// Returns true iff `site` comes strictly after `(s0_parent, s0_hash)` in TU order.
-fn tu_is_strictly_after(
-    cs: &ConfigScopeIndex,
-    sm: &SourceManager,
-    index: &PlacementIndex,
-    site: &IncSite,
-    s0_parent: Loc,
-    s0_hash: Loc,
-) -> bool {
-    let pa = tu_path(sm, index, site.parent_base, site.hash);
-    let pb = tu_path(sm, index, s0_parent, s0_hash);
+/// Total order on root-to-leaf TU paths matching preprocessor execution order.
+fn tu_cmp_paths(cs: &ConfigScopeIndex, pa: &[(Loc, Loc)], pb: &[(Loc, Loc)]) -> std::cmp::Ordering {
     let ra = pa[0].0;
     let rb = pb[0].0;
     if ra != rb {
         let pos_a = cs.prefix_order.iter().position(|&b| b == ra);
         let pos_b = cs.prefix_order.iter().position(|&b| b == rb);
         return match (pos_a, pos_b) {
-            (Some(a), Some(b)) => a > b,
-            (None, Some(_)) => true,
-            (_, None) => false,
+            (Some(a), Some(b)) => a.cmp(&b),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => ra.cmp(&rb),
         };
     }
     for k in 0..pa.len().min(pb.len()) {
         if pa[k].0 != pb[k].0 {
-            return false;
+            return pa[k].0.cmp(&pb[k].0);
         }
         if pa[k].1 != pb[k].1 {
-            return pa[k].1 > pb[k].1;
+            return pa[k].1.cmp(&pb[k].1);
         }
     }
-    false
+    pa.len().cmp(&pb.len())
 }
 
-/// Whether include site `(parent, hash)` is unconditional across its entire
-/// ancestor chain up to the main file (not in a prefix file, and outside every
-/// non-strict-guard conditional at every ancestor level).
-fn site_is_unconditional_in_tu(
+/// One file instance on `at`'s path from leaf (`at`'s file) to root (main file).
+struct PathStep {
+    base: Loc,
+    file: FileId,
+    /// `None` for the root main file (`e(main)` = TU start);
+    /// `Some((parent_base, hash, from_builtin))` for an included file.
+    entry: Option<(Loc, Loc, bool)>,
+}
+
+/// E1 (certain entry): every path directive from the main file down to
+/// `path[from_idx]` lies outside every conditional group of its file other than
+/// that file's sound guard group, and is not in or entered from a prefix file.
+fn path_entry_is_certain(
     sm: &SourceManager,
     pp: &PpRecord,
-    index: &PlacementIndex,
     cs: &ConfigScopeIndex,
-    mut parent: Loc,
-    mut hash: Loc,
+    path: &[PathStep],
+    from_idx: usize,
 ) -> bool {
-    loop {
-        if cs.prefix_bases.contains(&parent) {
+    for anc in &path[from_idx..] {
+        if cs.prefix_bases.contains(&anc.base) {
             return false;
         }
-        let parent_strict_guard = cs.instances.get(&parent).and_then(|ins| {
-            let (opener, gsym) = ins.strict_guard?;
-            (!cs.all_unstable
-                && !cs.undefed_or_popped.contains(&gsym)
-                && !cs.has_any_skipped_include)
-                .then_some(opener)
-        });
-        let ok = condition_stack(sm, pp, parent, hash).into_iter().all(|c| {
+        let Some((p_base, s_hash, from_builtin)) = anc.entry else {
+            continue;
+        };
+        if from_builtin || cs.prefix_bases.contains(&p_base) {
+            return false;
+        }
+        let parent_guard = cs.instances.get(&p_base).and_then(|ins| ins.sound_guard_opener);
+        let ok = condition_stack(sm, pp, p_base, s_hash).into_iter().all(|c| {
             let opener = pp.cond(c).opener().unwrap_or(c);
-            parent_strict_guard == Some(opener)
+            parent_guard == Some(opener)
         });
         if !ok {
             return false;
         }
-        let Some(inc) = index.sources.entries.get(&parent) else {
-            return true;
-        };
-        let next_hash = sm.expansion_loc(inc.lo);
-        let Some((next_parent, _)) = sm.entry_bounds(next_hash).filter(|&(p, _)| p < parent) else {
-            return true;
-        };
-        let is_builtin = sm
-            .offset_of(next_parent)
-            .is_some_and(|(f, _)| sm.is_virtual(f) && sm.file_name(f) == "<built-in>");
-        if is_builtin {
-            return true;
-        }
-        parent = next_parent;
-        hash = next_hash;
     }
+    true
 }
 
-/// Rule E (entry uniqueness): for each file `f` on `at`'s includer path entered
-/// at `s0`, if any other include directive (live or skipped) could enter `f`,
-/// certify only when (1) `s0` is unconditional, (2) `f` has unconditional
-/// `#pragma once` or a strict confirmed guard `G`, (3) no read text `#undef`s
-/// or `pop_macro`s `G` (nor has an unread skipped `#include` that could), and
-/// (4) every other potential entry site of `f` comes strictly after `s0` in TU
-/// order.
+/// Rule E (single entry, spec/ast.md §4.3.1 step 7):
+/// - **E0:** every path directive is a known site.
+/// - Walk leaf to root (main file included) with horizon `h` (initially end of
+///   TU). For each path file `f`, let `K(f)` be every site before `h`, other
+///   than `e(f)`, that is open or known with target `f`. If `K(f)` is non-empty,
+///   require **E1** (certain entry), **E2** (shield point `σ`), and **E3**
+///   (every site in `K(f)` strictly after `σ`), then set `h = σ`.
 fn check_rule_e_on_includer_path(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -1676,75 +1805,91 @@ fn check_rule_e_on_includer_path(
     cs: &ConfigScopeIndex,
     base: Loc,
 ) -> Result<(), (PlacementReason, HazardCause)> {
+    let mut path: Vec<PathStep> = Vec::new();
     let mut cur_base = base;
-    while let Some(inc) = index.sources.entries.get(&cur_base) {
-        let s0_hash = sm.expansion_loc(inc.lo);
-        let s0_parent_opt = sm.entry_bounds(s0_hash).filter(|&(p, _)| p < cur_base).map(|(p, _)| p);
-        let s0_from_builtin = s0_parent_opt.is_none_or(|p| {
+    while let Some((cur_file, _)) = sm.offset_of(cur_base) {
+        if sm.is_virtual(cur_file) && sm.file_name(cur_file) == "<built-in>" {
+            break;
+        }
+        let Some(inc) = index.sources.entries.get(&cur_base) else {
+            path.push(PathStep { base: cur_base, file: cur_file, entry: None });
+            break;
+        };
+        let s_hash = sm.expansion_loc(inc.lo);
+        let s_parent_opt = sm.entry_bounds(s_hash).filter(|&(p, _)| p < cur_base).map(|(p, _)| p);
+        let from_builtin = s_parent_opt.is_none_or(|p| {
             sm.offset_of(p)
                 .is_some_and(|(f, _)| sm.is_virtual(f) && sm.file_name(f) == "<built-in>")
         });
-
-        if let Some((cur_file, _)) = sm.offset_of(cur_base) {
-            let mut others = cs.inc_sites.iter().filter(|site| {
-                site.entered_base != Some(cur_base)
-                    && (site.target_file.is_none() || site.target_file == Some(cur_file))
-            });
-            if let Some(first_other) = others.next() {
-                // Condition 1: `s0` is unconditional across its entire ancestor
-                // chain (not from a prefix file, and outside every
-                // non-strict-guard conditional).
-                let Some(s0_parent) = s0_parent_opt.filter(|_| !s0_from_builtin) else {
-                    return Err((
-                        PlacementReason::ConditionalEntry { file: cur_file },
-                        HazardCause::ConditionalEntry,
-                    ));
-                };
-                if !site_is_unconditional_in_tu(sm, pp, index, cs, s0_parent, s0_hash) {
-                    return Err((
-                        PlacementReason::ConditionalEntry { file: cur_file },
-                        HazardCause::ConditionalEntry,
-                    ));
-                }
-
-                // Conditions 2 & 3: `f` has unconditional `#pragma once`, OR a
-                // strict confirmed guard `G` with no `#undef G` / `pop_macro`
-                // / unread skipped `#include`.
-                let cur_inst = cs.instances.get(&cur_base);
-                let ok_once = cur_inst.is_some_and(|ins| ins.has_unconditional_pragma_once);
-                let ok_guard =
-                    cur_inst.and_then(|ins| ins.strict_guard).is_some_and(|(_, gsym)| {
-                        !cs.all_unstable
-                            && !cs.undefed_or_popped.contains(&gsym)
-                            && !cs.has_any_skipped_include
-                    });
-                if !(ok_once || ok_guard) {
-                    return Err((
-                        PlacementReason::ConditionalEntry { file: cur_file },
-                        HazardCause::ConditionalEntry,
-                    ));
-                }
-
-                // Condition 4: every site in `S(f)` comes strictly after `s0`.
-                let all_after = std::iter::once(first_other)
-                    .chain(others)
-                    .all(|site| tu_is_strictly_after(cs, sm, index, site, s0_parent, s0_hash));
-                if !all_after {
-                    return Err((
-                        PlacementReason::ConditionalEntry { file: cur_file },
-                        HazardCause::ConditionalEntry,
-                    ));
-                }
-            }
-        }
-
-        if s0_from_builtin {
+        path.push(PathStep {
+            base: cur_base,
+            file: cur_file,
+            entry: Some((s_parent_opt.unwrap_or(Loc::INVALID), s_hash, from_builtin)),
+        });
+        if from_builtin {
             break;
         }
-        let Some(next_base) = s0_parent_opt else {
-            break;
-        };
+        let Some(next_base) = s_parent_opt else { break };
         cur_base = next_base;
+    }
+
+    // E0: every path directive is a known site.
+    for step in &path {
+        if step.entry.is_some() && !cs.known_entered_bases.contains(&step.base) {
+            return Err((
+                PlacementReason::ConditionalEntry { file: step.file },
+                HazardCause::ConditionalEntry,
+            ));
+        }
+    }
+
+    // Walk leaf to root with horizon `h` (initially end of TU).
+    let mut horizon: Option<Vec<(Loc, Loc)>> = None;
+    for (idx, step) in path.iter().enumerate() {
+        let mut k_paths: Vec<Vec<(Loc, Loc)>> = Vec::new();
+        for site in &cs.inc_sites {
+            if site.entered_base == Some(step.base) {
+                continue;
+            }
+            let matches_f =
+                matches!(site.kind, SiteKind::Open) || site.kind == SiteKind::Known(step.file);
+            if !matches_f {
+                continue;
+            }
+            let sp = tu_path(sm, index, site.parent_base, site.hash);
+            if let Some(hp) = &horizon
+                && tu_cmp_paths(cs, &sp, hp) != std::cmp::Ordering::Less
+            {
+                continue;
+            }
+            k_paths.push(sp);
+        }
+        if k_paths.is_empty() {
+            continue;
+        }
+        // E1 (certain entry) + E2 (shield point `σ`) + E3 (every site in K(f) after `σ`).
+        let sigma = if path_entry_is_certain(sm, pp, cs, &path, idx) {
+            cs.instances.get(&step.base).and_then(|ins| ins.shield_at)
+        } else {
+            None
+        };
+        let Some(sigma_loc) = sigma else {
+            return Err((
+                PlacementReason::ConditionalEntry { file: step.file },
+                HazardCause::ConditionalEntry,
+            ));
+        };
+        let sigma_path = tu_path(sm, index, step.base, sigma_loc);
+        if !k_paths
+            .iter()
+            .all(|sp| tu_cmp_paths(cs, sp, &sigma_path) == std::cmp::Ordering::Greater)
+        {
+            return Err((
+                PlacementReason::ConditionalEntry { file: step.file },
+                HazardCause::ConditionalEntry,
+            ));
+        }
+        horizon = Some(sigma_path);
     }
     Ok(())
 }
@@ -2119,7 +2264,7 @@ fn lex_builtin_buffer(
                             if in_cmdline {
                                 table.mark_cmdline_undef(sym);
                             } else {
-                                table.mark_undef_or_pop(sym, None);
+                                table.mark_unstable(sym, None);
                             }
                         }
                         consume_to_eod(&mut lexer, target.kind);
@@ -2223,8 +2368,8 @@ fn lex_user_instance(
             base,
             row_mismatch: true,
             top_guard_candidate: None,
-            has_direct_guard_define: false,
-            has_unconditional_pragma_once: false,
+            direct_guard_define_hash: None,
+            unconditional_pragma_once_hash: None,
             events: Vec::new(),
         };
     };
@@ -2238,8 +2383,8 @@ fn lex_user_instance(
     let mut row_mismatch = false;
     let mut cond_stack: Vec<Pass1CondFrame> = Vec::new();
     let mut top_guard_candidate: Option<(CondIx, Symbol)> = None;
-    let mut has_direct_guard_define = false;
-    let mut has_unconditional_pragma_once = false;
+    let mut direct_guard_define_hash: Option<Loc> = None;
+    let mut unconditional_pragma_once_hash: Option<Loc> = None;
 
     loop {
         let tok = lexer.next();
@@ -2322,9 +2467,10 @@ fn lex_user_instance(
                                 );
                                 if let Some(sym) = defined_name {
                                     if cond_stack.len() == 1
+                                        && cond_stack[0].cur_arm == cond_stack[0].chain
                                         && top_guard_candidate == Some((cond_stack[0].chain, sym))
                                     {
-                                        has_direct_guard_define = true;
+                                        direct_guard_define_hash.get_or_insert(hash);
                                     }
                                     if let Some(g) = cand_guard {
                                         deferred.defs_in_candidate_guard.push((sym, g));
@@ -2339,7 +2485,7 @@ fn lex_user_instance(
                                     current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let target = lexer.next();
                                 if let TokKind::Identifier(sym) = target.kind {
-                                    table.mark_undef_or_pop(sym, ng);
+                                    table.mark_unstable(sym, ng);
                                 }
                                 consume_to_eod(&mut lexer, target.kind);
                                 events.push(ScanEvent::InertDir { hash });
@@ -2373,7 +2519,7 @@ fn lex_user_instance(
                                     sm, interner, &mut lexer, opts, table, ng,
                                 );
                                 if is_once && cond_stack.is_empty() {
-                                    has_unconditional_pragma_once = true;
+                                    unconditional_pragma_once_hash.get_or_insert(hash);
                                 }
                                 if inert {
                                     events.push(ScanEvent::InertDir { hash });
@@ -2452,8 +2598,8 @@ fn lex_user_instance(
         base,
         row_mismatch,
         top_guard_candidate,
-        has_direct_guard_define,
-        has_unconditional_pragma_once,
+        direct_guard_define_hash,
+        unconditional_pragma_once_hash,
         events,
     }
 }
@@ -3222,11 +3368,7 @@ fn scan_pragma_directive(
         let parsed = parse_pragma_macro_tokens(sm, &toks[1..], opts);
         if let Some(name) = parsed {
             let sym = interner.intern(&name);
-            if first_str == "pop_macro" {
-                table.mark_undef_or_pop(sym, witness);
-            } else {
-                table.mark_unstable(sym, witness);
-            }
+            table.mark_unstable(sym, witness);
         } else {
             table.mark_all_unstable(witness);
         }
@@ -3352,11 +3494,7 @@ fn inspect_string_for_pragma_macro(
     }
     if let Some(name) = parse_pragma_string_macro_name(&decoded) {
         let sym = interner.intern(&name);
-        if decoded.contains("pop_macro") {
-            table.mark_undef_or_pop(sym, witness);
-        } else {
-            table.mark_unstable(sym, witness);
-        }
+        table.mark_unstable(sym, witness);
         if let Some(targets) = out_targets
             && !targets.contains(&sym)
         {
@@ -3552,17 +3690,25 @@ fn analyze_instance(
     pragma_op_sym: Symbol,
     va_opt_sym: Symbol,
     inc_by_hash: &FxHashMap<Loc, usize>,
+    open_operand_hashes: &FxHashSet<Loc>,
     tu_system_instances: &FxHashSet<Loc>,
     system_includes_user: &FxHashSet<Loc>,
     done_children: &FxHashMap<Loc, InstanceScan>,
     raw: &RawInstance,
 ) -> InstanceScan {
-    let strict_guard = raw.top_guard_candidate.filter(|&(opener, gsym)| {
-        raw.has_direct_guard_define
+    let sound_guard = raw.top_guard_candidate.filter(|&(opener, gsym)| {
+        raw.direct_guard_define_hash.is_some()
             && confirmed_guards.contains(&opener)
             && !table.all_unstable
-            && table.entries.get(&gsym).is_some_and(|e| !e.unstable)
+            && table.entries.get(&gsym).is_some_and(|e| e.user_def && !e.unstable)
     });
+    let sound_guard_opener = sound_guard.map(|(opener, _)| opener);
+    let guard_shield = sound_guard.and(raw.direct_guard_define_hash);
+    let once_shield = raw.unconditional_pragma_once_hash;
+    let shield_at = match (guard_shield, once_shield) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
     if raw.row_mismatch {
         return InstanceScan {
             row_mismatch: true,
@@ -3578,8 +3724,8 @@ fn analyze_instance(
             top_brace_depth: 0,
             top_brace_min: 0,
             has_opaque_top_hot: false,
-            strict_guard: None,
-            has_unconditional_pragma_once: false,
+            sound_guard_opener: None,
+            shield_at: None,
         };
     }
 
@@ -3700,19 +3846,14 @@ fn analyze_instance(
                     continue;
                 }
 
-                // R3: macro-form operand must be all fixed (no unstable/platform/open ident).
-                if !is_header_name {
-                    for &sym in operand_idents {
-                        if table.is_unstable(sym) {
-                            let w = table.unstable_witness(sym);
-                            hazards.push(Hazard {
-                                at: hash,
-                                witness: w,
-                                cause: HazardCause::Other,
-                            });
-                            mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other);
-                        }
-                    }
+                // R3: macro-form operand must be all fixed (no unstable/platform/open/builtin ident).
+                if !is_header_name && open_operand_hashes.contains(&hash) {
+                    let w = operand_idents
+                        .iter()
+                        .find_map(|&s| table.is_unstable(s).then(|| table.unstable_witness(s)))
+                        .flatten();
+                    hazards.push(Hazard { at: hash, witness: w, cause: HazardCause::Other });
+                    mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other);
                 }
 
                 if kind == IncDirKind::Embed {
@@ -4047,8 +4188,8 @@ fn analyze_instance(
         top_brace_depth,
         top_brace_min,
         has_opaque_top_hot,
-        strict_guard,
-        has_unconditional_pragma_once: raw.has_unconditional_pragma_once,
+        sound_guard_opener,
+        shield_at,
     }
 }
 
@@ -4664,8 +4805,8 @@ mod tests {
                 top_brace_depth: 0,
                 top_brace_min: 0,
                 has_opaque_top_hot: false,
-                strict_guard: None,
-                has_unconditional_pragma_once: false,
+                sound_guard_opener: None,
+                shield_at: None,
             },
         );
         let cs = ConfigScopeIndex {
@@ -4677,9 +4818,7 @@ mod tests {
             prefix_bases: FxHashSet::default(),
             prefix_order: Vec::new(),
             inc_sites: Vec::new(),
-            has_any_skipped_include: false,
-            all_unstable: false,
-            undefed_or_popped: FxHashSet::default(),
+            known_entered_bases: FxHashSet::default(),
             file_ends_at_boundary: FxHashMap::default(),
         };
         assert_eq!(

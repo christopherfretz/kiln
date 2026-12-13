@@ -3074,7 +3074,8 @@ The position must satisfy each step in order.
      trusted.
    - **A2' (platform).** System headers entered at translation-unit scope
      and the compiler's predefined macros are the platform. In every `C'`:
-     (i) each such header is brace-balanced and leaves user macros alone;
+     (i) each such header is brace-balanced, leaves user macros alone, and
+     enters no non-system file other than those it enters in this run;
      (ii) a platform name (all its read definitions are platform text, and it
      is not open) whose groups satisfy rule B is not a macro, or a macro with
      only *transparent* definitions: they satisfy B, are comma-capable only
@@ -3089,9 +3090,14 @@ The position must satisfy each step in order.
      definition (`-D`, `-U`) only if this run's command line names it or user
      read text tests its definedness in a non-guard conditional. `C'` has
      this run's forced-include, `-imacros` and PCH-prefix files, or fewer.
-   - **A4.** A confirmed include guard's macro (empty replacement list and
+     `C'` has this run's source files and include search path; a directive
+     that reaches a platform header in this run reaches a platform header in
+     `C'`.
+   - **A4.** A confirmed include guard's macro (empty replacement list,
      absent from every definition body and running text) is defined only by
-     its own `#define`; `#pragma once` likewise.
+     its own `#define`, and text this run did not read neither `#undef`s nor
+     `pop_macro`s it. `#pragma once` is keyed by the file's canonical
+     identity.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
@@ -3100,7 +3106,10 @@ The position must satisfy each step in order.
    text is trusted when no read definition breaks B, also when another
    configuration's platform text defines it differently; a `-D` of a name
    this run does not define and user text never tests is outside A3'; `-D` of
-   a guard macro is outside A4; another forced-include file is outside A3'.
+   a guard macro is outside A4; another forced-include file is outside A3';
+   an unread file that `#undef`s a guard and re-includes the header is
+   outside A4; a system header whose skipped arm includes a user file is
+   outside A2' (i).
 
    **Classes** (whole unit, order-free, built from main file, entered user
    inclusions, `#define` lines of TU-scope system headers, `<built-in>` /
@@ -3227,23 +3236,64 @@ The position must satisfy each step in order.
      `G` (and any PCH / `-include` prefix), as well as the entered instance
      of any guard- or once-skipped `#include` in `G`, ends at a declaration
      boundary or is empty.
-   - **Rule E (Entry uniqueness):** For each file `f` on `at`'s includer
-     path entered at live site `s0`, let `S(f)` be every other `#include` /
-     `#include_next` / `#import` directive (live or skipped) that could enter
-     `f` in some `C'` (with skipped, unresolved, and unstable macro-form
-     directives conservatively belonging to `S(f)` for every `f`). If `S(f)`
-     is non-empty, certify only when all four conditions hold: (1) `s0` is
-     unconditional (not in a prefix file, and outside every conditional
-     except a confirmed strict guard of its enclosing file); (2) `f` has
-     either an unconditional `#pragma once` (outside every conditional) or a
-     strict confirmed include guard `G` (top-level controlling macro with a
-     direct `#define G` not inside any nested conditional, empty replacement
-     list, and absent from every body and running text); (3) for a
-     macro-guarded `f`, no read text (live or skipped) has `#undef G` or
-     `pop_macro` of `G` (or wildcard `push_macro`/`pop_macro`), and no
-     unread skipped `#include` could reach `#undef G`; and (4) every site in
-     `S(f)` comes strictly after `s0` in translation-unit order. Otherwise
-     refuse with `ConditionalEntry { file: f }`.
+   - **Rule E (single entry):** The *path* of `at` is the chain of file
+     instances from the main file to `at`'s file. A path file `f` has an
+     *entry* `e(f)`: the start of the translation unit for the main file,
+     else the path directive that entered it. Certify only if, in every `C'`
+     and whenever `at` is live, the include stack is this run's path: each
+     path file's instance was made by `e(f)`, processed in the path instance
+     of the file above.
+     The rule is decided over *sites*: every occurrence, per file instance,
+     of `#include`, `#include_next` or `#import` in read user text (live or
+     skipped, in any spelling the lexer accepts), every such directive of a
+     TU-scope system header that entered or guard-/once-skipped a non-system
+     file in this run, every forced include, and the start of the translation
+     unit as a site of the main file.
+     - A site is *known*, with target `g`, if it is live in this run, is
+       `#include`, `#import` or a forced include, entered `g` or skipped it
+       by guard or once, and its operand is a header-name, or a macro form
+       whose identifiers, closing over read definitions, are all Fixed and
+       include no built-in macro (`__FILE__`, `__LINE__`, `__COUNTER__`,
+       `__INCLUDE_LEVEL__`, ...). Every other site is *open*: skipped by a
+       conditional, `#include_next`, any other operand, or no entered or
+       skipped file. An open site may enter any file in `C'`, and any text
+       this run did not read.
+     - **E0:** every path directive is a known site.
+     - Walk the path from `at`'s file up to the main file with a *horizon*
+       `h`, a point in this run's translation-unit order, at first the end of
+       the unit. For a path file `f`, `K(f)` is every site before `h`, other
+       than `e(f)`, that is open or known with target `f`. If `K(f)` is
+       empty, `f` passes and `h` stays. Otherwise `f` passes only if all
+       three hold, and `h` becomes `σ`:
+       **E1 (certain entry):** every path directive from the main file down
+       to `e(f)` lies outside every conditional group of its file other than
+       that file's sound guard group, and is not in a forced-include,
+       `-imacros` or PCH-prefix file or a file entered from one.
+       **E2 (shield):** `f` has a shield point `σ`: the `#define G` of a
+       *sound guard* (the guard is confirmed (A4), `G` is Fixed, and the
+       `#define G` stands directly in the guard group), or a `#pragma once`
+       outside every conditional.
+       **E3 (order):** every member of `K(f)` comes after `σ` in this run's
+       translation-unit order.
+     - A file that fails refuses with `ConditionalEntry { file: f }`.
+
+     *Argument.* A known site has the same target in every `C'` (A3'). So up
+     to a point before which this run has no open site, `C'` enters only
+     files this run entered before that point, by the same directives;
+     platform headers add none (A2' i) and prefix files are this run's or
+     fewer (A3'). Take the shield points the walk found, from the main file
+     down: `σ1` in `g1`, `σ2` in `g2`, and so on. Before `σ1` this run has no
+     open site and no way into a path file but the path directives (such a
+     site would be in a `K` that is empty or lies after its `σ`). By E1, `C'`
+     processes the path directives down to `g1`, each entering its file for
+     the first time and finding its guard undefined (A4): `C'` reaches `σ1` on
+     this run's stack. From `σ1` on, `g1` is shielded: `G` is Fixed, so read
+     text keeps it; platform text (A2' i) and unread text (A4) keep it;
+     `#pragma once` cannot be undone. The path directive in `g1` is therefore
+     live in that one instance, and a later instance of any file above `g1`
+     stops at `g1`. The same step leads from `σ1` to `σ2`, and so on; below
+     the last shield point the remaining path files have no other way in at
+     all.
 
    **Soundness argument.** All user text `C'` reads before `at` is scanned
    (R1, R3); in `C'`, a user name has a definition from its read set or none
@@ -3279,8 +3329,10 @@ The position must satisfy each step in order.
    `-D` macros, `defined` in a macro body, imported images, or row
    mismatches) refuse with `UnknownText`. Positions before a hazard, inside a
    chain's own live arm before its `#endif`, or after neutral chains, cold
-   config macros, stable unconditional scope macros, platform macros
-   satisfying Rule B, and guarded/`#pragma once` headers remain admissible.
+   config macros, stable unconditional scope macros, and platform macros
+   satisfying Rule B remain admissible; a file entered at a certain site and
+   shielded before any other way in remains admissible; so does a file with
+   no other way in.
 
 `opening` is the actual opening's declaration or the translation unit.
 `prev` and `next` are the neighbouring lexical members, including members
