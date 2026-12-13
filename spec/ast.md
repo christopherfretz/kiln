@@ -2988,7 +2988,7 @@ architecture enforcing **Invariant I**:
 decoded byte offset using the declaration extents (§19) and preprocessing
 record of the finished unit. A structure-only record is sufficient.
 `kiln_driver::placement_admissible_in(ast, sm, pp, file, offset, outer)`
-performs the same check with step 7 bounded to `outer`'s opening `{`
+performs the same check with step 7 floored at the start of `outer`'s head
 (WP-5224); `placement_admissible` is equivalent to passing `outer = ast.tu`.
 `FrontEnd::placement_admissible(file, offset)` and
 `FrontEnd::placement_admissible_in(file, offset, outer)` read the same
@@ -3100,29 +3100,36 @@ The position must satisfy each step in order.
    includer chain, and PCH/`-include` prefixes). Otherwise `outer` must
    be a recorded namespace opening (`DeclKind::Namespace`, including
    `inline namespace` and components of a nested `namespace a::b {`) that
-   lexically encloses `opening` and whose opening `{` is a physical file
-   location in the same live instance (`base`) strictly before `at`; any
-   other `outer` (non-namespace, non-enclosing, reopened sibling,
-   macro-expanded `{`, or another file/instance) refuses with
+   lexically encloses `opening`, and both the start of `outer`'s head
+   (`NamespaceDef::namespace_kw`, or `NamespaceDef::inline_kw` when
+   leading; for nested namespace definitions `namespace a::inline b {`,
+   the shared keyword of the outermost component) and its opening `{`
+   must be physical file locations in the same live instance (`base`)
+   with `head_start <= namespace_kw < lbrace < at`; any other `outer`
+   (non-namespace, non-enclosing, reopened sibling, macro-expanded head
+   keyword or `{`, or another file/instance) refuses with
    `OuterNotEnclosing`. When `outer` is a valid namespace opening, step 7
-   narrows to the window from `outer`'s `{` to `at`:
-   - only conditional chains still open at `at` or whose `#endif` lies
-     after `outer`'s `{` are checked (a chain opening before `outer`'s `{`
-     and closing after it IS checked; one closing at or before `outer`'s
-     `{` is skipped),
+   narrows to the window from `head_start` to `at`:
+   - only conditional chains still open at `at` or whose `#endif` lies at
+     or after `head_start` are checked (a chain opening before `head_start`
+     and closing at or after `head_start`, or lying inside `outer`'s head
+     between `head_start` and `{`, IS checked; one whose `#endif` ends
+     strictly before `head_start` is skipped),
    - only live `ScopeMacroHazard` expansions and entered `#include`s
-     occurring between `outer`'s `{` and `at` (`[lbrace, at)`) are
-     checked (hazardous macro uses and included files wholly before
-     `outer`'s `{` are ignored, while those inside `outer` before `at` —
-     including macros defined in a prologue, header, or PCH prefix and
-     expanded live inside `outer` — remain refused), and
+     occurring in `[head_start, at)` are checked (hazardous macro uses
+     and included files wholly before `head_start` are ignored, while
+     those inside `outer`'s head or body before `at` — including macros
+     defined in a prologue, header, or PCH prefix and expanded live in
+     `[head_start, at)` — remain refused), and
    - the includer-chain and PCH/`-include`-prefix walks drop out because
-     those directives lie before `outer`'s `{`.
+     those directives lie before `head_start`.
    Because edits within `outer` close and reopen only the openings from
-   `outer` inwards, text before `outer`'s `{` shifts `outer` and its
-   halves alike, and conditional scope-macro definitions from before
-   `outer`'s `{` still trigger whenever expanded or referenced in a
-   skipped arm between `outer`'s `{` and `at`.
+   `outer` inwards, text strictly before `outer`'s head shifts `outer`
+   and its halves alike, while anything inside `outer`'s head or body can
+   alter which scope `outer`'s `{` opens and is therefore checked.
+   Conditional scope-macro definitions from before `head_start` still
+   trigger whenever expanded or referenced in a skipped arm in
+   `[head_start, at)`.
 
 `opening` is the actual opening's declaration or the translation unit.
 `prev` and `next` are the neighbouring lexical members, including members

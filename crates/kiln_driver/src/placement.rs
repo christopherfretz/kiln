@@ -58,8 +58,9 @@ pub enum PlacementReason {
         arm: CondIx,
     },
     /// The requested `outer` declaration is neither the translation unit nor a
-    /// namespace opening whose physical `{` lies in this file instance and
-    /// whose body encloses the position (WP-5224).
+    /// namespace opening whose head start and `{` lie as physical file
+    /// locations in this file instance and whose body encloses the position
+    /// (WP-5224).
     OuterNotEnclosing,
     /// The run has no usable preprocessing record.
     NoRecord,
@@ -83,15 +84,16 @@ pub fn placement_admissible(
 }
 
 /// Like [`placement_admissible`], but bounds step 7's conditional-chain,
-/// scope-macro-hazard, and included-file checks to `outer`'s opening `{` and
-/// omits the includer/PCH-prefix walk when `outer` is a namespace opening
-/// (spec/ast.md §4.3.1, WP-5224).
+/// scope-macro-hazard, and included-file checks to the start of `outer`'s head
+/// (`namespace`, or leading `inline`; the shared keyword for nested
+/// `namespace a::inline b {`) and omits the includer/PCH-prefix walk when
+/// `outer` is a namespace opening (spec/ast.md §4.3.1, WP-5224).
 ///
 /// `outer` is either the translation unit (`ast.tu`, behaving identically to
 /// [`placement_admissible`]) or a namespace opening (`DeclKind::Namespace`,
-/// including `inline namespace` and nested `namespace a::b {`) whose physical
-/// `{` lies in the live instance of `file` and whose body encloses
-/// `(file, offset)`. Any other `outer` returns
+/// including `inline namespace` and nested `namespace a::b {`) whose head
+/// start and `{` are physical file locations in the live instance of `file`
+/// and whose body encloses `(file, offset)`. Any other `outer` returns
 /// [`PlacementReason::OuterNotEnclosing`].
 ///
 /// # Errors
@@ -193,19 +195,21 @@ fn placement_admissible_in_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    let outer_floor = outer_lbrace(ast, sm, base, at, opening, outer)?;
+    let outer_floor = outer_head_start(ast, sm, base, at, opening, outer)?;
     check_scope_neutrality_in_span(sm, pp, index, base, outer_floor, at, outer_floor.is_none())?;
     Ok((Placement { opening, prev, next }, base))
 }
 
-/// Validates `outer` and returns the conditional-chain floor `Loc` for step 7
-/// (spec/ast.md §4.3.1, WP-5224):
+/// Validates `outer` and returns the step-7 floor `Loc` (spec/ast.md §4.3.1,
+/// WP-5224):
 /// - `None` when `outer == ast.tu` (check every chain, hazardous macro use,
 ///   included file, includer chain, and PCH/`-include` prefix before `at`).
-/// - `Some(lbrace)` when `outer` is a namespace opening enclosing `opening`
-///   whose opening `{` is a physical file location in the live instance `base`
+/// - `Some(head_start)` when `outer` is a namespace opening enclosing `opening`
+///   whose head start (`namespace_kw`, or leading `inline_kw`; the shared head
+///   start for nested namespace definitions `namespace a::inline b {`) and
+///   opening `{` are physical file locations in the live instance `base`
 ///   strictly before `at`.
-fn outer_lbrace(
+fn outer_head_start(
     ast: &Ast,
     sm: &SourceManager,
     base: Loc,
@@ -221,17 +225,40 @@ fn outer_lbrace(
     };
     if ast.decls.get(outer).kind() != DeclKind::Namespace
         || !is_enclosing_opening(ast, opening, outer)
-        || !def.lbrace.is_file()
     {
         return Err(PlacementReason::OuterNotEnclosing);
     }
-    let Some((lbrace_base, _)) = sm.entry_bounds(def.lbrace) else {
+    let Some(first_def) = ast.namespace_def(def.first_decl) else {
         return Err(PlacementReason::OuterNotEnclosing);
     };
-    if lbrace_base != base || def.lbrace >= at {
+    // For a single opening (`inline namespace legacy {`) or an unnamed inline
+    // namespace (`inline namespace {`), `first_def.inline_kw` is the leading
+    // `inline` token before `namespace`. For a nested namespace definition
+    // (`namespace a::inline b {`), `first_def` is the outermost component
+    // whose `inline_kw` is `None` (a component-level `::inline` lives on the
+    // inner component's `def.inline_kw`), so `head_start` is the shared
+    // `namespace` keyword at the start of the whole header.
+    let head_start = first_def.inline_kw.unwrap_or(first_def.namespace_kw);
+    if !head_start.is_file() || !def.namespace_kw.is_file() || !def.lbrace.is_file() {
         return Err(PlacementReason::OuterNotEnclosing);
     }
-    Ok(Some(def.lbrace))
+    let (Some((head_base, _)), Some((ns_base, _)), Some((lbrace_base, _))) = (
+        sm.entry_bounds(head_start),
+        sm.entry_bounds(def.namespace_kw),
+        sm.entry_bounds(def.lbrace),
+    ) else {
+        return Err(PlacementReason::OuterNotEnclosing);
+    };
+    if head_base != base
+        || ns_base != base
+        || lbrace_base != base
+        || head_start > def.namespace_kw
+        || def.namespace_kw >= def.lbrace
+        || def.lbrace >= at
+    {
+        return Err(PlacementReason::OuterNotEnclosing);
+    }
+    Ok(Some(head_start))
 }
 
 fn is_enclosing_opening(ast: &Ast, mut cur: DeclId, outer: DeclId) -> bool {
@@ -334,7 +361,7 @@ fn check_file_span(
         let is_enclosing = enclosing_openers.contains(&chain);
         if let Some(fl) = floor
             && !is_enclosing
-            && chain_end_loc(pp, chain).is_some_and(|end| base <= end && end <= fl)
+            && chain_end_loc(pp, chain).is_some_and(|end| base <= end && end < fl)
         {
             continue;
         }
@@ -390,6 +417,7 @@ fn chain_end_loc(pp: &PpRecord, chain: CondIx) -> Option<Loc> {
     let row = pp.cond(last);
     (row.kind() == CondKind::Endif).then_some(row.end)
 }
+
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
     if gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED) || gaps.contains(RecordFlags::TRUNCATED) {
         return Err(PlacementReason::NoRecord);
@@ -413,8 +441,8 @@ impl crate::front_end::FrontEnd<'_, '_> {
         placement_admissible(self.ast, self.sm, pp, file, offset)
     }
 
-    /// Like [`Self::placement_admissible`], bounding conditional-chain
-    /// scope-neutrality checks to `outer`'s opening `{` (WP-5224). See
+    /// Like [`Self::placement_admissible`], bounding step 7's scope-neutrality
+    /// checks to the start of `outer`'s head (WP-5224). See
     /// [`placement_admissible_in`].
     ///
     /// # Errors

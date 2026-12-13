@@ -1779,11 +1779,12 @@ void tail_decl();
     }
 }
 
-/// WP-5224: `placement_admissible_in` bounds step 7's conditional-chain
-/// scope-neutrality checks to chains whose `#endif` lies after `outer`'s
-/// opening `{` (or that remain open at the position). Verified at compat 19
-/// and 22, in `Structure` and `Full` scopes, and cross-checked with
-/// `clang++-19` and `clang++-22`.
+/// WP-5224: `placement_admissible_in` floors step 7's conditional-chain
+/// scope-neutrality checks at the start of `outer`'s head (`namespace` or
+/// leading `inline`, checking chains whose `#endif` lies at or after the head
+/// start or that remain open at the position). Verified at compat 19 and 22,
+/// in `Structure` and `Full` scopes, and cross-checked with `clang++-19` and
+/// `clang++-22`.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp5224_placement_admissible_in_repro_and_chains() {
@@ -2930,5 +2931,152 @@ void target();
                 assert_eq!(u.name(Some(p.opening)), Some("legacy"));
             });
         }
+    }
+}
+
+/// WP-5224: conditional chains, hazardous scope macros, and `#include`s inside
+/// `outer`'s own head (between `inline`/`namespace` and `{`) must still refuse
+/// with `ConditionalArmChangesScope`, and macro-expanded head keywords
+/// (`namespace` / `inline`) must refuse with `OuterNotEnclosing`. Verified at
+/// compat 19 and 22, in `Structure` and `Full` scopes, and cross-checked with
+/// `clang++-19` and `clang++-22`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5224_placement_admissible_in_head_hazards_and_macro_keywords() {
+    let dir = scratch::scratch("wp5224-placement-head-hazards");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(dir.join("head.inc"), "#ifdef ALT\n{ namespace extra\n#endif\n").unwrap();
+
+    // 1. `#ifdef` inside `namespace legacy ... {` head.
+    let ifdef_in_head = "\
+namespace legacy
+#ifdef ALT
+{ namespace extra
+#endif
+{
+int m();
+int s();
+}
+#ifdef ALT
+}
+#endif
+";
+    // 2. Conditional scope macro expanded inside `namespace legacy LEGACY_HEAD {`.
+    let macro_in_head = "\
+#ifdef ALT
+#define LEGACY_HEAD { namespace extra
+#else
+#define LEGACY_HEAD
+#endif
+namespace legacy LEGACY_HEAD {
+int m();
+int s();
+}
+#ifdef ALT
+}
+#endif
+";
+    // 3. `#include "head.inc"` inside `namespace legacy ... {` head.
+    let include_in_head = "\
+namespace legacy
+#include \"head.inc\"
+{
+int m();
+int s();
+}
+#ifdef ALT
+}
+#endif
+";
+    // 4. `#ifdef` between `inline` and `namespace` in `inline namespace legacy {`.
+    let inline_head_hazard = "\
+inline
+#ifdef ALT
+namespace extra { inline
+#endif
+namespace legacy {
+int m();
+int s();
+}
+#ifdef ALT
+}
+#endif
+";
+    // 5. `#ifdef` between `a::` and `inline b` in nested `namespace a::inline b {`.
+    let nested_ab_head_hazard = "\
+namespace a::
+#ifdef ALT
+extra { namespace a::
+#endif
+inline b {
+int m();
+int s();
+}
+#ifdef ALT
+}
+#endif
+";
+
+    for src in
+        [ifdef_in_head, macro_in_head, include_in_head, inline_head_hazard, nested_ab_head_hazard]
+    {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-UALT"]);
+            compile_with_clang(cc, dir.as_ref(), src, &["-DALT"]);
+        }
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for &(label, src) in &[
+                ("ifdef_in_head", ifdef_in_head),
+                ("macro_in_head", macro_in_head),
+                ("include_in_head", include_in_head),
+                ("inline_head_hazard", inline_head_hazard),
+            ] {
+                with_front_end(dir.as_ref(), compat, &["-UALT"], src, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let got = u.at_in(before(src, "int s();"), legacy);
+                    assert!(
+                        matches!(got, Err(R::ConditionalArmChangesScope { .. })),
+                        "{label} ({compat} {scope:?}): expected ConditionalArmChangesScope, got {got:?}"
+                    );
+                });
+            }
+
+            with_front_end(dir.as_ref(), compat, &["-UALT"], nested_ab_head_hazard, scope, |u| {
+                let a = u.ns("a");
+                let b = u.ns("b");
+                let at_s = before(nested_ab_head_hazard, "int s();");
+                assert!(
+                    matches!(u.at_in(at_s, b), Err(R::ConditionalArmChangesScope { .. })),
+                    "nested_ab_head outer=b ({compat} {scope:?}) must refuse"
+                );
+                assert!(
+                    matches!(u.at_in(at_s, a), Err(R::ConditionalArmChangesScope { .. })),
+                    "nested_ab_head outer=a ({compat} {scope:?}) must refuse"
+                );
+            });
+        }
+    }
+
+    // 6. Macro-expanded `namespace` or `inline` keyword refuses with
+    //    `OuterNotEnclosing` (while `placement_admissible` admits the site).
+    for macro_kw_src in [
+        "#define NS namespace\nNS legacy {\nint s();\n}\n",
+        "#define INL inline\nINL namespace legacy {\nint s();\n}\n",
+        "#define NS namespace\ninline NS legacy {\nint s();\n}\n",
+    ] {
+        with_structure(macro_kw_src, &[], |u| {
+            let legacy = u.ns("legacy");
+            let at_s = before(macro_kw_src, "int s();");
+            assert_eq!(u.at(at_s).unwrap().opening, legacy);
+            assert_eq!(u.at_in(at_s, legacy), Err(R::OuterNotEnclosing));
+        });
     }
 }
