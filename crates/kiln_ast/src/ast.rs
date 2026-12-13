@@ -238,7 +238,16 @@ pub struct ExprRollbackMark {
     annots_len: usize,
     reflections_len: usize,
     contract_sites_len: usize,
+    fn_names_predefined_len: usize,
     template_expr_attach_gen: u64,
+}
+
+impl ExprRollbackMark {
+    /// Highest valid 1-based [`ExprId`] index before the rolled-back scratch
+    /// range (0 when the arena was empty at the mark).
+    pub fn expr_limit(&self) -> u32 {
+        (self.exprs.nodes - 1) as u32
+    }
 }
 
 impl Ast {
@@ -256,6 +265,7 @@ impl Ast {
             annots_len: self.annots.len(),
             reflections_len: self.reflections.len(),
             contract_sites_len: self.contract_sites.len(),
+            fn_names_predefined_len: self.fn_names.predefined_len(),
             template_expr_attach_gen: self.template_expr_attach_gen,
         }
     }
@@ -272,13 +282,14 @@ impl Ast {
         if self.written_refs.is_on() {
             return false;
         }
-        let expr_limit = (mark.exprs.nodes - 1) as u32;
+        let expr_limit = mark.expr_limit();
         if self.exprs.lambdas.len() != mark.exprs.lambdas
             || self.stmts.len() != mark.stmts_len
             || self.attrs.len() != mark.attrs_len
             || self.annots.len() != mark.annots_len
             || self.reflections.len() != mark.reflections_len
             || self.contract_sites.len() != mark.contract_sites_len
+            || self.fn_names.predefined_len() != mark.fn_names_predefined_len
             || self.template_expr_attach_gen != mark.template_expr_attach_gen
             || !self.decls.new_decls_expr_free(&mark.decls)
             || !self.templates.non_expr_unchanged(&mark.templates)
@@ -310,7 +321,74 @@ impl Ast {
                 self.eval_rejected_gen = self.eval_rejected_gen.wrapping_add(1);
             }
         }
+        #[cfg(debug_assertions)]
+        self.assert_no_dangling_expr_ids(mark.expr_limit());
         Some(range)
+    }
+
+    /// Asserts that no expression-keyed table on [`Ast`] retains a rolled-back
+    /// [`ExprId`] above `limit` (WP-5207). Exhaustive over every `Ast` field
+    /// so newly added `ExprId` tables cannot drift silently.
+    #[cfg(debug_assertions)]
+    pub fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            types,
+            decls: _,
+            exprs,
+            stmts: _,
+            attrs: _,
+            annots: _,
+            lists: _,
+            strings: _,
+            names: _,
+            lookup: _,
+            redecls: _,
+            templates,
+            consts: _,
+            reflections: _,
+            layouts: _,
+            virtuals: _,
+            vtables: _,
+            cmp_categories: _,
+            tu: _,
+            modules: _,
+            contract_semantic: _,
+            lang_c: _,
+            availability_target: _,
+            freestanding: _,
+            contract_sites: _,
+            written_refs,
+            decl_extents: _,
+            placement_lex_options: _,
+            placement_index: _,
+            clause_extents: _,
+            fn_names,
+            split_greaters: _,
+            builtin_literals: _,
+            static_init_facts: _,
+            odr_uses: _,
+            eval_rejected,
+            dependent_libraries: _,
+            instance_id: _,
+            eval_rejected_gen: _,
+            template_expr_attach_gen: _,
+            restored_decls: _,
+            symbols: _,
+            inst: _,
+        } = self;
+        assert!(!written_refs.is_on(), "rollback must not run while written_refs is on");
+        exprs.assert_no_dangling_expr_ids(limit);
+        templates.assert_no_dangling_expr_ids(limit);
+        types.assert_no_dangling_expr_ids(limit);
+        fn_names.assert_no_dangling_expr_ids(limit);
+        if let Some(rej) = eval_rejected.as_deref() {
+            for &e in rej.exprs.keys() {
+                assert!(
+                    e.index() <= limit,
+                    "dangling ExprId {e:?} > {limit} in Ast::eval_rejected::exprs after rollback"
+                );
+            }
+        }
     }
 
     /// The location of the last token of `e` (clang's `getEndLoc`): the

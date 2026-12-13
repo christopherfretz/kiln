@@ -624,6 +624,30 @@ pub(crate) struct TexprState {
     pub(crate) pending_defaults: kiln_source::fx::FxHashSet<DeclId>,
 }
 
+impl TexprState {
+    pub(crate) fn built_len(&self) -> usize {
+        self.built.len()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            locs: _,
+            built,
+            params: _,
+            req_params: _,
+            partial_sels: _,
+            aligned: _,
+            pending_defaults: _,
+        } = self;
+        for s in built {
+            if let Sec::Built(e) = *s {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} in TexprState::built");
+            }
+        }
+    }
+}
+
 impl Sema<'_, '_> {
     /// Starts building `img`; returns the state to restore after.
     pub(super) fn image_texprs_enter(&mut self, img: &Image, main: &super::Locs) -> TexprState {

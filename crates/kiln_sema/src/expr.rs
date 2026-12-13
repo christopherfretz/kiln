@@ -10131,3 +10131,12 @@ impl Default for BeginMemo {
         BeginMemo { known: [unused; BEGIN_MEMO], len: 0, next: 0, stamp: 0 }
     }
 }
+
+impl BeginMemo {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        for &(e, _) in &self.known[..self.len] {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::begin_memo after rollback");
+        }
+    }
+}

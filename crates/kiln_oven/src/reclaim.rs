@@ -26,6 +26,15 @@ pub struct OvenExprMark {
     thunks_at_len: usize,
     lit_exprs_len: usize,
     volatile_exprs_len: usize,
+    srcloc_root: Option<ExprId>,
+    label_diffs_len: usize,
+    subst_binds_len: usize,
+    frame_stubs_len: usize,
+    virt_labels_len: usize,
+    sites_len: usize,
+    origins_len: usize,
+    meta_sites_len: usize,
+    globals_len: usize,
 }
 
 /// The lengths of the tables a compilation appends to.
@@ -139,12 +148,45 @@ impl Oven {
             thunks_at_len: self.thunks_at.len(),
             lit_exprs_len: self.lit_exprs.len(),
             volatile_exprs_len: self.volatile_exprs.len(),
+            srcloc_root: self.srcloc_root,
+            label_diffs_len: self.label_diffs.len(),
+            subst_binds_len: self.subst_binds.len(),
+            frame_stubs_len: self.frame.stubs_len(),
+            virt_labels_len: self.virt.labels_len(),
+            sites_len: self.sites.len(),
+            origins_len: self.origins.len(),
+            meta_sites_len: self.meta.sites.len(),
+            globals_len: self.globals.len(),
         }
     }
 
-    /// Evicts any cached thunks, literal objects, or volatile markers keyed by
-    /// rolled-back expression ids in `first_raw..=last_raw` (and reclaims the
-    /// scratch thunk's bytecode when it was the sole unit compiled; WP-5207).
+    /// True if rolling back expressions above `expr_limit` cannot dangle any
+    /// persistent Oven state recorded since `mark` (WP-5207).
+    pub fn can_rollback_exprs(&self, mark: Option<OvenExprMark>, expr_limit: u32) -> bool {
+        let Some(m) = mark else { return false };
+        if self.srcloc_root != m.srcloc_root
+            || self.srcloc_root.is_some_and(|e| e.index() > expr_limit)
+            || self.label_diffs.len() != m.label_diffs_len
+            || self.subst_binds.len() != m.subst_binds_len
+            || self.virt.labels_len() != m.virt_labels_len
+            || self.meta.sites.len() != m.meta_sites_len
+        {
+            return false;
+        }
+        for g in &self.globals[m.globals_len..] {
+            if let crate::compile::GKind::Str(_, _, Some(e)) = g.kind
+                && e.index() > expr_limit
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Evicts any cached thunks, literal objects, frame stubs, volatile
+    /// markers, or dead site/origin annotations keyed by rolled-back
+    /// expression ids in `first_raw..=last_raw` (and reclaims the scratch
+    /// thunk's bytecode when it was the sole unit compiled; WP-5207).
     pub fn forget_expr_range(&mut self, mark: Option<OvenExprMark>, first_raw: u32, last_raw: u32) {
         let in_range = |e: ExprId| e.index() >= first_raw && e.index() <= last_raw;
         if self.last_thunk.is_some_and(|t| in_range(t.key.0)) {
@@ -180,5 +222,185 @@ impl Oven {
         if mark.map_or(!self.thunks_at.is_empty(), |m| self.thunks_at.len() != m.thunks_at_len) {
             self.thunks_at.retain(|&(e, at, _), _| !in_range(e) && !in_range(at));
         }
+        if let Some(m) = mark {
+            self.frame.forget_expr_range(m.frame_stubs_len, first_raw, last_raw);
+            let s_start = m.sites_len.min(self.sites.len());
+            for s in &mut self.sites[s_start..] {
+                if s.e.is_some_and(in_range) {
+                    s.e = None;
+                }
+            }
+            let o_start = m.origins_len.min(self.origins.len());
+            for o in &mut self.origins[o_start..] {
+                match *o {
+                    crate::mem::Origin::Temp(e)
+                    | crate::mem::Origin::Heap(e, _)
+                    | crate::mem::Origin::Label(e)
+                        if in_range(e) =>
+                    {
+                        *o = crate::mem::Origin::None;
+                    }
+                    crate::mem::Origin::Str(s, Some(e)) if in_range(e) => {
+                        *o = crate::mem::Origin::Str(s, None);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Asserts no [`Oven`] table retains a rolled-back [`ExprId`] above
+    /// `limit` (WP-5207). Exhaustive over every `Oven` field.
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_lines, reason = "exhaustive field destructuring audit")]
+    pub fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            budget: _,
+            backtrace_limit: _,
+            inlining: _,
+            clang_compat: _,
+            host: _,
+            cxx_year: _,
+            checking_next: _,
+            has_unverified_vars: _,
+            last_rejected: _,
+            type_rej_cache: _,
+            cev_warn_next: _,
+            ub_check_next: _,
+            inject_depth: _,
+            injected: _,
+            contracts_off_next: _,
+            contract_violated: _,
+            potential_next: _,
+            plain_next: _,
+            void_next: _,
+            addr_next: _,
+            unchecked_next: _,
+            types: _,
+            code: _,
+            padded: _,
+            sites,
+            step_locs: _,
+            origins,
+            traps: _,
+            inl: _,
+            funcs: _,
+            func_map: _,
+            base_funcs: _,
+            ctor_steps: _,
+            volatile_decls: _,
+            volatile_exprs,
+            thunks,
+            thunks_at,
+            srcloc_root,
+            last_thunk,
+            globals,
+            bound_obj: _,
+            global_map: _,
+            provisional: _,
+            provisional_objs: _,
+            fold_float_ub: _,
+            addr_int: _,
+            fold_leaks: _,
+            fold_c_static: _,
+            addr_int_disps: _,
+            synth: _,
+            label_diffs,
+            label_diff_cells: _,
+            lit_exprs,
+            thawed: _,
+            lets: _,
+            unknowns: _,
+            let_pending: _,
+            msg_chars: _,
+            subst_binds,
+            frame,
+            mem: _,
+            umemo: _,
+            udesig: _,
+            cdtors: _,
+            regs: _,
+            stack: _,
+            cleanups: _,
+            exc: _,
+            memo: _,
+            stats: _,
+            run: _,
+            scratch: _,
+            mp: _,
+            virt,
+            ctx_depth: _,
+            inner: _,
+            meta,
+            refl_seen: _,
+            dms: _,
+            hooks: _,
+            step_stop: _,
+            sess: _,
+        } = self;
+        for &e in volatile_exprs {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::volatile_exprs");
+        }
+        for &(e, _, _) in thunks.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::thunks");
+        }
+        for &(e, at, _) in thunks_at.keys() {
+            assert!(
+                e.index() <= limit && at.index() <= limit,
+                "dangling ExprId ({e:?}, {at:?}) > {limit} in Oven::thunks_at"
+            );
+        }
+        if let Some(e) = *srcloc_root {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::srcloc_root");
+        }
+        if let Some(t) = *last_thunk {
+            assert!(
+                t.key.0.index() <= limit,
+                "dangling ExprId {:?} > {limit} in Oven::last_thunk",
+                t.key.0
+            );
+        }
+        for &(a, b) in label_diffs {
+            assert!(
+                a.index() <= limit && b.index() <= limit,
+                "dangling ExprId ({a:?}, {b:?}) > {limit} in Oven::label_diffs"
+            );
+        }
+        for &e in lit_exprs.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::lit_exprs");
+        }
+        for &(_, e) in subst_binds {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::subst_binds");
+        }
+        for s in sites {
+            if let Some(e) = s.e {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::sites");
+            }
+        }
+        for o in origins {
+            match *o {
+                crate::mem::Origin::Temp(e)
+                | crate::mem::Origin::Heap(e, _)
+                | crate::mem::Origin::Label(e)
+                | crate::mem::Origin::Str(_, Some(e)) => {
+                    assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::origins");
+                }
+                _ => {}
+            }
+        }
+        for g in globals {
+            if let crate::compile::GKind::Str(_, _, Some(e)) = g.kind {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} > {limit} in Oven::globals");
+            }
+        }
+        for m in &meta.sites {
+            assert!(
+                m.e.index() <= limit,
+                "dangling ExprId {:?} > {limit} in Oven::meta.sites",
+                m.e
+            );
+        }
+        frame.assert_no_dangling_expr_ids(limit);
+        virt.assert_no_dangling_expr_ids(limit);
     }
 }

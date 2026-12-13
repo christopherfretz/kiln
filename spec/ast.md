@@ -5225,12 +5225,20 @@ struct ExprNode {        // 20 bytes
      parameter `member_constraints` tracking, while atomic constraint
      satisfaction and any remaining substitution-based constraint comparisons
      roll back scratch expression rows via `Ast::rollback_exprs` (evicting
-     corresponding `Oven` thunk/literal caches via `Oven::forget_expr_range`)
-     whenever no persistent AST owner (declaration, statement, type, constant,
-     attribute, annotation, reflection, lambda, template table, or opt-in
-     `written_refs` root) retains an expression id above the rollback mark.
-     When `written_refs` substitution keys are active, `Ast::reachable_exprs`
-     also walks `WrittenRefs::subst_root` slots.
+     corresponding `Oven` thunk/literal/stub caches via
+     `Oven::forget_expr_range` and `Sema` / `InstState` / `ConceptState`
+     expression-keyed side tables, including `ConceptState::expr_sat`,
+     `used_params`, `atom_cache`, `new_auto_locs`, `deferred_requires`,
+     `OverloadScratch`, `TemplState::fold_ellipsis`, and
+     `InstState::type_attr_locs`) whenever no persistent AST, `Oven`, `Sema`,
+     or opt-in `written_refs` owner retains an expression id above the rollback
+     mark. In debug builds, every successful rollback runs an exhaustive
+     field-destructuring audit (`Sema::assert_no_dangling_expr_ids`, covering
+     `Sema`, `Ast`, `Oven`, `InstState`, `ConceptState`, `OverloadScratch`,
+     `SpecialState`, `ImmState`, `SrcLocCache`, `TemplState`, and
+     `NttpResolveScratch`) asserting that zero `ExprId` entries above the
+     rollback limit survive. When `written_refs` substitution keys are active,
+     `Ast::reachable_exprs` also walks `WrittenRefs::subst_root` slots.
   3. **Evaluation-only conversions and checks** (non-type template argument
      conversions whose evaluated `ConstValue` is kept in `TemplateArg::Value`,
      P2741 `static_assert` message `.size()`/`.data()` check expressions,
@@ -5261,6 +5269,7 @@ struct ExprNode {        // 20 bytes
   `expansion_non_integer_diff_types`,
   `constrained_friend_and_member_templates_have_zero_constraint_orphans`,
   `constraint_expr_rollback_preserves_oven_eval_and_overload_selection`,
+  `constraint_expr_rollback_evicts_expr_sat_and_leaves_no_dangling_ids`,
   `conformance_corpus_orphan_sweep`).
 
 ### 5.2 Value categories ([basic.lval])

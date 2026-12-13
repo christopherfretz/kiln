@@ -1740,6 +1740,7 @@ pub(crate) struct TypeExprMark {
     nodes_len: usize,
     args_len: usize,
     nns_len: usize,
+    names_len: usize,
     profiles_len: usize,
     exc_protos_len: usize,
     arg_origins_len: usize,
@@ -1757,6 +1758,7 @@ impl TypeContext {
             nodes_len: self.store.nodes.len(),
             args_len: self.args.args.len(),
             nns_len: self.nns.entries.len(),
+            names_len: self.names.entries.len(),
             profiles_len: self.profiles.entries.len(),
             exc_protos_len: self.exc_protos.len(),
             arg_origins_len: self.arg_origins.len(),
@@ -1768,9 +1770,9 @@ impl TypeContext {
         }
     }
 
-    /// True if any type, argument list, nested-name-specifier, profile, or
-    /// side map added since `mark` references an [`ExprId`] with index `>`
-    /// `expr_limit` (WP-5207).
+    /// True if any type, argument list, nested-name-specifier, template name,
+    /// profile, or side map added since `mark` references an [`ExprId`] with
+    /// index `>` `expr_limit` (WP-5207).
     pub(crate) fn has_expr_after(&self, mark: &TypeExprMark, expr_limit: u32) -> bool {
         if self.exc_protos.len() != mark.exc_protos_len
             || self.arg_origins.len() != mark.arg_origins_len
@@ -1786,6 +1788,21 @@ impl TypeContext {
         for idx in mark.profiles_len..self.profiles.entries.len() {
             if self.profiles.entries[idx].first_expr.is_some_and(hit) {
                 return true;
+            }
+        }
+        for idx in mark.names_len..self.names.entries.len() {
+            match self.template_name_view(TemplateNameId::new(idx as u32)) {
+                super::names::TemplateName::Splice { expr, profile } => {
+                    if hit(expr) || profile.and_then(|p| self.profile_expr(p)).is_some_and(hit) {
+                        return true;
+                    }
+                }
+                super::names::TemplateName::SpliceProfile(p) => {
+                    if self.profile_expr(p).is_some_and(hit) {
+                        return true;
+                    }
+                }
+                _ => {}
             }
         }
         for a in &self.args.args[mark.args_len..] {
@@ -1895,6 +1912,62 @@ impl TypeContext {
             | TypeView::TemplateTypeParm(_)
             | TypeView::CanonTemplateTypeParm { .. }
             | TypeView::UnresolvedUsing(_) => false,
+        }
+    }
+
+    /// Asserts no expression-holding side table on [`TypeContext`] retains a
+    /// rolled-back [`ExprId`] above `limit` (WP-5207). Exhaustive over every
+    /// field.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            store: _,
+            intern: _,
+            names: _,
+            name_decls: _,
+            dependent_templates: _,
+            first_dtst_names: _,
+            dtst_first_spelling: _,
+            exc_protos: _,
+            arg_origins: _,
+            reflection_arg_keys: _,
+            expr_origins,
+            pack_bounds,
+            inst_bounds,
+            alias_converted: _,
+            nns: _,
+            args: _,
+            profiles: _,
+            profile_scratch: _,
+            target: _,
+            opts: _,
+            exhausted: _,
+            vla_star_bound,
+            param_abis: _,
+        } = self;
+        for &e in expr_origins.values() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TypeContext::expr_origins"
+            );
+        }
+        for &e in pack_bounds {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TypeContext::pack_bounds"
+            );
+        }
+        for &e in inst_bounds {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TypeContext::inst_bounds"
+            );
+        }
+        if let Some(e) = *vla_star_bound {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TypeContext::vla_star_bound"
+            );
         }
     }
 }

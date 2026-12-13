@@ -161,6 +161,18 @@ pub(crate) struct Scratch {
     kids: Vec<ExprId>,
 }
 
+impl Scratch {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        for &e in self.class.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in uninit::Scratch::class");
+        }
+        for &e in &self.kids {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in uninit::Scratch::kids");
+        }
+    }
+}
+
 /// Where a run reports to: the pruning pass (which blocks had a use) or
 /// the reporter.
 enum Sink<'s> {

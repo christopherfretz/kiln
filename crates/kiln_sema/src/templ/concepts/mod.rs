@@ -180,16 +180,153 @@ pub struct ConceptState {
     pub counters: SatCounters,
 }
 
+/// Snapshot of [`ConceptState`] expression-holding extents for guarded
+/// scratch expression rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ConceptExprMark {
+    norm_nodes: usize,
+    used_params: usize,
+    atom_cache: usize,
+    deferred_requires: usize,
+}
+
 impl ConceptState {
     /// The satisfaction `id`.
     pub fn sat(&self, id: SatId) -> &Satisfaction {
         &self.sats[id.0 as usize]
     }
 
+    /// Expression ids currently recorded in the expression-satisfaction table.
+    pub fn expr_sat_keys(&self) -> impl Iterator<Item = ExprId> + '_ {
+        self.expr_sat.keys().copied()
+    }
+
     pub(crate) fn push(&mut self, s: Satisfaction) -> SatId {
         let id = SatId(u32::try_from(self.sats.len()).unwrap_or(u32::MAX));
         self.sats.push(s);
         id
+    }
+
+    pub(crate) fn expr_mark(&self) -> ConceptExprMark {
+        ConceptExprMark {
+            norm_nodes: self.norm.len(),
+            used_params: self.used_params.len(),
+            atom_cache: self.atom_cache.len(),
+            deferred_requires: self.deferred_requires.len(),
+        }
+    }
+
+    pub(crate) fn can_rollback_exprs(
+        &self,
+        mark: &ConceptExprMark,
+        limit: u32,
+        eval_replay_active: bool,
+    ) -> bool {
+        if self.norm.has_expr_after(mark.norm_nodes, limit) {
+            return false;
+        }
+        if self.deferred_requires.len() != mark.deferred_requires
+            && self
+                .deferred_requires
+                .iter()
+                .any(|(k, v)| k.index() <= limit && v.pattern.index() > limit)
+        {
+            return false;
+        }
+        if eval_replay_active
+            && self.atom_cache.len() != mark.atom_cache
+            && self.atom_cache.keys().any(|(e, _)| e.index() > limit)
+        {
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn forget_expr_range(
+        &mut self,
+        mark: &ConceptExprMark,
+        first: u32,
+        last: u32,
+        limit: u32,
+    ) {
+        for raw in first..=last {
+            let e = ExprId::new(raw);
+            if !self.expr_sat.is_empty() {
+                self.expr_sat.remove(&e);
+            }
+            if !self.new_auto_locs.is_empty() {
+                self.new_auto_locs.remove(&e);
+            }
+            if !self.deferred_requires.is_empty() {
+                self.deferred_requires.remove(&e);
+            }
+        }
+        if self.used_params.len() != mark.used_params {
+            self.used_params.retain(|&(e, _), _| e.index() <= limit);
+        }
+        if self.atom_cache.len() != mark.atom_cache {
+            self.atom_cache.retain(|(e, _), _| e.index() <= limit);
+        }
+    }
+
+    /// Asserts no table on [`ConceptState`] retains a rolled-back [`ExprId`]
+    /// above `limit` (WP-5207). Exhaustive over every field.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            sats: _,
+            sat_cache: _,
+            expr_sat,
+            checking: _,
+            norm,
+            normal_forms: _,
+            subsume_cache: _,
+            used_params,
+            atom_cache,
+            member_constraints: _,
+            untemplated_requires: _,
+            partial_access: _,
+            placeholder_locs: _,
+            placeholder_arg_locs: _,
+            new_auto_locs,
+            deferred_requires,
+            poisoned: _,
+            lambda_constraint: _,
+            nested_locals: _,
+            counters: _,
+        } = self;
+        for &e in expr_sat.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in ConceptState::expr_sat after rollback"
+            );
+        }
+        for &(e, _) in used_params.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in ConceptState::used_params after rollback"
+            );
+        }
+        for (e, _) in atom_cache.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in ConceptState::atom_cache after rollback"
+            );
+        }
+        for &e in new_auto_locs.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in ConceptState::new_auto_locs after rollback"
+            );
+        }
+        for (&e, dr) in deferred_requires {
+            assert!(
+                e.index() <= limit && dr.pattern.index() <= limit,
+                "dangling ExprId ({e:?}, {:?}) > {limit} in ConceptState::deferred_requires",
+                dr.pattern
+            );
+        }
+        norm.assert_no_dangling_expr_ids(limit);
     }
 }
 

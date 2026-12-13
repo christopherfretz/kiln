@@ -232,7 +232,90 @@ pub struct FnState {
     pub(crate) next_local_index: u32,
 }
 
+/// Snapshot of [`FnState`] expression-holding extents for guarded scratch
+/// expression rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FnExprMark {
+    runtime_diags: usize,
+    volatile_assigns: usize,
+    switches_ranges: usize,
+    coro_suspends: Option<(ExprId, ExprId)>,
+}
+
 impl FnState {
+    pub(crate) fn expr_mark(&self) -> FnExprMark {
+        FnExprMark {
+            runtime_diags: self.runtime_diags.len(),
+            volatile_assigns: self.volatile_assigns.len(),
+            switches_ranges: self.switches.iter().map(|s| s.ranges.len()).sum(),
+            coro_suspends: self.coro.as_deref().and_then(|c| c.suspends).flatten(),
+        }
+    }
+
+    pub(crate) fn unchanged_since(&self, mark: &FnExprMark) -> bool {
+        self.runtime_diags.len() == mark.runtime_diags
+            && self.volatile_assigns.len() == mark.volatile_assigns
+            && self.switches.iter().map(|s| s.ranges.len()).sum::<usize>() == mark.switches_ranges
+            && self.coro.as_deref().and_then(|c| c.suspends).flatten() == mark.coro_suspends
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            decl: _,
+            ret: _,
+            auto_ret: _,
+            deduced: _,
+            labels: _,
+            switches,
+            breakables: _,
+            for_cond_var: _,
+            this_ty: _,
+            this_override: _,
+            returns: _,
+            has_switch: _,
+            has_indirect_goto: _,
+            has_fallthrough: _,
+            has_musttail: _,
+            runtime_diags,
+            rt_quiet: _,
+            discarded: _,
+            coro,
+            first_return: _,
+            first_vla: _,
+            first_dyn_alloca: _,
+            modified_params: _,
+            volatile_assigns,
+            expr_start: _,
+            uninit_vars: _,
+            constexpr_rules: _,
+            member_constraint_locals: _,
+            next_local_index: _,
+        } = self;
+        for (_, e) in runtime_diags {
+            if let Some(e) = *e {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} in FnState::runtime_diags");
+            }
+        }
+        for &e in volatile_assigns {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in FnState::volatile_assigns");
+        }
+        for sw in switches {
+            for &(_, _, a, b) in &sw.ranges {
+                assert!(
+                    a.index() <= limit && b.index() <= limit,
+                    "dangling ExprId ({a:?}, {b:?}) in SwitchState::ranges"
+                );
+            }
+        }
+        if let Some(Some((a, b))) = coro.as_deref().and_then(|c| c.suspends) {
+            assert!(
+                a.index() <= limit && b.index() <= limit,
+                "dangling ExprId ({a:?}, {b:?}) in CoroState::suspends"
+            );
+        }
+    }
+
     /// The body has a construct the jump-scope checker verifies (clang
     /// `NeedsScopeChecking`).
     fn needs_jump_scope_check(&self) -> bool {

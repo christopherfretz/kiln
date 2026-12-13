@@ -75,6 +75,14 @@ impl WrittenMemos {
         self.captures.is_empty()
     }
 
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { rhs: _, satisfaction: _, atom, captures: _ } = self;
+        for (e, _) in atom.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in WrittenMemos::atom");
+        }
+    }
+
     pub(crate) fn restore(&mut self, refs: &WrittenRefs) -> Result<(), &'static str> {
         if !refs.is_on() {
             // This consumer skipped the tables the memo's ids index.
