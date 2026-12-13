@@ -1451,7 +1451,11 @@ fn is_local_or_class_scoped_ref(ast: &Ast, row: &WrittenRef) -> bool {
     for _ in 0..64 {
         let Some(c) = ctx else { break };
         if ast.decls.record(c).is_some() {
-            return true;
+            if !ast.is_anonymous_record(c) {
+                return true;
+            }
+            ctx = ast.decls.get(c).ctx();
+            continue;
         }
         let c_kind = ast.decls.get(c).kind();
         if c_kind.is_function()

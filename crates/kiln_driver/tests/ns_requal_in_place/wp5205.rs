@@ -1153,3 +1153,97 @@ int main() { return (acme::mv() == 11 && acme::mv_qual() == 5) ? 0 : 1; }
         clang(&sources, compat, edited, None);
     }
 }
+
+/// `[class.union.anon]/1`, `[basic.lookup.unqual]`: members of a
+/// namespace-scope anonymous union are found as members of the enclosing
+/// namespace, not as class members. A moving out-of-line definition whose body
+/// names a retained namespace-scope anonymous-union member (`au`, including
+/// inside a nested anonymous union) would silently rebind to global `::au`
+/// (exit `5 -> 7` under clang-19 and clang-22); both the body row and the
+/// moving declarator MUST refuse across all declarator APIs. A class-scope
+/// anonymous-union member inside a moving class's out-of-line member function
+/// remains class-scoped and still certifies.
+#[test]
+fn moving_ool_body_namespace_anon_union_member_refuses_declarator() {
+    const SRC: &str = "\
+int au = 7;
+int nau = 9;
+namespace legacy {
+  static union { int au = 5; };
+  static union { union { int nau = 6; }; };
+  int pad = 1;
+  int mv();
+  int mv_nested();
+  struct C {
+    union { int ca = 11; };
+    int m();
+  };
+}
+int legacy::mv() { return au; }
+int legacy::mv_nested() { return nau; }
+int legacy::C::m() { return ca; }
+";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let acme_ns = NsRef::New(0);
+            let acme = ast.symbols().intern("acme");
+            let session =
+                cut_two_segments(fe, SRC, "  int pad = 1;", SplitSide::Retained, SplitSide::Moved);
+
+            for (body_needle, decl_needle, label) in [
+                ("return au;", "legacy::mv()", "anon_union"),
+                ("return nau;", "legacy::mv_nested()", "nested_anon_union"),
+            ] {
+                let body_ref = ref_in(fe, SRC, body_needle, "return ", RefRole::Expr);
+                assert!(
+                    respell_admissible(&session, body_ref, 0, tu, false).is_err(),
+                    "c{compat} {label}: body ref must refuse"
+                );
+                let decl_row = ref_in(fe, SRC, decl_needle, "legacy::", RefRole::Redecl);
+                assert_moving_ns_declarator_refuses_all_apis(
+                    &session,
+                    decl_row,
+                    &format!("c{compat} {label}"),
+                );
+            }
+
+            // Positive control: a class-scope anonymous union inside a moving
+            // class still walks to the enclosing class record and certifies.
+            let mem_c = ref_in(fe, SRC, "legacy::C::m()", "legacy::", RefRole::Nns);
+            let mem_m = ref_in(fe, SRC, "legacy::C::m()", "legacy::C::", RefRole::Redecl);
+            assert_eq!(
+                respell_admissible(&session, mem_c, 1, acme_ns, false),
+                Ok(vec![acme]),
+                "c{compat}: class-scope anon union member must not block moving C::m"
+            );
+            assert_eq!(
+                respell_admissible(&session, mem_m, 1, acme_ns, false),
+                Ok(vec![acme]),
+                "c{compat}: moving C::m declarator must certify"
+            );
+        });
+
+        let orig = format!("{SRC}\nint main() {{ return legacy::mv(); }}\n");
+        let edited = "\
+int au = 7;
+namespace legacy {
+  static union { int au = 5; };
+}
+namespace acme {
+  int pad = 1;
+  int mv();
+}
+int acme::mv() { return au; }
+int main() { return acme::mv(); }
+";
+        if let Some(code) = clang_exit_code(&sources, compat, "au-orig", &orig) {
+            assert_eq!(code, 5, "c{compat}: original legacy::mv() must exit 5");
+        }
+        if let Some(code) = clang_exit_code(&sources, compat, "au-edited", edited) {
+            assert_eq!(code, 7, "c{compat}: edited acme::mv() silently flips to 7");
+        }
+    }
+}
