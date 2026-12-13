@@ -843,7 +843,15 @@ impl Ast {
         on_udir_hit: &mut impl FnMut(DeclId, DeclId, DeclId),
     ) -> FilteredLookup {
         self.walk_ns_qualified_origins(
-            edges, ctx, name, kind, accept, visible, on_arrive, on_udir_hit, None,
+            edges,
+            ctx,
+            name,
+            kind,
+            accept,
+            visible,
+            on_arrive,
+            on_udir_hit,
+            None,
         )
     }
 

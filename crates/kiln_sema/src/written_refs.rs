@@ -4856,7 +4856,7 @@ impl Sema<'_, '_> {
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
             && r.found.is_none_or(|raw| {
-                p.qualified.as_ref().is_some_and(|(_, origins)| origins.contains(&raw))
+                p.qualified.as_ref().is_some_and(|q| q.raws.contains(&raw))
                     || (self.kind_of(raw) != DeclKind::UsingShadow
                         && found.found.iter().any(|&f| {
                             self.kind_of(f) != DeclKind::UsingShadow
@@ -5237,14 +5237,14 @@ impl Sema<'_, '_> {
     /// The qualified walk keeps every final raw candidate, even when
     /// overload resolution chooses one or the name is ambiguous.
     fn record_qualified_routes(&mut self, id: WrittenRefId, ns: DeclId, p: &WalkProvenance) {
-        let Some((name, raws)) = &p.qualified else { return };
+        let Some(qualified) = &p.qualified else { return };
         if p.scope.is_none_or(|s| self.ast.first(s) != ns) {
             return;
         }
-        let mut index = self.index_written_udirs(*name, p);
+        let mut index = self.index_written_udirs(qualified.name, p);
         let mut paths = FxHashMap::default();
-        let mut routes = Vec::with_capacity(raws.len());
-        for &raw in raws {
+        let mut routes = Vec::with_capacity(qualified.raws.len());
+        for &raw in &qualified.raws {
             let n = if p.udirs.is_empty() {
                 ns
             } else if let Some(hit) = index.by_decl.get(&raw) {
@@ -5278,8 +5278,8 @@ impl Sema<'_, '_> {
             };
             routes.push(Route { found, kind: RouteKind::Qualified { ns, path } });
         }
-        let complete = p.qualified_origins_complete
-            && routes.len() == raws.len()
+        let complete = qualified.complete
+            && routes.len() == qualified.raws.len()
             && self.ast.written_refs.get(id).entity.is_none_or(|e| {
                 let key = self.qualified_route_key(e);
                 routes.iter().any(|rt| self.qualified_route_key(rt.found) == key)
@@ -5288,11 +5288,11 @@ impl Sema<'_, '_> {
             routes.clear();
         }
         let flags = if complete {
-            ROUTES_COMPLETE | if p.qualified_ambiguous { ROUTES_AMBIGUOUS } else { 0 }
+            ROUTES_COMPLETE | if qualified.ambiguous { ROUTES_AMBIGUOUS } else { 0 }
         } else {
             0
         };
-        let set = self.ast.written_refs.intern_routes(&[*name], &routes, flags);
+        let set = self.ast.written_refs.intern_routes(&[qualified.name], &routes, flags);
         self.ast.written_refs.set_routes(id, set);
     }
 
@@ -6083,10 +6083,10 @@ impl Sema<'_, '_> {
         if let (Some(ns), Some(p)) = (ns, captured) {
             self.record_qualified_routes(id, ns, &p);
             let udir = entity.filter(|_| qualifier.link() != QualLink::Specifier).and_then(|d| {
-                let (name, _) = p.qualified.as_ref()?;
+                let name = p.qualified.as_ref()?.name;
                 let raw = found.unwrap_or(d);
                 let key = self.ast.first(self.ast.strip_shadow(raw));
-                Some(self.written_udir_from_walk(key, raw, *name, &p))
+                Some(self.written_udir_from_walk(key, raw, name, &p))
             });
             self.fill_written_provenance_with_udir(id, Some(udir.unwrap_or_default()));
         } else if entity.is_some() || ns.is_some() {

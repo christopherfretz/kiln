@@ -108,17 +108,25 @@ pub(crate) struct UdirArrival {
     pub from: UdirFrom,
 }
 
+/// The raw origins of a qualified namespace lookup.
+#[derive(Clone, Debug)]
+pub(crate) struct QualifiedLookupProvenance {
+    /// The name looked up.
+    pub name: DeclName,
+    /// Raw origins retained alongside the selected lookup representatives.
+    pub raws: Vec<DeclId>,
+    /// Every lookup representative has a verified origin in the walk.
+    pub complete: bool,
+    /// The result found distinct entities that are not an overload set.
+    pub ambiguous: bool,
+}
+
 /// The provenance of a scope walk or a qualified namespace search
 /// (spec/ast.md §18.7.1), returned beside its [`Found`] when asked for.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct WalkProvenance {
-    /// A qualified namespace lookup's name and its final raw candidates.
-    /// Raw origins retained alongside the selected lookup representatives.
-    pub qualified: Option<(DeclName, Vec<DeclId>)>,
-    /// Every lookup representative has a verified origin in the walk.
-    pub qualified_origins_complete: bool,
-    /// The qualified result found distinct entities that are not an overload set.
-    pub qualified_ambiguous: bool,
+    /// A qualified namespace lookup's recorded candidates.
+    pub qualified: Option<QualifiedLookupProvenance>,
     /// Each declaration a nominated namespace contributed in the scope
     /// where the lookup stopped.
     pub udirs: Vec<UdirHit>,
@@ -510,15 +518,14 @@ impl Sema<'_, '_> {
         found: &Found,
         origins: Vec<DeclId>,
     ) {
-        p.qualified_origins_complete = found.found.iter().all(|d| origins.contains(d));
+        let complete = found.found.iter().all(|d| origins.contains(d));
         let mut raws = found.found.clone();
         for raw in origins {
             if !raws.contains(&raw) {
                 raws.push(raw);
             }
         }
-        p.qualified = Some((name, raws));
-        p.qualified_ambiguous = match kind {
+        let ambiguous = match kind {
             LookupKind::Namespace | LookupKind::Nested => {
                 self.is_ambiguous_namespace_scope_lookup(found)
             }
@@ -536,6 +543,7 @@ impl Sema<'_, '_> {
                     && self.is_ambiguous_lookup(found)
             }
         };
+        p.qualified = Some(QualifiedLookupProvenance { name, raws, complete, ambiguous });
     }
 
     /// Whether `found` from a `LookupKind::All` qualified lookup is ambiguous

@@ -327,7 +327,7 @@ fn directives(ns: &str) -> String {
     format!("using namespace {ns};\nnamespace both_scope {{ using namespace {ns}; }}\n")
 }
 
-fn check_winning_chains(fe: &FrontEnd<'_, '_>, src: &str) -> Vec<(Box<[u8]>, Box<[u8]>)> {
+fn check_winning_chains(fe: &FrontEnd<'_, '_>, src: &str) -> Vec<Box<[u8]>> {
     let mut keys = Vec::new();
     for (phrase, name, role) in [
         ("N both", "N", RefRole::Type),
@@ -346,7 +346,7 @@ fn check_winning_chains(fe: &FrontEnd<'_, '_>, src: &str) -> Vec<(Box<[u8]>, Box
         assert!(direct.chain.is_empty(), "{phrase}");
         assert_eq!(chain(fe, forwarded), ["legacy"], "{phrase}");
         assert_eq!(direct.entity_key, forwarded.entity_key, "{phrase}");
-        keys.push((forwarded.entity_key.clone(), forwarded.chain[0].key.clone()));
+        keys.extend([forwarded.entity_key.clone(), forwarded.chain[0].key.clone()]);
     }
     let direct = at(fe, src, "mason::N direct", "N", RefRole::Type);
     let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, direct, None));
@@ -365,7 +365,7 @@ fn check_winning_chains(fe: &FrontEnd<'_, '_>, src: &str) -> Vec<(Box<[u8]>, Box
     assert!(owners.contains(&vec!["outer", "legacy"]));
     assert!(first.chain[0].key < second.chain[0].key);
     for binding in [first, second] {
-        keys.push((binding.entity_key.clone(), binding.chain[0].key.clone()));
+        keys.extend([binding.entity_key.clone(), binding.chain[0].key.clone()]);
     }
     keys
 }
