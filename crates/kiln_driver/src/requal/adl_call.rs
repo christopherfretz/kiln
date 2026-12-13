@@ -59,8 +59,8 @@ use kiln_ast::{Ast, DeclId};
 use kiln_source::Loc;
 
 use super::{
-    RequalReason, RequalSession, WrittenName, default_args, found_key, found_set, is_function_name,
-    lookup_refusal,
+    FoundKey, RequalReason, RequalSession, WrittenName, default_args, found_key, is_function_name,
+    lookup_refusal, positioned_found_set,
 };
 
 /// A non-dependent unqualified call, written outside a macro, whose
@@ -89,7 +89,7 @@ pub(super) fn selection_keys(
     session: &RequalSession<'_, '_>,
     lookup: &NamespaceLookupAt<'_, '_>,
     id: WrittenRefId,
-) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+) -> Result<Vec<FoundKey>, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -129,17 +129,22 @@ pub(super) fn check_qualified_candidates(
     lookup: &NamespaceLookupAt<'_, '_>,
     (id, call, enclosing, name): (WrittenRefId, Loc, DeclId, DeclName),
     after: &PositionedLookup,
-    selected: &[(DeclId, DeclId)],
+    selected: &[FoundKey],
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let associated = ast.written_refs.adl_set(id).ok_or(R::NoEvidence)?.namespaces();
+    if !after.new_namespaces.is_empty() {
+        return Err(R::QualifierUnstable);
+    }
     let original_lookup = session.original_lookup()?;
     let ordinary_before = original_lookup
         .lookup(call, enclosing, &[], false, name, LookupKind::Ordinary)
         .ok()
         .flatten()
-        .and_then(|before| found_set(ast, original_lookup, LookupKind::Ordinary, &before.found));
+        .and_then(|before| {
+            positioned_found_set(ast, original_lookup, LookupKind::Ordinary, &before)
+        });
     let NsLookupResult::Found(entries) = &after.found else {
         return Err(R::QualifierUnstable);
     };
@@ -147,8 +152,10 @@ pub(super) fn check_qualified_candidates(
     for entry in entries {
         let key = found_key(ast, lookup, LookupKind::Ordinary, entry.decl, entry.found)
             .ok_or(R::NoEvidence)?;
-        let (decl, _) = key;
-        if selected.iter().any(|&(winner, _)| winner == decl) {
+        let FoundKey::Decl(decl, _) = key else {
+            return Err(R::QualifierUnstable);
+        };
+        if selected.iter().any(|winner| winner.entity_decl() == Some(decl)) {
             keeps_selection = true;
             continue;
         }
@@ -220,13 +227,20 @@ pub(super) fn check_unqualified_call(
             .map_err(lookup_refusal)?
             .ok_or(R::QualifierUnstable)
     };
-    let entries = |found: PositionedLookup| match found.found {
-        NsLookupResult::NotFound => Ok(Vec::new()),
-        NsLookupResult::Found(entries) => Ok(entries),
-        NsLookupResult::Ambiguous(_) => Err(R::QualifierUnstable),
+    let entries = |found: PositionedLookup| {
+        if !found.new_namespaces.is_empty() {
+            return Err(R::QualifierUnstable);
+        }
+        match found.found {
+            NsLookupResult::NotFound => Ok(Vec::new()),
+            NsLookupResult::Found(entries) => Ok(entries),
+            NsLookupResult::Ambiguous(_) => Err(R::QualifierUnstable),
+        }
     };
     let key = |lookup, decl, found| {
-        found_key(ast, lookup, LookupKind::Ordinary, decl, found).ok_or(R::NoEvidence)
+        found_key(ast, lookup, LookupKind::Ordinary, decl, found)
+            .and_then(FoundKey::entity_decl)
+            .ok_or(R::NoEvidence)
     };
 
     // C, as far as it can be named: X and the declarations of the
@@ -237,7 +251,7 @@ pub(super) fn check_unqualified_call(
     let mut written = HashSet::new();
     for found in written_adl.into_iter().chain([ordinary(before)?]) {
         for entry in entries(found)? {
-            written.insert(key(before, entry.decl, entry.found)?.0);
+            written.insert(key(before, entry.decl, entry.found)?);
         }
     }
 
@@ -274,7 +288,7 @@ pub(super) fn check_unqualified_call(
     for found in edited_adl.into_iter().chain([edited_ordinary]) {
         default_args::check_default_argument_scope(session, (id, row), name, &found)?;
         for entry in entries(found)? {
-            let (decl, _) = key(after, entry.decl, entry.found)?;
+            let decl = key(after, entry.decl, entry.found)?;
             if !is_function_name(ast.decls.get(decl).kind()) || !written.contains(&decl) {
                 return Err(R::QualifierUnstable);
             }
@@ -289,7 +303,7 @@ pub(super) fn check_unqualified_call(
         match route.kind {
             RouteKind::AdlFriend { .. } => keeps_selection = true,
             RouteKind::Ordinary { .. } | RouteKind::AdlNamespace { .. } => {
-                let selected = key(before, ast.strip_shadow(route.found), route.found)?.0;
+                let selected = key(before, ast.strip_shadow(route.found), route.found)?;
                 keeps_selection |= edited.contains(&selected);
             }
             _ => return Err(R::HiddenEntity),

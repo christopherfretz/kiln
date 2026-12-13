@@ -1105,6 +1105,29 @@ fn a_staying_adl_call_follows_moved_classes_and_inline_namespaces() {
     }
 }
 
+/// A namespace found by ordinary lookup prevents the hidden friend call
+/// from keeping its selection ([basic.lookup.argdep]/1).
+#[test]
+fn a_new_namespace_can_block_a_staying_adl_call() {
+    let src = "namespace legacy {
+    struct A { friend int acme(A) { return 7; } };
+    int moved;
+}
+int main() { return acme(legacy::A{}) == 7 ? 0 : 1; }
+";
+    let edited = src.replace("int moved;", "} namespace acme { int moved;");
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let split = session(fe, src, &[(0, &cut_at("int moved"))]).unwrap();
+            let call = row_at(fe, src, "acme(legacy::A", RefRole::Expr);
+            assert_eq!(as_written(fe, &split, call), Err(R::QualifierUnstable));
+        });
+        clang(&sources, compat, src, None);
+        clang(&sources, compat, &edited, Some("namespace name"));
+    }
+}
+
 #[test]
 fn a_cut_cannot_straddle_a_written_member_specialization() {
     let src = "namespace legacy {
