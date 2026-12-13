@@ -298,7 +298,7 @@ impl Sema<'_, '_> {
     fn class_spec_for_converted(
         &mut self,
         tmpl: DeclId,
-        conv: crate::templ::args::ConvertedArgs,
+        conv: ConvertedArgs,
         written: &[TemplateArg],
         loc: Loc,
     ) -> Result<DeclId, ()> {
