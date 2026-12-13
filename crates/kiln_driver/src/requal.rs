@@ -49,6 +49,7 @@ mod position;
 mod scopes;
 mod signature;
 mod split;
+mod split_reopen;
 pub use in_place::{
     InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
@@ -68,7 +69,10 @@ pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
-pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
+pub use split::{
+    OpeningWrapSegment, SplitReopenChain, SplitReopenComponent, SplitReopenGroup,
+    SplitSegmentRefusal,
+};
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
 
@@ -86,6 +90,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    split_reopen_chains: Vec<SplitReopenChain>,
     placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
@@ -132,6 +137,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            split_reopen_chains: Vec::new(),
             placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
@@ -262,6 +268,24 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
+    }
+
+    /// Returns the certified close/reopen plans for every distinct cut boundary
+    /// validated when this session was built via [`Self::with_split_segments`],
+    /// in deterministic translation-unit order (WP-5178). Reads the validator's
+    /// stored result without recomputing; empty for non-split sessions and
+    /// whole-opening splits with no cuts.
+    #[must_use]
+    pub fn split_reopen_chains(&self) -> &[SplitReopenChain] {
+        &self.split_reopen_chains
+    }
+
+    /// Returns the certified close/reopen plan for cut boundary `boundary`, if
+    /// `boundary` is a validated cut boundary of this split session (WP-5178).
+    /// Reads the validator's stored result without recomputing.
+    #[must_use]
+    pub fn split_reopen_chain(&self, boundary: Loc) -> Option<&SplitReopenChain> {
+        self.split_reopen_chains.iter().find(|chain| chain.boundary == boundary)
     }
 
     /// Gives the tag-specific refusal at a file-spelled name location.

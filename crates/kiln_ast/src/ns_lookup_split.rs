@@ -402,15 +402,23 @@ impl OpeningSplit {
                     tu_cmp(sm, a.loc(ast), b.loc(ast))
                         .then_with(|| a.opening_decl().cmp(&b.opening_decl()))
                 });
-                let first_inline = ast
-                    .namespace_def(ordered[0].opening_decl())
-                    .is_some_and(|d| d.inline_kw.is_some());
+                // A synthesized reopen of an originally-inline namespace emits
+                // `inline` ([namespace.def.general]/3, /5; WP-5178), so a side
+                // whose first start is a reopen is inline. When the first start
+                // is an unedited non-inline opening, any later `inline` opening
+                // or cut reopen on that side is ill-formed and refused.
+                let first_inline = match ordered[0] {
+                    NsStart::Reopen { .. } => true,
+                    NsStart::Opening(op) => {
+                        ast.namespace_def(op).is_some_and(|d| d.inline_kw.is_some())
+                    }
+                };
                 self.inline.insert(ns, first_inline);
                 for start in ordered {
                     let op = start.opening_decl();
                     let written_inline =
                         ast.namespace_def(op).is_some_and(|d| d.inline_kw.is_some());
-                    if matches!(start, NsStart::Reopen { .. }) || (!first_inline && written_inline)
+                    if !first_inline && (matches!(start, NsStart::Reopen { .. }) || written_inline)
                     {
                         return Err(NsViewError::Unanswerable(op));
                     }
@@ -1904,6 +1912,16 @@ impl NamespaceLookupAt<'_, '_> {
         }
         sort_and_dedup_redeclarations(exact.sm, &mut entries);
         Ok(SplitRedeclarations::Opposite(entries))
+    }
+
+    /// Returns the moved destination [`NsRef::New`] assigned to original
+    /// semantic namespace `primary` in this split view, if any opening or
+    /// segment of `primary` moved (WP-5178).
+    #[must_use]
+    pub fn split_moved_namespace(&self, primary: DeclId) -> Option<NsRef> {
+        let split = self.split.as_ref()?;
+        self.view.check_decl(primary).ok()?;
+        split.moved_namespace(self.view.ast.primary_context(primary))
     }
 
     /// Returns which side of this split view a lexical site `(at, enclosing)`
