@@ -20,10 +20,10 @@ use kiln_source::{Loc, Span};
 
 use super::scopes::written_parameter_shadow;
 use super::{
-    NamespaceSpelling, RequalReason, RequalSession, builtin_type_word,
+    FoundKey, NamespaceSpelling, RequalReason, RequalSession, builtin_type_word,
     check_member_class_placement, check_namespace_spelling_impl, check_split_moving_ool_body,
-    found_set, is_member_declarator_kind, lex_written_name, lexical_opening,
-    member_declarator_class, respell_admissible, written_token_neighbors,
+    found_set_matches, is_member_declarator_kind, lex_written_name, lexical_opening,
+    member_declarator_class, positioned_found_set, respell_admissible, written_token_neighbors,
 };
 
 /// A spelling of an out-of-line class or namespace member declarator.
@@ -487,7 +487,7 @@ impl ReturnName {
         session: &RequalSession<'_, '_>,
         owner: (DeclId, NsRef),
         at: Loc,
-        expected: &[(DeclId, DeclId)],
+        expected: &[FoundKey],
     ) -> Result<(), RequalReason> {
         let edited = session.edited_lookup()?;
         let refusal = RequalReason::TrailingReturnLookup;
@@ -501,7 +501,8 @@ impl ReturnName {
             )
             .map_err(|_| refusal)?
             .ok_or(refusal)?;
-        (found_set(session.ast, edited, self.kind, &after.found).as_deref() == Some(expected))
+        positioned_found_set(session.ast, edited, self.kind, &after)
+            .is_some_and(|after_set| found_set_matches(edited, self.kind, &after_set, expected))
             .then_some(())
             .ok_or(refusal)
     }
@@ -511,7 +512,7 @@ pub(super) fn check_return_type(
     session: &RequalSession<'_, '_>,
     extent: DeclExtent,
     at: Loc,
-    mut verify: impl FnMut(&ReturnName, &[(DeclId, DeclId)]) -> Result<(), RequalReason>,
+    mut verify: impl FnMut(&ReturnName, &[FoundKey]) -> Result<(), RequalReason>,
 ) -> Result<Span, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
@@ -551,8 +552,8 @@ pub(super) fn check_return_type(
             .map_err(|_| R::TrailingReturnLookup)?
             .ok_or(R::TrailingReturnLookup)?;
         name.scope = before.namespace;
-        let expected = found_set(ast, original, name.kind, &before.found)
-            .filter(|found| found.len() == 1 && found[0].0 == entity)
+        let expected = positioned_found_set(ast, original, name.kind, &before)
+            .filter(|found| found.len() == 1 && found[0].entity_decl() == Some(entity))
             .ok_or(R::TrailingReturnLookup)?;
         verify(&name, &expected)?;
     }

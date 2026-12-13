@@ -1,5 +1,6 @@
 //! Selective namespace correspondence ([basic.scope.scope], [namespace.def],
-//! [namespace.udecl], [temp.over.link], [temp.spec], [temp.friend]).
+//! [namespace.udecl], [temp.over.link], [dcl.spec.auto.general], [temp.spec],
+//! [temp.friend]).
 
 #![forbid(unsafe_code)]
 
@@ -11,6 +12,7 @@ use std::process::Command;
 
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefLookup, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -54,20 +56,20 @@ fn plain(fe: &FrontEnd<'_, '_>, d: DeclId) -> Box<[u8]> {
     decl_identity_key(fe.ast, fe.sm, d, None).unwrap_or_else(|| panic!("key for {d:?}"))
 }
 
-fn row(fe: &FrontEnd<'_, '_>, text: &str) -> WrittenRefId {
-    let prefix = "return ";
-    let terminal = "::f(x, y)";
-    let start = text.find(prefix).unwrap();
-    let lo = (start + text[start..].find(terminal).unwrap() + 2) as u32;
+fn call_row(fe: &FrontEnd<'_, '_>, text: &str, suffix: &str) -> WrittenRefId {
+    let lo = u32::try_from(text.find(suffix).unwrap()).unwrap();
+    let name_len = u32::try_from(suffix.find('(').unwrap()).unwrap();
     let file = fe.main_file.unwrap();
-    definition_candidate_row(fe.ast, Span { lo: fe.sm.loc(file, lo), hi: fe.sm.loc(file, lo + 1) })
-        .unwrap()
-        .unwrap()
+    definition_candidate_row(
+        fe.ast,
+        Span { lo: fe.sm.loc(file, lo), hi: fe.sm.loc(file, lo + name_len) },
+    )
+    .unwrap()
+    .unwrap()
 }
 
 fn closed_keys(result: DefinitionCandidates) -> Vec<Box<[u8]>> {
     let DefinitionCandidates::Closed(candidates) = result else { panic!("{result:?}") };
-    assert_eq!(candidates.len(), 2);
     let mut keys: Vec<_> = candidates
         .into_iter()
         .map(|candidate| {
@@ -77,7 +79,7 @@ fn closed_keys(result: DefinitionCandidates) -> Vec<Box<[u8]>> {
         })
         .collect();
     keys.sort_unstable();
-    assert_ne!(keys[0], keys[1]);
+    assert!(keys.windows(2).all(|pair| pair[0] != pair[1]));
     keys
 }
 
@@ -118,18 +120,414 @@ fn closed_overloads_move_without_moving_the_signature_type() {
             for &d in &ids {
                 assert_eq!(movement.entity_key(d), movement.entity_key(ast.first(d)));
             }
-            let id = row(fe, BEFORE);
+            let id = call_row(fe, BEFORE, "f(x, y)");
             let projected = closed_keys(definition_candidates_after_move(&movement, id).unwrap());
             let wide = closed_keys(definition_candidates(ast, fe.sm, id, Some(RENAME)).unwrap());
+            assert_eq!((projected.len(), wide.len()), (2, 2));
             assert_ne!(projected, wide);
             (projected, wide)
         });
         let unprojected = |fe: &FrontEnd<'_, '_>, text| {
-            closed_keys(definition_candidates(fe.ast, fe.sm, row(fe, text), None).unwrap())
+            closed_keys(
+                definition_candidates(fe.ast, fe.sm, call_row(fe, text, "f(x, y)"), None).unwrap(),
+            )
         };
         assert_eq!(projected, parse(&path, AFTER, compat, |fe| unprojected(fe, AFTER)));
         let all = BEFORE.replace("legacy", "acme");
         assert_eq!(wide, parse(&path, &all, compat, |fe| unprojected(fe, &all)));
+    }
+}
+
+#[test]
+fn declared_return_placeholders_survive_definition_and_instantiation() {
+    let dir = scratch("identity-return-placeholders");
+    let declaration = dir.join("declaration.hpp");
+    let definition = dir.join("definition.hpp");
+    let before = dir.join("before.cpp");
+    let after = dir.join("after.cpp");
+    let concepts = "template<class T, class U> concept Tag = true;\n\
+                    template<class T, class U> concept OtherTag = true;\n";
+    std::fs::write(dir.join("concepts.hpp"), concepts).unwrap();
+    let pattern = |ret: &str, param: &str| {
+        format!("namespace legacy {{ template<class {param}> {ret} f({param}); }}\n")
+    };
+    let key = |fe: &FrontEnd<'_, '_>| {
+        let ast = fe.ast;
+        let f = lookup(ast, lookup(ast, ast.tu, "legacy"), "f");
+        let k = plain(fe, f);
+        assert_eq!(k, plain(fe, ast.first(f)));
+        let pattern = ast.template_info(f).unwrap().pattern.unwrap();
+        if let Some(definition) = ast.definition(pattern) {
+            assert_eq!(k, plain(fe, ast.described_template(definition).unwrap()));
+        }
+        k
+    };
+    for compat in [19, 22] {
+        let mut keys = Vec::new();
+        for placeholder in
+            ["auto", "decltype(auto)", "Tag<int> auto", "Tag<long> auto", "OtherTag<int> auto"]
+        {
+            std::fs::write(&declaration, pattern(placeholder, "T")).unwrap();
+            std::fs::write(
+                &definition,
+                format!(
+                    "namespace legacy {{ template<class U> {placeholder} f(U x) {{ return 1; }} }}"
+                ),
+            )
+            .unwrap();
+            let first = parse(
+                &before,
+                "#include \"concepts.hpp\"\n#include \"declaration.hpp\"\n#include \"definition.hpp\"\n",
+                compat,
+                key,
+            );
+            let second = parse(
+                &after,
+                "#include \"concepts.hpp\"\n#include \"definition.hpp\"\n#include \"declaration.hpp\"\n\
+                 auto bound = legacy::f(0);\n",
+                compat,
+                key,
+            );
+            assert_eq!(first, second, "{placeholder}");
+            let declaration_only = parse(
+                &before,
+                "#include \"concepts.hpp\"\n#include \"declaration.hpp\"\n",
+                compat,
+                key,
+            );
+            assert_eq!(first, declaration_only, "{placeholder}");
+            assert!(!keys.contains(&first), "{placeholder}");
+            keys.push(first);
+        }
+        let leading = parse(&before, &pattern("int", "T"), compat, key);
+        let trailing =
+            parse(&after, "namespace legacy { template<class W> auto f(W) -> int; }", compat, key);
+        assert_eq!(leading, trailing);
+        assert!(!keys.contains(&trailing));
+
+        let named = |which| {
+            format!(
+                "namespace legacy {{ template<class T> auto f(T x, T y) -> decltype({which}); }}"
+            )
+        };
+        let first = parse(&before, &named("x"), compat, key);
+        let renamed =
+            parse(&after, &named("x").replace(" x,", " a,").replace("(x)", "(a)"), compat, key);
+        assert_eq!(first, renamed);
+        assert_ne!(first, parse(&before, &named("y"), compat, key));
+    }
+}
+
+#[test]
+fn non_type_template_parameter_heads_keep_placeholder_identity() {
+    let dir = scratch("identity-nttp-placeholders");
+    let original = dir.join("original.cpp");
+    let redeclared = dir.join("redeclared.cpp");
+    let concepts = "template<class T> concept C = true; template<class T> concept D = true;";
+    let reversed = "template<class T> concept D = true; template<class T> concept C = true;";
+    let heads = [
+        // [temp.param] ignores top-level cv-qualification of the parameter type.
+        ("auto", "const auto", "int h();", "h"),
+        ("decltype(auto)", "decltype(auto)", "int h();", "h"),
+        ("C auto", "C auto", "int h();", "h"),
+        ("D auto", "D auto", "int h();", "h"),
+        ("auto...", "auto...", "int h();", "h"),
+        ("int", "int", "int h();", "h"),
+        ("auto", "auto", "struct K;", "K"),
+    ];
+    for compat in [19, 22] {
+        let mut distinct = Vec::new();
+        for (head, other_head, declaration, name) in heads {
+            let read = |fe: &FrontEnd<'_, '_>, count| {
+                let ast = fe.ast;
+                let decl = lookup(ast, lookup(ast, ast.tu, "legacy"), name);
+                let key = plain(fe, decl);
+                let redecls: Vec<_> = ast.redecls_of(decl).collect();
+                assert_eq!(redecls.len(), count, "{head} {name}");
+                for d in redecls {
+                    assert_eq!(plain(fe, d), key, "{head} {name}");
+                }
+                key
+            };
+            let first = format!("template<{head} N> {declaration}");
+            let renamed = format!("template<{other_head} Other> {declaration}");
+            let source = format!("{concepts}\nnamespace legacy {{ {first} }}");
+            let other = format!("{reversed}\nnamespace legacy {{ {renamed} }}");
+            let both = format!("{reversed}\nnamespace legacy {{ {renamed} {first} }}");
+            let key = parse(&original, &source, compat, |fe| read(fe, 1));
+            assert_eq!(key, parse(&redeclared, &other, compat, |fe| read(fe, 1)), "{head} {name}");
+            assert_eq!(key, parse(&redeclared, &both, compat, |fe| read(fe, 2)), "{head} {name}");
+            assert!(!distinct.contains(&key), "{head} {name}");
+            distinct.push(key);
+        }
+    }
+}
+
+#[test]
+fn placeholder_return_candidate_survives_partial_move() {
+    let dir = scratch("identity-placeholder-return-move");
+    let before = dir.join("pre.cpp");
+    let after = dir.join("post.cpp");
+    let pre = "namespace legacy {
+  template<class R> auto map_range(R&& r);
+  template<class R> auto wrap(R&& c) { return legacy::map_range(c); }
+}
+";
+    let post = "namespace acme { template<class U> auto map_range(U&& u); }
+namespace legacy { template<class R> auto wrap(R&& c) { return acme::map_range(c); } }
+";
+    let key = |answer: DefinitionCandidates| {
+        let DefinitionCandidates::Closed(candidates) = answer else { panic!("{answer:?}") };
+        let [candidate] = candidates.as_slice() else { panic!("{candidates:?}") };
+        assert_eq!(candidate.how, RefLookup::Qualified);
+        assert_eq!(candidate.decl_key, candidate.found_key);
+        candidate.decl_key.clone()
+    };
+    for compat in [19, 22] {
+        let projected = parse(&before, pre, compat, |fe| {
+            let ast = fe.ast;
+            let f = lookup(ast, lookup(ast, ast.tu, "legacy"), "map_range");
+            let movement = DeclIdentityMove::new(ast, fe.sm, RENAME, &[f], &[]).unwrap();
+            let id = call_row(fe, pre, "map_range(c)");
+            key(definition_candidates_after_move(&movement, id).unwrap())
+        });
+        let actual = parse(&after, post, compat, |fe| {
+            let id = call_row(fe, post, "map_range(c)");
+            key(definition_candidates(fe.ast, fe.sm, id, None).unwrap())
+        });
+        assert_eq!(projected, actual);
+    }
+}
+
+// Reduced from downstream code. The definition-time set for `bound`
+// includes both declarations, even though the call instantiates one.
+const DOWNSTREAM_RETURNS: &str = "
+namespace legacy {
+  template<class T> auto map(T&& arg) { return arg; }
+  template<class T> auto bound(T&& arg, int) { return arg; }
+  template<class T> auto bound(T&& arg, int, int) { return arg; }
+  template<bool, class> struct enable_if {};
+  template<class T> struct enable_if<true, T> { using type = T; };
+  template<bool B, class T> using enable_if_t = typename enable_if<B, T>::type;
+  template<class T> struct trait { static constexpr bool value = true; };
+  template<class T> enable_if_t<trait<T>::value, int> select(T*) { return 0; }
+  template<class T> int explicit_result(T&&) { return 0; }
+  template<class T> void call(T& x) {
+    legacy::map(x);
+    legacy::bound(x, 0);
+    legacy::select(&x);
+    legacy::explicit_result(x);
+  }
+}
+int main() { int x = 42; legacy::call(x); }
+";
+
+const MOVED_RETURNS: &str = "
+namespace legacy {
+  template<bool, class> struct enable_if {};
+  template<class T> struct enable_if<true, T> { using type = T; };
+  template<bool B, class T> using enable_if_t = typename enable_if<B, T>::type;
+  template<class T> struct trait { static constexpr bool value = true; };
+}
+namespace acme {
+  template<class T> auto map(T&& arg) { return arg; }
+  template<class T> auto bound(T&& arg, int) { return arg; }
+  template<class T> auto bound(T&& arg, int, int) { return arg; }
+  template<class T> legacy::enable_if_t<legacy::trait<T>::value, int> select(T*) { return 0; }
+  template<class T> int explicit_result(T&&) { return 0; }
+}
+namespace legacy {
+  template<class T> void call(T& x) {
+    acme::map(x);
+    acme::bound(x, 0);
+    acme::select(&x);
+    acme::explicit_result(x);
+  }
+}
+int main() { int x = 42; legacy::call(x); }
+";
+
+#[test]
+fn downstream_return_candidates_match_the_moved_parse() {
+    let dir = scratch("identity-downstream-returns");
+    let before = dir.join("before.cpp");
+    let after = dir.join("after.cpp");
+    let observe = |fe: &FrontEnd<'_, '_>, text, movement: Option<&DeclIdentityMove<'_>>| {
+        let rows = ["map(x)", "bound(x, 0)", "select(&x)", "explicit_result(x)"]
+            .map(|suffix| call_row(fe, text, suffix));
+        let keys = rows.map(|id| {
+            closed_keys(if let Some(movement) = movement {
+                definition_candidates_after_move(movement, id).unwrap()
+            } else {
+                definition_candidates(fe.ast, fe.sm, id, None).unwrap()
+            })
+        });
+        assert_eq!(keys.each_ref().map(Vec::len), [1, 2, 1, 1]);
+        let mut results = fe.ast.written_refs.specs().filter(|(_, r)| r.entry == rows[1]);
+        let (_, bound) = results.next().unwrap();
+        assert!(results.next().is_none());
+        let selected = bound.entity.unwrap();
+        let proto = fe.ast.types.proto(fe.ast.decls.get(selected).ty().unwrap()).unwrap();
+        assert_eq!(fe.ast.types.params(proto).len(), 2);
+        let found = bound.found.unwrap();
+        let (selected_key, found_key) = if let Some(movement) = movement {
+            (movement.entity_key(selected).unwrap(), movement.declaration_key(found).unwrap())
+        } else {
+            (plain(fe, selected), plain(fe, found))
+        };
+        assert!(keys[1].contains(&found_key));
+        (keys, selected_key, found_key)
+    };
+
+    for compat in [19, 22] {
+        let projected = parse(&before, DOWNSTREAM_RETURNS, compat, |fe| {
+            let ast = fe.ast;
+            let legacy = lookup(ast, ast.tu, "legacy");
+            let moved: Vec<_> = ["map", "bound", "select", "explicit_result"]
+                .into_iter()
+                .flat_map(|name| {
+                    let name = DeclName::ident(ast.symbols().get(name).unwrap());
+                    ast.lookup_local(legacy, name).to_vec()
+                })
+                .collect();
+            let plain = observe(fe, DOWNSTREAM_RETURNS, None);
+            let movement = DeclIdentityMove::new(ast, fe.sm, RENAME, &moved, &[]).unwrap();
+            let projected = observe(fe, DOWNSTREAM_RETURNS, Some(&movement));
+            assert_ne!(plain, projected);
+            projected
+        });
+        let actual = parse(&after, MOVED_RETURNS, compat, |fe| observe(fe, MOVED_RETURNS, None));
+        assert_eq!(projected, actual);
+    }
+}
+
+const SFINAE_TYPES: &str = "
+namespace legacy {
+  struct Yes { static constexpr bool test = true; };
+  struct No { static constexpr bool test = false; };
+  template<class T> struct Cond {
+    static constexpr bool value = T::test;
+    static constexpr bool inverse = !T::test;
+    template<int I> static constexpr bool indexed = I == 0 ? value : inverse;
+  };
+  template<class T> struct OtherCond { static constexpr bool value = !T::test; };
+  template<bool, class> struct Enable {};
+  template<class T> struct Enable<true, T> { using type = T; };
+  template<bool B, class R> using EnableIf = typename Enable<B, R>::type;
+}
+";
+
+fn sfinae_return_world(scope: &str, param: &str, declarations_first: bool) -> String {
+    let signature = |condition: &str| {
+        format!(
+            "template<class {param}, class R = int> constexpr legacy::EnableIf<{condition}legacy::Cond<{param}>::value, R> f({param} x, {param} y)"
+        )
+    };
+    let positive = signature("");
+    let negative = signature("!");
+    let body = if declarations_first {
+        format!(
+            "{positive};\n{negative};\n{} {{ return 31; }}\n{} {{ return 7; }}",
+            negative.replace(" = int", ""),
+            positive.replace(" = int", ""),
+        )
+    } else {
+        format!("{negative} {{ return 31; }}\n{positive} {{ return 7; }}")
+    };
+    format!(
+        "{SFINAE_TYPES}\nnamespace {scope} {{ {body} }}\n\
+        template<class T> int probe(T x, T y) {{ return {scope}::f(x, y); }}\n\
+        constexpr auto yes = {scope}::f(legacy::Yes{{}}, legacy::Yes{{}});\n\
+        constexpr auto no = {scope}::f(legacy::No{{}}, legacy::No{{}});\n\
+        static_assert(yes == 7 && no == 31);\n"
+    )
+}
+
+#[test]
+fn dependent_alias_return_keys_distinguish_candidates_and_selected_overloads() {
+    let dir = scratch("identity-sfinae-return-move");
+    let before = dir.join("pre.cpp");
+    let after = dir.join("post.cpp");
+    let read_bound = |answer: DefinitionCandidates| {
+        let DefinitionCandidates::Resolved(candidate) = answer else { panic!("{answer:?}") };
+        assert_eq!(candidate.how, RefLookup::Qualified);
+        (candidate.decl_key, candidate.found_key)
+    };
+    for compat in [19, 22] {
+        let pre = sfinae_return_world("legacy", "T", true);
+        let post = sfinae_return_world("acme", "U", false);
+        let expected = parse(&before, &pre, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let name = DeclName::ident(ast.symbols().get("f").unwrap());
+            let ids = ast.lookup_local(ns, name).to_vec();
+            assert_eq!(ids.len(), 2);
+            for &id in &ids {
+                assert_eq!(plain(fe, id), plain(fe, ast.first(id)));
+            }
+            let movement = DeclIdentityMove::new(ast, fe.sm, RENAME, &ids, &[]).unwrap();
+            let read = |id| definition_candidates_after_move(&movement, id).unwrap();
+            let closed = closed_keys(read(call_row(fe, &pre, "f(x, y)")));
+            assert_eq!(closed.len(), 2);
+            let bound = ["f(legacy::Yes", "f(legacy::No"]
+                .map(|suffix| read_bound(read(call_row(fe, &pre, suffix))));
+            assert_ne!(bound[0].0, bound[1].0);
+            assert_ne!(bound[0].1, bound[1].1);
+            assert!(bound.iter().all(|(_, found)| closed.contains(found)));
+            (closed, bound)
+        });
+        let actual = parse(&after, &post, compat, |fe| {
+            let read = |id| definition_candidates(fe.ast, fe.sm, id, None).unwrap();
+            let closed = closed_keys(read(call_row(fe, &post, "f(x, y)")));
+            let bound = ["f(legacy::Yes", "f(legacy::No"]
+                .map(|suffix| read_bound(read(call_row(fe, &post, suffix))));
+            (closed, bound)
+        });
+        assert_eq!(expected, actual);
+
+        // Dependent expression profiles can retain the first spelling.
+        // Compare a nested-name-specifier written through an alias with
+        // one written directly. Keep all semantic parts of the reference.
+        let condition_key = |condition| {
+            let source = format!(
+                "{SFINAE_TYPES}\n\
+                template<class T> using CondAlias = legacy::Cond<T>;\n\
+                template<class T> legacy::EnableIf<{condition}, int> selected(T);\n"
+            );
+            parse(&before, &source, compat, |fe| plain(fe, lookup(fe.ast, fe.ast.tu, "selected")))
+        };
+        let direct = condition_key("::legacy::Cond<T>::value");
+        assert_eq!(direct, condition_key("CondAlias<T>::value"));
+        for different in ["legacy::Cond<T>::inverse", "legacy::OtherCond<T>::value"] {
+            assert_ne!(direct, condition_key(different));
+        }
+        assert_ne!(
+            condition_key("legacy::Cond<T>::template indexed<0>"),
+            condition_key("legacy::Cond<T>::template indexed<1>"),
+        );
+    }
+}
+
+#[test]
+fn unencoded_dependent_return_expressions_refuse() {
+    let dir = scratch("identity-unsupported-return-expressions");
+    let path = dir.join("test.cpp");
+    let source = "
+namespace legacy {
+  template<bool> struct Result { using type = int; };
+  template<class... T> typename Result<(sizeof...(T) != 0)>::type count(T...);
+  template<class T> typename Result<noexcept(T())>::type safe(T);
+  template<bool... B> typename Result<(B && ...)>::type all();
+}
+";
+    for compat in [19, 22] {
+        parse(&path, source, compat, |fe| {
+            let scope = lookup(fe.ast, fe.ast.tu, "legacy");
+            for name in ["count", "safe", "all"] {
+                let d = lookup(fe.ast, scope, name);
+                assert!(decl_identity_key(fe.ast, fe.sm, d, None).is_none(), "{name}");
+            }
+        });
     }
 }
 
@@ -406,6 +804,36 @@ legacy::C<int> instance;
                 DeclIdentityMove::new(ast, fe.sm, RENAME, &[spec], &[]).err(),
                 Some(DeclIdentityMoveError::SpecializationWithoutTemplate(ast.first(spec))),
             );
+        });
+    }
+}
+
+#[test]
+fn selecting_a_specialization_refuses_when_its_template_placement_is_too_deep() {
+    let dir = scratch("identity-split-specialization-depth");
+    let path = dir.join("test.cpp");
+    let names: Vec<_> = (0..46).map(|i| format!("n{i}")).collect();
+    let mut source = String::from("namespace legacy {\n");
+    for name in &names {
+        writeln!(source, "namespace {name} {{").unwrap();
+    }
+    source.push_str("template<class T> struct D {};\ntemplate<> struct D<int> {};\n");
+    source.push_str(&"}\n".repeat(names.len() + 1));
+    writeln!(source, "::legacy::{}::D<int> inst;", names.join("::")).unwrap();
+
+    for compat in [19, 22] {
+        parse(&path, &source, compat, |fe| {
+            let ast = fe.ast;
+            let inst = lookup(ast, ast.tu, "inst");
+            let spec = ast.types.as_record(ast.decls.get(inst).ty().unwrap()).unwrap();
+            let (_, info) = ast.spec_info(spec).unwrap();
+            assert_eq!(info.kind, SpecKind::ExplicitSpecialization);
+            // The primary's placement walk takes 49 steps, beyond MAX_DEPTH.
+            assert_eq!(
+                DeclIdentityMove::new(ast, fe.sm, RENAME, &[spec], &[]).err(),
+                Some(DeclIdentityMoveError::Unkeyable(ast.first(spec))),
+            );
+            DeclIdentityMove::new(ast, fe.sm, RENAME, &[info.template, spec], &[]).unwrap();
         });
     }
 }

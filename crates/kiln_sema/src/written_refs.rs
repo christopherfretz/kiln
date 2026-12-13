@@ -64,6 +64,14 @@ struct OrdinaryUdirPath {
     dirs: Vec<DeclId>,
 }
 
+/// Whether the caller relies on the lookup to replay a semantic read, or
+/// only needs to add origin evidence for a lookup that already ran.
+#[derive(Clone, Copy)]
+enum MemberRouteRead {
+    Replay,
+    Evidence,
+}
+
 /// Where a name is recorded: the range the parser read it at
 /// (`written`), the range its entry gets (`range`, mapped into one
 /// location space) and whether that is exact (spec/ast.md §18.2.1). A
@@ -350,6 +358,9 @@ impl Sema<'_, '_> {
                 })
                 .or_else(|| e.and_then(|x| self.take_qualified_written_udir(&r, x)));
             self.fill_written_provenance_with_udir(id, udir);
+            if let Some(x) = peeled_expr {
+                self.note_forwarded_member_routes(id, x);
+            }
         }
         if let Some(x) = pending {
             self.ast.written_refs.defer(id, x);
@@ -3690,6 +3701,7 @@ impl Sema<'_, '_> {
             Some(WrittenUdir { terminal, path })
         });
         self.fill_written_provenance_with_udir(id, udir);
+        self.note_forwarded_member_routes(id, self.peel_written_expr(x));
         self.note_function_name_routes(id, x, candidate);
     }
 
@@ -4837,8 +4849,13 @@ impl Sema<'_, '_> {
                     | RefRole::UsingDecl
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
+        // A using-enum introducer has no declaration identity key.
+        let has_shadow = self
+            .ast
+            .shadow_using(target)
+            .is_some_and(|using| self.kind_of(using) == DeclKind::Using);
         let qual_ns = self.written_namespace_qualifier(id, r);
-        if !may_inject && !may_udir && qual_ns.is_none() {
+        if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() {
             return None;
         }
         let name = self.ast.decls.get(target).name();
@@ -4876,7 +4893,7 @@ impl Sema<'_, '_> {
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
             && r.found.is_none_or(|raw| {
-                found.found.contains(&raw)
+                p.qualified.as_ref().is_some_and(|q| q.raws.contains(&raw))
                     || (self.kind_of(raw) != DeclKind::UsingShadow
                         && found.found.iter().any(|&f| {
                             self.kind_of(f) != DeclKind::UsingShadow
@@ -4909,8 +4926,14 @@ impl Sema<'_, '_> {
             None
         };
         let udir = self.written_udir_from_walk(key, target, name, &p);
+        let candidate_through_directive = !p.udirs.is_empty()
+            && (found.decls.len() > 1
+                || p.udirs
+                    .iter()
+                    .any(|hit| self.ast.first(self.ast.strip_shadow(hit.decl)) == key));
         if r.qualifier.link() == QualLink::None
-            && (udir.path != RefUdirPath::Absent || (found.decls.len() > 1 && !p.udirs.is_empty()))
+            && (has_shadow || udir.path != RefUdirPath::Absent || candidate_through_directive)
+            && !p.in_class
             && !self.kind_of(key).is_function()
             && self.kind_of(key) != DeclKind::FunctionTemplate
             && self.ast.written_refs.route_set_id(id).is_none()
@@ -4995,8 +5018,54 @@ impl Sema<'_, '_> {
             let spelling = self.diags.sm().span_text(row.range)?;
             Some(DeclName::ident(self.ast.symbols().get(spelling)?))
         });
-        if let Some(routes) =
-            self.specifier_member_routes(class, row.role, row.entity, row.found, name)
+        if let Some(routes) = self.specifier_member_routes(
+            class,
+            row.role,
+            row.entity,
+            row.found,
+            name,
+            MemberRouteRead::Replay,
+        ) {
+            self.ast.written_refs.set_routes(id, routes);
+        }
+    }
+
+    /// The selected raw declaration is a witness to one member path. Keep
+    /// the full lookup's evidence while its naming class is still available.
+    fn note_forwarded_member_routes(&mut self, id: WrittenRefId, x: ExprId) {
+        if self.ast.written_refs.route_set_id(id).is_some() {
+            return;
+        }
+        let row = *self.ast.written_refs.get(id);
+        if (row.qualifier.link() == QualLink::None && row.flags & REF_MEMBER == 0)
+            || row.found.is_none_or(|raw| self.ast.shadow_using(raw).is_none())
+        {
+            return;
+        }
+        let class = if let Some(qualifier) = self.written_expr_qualifier(x) {
+            self.written_nns_class(qualifier)
+        } else {
+            let expr = self.ast.exprs.get(x);
+            if expr.kind() != ExprKind::MemberExpr {
+                return;
+            }
+            let base = self.peel_member_base(self.ast.exprs.operand(x));
+            let mut ty = self.ety(base);
+            if expr.has(ExprFlags::ARROW) {
+                let Some(pointee) = self.pointee_sugared(ty) else { return };
+                ty = pointee;
+            }
+            self.ast.types.as_record(ty)
+        };
+        if let Some(class) = class
+            && let Some(routes) = self.specifier_member_routes(
+                class,
+                row.role,
+                row.entity,
+                row.found,
+                None,
+                MemberRouteRead::Evidence,
+            )
         {
             self.ast.written_refs.set_routes(id, routes);
         }
@@ -5012,21 +5081,40 @@ impl Sema<'_, '_> {
         entity: Option<DeclId>,
         found: Option<DeclId>,
     ) -> Option<RouteSetId> {
-        match row.qualifier.link() {
-            QualLink::Specifier => {}
-            QualLink::Entry(q) if self.ast.written_refs.get(q).is_pack_index_qualifier() => {}
+        let read = match row.qualifier.link() {
+            QualLink::Specifier => MemberRouteRead::Replay,
+            QualLink::Entry(q) if self.ast.written_refs.get(q).is_pack_index_qualifier() => {
+                MemberRouteRead::Replay
+            }
+            _ if (row.qualifier.link() != QualLink::None || row.flags & REF_MEMBER != 0)
+                && found.is_some_and(|raw| self.ast.shadow_using(raw).is_some()) =>
+            {
+                MemberRouteRead::Evidence
+            }
             _ => return None,
-        }
-        self.specifier_member_routes(class, row.role, Some(entity?), found, None)
+        };
+        self.specifier_member_routes(class, row.role, Some(entity?), found, None, read)
     }
 
-    pub(crate) fn specifier_member_routes(
+    /// Replay the lookup that supplied a binding from an enclosing class.
+    pub(crate) fn replayed_member_routes(
+        &mut self,
+        class: DeclId,
+        role: RefRole,
+        entity: Option<DeclId>,
+        raw: Option<DeclId>,
+    ) -> Option<RouteSetId> {
+        self.specifier_member_routes(class, role, entity, raw, None, MemberRouteRead::Replay)
+    }
+
+    fn specifier_member_routes(
         &mut self,
         class: DeclId,
         role: RefRole,
         entity: Option<DeclId>,
         raw: Option<DeclId>,
         spelling: Option<DeclName>,
+        read: MemberRouteRead,
     ) -> Option<RouteSetId> {
         let class = self.ast.first(class);
         if !kiln_ast::assoc::is_class_kind(self.kind_of(class)) {
@@ -5042,26 +5130,41 @@ impl Sema<'_, '_> {
         }
         let kind =
             Self::written_lookup_kind(role, target.map(|d| self.kind_of(self.ast.strip_shadow(d))));
-        self.lmarks.suspend(true);
-        self.suspend_attempt_lookup_count(true);
-        let found = self.lookup_in_class_dn(class, name, kind);
-        self.suspend_attempt_lookup_count(false);
-        self.lmarks.suspend(false);
+        if matches!(read, MemberRouteRead::Replay) {
+            // These lookups account for the base and member reads of the
+            // holder, including the member bit carried by a using-shadow.
+            self.lmarks.suspend(true);
+            self.suspend_attempt_lookup_count(true);
+            self.lookup_in_class_dn(class, name, kind);
+            self.suspend_attempt_lookup_count(false);
+            self.lmarks.suspend(false);
+        }
+        let found = self.ast.lookup_in_class_core(
+            class,
+            name,
+            kind,
+            kiln_ast::lookup::ClassLookupOptions {
+                is_c: self.is_c(),
+                injected_all: false,
+                require_complete_bases: true,
+            },
+            &mut |d| self.module_visible_redecl(d),
+            &mut |_| false,
+        );
         let selected = entity.is_none_or(|d| {
             let key = self.qualified_route_key(d);
-            if let Some(raw) = raw
-                && self.kind_of(raw) == DeclKind::UsingShadow
-            {
-                found.found.contains(&raw)
-            } else {
-                found.decls.iter().any(|&f| self.qualified_route_key(f) == key)
-            }
+            found.decls.iter().any(|&f| self.qualified_route_key(f) == key)
         });
-        let complete = selected && self.member_lookup_final(class, &found.decls, &found.found);
+        let origins = self.member_route_origins(class, name, kind, &found);
+        let complete = selected
+            && self.member_lookup_final(class, &found.decls, &found.found)
+            && origins.as_ref().is_some_and(|origins| {
+                raw.is_none_or(|raw| self.ast.shadow_using(raw).is_none() || origins.contains(&raw))
+            });
         let mut routes = Vec::new();
         if complete {
             let mut seen = FxHashSet::default();
-            routes.extend(found.found.into_iter().filter_map(|raw| {
+            routes.extend(origins.into_iter().flatten().filter_map(|raw| {
                 let found = self.unwrap_indirect_field(raw);
                 seen.insert(found).then_some(Route { found, kind: RouteKind::Member { class } })
             }));
@@ -5072,6 +5175,38 @@ impl Sema<'_, '_> {
             0
         };
         Some(self.ast.written_refs.intern_routes(&[name], &routes, flags))
+    }
+
+    fn member_route_origins(
+        &self,
+        class: DeclId,
+        name: DeclName,
+        kind: crate::lookup::LookupKind,
+        found: &kiln_ast::lookup::ClassLookupResult,
+    ) -> Option<Vec<DeclId>> {
+        if found.cut || found.unknown_base {
+            return None;
+        }
+        if found.all_injected {
+            return Some(found.found.clone());
+        }
+        // Class lookup coalesces equivalent declaration sets across base
+        // subobjects. Without the per-leaf evidence its representative is
+        // insufficient to prove all member origins.
+        let [path] = found.paths.as_slice() else {
+            return found.found.is_empty().then(Vec::new);
+        };
+        let mut origins = Vec::new();
+        let leaf = path.classes.last().copied().unwrap_or(class);
+        let leaf = self.ast.definition(leaf).unwrap_or(leaf);
+        self.ast.filter_lookup_origins(
+            self.ast.lookup_local(leaf, name).iter_ordinary(),
+            kind,
+            &mut |d| self.ast.accept_lookup(d, kind, self.is_c()),
+            &mut |d| self.module_visible_redecl(d),
+            Some(&mut origins),
+        );
+        found.found.iter().all(|raw| origins.contains(raw)).then_some(origins)
     }
 
     /// The lookup of entry `r`'s name `name` re-run in its provenance
@@ -5176,14 +5311,14 @@ impl Sema<'_, '_> {
     /// The qualified walk keeps every final raw candidate, even when
     /// overload resolution chooses one or the name is ambiguous.
     fn record_qualified_routes(&mut self, id: WrittenRefId, ns: DeclId, p: &WalkProvenance) {
-        let Some((name, raws)) = &p.qualified else { return };
+        let Some(qualified) = &p.qualified else { return };
         if p.scope.is_none_or(|s| self.ast.first(s) != ns) {
             return;
         }
-        let mut index = self.index_written_udirs(*name, p);
+        let mut index = self.index_written_udirs(qualified.name, p);
         let mut paths = FxHashMap::default();
-        let mut routes = Vec::with_capacity(raws.len());
-        for &raw in raws {
+        let mut routes = Vec::with_capacity(qualified.raws.len());
+        for &raw in &qualified.raws {
             let n = if p.udirs.is_empty() {
                 ns
             } else if let Some(hit) = index.by_decl.get(&raw) {
@@ -5217,7 +5352,8 @@ impl Sema<'_, '_> {
             };
             routes.push(Route { found, kind: RouteKind::Qualified { ns, path } });
         }
-        let complete = routes.len() == raws.len()
+        let complete = qualified.complete
+            && routes.len() == qualified.raws.len()
             && self.ast.written_refs.get(id).entity.is_none_or(|e| {
                 let key = self.qualified_route_key(e);
                 routes.iter().any(|rt| self.qualified_route_key(rt.found) == key)
@@ -5226,11 +5362,11 @@ impl Sema<'_, '_> {
             routes.clear();
         }
         let flags = if complete {
-            ROUTES_COMPLETE | if p.qualified_ambiguous { ROUTES_AMBIGUOUS } else { 0 }
+            ROUTES_COMPLETE | if qualified.ambiguous { ROUTES_AMBIGUOUS } else { 0 }
         } else {
             0
         };
-        let set = self.ast.written_refs.intern_routes(&[*name], &routes, flags);
+        let set = self.ast.written_refs.intern_routes(&[qualified.name], &routes, flags);
         self.ast.written_refs.set_routes(id, set);
     }
 
@@ -6021,10 +6157,10 @@ impl Sema<'_, '_> {
         if let (Some(ns), Some(p)) = (ns, captured) {
             self.record_qualified_routes(id, ns, &p);
             let udir = entity.filter(|_| qualifier.link() != QualLink::Specifier).and_then(|d| {
-                let (name, _) = p.qualified.as_ref()?;
+                let name = p.qualified.as_ref()?.name;
                 let raw = found.unwrap_or(d);
                 let key = self.ast.first(self.ast.strip_shadow(raw));
-                Some(self.written_udir_from_walk(key, raw, *name, &p))
+                Some(self.written_udir_from_walk(key, raw, name, &p))
             });
             self.fill_written_provenance_with_udir(id, Some(udir.unwrap_or_default()));
         } else if entity.is_some() || ns.is_some() {

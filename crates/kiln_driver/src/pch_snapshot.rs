@@ -757,6 +757,10 @@ const DESTRUCTOR_WRITTEN_TYPES_POLICY: &str = "1";
 const NTTP_TYPE_KEYS: &str = "written-reference nttp-type keys";
 const NTTP_TYPE_KEYS_POLICY: &str = "1";
 
+/// The producer retained all winning origins in qualified route sets (WP-5214).
+const QUALIFIED_ROUTE_ORIGINS: &str = "written-reference qualified route origins";
+const QUALIFIED_ROUTE_ORIGINS_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -800,6 +804,7 @@ fn identity_and_list(
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
+        add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1190,6 +1195,11 @@ fn cxx_policy_difference(
                 "destructor written types differ",
             ),
             (NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY, "written-reference nttp-type keys differ"),
+            (
+                QUALIFIED_ROUTE_ORIGINS,
+                QUALIFIED_ROUTE_ORIGINS_POLICY,
+                "written-reference qualified route origins differ",
+            ),
         ] {
             if component(id, name) != Some(policy) {
                 return Some(why);
@@ -2496,6 +2506,18 @@ mod tests {
     }
 
     const BASE: &[&str] = &["-std=c++20", "-c", "t.cpp"];
+
+    #[test]
+    fn qualified_route_origins_policy_refuses_old_evidence() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != QUALIFIED_ROUTE_ORIGINS);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference qualified route origins differ"),
+        );
+    }
 
     fn with<'a>(extra: &[&'a str]) -> Vec<&'a str> {
         [BASE, extra].concat()

@@ -16619,7 +16619,7 @@ impl Sema<'_, '_> {
                 || (using_owner.is_some() && self.ast.written_refs.subst_routes(&row).is_empty());
             if needs_member_routes && let Some(class) = row.naming_class.or(using_owner) {
                 let role = self.ast.written_refs.get(row.entry).role;
-                row.routes = self.specifier_member_routes(class, role, row.entity, row.found, None);
+                row.routes = self.replayed_member_routes(class, role, row.entity, row.found);
             }
             let scope = self.key_scope_ref(id, row.entry, None);
             if self.key_scope_push(scope, row).is_some()

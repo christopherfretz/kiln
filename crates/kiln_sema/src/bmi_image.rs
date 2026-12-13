@@ -266,11 +266,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 210 (WP-5123) carries the AST/token head location on
 /// `NodeRec::Oper` in `refs` (`pattern_head(PatternNode::Oper(e, slot))`),
 /// matching `DeclType`/`ExprType`/`ExprRow`/`Base`/`MemInit`.
-/// Version 211 (WP-5165) carries the unit's quiet-window count in `refs`,
+/// Version 211 (WP-5214) requires qualified route sets to retain all winning origins.
+/// Version 212 (WP-5165) carries the unit's quiet-window count in `refs`,
 /// after `keys_left_out`, and the selection-coverage region parts
 /// (`DeclType`, `EnumBase`, `Contract`, `Body`, `Members`,
 /// `FunctionDefault`) in its regions.
-pub(crate) const IMAGE_VERSION: u32 = 211;
+pub(crate) const IMAGE_VERSION: u32 = 212;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
