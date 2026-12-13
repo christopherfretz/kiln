@@ -45521,3 +45521,154 @@ fn wp5123_nested_generic_lambda_and_oper_pattern_heads() {
         }
     }
 }
+
+const WP5123_LAMBDA_NOEXCEPT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> using N = IC<bool, noexcept([](auto u) noexcept(decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u))::value == 1) { }(T()))>;
+static_assert(N<int>::value);
+";
+
+const WP5123_FN_DEFAULT_AND_NOEXCEPT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> constexpr int g(T t, int k = decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(T()))::value) { return k + int(t * 0); }
+static_assert(g(1) == 1);
+template <class T> void h(T t) noexcept(noexcept([](auto u) -> decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u)) { return {}; }(t))) {}
+void use_h() { h(1L); }
+static_assert(!noexcept(h(1L)));
+";
+
+const WP5123_GENERIC_LAMBDA_DEFAULT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+constexpr auto gl_thead = []<class U>(U u, int k = decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(U()))::value) { return k + int(u * 0); };
+static_assert(gl_thead(1) == 1);
+template <class T> using GDU2 = IC<int, []<class U>(U u, int k = decltype([](auto w) -> decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(w)) { return {}; }(U()))::value) { return k + int(u * 0); }(T())>;
+static_assert(GDU2<long>::value == 1);
+";
+
+// Abbreviated `auto`-parameter generic lambda default argument; clang-19 rejects
+// deducing the nested generic lambda here, while clang-22 accepts it.
+const WP5123_GENERIC_LAMBDA_AUTO_DEFAULT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+constexpr auto gl_top = [](auto u, int k = decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(0))::value) { return k + int(u * 0); };
+static_assert(gl_top(1) == 1);
+";
+
+const WP5123_ARROW_AND_SUBSCRIPT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+struct H { int m; long long operator[](int) const; };
+struct H2 { long m; };
+struct Ptr { const H2* operator->() const; };
+template <class T> using AO = IC<int, decltype([](auto p) -> decltype([](auto q) -> IC<int, PS<decltype(q)>::value> { return {}; }(p->m)) { return {}; }((T*)nullptr))::value + 0>;
+static_assert(AO<H>::value == 1);
+template <class T> using AOp = IC<int, decltype([](auto p) -> decltype([](auto q) -> IC<int, PS<decltype(q)>::value> { return {}; }(p->m)) { return {}; }(T()))::value + 0>;
+static_assert(AOp<Ptr>::value == 1);
+template <class T> using ASub = IC<int, decltype([](auto p) -> decltype([](auto q) -> IC<int, PS<decltype(q)>::value> { return {}; }(p[0] + p[0])) { return {}; }(T()))::value + 0>;
+static_assert(ASub<H>::value == 1);
+";
+
+const WP5123_FOUR_LEVEL: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> using A4 =
+    IC<int, decltype([](auto u) -> decltype([](auto v) -> decltype([](auto w) -> decltype([](auto z) -> IC<int, PS<decltype(z)>::value> { return {}; }(w)) { return {}; }(v)) { return {}; }(u)) { return {}; }(T()))::value + 0>;
+static_assert(A4<int>::value == 1);
+";
+
+/// WP-5123 (spec/ast.md §18.14.12): pins nested generic lambda placement across
+/// lambda `noexcept`-specifiers, function template default arguments and
+/// `noexcept`-specifiers, generic lambda default arguments (explicit template
+/// head at compat 19 & 22; abbreviated `auto` parameter at compat 22), `->`
+/// (built-in and overloaded) and subscript (`[]`) + binary operands, and
+/// 4-level nested generic lambdas under the written-refs verifier.
+#[test]
+fn wp5123_nested_generic_lambda_contexts_and_depth() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SelectionPlace, SubstKind};
+
+    let check_case = |name: &str,
+                      src: &str,
+                      compat: u32,
+                      min_partials: usize,
+                      require_spec: bool| {
+        let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.misheaded_attempt_links().is_empty(),
+            "{name} compat {compat}: misheaded links:\n{dump}"
+        );
+        let mut partial_count = 0usize;
+        let mut saw_spec = false;
+        for (kid, key) in refs.subst_keys() {
+            if key.kind != SubstKind::PartialMatch {
+                continue;
+            }
+            partial_count += 1;
+            assert_ne!(
+                refs.subst_place_incomplete(kid),
+                Some(PlaceIncomplete::Unplaced),
+                "{name} compat {compat}: PartialMatch must not be unplaced:\n{dump}"
+            );
+            let places = refs.subst_attempt_places(kid);
+            assert!(
+                !places.is_empty(),
+                "{name} compat {compat}: PartialMatch must have a linked place:\n{dump}"
+            );
+            if places.iter().any(|p| matches!(p, SelectionPlace::Spec(_))) {
+                saw_spec = true;
+            }
+        }
+        assert!(
+            partial_count >= min_partials,
+            "{name} compat {compat}: expected >= {min_partials} PartialMatch keys, got {partial_count}:\n{dump}"
+        );
+        assert!(
+            !require_spec || saw_spec,
+            "{name} compat {compat}: expected Spec operator place:\n{dump}"
+        );
+        dump
+    };
+
+    for compat in [19, 22] {
+        check_case("wp5123_lambda_noexcept.cpp", WP5123_LAMBDA_NOEXCEPT, compat, 1, true);
+        check_case(
+            "wp5123_fn_default_noexcept.cpp",
+            WP5123_FN_DEFAULT_AND_NOEXCEPT,
+            compat,
+            2,
+            true,
+        );
+        check_case(
+            "wp5123_generic_lambda_default.cpp",
+            WP5123_GENERIC_LAMBDA_DEFAULT,
+            compat,
+            2,
+            true,
+        );
+        let arrow_dump =
+            check_case("wp5123_arrow_subscript.cpp", WP5123_ARROW_AND_SUBSCRIPT, compat, 3, true);
+        for alias in ["alias:AO@", "alias:AOp@", "alias:ASub@"] {
+            assert!(
+                arrow_dump.lines().any(|l| l.starts_with(&format!("keys  key={alias}"))
+                    && l.ends_with("unaccounted=0 cert=1")),
+                "missing certified {alias} (compat {compat}):\n{arrow_dump}"
+            );
+        }
+        let d4 = check_case("wp5123_four_level.cpp", WP5123_FOUR_LEVEL, compat, 1, true);
+        assert!(
+            d4.contains("keys  key=alias:A4@4:26<int> rows=7 unaccounted=0 cert=1"),
+            "4-level alias cert (compat {compat}):\n{d4}"
+        );
+    }
+
+    check_case(
+        "wp5123_generic_lambda_auto_default.cpp",
+        WP5123_GENERIC_LAMBDA_AUTO_DEFAULT,
+        22,
+        1,
+        false,
+    );
+}
