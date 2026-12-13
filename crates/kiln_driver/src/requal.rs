@@ -4002,8 +4002,10 @@ fn found_key(
         let NsRef::Real(target) = lookup.namespace(NsRef::Real(found)).ok()? else { return None };
         return Some((target, target));
     }
+    let decl = ast.indirect_field_leaf(decl).unwrap_or(decl);
     let raw = match found_kind {
         DeclKind::UsingShadow | DeclKind::NamespaceAlias => found,
+        DeclKind::IndirectField => ast.first(ast.indirect_field_leaf(found).unwrap_or(found)),
         _ => ast.first(found),
     };
     Some((ast.first(decl), raw))
