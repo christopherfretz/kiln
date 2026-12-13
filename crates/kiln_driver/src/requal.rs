@@ -1275,7 +1275,7 @@ fn check_namespace_spelling_impl(
             adl_call::check_qualified_candidates(
                 session,
                 lookup,
-                (id, original.start),
+                (id, original.start, enclosing, name),
                 &after,
                 &expected.candidates,
             )?;
