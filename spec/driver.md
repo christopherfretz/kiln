@@ -2125,10 +2125,20 @@ sequence; the evaluation session (spec/eval-session.md §2) uses it too.
   is removed. `-v` says which (`using '<pcm>' for 'std'`, `no entry in '<dir>' for
   'std'; building it from its source`).
 - Every engine's sink renders to `options.stderr` (text or JSON, as
-  `make_engine`) when set and keeps the first error or fatal error; the
-  report's totals are the engines' own, every diagnostic of every engine
-  counted (the in-process module build's included), `driver_errors` the
-  part reported before the job.
+  `make_engine`) when set, records every emitted diagnostic (errors,
+  warnings, and remarks, each with its attached and macro-expansion notes)
+  as a `kiln_diag::DiagRecord` in `FrontEndReport::diagnostics` in
+  emission order, and keeps the first error or fatal error in
+  `FrontEndReport::first_error`; the report's totals are the engines'
+  own, every diagnostic of every engine counted (the in-process module
+  build's included), `driver_errors` the part reported before the job.
+  `FirstError::at` (presumed `Position`) and rendered text output remain
+  byte-identical; `FirstError::physical` and every `DiagRecord::physical`
+  (including attached notes and macro-expansion notes) carry the typed
+  `Physical` location (`PhysicalLoc`, `MacroChain`, `Physical::Known`,
+  `Physical::Builtin`, `Physical::NoLocation`, `Physical::Ambiguous`;
+  re-exported from `kiln_driver::front_end`, spec/diag.md §10.5,
+  WP-5218). Tests: `crates/kiln_driver/tests/physical_diag_locs.rs`.
 - `consulted`: every `#embed` read (even when the preprocessor also
   entered the file, WP-3692) and every `__has_include` / `__has_embed`
   hit of a file the preprocessor did not enter (header search's events),
@@ -2594,6 +2604,18 @@ lookup on the edited program `P'`:
   `crates/kiln_driver/tests/exact_path_oracle.rs`,
   `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
   `crates/kiln_driver/tests/exact_path_matrix.rs`.
+
+### Declaration identities for partial namespace moves (WP-5220)
+
+The driver reexports `DeclIdentityMove` and `DeclIdentityMoveError` for
+clients that compare two parses across a partial namespace move
+(spec/ast.md §18.12.9). Prepare the move against the original parse using
+its declaration IDs. Read its definition-time candidates with
+`definition_candidates_after_move`, or encode an individual target or
+introducer with the plan. Compare the opaque keys to keys from the
+revised parse using the same compiler, language and target configuration.
+A preparation error reports a conflicting or ambiguous destination or
+missing placement evidence.
 
 ### Working directory (WP-2121)
 

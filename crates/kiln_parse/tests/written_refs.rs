@@ -45672,3 +45672,421 @@ fn wp5123_nested_generic_lambda_contexts_and_depth() {
         false,
     );
 }
+
+const WP5211_PREAMBLE: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+";
+
+const WP5211_CALLED_CASES: [(&str, &str); 13] = [
+    (
+        "alias_d1",
+        "template <class T> using N2 = IC<int, [](auto x) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(x)) ? 1 : 2; }(T())>;\nstatic_assert(N2<int>::value == 1);\n",
+    ),
+    (
+        "alias_ng",
+        "template <class T> using N2_ng = IC<int, [](T x) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(x)) ? 1 : 2; }(T())>;\nstatic_assert(N2_ng<int>::value == 1);\n",
+    ),
+    (
+        "alias_d2",
+        "template <class T> using N2_d2 = IC<int, [](auto a) { return [](auto b) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(b)) ? 1 : 2; }(a); }(T())>;\nstatic_assert(N2_d2<int>::value == 1);\n",
+    ),
+    (
+        "alias_ng_d2",
+        "template <class T> using N2_ng_d2 = IC<int, [](T a) { return [](auto b) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(b)) ? 1 : 2; }(a); }(T())>;\nstatic_assert(N2_ng_d2<int>::value == 1);\n",
+    ),
+    (
+        "alias_d3",
+        "template <class T> using N2_d3 = IC<int, [](auto a) { return [](auto b) { return [](auto c) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(c)) ? 1 : 2; }(b); }(a); }(T())>;\nstatic_assert(N2_d3<int>::value == 1);\n",
+    ),
+    (
+        "alias_named_var",
+        "template <class T> using N2_var = IC<int, [](auto x) { auto f = [](auto v) noexcept(PS<decltype(v)>::value == 1) {}; return noexcept(f(x)) ? 1 : 2; }(T())>;\nstatic_assert(N2_var<int>::value == 1);\n",
+    ),
+    (
+        "alias_ret",
+        "template <class T> using N2_ret = IC<int, noexcept([](auto x) noexcept { (void)x; return [](auto v) noexcept(PS<decltype(v)>::value == 1) {}; }(T())(T())) ? 1 : 2>;\nstatic_assert(N2_ret<int>::value == 1);\n",
+    ),
+    (
+        "fn_d1",
+        "template <class T> constexpr int fn_d1(T t) { return [](auto x) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(x)) ? 1 : 2; }(t); }\nstatic_assert(fn_d1(0) == 1);\n",
+    ),
+    (
+        "fn_ng",
+        "template <class T> constexpr int fn_ng(T t) { return [](T x) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(x)) ? 1 : 2; }(t); }\nstatic_assert(fn_ng(0) == 1);\n",
+    ),
+    (
+        "fn_d2",
+        "template <class T> constexpr int fn_d2(T t) { return [](auto a) { return [](auto b) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(b)) ? 1 : 2; }(a); }(t); }\nstatic_assert(fn_d2(0) == 1);\n",
+    ),
+    (
+        "fn_d3",
+        "template <class T> constexpr int fn_d3(T t) { return [](auto a) { return [](auto b) { return [](auto c) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(c)) ? 1 : 2; }(b); }(a); }(t); }\nstatic_assert(fn_d3(0) == 1);\n",
+    ),
+    (
+        "fn_named_var",
+        "template <class T> constexpr int fn_var(T t) { return [](auto x) { auto f = [](auto v) noexcept(PS<decltype(v)>::value == 1) {}; return noexcept(f(x)) ? 1 : 2; }(t); }\nstatic_assert(fn_var(0) == 1);\n",
+    ),
+    (
+        "fn_ret",
+        "template <class T> constexpr int fn_ret(T t) { return noexcept([](auto x) noexcept { (void)x; return [](auto v) noexcept(PS<decltype(v)>::value == 1) {}; }(t)(t)) ? 1 : 2; }\nstatic_assert(fn_ret(0) == 1);\n",
+    ),
+];
+
+const WP5211_NAMED_ONLY_CASES: [(&str, &str); 2] = [
+    (
+        "alias_named_only",
+        "template <class T> using N2_only = IC<int, [](auto x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}) ? 1 : 2; }(T())>;\nstatic_assert(N2_only<int>::value == 1);\n",
+    ),
+    (
+        "fn_named_only",
+        "template <class T> constexpr int fn_only(T t) { return [](auto x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}) ? 1 : 2; }(t); }\nstatic_assert(fn_only(0) == 1);\n",
+    ),
+];
+
+/// WP-5211 (spec/ast.md §18.14.12): a generic lambda with its own dependent
+/// `noexcept(PS<decltype(v)>::value == 1)` specifier nested inside an outer
+/// lambda's body (depth 1, 2, and 3; outer generic and non-generic; direct
+/// call, bound local variable call, named-only uncalled lambda, and
+/// non-dependent argument call; in both alias templates and function
+/// templates) must verify cleanly with zero misheaded or rejected links at
+/// compat 19 and 22.
+#[test]
+fn wp5211_body_nested_lambda_noexcept_placement() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SelectionPlace, SubstKind};
+
+    let check_called = |label: &str, body: &str, compat: u32, require_proving_spec: bool| {
+        let src = format!("{WP5211_PREAMBLE}{body}");
+        let (tu, _, dump) =
+            parse_written_refs_checked(&format!("wp5211_{label}.cpp"), &src, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(refs.misheaded_attempt_links().is_empty(), "{label} compat {compat}:\n{dump}");
+        assert!(refs.rejected_attempt_links().is_empty(), "{label} compat {compat}:\n{dump}");
+        let mut partials = 0usize;
+        for (kid, key) in refs.subst_keys() {
+            if key.kind != SubstKind::PartialMatch {
+                continue;
+            }
+            partials += 1;
+            assert_ne!(
+                refs.subst_place_incomplete(kid),
+                Some(PlaceIncomplete::Unplaced),
+                "{label} compat {compat}: PartialMatch must not be unplaced:\n{dump}"
+            );
+            let places = refs.subst_attempt_places(kid);
+            assert!(!places.is_empty(), "{label} compat {compat}: missing place:\n{dump}");
+            if require_proving_spec {
+                assert_eq!(
+                    refs.subst_place_incomplete(kid),
+                    None,
+                    "{label} compat {compat}: body-nested call PartialMatch must be proving:\n{dump}"
+                );
+                assert!(
+                    places.iter().any(|p| matches!(p, SelectionPlace::Spec(_))),
+                    "{label} compat {compat}: expected Spec operator place:\n{dump}"
+                );
+            }
+        }
+        assert_eq!(partials, 1, "{label} compat {compat}: expected 1 PartialMatch:\n{dump}");
+    };
+
+    for compat in [19, 22] {
+        for (label, body) in WP5211_CALLED_CASES {
+            check_called(label, body, compat, true);
+        }
+        check_called(
+            "alias_ng_nondep",
+            "template <class T> using N2_ng_nd = IC<int, [](T x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(0)) ? 1 : 2; }(T())>;\nstatic_assert(N2_ng_nd<int>::value == 1);\n",
+            compat,
+            false,
+        );
+        for (label, body) in WP5211_NAMED_ONLY_CASES {
+            let src = format!("{WP5211_PREAMBLE}{body}");
+            let (tu, _, dump) =
+                parse_written_refs_checked(&format!("wp5211_{label}.cpp"), &src, compat, true);
+            let refs = &tu.ast.written_refs;
+            assert!(refs.misheaded_attempt_links().is_empty(), "{label} compat {compat}:\n{dump}");
+            assert!(refs.rejected_attempt_links().is_empty(), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(),
+                0,
+                "{label} compat {compat}: uncalled lambda must not instantiate PS:\n{dump}"
+            );
+        }
+    }
+
+    // Non-dependent argument to a generic lambda nested in a generic lambda's
+    // body (accepted at compat 22; rejected by clang 19).
+    for (label, body) in [
+        (
+            "alias_nondep",
+            "template <class T> using N2_nd = IC<int, [](auto x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(0)) ? 1 : 2; }(T())>;\nstatic_assert(N2_nd<int>::value == 1);\n",
+        ),
+        (
+            "fn_nondep",
+            "template <class T> constexpr int fn_nd(T t) { return [](auto x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(0)) ? 1 : 2; }(t); }\nstatic_assert(fn_nd(0) == 1);\n",
+        ),
+    ] {
+        check_called(label, body, 22, false);
+    }
+}
+
+/// WP-5211 (spec/ast.md §18.14.11, §18.14.12): pins the by-design rows of a
+/// flat generic lambda's own deferred `noexcept`-specifier instantiated by a
+/// `noexcept(...)` query in an alias template (`NF<int>`, its nested
+/// `noexcept`-specifier twin `NF_nested<int>`, and its `noexcept(true)` twin
+/// `NF_true<int>`), at compat 19 and 22:
+/// - `partial:PS` links to its `SpecEntry` NNS place inside the lambda call
+///   operator's `ExceptionSpec` entity home and derives
+///   `PlaceIncomplete::UnrecordedSelection` (`place=unplaced
+///   reason=unrecorded-selection`, spec/ast.md §18.14.12).
+/// - `alias:NF<int>` stays `unaccounted=1 cert=0` due to
+///   `ExtentChargeEvent::MemberPart` (`d=1`, unproved dependent
+///   `OnDemandPart::ExceptionSpec`), and `alias:NF_true<int>` (zero
+///   `PartialMatch` keys, proved `noexcept(true)`) still stays `unaccounted=1
+///   cert=0` due to `ExtentChargeEvent::Unevaluated` (`a=1`, unproved
+///   `ExprKind::CXXNoexceptExpr`) — both known limits tracked under WP-5105.
+#[test]
+fn wp5211_flat_lambda_noexcept_by_design_rows() {
+    use kiln_ast::written_refs::{ExtentChargeEvent, PlaceIncomplete, SelectionPlace, SubstKind};
+
+    let nf_src = format!(
+        "{WP5211_PREAMBLE}template <class T> using NF = IC<int, noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {{}}(T())) ? 1 : 2>;\nstatic_assert(NF<int>::value == 1);\n"
+    );
+    let nf_nested_src = format!(
+        "{WP5211_PREAMBLE}template <class T> using NF_nested = IC<int, noexcept([](auto x) noexcept(noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {{}}(x))) {{}}(T())) ? 1 : 2>;\nstatic_assert(NF_nested<int>::value == 1);\n"
+    );
+    let nf_true_src = "template <class T, T V> struct IC { static constexpr T value = V; };\ntemplate <class T> using NF_true = IC<int, noexcept([](auto v) noexcept(true) {}(T())) ? 1 : 2>;\nstatic_assert(NF_true<int>::value == 1);\n";
+
+    for compat in [19, 22] {
+        for (name, src, alias_prefix) in [
+            ("wp5211_nf.cpp", nf_src.as_str(), "keys  key=alias:NF@4:26<int> "),
+            (
+                "wp5211_nf_nested.cpp",
+                nf_nested_src.as_str(),
+                "keys  key=alias:NF_nested@4:26<int> ",
+            ),
+        ] {
+            let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+            let refs = &tu.ast.written_refs;
+            assert!(refs.misheaded_attempt_links().is_empty(), "{name} compat {compat}:\n{dump}");
+            assert!(refs.rejected_attempt_links().is_empty(), "{name} compat {compat}:\n{dump}");
+            assert!(
+                dump.lines()
+                    .any(|l| l.starts_with(alias_prefix) && l.ends_with("unaccounted=1 cert=0")),
+                "{name} compat {compat}: expected charged alias cert=0:\n{dump}"
+            );
+            let ec = refs.extent_charges();
+            assert_eq!(
+                ec[ExtentChargeEvent::MemberPart as usize],
+                1,
+                "{name} compat {compat}: expected MemberPart (d=1) for ExceptionSpec:\n{dump}"
+            );
+            let mut partials = 0usize;
+            for (kid, key) in refs.subst_keys() {
+                if key.kind != SubstKind::PartialMatch {
+                    continue;
+                }
+                partials += 1;
+                let places = refs.subst_attempt_places(kid);
+                assert_eq!(
+                    places.len(),
+                    1,
+                    "{name} compat {compat}: expected single SpecEntry place:\n{dump}"
+                );
+                assert!(
+                    matches!(places[0], SelectionPlace::SpecEntry { .. }),
+                    "{name} compat {compat}: expected SpecEntry place, got {:?}:\n{dump}",
+                    places[0]
+                );
+                assert_eq!(
+                    refs.subst_place_incomplete(kid),
+                    Some(PlaceIncomplete::UnrecordedSelection),
+                    "{name} compat {compat}: SpecEntry-only PartialMatch derives UnrecordedSelection:\n{dump}"
+                );
+            }
+            assert_eq!(partials, 1, "{name} compat {compat}: expected 1 PartialMatch:\n{dump}");
+            assert!(
+                dump.contains("place=spec-entry:nns@")
+                    && dump.contains("place=unplaced reason=unrecorded-selection"),
+                "{name} compat {compat}: expected spec-entry + unrecorded-selection lines:\n{dump}"
+            );
+        }
+
+        let (tu, _, dump) =
+            parse_written_refs_checked("wp5211_nf_true.cpp", nf_true_src, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(refs.misheaded_attempt_links().is_empty(), "NF_true compat {compat}:\n{dump}");
+        assert!(
+            dump.lines().any(|l| l.starts_with("keys  key=alias:NF_true@2:26<int> ")
+                && l.ends_with("unaccounted=1 cert=0")),
+            "NF_true compat {compat}: expected charged alias cert=0:\n{dump}"
+        );
+        assert_eq!(
+            refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(),
+            0,
+            "NF_true compat {compat}: expected 0 PartialMatch keys:\n{dump}"
+        );
+        assert!(
+            !dump.contains("reason=unrecorded-selection"),
+            "NF_true compat {compat}: must have no unrecorded-selection:\n{dump}"
+        );
+        let ec = refs.extent_charges();
+        assert_eq!(
+            ec[ExtentChargeEvent::MemberPart as usize],
+            0,
+            "NF_true compat {compat}: noexcept(true) must not charge MemberPart:\n{dump}"
+        );
+        assert_eq!(
+            ec[ExtentChargeEvent::Unevaluated as usize],
+            1,
+            "NF_true compat {compat}: CXXNoexceptExpr must charge Unevaluated (a=1):\n{dump}"
+        );
+    }
+}
+
+/// WP-5212 (`spec/ast.md` §18.14.11): `-fkiln-dump-written-ref-census` and
+/// `-fkiln-dump-written-refs` must be byte-identical whether
+/// `verify_written_refs` (`KILN_VERIFY_WRITTEN_REFS=1`) is off or on, across
+/// compat 19 and 22.
+///
+/// Covers:
+/// 1. Failed `Alias` keys repeated after redeclarations that make them succeed
+///    (`attempt-pass` shape: `census-unkeyed alias 2` in both modes).
+/// 2. Failed `Alias` keys repeated after a binding-preserving redeclaration and
+///    after a redeclaration that adds a default argument
+///    (`attempt-redecl-repeat-alias` shape: `census-unkeyed alias 1` and
+///    `i=1` in both modes).
+/// 3. Dependent `DefaultArg` key repeated across two function template
+///    declarations with a new ADL candidate in between (`default-dependent-adl`
+///    shape: Rule K `ChildKey` charge `i=1` in both modes).
+struct Wp5212Case {
+    name: &'static str,
+    std: kiln_lex::Std,
+    src: &'static str,
+    expected_unkeyed: &'static str,
+    expected_extents: &'static str,
+}
+
+const WP5212_CASES: &[Wp5212Case] = &[
+    Wp5212Case {
+        name: "attempt-pass",
+        std: kiln_lex::Std::Cxx17,
+        src: "\
+namespace s5 { struct K {}; auto r(const K &); }
+template <class T> using A5 = decltype(r(*(const T *)nullptr));
+template <class T, class = A5<T>> constexpr bool p5(int) { return true; }
+template <class T> constexpr bool p5(...) { return false; }
+static_assert(!p5<s5::K>(0), \"first\");
+namespace s6 { struct K {}; int g(const K &, int); }
+template <class T> using A6 = decltype(g(*(const T *)nullptr));
+template <class T, class = A6<T>> constexpr bool p6(int) { return true; }
+template <class T> constexpr bool p6(...) { return false; }
+static_assert(!p6<s6::K>(0), \"first\");
+namespace s5 { auto r(const K &) { return 0; } }
+static_assert(p5<s5::K>(0), \"second\");
+namespace s6 { int g(const K &, int = 0); }
+static_assert(p6<s6::K>(0), \"second\");
+",
+        expected_unkeyed: "census-unkeyed alias 2",
+        expected_extents: "census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=0 j=0",
+    },
+    Wp5212Case {
+        name: "attempt-redecl-repeat-alias",
+        std: kiln_lex::Std::Cxx17,
+        src: "\
+namespace n { struct K {}; template <class T> int tj(const T &); }
+template <class T> using A = decltype(tj(*(const T *)nullptr), fail(*(const T *)nullptr));
+template <class T, class = A<T>> constexpr bool p(int) { return true; }
+template <class T> constexpr bool p(...) { return false; }
+bool a1 = p<n::K>(0);
+namespace n { template <class T> int tj(const T &) { return 0; } }
+bool a2 = p<n::K>(0);
+template <class T, class = A<T>> constexpr bool p2(int) { return true; }
+template <class T> constexpr bool p2(...) { return false; }
+bool a3 = p2<n::K>(0);
+namespace m { struct K {}; int g(const K &, int); }
+template <class T> using B = decltype(g(*(const T *)nullptr));
+template <class T, class = B<T>> constexpr bool q(int) { return true; }
+template <class T> constexpr bool q(...) { return false; }
+bool b1 = q<m::K>(0);
+namespace m { int g(const K &, int = 0); }
+bool b2 = q<m::K>(0);
+",
+        expected_unkeyed: "census-unkeyed alias 1",
+        expected_extents: "census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=1 j=0",
+    },
+    Wp5212Case {
+        name: "default-dependent-adl",
+        std: kiln_lex::Std::Cxx20,
+        src: "\
+namespace n {
+struct List {};
+int f(...);
+short g(List);
+}
+template<class, class> struct Pair {};
+template<class T, class L, class D = Pair<decltype(f(L{})), decltype(g(L{}))>>
+struct Sel {};
+template<class T> void choose(Sel<T, n::List>) {}
+namespace n {
+char f(List);
+}
+template<class T> void choose(Sel<T, n::List>) {}
+",
+        expected_unkeyed: "census-unkeyed alias 0",
+        expected_extents: "census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=1 j=0",
+    },
+];
+
+#[test]
+fn wp5212_census_independent_of_verify_written_refs() {
+    let run =
+        |std: kiln_lex::Std, src: &str, clang_compat: u32, verify: bool| -> (String, String) {
+            let opts = ParseOptions {
+                std,
+                clang_compat,
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                verify_written_refs: verify,
+                ..ParseOptions::default()
+            };
+            let mut census = String::new();
+            let mut dump = String::new();
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                census = ast.written_refs.dump_census(ast);
+                dump = ast.written_refs.dump(ast, sm, None);
+            });
+            (census, dump)
+        };
+
+    for case in WP5212_CASES {
+        for compat in [19u32, 22u32] {
+            let (census_plain, dump_plain) = run(case.std, case.src, compat, false);
+            let (census_verify, dump_verify) = run(case.std, case.src, compat, true);
+            assert_eq!(
+                census_plain, census_verify,
+                "{} compat={compat}: census differed between verify=false and verify=true",
+                case.name
+            );
+            assert_eq!(
+                dump_plain, dump_verify,
+                "{} compat={compat}: written-refs dump differed between verify=false and verify=true",
+                case.name
+            );
+            assert!(
+                census_plain.lines().any(|l| l == case.expected_unkeyed),
+                "{} compat={compat}: expected `{}` in:\n{census_plain}",
+                case.name,
+                case.expected_unkeyed
+            );
+            assert!(
+                census_plain.lines().any(|l| l == case.expected_extents),
+                "{} compat={compat}: expected `{}` in:\n{census_plain}",
+                case.name,
+                case.expected_extents
+            );
+        }
+    }
+}

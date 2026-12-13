@@ -2900,6 +2900,11 @@ impl Parser<'_, '_> {
             self.s.act_on_requires_clause(lhs)
         })();
         self.s.exit_constant_evaluated(None);
+        if let Some(req) = res
+            && !self.s.ast.exprs.get(req).deps().contains(kiln_ast::expr::ExprDeps::ERROR)
+        {
+            self.note_non_gluing_rparen();
+        }
         res
     }
 

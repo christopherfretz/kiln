@@ -863,9 +863,14 @@ fn finish_tu<'a, 'sm>(
     }
     let tokens = src.token_count();
     // The splits are known only now (spec/parse.md §2.6).
-    let token_table = src
-        .take_token_rows()
-        .map(|rows| TokenTable::build(rows, &ast.split_greaters, src.source_manager()));
+    let token_table = src.take_token_rows().map(|rows| {
+        TokenTable::build(
+            rows,
+            src.take_pragma_identifiers(),
+            &ast.split_greaters,
+            src.source_manager(),
+        )
+    });
     let tu = ParsedTu {
         ast,
         oven,

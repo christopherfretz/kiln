@@ -73,6 +73,7 @@ impl Parser<'_, '_> {
                     args = self.parse_new_expr_list()?;
                 }
                 let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
+                self.note_non_gluing_rparen();
                 placement = Some(NewPlacement { args, lparen: open, rparen });
                 None
             }
