@@ -368,8 +368,12 @@ later system one, which is kept instead) and, for a duplicate, `kept`
 statement about the producer's list, for tooling clients; replay does
 not repeat it (the consumer builds its own list), and `validate`
 checks that every `position` and `kept` is within `list`. `LookupLog::check_absolute(fs,
-known)` repeats only these, for a consumer that takes the others as
-recorded (the PCH consumer with the producer's search list). A run
+known)` repeats only absolute-name lookups, while
+`LookupLog::check_same_list(list, embed_dirs, fs, known)` is the same-list PCH
+consumer path (WP-5196): it repeats absolute-name lookups and every
+`skipped_probe` entry (`stat` / directory listing only, without trusting
+producer misses), reducing directly to `check_absolute` when
+`!has_skipped_probes()`. A run
 under an overlay records them as it records any lookup: the name as
 the overlay's view answers it (a created file found, a removed one
 missing).
@@ -380,8 +384,11 @@ consumer's `--embed-dir` list; a consumer with the producer's command
 line passes `embed_dir_names()`) and file system and returns the first
 whose result differs, named for `-v`. With
 `Trust::ProducerMisses { same_cwd }` a directory `tried` names is taken
-to miss again without a query, for `#embed` as for `#include`; a
-relative one (`.` included) only when `same_cwd`. With
+to miss again without a query, for live `#embed` as for live `#include`; a
+relative one (`.` included) only when `same_cwd`. Skipped-probe entries
+(`Lookup::skipped_probe == true`, WP-5196) never trust producer misses: every
+directory `tried` names and the recorded result (when not in `known`) is
+re-asked via `stat` / directory listing. With
 `Trust::Nothing` every such directory is asked again (the listings
 keep it cheap). A log is a statement about one view of the file system
 (the disk plus the run's overlay, spec/source.md "Overlay"), and a run
