@@ -218,7 +218,7 @@ fn analyze(ast: &Ast, sm: &SourceManager, label: &str, verbose: bool) -> String 
 #[test]
 fn probe() {
     let dir = std::env::var("PROBE_DIR")
-        .unwrap_or_else(|_| "/Volumes/AgentWork/kiln-helper/.build/wp5216-design/cases".to_owned());
+        .unwrap_or_else(|_| "docs/design/wp-5216-cases".to_owned());
     let only = std::env::var("PROBE_ONLY").ok();
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
