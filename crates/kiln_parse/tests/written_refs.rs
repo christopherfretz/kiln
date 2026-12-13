@@ -45343,3 +45343,166 @@ void b(node* n) {{ wrap_ctor(n); }}
         assert_eq!(ta, tb, "compat={clang_compat}: template-body SelectedCtor order-independence");
     }
 }
+
+/// WP-5212 (`spec/ast.md` §18.14.11): `-fkiln-dump-written-ref-census` and
+/// `-fkiln-dump-written-refs` must be byte-identical whether
+/// `verify_written_refs` (`KILN_VERIFY_WRITTEN_REFS=1`) is off or on, across
+/// compat 19 and 22.
+///
+/// Covers:
+/// 1. Failed `Alias` keys repeated after redeclarations that make them succeed
+///    (`attempt-pass` shape: `census-unkeyed alias 2` in both modes).
+/// 2. Failed `Alias` keys repeated after a binding-preserving redeclaration and
+///    after a redeclaration that adds a default argument
+///    (`attempt-redecl-repeat-alias` shape: `census-unkeyed alias 1` and
+///    `i=1` in both modes).
+/// 3. Dependent `DefaultArg` key repeated across two function template
+///    declarations with a new ADL candidate in between (`default-dependent-adl`
+///    shape: Rule K `ChildKey` charge `i=1` in both modes).
+/// 4. Cached dependent alias reused across two namespace-scope extents
+///    (cache-hit path vs verifier `shadow_cached_alias` replay).
+struct Wp5212Case {
+    name: &'static str,
+    std: kiln_lex::Std,
+    src: &'static str,
+    expected_unkeyed: Option<&'static str>,
+    expected_extents: Option<&'static str>,
+}
+
+const WP5212_CASES: &[Wp5212Case] = &[
+    Wp5212Case {
+        name: "attempt-pass",
+        std: kiln_lex::Std::Cxx17,
+        src: "\
+namespace s5 { struct K {}; auto r(const K &); }
+template <class T> using A5 = decltype(r(*(const T *)nullptr));
+template <class T, class = A5<T>> constexpr bool p5(int) { return true; }
+template <class T> constexpr bool p5(...) { return false; }
+static_assert(!p5<s5::K>(0), \"first\");
+namespace s6 { struct K {}; int g(const K &, int); }
+template <class T> using A6 = decltype(g(*(const T *)nullptr));
+template <class T, class = A6<T>> constexpr bool p6(int) { return true; }
+template <class T> constexpr bool p6(...) { return false; }
+static_assert(!p6<s6::K>(0), \"first\");
+namespace s5 { auto r(const K &) { return 0; } }
+static_assert(p5<s5::K>(0), \"second\");
+namespace s6 { int g(const K &, int = 0); }
+static_assert(p6<s6::K>(0), \"second\");
+",
+        expected_unkeyed: Some("census-unkeyed alias 2"),
+        expected_extents: Some("census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=0 j=0"),
+    },
+    Wp5212Case {
+        name: "attempt-redecl-repeat-alias",
+        std: kiln_lex::Std::Cxx17,
+        src: "\
+namespace n { struct K {}; template <class T> int tj(const T &); }
+template <class T> using A = decltype(tj(*(const T *)nullptr), fail(*(const T *)nullptr));
+template <class T, class = A<T>> constexpr bool p(int) { return true; }
+template <class T> constexpr bool p(...) { return false; }
+bool a1 = p<n::K>(0);
+namespace n { template <class T> int tj(const T &) { return 0; } }
+bool a2 = p<n::K>(0);
+template <class T, class = A<T>> constexpr bool p2(int) { return true; }
+template <class T> constexpr bool p2(...) { return false; }
+bool a3 = p2<n::K>(0);
+namespace m { struct K {}; int g(const K &, int); }
+template <class T> using B = decltype(g(*(const T *)nullptr));
+template <class T, class = B<T>> constexpr bool q(int) { return true; }
+template <class T> constexpr bool q(...) { return false; }
+bool b1 = q<m::K>(0);
+namespace m { int g(const K &, int = 0); }
+bool b2 = q<m::K>(0);
+",
+        expected_unkeyed: Some("census-unkeyed alias 1"),
+        expected_extents: Some("census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=1 j=0"),
+    },
+    Wp5212Case {
+        name: "default-dependent-adl",
+        std: kiln_lex::Std::Cxx20,
+        src: "\
+namespace n {
+struct List {};
+int f(...);
+short g(List);
+}
+template<class, class> struct Pair {};
+template<class T, class L, class D = Pair<decltype(f(L{})), decltype(g(L{}))>>
+struct Sel {};
+template<class T> void choose(Sel<T, n::List>) {}
+namespace n {
+char f(List);
+}
+template<class T> void choose(Sel<T, n::List>) {}
+",
+        expected_unkeyed: Some("census-unkeyed alias 0"),
+        expected_extents: Some("census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=1 j=0"),
+    },
+    Wp5212Case {
+        name: "cached-dependent-alias",
+        std: kiln_lex::Std::Cxx20,
+        src: "\
+namespace n { struct S {}; int h(...); }
+template<class T, class U> struct Box {};
+template<class T, class U> using Wrap = Box<T, decltype(h(U{}))>;
+template<class T> void f1(Wrap<T, n::S>) {}
+template<class T> void f2(Wrap<T, n::S>) {}
+",
+        expected_unkeyed: None,
+        expected_extents: None,
+    },
+];
+
+#[test]
+fn wp5212_census_independent_of_verify_written_refs() {
+    let run =
+        |std: kiln_lex::Std, src: &str, clang_compat: u32, verify: bool| -> (String, String) {
+            let opts = ParseOptions {
+                std,
+                clang_compat,
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                verify_written_refs: verify,
+                ..ParseOptions::default()
+            };
+            let mut census = String::new();
+            let mut dump = String::new();
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                census = ast.written_refs.dump_census(ast);
+                dump = ast.written_refs.dump(ast, sm, None);
+            });
+            (census, dump)
+        };
+
+    for case in WP5212_CASES {
+        for compat in [19u32, 22u32] {
+            let (census_plain, dump_plain) = run(case.std, case.src, compat, false);
+            let (census_verify, dump_verify) = run(case.std, case.src, compat, true);
+            assert_eq!(
+                census_plain, census_verify,
+                "{} compat={compat}: census differed between verify=false and verify=true",
+                case.name
+            );
+            assert_eq!(
+                dump_plain, dump_verify,
+                "{} compat={compat}: written-refs dump differed between verify=false and verify=true",
+                case.name
+            );
+            if let Some(line) = case.expected_unkeyed {
+                assert!(
+                    census_plain.lines().any(|l| l == line),
+                    "{} compat={compat}: expected `{line}` in:\n{census_plain}",
+                    case.name
+                );
+            }
+            if let Some(line) = case.expected_extents {
+                assert!(
+                    census_plain.lines().any(|l| l == line),
+                    "{} compat={compat}: expected `{line}` in:\n{census_plain}",
+                    case.name
+                );
+            }
+        }
+    }
+}

@@ -3253,6 +3253,7 @@ impl Sema<'_, '_> {
             let key = self.ast.first(self.ast.strip_shadow(row.found.unwrap_or(e)));
             row.udir = self.ast.written_refs.pattern_udir(w, key);
         }
+        let shadow_repeat = keys.key.is_some_and(|k| self.key_scope_is_shadow_repeat(k));
         let key = match keys.key {
             Some(k) if entity.is_none() && !builtin && !self.key_scope_accepts_unresolved(k) => {
                 self.key_scope_poison(k);
@@ -3266,16 +3267,27 @@ impl Sema<'_, '_> {
         if key.is_none() && (entity.is_some() || builtin) {
             self.note_skip_uncovered_binding(w, entity, found, builtin);
         }
+        if keys.spec.is_none() && shadow_repeat && self.key_scopes.shadow_alias_replays == 0 {
+            let concrete = entity.is_some() || builtin;
+            if concrete && !self.has_covered_written_row(w, entity, found, builtin) {
+                if let Some((owner, frame)) = keys.miss {
+                    self.record_written_spec_miss(owner, r.range.lo, frame);
+                } else {
+                    self.finish_missing_spec_row(Some(w), r.range.lo, concrete);
+                }
+            }
+        }
         let spec = keys.spec.map(|_| {
-            // A `Skip` repeat records no key: a row it adds (one a
-            // redeclaration since the first run makes visible) keeps its
-            // unkeyed mark and is also linked, at close, to the key it
-            // repeats (§18.14.12).
-            let skip_owner = key.is_none()
-                && self.written_key_scope().is_none()
-                && self.written_key_owner().is_some();
+            // A `Skip` repeat (or its verifier shadow repeat) records no key:
+            // a row it adds (one a redeclaration since the first run makes
+            // visible) keeps its unkeyed mark and is also linked, at close,
+            // to the key it repeats (§18.14.12).
+            let skip_owner = shadow_repeat
+                || (key.is_none()
+                    && self.written_key_scope().is_none()
+                    && self.written_key_owner().is_some());
             if let Some(kind) = keys.template_kind
-                && key.is_none()
+                && (key.is_none() || shadow_repeat)
                 && !self.has_covered_written_row(w, entity, found, builtin)
             {
                 row.unkeyed = kind.bit();
