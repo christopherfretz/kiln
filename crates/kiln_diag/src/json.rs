@@ -11,6 +11,7 @@ use crate::diag::{Diagnostic, FixIt};
 use crate::engine::DiagSink;
 use crate::layout::{self, Entry, EntryKind};
 use crate::options::DiagOptions;
+use crate::physical::{Physical, physical_loc};
 
 /// Escapes `s` as the contents of a JSON string (RFC 8259): `"` and `\`
 /// are backslash-escaped, `\n` `\r` `\t` `\u{8}` `\u{c}` use their short
@@ -207,6 +208,9 @@ pub struct DiagRecord {
     pub option: Option<String>,
     /// The caret's location; `None` for a locationless diagnostic.
     pub location: Option<RecordLocation>,
+    /// Typed physical location of this diagnostic or note, unaffected by
+    /// `#line` directives (spec/diag.md §10.5).
+    pub physical: Physical,
     /// The notes printed under it, in order (attached notes and the
     /// macro-expansion notes the layout derives); empty for a note.
     pub notes: Vec<DiagRecord>,
@@ -234,6 +238,7 @@ fn record_of(sm: &SourceManager, e: &Entry) -> DiagRecord {
     } else {
         None
     };
+    let physical = physical_loc(sm, e.raw_loc);
     DiagRecord {
         id: e.id,
         level: e.level,
@@ -241,8 +246,20 @@ fn record_of(sm: &SourceManager, e: &Entry) -> DiagRecord {
         group: e.id.and_then(crate::DiagId::display_group).map(crate::Group::name),
         option: e.option.clone(),
         location,
+        physical,
         notes: Vec::new(),
     }
+}
+
+/// Converts a single emitted [`Diagnostic`] into a [`DiagRecord`]
+/// (spec/diag.md §10.4-§10.5).
+#[must_use]
+pub fn diag_record(sm: &SourceManager, opts: &DiagOptions, d: &Diagnostic) -> Option<DiagRecord> {
+    let entries = layout::layout(sm, d, opts.macro_backtrace_limit, opts.clang_compat);
+    let (head, notes) = entries.split_first()?;
+    let mut r = record_of(sm, head);
+    r.notes = notes.iter().map(|n| record_of(sm, n)).collect();
+    Some(r)
 }
 
 /// `records` (as a sink received them) as data (spec/diag.md §10.4): one
@@ -255,16 +272,7 @@ pub fn diag_records(
     opts: &DiagOptions,
     records: &[Diagnostic],
 ) -> Vec<DiagRecord> {
-    records
-        .iter()
-        .filter_map(|d| {
-            let entries = layout::layout(sm, d, opts.macro_backtrace_limit, opts.clang_compat);
-            let (head, notes) = entries.split_first()?;
-            let mut r = record_of(sm, head);
-            r.notes = notes.iter().map(|n| record_of(sm, n)).collect();
-            Some(r)
-        })
-        .collect()
+    records.iter().filter_map(|d| diag_record(sm, opts, d)).collect()
 }
 
 /// Renders `d` as one line of JSON (without the newline).

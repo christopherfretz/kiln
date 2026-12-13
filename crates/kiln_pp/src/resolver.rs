@@ -59,6 +59,14 @@ pub enum SearchEvent<'s> {
 /// An observer of [`SearchEvent`]s.
 pub type SearchObserver = Box<dyn FnMut(&SourceManager, SearchEvent<'_>)>;
 
+/// Whether a recorded lookup came from a live directive/query or a skipped-group
+/// inclusion probe (`IncludeResolver::probe_skipped`, WP-5196).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LookupSource {
+    Live,
+    SkippedProbe,
+}
+
 /// Parameters identifying an include-style lookup recorded in [`LookupLog`].
 #[derive(Clone, Copy)]
 struct IncludeLookupKey<'a> {
@@ -67,6 +75,7 @@ struct IncludeLookupKey<'a> {
     angled: bool,
     includer: Option<FileId>,
     lookup_from: Option<u32>,
+    source: LookupSource,
 }
 
 /// Resolution outcome of an include-style lookup recorded in [`LookupLog`].
@@ -184,13 +193,15 @@ impl<F: HeaderFs> HeaderSearch<F> {
                 angled: req.angled,
                 includer: req.includer,
                 lookup_from: req.lookup_from,
+                source: LookupSource::Live,
             },
             found,
         );
     }
 
     /// Records an include-style lookup (live `#include`/`#import`/`__has_include`
-    /// or a skipped-group probe via [`IncludeResolver::probe_skipped`], WP-5181).
+    /// or a skipped-group probe via [`IncludeResolver::probe_skipped`], WP-5181,
+    /// WP-5196).
     fn record_include_lookup(
         &mut self,
         sm: &SourceManager,
@@ -198,6 +209,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
         found: IncludeLookupFound,
     ) {
         let Some(rec) = self.recorder.as_mut() else { return };
+        let skipped_probe = key.source == LookupSource::SkippedProbe;
         let from = if key.next { key.lookup_from } else { None };
         let after = from.and_then(|i| self.list.dirs().get(i as usize)).map(|d| rec.dir(&d.path));
         if key.name.starts_with('/') {
@@ -211,6 +223,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
                     IncludeLookupFound::Missing => Found::Missing,
                     IncludeLookupFound::Direct | IncludeLookupFound::Dir(_) => Found::Absolute,
                 },
+                skipped_probe,
             });
             return;
         }
@@ -232,6 +245,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
             includer,
             after,
             found,
+            skipped_probe,
         });
     }
 
@@ -244,11 +258,11 @@ impl<F: HeaderFs> HeaderSearch<F> {
         req: &EmbedRequest,
         path: Option<(&str, Option<u32>)>,
     ) {
-        self.record_embed_lookup(sm, &req.name, req.angled, req.includer, path);
+        self.record_embed_lookup(sm, &req.name, req.angled, req.includer, path, LookupSource::Live);
     }
 
     /// Records an `#embed` / `__has_embed` or skipped `#embed` probe lookup
-    /// (WP-5181) without reading the file.
+    /// (WP-5181, WP-5196) without reading the file.
     fn record_embed_lookup(
         &mut self,
         sm: &SourceManager,
@@ -256,6 +270,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
         angled: bool,
         includer: Option<FileId>,
         path: Option<(&str, Option<u32>)>,
+        source: LookupSource,
     ) {
         let Some(rec) = self.recorder.as_mut() else { return };
         let includer = if angled || name.starts_with('/') {
@@ -275,6 +290,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
             includer,
             after: None,
             found,
+            skipped_probe: source == LookupSource::SkippedProbe,
         });
     }
 
@@ -660,6 +676,7 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
                 angled,
                 includer,
                 found.as_ref().map(|(_, p, idx)| (p.as_str(), *idx)),
+                LookupSource::SkippedProbe,
             );
             return found.map_or(SkippedIncResolution::NotFound, |(id, _, _)| {
                 SkippedIncResolution::Found(id)
@@ -710,7 +727,14 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
         };
         self.record_include_lookup(
             sm,
-            IncludeLookupKey { next, name, angled, includer, lookup_from },
+            IncludeLookupKey {
+                next,
+                name,
+                angled,
+                includer,
+                lookup_from,
+                source: LookupSource::SkippedProbe,
+            },
             found.map_or(IncludeLookupFound::Missing, |(_, loc)| loc),
         );
         found.map_or(SkippedIncResolution::NotFound, |(file, _)| SkippedIncResolution::Found(file))
@@ -729,6 +753,7 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
             includer: None,
             after: None,
             found: if found { Found::Absolute } else { Found::Missing },
+            skipped_probe: false,
         });
     }
 
