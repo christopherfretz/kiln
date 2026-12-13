@@ -1333,6 +1333,293 @@ fn wp4075_pch_and_dump_preserve_macro_once_locations() {
     assert_eq!(direct_onces, full_expected);
 }
 
+/// WP-5183: PCH snapshot round-trip and driver `-fkiln-dump-pp-record` carry
+/// `SkippedInclusion::guarded_by_has_include` (`has-include-guard`) alongside
+/// `not-found` under both `-fclang-compat=19` and `-fclang-compat=22` (and on
+/// real GCC 14 `<cstdint>` when present on the host).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5183_driver_has_include_guard_pch_and_cstdint() {
+    let d = tree(
+        "wp5183_guard",
+        &[
+            (
+                "pre.h",
+                "\
+#ifndef PRE_H
+#define PRE_H
+#define HOSTED 1
+#if !HOSTED && __has_include(<stdint-gcc-missing.h>)
+#include <stdint-gcc-missing.h>
+#endif
+#if 0 || __has_include(<disj-missing.h>)
+#include <disj-missing.h>
+#endif
+#endif
+",
+            ),
+            (
+                "main.cpp",
+                "\
+#if !HOSTED && (__has_include(<tail-guarded.h>) && defined(HOSTED))
+#include <tail-guarded.h>
+#endif
+#if !__has_include(<tail-negated.h>) && 0
+#include <tail-negated.h>
+#endif
+int ok = 1;
+",
+            ),
+            ("real_cstdint.cpp", "#include <cstdint>\nint x = 0;\n"),
+        ],
+    );
+
+    for compat_flag in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope_flag in ["-fkiln-pp-record=full", "-fkiln-pp-record=structure"] {
+            let p = ok(
+                &d,
+                &[
+                    compat_flag,
+                    scope_flag,
+                    "-fkiln-pp-record-resolve-skipped",
+                    "-fkiln-pch-snapshot=write",
+                    "-v",
+                    "-x",
+                    "c++-header",
+                    "pre.h",
+                    "-o",
+                    "pre.pch",
+                ],
+            );
+            assert!(p.stderr.contains("snapshot written"), "{}", p.stderr);
+            let snap = ok(
+                &d,
+                &[
+                    compat_flag,
+                    "-include-pch",
+                    "pre.pch",
+                    "-fkiln-pch-snapshot=load",
+                    "-v",
+                    scope_flag,
+                    "-fkiln-pp-record-resolve-skipped",
+                    "-fkiln-dump-pp-record",
+                    "-fsyntax-only",
+                    "main.cpp",
+                ],
+            );
+            assert!(snap.stderr.contains("snapshot matches; restoring it"), "{}", snap.stderr);
+            let plain = ok(
+                &d,
+                &[
+                    compat_flag,
+                    "-include",
+                    "pre.h",
+                    scope_flag,
+                    "-fkiln-pp-record-resolve-skipped",
+                    "-fkiln-dump-pp-record",
+                    "-fsyntax-only",
+                    "main.cpp",
+                ],
+            );
+            assert_eq!(snap.stdout, plain.stdout, "{compat_flag} {scope_flag}");
+            let skipped: Vec<_> =
+                snap.stdout.lines().filter(|l| l.starts_with("skipped-inc ")).collect();
+            assert_eq!(skipped.len(), 4, "{skipped:?}");
+            assert!(
+                skipped[0].contains("<stdint-gcc-missing.h>")
+                    && skipped[0].contains(" not-found has-include-guard"),
+                "{}",
+                skipped[0]
+            );
+            assert!(
+                skipped[1].contains("<disj-missing.h>")
+                    && skipped[1].contains(" not-found")
+                    && !skipped[1].contains("has-include-guard"),
+                "{}",
+                skipped[1]
+            );
+            assert!(
+                skipped[2].contains("<tail-guarded.h>")
+                    && skipped[2].contains(" not-found has-include-guard"),
+                "{}",
+                skipped[2]
+            );
+            assert!(
+                skipped[3].contains("<tail-negated.h>")
+                    && skipped[3].contains(" not-found")
+                    && !skipped[3].contains("has-include-guard"),
+                "{}",
+                skipped[3]
+            );
+        }
+
+        // Real GCC 14 `<cstdint>` test when libstdc++ 14 headers are installed.
+        if Path::new("/usr/include/c++/14/cstdint").exists() {
+            let out = ok(
+                &d,
+                &[
+                    compat_flag,
+                    "-fkiln-pp-record=structure",
+                    "-fkiln-pp-record-resolve-skipped",
+                    "-fkiln-dump-pp-record",
+                    "-fsyntax-only",
+                    "real_cstdint.cpp",
+                ],
+            );
+            let stdint_gcc: Vec<_> = out
+                .stdout
+                .lines()
+                .filter(|l| l.starts_with("skipped-inc ") && l.contains("<stdint-gcc.h>"))
+                .collect();
+            assert!(
+                !stdint_gcc.is_empty(),
+                "expected skipped-inc for <stdint-gcc.h> in <cstdint> ({compat_flag}):\n{}",
+                out.stdout
+            );
+            for line in stdint_gcc {
+                assert!(
+                    line.contains(" not-found has-include-guard"),
+                    "expected settled missing guard for <stdint-gcc.h> ({compat_flag}): {line}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5182: PCH snapshot carries packed local + ambient conditional provenance
+/// (`CondProv`) with byte-identical `-fkiln-dump-pp-record` output vs plain
+/// `-include` across compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5182_pch_snapshot_carries_local_and_ambient_cond_provenance() {
+    let d = tree(
+        "wp5182-pch-local-prov",
+        &[
+            (
+                "dep.h",
+                "\
+#ifndef LOCAL
+#define ENABLE 1
+#endif
+#ifdef ENABLE
+#include \"owned.h\"
+#endif
+#if 0
+#define ENABLE0 1
+#endif
+#ifdef ENABLE0
+#include \"owned.h\"
+#endif
+",
+            ),
+            ("owned.h", "int owned_v;\n"),
+            (
+                "pre.h",
+                "\
+#ifndef PRE_H
+#define PRE_H
+#ifdef _GNU_SOURCE
+#include \"dep.h\"
+#endif
+#endif
+",
+            ),
+            (
+                "main.cpp",
+                "\
+#ifdef ENABLE
+#include \"owned.h\"
+#endif
+#ifdef PRE_H
+int ok = 1;
+#endif
+",
+            ),
+        ],
+    );
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let pch = format!("pre-{}.pch", if compat.ends_with("19") { "19" } else { "22" });
+        let p = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-DLOCAL",
+                "-fkiln-pp-record",
+                "-fkiln-pch-snapshot=write",
+                "-v",
+                "-x",
+                "c++-header",
+                "pre.h",
+                "-o",
+                &pch,
+            ],
+        );
+        assert!(p.stderr.contains("snapshot written"), "{compat}: {}", p.stderr);
+
+        let snap = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-DLOCAL",
+                "-include-pch",
+                &pch,
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main.cpp",
+            ],
+        );
+        assert!(
+            snap.stderr.contains("snapshot matches; restoring it"),
+            "{compat}: {}",
+            snap.stderr
+        );
+
+        let plain = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-DLOCAL",
+                "-include",
+                "pre.h",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main.cpp",
+            ],
+        );
+        assert_eq!(snap.stdout, plain.stdout, "{compat}");
+        // Inside `pre.h` (forced-include ambient CMDLINE): `#ifndef PRE_H` has `local-prov none`,
+        // `#ifdef _GNU_SOURCE` has `local-prov predefine`.
+        assert!(
+            snap.stdout.contains("ifndef taken guard prov cmdline local-prov none"),
+            "{compat}:\n{}",
+            snap.stdout
+        );
+        assert!(
+            snap.stdout.contains("ifdef taken prov cmdline,predefine local-prov predefine"),
+            "{compat}:\n{}",
+            snap.stdout
+        );
+        // Inside `dep.h` (ambient ALL from forced-include + `_GNU_SOURCE`):
+        // `#ifdef ENABLE` has `local-prov cmdline`, `#ifdef ENABLE0` has `local-prov none`.
+        assert!(
+            snap.stdout.contains("ifdef not-taken prov cmdline,predefine local-prov cmdline"),
+            "{compat}:\n{}",
+            snap.stdout
+        );
+        assert!(
+            snap.stdout.contains("ifdef not-taken prov cmdline,predefine local-prov none"),
+            "{compat}:\n{}",
+            snap.stdout
+        );
+    }
+}
+
 /// WP-5181: PCH snapshots built with `-fkiln-pp-record-resolve-skipped` carry
 /// `probe_skipped` lookups in the snapshot's `LookupLog` (at both compat 19
 /// and compat 22):

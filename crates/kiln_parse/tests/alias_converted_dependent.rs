@@ -1,7 +1,8 @@
 //! WP-5197: `TypeContext::alias_converted` and `alias_converted_info` carry the
-//! full canonical converted argument tuple and leading written count for
+//! full canonical converted argument tuple and first-default index for
 //! dependent alias template specialization sites as well as non-dependent ones
-//! (spec/ast.md §18.14.13, spec/sema-templates.md §4.10).
+//! ([temp.alias]/2, [temp.arg.general]/9, spec/ast.md §18.14.13,
+//! spec/sema-templates.md §4.10).
 
 use std::sync::Arc;
 
@@ -554,5 +555,156 @@ template<class V> using p_def = DefBeforePack<>;
         assert_eq!((d_info.written, d_conv.len()), (0, 2), "compat={compat}");
         assert!(d_info.is_defaulted(0, d_conv[0]));
         assert!(!d_info.is_defaulted(1, d_conv[1]));
+    }
+}
+
+/// Written and defaulted template-template arguments before a keyed default
+/// ([temp.arg.general]/9, [temp.alias]/2): both `tt_t<Box, V>` (written
+/// template-template arg, `written == 2`) and `t2<V>` (defaulted
+/// template-template arg `TT = Box`, `written == 1`) materialize the full
+/// canonical tuple and match parameter 2's `DefaultArg` key prefix.
+#[test]
+fn template_template_arg_written_and_defaulted_match_default_arg_keys() {
+    let src = "\
+template<class T> struct Box;
+template<template<class> class TT, class V, class R = TT<V>> using tt_t = R;
+template<class V> using u = tt_t<Box, V>;
+template<class V, template<class> class TT = Box, class R = TT<V>> using t2 = R;
+template<class V> using u2 = t2<V>;
+";
+    for compat in [19u32, 22u32] {
+        let ast = parse_with_keys(src, compat);
+        let box_t = ast.first(find_decl(&ast, "Box", DeclKind::ClassTemplate));
+
+        // (1a) Written template-template arg before keyed default.
+        let tt_t = ast.first(find_decl(&ast, "tt_t", DeclKind::TypeAliasTemplate));
+        let tt_params = template_params(&ast, tt_t);
+        let u = ast.first(find_decl(&ast, "u", DeclKind::TypeAliasTemplate));
+        let u_rhs =
+            ast.decls.typedef(ast.template_info(u).unwrap().pattern.unwrap()).unwrap().underlying;
+        let mut specs = Vec::new();
+        collect_alias_specs(&ast, u_rhs, tt_t, &mut specs);
+        assert_eq!(specs.len(), 1, "compat={compat} u");
+        let info = ast.types.alias_converted_info(specs[0]).expect("tt_t info");
+        let conv = ast.types.args(info.args);
+        assert_eq!((info.written, conv.len()), (2, 3), "compat={compat} tt_t");
+        assert!(
+            matches!(
+                conv[0].view(),
+                ArgView::Template(n)
+                    if ast.types.template_decl(n).map(|d| ast.first(d)) == Some(box_t)
+            ),
+            "compat={compat}: slot 0 is canonical Box template"
+        );
+        assert!(!info.is_defaulted(0, conv[0]));
+        assert!(!info.is_defaulted(1, conv[1]));
+        assert!(info.is_defaulted(2, conv[2]));
+        let prefix2 = ast.types.find_arg_list(&conv[..2]).expect("tt_t prefix2");
+        assert!(
+            ast.written_refs
+                .subst_key_of(SubstKind::DefaultArg, tt_t, prefix2, tt_params[2].raw())
+                .is_some(),
+            "compat={compat}: tt_t slot 2 must match DefaultArg key with [Box, V]"
+        );
+
+        // (1b) Defaulted template-template arg before keyed default.
+        let t2 = ast.first(find_decl(&ast, "t2", DeclKind::TypeAliasTemplate));
+        let defaulted_params = template_params(&ast, t2);
+        let u2 = ast.first(find_decl(&ast, "u2", DeclKind::TypeAliasTemplate));
+        let u2_rhs =
+            ast.decls.typedef(ast.template_info(u2).unwrap().pattern.unwrap()).unwrap().underlying;
+        let mut specs2 = Vec::new();
+        collect_alias_specs(&ast, u2_rhs, t2, &mut specs2);
+        assert_eq!(specs2.len(), 1, "compat={compat} u2");
+        let info2 = ast.types.alias_converted_info(specs2[0]).expect("t2 info");
+        let conv2 = ast.types.args(info2.args);
+        assert_eq!((info2.written, conv2.len()), (1, 3), "compat={compat} t2");
+        assert!(!info2.is_defaulted(0, conv2[0]));
+        assert!(
+            matches!(
+                conv2[1].view(),
+                ArgView::Template(n)
+                    if ast.types.template_decl(n).map(|d| ast.first(d)) == Some(box_t)
+            ),
+            "compat={compat}: slot 1 is defaulted canonical Box template"
+        );
+        assert!(info2.is_defaulted(1, conv2[1]));
+        assert!(info2.is_defaulted(2, conv2[2]));
+        let prefix2_t2 = ast.types.find_arg_list(&conv2[..2]).expect("t2 prefix2");
+        assert!(
+            ast.written_refs
+                .subst_key_of(SubstKind::DefaultArg, t2, prefix2_t2, defaulted_params[2].raw())
+                .is_some(),
+            "compat={compat}: t2 slot 2 must match DefaultArg key with [V, Box]"
+        );
+    }
+}
+
+/// Value-dependent default chain and written argument textually equal to its
+/// default ([temp.arg.general]/9, [temp.alias]/2): `v_t<V>` defaults slot 1
+/// (`sizeof(V)`, canonical `Profile`) and matches slot 2's `DefaultArg` key
+/// with `[V, sizeof(V)]`, while `v_t<V, sizeof(V)>` keeps slot 1 written
+/// (`written == 2`) and still matches slot 2's `DefaultArg` key.
+#[test]
+fn dependent_nttp_default_value_chain_and_written_equal_to_default() {
+    let src = "\
+template<int N> struct I;
+template<class T, int N = sizeof(T), class U = I<N>> using v_t = U;
+template<class V> using u3 = v_t<V>;
+template<class V> using u4 = v_t<V, sizeof(V)>;
+";
+    for compat in [19u32, 22u32] {
+        let ast = parse_with_keys(src, compat);
+        let v_t = ast.first(find_decl(&ast, "v_t", DeclKind::TypeAliasTemplate));
+        let params = template_params(&ast, v_t);
+
+        // (2) Defaulted non-type Profile slot in later default's key prefix.
+        let u3 = ast.first(find_decl(&ast, "u3", DeclKind::TypeAliasTemplate));
+        let u3_rhs =
+            ast.decls.typedef(ast.template_info(u3).unwrap().pattern.unwrap()).unwrap().underlying;
+        let mut specs3 = Vec::new();
+        collect_alias_specs(&ast, u3_rhs, v_t, &mut specs3);
+        assert_eq!(specs3.len(), 1, "compat={compat} u3");
+        let info3 = ast.types.alias_converted_info(specs3[0]).expect("u3 info");
+        let conv3 = ast.types.args(info3.args);
+        assert_eq!((info3.written, conv3.len()), (1, 3), "compat={compat} u3");
+        assert!(!info3.is_defaulted(0, conv3[0]));
+        assert!(
+            matches!(conv3[1].view(), ArgView::Profile(_)),
+            "compat={compat} u3: slot 1 is defaulted Profile(sizeof(V)), got {:?}",
+            conv3[1].view()
+        );
+        assert!(info3.is_defaulted(1, conv3[1]));
+        assert!(info3.is_defaulted(2, conv3[2]));
+        let prefix2_u3 = ast.types.find_arg_list(&conv3[..2]).expect("u3 prefix2");
+        let key_u3 = ast
+            .written_refs
+            .subst_key_of(SubstKind::DefaultArg, v_t, prefix2_u3, params[2].raw())
+            .unwrap_or_else(|| panic!("compat={compat} u3: slot 2 DefaultArg key must match"));
+
+        // (3) Written argument textually equal to its default.
+        let u4 = ast.first(find_decl(&ast, "u4", DeclKind::TypeAliasTemplate));
+        let u4_rhs =
+            ast.decls.typedef(ast.template_info(u4).unwrap().pattern.unwrap()).unwrap().underlying;
+        let mut specs4 = Vec::new();
+        collect_alias_specs(&ast, u4_rhs, v_t, &mut specs4);
+        assert_eq!(specs4.len(), 1, "compat={compat} u4");
+        let info4 = ast.types.alias_converted_info(specs4[0]).expect("u4 info");
+        let conv4 = ast.types.args(info4.args);
+        assert_eq!((info4.written, conv4.len()), (2, 3), "compat={compat} u4");
+        assert!(!info4.is_defaulted(0, conv4[0]));
+        assert!(
+            matches!(conv4[1].view(), ArgView::Profile(_)),
+            "compat={compat} u4: slot 1 is written Profile(sizeof(V)), got {:?}",
+            conv4[1].view()
+        );
+        assert!(!info4.is_defaulted(1, conv4[1]));
+        assert!(info4.is_defaulted(2, conv4[2]));
+        let prefix2_u4 = ast.types.find_arg_list(&conv4[..2]).expect("u4 prefix2");
+        let key_u4 = ast
+            .written_refs
+            .subst_key_of(SubstKind::DefaultArg, v_t, prefix2_u4, params[2].raw())
+            .unwrap_or_else(|| panic!("compat={compat} u4: slot 2 DefaultArg key must match"));
+        assert_eq!(key_u3, key_u4, "compat={compat}: same canonical prefix yields same key");
     }
 }

@@ -456,7 +456,21 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// included, and the `odr-use records` identity component.
 /// Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
 /// string-literal operands in the snapshot-carried fate logs.
-pub(crate) const FORMAT_VERSION: u32 = 325;
+/// Version 325 (WP-5182) packs local and ambient conditional provenance into
+/// `Stage3::cond_prov` (`Vec<CondProv>`, 1 byte per conditional row) and adds
+/// the transient `#[snap(skip)]` `Stage3::scope_state` for
+/// `PpRecord::cond_local_provenance` / `cond_ambient_provenance`.
+/// Version 326 (WP-5183) adds `SkippedInclusion::guarded_by_has_include` to
+/// `PpRecord` for locally proven positive `__has_include` /
+/// `__has_include_next` guards on skipped `#include` / `#include_next`
+/// directives (spec/pp.md "Preprocessing record").
+/// Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) for
+/// selected-constructor rows at direct-init/mem-init/default-init places.
+/// Version 328 (WP-5197) widens `TypeContext::alias_converted` values from
+/// `ArgListId` to `AliasConvertedArgs { args, written }` and records full
+/// canonical converted argument tuples for dependent alias template
+/// specialization sites as well as non-dependent ones (validated on restore).
+pub(crate) const FORMAT_VERSION: u32 = 328;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

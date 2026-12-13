@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 325)
+u32 FORMAT_VERSION                      little-endian (now 328)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -484,6 +484,26 @@ calls one after the prefix charges as one in the prefix's own evaluation did.
 Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
 string-literal operands in `PpRecord::fates` (validated on restore against
 the restored source manager and expansion count alongside `puncts`).
+
+Version 325 (WP-5182) changes `PpRecord`'s `Stage3::cond_prov` from
+`Vec<Provenance>` to `Vec<CondProv>` (still 1 byte per conditional row,
+packing 2-bit local provenance in bits 0..2 and 2-bit ambient provenance in
+bits 2..4) and adds the transient `#[snap(skip)]` `Stage3::scope_state` for
+`PpRecord::cond_local_provenance` and `PpRecord::cond_ambient_provenance`
+(spec/pp.md "Preprocessing record"). Because every scope in a completed PCH
+prefix has closed before snapshot write, `scope_state` writes zero bytes to
+the snapshot and starts empty on restore (restored `push_prov` frames fall back
+to `SCOPE_ALWAYS` automatically).
+
+Version 326 (WP-5183) adds `SkippedInclusion::guarded_by_has_include` to
+`PpRecord` for locally proven positive `__has_include` /
+`__has_include_next` guards on skipped `#include` / `#include_next`
+directives (spec/pp.md "Preprocessing record").
+
+Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag `36`) in
+`WrittenRefsSection::token_less` for on-demand selected-constructor rows at
+direct-initialization, mem-initializer, default/value-initialization, and
+same-class copy-initialization places (spec/ast.md §18.14.12, §18.15.2).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

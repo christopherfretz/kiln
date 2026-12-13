@@ -56,10 +56,11 @@ pub enum TypeOfOperand {
 
 /// The full canonical converted argument list of a substituted alias template
 /// specialization type (`TypeView::TemplateSpecialization { alias: true,
-/// underlying: Some(_), .. }`), in parameter order, with how many leading
-/// positions came from written template arguments (`written`): positions
-/// from `written` on that are not a `TemplateArg::Pack` were materialized
-/// from the parameters' default template arguments ([temp.arg.general]/9).
+/// underlying: Some(_), .. }`), in parameter order, with the index of the
+/// first defaulted slot (`written`, clamped to `args.len()` when no default
+/// was taken): positions from `written` on that are not a
+/// `TemplateArg::Pack` were materialized from the parameters' default
+/// template arguments ([temp.arg.general]/9).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 pub struct AliasConvertedArgs {
     /// The canonical converted argument list (one argument per template
@@ -67,9 +68,12 @@ pub struct AliasConvertedArgs {
     /// defaults materialized as `SubstKind::DefaultArg` key identity sees
     /// them, trailing parameter pack as a `Pack`).
     pub args: ArgListId,
-    /// Number of leading positions in `args` converted from written
-    /// template arguments (before the first default argument taken, clamped
-    /// to the length of `args`).
+    /// Index of the first defaulted slot in `args` (clamped to `args.len()`
+    /// when no default was taken). An empty or trailing parameter pack
+    /// (`TemplateArg::Pack`) therefore lies inside `0..written` when no
+    /// default was taken, and at or after `written` when preceded by a
+    /// default; callers testing whether slot `i` was defaulted should use
+    /// [`Self::is_defaulted`].
     pub written: u16,
 }
 
