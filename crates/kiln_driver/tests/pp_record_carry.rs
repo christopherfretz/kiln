@@ -1924,6 +1924,32 @@ namespace pre_ns {
 ",
             ),
             (
+                "pre_macro.h",
+                "\
+#ifndef PRE_MACRO_H
+#define PRE_MACRO_H
+#ifdef ALT
+#define PCH_BEGIN namespace from_pch {
+#define PCH_END }
+#else
+#define PCH_BEGIN
+#define PCH_END
+#endif
+#endif
+",
+            ),
+            (
+                "main_macro.cpp",
+                "\
+namespace consumer {
+  void before_macro();
+  PCH_BEGIN
+  void after_macro();
+  PCH_END
+}
+",
+            ),
+            (
                 "main.cpp",
                 "\
 namespace consumer {
@@ -2040,11 +2066,86 @@ namespace consumer {
             );
         }
 
-        // Also verify `FrontEnd::placement_admissible` with `-include pre.h`
-        // enforces the carried `PCH_OPEN_NS` skipped-define hazard in `main.cpp`.
+        // Also verify PCH snapshot & replay carry live `scope-macro-use`
+        // hazards from `pre_macro.h` (neutral chain, only `#define`s) identically,
+        // and verify `FrontEnd::placement_admissible` enforces both:
+        //  - `-include pre.h` (non-neutral prefix chain): refuses even before `main.cpp`'s conds.
+        //  - `-include pre_macro.h` (macro-only prefix): certifies before `PCH_BEGIN`, refuses after.
+        let pch_m = format!("pre-macro-{}.pch", if compat.ends_with("19") { "19" } else { "22" });
+        let pm = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-pp-record=structure",
+                "-fkiln-pch-snapshot=write",
+                "-v",
+                "-x",
+                "c++-header",
+                "pre_macro.h",
+                "-o",
+                &pch_m,
+            ],
+        );
+        assert!(pm.stderr.contains("snapshot written"), "{compat} macro pch: {}", pm.stderr);
+        let snap_m = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-include-pch",
+                &pch_m,
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-pp-record=structure",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main_macro.cpp",
+            ],
+        );
+        assert!(
+            snap_m.stderr.contains("snapshot matches; restoring it"),
+            "{compat} macro snap: {}",
+            snap_m.stderr
+        );
+        let replay_m = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-include-pch",
+                &pch_m,
+                "-fno-kiln-pch-snapshot",
+                "-fkiln-pp-record=structure",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main_macro.cpp",
+            ],
+        );
+        let plain_m = ok(
+            &d,
+            &[
+                "-std=c++20",
+                compat,
+                "-include",
+                "pre_macro.h",
+                "-fkiln-pp-record=structure",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "main_macro.cpp",
+            ],
+        );
+        assert_eq!(snap_m.stdout, plain_m.stdout, "{compat} macro snap vs plain");
+        assert_eq!(replay_m.stdout, plain_m.stdout, "{compat} macro replay vs plain");
+        assert!(
+            snap_m.stdout.contains("scope-macro-use main_macro.cpp:")
+                && snap_m.stdout.contains("chain pre_macro.h:"),
+            "{compat} macro dump:\n{}",
+            snap_m.stdout
+        );
+
         let main_src = std::fs::read_to_string(d.join("main.cpp")).unwrap();
         let before_off = u32::try_from(main_src.find("void before_cond();").unwrap()).unwrap();
-        let after_off = u32::try_from(main_src.find("void after_cond();").unwrap()).unwrap();
         let mut opts = kiln_driver::front_end::FrontEndOptions::default();
         opts.working_directory = Some(d.to_path_buf());
         opts.pp_record = true;
@@ -2057,21 +2158,47 @@ namespace consumer {
                 .collect();
         let res = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
             let main = fe.main_file.unwrap();
-            let before_res = fe.placement_admissible(main, before_off);
-            let after_res = fe.placement_admissible(main, after_off);
-            (before_res, after_res)
+            fe.placement_admissible(main, before_off)
         })
         .unwrap();
         assert_eq!(res.errors, 0, "{compat}");
         assert_eq!(res.driver_errors, 0, "{compat}");
-        let (before_res, after_res) = res.value.unwrap();
-        assert!(before_res.is_ok(), "{compat}: before_cond should certify: {before_res:?}");
+        assert!(
+            matches!(
+                res.value.unwrap(),
+                Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. })
+            ),
+            "{compat}: pre.h non-neutral chain must refuse even before_cond"
+        );
+
+        let macro_src = std::fs::read_to_string(d.join("main_macro.cpp")).unwrap();
+        let before_m = u32::try_from(macro_src.find("void before_macro();").unwrap()).unwrap();
+        let after_m = u32::try_from(macro_src.find("void after_macro();").unwrap()).unwrap();
+        let mut opts_m = kiln_driver::front_end::FrontEndOptions::default();
+        opts_m.working_directory = Some(d.to_path_buf());
+        opts_m.pp_record = true;
+        opts_m.pp_record_scope = kiln_pp::PpRecordScope::Structure;
+        opts_m.decl_extents = true;
+        let argv_m: Vec<String> =
+            ["-std=c++20", compat, "-include", "pre_macro.h", "-fsyntax-only", "main_macro.cpp"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        let res_m = kiln_driver::front_end::run_front_end("kiln++", &argv_m, opts_m, |fe| {
+            let main = fe.main_file.unwrap();
+            (fe.placement_admissible(main, before_m), fe.placement_admissible(main, after_m))
+        })
+        .unwrap();
+        assert_eq!(res_m.errors, 0, "{compat} macro");
+        assert_eq!(res_m.driver_errors, 0, "{compat} macro");
+        let (before_res, after_res) = res_m.value.unwrap();
+        assert!(before_res.is_ok(), "{compat}: before_macro should certify: {before_res:?}");
         assert!(
             matches!(
                 after_res,
                 Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. })
             ),
-            "{compat}: after_cond must refuse via carried PCH_OPEN_NS hazard: {after_res:?}"
+            "{compat}: after_macro must refuse via carried PCH_BEGIN hazard: {after_res:?}"
         );
     }
 }

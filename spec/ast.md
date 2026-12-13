@@ -3061,17 +3061,29 @@ The position must satisfy each step in order.
    gives `UnknownText`. A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives
    `NoRecord`.
-7. Every live conditional chain in the same file instance that encloses
-   or precedes the position (`opener.hash < at`) must be scope-neutral
-   (WP-5217): every unread arm of the chain must have
-   `ScopeNeutrality::Neutral` (`PpRecord::first_non_neutral_arm`), and for
-   a chain that closed before `at`, its `Taken` arm must enter and exit in
-   the same enclosing lexical namespace / linkage-specification / export
-   opening (`PlacementIndex::lexical_opening_at`). Otherwise the query
-   refuses with `ConditionalArmChangesScope { chain, arm }`. Positions
-   before a non-neutral chain (`at <= opener.hash`) and positions after or
-   inside a chain whose unread arms are all `Neutral` (and whose completed
-   live arm preserves its enclosing opening) remain admissible.
+7. Every conditional chain and live scope-macro hazard reaching the
+   position must preserve the enclosing namespace and linkage-specification
+   scope (WP-5217). Within the queried file instance (`base..at`), within
+   every user `#include` / `#include_next` / `#import` (and any header
+   included inside a namespace or linkage block) transitively entered before
+   `at`, along the includer chain up to the translation-unit root, and in
+   any PCH or `-include` forced-header prefix entered before that root:
+   - every live conditional chain's unread arms must all have
+     `ScopeNeutrality::Neutral` (`PpRecord::first_non_neutral_arm`),
+   - every closed conditional chain's `Taken` arm must enter and exit in
+     the same enclosing lexical namespace / linkage-specification / export
+     opening (`PlacementIndex::lexical_opening_at`), and
+   - no live `ScopeMacroHazard` (`PpRecord::first_scope_macro_hazard_in`,
+     covering empty or non-empty expansions of macros defined, `#undef`d,
+     or redefined with scope-affecting bodies across conditional arms) may
+     occur before the checked boundary.
+   Otherwise the query refuses with `ConditionalArmChangesScope { chain, arm }`.
+   System headers included at translation-unit scope are not walked for
+   internal unread arms (their conditional scope-macro definitions still
+   trigger if expanded in user code, and live cross-file openings are
+   already refused by `OpeningSpansFiles`). Positions before a non-neutral
+   chain, before a hazardous macro expansion, or after neutral chains and
+   neutral included headers remain admissible.
 
 `opening` is the actual opening's declaration or the translation unit.
 `prev` and `next` are the neighbouring lexical members, including members

@@ -120,6 +120,7 @@ record_methods! {
         for (i, image) in self.images.iter().enumerate() {
             self.image_by_file.extend(image.files.iter().map(|&file| (file, i)));
         }
+        self.rebuild_scope_macro_index();
     }
 
     /// The named causes match `RESTORED` (WP-5043), and the carried fate
@@ -222,8 +223,23 @@ record_methods! {
                 return Err("a conditional scope-neutrality row is invalid or out of range");
             }
         }
-        if self.skipped_scope_macros.iter().any(|s| s.is_empty()) {
-            return Err("an empty skipped scope-macro name");
+        for m in &self.cond_scope_macros {
+            if m.name.is_empty()
+                || m.chain.index() >= nc
+                || m.arm.index() >= nc
+                || !self.conds[m.chain.index()].kind().is_opener()
+            {
+                return Err("a conditional scope-macro row is invalid or out of range");
+            }
+        }
+        for h in &self.scope_macro_hazards {
+            if !h.use_loc.is_file()
+                || h.chain.index() >= nc
+                || h.arm.index() >= nc
+                || !self.conds[h.chain.index()].kind().is_opener()
+            {
+                return Err("a scope-macro hazard row is invalid or out of range");
+            }
         }
         Ok(())
     }
@@ -330,7 +346,11 @@ record_methods! {
         if !bases_sorted || !self.inc_bases.iter().all(|&(_, i)| below(i, ni)) {
             return Err("the instance index is not sorted or out of range");
         }
-        let files = self.main_file.iter().chain(self.predef_tail.iter().map(|t| &t.0));
+        let files = self
+            .main_file
+            .iter()
+            .chain(self.prefix_main_files.iter())
+            .chain(self.predef_tail.iter().map(|t| &t.0));
         let image_files = self.images.iter().flat_map(|m| m.files.iter());
         if !files.chain(image_files).all(|&f| file(f)) || !sym(self.va_opt) {
             return Err("a file id or symbol of the record is not allocated");

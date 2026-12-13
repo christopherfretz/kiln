@@ -585,6 +585,10 @@ impl<'a> Preprocessor<'a, '_> {
         if self.rec_full() {
             self.rec_define(&def);
         }
+        if self.record.is_some() {
+            let old_def = self.macros.get_rc(name).cloned();
+            self.record_live_cond_scope_macro(name, old_def.as_deref(), Some(&def));
+        }
         let old = self.macros.map.insert(name, def);
         self.shadow_define(name, old);
     }
@@ -712,6 +716,9 @@ impl<'a> Preprocessor<'a, '_> {
                     interner,
                 );
             }
+        }
+        if self.record.is_some() {
+            self.record_live_cond_scope_macro(name, old.as_deref(), None);
         }
         self.callbacks.macro_undefined(name, ntok.tok.span, old.as_deref());
         if self.opts.dump_defines {
@@ -2234,6 +2241,9 @@ impl Preprocessor<'_, '_> {
         if !arm_row.is_skipped_arm() {
             return;
         }
+        let Some(chain_ix) = arm_row.opener() else {
+            return;
+        };
         let arm_end = arm_row.end;
         let Some((f1, lo)) = self.sm.offset_of(arm_end) else {
             if let Some(r) = self.record.as_deref_mut() {
@@ -2269,20 +2279,91 @@ impl Preprocessor<'_, '_> {
             lo,
             hi,
             lex_opts,
+            chain_ix,
             arm_ix,
             &dead_rows,
             &self.macros,
             self.interner,
             scratch,
-            r.skipped_scope_macros(),
+            r.skipped_scope_defs_map(),
         );
         drop(dead_rows);
         if let Some(r) = self.record.as_deref_mut() {
             for (ix, n) in scan.arms {
                 r.set_cond_scope_neutrality(ix, n);
             }
-            for name in scan.new_hazardous_macros {
-                r.push_skipped_scope_macro(name);
+            for entry in scan.new_macros {
+                r.push_cond_scope_macro(entry);
+            }
+        }
+    }
+
+    /// Records a live `#define` or `#undef` inside a conditional arm when the
+    /// old or new definition is scope-affecting (WP-5217). Runs in both `Full`
+    /// and `Structure` record scopes.
+    fn record_live_cond_scope_macro(
+        &mut self,
+        name: Symbol,
+        old: Option<&MacroDef>,
+        new: Option<&MacroDef>,
+    ) {
+        let Some(enclosing_rec) = self
+            .cur_file_ref()
+            .and_then(|f| f.conds.last())
+            .map(|c| c.rec)
+            .filter(|&r| r != u32::MAX)
+        else {
+            return;
+        };
+        let arm = CondIx::from_index(enclosing_rec as usize);
+        let Some(r) = self.record.as_deref() else {
+            return;
+        };
+        let Some(chain) = r.conds().get(arm.index()).and_then(crate::record::Conditional::opener)
+        else {
+            return;
+        };
+        let mut cache = kiln_source::fx::FxHashMap::default();
+        let mut visiting = Vec::new();
+        let skipped_defs = r.skipped_scope_defs_map();
+        let old_haz = old.is_some_and(|d| {
+            crate::record::macro_def_is_scope_hazardous(
+                d,
+                &self.macros,
+                self.interner,
+                skipped_defs,
+                &mut cache,
+                &mut visiting,
+            )
+        });
+        let new_haz = new.is_some_and(|d| {
+            crate::record::macro_def_is_scope_hazardous(
+                d,
+                &self.macros,
+                self.interner,
+                skipped_defs,
+                &mut cache,
+                &mut visiting,
+            )
+        });
+        if old_haz || new_haz {
+            let function_like = match (old_haz, new_haz) {
+                (true, true) => {
+                    old.is_some_and(|d| d.function_like) && new.is_some_and(|d| d.function_like)
+                }
+                (true, false) => old.is_some_and(|d| d.function_like),
+                (false, true) => new.is_some_and(|d| d.function_like),
+                (false, false) => false,
+            };
+            let name_str: Box<str> = self.interner.as_str(name).into();
+            if let Some(r) = self.record.as_deref_mut() {
+                r.push_cond_scope_macro(crate::record::CondScopeMacro {
+                    name: name_str,
+                    chain,
+                    arm,
+                    kind: crate::record::CondScopeMacroKind::LiveScopeChange,
+                    function_like,
+                });
             }
         }
     }

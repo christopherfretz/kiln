@@ -7649,5 +7649,6 @@ int done;
             ScopeNeutrality::Unknown,
             "PCH skipped #define PCH_OPEN_NS must carry into consumer ({prod_scope:?}->{cons_scope:?})"
         );
+        assert_eq!(rec.prefix_main_files(), &[pre_f]);
     }
 }

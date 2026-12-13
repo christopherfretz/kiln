@@ -299,9 +299,116 @@ impl Preprocessor<'_, '_> {
             if self.rec_scratch_depth > 0 {
                 self.rec_scratch_left(t.tok.span.lo, s, Some(&def));
             }
+            if !self.in_directive
+                && !self.parsing_if
+                && !self.imacros_discard
+                && self.record.as_deref().is_some_and(crate::record::PpRecord::has_scope_macro_defs)
+            {
+                self.check_live_scope_macro_mention(s, t.tok.span.lo);
+            }
             return Some(t);
         }
         self.expand_macro(t, &def)
+    }
+
+    /// Records a [`crate::record::ScopeMacroHazard`] when an unexpanded live
+    /// identifier matches a scope-affecting macro altered in a conditional arm
+    /// (WP-5217). Fast no-op when recording is off or no conditional scope
+    /// macros exist.
+    #[inline]
+    pub(crate) fn check_live_scope_macro_mention(&mut self, sym: Symbol, loc: Loc) {
+        if self.in_directive
+            || self.parsing_if
+            || self.imacros_discard
+            || !self.record.as_deref().is_some_and(crate::record::PpRecord::has_scope_macro_defs)
+        {
+            return;
+        }
+        let Some(r) = self.record.as_deref() else {
+            return;
+        };
+        let name = self.interner.as_str(sym);
+        let hit = if let Some((chain, arm, fn_like)) = r.skipped_scope_def(name)
+            && !fn_like
+        {
+            Some((chain, arm))
+        } else if let Some((chain, arm, fn_like)) = r.live_scope_change(name)
+            && !fn_like
+            && !self.is_cond_arm_open(arm)
+            && !r.cond(chain).is_guard()
+        {
+            Some((chain, arm))
+        } else {
+            None
+        };
+        if let Some((chain, arm)) = hit {
+            self.record_scope_macro_hazard(loc, chain, arm);
+        }
+    }
+
+    /// Records a [`crate::record::ScopeMacroHazard`] when a live macro
+    /// expansion (empty or non-empty) was altered in a conditional arm in a
+    /// way that can change enclosing namespace / linkage scope (WP-5217).
+    fn check_live_scope_macro_expansion(&mut self, def: &MacroDef, loc: Loc) {
+        let Some(r) = self.record.as_deref() else {
+            return;
+        };
+        let name = self.interner.as_str(def.name);
+        let hit = if let Some((chain, arm, _)) = r.skipped_scope_def(name) {
+            Some((chain, arm))
+        } else if let Some((chain, arm, _)) = r.live_scope_change(name)
+            && !self.is_cond_arm_open(arm)
+            && !r.cond(chain).is_guard()
+        {
+            Some((chain, arm))
+        } else if let Some((chain, arm)) = r.skipped_redef(name) {
+            let mut cache = kiln_source::fx::FxHashMap::default();
+            let mut visiting = Vec::new();
+            let haz = crate::record::macro_def_is_scope_hazardous(
+                def,
+                &self.macros,
+                self.interner,
+                r.skipped_scope_defs_map(),
+                &mut cache,
+                &mut visiting,
+            );
+            haz.then_some((chain, arm))
+        } else {
+            None
+        };
+        if let Some((chain, arm)) = hit {
+            self.record_scope_macro_hazard(loc, chain, arm);
+        }
+    }
+
+    fn is_cond_arm_open(&self, arm: crate::record::CondIx) -> bool {
+        let raw = u32::try_from(arm.index()).unwrap_or(u32::MAX);
+        self.frames.iter().any(|frame| match frame {
+            Frame::File(f) => f.conds.iter().any(|c| c.rec == raw),
+            Frame::Macro(_) => false,
+        })
+    }
+
+    fn record_scope_macro_hazard(
+        &mut self,
+        loc: Loc,
+        chain: crate::record::CondIx,
+        arm: crate::record::CondIx,
+    ) {
+        let use_loc = self.sm.expansion_loc(loc);
+        if !use_loc.is_file() {
+            return;
+        }
+        let is_builtin = self
+            .sm
+            .offset_of(use_loc)
+            .is_some_and(|(f, _)| self.sm.is_virtual(f) && self.sm.file_name(f) == "<built-in>");
+        if is_builtin {
+            return;
+        }
+        if let Some(r) = self.record.as_deref_mut() {
+            r.push_scope_macro_hazard(crate::record::ScopeMacroHazard { use_loc, chain, arm });
+        }
     }
 
     /// Expands an enabled macro invocation whose name is `t` (clang
@@ -349,6 +456,10 @@ impl Preprocessor<'_, '_> {
         }
         self.macro_exp_count = self.macro_exp_count.wrapping_add(1);
         def.used.set(true);
+        if self.record.is_some() && !self.in_directive && !self.parsing_if && !self.imacros_discard
+        {
+            self.check_live_scope_macro_expansion(def, t.tok.span.lo);
+        }
         let rec = if full {
             let e = self.rec_expansion(def, t.tok.span.lo, end_tok, parent, args.as_mut());
             self.shadow_expansion(def.name, t.tok.span.lo, e, 0);

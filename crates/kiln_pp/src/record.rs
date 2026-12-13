@@ -69,8 +69,10 @@ mod written;
 pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
 pub use fates::{DeliveredBefore, Fate, FateCheck};
-pub use scope_neutrality::ScopeNeutrality;
-pub(crate) use scope_neutrality::scan_skipped_arm;
+pub(crate) use scope_neutrality::{
+    CondScopeMacro, CondScopeMacroKind, macro_def_is_scope_hazardous, scan_skipped_arm,
+};
+pub use scope_neutrality::{ScopeMacroHazard, ScopeNeutrality};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub(crate) use stage3::SavedScopes;
@@ -1365,11 +1367,30 @@ pub struct PpRecord {
     /// strictly sorted by `CondIx` (WP-5217). Preserved in both `Full` and
     /// `Structure` scope and carried across PCH snapshots.
     cond_scope_non_neutral: Vec<(u32, ScopeNeutrality)>,
-    /// Macro names defined by a skipped `#define` whose replacement list
-    /// contained scope-affecting tokens (unbalanced braces, `##`, or another
-    /// hazardous macro; WP-5217). Preserved in both `Full` and `Structure`
-    /// scope and carried across PCH snapshots.
-    skipped_scope_macros: Vec<Box<str>>,
+    /// Macro names altered in a conditional arm (skipped or live) in a way
+    /// that can affect enclosing namespace / linkage-specification scope when
+    /// expanded live (WP-5217). Preserved in both `Full` and `Structure` scope
+    /// and carried across PCH snapshots.
+    cond_scope_macros: Vec<CondScopeMacro>,
+    /// Live macro expansions (and live mentions of skipped scope-macro
+    /// definitions) whose expansion can change enclosing namespace / linkage
+    /// scope across macro configurations (WP-5217). Preserved in both `Full`
+    /// and `Structure` scope and carried across PCH snapshots.
+    scope_macro_hazards: Vec<ScopeMacroHazard>,
+    /// Previous main files replaced by [`crate::Preprocessor::enter_next_main_file`]
+    /// (e.g. a snapshot-restored prefix file; WP-5217).
+    prefix_main_files: Vec<FileId>,
+    /// Fast lookup tables rebuilt from `cond_scope_macros` on snapshot restore.
+    #[snap(skip)]
+    scope_macro_index: ScopeMacroIndex,
+    /// `scope_macro_hazards` sorted by `(use_loc, chain, arm)` for O(log n)
+    /// span queries; rebuilt on demand and not snapshotted.
+    #[snap(skip)]
+    scope_hazard_index: lazy::LazyIndex<usize, Vec<ScopeMacroHazard>>,
+    /// `(inc_loc, IncIx)` for every entered inclusion, sorted by `inc_loc` for
+    /// O(log n + k) span queries; rebuilt on demand and not snapshotted.
+    #[snap(skip)]
+    entered_inc_index: lazy::LazyIndex<usize, Vec<(Loc, u32)>>,
     incs: Vec<Inclusion>,
     skipped_inclusions: Vec<SkippedInclusion>,
     skipped_macros: Vec<SkippedMacro>,
@@ -1415,6 +1436,68 @@ pub struct PpRecord {
     /// as new arguments append; not carried by a snapshot.
     #[snap(skip)]
     arg_pos: OnceLock<ArgPosIndex>,
+}
+
+/// Fast O(1) lookup tables rebuilt from [`PpRecord::cond_scope_macros`] after
+/// snapshot restore (WP-5217).
+#[derive(Debug, Default)]
+struct ScopeMacroIndex {
+    skipped_scope_defs: FxHashMap<Box<str>, (CondIx, CondIx, bool)>,
+    skipped_redefs: FxHashMap<Box<str>, (CondIx, CondIx)>,
+    live_scope_changes: FxHashMap<Box<str>, (CondIx, CondIx, bool)>,
+}
+
+impl ScopeMacroIndex {
+    fn clear(&mut self) {
+        self.skipped_scope_defs.clear();
+        self.skipped_redefs.clear();
+        self.live_scope_changes.clear();
+    }
+
+    fn insert(&mut self, entry: &CondScopeMacro) -> bool {
+        match entry.kind {
+            CondScopeMacroKind::SkippedScopeDef => {
+                if let Some(existing) = self.skipped_scope_defs.get_mut(entry.name.as_ref()) {
+                    if !entry.function_like {
+                        existing.2 = false;
+                    }
+                    return false;
+                }
+                self.skipped_scope_defs
+                    .insert(entry.name.clone(), (entry.chain, entry.arm, entry.function_like));
+                true
+            }
+            CondScopeMacroKind::SkippedRedefOrUndef => {
+                if self.skipped_redefs.contains_key(entry.name.as_ref()) {
+                    return false;
+                }
+                self.skipped_redefs.insert(entry.name.clone(), (entry.chain, entry.arm));
+                true
+            }
+            CondScopeMacroKind::LiveScopeChange => {
+                if let Some(existing) = self.live_scope_changes.get_mut(entry.name.as_ref()) {
+                    if !entry.function_like {
+                        existing.2 = false;
+                    }
+                    return false;
+                }
+                self.live_scope_changes
+                    .insert(entry.name.clone(), (entry.chain, entry.arm, entry.function_like));
+                true
+            }
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        use std::mem::size_of;
+        self.skipped_scope_defs.capacity() * (size_of::<(Box<str>, (CondIx, CondIx, bool))>() + 1)
+            + self.skipped_scope_defs.keys().map(|k| k.len()).sum::<usize>()
+            + self.skipped_redefs.capacity() * (size_of::<(Box<str>, (CondIx, CondIx))>() + 1)
+            + self.skipped_redefs.keys().map(|k| k.len()).sum::<usize>()
+            + self.live_scope_changes.capacity()
+                * (size_of::<(Box<str>, (CondIx, CondIx, bool))>() + 1)
+            + self.live_scope_changes.keys().map(|k| k.len()).sum::<usize>()
+    }
 }
 
 /// Arguments with at most this many tokens scan linearly on a binary-search
@@ -1575,7 +1658,12 @@ record_methods! {
             va_opt,
             conds: Vec::new(),
             cond_scope_non_neutral: Vec::new(),
-            skipped_scope_macros: Vec::new(),
+            cond_scope_macros: Vec::new(),
+            scope_macro_hazards: Vec::new(),
+            prefix_main_files: Vec::new(),
+            scope_macro_index: ScopeMacroIndex::default(),
+            scope_hazard_index: lazy::LazyIndex::default(),
+            entered_inc_index: lazy::LazyIndex::default(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
             skipped_macros: Vec::new(),
@@ -1695,20 +1783,82 @@ record_methods! {
         }
     }
 
-    /// Records a macro name whose skipped `#define` body had scope-affecting
-    /// tokens (WP-5217).
-    pub(crate) fn push_skipped_scope_macro(&mut self, name: Box<str>) {
-        if name.is_empty() || self.skipped_scope_macros.iter().any(|s| s.as_ref() == name.as_ref())
-        {
+    /// Records a macro name altered inside a conditional arm (WP-5217).
+    pub(crate) fn push_cond_scope_macro(&mut self, entry: CondScopeMacro) {
+        if entry.name.is_empty() {
             return;
         }
-        self.skipped_scope_macros.push(name);
+        if self.scope_macro_index.insert(&entry) {
+            self.cond_scope_macros.push(entry);
+        } else if !entry.function_like
+            && let Some(prev) = self
+                .cond_scope_macros
+                .iter_mut()
+                .find(|e| e.kind == entry.kind && e.name == entry.name)
+        {
+            prev.function_like = false;
+        }
     }
 
-    /// Macro names seen in earlier skipped `#define`s with scope-affecting
-    /// bodies (WP-5217).
-    pub(crate) fn skipped_scope_macros(&self) -> &[Box<str>] {
-        &self.skipped_scope_macros
+    /// Rebuilds [`Self::scope_macro_index`] from [`Self::cond_scope_macros`]
+    /// after snapshot restore (WP-5217).
+    pub(crate) fn rebuild_scope_macro_index(&mut self) {
+        self.scope_macro_index.clear();
+        for entry in &self.cond_scope_macros {
+            let _ = self.scope_macro_index.insert(entry);
+        }
+        self.scope_hazard_index.reset();
+        self.entered_inc_index.reset();
+    }
+
+    /// True if any conditional arm has recorded a skipped scope-macro
+    /// definition or a live conditional scope-macro change (WP-5217).
+    pub(crate) fn has_scope_macro_defs(&self) -> bool {
+        !self.scope_macro_index.skipped_scope_defs.is_empty()
+            || !self.scope_macro_index.live_scope_changes.is_empty()
+    }
+
+    /// Fast lookup of `CondScopeMacroKind::SkippedScopeDef` by name.
+    pub(crate) fn skipped_scope_def(&self, name: &str) -> Option<(CondIx, CondIx, bool)> {
+        self.scope_macro_index.skipped_scope_defs.get(name).copied()
+    }
+
+    /// Fast lookup of `CondScopeMacroKind::LiveScopeChange` by name.
+    pub(crate) fn live_scope_change(&self, name: &str) -> Option<(CondIx, CondIx, bool)> {
+        self.scope_macro_index.live_scope_changes.get(name).copied()
+    }
+
+    /// Fast lookup of `CondScopeMacroKind::SkippedRedefOrUndef` by name.
+    pub(crate) fn skipped_redef(&self, name: &str) -> Option<(CondIx, CondIx)> {
+        self.scope_macro_index.skipped_redefs.get(name).copied()
+    }
+
+    /// Map of skipped scope-macro definitions for `scan_skipped_arm` and
+    /// `macro_def_is_scope_hazardous`.
+    pub(crate) fn skipped_scope_defs_map(&self) -> &FxHashMap<Box<str>, (CondIx, CondIx, bool)> {
+        &self.scope_macro_index.skipped_scope_defs
+    }
+
+    /// Records a live macro expansion / mention whose expansion can change
+    /// enclosing namespace or linkage-specification scope across macro
+    /// configurations (WP-5217).
+    pub(crate) fn push_scope_macro_hazard(&mut self, hazard: ScopeMacroHazard) {
+        if !hazard.use_loc.is_file() {
+            return;
+        }
+        if self.scope_macro_hazards.last() == Some(&hazard) {
+            return;
+        }
+        self.scope_hazard_index.reset();
+        self.scope_macro_hazards.push(hazard);
+    }
+
+    /// Records a prior main file before `enter_next_main_file` replaces
+    /// `self.main_file` (WP-5217).
+    pub(crate) fn push_prefix_main_file(&mut self, file: FileId) {
+        if !self.prefix_main_files.contains(&file) {
+            self.prefix_main_files.push(file);
+        }
     }
 
     /// An inclusion directive; returns its index (`NONE` once full).
@@ -1736,6 +1886,7 @@ record_methods! {
         } else {
             Provenance::EMPTY
         };
+        self.entered_inc_index.reset();
         self.incs.push(Inclusion {
             hash,
             end: Loc::INVALID,
@@ -1791,6 +1942,7 @@ record_methods! {
         x.file = file;
         x.lookup = lookup;
         x.provenance |= extra_prov;
+        self.entered_inc_index.reset();
         if let IncOutcome::Entered { base } = outcome {
             self.set_inc_base(i, base);
         }
@@ -1830,6 +1982,7 @@ record_methods! {
     /// Inclusion `i`'s instance starts at `base` (an `Entered` row, or an
     /// `Imported` one whose module file's copy of the header is replayed).
     pub(crate) fn set_inc_base(&mut self, i: u32, base: Loc) {
+        self.entered_inc_index.reset();
         // Bases are handed out in increasing order, except a buffer's own
         // range (location space exhausted, a header unit).
         let at = self.inc_bases.partition_point(|&(b, _)| b <= base);
@@ -2372,6 +2525,76 @@ record_methods! {
         None
     }
 
+    /// Live macro expansions (and live mentions of skipped scope-macro
+    /// definitions) whose expansion can change enclosing namespace or
+    /// linkage-specification scope across macro configurations (WP-5217).
+    pub fn scope_macro_hazards(&self) -> &[ScopeMacroHazard] {
+        &self.scope_macro_hazards
+    }
+
+    /// First [`ScopeMacroHazard`] whose `use_loc` lies in `[span.lo, span.hi)`
+    /// (`O(log n)` via cached sorted index; `O(1)` when no hazards were
+    /// recorded; WP-5217).
+    pub fn first_scope_macro_hazard_in(&self, span: Span) -> Option<ScopeMacroHazard> {
+        if self.scope_macro_hazards.is_empty() || span.lo >= span.hi {
+            return None;
+        }
+        let ix = self.scope_hazard_index.get(self.scope_macro_hazards.len(), || {
+            let mut v = self.scope_macro_hazards.clone();
+            v.sort_unstable();
+            v
+        });
+        let pos = ix.partition_point(|h| h.use_loc < span.lo);
+        ix.get(pos).copied().filter(|h| h.use_loc < span.hi)
+    }
+
+    /// Every entered inclusion (`IncOutcome::Entered { base }`) whose
+    /// directive's expansion location lies in `[span.lo, span.hi)`, returning
+    /// `(inc_loc, file, child_base)` in ascending `inc_loc` order (`O(log n + k)`
+    /// via cached sorted index; WP-5217).
+    pub fn entered_inclusions_in(
+        &self,
+        sm: &SourceManager,
+        span: Span,
+    ) -> Vec<(Loc, FileId, Loc)> {
+        if self.incs.is_empty() || span.lo >= span.hi {
+            return Vec::new();
+        }
+        let ix = self.entered_inc_index.get(self.incs.len(), || {
+            let mut v: Vec<(Loc, u32)> = self
+                .incs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, inc)| {
+                    if !matches!(inc.outcome, IncOutcome::Entered { .. }) || inc.file.is_none() {
+                        return None;
+                    }
+                    let loc = sm.expansion_loc(inc.hash);
+                    loc.is_file().then_some((loc, i as u32))
+                })
+                .collect();
+            v.sort_unstable();
+            v
+        });
+        let lo = ix.partition_point(|&(loc, _)| loc < span.lo);
+        let hi = ix.partition_point(|&(loc, _)| loc < span.hi);
+        let mut out = Vec::new();
+        for &(loc, idx) in &ix[lo..hi] {
+            let inc = &self.incs[idx as usize];
+            if let (Some(file), IncOutcome::Entered { base }) = (inc.file, inc.outcome) {
+                out.push((loc, file, base));
+            }
+        }
+        out
+    }
+
+    /// Prior main files replaced by
+    /// [`crate::Preprocessor::enter_next_main_file`] (e.g. a snapshot-restored
+    /// prefix file; WP-5217).
+    pub fn prefix_main_files(&self) -> &[FileId] {
+        &self.prefix_main_files
+    }
+
     /// The primary source file of this record, if one was entered.
     pub fn main_file(&self) -> Option<FileId> {
         self.main_file
@@ -2664,8 +2887,13 @@ record_methods! {
             + self.by_ptr.capacity() * (size_of::<(usize, DefIx)>() + 1)
             + self.conds.capacity() * size_of::<Conditional>()
             + self.cond_scope_non_neutral.capacity() * size_of::<(u32, ScopeNeutrality)>()
-            + self.skipped_scope_macros.capacity() * size_of::<Box<str>>()
-            + self.skipped_scope_macros.iter().map(|s| s.len()).sum::<usize>()
+            + self.cond_scope_macros.capacity() * size_of::<CondScopeMacro>()
+            + self.cond_scope_macros.iter().map(|m| m.name.len()).sum::<usize>()
+            + self.scope_macro_hazards.capacity() * size_of::<ScopeMacroHazard>()
+            + self.prefix_main_files.capacity() * size_of::<FileId>()
+            + self.scope_macro_index.bytes()
+            + self.scope_hazard_index.built().map_or(0, |v| v.capacity() * size_of::<ScopeMacroHazard>())
+            + self.entered_inc_index.built().map_or(0, |v| v.capacity() * size_of::<(Loc, u32)>())
             + self.incs.capacity() * size_of::<Inclusion>()
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
             + self.skipped_inclusions.capacity() * size_of::<SkippedInclusion>()
@@ -3194,6 +3422,7 @@ impl<'r, 's> Dumper<'r, 's> {
         self.write_incs(out);
         self.write_skipped_incs(out);
         self.write_conds(out);
+        self.write_scope_macro_hazards(out);
         self.write_lines(out);
         self.write_onces(out);
         self.write_images(out);
@@ -3379,6 +3608,26 @@ impl<'r, 's> Dumper<'r, 's> {
             if r.scope.is_full() {
                 self.write_reads(out, c);
             }
+        }
+    }
+
+    fn write_scope_macro_hazards(&self, out: &mut String) {
+        let r = self.r;
+        for h in &r.scope_macro_hazards {
+            if self.rec_builtin(h.use_loc) {
+                continue;
+            }
+            let chain_hash = r.conds[h.chain.index()].hash;
+            let arm_hash = r.conds[h.arm.index()].hash;
+            let _ = write!(
+                out,
+                "scope-macro-use {} chain {} arm {}",
+                self.file_loc(h.use_loc),
+                self.file_loc(chain_hash),
+                self.file_loc(arm_hash),
+            );
+            self.ctx(out, h.use_loc);
+            out.push('\n');
         }
     }
 

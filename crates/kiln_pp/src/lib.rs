@@ -97,9 +97,9 @@ pub use record::{
     DefSource, Definition, DeliveredBefore, Divergence, DumpOptions, ExpFlags, ExpIx, Expansion,
     Fate, FateCheck, ImageUnit, IncContext, IncIx, IncKind, IncOutcome, Inclusion, LineDirective,
     Made, MadeKind, Origin, ParamUse, PpRecord, Provenance, Query, Read, ReadKind, ReadOwner,
-    RecordCarry, RecordFlags, RestoredWhy, ScopeNeutrality, ShadowInfo, ShadowStats, SkippedIncIx,
-    SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion, SkippedMacro, SkippedMacroIx,
-    SkippedMacroKind, SpelledIn, StackEvent, StackKind, Undef, Use,
+    RecordCarry, RecordFlags, RestoredWhy, ScopeMacroHazard, ScopeNeutrality, ShadowInfo,
+    ShadowStats, SkippedIncIx, SkippedIncOperandKind, SkippedIncResolution, SkippedInclusion,
+    SkippedMacro, SkippedMacroIx, SkippedMacroKind, SpelledIn, StackEvent, StackKind, Undef, Use,
 };
 pub use record::{NoWritten, Place, Written};
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};

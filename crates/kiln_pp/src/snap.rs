@@ -228,8 +228,10 @@ impl Preprocessor<'_, '_> {
             return Err(format!("Preprocessor.frames: {} open", self.frames.len()));
         }
         self.main_file = Some(file);
-        if let Some(r) = self.record.as_deref_mut() {
-            r.main_file = Some(file);
+        if let Some(r) = self.record.as_deref_mut()
+            && let Some(prev) = r.main_file.replace(file)
+        {
+            r.push_prefix_main_file(prev);
         }
         self.push_file(file, None, None, None, false, false);
         self.diags.pragma_file_exit(self.sm.loc(file, 0));

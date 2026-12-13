@@ -33,7 +33,13 @@ impl Unit<'_> {
     }
 
     fn file(&self, name: &str) -> FileId {
-        self.sm.file_ids().find(|&id| self.sm.file_name(id) == name).expect(name)
+        self.sm
+            .file_ids()
+            .find(|&id| {
+                let n = self.sm.file_name(id);
+                n == name || n.ends_with(&format!("/{name}"))
+            })
+            .expect(name)
     }
 
     fn name(&self, id: Option<DeclId>) -> Option<&str> {
@@ -1328,6 +1334,418 @@ namespace legacy {
         assert!(
             matches!(after_pos, Err(R::ConditionalArmChangesScope { .. })),
             "{scope:?}: after_cond must refuse via restored snapshot hazard: {after_pos:?}"
+        );
+    }
+}
+
+/// WP-5217: live expansions of macros altered by conditional arms (same file,
+/// included header, `#undef`/redefine-empty, and snapshot-restored PCH prefix)
+/// and non-neutral chains in included files, includer chains, and PCH prefixes.
+/// Verified at `-fclang-compat=19` and `-fclang-compat=22` in both `Structure`
+/// and `Full` record scopes, and cross-checked with `clang++-19` and
+/// `clang++-22` under both `-UALT` and `-DALT`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5217_live_macro_hazards_and_include_chains() {
+    let dir = scratch::scratch("wp5217-macros-includes");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    // 1. Same-file BEGIN_V / END_V (empty in live build under -UALT, opens
+    //    `namespace shifted {` under -DALT).
+    let same_file_macro = "\
+#ifdef ALT
+#define BEGIN_V namespace shifted {
+#define END_V }
+#else
+#define BEGIN_V
+#define END_V
+#endif
+namespace legacy {
+void keep1();
+BEGIN_V
+void other();
+END_V
+}
+";
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), same_file_macro, &["-UALT"]);
+        compile_with_clang(cc, dir.as_ref(), same_file_macro, &["-DALT"]);
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for flag in ["-UALT", "-DALT"] {
+                with_front_end(dir.as_ref(), compat, &[flag], same_file_macro, scope, |u| {
+                    let p_before = u.at(after(same_file_macro, "void keep1();")).unwrap();
+                    assert_eq!(u.name(Some(p_before.opening)), Some("legacy"));
+                    let at_other = u.at(before(same_file_macro, "void other();"));
+                    assert!(
+                        matches!(at_other, Err(R::ConditionalArmChangesScope { .. })),
+                        "same_file_macro {compat} {scope:?} {flag}: expected refusal, got {at_other:?}"
+                    );
+                });
+            }
+        }
+    }
+
+    // 2. Included `cfg.h` defining `BEGIN_V` as `inline namespace v2 {` under ALT.
+    std::fs::write(
+        dir.join("cfg.h"),
+        "\
+#ifndef CFG_H
+#define CFG_H
+#ifdef ALT
+#define BEGIN_V inline namespace v2 {
+#define END_V }
+#else
+#define BEGIN_V
+#define END_V
+#endif
+#endif
+",
+    )
+    .unwrap();
+    let via_cfg = "\
+#include \"cfg.h\"
+namespace legacy {
+void keep1();
+BEGIN_V
+void other();
+END_V
+}
+";
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), via_cfg, &["-UALT"]);
+        compile_with_clang(cc, dir.as_ref(), via_cfg, &["-DALT"]);
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for flag in ["-UALT", "-DALT"] {
+                with_front_end(dir.as_ref(), compat, &[flag], via_cfg, scope, |u| {
+                    let p_before = u.at(after(via_cfg, "void keep1();")).unwrap();
+                    assert_eq!(u.name(Some(p_before.opening)), Some("legacy"));
+                    let at_other = u.at(before(via_cfg, "void other();"));
+                    assert!(
+                        matches!(at_other, Err(R::ConditionalArmChangesScope { .. })),
+                        "via_cfg {compat} {scope:?} {flag}: expected refusal, got {at_other:?}"
+                    );
+                });
+            }
+        }
+    }
+
+    // 3. `#undef` / redefine-empty variant: live `BEGIN_V` opens `inner`,
+    //    skipped `#ifdef ALT` undefines and redefines empty.
+    let undef_redef = "\
+#define BEGIN_V namespace inner {
+#define END_V }
+#ifdef ALT
+#undef BEGIN_V
+#undef END_V
+#define BEGIN_V
+#define END_V
+#endif
+namespace legacy {
+void keep1();
+BEGIN_V
+void other();
+END_V
+}
+";
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), undef_redef, &["-UALT"]);
+        compile_with_clang(cc, dir.as_ref(), undef_redef, &["-DALT"]);
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for flag in ["-UALT", "-DALT"] {
+                with_front_end(dir.as_ref(), compat, &[flag], undef_redef, scope, |u| {
+                    let p_before = u.at(after(undef_redef, "void keep1();")).unwrap();
+                    assert_eq!(u.name(Some(p_before.opening)), Some("legacy"));
+                    let at_other = u.at(before(undef_redef, "void other();"));
+                    assert!(
+                        matches!(at_other, Err(R::ConditionalArmChangesScope { .. })),
+                        "undef_redef {compat} {scope:?} {flag}: expected refusal, got {at_other:?}"
+                    );
+                });
+            }
+        }
+    }
+
+    // 4. Included `open.inc` / `close.inc` inside `namespace legacy {`.
+    std::fs::write(dir.join("open.inc"), "#ifdef ALT\nnamespace shifted {\n#endif\n").unwrap();
+    std::fs::write(dir.join("close.inc"), "#ifdef ALT\n}\n#endif\n").unwrap();
+    let inc_inside_ns = "\
+namespace legacy {
+void keep1();
+#include \"open.inc\"
+void other();
+#include \"close.inc\"
+}
+";
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), inc_inside_ns, &["-UALT"]);
+        compile_with_clang(cc, dir.as_ref(), inc_inside_ns, &["-DALT"]);
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(dir.as_ref(), compat, &["-UALT"], inc_inside_ns, scope, |u| {
+                let p_before = u.at(before(inc_inside_ns, "#include \"open.inc\"")).unwrap();
+                assert_eq!(u.name(Some(p_before.opening)), Some("legacy"));
+                let at_other = u.at(before(inc_inside_ns, "void other();"));
+                let Err(R::ConditionalArmChangesScope { chain, arm }) = at_other else {
+                    panic!(
+                        "inc_inside_ns {compat} {scope:?}: expected ConditionalArmChangesScope, got {at_other:?}"
+                    );
+                };
+                let open_file = u.file("open.inc");
+                assert_eq!(u.sm.offset_of(u.pp.cond(chain).hash).map(|(f, _)| f), Some(open_file));
+                assert_eq!(u.sm.offset_of(u.pp.cond(arm).hash).map(|(f, _)| f), Some(open_file));
+            });
+            with_front_end(dir.as_ref(), compat, &["-DALT"], inc_inside_ns, scope, |u| {
+                let p_before = u.at(after(inc_inside_ns, "void keep1();")).unwrap();
+                assert_eq!(u.name(Some(p_before.opening)), Some("legacy"));
+                assert_eq!(
+                    u.at(before(inc_inside_ns, "void other();")),
+                    Err(R::OpeningSpansFiles),
+                    "inc_inside_ns -DALT {compat} {scope:?}"
+                );
+            });
+        }
+    }
+
+    // 5. Mirror case: includer wraps `#include "body.h"` in `#ifdef ALT namespace shifted { #endif`.
+    let body_src = "void a();\nvoid b();\n";
+    std::fs::write(dir.join("body.h"), body_src).unwrap();
+    let includer_wraps = "\
+#ifdef ALT
+namespace shifted {
+#endif
+#include \"body.h\"
+#ifdef ALT
+}
+#endif
+";
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), includer_wraps, &["-UALT"]);
+        compile_with_clang(cc, dir.as_ref(), includer_wraps, &["-DALT"]);
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(dir.as_ref(), compat, &["-UALT"], includer_wraps, scope, |u| {
+                let body_file = u.file("body.h");
+                let res = u.check(body_file, before(body_src, "void b();"));
+                let Err(R::ConditionalArmChangesScope { chain, .. }) = res else {
+                    panic!(
+                        "includer_wraps {compat} {scope:?}: expected ConditionalArmChangesScope, got {res:?}"
+                    );
+                };
+                assert_eq!(u.sm.offset_of(u.pp.cond(chain).hash).map(|(f, _)| f), Some(u.main));
+            });
+            with_front_end(dir.as_ref(), compat, &["-DALT"], includer_wraps, scope, |u| {
+                let body_file = u.file("body.h");
+                assert_eq!(
+                    u.check(body_file, before(body_src, "void b();")),
+                    Err(R::OpeningSpansFiles),
+                    "includer_wraps -DALT {compat} {scope:?}"
+                );
+            });
+        }
+    }
+
+    // 6. Neutral included headers (include-guarded and `#pragma once`, even
+    //    included twice) MUST still certify.
+    std::fs::write(
+        dir.join("neutral_guard.h"),
+        "#ifndef NEUTRAL_GUARD_H\n#define NEUTRAL_GUARD_H\nvoid g_decl();\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("neutral_once.h"), "#pragma once\nvoid o_decl();\n").unwrap();
+    let neutral_includes = "\
+#include \"neutral_guard.h\"
+#include \"neutral_guard.h\"
+#include \"neutral_once.h\"
+#include \"neutral_once.h\"
+namespace legacy {
+void target();
+}
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &[],
+            neutral_includes,
+            PpRecordScope::Structure,
+            |u| {
+                let p = u.at(before(neutral_includes, "void target();")).unwrap();
+                assert_eq!(u.name(Some(p.opening)), Some("legacy"));
+            },
+        );
+    }
+
+    // 7. Snapshot-restored PCH prefixes:
+    //    (a) prefix defines `PCH_BEGIN` as `namespace from_pch {` under ALT
+    //        (empty under `#else`), tail expands `PCH_BEGIN` live;
+    //    (b) prefix itself has `#ifdef ALT namespace hdr_shifted { #endif`.
+    let pch_macro_prefix = "\
+#ifdef ALT
+#define PCH_BEGIN namespace from_pch {
+#define PCH_END }
+#else
+#define PCH_BEGIN
+#define PCH_END
+#endif
+";
+    let pch_macro_tail = "\
+namespace consumer {
+void before_macro();
+PCH_BEGIN
+void after_macro();
+PCH_END
+}
+";
+    let pch_chain_prefix = "\
+#ifdef ALT
+namespace hdr_shifted {
+#endif
+";
+    let pch_chain_tail = "\
+void tail_decl();
+#ifdef ALT
+}
+#endif
+";
+    for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+        // (a) PCH macro hazard expanded live in tail.
+        let sm = SourceManager::new();
+        let interner = Arc::new(Interner::new());
+        let pre_f = sm.add_virtual("pre_macro.h", pch_macro_prefix.to_owned()).unwrap();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let mut po = PpOptions::new(Std::Cxx20);
+        po.pp_record = true;
+        po.pp_record_scope = scope;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, po);
+        pp.enter_main_file(pre_f);
+        while !pp.next().is_eof() {}
+        pp.end_main_file().unwrap();
+
+        let mut w = kiln_snap::Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let mut r = kiln_snap::Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Arc<Interner> = r.get().unwrap();
+        let sink2 = MemorySink::new();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), sink2.clone());
+        let mut po2 = PpOptions::new(Std::Cxx20);
+        po2.pp_record = true;
+        po2.pp_record_scope = scope;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, po2);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), kiln_pp::RecordCarry::Restored);
+        r.finish().unwrap();
+
+        let tail_f = sm2.add_virtual("tail.cpp", pch_macro_tail.to_owned()).unwrap();
+        pp2.enter_next_main_file(tail_f).unwrap();
+        let parse_opts = ParseOptions { std: Std::Cxx20, decl_extents: true, ..Default::default() };
+        let (tu, pp2) = kiln_parse::parse_preprocessed(
+            pp2,
+            Arc::clone(&interner2),
+            &engine2,
+            Target::for_arch(Arch::X86_64),
+            &parse_opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine2.error_count(), 0, "{:?}", sink2.take());
+        let rec = pp2.record().unwrap();
+        assert!(
+            placement_admissible(
+                &tu.ast,
+                &sm2,
+                rec,
+                tail_f,
+                u32::try_from(after(pch_macro_tail, "void before_macro();")).unwrap(),
+            )
+            .is_ok(),
+            "pch_macro {scope:?}: before PCH_BEGIN must certify"
+        );
+        let after_macro = placement_admissible(
+            &tu.ast,
+            &sm2,
+            rec,
+            tail_f,
+            u32::try_from(before(pch_macro_tail, "void after_macro();")).unwrap(),
+        );
+        assert!(
+            matches!(after_macro, Err(R::ConditionalArmChangesScope { .. })),
+            "pch_macro {scope:?}: after PCH_BEGIN must refuse, got {after_macro:?}"
+        );
+
+        // (b) PCH prefix with its own non-neutral conditional chain.
+        let sm = SourceManager::new();
+        let interner = Arc::new(Interner::new());
+        let pre_f = sm.add_virtual("pre_chain.h", pch_chain_prefix.to_owned()).unwrap();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let mut po = PpOptions::new(Std::Cxx20);
+        po.pp_record = true;
+        po.pp_record_scope = scope;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, po);
+        pp.enter_main_file(pre_f);
+        while !pp.next().is_eof() {}
+        pp.end_main_file().unwrap();
+
+        let mut w = kiln_snap::Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let mut r = kiln_snap::Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Arc<Interner> = r.get().unwrap();
+        let sink2 = MemorySink::new();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), sink2.clone());
+        let mut po2 = PpOptions::new(Std::Cxx20);
+        po2.pp_record = true;
+        po2.pp_record_scope = scope;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, po2);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), kiln_pp::RecordCarry::Restored);
+        r.finish().unwrap();
+
+        let tail_f = sm2.add_virtual("tail_chain.cpp", pch_chain_tail.to_owned()).unwrap();
+        pp2.enter_next_main_file(tail_f).unwrap();
+        let (tu, pp2) = kiln_parse::parse_preprocessed(
+            pp2,
+            Arc::clone(&interner2),
+            &engine2,
+            Target::for_arch(Arch::X86_64),
+            &parse_opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine2.error_count(), 0, "{:?}", sink2.take());
+        let rec = pp2.record().unwrap();
+        let at_tail = placement_admissible(
+            &tu.ast,
+            &sm2,
+            rec,
+            tail_f,
+            u32::try_from(before(pch_chain_tail, "void tail_decl();")).unwrap(),
+        );
+        assert!(
+            matches!(at_tail, Err(R::ConditionalArmChangesScope { .. })),
+            "pch_chain {scope:?}: tail position must refuse, got {at_tail:?}"
         );
     }
 }

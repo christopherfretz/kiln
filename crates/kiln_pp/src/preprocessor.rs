@@ -2001,6 +2001,14 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.lex_inner(false).expect("lex_inner(false) always yields a token")
     }
 
+    #[inline]
+    fn note_undefined_ident(&mut self, s: Symbol, loc: Loc) {
+        if self.rec_scratch_depth > 0 {
+            self.rec_scratch_left(loc, s, None);
+        }
+        self.check_live_scope_macro_mention(s, loc);
+    }
+
     /// Core of [`Self::lex`]. When `yield_markers` is true (only at the top
     /// level of [`Self::next_item_kept`]), returns `None` as soon as a
     /// directive, `_Pragma`, or file exit queues a marker, so pragma
@@ -2047,10 +2055,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                     Some(t) => return Some(t),
                                     None => continue,
                                 }
-                            } else if self.rec_scratch_depth > 0
-                                && !t.pf.contains(crate::tok::PpFlags::NO_EXPAND)
-                            {
-                                self.rec_scratch_left(t.tok.span.lo, s, None);
+                            }
+                            if !t.pf.contains(crate::tok::PpFlags::NO_EXPAND) {
+                                self.note_undefined_ident(s, t.tok.span.lo);
                             }
                             self.shadow_mention(s, t.tok.span.lo);
                         }
@@ -2093,9 +2100,8 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                         Some(t) => return Some(t),
                                         None => continue,
                                     }
-                                } else if self.rec_scratch_depth > 0 {
-                                    self.rec_scratch_left(t.span.lo, s, None);
                                 }
+                                self.note_undefined_ident(s, t.span.lo);
                                 self.shadow_mention(s, t.span.lo);
                             }
                             return Some(PpTok::new(t));

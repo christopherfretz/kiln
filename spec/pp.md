@@ -1493,12 +1493,27 @@ skipped arms and `None` for live (`Taken`), `#endif`, or stray rows.
 summarize the unread arms of `c`'s conditional chain (`Unknown` for stray
 or unterminated chains). `PpRecord::cond_openers_in(span)` returns live
 conditional openers whose `#` lies in `span` in `O(log n + k)` via the
-cached conditional index. Non-neutral rows (`cond_scope_non_neutral`) and
-hazardous skipped `#define` names (`skipped_scope_macros`) are stored
-sparsely on `PpRecord`, preserved when narrowing `Full` to `Structure`,
-validated on snapshot restore, and printed on non-neutral `cond` lines of
-`-fkiln-dump-pp-record` as `scope changes(<opens>,<closes>)@<lo>..<hi>` or
-`scope unknown`.
+cached conditional index, and `PpRecord::entered_inclusions_in(sm, span)`
+returns entered inclusions whose directive expansion location lies in
+`span`.
+
+When a skipped arm `#define`s a macro with a scope-affecting replacement
+list, or `#undef`s / redefines any macro, or a live conditional arm
+`#define`s a scope-affecting macro or `#undef`s / replaces a previously
+scope-affecting macro (outside an include guard), subsequent live macro
+expansions (empty or non-empty) or unexpanded mentions of such macros are
+recorded as `ScopeMacroHazard { use_loc, chain, arm }`
+(`PpRecord::scope_macro_hazards()`, `PpRecord::first_scope_macro_hazard_in(span)`).
+`PpRecord::prefix_main_files()` preserves prior main files replaced by
+`Preprocessor::enter_next_main_file`.
+
+Non-neutral rows (`cond_scope_non_neutral`), conditional scope-macro
+alterations (`cond_scope_macros`), live scope-macro hazards
+(`scope_macro_hazards`), and `prefix_main_files` are stored sparsely on
+`PpRecord`, preserved when narrowing `Full` to `Structure`, validated on
+snapshot restore, and printed in `-fkiln-dump-pp-record` as
+`scope changes(<opens>,<closes>)@<lo>..<hi>` / `scope unknown` on
+non-neutral `cond` lines and `scope-macro-use <loc> chain <chain> arm <arm>`.
 
 **Guards and `#pragma once`.** `is_guard()` marks the opener whose macro
 is kiln's controlling macro for the file (the multiple-include
