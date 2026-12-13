@@ -205,6 +205,7 @@ fn retained_alias_and_qualifier_heads_report_their_winning_scope() {
                 let qualifier = (role != RefRole::NamespaceAlias)
                     .then(|| name_row(fe, &source, head, "yaml", RefRole::Nns));
                 let node = name_row(fe, &source, "Node *old;", "Node", RefRole::Type);
+                let moved_row = name_row(fe, &source, "Moved *moved;", "Moved", RefRole::Type);
                 let old_path =
                     ["legacy", "yaml"].map(|name| fe.ast.symbols().intern(name)).to_vec();
 
@@ -242,6 +243,13 @@ fn retained_alias_and_qualifier_heads_report_their_winning_scope() {
                             ambiguous: false,
                             nominations: vec![names.binding(names.yaml, names.retained_directive)],
                         }],
+                        "{context}"
+                    );
+                    let moved_binding = pair.retained_namespace_lookup(moved_row).expect(&context);
+                    assert_eq!(moved_binding.components[0].nominees, [NsRef::New(0)], "{context}");
+                    assert_eq!(
+                        moved_binding.rooted_retained,
+                        Err(RequalReason::QualifierUnstable),
                         "{context}"
                     );
                     let expected = if guard.is_some() {

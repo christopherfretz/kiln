@@ -170,6 +170,9 @@ pub(super) fn retained_namespace_lookup(
     }
     let rooted_retained = (|| {
         if unqualified_member {
+            if !matches!(expected, NsRef::Real(_)) {
+                return Err(R::QualifierUnstable);
+            }
             return respell_admissible(session, id, 0, expected, true);
         }
         let rooted = lookup.path(expected).map_err(lookup_refusal)?.ok_or(R::NotNamespaceMember)?;
