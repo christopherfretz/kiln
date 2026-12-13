@@ -604,8 +604,14 @@ int use() { return legacy::var<int> - 2; }
     let file_scope = in_namespace
         .replace("template int var<int>;\n", "")
         .replace("int use()", "template int legacy::var<int>;\nint use()");
+    let retargeted = "namespace legacy { int keep = 1; }
+namespace acme { template<class T> int var = 2; }
+namespace legacy { int tail = 3; }
+template int ::acme::var<int>;
+int main() { return ::acme::var<int> - 2; }
+";
     for compat in ["19", "22"] {
-        for (src, directive_prefix, read_path) in
+        for (src, directive_prefix, rooted_path) in
             [(in_namespace, 0, Err(R::QualifierUnstable)), (&file_scope, 1, Ok("acme".to_owned()))]
         {
             let sources = Sources::new("", src);
@@ -621,15 +627,13 @@ int use() { return legacy::var<int> - 2; }
                 let s = session(fe, src, plan).unwrap();
                 assert!(s.unplaced_members().is_empty(), "c{compat}: {src}");
                 let inst = row_at(fe, src, "var<int>;", RefRole::SpecTarget);
-                assert_eq!(
-                    rooted(fe, &s, inst, directive_prefix),
-                    Err(R::QualifierUnstable),
-                    "c{compat}: {src}"
-                );
+                assert_eq!(as_written(fe, &s, inst), Err(R::QualifierUnstable), "c{compat}: {src}");
+                assert_eq!(rooted(fe, &s, inst, directive_prefix), rooted_path, "c{compat}: {src}");
                 let read = row_at(fe, src, "var<int> -", RefRole::Expr);
-                assert_eq!(rooted(fe, &s, read, 1), read_path, "c{compat}: {src}");
+                assert_eq!(rooted(fe, &s, read, 1), rooted_path, "c{compat}: {src}");
             });
         }
+        clang(&Sources::new("", &file_scope), compat, retargeted, None);
     }
 }
 
