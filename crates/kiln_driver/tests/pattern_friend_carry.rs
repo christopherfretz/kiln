@@ -1016,3 +1016,118 @@ fn private_module_fragment_declarations_join_first_declaration_friends() {
         }
     }
 }
+
+fn check_qualified_pattern_friends(cl: &[String], label: &str) {
+    let r = run_front_end("kiln++", cl, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        assert_chains_untouched(ast, label);
+        let first_f = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                    && written(ast, d)
+                    && !ast.is_pattern_friend_link(d)
+                    && {
+                        let mut s = String::new();
+                        AstNames::new(ast).write_decl_name(d, true, &mut s);
+                        s == "n::f"
+                    }
+            })
+            .expect("namespace n::f");
+        let pat_friends: Vec<_> = ast
+            .decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend && written(ast, d))
+            .collect();
+        assert_eq!(pat_friends.len(), 3, "{label}: 3 pattern friends");
+        for fd in pat_friends {
+            let kiln_ast::decl::FriendTarget::Decl(t) = ast.decls.friend_target(fd) else {
+                panic!("{label}: expected FriendTarget::Decl");
+            };
+            assert_eq!(ast.first(t), first_f, "{label}: first");
+            assert_eq!(ast.entity_key(t), first_f, "{label}: entity_key");
+            assert!(ast.is_pattern_friend_link(t), "{label}: is_pattern_friend_link");
+            assert_eq!(
+                ast.friend_entity(fd),
+                FriendEntity::Redeclares(first_f),
+                "{label}: friend_entity"
+            );
+        }
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0, "{label}: {:?}", r.first_error);
+}
+
+/// `[temp.friend]/1`, `[dcl.meaning]/1` (WP-5193): qualified pattern friend
+/// function templates (`n::f(U)`, `::n::f(U)`) carry their off-chain link
+/// (`first`, `entity_key`, `is_pattern_friend_link`, `FriendEntity::Redeclares`)
+/// identically through a PCH snapshot and a module BMI.
+#[test]
+fn qualified_pattern_friend_template_carries_across_pch_and_module() {
+    let body = "\
+namespace n {
+  template <class T> int f(T);
+  template <class T> struct S {
+    template <class U> friend int f(U);
+    template <class U> friend int n::f(U);
+    template <class U> friend int ::n::f(U);
+  };
+}
+";
+    let dir = scratch("pattern-friend-qual-carry");
+    std::fs::write(dir.join("h.h"), format!("#pragma once\n{body}")).unwrap();
+    std::fs::write(dir.join("use.cpp"), "n::S<int> s;\n").unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module qpf;\nexport {body}")).unwrap();
+    std::fs::write(dir.join("use_m.cpp"), "import qpf;\nn::S<int> s;\n").unwrap();
+    let h = dir.join("h.h");
+    let use_cpp = dir.join("use.cpp");
+    let use_m = dir.join("use_m.cpp");
+    let pcm = dir.join("qpf.pcm");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        check_qualified_pattern_friends(
+            &args(&[
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-include",
+                h.to_str().unwrap(),
+                use_cpp.to_str().unwrap(),
+            ]),
+            &format!("direct {compat}"),
+        );
+        let (code, err) =
+            kiln(&dir, &["-std=c++20", compat, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        assert_eq!(code, 0, "pch build {compat}: {err}");
+        let dump = |prefix: &[&str]| {
+            let flags = [
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-dump-friend-bindings",
+                "-fdump-ast=ids,all-files",
+            ];
+            let (code, out, err) = kiln_out(&dir, &[&flags[..], prefix, &["use.cpp"]].concat());
+            assert_eq!(code, 0, "pch dump {compat} {prefix:?}: {err}");
+            (out, err)
+        };
+        let (included, _) = dump(&["-include", "h.h"]);
+        let (restored, err) = dump(&["-include-pch", "h.pch"]);
+        assert!(err.contains("snapshot-timing: restore"), "pch restore {compat}: {err}");
+        assert_eq!(restored, included, "pch diff {compat}");
+        for (kind, image) in [("-fkiln-bmi-kind=1", false), ("-fkiln-bmi-kind=2", true)] {
+            let mut flags = vec!["-std=c++20", compat, kind];
+            if image {
+                flags.push("-fkiln-bmi-image");
+            }
+            let (code, err) =
+                kiln(&dir, &[&flags[..], &["--precompile", "m.cppm", "-o", "qpf.pcm"]].concat());
+            assert_eq!(code, 0, "bmi build {compat} {kind}: {err}");
+            let mflag = format!("-fmodule-file=qpf={}", pcm.to_str().unwrap());
+            check_qualified_pattern_friends(
+                &args(&[&flags[..], &["-fsyntax-only", &mflag, use_m.to_str().unwrap()]].concat()),
+                &format!("bmi {compat} {kind}"),
+            );
+        }
+    }
+}

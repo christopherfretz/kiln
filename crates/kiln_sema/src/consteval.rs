@@ -215,6 +215,23 @@ pub(crate) struct SavedImm {
     immediate: Option<u32>,
 }
 
+/// How a function interacts with P2564 immediate escalation ([expr.const]/18-20).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EscClass {
+    /// Not immediate-escalating: a non-constant immediate invocation in the
+    /// body is an error ([expr.const]/19).
+    No,
+    /// Immediate-escalating: a non-constant immediate invocation promotes the
+    /// function to an immediate function ([expr.const]/20.3).
+    Promote,
+    /// Non-`constexpr` comparison operator defaulted after its first
+    /// declaration: accepts a non-constant immediate invocation in its
+    /// synthesized body and records the reason (for used-before-defined
+    /// diagnostics), without promoting the function to an immediate function,
+    /// matching clang 19 and 22.
+    Tolerate,
+}
+
 impl Sema<'_, '_> {
     /// Whether `f` is an immediate function: `consteval`, or escalated
     /// ([expr.const]/20).
@@ -224,33 +241,64 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Whether `f` is an immediate-escalating function ([expr.const]/18):
-    /// a lambda call operator, a defaulted special member function, or a
-    /// specialization of a templated constexpr function, none declared
-    /// `consteval`.
-    pub(crate) fn is_immediate_escalating(&self, f: DeclId) -> bool {
-        let Some(x) = self.ast.decls.function(f) else { return false };
-        match x.spec.constexpr_kind() {
-            ConstexprKind::Consteval => false,
-            _ if self.is_lambda_call_op(f) => true,
-            _ if x.spec.defaulted() != Defaulted::No => true,
-            ConstexprKind::Constexpr => {
-                self.ast.spec_info(f).is_some_and(|(_, s)| {
-                    matches!(
-                        s.kind,
-                        SpecKind::ImplicitInstantiation
-                            | SpecKind::ExplicitInstantiationDeclaration
-                            | SpecKind::ExplicitInstantiationDefinition
-                    )
-                }) || self.ast.member_spec_info(f).is_some()
-                    || self.ast.templates.instantiated_from_map(f).is_some()
-                    // A function template being defined (its pattern); not
-                    // a member of a class template's pattern (clang's
-                    // `TK_NonTemplate`), whose instantiations escalate.
-                    || self.ast.described_template(self.ast.first(f)).is_some()
-            }
-            ConstexprKind::None => false,
+    /// How `f` interacts with P2564 immediate escalation ([expr.const]/18-20).
+    ///
+    /// 1. `consteval` -> `No`.
+    /// 2. Lambda call operator -> `Promote` ([expr.const]/18.1).
+    /// 3. Defaulted comparison operator (`is_defaulted_cmp`): `constexpr` or
+    ///    defaulted on its first declaration -> `Promote`; otherwise (non-`constexpr`
+    ///    and defaulted after its first declaration, including instantiated
+    ///    out-of-line defaulted comparisons) -> `Tolerate`.
+    /// 4. Defaulted special member (`spec.defaulted() != Defaulted::No`: implicit,
+    ///    in-class `= default`, or non-template out-of-line `= default`) ->
+    ///    `Promote` ([expr.const]/18.2).
+    /// 5. `constexpr` and templated -> `Promote` ([expr.const]/18.3).
+    /// 6. Anything else (including an instantiated non-`constexpr` out-of-line
+    ///    defaulted special member of a class template) -> `No`.
+    fn escalation_class(&self, f: DeclId) -> EscClass {
+        let Some(x) = self.ast.decls.function(f) else { return EscClass::No };
+        if x.spec.constexpr_kind() == ConstexprKind::Consteval {
+            return EscClass::No;
         }
+        if self.is_lambda_call_op(f) {
+            return EscClass::Promote;
+        }
+        if self.is_defaulted_cmp(f) {
+            return if x.spec.constexpr_kind() == ConstexprKind::Constexpr
+                || self.fn_spec(self.ast.first(f)).defaulted() != Defaulted::No
+            {
+                EscClass::Promote
+            } else {
+                EscClass::Tolerate
+            };
+        }
+        if x.spec.defaulted() != Defaulted::No {
+            return EscClass::Promote;
+        }
+        if x.spec.constexpr_kind() == ConstexprKind::Constexpr
+            && (self.ast.spec_info(f).is_some_and(|(_, s)| {
+                matches!(
+                    s.kind,
+                    SpecKind::ImplicitInstantiation
+                        | SpecKind::ExplicitInstantiationDeclaration
+                        | SpecKind::ExplicitInstantiationDefinition
+                )
+            }) || self.ast.member_spec_info(f).is_some()
+                || self.ast.templates.instantiated_from_map(f).is_some()
+                // A function template being defined (its pattern); not
+                // a member of a class template's pattern (clang's
+                // `TK_NonTemplate`), whose instantiations escalate.
+                || self.ast.described_template(self.ast.first(f)).is_some())
+        {
+            return EscClass::Promote;
+        }
+        EscClass::No
+    }
+
+    /// Whether `f` is an immediate-escalating function ([expr.const]/18):
+    /// `Promote` or `Tolerate` per [`Sema::escalation_class`].
+    pub(crate) fn is_immediate_escalating(&self, f: DeclId) -> bool {
+        self.escalation_class(f) != EscClass::No
     }
 
     /// Whether the expression being built is in an immediate function
@@ -950,9 +998,9 @@ impl Sema<'_, '_> {
         match escalating {
             Some(g) => {
                 let why = Escalation {
-                    loc: at,
+                    loc: self.escalation_call_loc(c),
                     callee: f,
-                    call: true,
+                    call: !self.is_operator_call_expr(c),
                     default_init: None,
                     written: false,
                     consteval_only: None,
@@ -1023,9 +1071,9 @@ impl Sema<'_, '_> {
         match escalating {
             Some(g) => {
                 let why = Escalation {
-                    loc: at,
+                    loc: self.escalation_call_loc(call),
                     callee: f,
-                    call: true,
+                    call: !self.is_operator_call_expr(call),
                     default_init: None,
                     written: false,
                     consteval_only: None,
@@ -1161,7 +1209,6 @@ impl Sema<'_, '_> {
         let mut imm_leaf = None;
         for inv in found {
             let c = inv.c;
-            let at = self.begin_loc(c);
             // An early result was recorded (and kept) where it was found.
             let r = if let Some((_, r)) = early.next_if(|&(x, _)| x == c) {
                 r
@@ -1184,25 +1231,17 @@ impl Sema<'_, '_> {
             let (site_decl, site_loc) = self.default_inv_site(inv, decl, loc);
             match escalating {
                 Some(g) => {
-                    let why = if ctor {
-                        let loc = self.ast.decls.get(g).loc();
-                        Escalation {
-                            loc,
-                            callee,
-                            call: true,
-                            default_init: Some(decl),
-                            written: false,
-                            consteval_only: None,
-                        }
-                    } else {
-                        Escalation {
-                            loc: at,
-                            callee,
-                            call: true,
-                            default_init: None,
-                            written: false,
-                            consteval_only: None,
-                        }
+                    let why = Escalation {
+                        loc: if ctor {
+                            self.ast.decls.get(g).loc()
+                        } else {
+                            self.escalation_call_loc(c)
+                        },
+                        callee,
+                        call: !self.is_operator_call_expr(c),
+                        default_init: ctor.then_some(decl),
+                        written: false,
+                        consteval_only: None,
                     };
                     self.escalate(g, why);
                     return false;
@@ -1820,12 +1859,12 @@ impl Sema<'_, '_> {
                         self.mark_immediate_escalating(self.ast.exprs.operand(c));
                         let (loc, field, written) = match member_init {
                             Some((f, w)) => (self.ast.decls.get(g).loc(), Some(f), w),
-                            None => (self.begin_loc(c), None, false),
+                            None => (self.escalation_call_loc(c), None, false),
                         };
                         let why = Escalation {
                             loc,
                             callee,
-                            call: true,
+                            call: !self.is_operator_call_expr(c),
                             default_init: field,
                             written,
                             consteval_only: None,
@@ -2116,9 +2155,92 @@ impl Sema<'_, '_> {
         self.escalate(g, why);
     }
 
+    /// Whether `e` (or the expression under its `ConstantExpr` wrapper) is
+    /// a `CXXOperatorCallExpr`: clang `DiagnoseImmediateEscalatingReason`
+    /// finds an overloaded operator call (including lambda closure calls and
+    /// synthesized `operator==` comparisons) through its `DeclRefExpr`
+    /// callee and reports "evaluates the address of".
+    fn is_operator_call_expr(&self, e: ExprId) -> bool {
+        let inner = match self.ast.exprs.get(e).kind() {
+            ExprKind::ConstantExpr => self.ast.exprs.operand(e),
+            _ => e,
+        };
+        self.ast.exprs.get(inner).kind() == ExprKind::CXXOperatorCallExpr
+    }
+
+    /// Location of the escalation reason note for immediate invocation `c`:
+    /// for a `CXXOperatorCallExpr` other than `operator()` / `operator[]`
+    /// (which clang locates at the object expression's begin), clang points
+    /// at the operator token.
+    fn escalation_call_loc(&self, c: ExprId) -> Loc {
+        let inner = match self.ast.exprs.get(c).kind() {
+            ExprKind::ConstantExpr => self.ast.exprs.operand(c),
+            _ => c,
+        };
+        if self.ast.exprs.get(inner).kind() == ExprKind::CXXOperatorCallExpr
+            && !matches!(
+                self.ast.exprs.operator_call_op(inner),
+                kiln_ast::names::OverloadedOperator::Call
+                    | kiln_ast::names::OverloadedOperator::Subscript
+            )
+        {
+            return self.ast.exprs.get(inner).loc();
+        }
+        self.begin_loc(c)
+    }
+
     fn escalate(&mut self, g: DeclId, why: Escalation) {
-        self.ast.decls.mark_function(g, FnSpec::new().with_escalated(true));
+        let class = self.escalation_class(g);
+        if class == EscClass::No {
+            return;
+        }
+        let first = self.ast.first(g);
         self.imm.reasons.entry(g).or_insert(why);
+        if first != g {
+            self.imm.reasons.entry(first).or_insert(why);
+        }
+        if class == EscClass::Tolerate {
+            return;
+        }
+        self.ast.decls.mark_function(g, FnSpec::new().with_escalated(true));
+        if first != g {
+            self.ast.decls.mark_function(first, FnSpec::new().with_escalated(true));
+        }
+    }
+
+    /// [expr.const]/18, clang `CheckImmediateEscalatingFunctionDefinition`:
+    /// an immediate-escalating function that was odr-used before it was
+    /// defined and then escalates to an immediate function is ill-formed,
+    /// reported at its first use with the definition and escalation reason
+    /// (WP-4977).
+    pub(crate) fn check_escalated_used_before_defined(&mut self, g: DeclId) {
+        let first = self.ast.first(g);
+        let escalated = self.fn_spec(g).escalated()
+            || (self.escalation_class(g) == EscClass::Tolerate
+                && self.imm.reasons.contains_key(&g));
+        if !escalated
+            || self.ast.described_template(first).is_some()
+            || !self.undefined_used_seen.contains(&first)
+            || !self.undefined_use_tracked(first)
+        {
+            return;
+        }
+        self.undefined_used_seen.remove(&first);
+        let Some(&(_, use_loc)) = self.undefined_used.iter().find(|&&(d, _)| d == first) else {
+            return;
+        };
+        let name = self.unqualified_decl_name(g);
+        let def_loc = self.ast.decls.get(g).loc();
+        let mut msg = self
+            .diag(DiagId::sema_immediate_fn_used_before_defined, use_loc)
+            .arg(name.clone())
+            .with_note(
+                self.diag(DiagId::note_entity_defined_here, def_loc).arg(format!("'{name}'")),
+            );
+        if let Some(note) = self.escalation_reason_note(g) {
+            msg = msg.with_note(note);
+        }
+        self.emit(msg);
     }
 
     /// "call to consteval function 'f' is not a constant expression",
@@ -2177,19 +2299,12 @@ impl Sema<'_, '_> {
             return None;
         }
         let why = self.imm.reasons.get(&f).copied()?;
-        // A constructor is named by its class's unqualified name.
         let is_ctor = |d: DeclId| self.ast.decls.get(d).kind() == DeclKind::CXXConstructor;
-        let name = |d: DeclId| {
-            if is_ctor(d) { self.unqualified_decl_name(d) } else { self.qualified_decl_name(d) }
-        };
+        let name = self.unqualified_decl_name(f);
         if let Some(ty) = why.consteval_only {
             return Some(
                 self.diag(DiagId::note_immediate_function_reason_consteval_only, why.loc)
-                    .arg(if self.is_lambda_call_op(f) {
-                        self.unqualified_decl_name(f)
-                    } else {
-                        name(f)
-                    })
+                    .arg(name)
                     .arg(u8::from(is_ctor(f)))
                     .arg(self.ty_arg(ty)),
             );
@@ -2197,7 +2312,7 @@ impl Sema<'_, '_> {
         Some(match why.default_init {
             Some(field) => self
                 .diag(DiagId::note_immediate_default_init_reason, why.loc)
-                .arg(self.unqualified_decl_name(f))
+                .arg(name)
                 .arg(u8::from(is_ctor(f)))
                 .arg(self.unqualified_decl_name(field))
                 .arg(u8::from(self.is_consteval_kind(why.callee)))
@@ -2207,11 +2322,7 @@ impl Sema<'_, '_> {
                 .arg(u8::from(why.call && !self.is_lambda_call_op(why.callee))),
             None => self
                 .diag(DiagId::note_immediate_function_reason, why.loc)
-                .arg(if self.is_lambda_call_op(f) {
-                    self.unqualified_decl_name(f)
-                } else {
-                    name(f)
-                })
+                .arg(name)
                 // clang names the callee unqualified, and finds a
                 // lambda's call operator through the `DeclRefExpr` of its
                 // closure call, so it "evaluates the address of" it

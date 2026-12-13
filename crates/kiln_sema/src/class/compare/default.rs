@@ -442,7 +442,15 @@ impl Sema<'_, '_> {
         }
         let (info, _) = self.analyze_cmp(f, k, rd, from, false);
         let first = self.ast.first(f) == f;
-        if !first {
+        // An out-of-line defaulted member of a class template relocates the
+        // specialization's sole `DeclId` to the out-of-line pattern, so check
+        // the pattern's first declaration as well.
+        let first_defaulted = first
+            && self
+                .ast
+                .instantiated_from(f)
+                .is_none_or(|p| self.fn_spec(self.ast.first(p)).defaulted() != Defaulted::No);
+        if !first_defaulted {
             if info.deleted {
                 let what = if implicit {
                     "the corresponding implicit 'operator==' for this defaulted 'operator<=>'"
@@ -458,7 +466,7 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 return true;
             }
-            if lex_is_record {
+            if !first && lex_is_record {
                 let d =
                     self.diag(DiagId::sema_defaulted_cmp_non_first_in_class, floc).arg(k.index());
                 let prev = self.ast.prev(f).unwrap_or(f);
@@ -519,7 +527,7 @@ impl Sema<'_, '_> {
             }
             self.emit(d);
         }
-        if first && ck == ConstexprKind::None && info.constexpr {
+        if first_defaulted && ck == ConstexprKind::None && info.constexpr {
             self.ast
                 .decls
                 .mark_function(f, FnSpec::new().with_constexpr_kind(ConstexprKind::Constexpr));
