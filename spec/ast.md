@@ -18124,7 +18124,8 @@ performs lookup or instantiates a declaration.
   the kinds of lookup still open at instantiation. This includes
   ordinary definition-time candidates for dependent operators
   (§18.13.6). A candidate with unavailable evidence has an explicit
-  error of its own.
+  error of its own. An open lookup can report no definition-time
+  candidates. An empty closed set does not give a binding.
 - `Unknown` means there is no usable binding, the origin is missing
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
@@ -18133,11 +18134,14 @@ A selected shadow takes precedence over alternative routes for the
 same entity. Some producers can omit the raw shadow, including type
 names such as elaborated type specifiers, type-valued qualifier
 components, mem-initializer names, operators, and ADL calls. For such a
-row with no recorded shadow the query requires complete, unambiguous
-route evidence that identifies a single origin for the winner. It
-answers `Unknown` without that evidence. Exact macro-spelled tokens use
-their written-reference IDs and the same evidence as file tokens.
-Inexact or unresolved entries answer `Unknown`.
+row, a base or template name, or a per-specialization row with no
+recorded shadow, the query requires complete, unambiguous route
+evidence that identifies a single origin for the winner. It answers
+`Unknown` without that evidence. A raw template candidate can match
+the specialization it produced. Two distinct concrete specializations
+do not match. Exact macro-spelled tokens use their written-reference
+IDs and the same evidence as file tokens. Inexact or unresolved entries
+answer `Unknown`.
 
 When ADL also finds the selected entity, `Selected` gives the ADL
 routes separately. For example, a recorded ordinary shadow and an

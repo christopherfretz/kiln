@@ -43,6 +43,8 @@ N::Item through_directive_nns;
 legacy::N qualified;
 struct legacy::N elaborated;
 struct Inherits : legacy::N { Inherits() : legacy::N{} {} };
+template<template<class> class> struct Take {};
+Take<legacy::Box> template_arg;
 legacy::N::Item nested;
 legacy::Box<int>::Item nested_template;
 #define FORWARD_NAME legacy::N
@@ -109,7 +111,9 @@ fn check_spelled_forwarders(fe: &FrontEnd<'_, '_>) {
         ("N through_directive", "N", RefRole::Type, &["version", "legacy"]),
         ("legacy::N qualified", "N", RefRole::Type, &["legacy"]),
         ("legacy::N elaborated", "N", RefRole::Type, &["legacy"]),
+        ("Inherits : legacy::N", "N", RefRole::Base, &["legacy"]),
         ("legacy::N{}", "N", RefRole::MemInit, &["legacy"]),
+        ("Take<legacy::Box>", "Box", RefRole::Template, &["legacy"]),
         ("legacy::N::Item nested", "N", RefRole::Nns, &["legacy"]),
         ("N::Item through_directive_nns", "N", RefRole::Nns, &["version", "legacy"]),
         ("legacy::Box<int>::Item nested_template", "Box", RefRole::Nns, &["legacy"]),
@@ -125,7 +129,7 @@ fn check_spelled_forwarders(fe: &FrontEnd<'_, '_>) {
     }
 }
 
-fn check_operator_routes(fe: &FrontEnd<'_, '_>) {
+fn check_operator_routes(fe: &FrontEnd<'_, '_>) -> Box<[u8]> {
     let id = at(fe, FORWARDERS, "return ~mode", "~", RefRole::Operator);
     let answer = using_declaration_routes(fe.ast, fe.sm, id, None);
     let UsingDeclarationRoutes::Definition { candidates, open } = answer else {
@@ -149,17 +153,41 @@ fn check_operator_routes(fe: &FrontEnd<'_, '_>) {
     assert_eq!(rows.len(), 1);
     let (binding, _) = selected(spec_using_declaration_routes(fe.ast, fe.sm, rows[0].0, None));
     assert_eq!(chain(fe, &binding), ["version", "legacy"]);
+    binding.entity_key
 }
 
 #[test]
 fn records_forwarders_for_each_written_binding() {
     let dir = scratch("using-routes");
     let path = dir.join("uses.cpp");
-    std::fs::write(&path, FORWARDERS).unwrap();
+    let direct = FORWARDERS
+        .replace("  using ::mason::operator~;\n", "")
+        .replace("    using ::legacy::operator~;\n", "");
     for compat in [19, 22] {
+        let mut operator_key = None;
+        std::fs::write(&path, FORWARDERS).unwrap();
         parse(&path, compat, |fe| {
             check_spelled_forwarders(fe);
-            check_operator_routes(fe);
+            operator_key = Some(check_operator_routes(fe));
+        });
+        std::fs::write(&path, &direct).unwrap();
+        parse(&path, compat, |fe| {
+            let pat = at(fe, &direct, "return ~mode", "~", RefRole::Operator);
+            let answer = using_declaration_routes(fe.ast, fe.sm, pat, None);
+            let UsingDeclarationRoutes::Definition { candidates, open } = answer else {
+                panic!("{answer:?}");
+            };
+            assert!(open.adl);
+            assert!(candidates.is_empty());
+
+            let id = at(fe, &direct, "~mason::One", "~", RefRole::Operator);
+            let (binding, adl) = selected(using_declaration_routes(fe.ast, fe.sm, id, None));
+            assert_eq!(binding.how, RefLookup::Adl);
+            assert!(binding.chain.is_empty());
+            assert_eq!(Some(binding.entity_key), operator_key);
+            let AdlUsingRoutes::Known(routes) = adl else { panic!("{adl:?}") };
+            assert_eq!(routes.len(), 1);
+            assert!(routes[0].chain.is_empty());
         });
     }
 }
@@ -285,5 +313,51 @@ fn follows_the_winner_when_direct_and_forwarded_names_are_both_visible() {
                 assert!(binding.chain.is_empty());
             });
         }
+    }
+}
+
+#[test]
+fn only_reports_known_origins_on_instantiated_expression_and_template_names() {
+    let dir = scratch("using-route-specialization");
+    let path = dir.join("uses.cpp");
+    let src = "
+struct Base {
+  template<class> struct Box {};
+  static constexpr int call(int) { return 3; }
+};
+struct Forward : Base { using Base::Box; using Base::call; };
+struct Direct : Base {};
+template<class T> constexpr auto use(T) {
+  typename T::template Box<int> local;
+  return T::call(1);
+}
+static_assert(use(Forward{}) == 3);
+static_assert(use(Direct{}) == 3);
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            for (phrase, name, role) in [
+                ("T::template Box<int>", "Box", RefRole::Template),
+                ("T::call(1)", "call", RefRole::Expr),
+            ] {
+                let id = at(fe, src, phrase, name, role);
+                let mut known = 0;
+                let mut missing_origin = 0;
+                for (spec, _) in fe.ast.written_refs.specs_of(id) {
+                    match spec_using_declaration_routes(fe.ast, fe.sm, spec, None) {
+                        UsingDeclarationRoutes::Selected { binding, .. } => {
+                            assert_eq!(chain(fe, &binding), ["Forward"]);
+                            known += 1;
+                        }
+                        UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin) => {
+                            missing_origin += 1;
+                        }
+                        other => panic!("{other:?}"),
+                    }
+                }
+                assert_eq!((known, missing_origin), (1, 1), "{phrase}");
+            }
+        });
     }
 }

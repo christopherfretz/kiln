@@ -107,6 +107,9 @@ pub fn using_declaration_routes(
         return UsingDeclarationRoutes::Unknown(UsingRouteUnknown::Ambiguous);
     }
     if let Some(set) = refs.found_at_definition(id) {
+        if set.is_closed() && set.is_empty() {
+            return UsingDeclarationRoutes::Unknown(UsingRouteUnknown::NoBinding);
+        }
         return UsingDeclarationRoutes::Definition {
             candidates: set.decls.iter().map(|d| query.binding(d.decl, d.found, set.how)).collect(),
             open: OpenDefinitionLookup {
@@ -116,7 +119,7 @@ pub fn using_declaration_routes(
             },
         };
     }
-    query.selected(row.entity, row.found, row.how, row.role, routes)
+    query.selected(row.entity, row.found, row.how, row.role, routes, false)
 }
 
 /// Read the binding of a particular per-specialization lookup row.
@@ -137,7 +140,8 @@ pub fn spec_using_declaration_routes(
     if entry.flags & REF_INEXACT != 0 || row.flags & REF_UNRESOLVED != 0 {
         return UsingDeclarationRoutes::Unknown(UsingRouteUnknown::NoBinding);
     }
-    RouteQuery { ast, sm, rename }.selected(row.entity, row.found, row.how, entry.role, row.routes)
+    RouteQuery { ast, sm, rename }
+        .selected(row.entity, row.found, row.how, entry.role, row.routes, true)
 }
 
 struct RouteQuery<'a> {
@@ -194,6 +198,7 @@ impl RouteQuery<'_> {
         how: RefLookup,
         role: RefRole,
         routes: Option<RouteSetId>,
+        specialization: bool,
     ) -> UsingDeclarationRoutes {
         use UsingDeclarationRoutes as R;
         let Some(entity) = entity.filter(|_| how != RefLookup::None) else {
@@ -202,7 +207,8 @@ impl RouteQuery<'_> {
         if self.ambiguous(routes) {
             return R::Unknown(UsingRouteUnknown::Ambiguous);
         }
-        let Some(found) = self.selected_origin(entity, found, how, role, routes) else {
+        let needs_route = specialization || self.may_have_lost_shadow(entity, how, role);
+        let Some(found) = self.selected_origin(entity, found, how, routes, needs_route) else {
             return R::Unknown(UsingRouteUnknown::MissingOrigin);
         };
         match self.binding(entity, found, how) {
@@ -216,11 +222,10 @@ impl RouteQuery<'_> {
         entity: DeclId,
         found: Option<DeclId>,
         how: RefLookup,
-        role: RefRole,
         routes: Option<RouteSetId>,
+        needs_route: bool,
     ) -> Option<DeclId> {
-        if found.is_some_and(|d| self.is_shadow(d)) || !self.may_have_lost_shadow(entity, how, role)
-        {
+        if found.is_some_and(|d| self.is_shadow(d)) || !needs_route {
             return Some(found.unwrap_or(entity));
         }
         // Some producers record the denoted declaration even where the
@@ -236,6 +241,8 @@ impl RouteQuery<'_> {
             || matches!(
                 role,
                 RefRole::Type
+                    | RefRole::Template
+                    | RefRole::Base
                     | RefRole::MemInit
                     | RefRole::Elaborated
                     | RefRole::UsingDecl
@@ -262,20 +269,22 @@ impl RouteQuery<'_> {
         if refs.route_flags_of(set) & (ROUTES_COMPLETE | ROUTES_AMBIGUOUS) != ROUTES_COMPLETE {
             return None;
         }
-        let key = |d| {
-            let target = ast.strip_shadow(d);
-            ast.first(
-                ast.spec_info(target)
-                    .map(|(_, spec)| spec.template)
-                    .or_else(|| ast.described_template(target))
-                    .unwrap_or(target),
-            )
-        };
-        let winner = key(entity);
+        let first = ast.first(ast.strip_shadow(entity));
+        let family = ast
+            .spec_info(first)
+            .map(|(_, spec)| ast.first(spec.template))
+            .or_else(|| ast.described_template(first).map(|t| ast.first(t)))
+            .unwrap_or(first);
         Some(refs.routes_of(set).iter().filter_map(move |route| {
             let is_adl =
                 matches!(route.kind, RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. });
-            (is_adl == adl && key(route.found) == winner).then_some(route.found)
+            if is_adl != adl {
+                return None;
+            }
+            let raw = ast.first(ast.strip_shadow(route.found));
+            let template_candidate = ast.spec_info(raw).is_none()
+                && ast.described_template(raw).map_or(raw, |t| ast.first(t)) == family;
+            (raw == first || template_candidate).then_some(route.found)
         }))
     }
 
