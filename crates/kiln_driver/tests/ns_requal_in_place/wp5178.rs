@@ -567,6 +567,79 @@ int d() { return 4; }
     }
 
     assert_non_inline_cxx20_and_moved_first_refuse(CXX20_SRC, MOVED_FIRST_SRC);
+    assert_enclosing_cut_non_inline_side_refuses();
+}
+
+fn assert_enclosing_cut_non_inline_side_refuses() {
+    // Cut inside the enclosing `legacy` opening puts a non-inline `namespace v1 {`
+    // first on the moved side (`acme::v1`) -> must refuse.
+    const ENCLOSING_MOVED_SRC: &str = "\
+namespace legacy { inline namespace v1 { int a() { return 1; } } }
+namespace legacy {
+int x() { return 0; }
+namespace v1 { int b() { return 2; } }
+}
+int use_b() { return legacy::b(); }
+";
+    // Opening #0 `inline namespace v1` wholly Moved and cut inside enclosing `legacy#1`
+    // leaves non-inline `namespace v1 {` first on the retained side (`legacy::v1`) -> must refuse.
+    const ENCLOSING_RETAINED_SRC: &str = "\
+namespace legacy { inline namespace v1 { int a() { return 1; } } }
+namespace legacy {
+namespace v1 { int c() { return 3; } }
+int x() { return 0; }
+}
+int use_c() { return legacy::c(); }
+";
+    let moved = Sources::new("", ENCLOSING_MOVED_SRC);
+    let retained = Sources::new("", ENCLOSING_RETAINED_SRC);
+    for compat in ["19", "22"] {
+        moved.check(compat, |fe| {
+            let ast = fe.ast;
+            let acme = ast.symbols().intern("acme");
+            let root1 = find_opening_by_name(fe, "legacy", 1);
+            let v1_1 = find_opening_by_name(fe, "v1", 1);
+            let cut = find_loc(fe, ENCLOSING_MOVED_SRC, "namespace v1 { int b()");
+            let err = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root1],
+                &[
+                    seg(root1, None, Some(cut), SplitSide::Retained),
+                    seg(root1, Some(cut), None, SplitSide::Moved),
+                ],
+                acme,
+                &[],
+            )
+            .unwrap_err();
+            assert_eq!(err.decl, Some(v1_1), "c{compat} enclosing cut moved non-inline");
+        });
+
+        retained.check(compat, |fe| {
+            let ast = fe.ast;
+            let acme = ast.symbols().intern("acme");
+            let root0 = find_opening_by_name(fe, "legacy", 0);
+            let root1 = find_opening_by_name(fe, "legacy", 1);
+            let v1_1 = find_opening_by_name(fe, "v1", 1);
+            let cut = find_loc(fe, ENCLOSING_RETAINED_SRC, "int x() { return 0; }");
+            let err = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root0, root1],
+                &[
+                    seg(root0, None, None, SplitSide::Moved),
+                    seg(root1, None, Some(cut), SplitSide::Retained),
+                    seg(root1, Some(cut), None, SplitSide::Moved),
+                ],
+                acme,
+                &[],
+            )
+            .unwrap_err();
+            assert_eq!(err.decl, Some(v1_1), "c{compat} enclosing cut retained non-inline");
+        });
+    }
 }
 
 fn assert_non_inline_cxx20_and_moved_first_refuse(cxx20_src: &str, moved_first_src: &str) {
