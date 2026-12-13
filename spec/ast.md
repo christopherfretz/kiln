@@ -12186,8 +12186,19 @@ The semantic name includes the named owner scopes, the declaration kind,
 module attachment and language linkage. A C-linkage name has the same domain
 across namespaces ([dcl.link]). Other function keys include their parameter
 types, variadic and object-parameter form, and any trailing requires-clause.
-Function templates also include their template head and return type
-([temp.over.link]). An unconstrained namespace friend instantiated from a
+Function templates also include their template head and declared return type
+([defns.signature.templ], [temp.over.link]). An explicit trailing return
+type uses the same canonical type encoding as a leading return type. A
+declared placeholder records its keyword (`auto` or `decltype(auto)`) and,
+when constrained, the concept's identity and its canonical arguments. The
+template pattern keeps that form when the body is parsed and when an
+instantiation deduces a concrete result ([dcl.spec.auto.general]). The
+encoding of dependent return expressions includes qualified identifiers
+with their qualifier, terminal name and any explicit template arguments.
+An alias return type may reach these expressions through its canonical
+underlying type. Function parameter references record their scope depth,
+position, pack flag and type. Unsupported expressions still make the key
+unavailable. An unconstrained namespace friend instantiated from a
 class template uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
 the class specialization as its pattern owner. A using-shadow also
