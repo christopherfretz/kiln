@@ -5,7 +5,7 @@ use kiln_ast::written_refs::{
     WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
-use kiln_sema::{NamespaceRename, decl_identity_key};
+use kiln_sema::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 use kiln_source::{SourceManager, Span};
 
 /// One definition-time candidate with both its target and its lookup origin.
@@ -79,6 +79,37 @@ pub fn definition_candidates(
     id: WrittenRefId,
     rename: Option<NamespaceRename<'_>>,
 ) -> Result<DefinitionCandidates, DefinitionCandidatesError> {
+    let key =
+        |d| decl_identity_key(ast, sm, d, rename).ok_or(DefinitionCandidatesError::Unkeyable(d));
+    collect_candidates(ast, id, |decl, found, how| {
+        let decl_key = key(decl)?;
+        let found_key = if decl == found { decl_key.clone() } else { key(found)? };
+        Ok(DefinitionCandidate { decl, found, how, decl_key, found_key })
+    })
+}
+
+/// Read definition-time candidates from the pre-edit parse, with their
+/// identities encoded under a checked selective namespace move.
+///
+/// # Errors
+///
+/// Returns `Unkeyable` when a candidate target or lookup origin has no key.
+pub fn definition_candidates_after_move(
+    movement: &DeclIdentityMove<'_>,
+    id: WrittenRefId,
+) -> Result<DefinitionCandidates, DeclIdentityMoveError> {
+    collect_candidates(movement.ast(), id, |decl, found, how| {
+        let decl_key = movement.entity_key(decl)?;
+        let found_key = movement.declaration_key(found)?;
+        Ok(DefinitionCandidate { decl, found, how, decl_key, found_key })
+    })
+}
+
+fn collect_candidates<E>(
+    ast: &Ast,
+    id: WrittenRefId,
+    candidate: impl Fn(DeclId, DeclId, RefLookup) -> Result<DefinitionCandidate, E>,
+) -> Result<DefinitionCandidates, E> {
     let refs = &ast.written_refs;
     let Some((_, row)) = refs.entry_id_at(id.index()) else {
         return Ok(DefinitionCandidates::None);
@@ -86,14 +117,6 @@ pub fn definition_candidates(
     if row.role != RefRole::Expr || row.flags & REF_INEXACT != 0 {
         return Ok(DefinitionCandidates::None);
     }
-    let key =
-        |d| decl_identity_key(ast, sm, d, rename).ok_or(DefinitionCandidatesError::Unkeyable(d));
-    let candidate = |decl, found, how| {
-        let decl_key = key(decl)?;
-        let found_key = if decl == found { decl_key.clone() } else { key(found)? };
-        Ok(DefinitionCandidate { decl, found, how, decl_key, found_key })
-    };
-
     if let Some(set) = refs.found_at_definition(id) {
         if !set.is_closed() {
             return Ok(DefinitionCandidates::Open(OpenDefinitionLookup {

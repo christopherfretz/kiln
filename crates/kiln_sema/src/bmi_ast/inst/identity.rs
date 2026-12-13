@@ -12,6 +12,9 @@ use kiln_source::{FileId, SourceManager};
 
 use super::{KeyCx, MAX_DEPTH, put_bytes, put_u32};
 
+mod movement;
+pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
+
 const ENT_IDENTITY: u8 = b'I';
 const ENT_NAMESPACE: u8 = b'N';
 const TY_PARAMETER: u8 = 14;
@@ -39,6 +42,7 @@ pub struct NamespaceRename<'a> {
 /// paths and overload signatures.
 pub(super) struct IdentityMode<'a> {
     rename: Option<NamespaceRename<'a>>,
+    movement: Option<&'a DeclIdentityMove<'a>>,
 }
 
 /// Encode the identity of a declaration for comparison across parses of
@@ -59,29 +63,71 @@ pub fn decl_identity_key(
     rename: Option<NamespaceRename<'_>>,
 ) -> Option<Box<[u8]>> {
     let rename = rename.filter(|r| r.from != r.to);
-    if rename.is_some_and(|r| {
-        [r.from, r.to]
-            .into_iter()
-            .any(|path| path.is_empty() || path.iter().any(|c| c.is_empty() || c.contains("::")))
-    }) || d.index() as usize > ast.decls.len()
-    {
+    if rename.is_some_and(|r| !valid_rename(r)) {
+        return None;
+    }
+    encode(ast, sm, d, IdentityMode { rename, movement: None })
+}
+
+fn valid_rename(r: NamespaceRename<'_>) -> bool {
+    [r.from, r.to]
+        .into_iter()
+        .all(|path| !path.is_empty() && path.iter().all(|c| !c.is_empty() && !c.contains("::")))
+}
+
+fn encode<'a>(
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    d: DeclId,
+    mode: IdentityMode<'a>,
+) -> Option<Box<[u8]>> {
+    if d.index() as usize > ast.decls.len() {
         return None;
     }
     let mut cx = KeyCx::key(ast, sm, |_| None, Vec::new());
-    cx.identity = Some(IdentityMode { rename });
+    cx.identity = Some(mode);
     cx.ent(d, 0)?;
     cx.room(0)?;
     Some(cx.out.into_boxed_slice())
 }
 
+fn encode_overload_signature<'a>(
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    d: DeclId,
+    mode: IdentityMode<'a>,
+) -> Option<Box<[u8]>> {
+    let mut cx = KeyCx::key(ast, sm, |_| None, Vec::new());
+    cx.identity = Some(mode);
+    let d = ast.pattern_friend_declared(d).unwrap_or(d);
+    let template = ast.template_info(d);
+    let pattern = template.and_then(|t| t.pattern).unwrap_or(d);
+    cx.out.push(u8::from(template.is_some()));
+    if let Some(t) = template {
+        cx.identity_head(t.params, 1)?;
+    }
+    cx.identity_function_signature(pattern, template.is_some(), 1, true)?;
+    cx.room(0)?;
+    Some(cx.out.into_boxed_slice())
+}
+
 impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
-    pub(super) fn identity_decl(&mut self, d: DeclId, depth: u32) -> Option<()> {
+    pub(super) fn identity_placement(&self, d: DeclId) -> Option<bool> {
+        self.identity.as_ref()?.movement.map(|movement| movement.is_moved(d))
+    }
+
+    pub(super) fn identity_decl(
+        &mut self,
+        d: DeclId,
+        depth: u32,
+        moved: Option<bool>,
+    ) -> Option<()> {
         self.room(depth)?;
         let ast = self.ast;
         let node = ast.decls.get(d);
         let kind = node.kind();
         if kind == DeclKind::Namespace {
-            return self.identity_namespace(d);
+            return self.identity_namespace(d, moved);
         }
         // A pattern friend can anchor a later namespace declaration.
         // Use the ordinary declaration's signature, parameter depths
@@ -135,12 +181,12 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         ]);
         put_bytes(&mut self.out, ast.module_attachment(pattern).unwrap_or("").as_bytes());
         if linkage != LanguageLinkage::C {
-            self.ent(parent, depth + 1)?;
+            self.ent_placed(parent, depth + 1, moved)?;
         }
         self.identity_name(node.name())?;
 
         if let Some(using) = shadow {
-            return self.identity_shadow(d, using, depth + 1);
+            return self.identity_shadow(d, using, depth + 1, moved);
         }
 
         if kind == DeclKind::Using {
@@ -156,14 +202,19 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             self.identity_head(template.params, depth + 1)?;
         }
         if function {
-            self.identity_function(pattern, head.is_some(), depth + 1)?;
+            self.identity_function(pattern, head.is_some(), depth + 1, moved)?;
         }
         Some(())
     }
 
-    fn identity_function(&mut self, pattern: DeclId, templated: bool, depth: u32) -> Option<()> {
+    fn identity_function(
+        &mut self,
+        pattern: DeclId,
+        templated: bool,
+        depth: u32,
+        moved: Option<bool>,
+    ) -> Option<()> {
         let ast = self.ast;
-        let declaration = ast.decls.get(pattern);
         let definition = ast.definition(pattern).unwrap_or(pattern);
         // A friend defined in a class template can have that class's
         // parameters in its signature even when it has no head of its own.
@@ -180,19 +231,36 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             });
         self.out.push(u8::from(friend_owner.is_some()));
         if let Some(owner) = friend_owner {
-            self.ent(owner, depth)?;
+            self.ent_placed(owner, depth, moved)?;
         }
+        self.identity_function_signature(pattern, templated, depth, false)
+    }
 
+    fn identity_function_signature(
+        &mut self,
+        pattern: DeclId,
+        templated: bool,
+        depth: u32,
+        overload_only: bool,
+    ) -> Option<()> {
+        let ast = self.ast;
+        let declaration = ast.decls.get(pattern);
         let function = ast.decls.function(pattern)?;
         let types = &ast.types;
         let ty = types.canonical(declaration.ty()?);
         let TypeView::Function(proto) = types.view(ty.ty()) else { return None };
         let info = proto.info();
-        if info.param_abis() != 0 {
-            return None;
+        if overload_only {
+            // Destination checks concern namespace-level functions.
+            // Exception specifications and ABI details cannot overload them.
+            self.out.push(u8::from(info.variadic()));
+        } else {
+            if info.param_abis() != 0 {
+                return None;
+            }
+            self.out.extend_from_slice(&info.bits().to_le_bytes());
+            self.out.push(u8::from(function.spec.has_explicit_object()));
         }
-        self.out.extend_from_slice(&info.bits().to_le_bytes());
-        self.out.push(u8::from(function.spec.has_explicit_object()));
         if templated || declaration.kind() == DeclKind::CXXConversion {
             self.ty(proto.ret(), depth)?;
         }
@@ -204,12 +272,18 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         self.identity_optional_expr(ast.templates.trailing_requires.get(pattern).copied(), depth)
     }
 
-    fn identity_shadow(&mut self, d: DeclId, using: DeclId, depth: u32) -> Option<()> {
+    fn identity_shadow(
+        &mut self,
+        d: DeclId,
+        using: DeclId,
+        depth: u32,
+        moved: Option<bool>,
+    ) -> Option<()> {
         let ast = self.ast;
         let target = ast.strip_shadow(d);
         let using_kind = ast.decls.get(using).kind();
         self.out.push(using_kind as u8);
-        self.ent(ast.semantic_parent(using)?, depth)?;
+        self.ent_placed(ast.semantic_parent(using)?, depth, moved)?;
         match using_kind {
             DeclKind::Using => self.identity_using_scope(ast.using_qualifier(using)?, depth)?,
             DeclKind::UsingEnum => {}
@@ -299,6 +373,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         pattern: DeclId,
         tag: u8,
         depth: u32,
+        moved: Option<bool>,
     ) -> Option<()> {
         let ast = self.ast;
         let semantic = ast.semantic_parent(d)?;
@@ -312,7 +387,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             // normally in its namespace. Use its instantiated signature
             // regardless of which declaration came first.
             if !self.identity_constrained_friend(pattern) {
-                return self.identity_decl(d, depth);
+                return self.identity_decl(d, depth, moved);
             }
             // A constrained friend can instead be a distinct declaration
             // of each specialization, even with the same signature.
@@ -324,8 +399,8 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             semantic
         };
         self.out.push(tag);
-        self.ent(owner, depth)?;
-        self.ent(pattern, depth)
+        self.ent_placed(owner, depth, moved)?;
+        self.ent_placed(pattern, depth, moved)
     }
 
     fn identity_constrained_friend(&self, d: DeclId) -> bool {
@@ -346,33 +421,30 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             })
     }
 
-    pub(super) fn identity_partial(&mut self, d: DeclId, depth: u32) -> Option<()> {
+    pub(super) fn identity_partial(
+        &mut self,
+        d: DeclId,
+        depth: u32,
+        moved: Option<bool>,
+    ) -> Option<()> {
         let ast = self.ast;
         let (_, p) = ast.partial_spec_info(d)?;
         self.out.extend_from_slice(&[b'Q', ast.decls.get(d).kind() as u8]);
-        self.ent(p.template, depth)?;
+        self.ent_placed(p.template, depth, moved)?;
         self.identity_head(p.params, depth)?;
         self.args(p.canonical, depth)
     }
 
-    fn identity_namespace(&mut self, mut ns: DeclId) -> Option<()> {
-        let ast = self.ast;
-        let mut path = Vec::new();
-        while ns != ast.tu {
-            if path.len() == MAX_DEPTH as usize {
-                return None;
+    fn identity_namespace(&mut self, ns: DeclId, moved: Option<bool>) -> Option<()> {
+        let path = namespace_path(self.ast, ns)?;
+        let mode = self.identity.as_ref()?;
+        let (prefix, suffix) = match (mode.rename, mode.movement, moved) {
+            (_, Some(movement), Some(true)) => {
+                let rename = movement.rename;
+                (rename.to, path.strip_prefix(rename.from)?)
             }
-            let n = ast.decls.get(ns);
-            if n.kind() != DeclKind::Namespace {
-                return None;
-            }
-            path.push(ast.symbols().as_str(n.name().as_ident()?));
-            ns = ast.semantic_parent(ns)?;
-        }
-        path.reverse();
-        let (prefix, suffix) = match self.identity.as_ref()?.rename {
-            Some(r) if path.starts_with(r.from) => (r.to, &path[r.from.len()..]),
-            Some(r) if path.starts_with(r.to) => return None,
+            (Some(r), _, _) if path.starts_with(r.from) => (r.to, &path[r.from.len()..]),
+            (Some(r), _, _) if path.starts_with(r.to) => return None,
             _ => (&[][..], path.as_slice()),
         };
         self.out.push(ENT_NAMESPACE);
@@ -586,4 +658,21 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         }
         Some(())
     }
+}
+
+fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<&str>> {
+    let mut path = Vec::new();
+    while ns != ast.tu {
+        if path.len() == MAX_DEPTH as usize {
+            return None;
+        }
+        let n = ast.decls.get(ns);
+        if n.kind() != DeclKind::Namespace {
+            return None;
+        }
+        path.push(ast.symbols().as_str(n.name().as_ident()?));
+        ns = ast.semantic_parent(ns)?;
+    }
+    path.reverse();
+    Some(path)
 }

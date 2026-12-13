@@ -2594,6 +2594,18 @@ lookup on the edited program `P'`:
   `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
   `crates/kiln_driver/tests/exact_path_matrix.rs`.
 
+### Declaration identities for partial namespace moves (WP-5220)
+
+The driver reexports `DeclIdentityMove` and `DeclIdentityMoveError` for
+clients that compare two parses across a partial namespace move
+(spec/ast.md §18.12.9). Prepare the move against the original parse using
+its declaration IDs. Read its definition-time candidates with
+`definition_candidates_after_move`, or encode an individual target or
+introducer with the plan. Compare the opaque keys to keys from the
+revised parse using the same compiler, language and target configuration.
+A preparation error reports a conflicting or ambiguous destination or
+missing placement evidence.
+
 ### Working directory (WP-2121)
 
 `-working-directory <dir>` and `-working-directory=<dir>` (clang's; the

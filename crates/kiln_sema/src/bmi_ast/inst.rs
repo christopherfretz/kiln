@@ -40,7 +40,7 @@ use super::{
 };
 
 mod identity;
-pub use identity::{NamespaceRename, decl_identity_key};
+pub use identity::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 
 /// The deepest nesting a key may have (entities, argument lists and
 /// types together); deeper keys are not formed.
@@ -272,20 +272,25 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     }
 
     fn ent(&mut self, d: DeclId, depth: u32) -> Option<()> {
+        self.ent_placed(d, depth, None)
+    }
+
+    fn ent_placed(&mut self, d: DeclId, depth: u32, moved: Option<bool>) -> Option<()> {
         self.room(depth)?;
         let ast = self.ast;
         // Use the shadow lookup actually saw, including its introducer
         // and any intermediate shadows.
         if self.identity.is_some() && ast.shadow_using(d).is_some() {
-            return self.identity_decl(d, depth + 1);
+            return self.identity_decl(d, depth + 1, moved.or_else(|| self.identity_placement(d)));
         }
         let d = if self.identity.is_some() { ast.entity_key(d) } else { ast.first(d) };
+        let moved = moved.or_else(|| self.identity_placement(d));
         if d == ast.tu {
             self.out.push(ENT_TU);
             return Some(());
         }
         if self.identity.is_some() && ast.partial_spec_info(d).is_some() {
-            return self.identity_partial(d, depth + 1);
+            return self.identity_partial(d, depth + 1, moved);
         }
         if let Some((_, s)) = ast.spec_info(d) {
             let (template, args) = (s.template, s.args);
@@ -293,7 +298,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             if self.identity.is_some() {
                 self.out.push(ast.decls.get(d).kind() as u8);
             }
-            self.ent(template, depth + 1)?;
+            self.ent_placed(template, depth + 1, moved)?;
             return self.args(ast.types.canonical_args(args), depth + 1);
         }
         let inst = ast
@@ -302,7 +307,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             .or_else(|| ast.templates.instantiated_from_map(d).map(|p| (ENT_PATTERN, p)));
         if let Some((tag, pattern)) = inst {
             if self.identity.is_some() {
-                return self.identity_inst_decl(d, pattern, tag, depth + 1);
+                return self.identity_inst_decl(d, pattern, tag, depth + 1, moved);
             }
             let ctx = ast.decls.get(d).ctx()?;
             self.out.push(tag);
@@ -310,7 +315,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             return self.ent(pattern, depth + 1);
         }
         if self.identity.is_some() {
-            return self.identity_decl(d, depth + 1);
+            return self.identity_decl(d, depth + 1, moved);
         }
         // A declaration that was not instantiated, inside nothing that
         // was: its position identifies it. An instantiated declaration
