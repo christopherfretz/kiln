@@ -304,7 +304,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Returns the projected semantic namespace of the entity denoted by written
     /// reference `row` in this session's edited program, failing closed when the
     /// reference is invalid, dependent, unresolved, ambiguous, non-namespace, or
-    /// its candidate set spans more than one projected namespace.
+    /// its required candidate set spans more than one projected namespace. For a
+    /// non-dependent qualified direct call callee (`[over.match.best]`, WP-5202),
+    /// only the selected overload's routes determine ownership.
     ///
     /// # Errors
     /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
@@ -348,7 +350,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             None => None,
         };
         if refs.route_state(row) == RouteState::Complete {
+            let selected_only = is_qualified_direct_call_callee(self, row, entry);
             for route in refs.routes(row) {
+                if selected_only && !refs.route_selected(row, route) {
+                    continue;
+                }
                 let route_owner = self.projected_owner(route.found)?;
                 if owner.is_some_and(|prev| prev != route_owner) {
                     return Err(R::QualifierUnstable);
@@ -1295,10 +1301,10 @@ fn check_in_expansion(
 }
 
 /// Checks that `after` matches `expected` (or satisfies
-/// `selected ⊆ after ⊆ expected` for an unqualified direct call callee,
-/// WP-5199, or differs for a namespace function declarator only by added
-/// functions/templates that cannot match, WP-4726), then checks declarative
-/// ownership when required.
+/// `selected ⊆ after ⊆ expected` for a direct non-UDL call callee,
+/// WP-5199 / WP-5202, or differs for a namespace function declarator only by
+/// added functions/templates that cannot match, WP-4726), then checks
+/// declarative ownership when required.
 fn check_after_lookup_and_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
@@ -1338,13 +1344,13 @@ fn check_after_lookup_and_ownership(
 
 /// Checks that `after` matches `expected`, or satisfies
 /// `selected ⊆ after ⊆ expected` when the reference is the direct callee
-/// (postfix-expression) of a `CallExpr` (`[over.match.best]`, WP-5199), or
-/// differs for a namespace function declarator only by added functions (or
-/// added function templates, for a non-template declarator) that cannot match
-/// the declarator (WP-4726). Non-callee uses of an overload set (arguments,
-/// initializers, `&f`, template arguments) always require `after == expected`
-/// because dropping an overload can change template argument deduction
-/// (`[temp.deduct.call]/6`).
+/// (postfix-expression) of a non-UDL `CallExpr` (`[over.match.best]`,
+/// WP-5199 / WP-5202), or differs for a namespace function declarator only by
+/// added functions (or added function templates, for a non-template declarator)
+/// that cannot match the declarator (WP-4726). Non-callee uses of an overload
+/// set (arguments, initializers, `&f`, template arguments) always require
+/// `after == expected` because dropping an overload can change template
+/// argument deduction (`[temp.deduct.call]/6`).
 fn check_after_found_set(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
@@ -2224,6 +2230,10 @@ fn original_found_set_with_selection(
                     recorded,
                 );
             }
+            if is_qualified_direct_call_callee(session, id, row) {
+                let selected = qualified_direct_call_selected_keys(ast, lookup, id, kind)?;
+                return Ok(OriginalFound { candidates: recorded, selected: Some(selected) });
+            }
             Ok(OriginalFound { candidates: recorded, selected: None })
         }
         RouteState::Incomplete if original.name.kind() == DeclNameKind::Identifier => {
@@ -2294,6 +2304,62 @@ fn unqualified_function_found_set(
     }
     let selected = direct_callee.then_some(recorded);
     Ok(OriginalFound { candidates: original_set, selected })
+}
+
+/// WP-5202: whether `row` is a non-dependent qualified `RefRole::Expr` naming a
+/// function or function template that is directly the callee
+/// (postfix-expression) of a non-UDL `CallExpr`, with a complete unambiguous
+/// route set whose routes are all `RouteKind::Qualified` and include at least
+/// one selected route.
+///
+/// For such a call, `refs.routes(row)` records every overload candidate found
+/// by qualified lookup (§18.16.4), whereas `[over.match.best]` guarantees that
+/// removing non-selected losing overloads cannot change which viable function
+/// is selected. Non-callee uses (`&f`, function/template arguments, `using`-
+/// declarations) and dependent calls (`closed_qualified_call`) keep requiring
+/// the full overload set.
+fn is_qualified_direct_call_callee(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    entry: &WrittenRef,
+) -> bool {
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    entry.role == RefRole::Expr
+        && entry.how == RefLookup::Qualified
+        && entry.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) == 0
+        && entry.extra_flags & REF_WOULD_BE_DEPENDENT == 0
+        && refs.route_state(row) == RouteState::Complete
+        && refs.route_flags(row) & ROUTES_AMBIGUOUS == 0
+        && entry.entity.is_some_and(|e| is_function_name(ast.decls.get(ast.strip_shadow(e)).kind()))
+        && is_direct_call_callee(session, entry.range.lo)
+        && {
+            let routes = refs.routes(row);
+            !routes.is_empty()
+                && routes.iter().all(|rt| matches!(rt.kind, RouteKind::Qualified { .. }))
+                && routes.iter().any(|rt| refs.route_selected(row, rt))
+        }
+}
+
+fn qualified_direct_call_selected_keys(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    id: WrittenRefId,
+    kind: LookupKind,
+) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+    let refs = &ast.written_refs;
+    let mut selected = Vec::new();
+    for route in refs.routes(id) {
+        if refs.route_selected(id, route) {
+            let decl = ast.strip_shadow(route.found);
+            selected.push(
+                found_key(ast, lookup, kind, decl, route.found).ok_or(RequalReason::NoEvidence)?,
+            );
+        }
+    }
+    selected.sort_unstable();
+    selected.dedup();
+    Ok(selected)
 }
 
 /// Whether every `DeclRefExpr` at `loc` in the unit is directly the callee

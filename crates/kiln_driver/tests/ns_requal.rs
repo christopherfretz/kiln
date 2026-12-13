@@ -248,21 +248,28 @@ fn full_lookup_set_matters_even_if_the_selected_overload_stays() {
         "namespace parent { inline namespace v1 { int f(int); } }\n",
         "namespace legacy { using namespace ::parent; int g() { return parent::f(0); } }\n",
         "namespace parent { inline namespace v2 { int f(long); } }\n",
-        "int h() { return parent::f(0); }\n",
+        "int h() { int (*fp)(int) = &parent::f; return fp(0) + parent::f(0); }\n",
     );
     parse(src, |fe, _, _| {
         let early = row(fe, src.find("f(0)").unwrap(), RefRole::Expr);
-        let late = row(fe, src.rfind("f(0)").unwrap(), RefRole::Expr);
+        let late_addr =
+            row(fe, src.find("&parent::f;").unwrap() + "&parent::".len(), RefRole::Expr);
+        let late_call = row(fe, src.rfind("f(0)").unwrap(), RefRole::Expr);
         let p = ns(fe.ast, &["parent"]);
         let v1 = NsRef::Real(ns(fe.ast, &["parent", "v1"]));
         let session =
             RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
         let keep = |id| respell_admissible(&session, id, 0, NsRef::Real(fe.ast.tu), false);
         assert_eq!(keep(early), Ok(vec![]));
-        assert_eq!(keep(late), Ok(vec![]));
+        assert_eq!(keep(late_addr), Ok(vec![]));
+        assert_eq!(keep(late_call), Ok(vec![]));
         assert!(respell_admissible(&session, early, 1, v1, true).is_ok());
-        assert!(respell_admissible(&session, late, 1, v1, true).is_err());
-        let as_parent = respell_admissible(&session, late, 1, NsRef::Real(p), true).unwrap();
+        // Non-callee overload set (`&parent::f`) still requires the full lookup set.
+        assert!(respell_admissible(&session, late_addr, 1, v1, true).is_err());
+        // Direct qualified call (`parent::f(0)`) certifies dropping the losing overload (WP-5202).
+        let as_v1 = respell_admissible(&session, late_call, 1, v1, true).unwrap();
+        assert_eq!(spell(fe.ast, &as_v1, true), "::parent::v1::");
+        let as_parent = respell_admissible(&session, late_addr, 1, NsRef::Real(p), true).unwrap();
         assert_eq!(spell(fe.ast, &as_parent, true), "::parent::");
     });
 }
@@ -3879,3 +3886,5 @@ mod wp5163;
 mod wp5167;
 #[path = "ns_requal/wp5199.rs"]
 mod wp5199;
+#[path = "ns_requal/wp5202.rs"]
+mod wp5202;
