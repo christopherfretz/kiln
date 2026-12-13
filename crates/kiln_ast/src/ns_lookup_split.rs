@@ -1844,12 +1844,14 @@ impl OpeningSplit {
     ) {
         let view = &lookup.view;
         let ast = view.ast;
+        let Some(exact) = &view.exact else { return };
         let site_opt = match limit {
-            LookupLimit::Site(site) => Some(site),
+            LookupLimit::Site(site) => {
+                Some((exact.sm.expansion_loc(site.at), site.before_boundary))
+            }
             LookupLimit::EndOfTu => None,
             LookupLimit::Decl(_) | LookupLimit::BeforeDeclIndex(_) => return,
         };
-        let Some(exact) = &view.exact else { return };
         for holder in std::iter::once(ns).chain(self.inline_set(ast, ns)) {
             let mut emit = |directive, target| {
                 visit(SplitNomination { scope: holder, directive, target });
@@ -1894,12 +1896,12 @@ impl OpeningSplit {
             }
             if let Some(added) = self.directives.get(&holder) {
                 for directive in added {
-                    if let Some(site) = site_opt {
-                        if directive.at == site.at {
-                            if site.before_boundary && directive.starts_segment {
+                    if let Some((site_at, before_boundary)) = site_opt {
+                        if directive.at == site_at {
+                            if before_boundary && directive.starts_segment {
                                 continue;
                             }
-                        } else if !is_before_in_tu(exact.sm, directive.at, site.at) {
+                        } else if !is_before_in_tu(exact.sm, directive.at, site_at) {
                             break;
                         }
                     }
@@ -2257,7 +2259,8 @@ fn reopen_before_limit(sm: &SourceManager, ast: &Ast, at: Loc, limit: LookupLimi
         }
         LookupLimit::BeforeDeclIndex(_) => false,
         LookupLimit::Site(site) => {
-            loc_lt(sm, at, site.at) || (!site.before_boundary && at == site.at)
+            let site_at = sm.expansion_loc(site.at);
+            loc_lt(sm, at, site_at) || (!site.before_boundary && at == site_at)
         }
         LookupLimit::EndOfTu => true,
     }
