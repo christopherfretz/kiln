@@ -1003,3 +1003,208 @@ fn bmi_capsule_fresh_stale_and_deleted_module_source() {
 fn bmi_image_fresh_stale_and_deleted_module_source() {
     run_bmi_staleness_case(true);
 }
+
+/// Intermediate macros between a forwarded argument and an enclosing macro
+/// (`WNEG(bad_wneg)`, `WRAPP(bad_wrapp)`, `bad_p` in `WRAPP`, `ID(NEG(bad))`,
+/// `W3(bad)`, `TWICE(NEG(bad))`, and `WNEG` inside `.inc`) preserve every
+/// intermediate macro up to the join without duplicating the outermost site.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies intermediate-macro forwarded-arg chains across compat 19 and 22"
+)]
+fn intermediate_macros_in_forwarded_args_preserve_full_chain_up_to_join() {
+    for compat in [19u32, 22] {
+        let s = Scratch::new(&format!("inter-macro-c{compat}"));
+        let inc_src = "int a7 = WNEG(bad_wneg_inc);\n";
+        let _ = s.write("gen/use_wneg.inc", inc_src);
+        let src = "\
+#define ID(x) x
+#define TWICE(x) ID(x)
+#define PAREN(y) (y + bad_p)
+#define WRAPP(x) ID(PAREN(x))
+#define NEG(y) -y
+#define WNEG(x) ID(NEG(x))
+#define W3(x) ID(PAREN(NEG(x)))
+int a3 = WRAPP(bad_wrapp);
+int a4 = WNEG(bad_wneg);
+int a5 = ID(NEG(bad_direct));
+int a6 = W3(bad_w3);
+int a8 = TWICE(NEG(bad_twice_neg));
+#include \"gen/use_wneg.inc\"
+";
+        let main_path = s.write("w.cpp", src);
+        let main_s = main_path.to_str().unwrap();
+
+        let cl =
+            argv(&["-std=c++20", &format!("-fclang-compat={compat}"), "-fsyntax-only", main_s]);
+        let report = run_front_end("kiln++", &cl, opts_in(&s.0, None), |fe| {
+            let main_fid = fe.main_file.unwrap();
+            let inc_fid = fe
+                .sm
+                .file_ids()
+                .find(|&f| fe.sm.file_name(f).ends_with("use_wneg.inc"))
+                .expect("use_wneg.inc FileId");
+            (main_fid, inc_fid)
+        })
+        .unwrap();
+        let (main_fid, inc_fid) = report.value.unwrap();
+
+        let id_x = byte_offset(src, "x\n#define TWICE");
+        let twice_id = byte_offset(src, "ID(x)\n#define PAREN");
+        let paren_y = byte_offset(src, "y + bad_p");
+        let wrapp_id = byte_offset(src, "ID(PAREN(x))");
+        let wrapp_paren = byte_offset(src, "PAREN(x))");
+        let neg_y = byte_offset(src, "y\n#define WNEG");
+        let wneg_id = byte_offset(src, "ID(NEG(x))");
+        let wneg_neg = byte_offset(src, "NEG(x))");
+        let w3_id = byte_offset(src, "ID(PAREN(NEG(x)))");
+        let w3_paren = byte_offset(src, "PAREN(NEG(x)))");
+        let w3_neg = byte_offset(src, "NEG(x)))");
+
+        let find_err = |ident: &str, occur: usize| {
+            report
+                .diagnostics
+                .iter()
+                .filter(|d| d.level == Level::Error && d.message.contains(ident))
+                .nth(occur)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "c{compat}: missing error for {ident}#{occur}: {:#?}",
+                        report.diagnostics
+                    )
+                })
+        };
+
+        // WRAPP(bad_wrapp): [y@PAREN, PAREN@WRAPP, x@ID, ID@WRAPP, WRAPP@use]
+        let Physical::Known { loc, macro_chain: Some(chain) } =
+            &find_err("'bad_wrapp'", 0).physical
+        else {
+            panic!("c{compat} bad_wrapp");
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(src, "bad_wrapp")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, paren_y),
+                (main_fid, wrapp_paren),
+                (main_fid, id_x),
+                (main_fid, wrapp_id),
+                (main_fid, byte_offset(src, "WRAPP(bad_wrapp)")),
+            ],
+            &format!("c{compat} bad_wrapp"),
+        );
+
+        // bad_p inside WRAPP(bad_wrapp): [PAREN@WRAPP, x@ID, ID@WRAPP, WRAPP@use]
+        let Physical::Known { loc, macro_chain: Some(chain) } = &find_err("'bad_p'", 0).physical
+        else {
+            panic!("c{compat} bad_p");
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(src, "WRAPP(bad_wrapp)")));
+        assert_eq!(chain.spelling.as_ref().unwrap().offset, byte_offset(src, "bad_p)"));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, wrapp_paren),
+                (main_fid, id_x),
+                (main_fid, wrapp_id),
+                (main_fid, byte_offset(src, "WRAPP(bad_wrapp)")),
+            ],
+            &format!("c{compat} bad_p"),
+        );
+
+        // WNEG(bad_wneg): [y@NEG, NEG@WNEG, x@ID, ID@WNEG, WNEG@use]
+        let Physical::Known { loc, macro_chain: Some(chain) } = &find_err("'bad_wneg'", 0).physical
+        else {
+            panic!("c{compat} bad_wneg");
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(src, "bad_wneg")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, neg_y),
+                (main_fid, wneg_neg),
+                (main_fid, id_x),
+                (main_fid, wneg_id),
+                (main_fid, byte_offset(src, "WNEG(bad_wneg)")),
+            ],
+            &format!("c{compat} bad_wneg"),
+        );
+
+        // ID(NEG(bad_direct)): [y@NEG, NEG@use, x@ID, ID@use]
+        let Physical::Known { loc, macro_chain: Some(chain) } =
+            &find_err("'bad_direct'", 0).physical
+        else {
+            panic!("c{compat} bad_direct");
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(src, "bad_direct")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, neg_y),
+                (main_fid, byte_offset(src, "NEG(bad_direct)")),
+                (main_fid, id_x),
+                (main_fid, byte_offset(src, "ID(NEG(bad_direct))")),
+            ],
+            &format!("c{compat} bad_direct"),
+        );
+
+        // W3(bad_w3): [y@NEG, NEG@W3, y@PAREN, PAREN@W3, x@ID, ID@W3, W3@use]
+        let Physical::Known { loc, macro_chain: Some(chain) } = &find_err("'bad_w3'", 0).physical
+        else {
+            panic!("c{compat} bad_w3");
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(src, "bad_w3")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, neg_y),
+                (main_fid, w3_neg),
+                (main_fid, paren_y),
+                (main_fid, w3_paren),
+                (main_fid, id_x),
+                (main_fid, w3_id),
+                (main_fid, byte_offset(src, "W3(bad_w3)")),
+            ],
+            &format!("c{compat} bad_w3"),
+        );
+
+        // TWICE(NEG(bad_twice_neg)): [y@NEG, NEG@use, x@ID, ID@TWICE, TWICE@use]
+        let Physical::Known { loc, macro_chain: Some(chain) } =
+            &find_err("'bad_twice_neg'", 0).physical
+        else {
+            panic!("c{compat} bad_twice_neg");
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(src, "bad_twice_neg")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, neg_y),
+                (main_fid, byte_offset(src, "NEG(bad_twice_neg)")),
+                (main_fid, id_x),
+                (main_fid, twice_id),
+                (main_fid, byte_offset(src, "TWICE(NEG(bad_twice_neg))")),
+            ],
+            &format!("c{compat} bad_twice_neg"),
+        );
+
+        // WNEG(bad_wneg_inc) inside `.inc`: [y@NEG, NEG@WNEG, x@ID, ID@WNEG, WNEG@inc]
+        let Physical::Known { loc, macro_chain: Some(chain) } =
+            &find_err("'bad_wneg_inc'", 0).physical
+        else {
+            panic!("c{compat} bad_wneg_inc");
+        };
+        assert_eq!((loc.file, loc.offset), (inc_fid, byte_offset(inc_src, "bad_wneg_inc")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, neg_y),
+                (main_fid, wneg_neg),
+                (main_fid, id_x),
+                (main_fid, wneg_id),
+                (inc_fid, byte_offset(inc_src, "WNEG(bad_wneg_inc)")),
+            ],
+            &format!("c{compat} bad_wneg_inc"),
+        );
+    }
+}

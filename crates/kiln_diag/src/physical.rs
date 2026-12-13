@@ -127,30 +127,18 @@ fn classify_file_loc(sm: &SourceManager, loc: Loc) -> FileClass {
     FileClass::Physical(PhysicalLoc { file, path: sm.file_name(file).to_owned(), offset })
 }
 
-/// True when walking `loc`'s `.expansion.lo` chain reaches an entry already
-/// recorded in `visited` (e.g. a forwarded macro parameter whose target is an
-/// enclosing macro already on the outer chain).
-fn expansion_reaches_visited(sm: &SourceManager, mut loc: Loc, visited: &[Loc]) -> bool {
-    while loc.is_macro() {
-        let Some(e) = sm.expansion_info(loc) else { break };
-        if visited.contains(&e.base) {
-            return true;
-        }
-        loc = e.expansion.lo;
-    }
-    false
-}
-
 /// Collects physical expansion sites from innermost to outermost (outermost
 /// last), with each site appearing at most once.
 ///
-/// For a [`ExpansionKind::MacroArg`] whose own spelling is a macro expansion
-/// disjoint from the enclosing expansion chain (for example `WRAP(M1)` or
-/// `OUTER(INNER(bad))`), the argument's inner expansions are collected before
-/// the enclosing macro's parameter and invocation sites. Forwarded parameters
-/// whose target is already on the enclosing chain (for example `TWICE(x)`
-/// forwarding `x` to `ID(x)`) are peeled without re-emitting any enclosing
-/// site.
+/// Each recursive call walks `.expansion.lo` only up to the first entry already
+/// in `visited` (stopping at the join with an enclosing expansion chain). For a
+/// [`ExpansionKind::MacroArg`] on `chain`, any bare forwarded parameter whose
+/// immediate target entry is already in `visited` (for example `TWICE(x)`
+/// forwarding `x` to `ID(x)`, or `WNEG(x)` forwarding `x` to `ID(NEG(x))`) is
+/// peeled without emitting its parameter slot, while any unvisited intermediate
+/// macro expansion (for example `NEG` in `WNEG(x) = ID(NEG(x))`, `PAREN` in
+/// `WRAPP(x) = ID(PAREN(x))`, or `NEG` in `TWICE(NEG(bad))`) is collected
+/// innermost-first up to the join.
 fn collect_expansions(
     sm: &SourceManager,
     loc: Loc,
@@ -175,7 +163,9 @@ fn collect_expansions(
             while arg_spell.is_macro() {
                 let Some(ae) = sm.expansion_info(arg_spell) else { break };
                 if ae.kind == ExpansionKind::MacroArg
-                    && expansion_reaches_visited(sm, ae.expansion.lo, visited)
+                    && sm
+                        .expansion_info(ae.expansion.lo)
+                        .is_some_and(|target| visited.contains(&target.base))
                 {
                     visited.push(ae.base);
                     arg_spell = sm.immediate_spelling_loc(arg_spell);

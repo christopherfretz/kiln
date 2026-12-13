@@ -310,3 +310,44 @@ int a1 = TWICE(bad_twice);
         ]
     );
 }
+
+#[test]
+fn intermediate_macro_inside_forwarded_arg_is_preserved_up_to_join() {
+    let src = "\
+#define ID(x) x
+#define NEG(y) -y
+#define WNEG(x) ID(NEG(x))
+int a4 = WNEG(bad_wneg);
+";
+    let (sm, f) = source("wneg.cpp", src);
+    // WNEG(bad_wneg): body is `ID(NEG(x))` (len 10) at line 3 col 17.
+    let wneg_use = sp(&sm, f, 4, 10, 14);
+    let wneg_name = sp(&sm, f, 4, 10, 4);
+    let outer_exp = mac(&sm, at(&sm, f, 3, 17), 10, wneg_use, wneg_name);
+    // `x` is at offset 7..8 inside `ID(NEG(x))`.
+    let outer_arg = arg(&sm, at(&sm, f, 4, 15), 8, sub(outer_exp, 7, 8));
+    // `NEG(x)` is at offset 3..9 inside `ID(NEG(x))`; body is `-y` (len 2) at line 2 col 16.
+    let mid_exp = mac(&sm, at(&sm, f, 2, 16), 2, sub(outer_exp, 3, 9), sub(outer_exp, 3, 6));
+    let mid_arg = arg(&sm, outer_arg, 8, sub(mid_exp, 1, 2));
+    // `ID(NEG(x))` is at offset 0..10 inside `ID(NEG(x))`; body is `x` (len 1) at line 1 col 15.
+    let inner_exp = mac(&sm, at(&sm, f, 1, 15), 1, sub(outer_exp, 0, 10), sub(outer_exp, 0, 2));
+    let inner_arg = arg(&sm, mid_arg, 8, sub(inner_exp, 0, 1));
+
+    let p = physical_loc(&sm, inner_arg);
+    let Physical::Known { loc, macro_chain: Some(chain) } = p else {
+        panic!("expected Known with MacroChain, got {p:?}");
+    };
+    assert_eq!(loc.offset, offset(&sm, f, 4, 15));
+    assert_eq!(chain.spelling.as_ref().unwrap().offset, offset(&sm, f, 4, 15));
+    let offs: Vec<u32> = chain.expansions.iter().map(|e| e.offset).collect();
+    assert_eq!(
+        offs,
+        vec![
+            offset(&sm, f, 2, 17), // y in #define NEG(y) -y
+            offset(&sm, f, 3, 20), // NEG in #define WNEG(x) ID(NEG(x))
+            offset(&sm, f, 1, 15), // x in #define ID(x) x
+            offset(&sm, f, 3, 17), // ID in #define WNEG(x) ID(NEG(x))
+            offset(&sm, f, 4, 10), // WNEG in int a4 = WNEG(bad_wneg); (outermost last)
+        ]
+    );
+}

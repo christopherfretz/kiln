@@ -1029,12 +1029,14 @@ computed by `kiln_diag::physical_loc(sm, loc)`:
   `_Pragma`). `expansions` lists the physical expansion sites from
   innermost to outermost (**outermost last**; `MacroChain::outermost()`
   returns `expansions.last()`), with each site appearing at most once.
-  For a `MacroArg` whose own spelling is an independent macro expansion
-  not on the enclosing chain (such as `WRAP(M1)` or `OUTER(INNER(x))`),
-  the argument's inner expansions appear before the enclosing macro's
-  parameter and invocation sites; forwarded parameters whose target is
-  already on the enclosing chain (such as `TWICE(x)` forwarding `x` to
-  `ID(x)`) are peeled without duplicating any enclosing site.
+  For a `MacroArg` whose own spelling is a macro expansion, any bare
+  forwarded parameter whose immediate target entry is already on the
+  enclosing chain (such as `TWICE(x)` forwarding `x` to `ID(x)`) is
+  peeled without duplicating any enclosing site, while any unvisited
+  intermediate or independent macro expansion (such as `NEG` in
+  `WNEG(x) = ID(NEG(x))`, `PAREN` in `WRAPP(x) = ID(PAREN(x))`,
+  `WRAP(M1)`, or `TWICE(NEG(x))`) is collected innermost-first up to
+  the join with the enclosing chain.
 - `Physical` variants (never guessing when a unique physical file site
   does not exist):
   - `Physical::Known { loc: PhysicalLoc, macro_chain: Option<MacroChain> }`:
