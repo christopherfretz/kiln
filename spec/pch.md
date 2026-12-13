@@ -672,14 +672,19 @@ does the snapshot (WP-1403).
 **The lookup log.** The producer records every header lookup the prefix
 performed (spec/pp.md "Lookup log"): for each `#include`,
 `#include_next`, `#import`, `__has_include`, `__has_include_next`,
-`#embed` and `__has_embed` evaluated (nothing is looked up in a skipped
-group), its key (the spelling, `"..."` or `<...>`, the includer's
+`#embed` and `__has_embed` evaluated (and, when
+`-fkiln-pp-record-resolve-skipped` is enabled, each skipped-group
+`HeaderName` probe via `IncludeResolver::probe_skipped`, WP-5181; nothing
+is looked up in a skipped group otherwise), its key (the spelling, `"..."`
+or `<...>`, the includer's
 directory where the form tries it, and for the `_next` forms the
 directory the search continues after) and its result (not found; found
 relative to the includer; or found in search directory `D` with `D`'s
 characteristic, user, system or `extern "C"` system). A lookup of an
 absolute name does not use the search list; it is recorded too, with
-its result (WP-2620; a found file is also in the record's file list).
+its result (WP-2620; a found file is also in the record's file list when
+the file was opened, whereas an identify-only skipped probe stays out of
+the record's file list and is checked by `stat` without reading it).
 Equal keys are recorded once.
 
 **The comparison.** The consumer compares the `include search path`
