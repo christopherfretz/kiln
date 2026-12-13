@@ -1542,6 +1542,8 @@ pub(crate) struct Restore<'r> {
     pub reader: Reader<'r>,
     /// The `-include`s after the PCH.
     pub includes: &'r [String],
+    /// Files in the restored source manager before the consumer loads any.
+    prefix_files: u32,
     /// The PCH (for the notes of the restore).
     pch: &'r str,
     /// Why the restore failed (the job then replays), set by the job.
@@ -1567,13 +1569,22 @@ pub(crate) fn open(
         }
     };
     let sm: SourceManager = reader.get().map_err(|e| e.to_string())?;
+    let prefix_files = u32::try_from(sm.file_count()).unwrap_or(u32::MAX);
     timer.mark("SourceManager");
     let interner: Arc<Interner> = reader.get().map_err(|e| e.to_string())?;
     timer.mark("Interner");
     Ok((
         sm,
         interner,
-        Restore { reader, includes: &s.includes, pch: &s.pch, failed: None, timer, verify },
+        Restore {
+            reader,
+            includes: &s.includes,
+            prefix_files,
+            pch: &s.pch,
+            failed: None,
+            timer,
+            verify,
+        },
     ))
 }
 
@@ -1701,9 +1712,6 @@ impl crate::pp_cmd::Job<'_> {
             return None;
         }
         restore.timer.mark("Preprocessor");
-        // The files the snapshot's prefix loaded: a written-reference
-        // table restored without entries names them (spec/ast.md §18.10.1).
-        let prefix_files = u32::try_from(sm.file_count()).unwrap_or(u32::MAX);
         let popts = parse_options();
         let mut sema = kiln_parse::new_sema(
             Arc::clone(interner),
@@ -1746,7 +1754,7 @@ impl crate::pp_cmd::Job<'_> {
             restore.failed = Some(format!("Preprocessor: {e}"));
             return None;
         }
-        sema.ast.written_refs.set_prefix_files(prefix_files);
+        sema.ast.written_refs.set_prefix_files(restore.prefix_files);
         if self.args.fn_names || crate::env::fn_names_verify(&self.args.env) {
             sema.ast.fn_names.set_unrecorded_prefix();
         }
